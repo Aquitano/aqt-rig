@@ -4,51 +4,419 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const timeout = time.Minute
+const (
+	timeout        = time.Minute
+	networkTimeout = 2 * time.Minute
+	// waitDelay bounds the wait for output after git is killed, since a child such as ssh can
+	// keep its pipes open.
+	waitDelay = 5 * time.Second
+)
 
-func run(ctx context.Context, repo string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+// Error is a git command that did not succeed. Code is git's exit code, or -1 when git did not
+// start or was stopped by the timeout.
+type Error struct {
+	Args   []string
+	Code   int
+	Stderr string
+	Err    error
+}
+
+func (e *Error) Error() string {
+	text := fmt.Sprintf("git %s: %v", strings.Join(e.Args, " "), e.Err)
+	if e.Stderr != "" {
+		text += ": " + e.Stderr
+	}
+	return text
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// Message is what git said, or the error when it said nothing.
+func Message(err error) string {
+	var gitErr *Error
+	if errors.As(err, &gitErr) && gitErr.Stderr != "" {
+		return gitErr.Stderr
+	}
+	return err.Error()
+}
+
+// ExitCode is git's exit code when err is a git command that ran and failed, and -1 otherwise.
+func ExitCode(err error) int {
+	var gitErr *Error
+	if errors.As(err, &gitErr) {
+		return gitErr.Code
+	}
+	return -1
+}
+
+// quietEnv keeps git from waiting for anyone: no terminal prompt, no askpass program (an empty
+// GIT_ASKPASS also skips core.askPass and SSH_ASKPASS), no credential window.
+var quietEnv = []string{
+	"GIT_TERMINAL_PROMPT=0",
+	"GIT_ASKPASS=",
+	"GCM_INTERACTIVE=never",
+	"GIT_OPTIONAL_LOCKS=0",
+}
+
+// Repo is a checkout that git commands run in.
+type Repo struct {
+	Dir string
+	// env is added to every command's environment.
+	env []string
+}
+
+// Scratch is a copy of r whose commands write new objects into dir and read the checkout's
+// objects without changing them. A dry run uses it.
+func (r Repo) Scratch(ctx context.Context, dir string) (Repo, error) {
+	store, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	if err != nil {
+		return Repo{}, err
+	}
+	env := append([]string{"GIT_OBJECT_DIRECTORY=" + dir, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + store}, r.env...)
+	return Repo{Dir: r.Dir, env: env}, nil
+}
+
+func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
+	return r.runWith(ctx, timeout, nil, args...)
+}
+
+func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo, "--no-optional-locks"}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "--no-optional-locks"}, args...)...)
+	cmd.Env = append(append(append(os.Environ(), quietEnv...), r.env...), extra...)
+	cmd.WaitDelay = waitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	if err == nil {
+		return out, nil
 	}
-	return out, nil
+	code := -1
+	var exit *exec.ExitError
+	if ctx.Err() != nil {
+		err = fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
+	} else if errors.As(err, &exit) {
+		code = exit.ExitCode()
+	}
+	return out, &Error{Args: args, Code: code, Stderr: strings.TrimSpace(stderr.String()), Err: err}
+}
+
+func (r Repo) text(ctx context.Context, args ...string) (string, error) {
+	out, err := r.run(ctx, args...)
+	return strings.TrimSpace(string(out)), err
+}
+
+// Change is one path with uncommitted changes, as a slash path relative to the repo.
+type Change struct {
+	Path string
+	// Staged says the index differs from HEAD for this path.
+	Staged bool
+}
+
+// Status lists the paths with uncommitted changes, untracked ones included. It does not touch
+// the index.
+func (r Repo) Status(ctx context.Context) ([]Change, error) {
+	out, err := r.run(ctx, "status", "--porcelain=v1", "-z", "-uall", "--no-renames")
+	if err != nil {
+		return nil, err
+	}
+	var changes []Change
+	for _, entry := range splitZ(out) {
+		if len(entry) < 4 {
+			continue
+		}
+		changes = append(changes, Change{Path: entry[3:], Staged: entry[0] != ' ' && entry[0] != '?'})
+	}
+	return changes, nil
 }
 
 // Uncommitted lists the files with uncommitted changes, untracked ones included, as slash
 // paths relative to the repo. It does not touch the index.
 func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
-	out, err := run(ctx, repo, "status", "--porcelain=v1", "-z", "-uall")
+	changes, err := Repo{Dir: repo}.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	paths := map[string]bool{}
-	entries := strings.Split(string(out), "\x00")
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
-		if len(entry) < 4 {
-			continue
-		}
-		paths[entry[3:]] = true
-		// A rename or copy is followed by the path it came from.
-		if entry[0] == 'R' || entry[0] == 'C' {
-			i++
-			if i < len(entries) && entries[i] != "" {
-				paths[entries[i]] = true
-			}
-		}
+	paths := make(map[string]bool, len(changes))
+	for _, c := range changes {
+		paths[c.Path] = true
 	}
 	return paths, nil
+}
+
+// Head is the commit HEAD points at, or "" outside a repository and before the first commit.
+func Head(ctx context.Context, repo string) string {
+	head, err := Repo{Dir: repo}.Resolve(ctx, "HEAD")
+	if err != nil {
+		return ""
+	}
+	return head
+}
+
+// Branch is the branch HEAD is on, or "" for a detached HEAD.
+func (r Repo) Branch(ctx context.Context) (string, error) {
+	branch, err := r.text(ctx, "symbolic-ref", "-q", "--short", "HEAD")
+	if ExitCode(err) == 1 {
+		return "", nil
+	}
+	return branch, err
+}
+
+// Upstream is where a branch pulls from: the remote, the branch's ref on that remote, and the
+// local ref that tracks it.
+type Upstream struct {
+	Remote   string
+	Merge    string
+	Tracking string
+}
+
+// Upstream reads the upstream of branch. ok is false when it has none, or when it is a local
+// branch.
+func (r Repo) Upstream(ctx context.Context, branch string) (Upstream, bool, error) {
+	remote, err := r.config(ctx, "branch."+branch+".remote")
+	if err != nil || remote == "" || remote == "." {
+		return Upstream{}, false, err
+	}
+	merge, err := r.config(ctx, "branch."+branch+".merge")
+	if err != nil || merge == "" {
+		return Upstream{}, false, err
+	}
+	tracking, err := r.text(ctx, "rev-parse", "--symbolic-full-name", branch+"@{upstream}")
+	if ExitCode(err) == 128 {
+		return Upstream{}, false, nil
+	}
+	if err != nil || !strings.HasPrefix(tracking, "refs/remotes/") {
+		return Upstream{}, false, err
+	}
+	return Upstream{Remote: remote, Merge: merge, Tracking: tracking}, true, nil
+}
+
+func (r Repo) config(ctx context.Context, key string) (string, error) {
+	value, err := r.text(ctx, "config", "--get", key)
+	if ExitCode(err) == 1 {
+		return "", nil
+	}
+	return value, err
+}
+
+// Operation is a git command left half done in the checkout.
+type Operation string
+
+const (
+	NoOperation Operation = ""
+	Merge       Operation = "merge"
+	Rebase      Operation = "rebase"
+	CherryPick  Operation = "cherry-pick"
+	Revert      Operation = "revert"
+)
+
+// InProgress names a merge, rebase, cherry-pick or revert that is in progress.
+func (r Repo) InProgress(ctx context.Context) (Operation, error) {
+	markers := []struct {
+		file string
+		op   Operation
+	}{
+		{"MERGE_HEAD", Merge},
+		{"rebase-merge", Rebase},
+		{"rebase-apply", Rebase},
+		{"CHERRY_PICK_HEAD", CherryPick},
+		{"REVERT_HEAD", Revert},
+	}
+	for _, m := range markers {
+		found, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", m.file)
+		if err != nil {
+			return NoOperation, err
+		}
+		if _, err := os.Lstat(found); err == nil {
+			return m.op, nil
+		}
+	}
+	return NoOperation, nil
+}
+
+// Resolve turns a revision into a full commit hash.
+func (r Repo) Resolve(ctx context.Context, rev string) (string, error) {
+	return r.text(ctx, "rev-parse", "-q", "--verify", "--end-of-options", rev+"^{commit}")
+}
+
+// AheadBehind counts the commits in local and not in upstream, and the other way round.
+func (r Repo) AheadBehind(ctx context.Context, local, upstream string) (ahead, behind int, err error) {
+	out, err := r.text(ctx, "rev-list", "--left-right", "--count", "--end-of-options", local+"..."+upstream)
+	if err != nil {
+		return 0, 0, err
+	}
+	left, right, ok := strings.Cut(out, "\t")
+	if !ok {
+		return 0, 0, fmt.Errorf("git rev-list --count printed %q", out)
+	}
+	if ahead, err = strconv.Atoi(left); err != nil {
+		return 0, 0, err
+	}
+	behind, err = strconv.Atoi(right)
+	return ahead, behind, err
+}
+
+// ChangedPaths lists every file whose content differs between two commits. A rename counts as
+// a deletion and an addition, so both paths are listed.
+func (r Repo) ChangedPaths(ctx context.Context, from, to string) ([]string, error) {
+	out, err := r.run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--no-commit-id", "--end-of-options", from, to)
+	if err != nil {
+		return nil, err
+	}
+	return splitZ(out), nil
+}
+
+// Show reads a file as it is in a commit or tree. ok is false when there is no such file.
+func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool, err error) {
+	object := rev + ":" + file
+	if _, err := r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", object); err != nil {
+		if ExitCode(err) == 1 {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	data, err = r.run(ctx, "cat-file", "blob", object)
+	return data, err == nil, err
+}
+
+// Commit commits paths as they are in the working tree, and nothing else, without signing:
+// a run nobody watches cannot answer a key prompt. When the commit fails, the paths are
+// unstaged again, so a later run does not take them for the owner's staging.
+func (r Repo) Commit(ctx context.Context, message string, paths ...string) (string, error) {
+	// Literal pathspecs keep a skill name from acting as a pattern.
+	specs := make([]string, 0, len(paths))
+	for _, p := range paths {
+		specs = append(specs, ":(literal)"+p)
+	}
+	if _, err := r.run(ctx, append([]string{"add", "-A", "--"}, specs...)...); err != nil {
+		return "", err
+	}
+	if _, err := r.run(ctx, append([]string{"commit", "-q", "--no-gpg-sign", "-m", message, "--only", "--"}, specs...)...); err != nil {
+		if _, resetErr := r.run(ctx, append([]string{"reset", "-q", "--"}, specs...)...); resetErr != nil {
+			return "", errors.Join(err, resetErr)
+		}
+		return "", err
+	}
+	return r.Resolve(ctx, "HEAD")
+}
+
+// Busy says whether another git command holds the index.
+func (r Repo) Busy(ctx context.Context) bool {
+	lock, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(lock)
+	return err == nil
+}
+
+// TestMerge merges two commits without touching the working tree or the index. It returns the
+// merged tree, or the files in conflict.
+func (r Repo) TestMerge(ctx context.Context, ours, theirs string) (tree string, conflicts []string, err error) {
+	out, err := r.run(ctx, "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--end-of-options", ours, theirs)
+	fields := splitZ(out)
+	switch {
+	case len(fields) == 0 && err == nil:
+		return "", nil, errors.New("git merge-tree printed no tree")
+	case err == nil:
+		return fields[0], nil, nil
+	case ExitCode(err) == 1 && len(fields) > 1:
+		return "", fields[1:], nil
+	}
+	return "", nil, err
+}
+
+// CommitTree makes a commit of tree with the given parents, without signing it.
+func (r Repo) CommitTree(ctx context.Context, tree, message string, parents ...string) (string, error) {
+	args := []string{"commit-tree", "--no-gpg-sign", "-m", message}
+	for _, p := range parents {
+		args = append(args, "-p", p)
+	}
+	return r.text(ctx, append(args, tree)...)
+}
+
+// FastForward moves the branch and the working tree to commit, which must descend from HEAD.
+// Git refuses when a local change is in the way; nothing is stashed and no merge is opened.
+func (r Repo) FastForward(ctx context.Context, commit string) error {
+	_, err := r.run(ctx, "merge", "-q", "--ff-only", "--no-autostash", "--no-stat", commit)
+	return err
+}
+
+// Fetch updates the remote-tracking refs of remote.
+func (r Repo) Fetch(ctx context.Context, remote string) error {
+	extra, err := r.networkEnv(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = r.runWith(ctx, networkTimeout, extra, "fetch", "-q", "--no-recurse-submodules", "--end-of-options", remote)
+	return err
+}
+
+// Push sends commit to ref on remote.
+func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
+	extra, err := r.networkEnv(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = r.runWith(ctx, networkTimeout, extra, "push", "-q", "--recurse-submodules=no", "--end-of-options", remote, commit+":"+ref)
+	return err
+}
+
+// networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a
+// host key. The owner's ssh command and its arguments are kept, with BatchMode added, when it
+// is OpenSSH; any other program, such as plink, is left as it is and the timeout stops it.
+func (r Repo) networkEnv(ctx context.Context) ([]string, error) {
+	command := os.Getenv("GIT_SSH_COMMAND")
+	if command == "" {
+		configured, err := r.config(ctx, "core.sshCommand")
+		if err != nil {
+			return nil, err
+		}
+		command = configured
+	}
+	if program := os.Getenv("GIT_SSH"); command == "" && program != "" {
+		command = "'" + strings.ReplaceAll(program, "'", `'\''`) + "'"
+	}
+	if command == "" {
+		command = "ssh"
+	}
+	if !isOpenSSH(command) {
+		return nil, nil
+	}
+	return []string{"GIT_SSH_COMMAND=" + command + " -o BatchMode=yes"}, nil
+}
+
+// isOpenSSH says whether a shell command starts with a program called ssh.
+func isOpenSSH(command string) bool {
+	command = strings.TrimSpace(command)
+	program, _, _ := strings.Cut(command, " ")
+	for _, quote := range []string{`"`, "'"} {
+		if rest, quoted := strings.CutPrefix(command, quote); quoted {
+			program, _, _ = strings.Cut(rest, quote)
+		}
+	}
+	name := strings.ToLower(path.Base(filepath.ToSlash(program)))
+	return name == "ssh" || name == "ssh.exe"
+}
+
+func splitZ(out []byte) []string {
+	var fields []string
+	for field := range strings.SplitSeq(string(out), "\x00") {
+		if field != "" {
+			fields = append(fields, field)
+		}
+	}
+	return fields
 }
