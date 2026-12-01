@@ -18,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // machine is a home folder and a checkout, both temporary.
@@ -360,12 +361,89 @@ func TestAnInterruptedApplyStopsAtTheNextPhaseAndKeepsTheLinksItMade(t *testing.
 	if st.Apply == nil || st.Apply.Error == "" || len(st.Links) == 0 {
 		t.Errorf("the state after an interrupted apply: %+v", st)
 	}
-	if fileExists(filepath.Join(m.home, ".agents", "skills", "alpha")) || strings.Contains(m.read("log"), "after") {
-		t.Error("an interrupted apply went on to the skill links or the after-link steps")
+	if !fileExists(filepath.Join(m.home, ".agents", "skills", "alpha")) {
+		t.Error("an interrupt during linking stopped the skill links")
+	}
+	if strings.Contains(m.read("log"), "after") {
+		t.Error("an interrupted apply went on to the after-link steps")
 	}
 	m.apply(apply.Options{})
 	if st, _ := state.Open(m.home).Load(); st.Apply.Error != "" || !strings.Contains(m.read("log"), "after") {
 		t.Errorf("the next apply did not finish: %+v", st.Apply)
+	}
+}
+
+func TestAnInterruptWhileAnAppsFileIsAdoptedStillRestoresItsLink(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	target := filepath.Join(m.home, ".config", "app", "settings.json")
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(`{"theme": "light"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Print = func(_ apply.Level, label, _ string) {
+		if label == "file" {
+			cancel()
+		}
+	}
+	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+		t.Error("an interrupted apply succeeded")
+	}
+	if got := m.read(".config/app/settings.json"); got != `{"theme": "light"}` {
+		t.Errorf("the app's file reads %q after the interrupt", got)
+	}
+	if st, _ := state.Open(m.home).Load(); st.Apply == nil || st.Apply.Error == "" {
+		t.Errorf("the interrupted apply was saved as %+v", st.Apply)
+	}
+	if strings.Count(m.read("log"), "after") != 1 {
+		t.Error("the interrupted apply ran the after-link steps")
+	}
+}
+
+func TestAnUnattendedRunInterruptedBeforeItHoldsBackLinksNoSkill(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	m.write("common/settings.json.template", `{"model": "draft", "theme": "dark"}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Print = func(_ apply.Level, label, _ string) {
+		if label == "held" {
+			cancel()
+		}
+	}
+	report, err := apply.Run(ctx, env, apply.Options{Unattended: true})
+	if err == nil || len(report.HeldBack) == 0 {
+		t.Errorf("held back %v, error %v", report.HeldBack, err)
+	}
+	if fileExists(filepath.Join(m.home, ".agents", "skills", "alpha")) {
+		t.Error("a cancelled run linked a skill")
+	}
+}
+
+func TestAnApplyThatFailsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testing.T) {
+	m := newMachine(t)
+	env := m.env("main")
+	other := env
+	env.Print = func(_ apply.Level, label, _ string) {
+		if label == "profile" {
+			if _, err := apply.Run(context.Background(), other, apply.Options{}); err != nil {
+				t.Fatal(err)
+			}
+			m.write(values.File, "[not yaml")
+		}
+	}
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err == nil {
+		t.Fatal("an apply with broken values succeeded")
+	}
+	if st, _ := state.Open(m.home).Load(); len(st.Links) == 0 {
+		t.Error("the failed apply erased the link records the other apply saved")
 	}
 }
 

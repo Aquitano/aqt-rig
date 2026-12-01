@@ -82,20 +82,21 @@ type run struct {
 	// applies even if the checkout moves while it runs.
 	head   string
 	report Report
-	// made are the links aqt-rig made, as of the last phase that ran.
-	made []state.Link
+	// made are the links aqt-rig made. They replace the saved records only once linked, so a run
+	// that stops earlier keeps the records another run saved meanwhile.
+	made   []state.Link
+	linked bool
 }
 
 // Run applies the checkout to the machine. An error means the run stopped before it finished,
-// or was interrupted between two phases, and is saved as the last apply's result; failures of
-// single steps, files or links are in the report.
+// or was interrupted, and is saved as the last apply's result; failures of single steps, files
+// or links are in the report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo)}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
 	}
-	r.made = r.before.Links
 	err = r.run()
 	if opts.DryRun || errors.Is(err, ErrUnknownFile) {
 		return r.report, err
@@ -107,7 +108,13 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if err != nil {
 		result.Error = err.Error()
 	}
-	if saveErr := r.store.Update(func(st *state.State) { st.Links, st.Apply = r.made, result }); saveErr != nil {
+	save := func(st *state.State) {
+		st.Apply = result
+		if r.linked {
+			st.Links = r.made
+		}
+	}
+	if saveErr := r.store.Update(save); saveErr != nil {
 		return r.report, errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
 	}
 	return r.report, err
@@ -123,6 +130,9 @@ func (r *run) run() error {
 	case len(held) > 0:
 		r.report.HeldBack = held
 		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", joined(held)))
+		if err := r.interrupted(); err != nil {
+			return err
+		}
 		r.skills()
 		return r.interrupted()
 	case err != nil:
@@ -141,17 +151,18 @@ func (r *run) run() error {
 	if opts.Unattended {
 		runner.Limits = steps.Unattended
 	}
-	var outcomes []generated.Outcome
 	linkFailed := false
 	phases := []func(){
 		func() { r.steps(runner.Run(ctx, plan.Install, opts.DryRun)) },
-		func() { outcomes = r.generated(plan, variables, overwrite) },
+		// Generated files, links and skill links share work, such as an app's file that moves into
+		// out/ and gets its link back, so an interrupt waits until all three are done.
 		func() {
+			outcomes := r.generated(plan, variables, overwrite)
 			var results []links.Result
 			results, linkFailed = r.links(plan, outcomes)
-			r.made = links.Made(results, r.before.Links)
+			r.made, r.linked = links.Made(results, r.before.Links), true
+			r.skills()
 		},
-		r.skills,
 		func() {
 			if linkFailed {
 				r.print(Warn, "after", "after-link steps skipped, linking failed")
