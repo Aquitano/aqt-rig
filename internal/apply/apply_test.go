@@ -1,0 +1,429 @@
+package apply_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// machine is a home folder and a checkout, both temporary.
+type machine struct {
+	t     *testing.T
+	home  string
+	repo  string
+	os    config.OS
+	lines []string
+}
+
+const settings = `{"model": "opus", "theme": "dark"}`
+
+func newMachine(t *testing.T) *machine {
+	t.Helper()
+	system, err := config.CurrentOS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{t: t, home: t.TempDir(), repo: links.Canonical(t.TempDir()), os: system}
+	m.write("common/main.yaml", fmt.Sprintf("os: %s\ninclude: [common]\n", system))
+	m.write("common/other.yaml", fmt.Sprintf("os: %s\ninclude: [common, extra]\n", system))
+	m.write("common/config.yaml", `clean: ['~']
+link: {~/.tool.conf: tool.conf}
+generate: {~/.gitconfig: gitconfig.template, ~/.config/app/settings.json: settings.json.template}
+install: [{name: early, check: 'false', run: 'echo install >> "$HOME/log"'}]
+after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.gitconfig" && test -e "$HOME/.agents/skills/alpha" && echo after >> "$HOME/log"'}]
+`)
+	m.write("extra/config.yaml", "link: {~/.extra.conf: extra.conf}\n")
+	m.write("extra/extra.conf", "extra\n")
+	m.write("common/tool.conf", "tool\n")
+	m.write("common/gitconfig.template", "[user]\n  name = {{ user }}\n")
+	m.write("common/settings.json.template", settings)
+	m.write("common/agents/skills/alpha/SKILL.md", "# alpha\n")
+	m.write("common/agents/skill-profiles.json", `{"agents": {"exclude": []}, "claude": {"exclude": []}}`)
+	m.write(".gitignore", "out/\n")
+	return m
+}
+
+func (m *machine) write(path, text string) {
+	m.t.Helper()
+	file := filepath.Join(m.repo, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *machine) read(path string) string {
+	m.t.Helper()
+	data, err := os.ReadFile(filepath.Join(m.home, filepath.FromSlash(path)))
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func (m *machine) env(profile string) apply.Env {
+	m.lines = nil
+	return apply.Env{
+		Home: m.home, Repo: m.repo, OS: m.os, Profile: profile,
+		Getenv:  func(name string) string { return map[string]string{"USER": "tester", "PATH": os.Getenv("PATH")}[name] },
+		Environ: os.Environ(), Stdout: io.Discard, Stderr: io.Discard,
+		Print: func(_ apply.Level, label, text string) { m.lines = append(m.lines, label+" "+text) },
+		Now:   func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
+	}
+}
+
+func (m *machine) apply(opts apply.Options) apply.Report {
+	m.t.Helper()
+	report, err := apply.Run(context.Background(), m.env("main"), opts)
+	if err != nil {
+		m.t.Fatalf("apply: %v", err)
+	}
+	return report
+}
+
+func (m *machine) git(args ...string) {
+	m.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", m.repo, "-c", "commit.gpgsign=false"}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		m.t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+func (m *machine) commitAll() {
+	m.t.Helper()
+	m.git("init", "-q", "-b", "main")
+	m.git("add", "-A")
+	m.git("commit", "-q", "-m", "base")
+}
+
+// isolateGit keeps the owner's git config, and its signing, out of the tests.
+func isolateGit(t *testing.T) {
+	t.Helper()
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(config, []byte("[user]\n name = test\n email = test@example.test\n[core]\n autocrlf = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func (m *machine) printed(text string) bool {
+	return slices.ContainsFunc(m.lines, func(line string) bool { return strings.Contains(line, text) })
+}
+
+func TestPhasesRunInOrder(t *testing.T) {
+	m := newMachine(t)
+	report := m.apply(apply.Options{})
+	if len(report.Failed) > 0 {
+		t.Fatalf("failed: %v\n%s", report.Failed, strings.Join(m.lines, "\n"))
+	}
+	if log := m.read("log"); log != "install\nafter\n" {
+		t.Errorf("log = %q; the after-link step must see the generated link and the skill link", log)
+	}
+	if m.read(".gitconfig") != "[user]\n  name = tester\n" || m.read(".tool.conf") != "tool\n" {
+		t.Errorf("gitconfig %q, tool.conf %q", m.read(".gitconfig"), m.read(".tool.conf"))
+	}
+	if !m.printed("links 3 in place") && !m.printed("~/.tool.conf: created") {
+		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestADryRunWritesNothing(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	if err := os.Symlink(filepath.Join(m.repo, "gone"), filepath.Join(m.home, "dead")); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, m.home, m.repo)
+	report := m.apply(apply.Options{DryRun: true})
+	if after := snapshot(t, m.home, m.repo); !reflect.DeepEqual(before, after) {
+		t.Errorf("a dry run changed files:\nbefore %v\nafter  %v", before, after)
+	}
+	m.commitAll()
+	before = snapshot(t, m.home)
+	m.apply(apply.Options{DryRun: true, Unattended: true})
+	if after := snapshot(t, m.home); !reflect.DeepEqual(before, after) {
+		t.Error("an unattended dry run changed files")
+	}
+	for _, want := range []string{"early: would run", "gitconfig: would be created", "~/.gitconfig: would be created", "~/dead: dead link would be removed", "agents: 0 linked, 1 to link"} {
+		if !m.printed(want) {
+			t.Errorf("the plan does not say %q:\n%s", want, strings.Join(m.lines, "\n"))
+		}
+	}
+	if len(report.Failed) > 0 {
+		t.Errorf("failed: %v", report.Failed)
+	}
+}
+
+func TestAFailedStepDoesNotStopTheOthersAndIsRecorded(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/config.yaml", `install:
+  - {name: broken, check: 'false', run: 'exit 1'}
+  - {name: fine, check: 'false', run: 'touch "$HOME/fine"'}
+`)
+	report := m.apply(apply.Options{})
+	if !reflect.DeepEqual(report.Failed, []string{"broken"}) || !fileExists(filepath.Join(m.home, "fine")) {
+		t.Errorf("failed %v, the next step ran: %v", report.Failed, fileExists(filepath.Join(m.home, "fine")))
+	}
+	st, _ := state.Open(m.home).Load()
+	if st.Apply == nil || !reflect.DeepEqual(st.Apply.Failed, []string{"broken"}) {
+		t.Errorf("state = %+v", st.Apply)
+	}
+}
+
+func TestAnAppsRealFileIsMovedIntoOutAndTheLinkRestored(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	home := filepath.Join(m.home, ".gitconfig")
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(home, []byte("written by an app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report := m.apply(apply.Options{})
+	if _, isLink := links.Target(home); !isLink || m.read(".gitconfig") != "written by an app\n" || len(report.Failed) > 0 {
+		t.Errorf("link restored %v, content %q, failed %v", isLink, m.read(".gitconfig"), report.Failed)
+	}
+	if !m.printed("gitconfig: changed by an app, kept") {
+		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
+	m := newMachine(t)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if m.read(".extra.conf") != "extra\n" {
+		t.Fatal("the first profile's link is missing")
+	}
+	m.apply(apply.Options{})
+	if fileExists(filepath.Join(m.home, ".extra.conf")) {
+		t.Error("the link only the old profile made is still there")
+	}
+	if m.read(".tool.conf") != "tool\n" {
+		t.Error("a link both profiles make was removed")
+	}
+}
+
+func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	m.commitAll()
+	if err := os.WriteFile(filepath.Join(m.home, ".tool.conf"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := m.env("main")
+	env.Prompter = refuse{t}
+	report, err := apply.Run(context.Background(), env, apply.Options{Unattended: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(report.Failed, "gitconfig") {
+		t.Errorf("a file waiting for a value did not fail: %v", report.Failed)
+	}
+	if m.read(".tool.conf") != "mine\n" || !slices.Contains(report.Failed, "~/.tool.conf") {
+		t.Errorf("file %q, failed %v", m.read(".tool.conf"), report.Failed)
+	}
+	if fileExists(filepath.Join(m.home, "log")) && strings.Contains(m.read("log"), "after") {
+		t.Error("after-link steps ran although linking failed")
+	}
+}
+
+// Scenario 24 of sim/sim.py.
+func TestDraftTemplate(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.write("common/settings.json.template", `{"model": "draft", "theme": "dark"}`)
+	if err := os.RemoveAll(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	report := m.apply(apply.Options{Unattended: true})
+	if !strings.Contains(m.read(".config/app/settings.json"), `"opus"`) {
+		t.Errorf("an unattended run rendered a template with uncommitted changes: %s", m.read(".config/app/settings.json"))
+	}
+	if !reflect.DeepEqual(report.HeldBack, []string{"common/settings.json.template"}) {
+		t.Errorf("held back = %v", report.HeldBack)
+	}
+	if strings.Count(m.read("log"), "install") != 1 {
+		t.Error("an unattended run ran a step while holding back")
+	}
+	if !fileExists(filepath.Join(m.home, ".agents", "skills", "alpha", "SKILL.md")) {
+		t.Error("an unattended run that held back did not link skills")
+	}
+	st, _ := state.Open(m.home).Load()
+	if st.Apply == nil || len(st.Apply.HeldBack) == 0 {
+		t.Errorf("the hold-back is not recorded: %+v", st.Apply)
+	}
+	m.apply(apply.Options{})
+	if !strings.Contains(m.read(".config/app/settings.json"), `"draft"`) {
+		t.Error("a run from the terminal did not render the draft")
+	}
+}
+
+// Scenario 28 of sim/sim.py.
+func TestDraftConfig(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.write("common/settings.json.template", `{"model": "updated", "theme": "dark"}`)
+	m.git("commit", "-q", "-am", "feat: model")
+	m.write("common/config.yaml", "install: [half written")
+	report := m.apply(apply.Options{Unattended: true})
+	if !reflect.DeepEqual(report.HeldBack, []string{"common/config.yaml"}) || !strings.Contains(m.read(".config/app/settings.json"), `"opus"`) {
+		t.Errorf("held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
+	}
+	m.git("checkout", "--", "common/config.yaml")
+	report = m.apply(apply.Options{Unattended: true})
+	if len(report.HeldBack) > 0 || !strings.Contains(m.read(".config/app/settings.json"), `"updated"`) {
+		t.Errorf("once the edit is gone: held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
+	}
+}
+
+func TestMissingValuesWithoutATerminalFailOnlyThatFile(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	report := m.apply(apply.Options{})
+	if !slices.Contains(report.Failed, "gitconfig") || fileExists(filepath.Join(m.repo, "out", "gitconfig")) {
+		t.Errorf("failed %v", report.Failed)
+	}
+	if !strings.Contains(m.read(".config/app/settings.json"), "opus") {
+		t.Error("one file waiting for values stopped the others")
+	}
+}
+
+// refuse fails the test when anything asks a question.
+type refuse struct{ t *testing.T }
+
+func (r refuse) ReadLine(string) (string, error) {
+	r.t.Error("an unattended run asked a question")
+	return "", io.EOF
+}
+
+func (r refuse) ReadSecret(p string) (string, error) { return r.ReadLine(p) }
+
+func (r refuse) Confirm(p string) (bool, error) {
+	_, err := r.ReadLine(p)
+	return true, err
+}
+
+type prompter struct{ answers []string }
+
+func (p *prompter) ReadLine(string) (string, error) {
+	if len(p.answers) == 0 {
+		return "", io.EOF
+	}
+	answer := p.answers[0]
+	p.answers = p.answers[1:]
+	return answer, nil
+}
+
+func (p *prompter) ReadSecret(prompt string) (string, error) { return p.ReadLine(prompt) }
+
+func (p *prompter) Confirm(string) (bool, error) { return false, nil }
+
+func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	env := m.env("main")
+	env.Prompter = &prompter{answers: []string{"me@example.test"}}
+	report, err := apply.Run(context.Background(), env, apply.Options{})
+	if err != nil || len(report.Failed) > 0 {
+		t.Fatalf("%v %v", err, report.Failed)
+	}
+	if m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
+		t.Errorf("gitconfig = %q", m.read(".gitconfig"))
+	}
+	data, _ := os.ReadFile(filepath.Join(m.repo, "secrets.yaml"))
+	if !strings.Contains(string(data), "git_email: me@example.test") {
+		t.Errorf("secrets.yaml = %q", data)
+	}
+}
+
+func TestOverwriteNeedsAGeneratedFile(t *testing.T) {
+	m := newMachine(t)
+	_, err := apply.Run(context.Background(), m.env("main"), apply.Options{Overwrite: []string{"nope"}})
+	if !errors.Is(err, apply.ErrUnknownFile) {
+		t.Errorf("error = %v", err)
+	}
+	if fileExists(filepath.Join(m.repo, "out")) {
+		t.Error("a run with a bad --overwrite changed something")
+	}
+	m.apply(apply.Options{})
+	m.write("common/gitconfig.template", "new\n")
+	if err := os.WriteFile(filepath.Join(m.repo, "out", "gitconfig"), []byte("app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.apply(apply.Options{Overwrite: []string{"~/.gitconfig"}})
+	if m.read(".gitconfig") != "new\n" {
+		t.Errorf("gitconfig = %q", m.read(".gitconfig"))
+	}
+}
+
+func TestRemindsOfOwnSkillsNotCommitted(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("common/agents/upstream-skills.json", `{"sources": [{"skills": {"copied": "skills/copied"}}]}`)
+	m.write("common/agents/skills/copied/SKILL.md", "# copied\n")
+	m.commitAll()
+	m.write("common/agents/skills/alpha/SKILL.md", "# alpha, edited\n")
+	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
+	m.write("common/agents/skills/copied/SKILL.md", "# copied, edited\n")
+	m.apply(apply.Options{})
+	if !m.printed("2 own skills not committed; aqt-rig sync pushes them") {
+		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func snapshot(t *testing.T, roots ...string) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				found[path] = "folder"
+				return nil
+			}
+			target, _ := os.Readlink(path)
+			found[path] = fmt.Sprintf("%v %d %v %s", info.Mode(), info.Size(), info.ModTime().UnixNano(), target)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return found
+}
