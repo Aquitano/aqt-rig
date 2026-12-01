@@ -300,8 +300,11 @@ func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool,
 
 // Commit commits paths as they are in the working tree, and nothing else, without signing:
 // a run nobody watches cannot answer a key prompt. When the commit fails, the paths are
-// unstaged again, so a later run does not take them for the owner's staging.
+// unstaged again, so a later run does not take them for the owner's staging. An interrupt does
+// not stop it: git killed while it holds the index lock leaves the lock behind, and the reset
+// and every later git command would fail on it. Each call keeps its timeout.
 func (r Repo) Commit(ctx context.Context, message string, paths ...string) (string, error) {
+	ctx = context.WithoutCancel(ctx)
 	// Literal pathspecs keep a skill name from acting as a pattern.
 	specs := make([]string, 0, len(paths))
 	for _, p := range paths {

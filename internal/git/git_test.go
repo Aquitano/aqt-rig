@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/git"
 )
@@ -81,6 +82,34 @@ func TestFetchNeverAsksButUsesTheOwnersCredentialHelper(t *testing.T) {
 	_ = repo.Fetch(context.Background(), "origin")
 	if !strings.Contains(read(helped), "get") || !authorized.Load() || read(asked) != "" {
 		t.Errorf("the owner's credential helper: called %q, credentials sent %v, askpass %q", read(helped), authorized.Load(), read(asked))
+	}
+}
+
+func TestACommitInterruptedDuringItsHookLeavesNothingStaged(t *testing.T) {
+	repo := newRepo(t, "unused")
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	hook := filepath.Join(repo.Dir, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nsleep 1\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, "SKILL.md"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := repo.Commit(ctx, "sync", "SKILL.md"); err == nil {
+		t.Fatal("a commit whose hook failed succeeded")
+	}
+	if staged := git("diff", "--cached", "--name-only"); staged != "" {
+		t.Errorf("staged after the interrupted commit: %q", staged)
 	}
 }
 
