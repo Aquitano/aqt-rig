@@ -301,6 +301,19 @@ func TestDraftConfig(t *testing.T) {
 	}
 }
 
+func TestAnApplyThatStopsReplacesTheLastResult(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	m.write("common/main.yaml", "os: [not an os]\n")
+	if _, err := apply.Run(context.Background(), m.env("main"), apply.Options{}); err == nil {
+		t.Fatal("a broken profile applied")
+	}
+	st, _ := state.Open(m.home).Load()
+	if st.Apply == nil || st.Apply.Error == "" || len(st.Links) == 0 {
+		t.Errorf("the state after an apply that stopped: %+v", st)
+	}
+}
+
 func TestMissingValuesWithoutATerminalFailOnlyThatFile(t *testing.T) {
 	m := newMachine(t)
 	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")

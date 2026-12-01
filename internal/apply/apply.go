@@ -81,14 +81,30 @@ type run struct {
 	report Report
 }
 
-// Run applies the checkout to the machine. An error means the run could not start; failures of
-// single steps, files or links are in the report.
+// Run applies the checkout to the machine. An error means the run stopped before it finished,
+// and is saved as the last apply's result; failures of single steps, files or links are in the
+// report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home)}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
 	}
+	report, err := r.run()
+	if err == nil || opts.DryRun || errors.Is(err, ErrUnknownFile) {
+		return report, err
+	}
+	saveErr := r.store.Update(func(st *state.State) {
+		st.Apply = &state.ApplyResult{At: env.Now(), Unattended: opts.Unattended, Head: git.Head(ctx, env.Repo), Error: err.Error()}
+	})
+	if saveErr != nil {
+		return report, errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+	}
+	return report, err
+}
+
+func (r *run) run() (Report, error) {
+	env, opts, ctx := r.env, r.opts, r.ctx
 	plan, err := config.Load(env.Repo, env.Profile, env.OS)
 	held, heldErr := r.heldBack(plan, err)
 	switch {
@@ -190,10 +206,11 @@ func (r *run) finish(made []state.Link) (Report, error) {
 	if r.opts.DryRun {
 		return r.report, nil
 	}
-	after := r.before
-	after.Links = made
-	after.Apply = &state.ApplyResult{At: r.env.Now(), Unattended: r.opts.Unattended, Failed: r.report.Failed, HeldBack: r.report.HeldBack}
-	if err := r.store.Save(after); err != nil {
+	result := &state.ApplyResult{
+		At: r.env.Now(), Unattended: r.opts.Unattended, Head: git.Head(r.ctx, r.env.Repo),
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack,
+	}
+	if err := r.store.Update(func(st *state.State) { st.Links, st.Apply = made, result }); err != nil {
 		return r.report, fmt.Errorf("save the state: %w", err)
 	}
 	return r.report, nil

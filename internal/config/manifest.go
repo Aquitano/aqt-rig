@@ -19,6 +19,12 @@ func CopiedSkills(repo string, rig Rig) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseCopiedSkills(path, data)
+}
+
+// ParseCopiedSkills reads the names of copied skills from a manifest's content. Path names the
+// manifest in errors.
+func ParseCopiedSkills(path string, data []byte) (map[string]bool, error) {
 	var manifest struct {
 		Sources []struct {
 			Skills map[string]string `json:"skills"`
