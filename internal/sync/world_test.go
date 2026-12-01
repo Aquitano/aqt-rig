@@ -45,6 +45,8 @@ type world struct {
 	pc     *machine
 	mac    *machine
 	devbox *machine
+	// clock is the one time every fixture date is counted back from.
+	clock  time.Time
 	writes int
 }
 
@@ -76,7 +78,7 @@ func setup(t *testing.T) *world {
 	t.Helper()
 	base := links.Canonical(t.TempDir())
 	isolateGit(t, base)
-	w := &world{t: t, base: base, remote: filepath.Join(base, "remote.git")}
+	w := &world{t: t, base: base, remote: filepath.Join(base, "remote.git"), clock: time.Now()}
 	gitIn(t, base, "init", "-q", "--bare", "remote.git")
 	newMachine := func(name string) *machine {
 		m := &machine{w: w, name: name, repo: filepath.Join(base, name, "repo"), home: filepath.Join(base, name, "home")}
@@ -152,9 +154,9 @@ func (m *machine) commitAll(message string) {
 	m.git("commit", "-q", "-m", message)
 }
 
-// write writes a file in the checkout, dated age before now. Every write also gets its own
-// second, because on Windows git takes a file of equal size and time for unchanged. The
-// folders up to the checkout get the same date, as the model's writes do.
+// write writes a file in the checkout, dated age before the world's clock. Every write also
+// gets its own second, because on Windows git takes a file of equal size and time for
+// unchanged. The folders up to the checkout get the same date, as the model's writes do.
 func (m *machine) write(path, text string) {
 	m.w.t.Helper()
 	m.writeAged(path, text, 2*quiet)
@@ -171,7 +173,7 @@ func (m *machine) writeAged(path, text string, age time.Duration) {
 		t.Fatal(err)
 	}
 	m.w.writes += 2
-	stamp := time.Now().Add(-age - time.Duration(m.w.writes)*time.Second)
+	stamp := m.w.clock.Add(-age - time.Duration(m.w.writes)*time.Second)
 	for p := file; p != m.repo; p = filepath.Dir(p) {
 		if err := os.Chtimes(p, stamp, stamp); err != nil {
 			t.Fatal(err)
@@ -183,7 +185,7 @@ func (m *machine) writeAged(path, text string, age time.Duration) {
 func (m *machine) settle(path string) {
 	t := m.w.t
 	t.Helper()
-	stamp := time.Now().Add(-2 * quiet)
+	stamp := m.w.clock.Add(-2 * quiet)
 	err := filepath.WalkDir(filepath.Join(m.repo, filepath.FromSlash(path)), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err

@@ -317,7 +317,7 @@ func (r *run) refused(prefix string, err error) error {
 }
 
 // predictRefusal is a dry run's stand-in for git's refusal: an incoming file with a local
-// change.
+// change, or an ignored file in its place.
 func (r *run) predictRefusal(head, target string) error {
 	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
 	if err != nil {
@@ -326,6 +326,13 @@ func (r *run) predictRefusal(head, target string) error {
 	changes, err := r.repo.Status(r.ctx)
 	if err != nil {
 		return err
+	}
+	ignored, err := r.repo.Ignored(r.ctx)
+	if err != nil {
+		return err
+	}
+	for _, path := range ignored {
+		changes = append(changes, git.Change{Path: path})
 	}
 	var overlap []string
 	for _, c := range changes {
@@ -395,8 +402,15 @@ func (r *run) push() error {
 	return nil
 }
 
+// scopeAfterUpdate reads rig.yaml again, since the update may have changed sync.commit or
+// sync.manifest. A dry run's working tree has not moved, so it keeps the rig.yaml it started
+// with.
 func (r *run) scopeAfterUpdate() (Scope, error) {
-	return ScopeAt(r.ctx, r.repo, r.rig, r.target)
+	rig, err := config.LoadRig(r.env.Apply.Repo)
+	if err != nil {
+		return Scope{}, err
+	}
+	return ScopeAt(r.ctx, r.repo, rig, r.target)
 }
 
 // ScopeAt is the scope push judges by: a skill is copied when the manifest lists it in the

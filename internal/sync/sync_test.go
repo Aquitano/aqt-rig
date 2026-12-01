@@ -100,6 +100,50 @@ func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
 	}
 }
 
+func TestAnIgnoredLocalFileBlocksAnIncomingFileOfTheSameName(t *testing.T) {
+	m := setup(t)
+	if err := os.WriteFile(filepath.Join(m.pc.repo, ".git", "info", "exclude"), []byte("local.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.pc.write("local.txt", "only on this machine\n")
+	m.mac.write("local.txt", "incoming\n")
+	m.mac.commitAll("chore: track local.txt")
+	m.mac.git("push", "-q", "origin", "main")
+	if result := m.pc.syncWith(sync.Options{DryRun: true}); result.State != state.SyncBlocked {
+		t.Errorf("dry run: %s", reason(result))
+	}
+	before := m.pc.snapshot()
+	if result := m.pc.sync(); result.State != state.SyncBlocked || m.pc.snapshot() != before {
+		t.Errorf("real run: %s, local.txt %q", reason(result), m.pc.read("local.txt"))
+	}
+}
+
+func TestThePushFollowsTheManifestAnIncomingRigYAMLNames(t *testing.T) {
+	m := setup(t)
+	m.mac.write("rig.yaml", "sync:\n  branch: main\n  quiet: 10m\n  manifest: copied.json\n")
+	m.mac.write("copied.json", `{"sources": [{"skills": {"own-a": "skills/own-a"}}]}`)
+	m.mac.commitAll("chore: move the manifest; own-a is copied now")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.write(ownA, "own-a PC\n")
+	result := m.pc.sync()
+	if result.Pushed != 0 || strings.Contains(m.pc.git("show", "origin/main:"+ownA), "own-a PC") {
+		t.Errorf("a skill the new manifest lists as copied was pushed: %+v", result)
+	}
+}
+
+func TestThePushSendsNoTagsWhateverTheOwnersConfigSays(t *testing.T) {
+	pc := setup(t).pc
+	pc.git("config", "push.followTags", "true")
+	pc.git("tag", "-a", "-m", "local only", "local-only")
+	pc.write(ownA, "own-a PC\n")
+	if result := pc.sync(); result.Pushed != 1 {
+		t.Fatalf("the skill was not pushed: %+v", result)
+	}
+	if tags := gitIn(t, pc.w.remote, "tag", "--list"); tags != "" {
+		t.Errorf("the push published tags: %s", tags)
+	}
+}
+
 func TestGitBusyDuringTheUpdateIsAnError(t *testing.T) {
 	m := setup(t)
 	m.pc.write(ownA, "own-a PC\n")
