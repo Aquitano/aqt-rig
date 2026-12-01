@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -72,24 +73,57 @@ type terminalPrompter struct {
 	out    io.Writer
 }
 
-func (t terminalPrompter) ReadLine(prompt string) (string, error) {
-	fmt.Fprint(t.out, prompt)
-	line, err := t.reader.ReadString('\n')
+func (t terminalPrompter) ReadLine(ctx context.Context, prompt string) (string, error) {
+	line, err := t.ask(ctx, prompt, func() (string, error) { return t.reader.ReadString('\n') })
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
-func (t terminalPrompter) ReadSecret(prompt string) (string, error) {
-	fmt.Fprint(t.out, prompt)
-	secret, err := term.ReadPassword(t.fd)
+func (t terminalPrompter) ReadSecret(ctx context.Context, prompt string) (string, error) {
+	echoing, err := term.GetState(t.fd)
+	if err != nil {
+		return "", err
+	}
+	secret, err := t.ask(ctx, prompt, func() (string, error) {
+		secret, err := term.ReadPassword(t.fd)
+		return string(secret), err
+	})
+	if ctx.Err() != nil {
+		// The abandoned read leaves echo off, and the terminal would stay so after aqt-rig ends.
+		_ = term.Restore(t.fd, echoing)
+	}
 	fmt.Fprintln(t.out)
-	return string(secret), err
+	return secret, err
 }
 
-func (t terminalPrompter) Confirm(question string) (bool, error) {
-	answer, err := t.ReadLine(question)
+// ask prints prompt and returns what read returns, or the context's error as soon as the
+// context ends. A read from a terminal cannot be stopped, so it is left to end with the process.
+func (t terminalPrompter) ask(ctx context.Context, prompt string, read func() (string, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	fmt.Fprint(t.out, prompt)
+	type answer struct {
+		text string
+		err  error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		text, err := read()
+		answered <- answer{text, err}
+	}()
+	select {
+	case a := <-answered:
+		return a.text, a.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (t terminalPrompter) Confirm(ctx context.Context, question string) (bool, error) {
+	answer, err := t.ReadLine(ctx, question)
 	if err != nil {
 		return false, err
 	}

@@ -3,6 +3,7 @@
 package values
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -109,9 +110,9 @@ func User(getenv func(string) string) string {
 
 // Prompter reads answers at a terminal. ReadSecret does not echo what is typed.
 type Prompter interface {
-	ReadLine(prompt string) (string, error)
-	ReadSecret(prompt string) (string, error)
-	Confirm(question string) (bool, error)
+	ReadLine(ctx context.Context, prompt string) (string, error)
+	ReadSecret(ctx context.Context, prompt string) (string, error)
+	Confirm(ctx context.Context, question string) (bool, error)
 }
 
 // ErrCancelled is an answer the person cancelled; nothing was saved.
@@ -119,7 +120,7 @@ var ErrCancelled = errors.New("cancelled, so nothing was saved")
 
 // Ask asks for each value, showing the comment above it in secrets.yaml.example, and appends
 // the answers to secrets.yaml. A cancelled prompt saves nothing.
-func Ask(repo string, names []string, prompter Prompter, out io.Writer) (map[string]string, error) {
+func Ask(ctx context.Context, repo string, names []string, prompter Prompter, out io.Writer) (map[string]string, error) {
 	hints, err := hints(filepath.Join(repo, Example))
 	if err != nil {
 		return nil, err
@@ -133,7 +134,7 @@ func Ask(repo string, names []string, prompter Prompter, out io.Writer) (map[str
 		if IsSecret(name) {
 			read = prompter.ReadSecret
 		}
-		answer, err := read(name + ": ")
+		answer, err := read(ctx, name+": ")
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrCancelled, err)
 		}

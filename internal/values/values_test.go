@@ -2,6 +2,7 @@ package values_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -19,7 +20,7 @@ type prompter struct {
 	secret  []string
 }
 
-func (p *prompter) ReadLine(string) (string, error) {
+func (p *prompter) ReadLine(context.Context, string) (string, error) {
 	if len(p.answers) == 0 {
 		return "", io.EOF
 	}
@@ -28,12 +29,12 @@ func (p *prompter) ReadLine(string) (string, error) {
 	return answer, nil
 }
 
-func (p *prompter) ReadSecret(prompt string) (string, error) {
+func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error) {
 	p.secret = append(p.secret, prompt)
-	return p.ReadLine(prompt)
+	return p.ReadLine(ctx, prompt)
 }
 
-func (p *prompter) Confirm(string) (bool, error) { return false, nil }
+func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
 
 func TestProfileVarsWinOverMachineValues(t *testing.T) {
 	got := values.Variables(config.Linux, "me", map[string]string{"key": "machine", "other": "machine", "os": "x"}, map[string]string{"key": "profile"})
@@ -53,7 +54,7 @@ func TestAskSavesAnswersPrivatelyAndHidesSecretsWhileTyping(t *testing.T) {
 	}
 	p := &prompter{answers: []string{"me@example.test", "token value"}}
 	var out bytes.Buffer
-	answers, err := values.Ask(repo, []string{"git_email", "npm_auth_token"}, p, &out)
+	answers, err := values.Ask(context.Background(), repo, []string{"git_email", "npm_auth_token"}, p, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestAskSavesAnswersPrivatelyAndHidesSecretsWhileTyping(t *testing.T) {
 
 func TestCancellingSavesNothing(t *testing.T) {
 	repo := t.TempDir()
-	_, err := values.Ask(repo, []string{"git_email", "git_name"}, &prompter{answers: []string{"first"}}, io.Discard)
+	_, err := values.Ask(context.Background(), repo, []string{"git_email", "git_name"}, &prompter{answers: []string{"first"}}, io.Discard)
 	if !errors.Is(err, values.ErrCancelled) {
 		t.Fatalf("error = %v, want ErrCancelled", err)
 	}

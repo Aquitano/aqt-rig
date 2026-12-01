@@ -131,7 +131,7 @@ func (r *run) confirm() links.Confirm {
 		return nil
 	}
 	return func(e links.Entry) (bool, error) {
-		return r.env.Prompter.Confirm(e.Target + " is a real file where a link to the repo belongs. Replace it? [y/N] ")
+		return r.env.Prompter.Confirm(r.ctx, e.Target+" is a real file where a link to the repo belongs. Replace it? [y/N] ")
 	}
 }
 

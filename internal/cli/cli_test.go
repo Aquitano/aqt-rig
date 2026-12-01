@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,15 +57,15 @@ func (f *fixture) write(root, path, text string) {
 
 type refuse struct{ t *testing.T }
 
-func (r refuse) ReadLine(string) (string, error) {
+func (r refuse) ReadLine(context.Context, string) (string, error) {
 	r.t.Error("asked a question without a terminal")
 	return "", nil
 }
 
-func (r refuse) ReadSecret(p string) (string, error) { return r.ReadLine(p) }
+func (r refuse) ReadSecret(ctx context.Context, p string) (string, error) { return r.ReadLine(ctx, p) }
 
-func (r refuse) Confirm(p string) (bool, error) {
-	_, err := r.ReadLine(p)
+func (r refuse) Confirm(ctx context.Context, p string) (bool, error) {
+	_, err := r.ReadLine(ctx, p)
 	return false, err
 }
 

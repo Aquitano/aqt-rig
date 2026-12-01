@@ -69,7 +69,8 @@ const (
 	// ReasonRefused is git refusing to update the checkout, such as a local file in the way.
 	ReasonRefused    ReasonCode = "update-refused"
 	ReasonPushFailed ReasonCode = "push-failed"
-	// ReasonUnfinished is a run that started and never saved how it ended.
+	// ReasonUnfinished is a run that did not finish: it was interrupted, or it was cut off and
+	// never saved how it ended.
 	ReasonUnfinished ReasonCode = "unfinished"
 	ReasonUnexpected ReasonCode = "unexpected"
 )

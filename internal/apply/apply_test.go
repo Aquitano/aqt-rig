@@ -343,6 +343,32 @@ func TestAnApplyThatStopsReplacesTheLastResult(t *testing.T) {
 	}
 }
 
+func TestAnInterruptedApplyStopsAtTheNextPhaseAndKeepsTheLinksItMade(t *testing.T) {
+	m := newMachine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Print = func(_ apply.Level, label, _ string) {
+		if label == "links" {
+			cancel()
+		}
+	}
+	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+		t.Error("an interrupted apply succeeded")
+	}
+	st, _ := state.Open(m.home).Load()
+	if st.Apply == nil || st.Apply.Error == "" || len(st.Links) == 0 {
+		t.Errorf("the state after an interrupted apply: %+v", st)
+	}
+	if fileExists(filepath.Join(m.home, ".agents", "skills", "alpha")) || strings.Contains(m.read("log"), "after") {
+		t.Error("an interrupted apply went on to the skill links or the after-link steps")
+	}
+	m.apply(apply.Options{})
+	if st, _ := state.Open(m.home).Load(); st.Apply.Error != "" || !strings.Contains(m.read("log"), "after") {
+		t.Errorf("the next apply did not finish: %+v", st.Apply)
+	}
+}
+
 func TestMissingValuesWithoutATerminalFailOnlyThatFile(t *testing.T) {
 	m := newMachine(t)
 	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
@@ -358,21 +384,21 @@ func TestMissingValuesWithoutATerminalFailOnlyThatFile(t *testing.T) {
 // refuse fails the test when anything asks a question.
 type refuse struct{ t *testing.T }
 
-func (r refuse) ReadLine(string) (string, error) {
+func (r refuse) ReadLine(context.Context, string) (string, error) {
 	r.t.Error("an unattended run asked a question")
 	return "", io.EOF
 }
 
-func (r refuse) ReadSecret(p string) (string, error) { return r.ReadLine(p) }
+func (r refuse) ReadSecret(ctx context.Context, p string) (string, error) { return r.ReadLine(ctx, p) }
 
-func (r refuse) Confirm(p string) (bool, error) {
-	_, err := r.ReadLine(p)
+func (r refuse) Confirm(ctx context.Context, p string) (bool, error) {
+	_, err := r.ReadLine(ctx, p)
 	return true, err
 }
 
 type prompter struct{ answers []string }
 
-func (p *prompter) ReadLine(string) (string, error) {
+func (p *prompter) ReadLine(context.Context, string) (string, error) {
 	if len(p.answers) == 0 {
 		return "", io.EOF
 	}
@@ -381,9 +407,11 @@ func (p *prompter) ReadLine(string) (string, error) {
 	return answer, nil
 }
 
-func (p *prompter) ReadSecret(prompt string) (string, error) { return p.ReadLine(prompt) }
+func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error) {
+	return p.ReadLine(ctx, prompt)
+}
 
-func (p *prompter) Confirm(string) (bool, error) { return false, nil }
+func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
 
 func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 	m := newMachine(t)

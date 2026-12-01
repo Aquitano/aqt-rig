@@ -82,69 +82,100 @@ type run struct {
 	// applies even if the checkout moves while it runs.
 	head   string
 	report Report
+	// made are the links aqt-rig made, as of the last phase that ran.
+	made []state.Link
 }
 
 // Run applies the checkout to the machine. An error means the run stopped before it finished,
-// and is saved as the last apply's result; failures of single steps, files or links are in the
-// report.
+// or was interrupted between two phases, and is saved as the last apply's result; failures of
+// single steps, files or links are in the report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo)}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
 	}
-	report, err := r.run()
-	if err == nil || opts.DryRun || errors.Is(err, ErrUnknownFile) {
-		return report, err
+	r.made = r.before.Links
+	err = r.run()
+	if opts.DryRun || errors.Is(err, ErrUnknownFile) {
+		return r.report, err
 	}
-	saveErr := r.store.Update(func(st *state.State) {
-		st.Apply = &state.ApplyResult{At: env.Now(), Unattended: opts.Unattended, Head: r.head, Error: err.Error()}
-	})
-	if saveErr != nil {
-		return report, errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+	result := &state.ApplyResult{
+		At: env.Now(), Unattended: opts.Unattended, Head: r.head,
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack,
 	}
-	return report, err
+	if err != nil {
+		result.Error = err.Error()
+	}
+	if saveErr := r.store.Update(func(st *state.State) { st.Links, st.Apply = r.made, result }); saveErr != nil {
+		return r.report, errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+	}
+	return r.report, err
 }
 
-func (r *run) run() (Report, error) {
+func (r *run) run() error {
 	env, opts, ctx := r.env, r.opts, r.ctx
 	plan, err := config.Load(env.Repo, env.Profile, env.OS)
 	held, heldErr := r.heldBack(plan, err)
 	switch {
 	case heldErr != nil:
-		return Report{}, heldErr
+		return heldErr
 	case len(held) > 0:
 		r.report.HeldBack = held
 		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", joined(held)))
 		r.skills()
-		return r.finish(r.before.Links)
+		return r.interrupted()
 	case err != nil:
-		return Report{}, err
+		return err
 	}
 	overwrite, err := overwriteNames(plan, opts.Overwrite)
 	if err != nil {
-		return Report{}, err
+		return err
 	}
 	r.print(Info, "profile", fmt.Sprintf("%s on %s", plan.Profile, plan.OS))
 	variables, err := r.variables(plan)
 	if err != nil {
-		return Report{}, err
+		return err
 	}
 	runner := steps.Runner{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ, Stdout: env.Stdout, Stderr: env.Stderr}
 	if opts.Unattended {
 		runner.Limits = steps.Unattended
 	}
-	r.steps(runner.Run(ctx, plan.Install, r.opts.DryRun))
-	outcomes := r.generated(plan, variables, overwrite)
-	results, linkFailed := r.links(plan, outcomes)
-	r.skills()
-	if linkFailed {
-		r.print(Warn, "after", "after-link steps skipped, linking failed")
-	} else {
-		r.steps(runner.Run(ctx, plan.AfterLink, r.opts.DryRun))
+	var outcomes []generated.Outcome
+	linkFailed := false
+	phases := []func(){
+		func() { r.steps(runner.Run(ctx, plan.Install, opts.DryRun)) },
+		func() { outcomes = r.generated(plan, variables, overwrite) },
+		func() {
+			var results []links.Result
+			results, linkFailed = r.links(plan, outcomes)
+			r.made = links.Made(results, r.before.Links)
+		},
+		r.skills,
+		func() {
+			if linkFailed {
+				r.print(Warn, "after", "after-link steps skipped, linking failed")
+			} else {
+				r.steps(runner.Run(ctx, plan.AfterLink, opts.DryRun))
+			}
+		},
+		r.ownSkills,
 	}
-	r.ownSkills()
-	return r.finish(links.Made(results, r.before.Links))
+	for _, phase := range phases {
+		if err := r.interrupted(); err != nil {
+			return err
+		}
+		phase()
+	}
+	return r.interrupted()
+}
+
+// interrupted is the error of a run whose context has ended, so the next phase does not start.
+func (r *run) interrupted() error {
+	if err := r.ctx.Err(); err != nil {
+		return fmt.Errorf("interrupted: %w", err)
+	}
+	return nil
 }
 
 // heldBack decides whether an unattended run holds back: a file it reads, or the config file
@@ -185,7 +216,7 @@ func (r *run) variables(plan config.Plan) (map[string]string, error) {
 		return variables, nil
 	}
 	r.print(Info, "values", "this machine needs "+joined(missing))
-	answers, err := values.Ask(r.env.Repo, missing, r.env.Prompter, r.env.Stdout)
+	answers, err := values.Ask(r.ctx, r.env.Repo, missing, r.env.Prompter, r.env.Stdout)
 	if err != nil {
 		return nil, err
 	}
@@ -206,20 +237,6 @@ func overwriteNames(plan config.Plan, names []string) (map[string]bool, error) {
 		chosen[files[i].Name] = true
 	}
 	return chosen, nil
-}
-
-func (r *run) finish(made []state.Link) (Report, error) {
-	if r.opts.DryRun {
-		return r.report, nil
-	}
-	result := &state.ApplyResult{
-		At: r.env.Now(), Unattended: r.opts.Unattended, Head: r.head,
-		Failed: r.report.Failed, HeldBack: r.report.HeldBack,
-	}
-	if err := r.store.Update(func(st *state.State) { st.Links, st.Apply = made, result }); err != nil {
-		return r.report, fmt.Errorf("save the state: %w", err)
-	}
-	return r.report, nil
 }
 
 func (r *run) print(level Level, label, text string) {

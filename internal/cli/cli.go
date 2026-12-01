@@ -76,8 +76,10 @@ func Run(args []string, sys System) int {
 	root := newRoot(&sys)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
+	// A second one ends the process at once, as without this handler.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop)
 	err := root.ExecuteContext(ctx)
 	var exit *exitError
 	switch {
