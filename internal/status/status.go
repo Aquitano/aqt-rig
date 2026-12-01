@@ -170,10 +170,12 @@ type NotLinked struct {
 }
 
 type Upgrade struct {
-	State  UpgradeState `json:"state"`
-	At     *time.Time   `json:"at"`
-	Failed []string     `json:"failed"`
-	Error  string       `json:"error,omitempty"`
+	State UpgradeState `json:"state"`
+	At    *time.Time   `json:"at"`
+	// Failed names the managers that failed.
+	Failed   []string               `json:"failed"`
+	Managers []state.ManagerUpgrade `json:"managers"`
+	Error    string                 `json:"error,omitempty"`
 }
 
 type Timer struct {
@@ -188,12 +190,7 @@ type Logs struct {
 // Upgrades is what status needs from `aqt-rig upgrade`.
 type Upgrades interface {
 	// Last is the last upgrade run; ok is false when none ran.
-	Last() (run UpgradeRun, ok bool, err error)
-}
-
-type UpgradeRun struct {
-	At     time.Time
-	Failed []string
+	Last() (run state.UpgradeResult, ok bool, err error)
 }
 
 // UpgradeState is how the last upgrade ended.
@@ -485,10 +482,15 @@ func collectUpgrade(upgrades Upgrades) Upgrade {
 		return Upgrade{State: UpgradeNever, Error: err.Error()}
 	case !ok:
 		return Upgrade{State: UpgradeNever}
-	case len(run.Failed) > 0:
-		return Upgrade{State: UpgradeFailed, At: timeOrNil(run.At), Failed: run.Failed}
 	}
-	return Upgrade{State: UpgradeOK, At: timeOrNil(run.At)}
+	u := Upgrade{State: UpgradeOK, At: timeOrNil(run.At), Managers: run.Managers}
+	for _, m := range run.Managers {
+		if m.Outcome == state.UpgradeFailed {
+			u.State = UpgradeFailed
+			u.Failed = append(u.Failed, m.Manager)
+		}
+	}
+	return u
 }
 
 func collectTimer(ctx context.Context, scheduler Scheduler) Timer {

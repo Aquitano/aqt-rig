@@ -233,15 +233,27 @@ func describeNotLinked(agent string, n NotLinked) string {
 }
 
 func (t text) upgrade(u Upgrade) string {
+	var text string
 	switch u.State {
 	case UpgradeNever:
+		if u.Error != "" {
+			return "unknown: " + u.Error
+		}
 		return "never ran here"
 	case UpgradeOK:
-		return "ok, " + t.ago(u.At)
+		text = "ok, " + t.ago(u.At)
 	case UpgradeFailed:
-		return fmt.Sprintf("failed, %s: %s", t.ago(u.At), strings.Join(u.Failed, ", "))
+		text = fmt.Sprintf("failed, %s: %s", t.ago(u.At), strings.Join(u.Failed, ", "))
 	}
-	return string(u.State)
+	changed := 0
+	var skipped []string
+	for _, m := range u.Managers {
+		changed += len(m.Changed)
+		if m.Outcome == state.UpgradeSkipped {
+			skipped = append(skipped, fmt.Sprintf("%s skipped (%s)", m.Manager, m.Message))
+		}
+	}
+	return strings.Join(append([]string{text, count(changed, "tool") + " changed"}, skipped...), "; ")
 }
 
 func (t text) timer(timer Timer) string {
@@ -251,6 +263,9 @@ func (t text) timer(timer Timer) string {
 	case TimerOff:
 		return "off: aqt-rig timer on"
 	case TimerUnknown:
+	}
+	if timer.Error != "" {
+		return "unknown: " + timer.Error
 	}
 	return "unknown"
 }

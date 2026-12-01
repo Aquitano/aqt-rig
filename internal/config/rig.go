@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,9 +31,17 @@ type SyncSettings struct {
 }
 
 type UpgradeSettings struct {
-	Every    string
+	Every    Period
 	Managers []Manager
 }
+
+// Period is how often the upgrade job runs.
+type Period string
+
+const (
+	Daily  Period = "daily"
+	Weekly Period = "weekly"
+)
 
 // Manager is a package manager `aqt-rig upgrade` runs.
 type Manager string
@@ -52,7 +61,7 @@ func DefaultRig() Rig {
 			Manifest: "common/agents/upstream-skills.json",
 			Quiet:    10 * time.Minute,
 		},
-		Upgrade: UpgradeSettings{Every: "weekly", Managers: []Manager{Mise, BrewFormulae}},
+		Upgrade: UpgradeSettings{Every: Weekly, Managers: []Manager{Mise, BrewFormulae}},
 	}
 }
 
@@ -96,6 +105,9 @@ func readSync(node *yaml.Node, sync *SyncSettings) error {
 	if err := setDuration(m["every"], &sync.Every); err != nil {
 		return fmt.Errorf("every: %w", err)
 	}
+	if sync.Every < time.Minute {
+		return fmt.Errorf("every: %s is shorter than a minute", sync.Every)
+	}
 	if err := setDuration(m["quiet"], &sync.Quiet); err != nil {
 		return fmt.Errorf("quiet: %w", err)
 	}
@@ -112,6 +124,9 @@ func readUpgrade(node *yaml.Node, upgrade *UpgradeSettings) error {
 	}
 	if err := set(m["every"], &upgrade.Every); err != nil {
 		return err
+	}
+	if upgrade.Every != Daily && upgrade.Every != Weekly {
+		return fmt.Errorf("every: %s is neither %s nor %s", upgrade.Every, Daily, Weekly)
 	}
 	if err := set(m["managers"], &upgrade.Managers); err != nil {
 		return err
@@ -179,6 +194,23 @@ func LoadMachine(home string) (Machine, error) {
 	}
 	machine.Repo = ExpandHome(machine.Repo, home)
 	return machine, nil
+}
+
+// SaveMachine writes machine.yaml and reports whether it changed. An unchanged file is not
+// rewritten.
+func SaveMachine(home string, machine Machine) (bool, error) {
+	data, err := yaml.Marshal(map[string]string{"repo": machine.Repo, "profile": machine.Profile})
+	if err != nil {
+		return false, err
+	}
+	path := MachineFile(home)
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return false, err
+	}
+	return true, os.WriteFile(path, data, 0o600)
 }
 
 // RepoPath picks the repo: the flag, then the environment, then machine.yaml, then ~/.dotfiles.

@@ -41,11 +41,14 @@ func full() status.Status {
 			State: status.ApplyFailed, At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
 			Failed: []string{"mise"}, HeldBack: []string{"x"}, Error: "e",
 		},
-		Files:   status.Files{Differ: []status.FileDifference{{Name: "npmrc", Path: "/home/me/.npmrc", Difference: status.Differs}}, Error: "e"},
-		Skills:  status.Skills{Agents: []status.Agent{{Name: "claude", Dir: "/d", Linked: 1, NotLinked: []status.NotLinked{{Skill: "bank", Why: status.CommandMissing, Command: "bank"}}, Blocked: true}}, Error: "e"},
-		Upgrade: status.Upgrade{State: status.UpgradeFailed, At: ago(time.Hour), Failed: []string{"brew"}, Error: "e"},
-		Timer:   status.Timer{State: status.TimerOn, Error: "e"},
-		Logs:    status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
+		Files:  status.Files{Differ: []status.FileDifference{{Name: "npmrc", Path: "/home/me/.npmrc", Difference: status.Differs}}, Error: "e"},
+		Skills: status.Skills{Agents: []status.Agent{{Name: "claude", Dir: "/d", Linked: 1, NotLinked: []status.NotLinked{{Skill: "bank", Why: status.CommandMissing, Command: "bank"}}, Blocked: true}}, Error: "e"},
+		Upgrade: status.Upgrade{
+			State: status.UpgradeFailed, At: ago(time.Hour), Failed: []string{"brew-formulae"}, Error: "e",
+			Managers: []state.ManagerUpgrade{{Manager: "mise", Outcome: state.UpgradeRan, Message: "m", Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}}}},
+		},
+		Timer: status.Timer{State: status.TimerOn, Error: "e"},
+		Logs:  status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
 	}
 }
 
@@ -91,6 +94,8 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"sync.reason", "sync.reason.code", "sync.reason.files", "sync.reason.message", "sync.state",
 		"timer", "timer.error", "timer.state",
 		"upgrade", "upgrade.at", "upgrade.error", "upgrade.failed", "upgrade.state",
+		"upgrade.managers", "upgrade.managers.changed", "upgrade.managers.changed.from", "upgrade.managers.changed.to", "upgrade.managers.changed.tool",
+		"upgrade.managers.manager", "upgrade.managers.message", "upgrade.managers.outcome",
 		"waiting", "waiting.copied_skills", "waiting.error", "waiting.files", "waiting.files.path", "waiting.files.why", "waiting.hint",
 		"waiting.outside_skills", "waiting.own_skills_quiet", "waiting.own_skills_ready", "waiting.own_skills_staged",
 	}
@@ -208,6 +213,23 @@ func TestBriefSpeaksOnlyInItsFourCases(t *testing.T) {
 	for _, test := range tests {
 		if got := status.Brief(test.status, now); got != test.want {
 			t.Errorf("%s: %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
+	upgrade := status.Upgrade{State: status.UpgradeOK, At: ago(3 * time.Hour), Managers: []state.ManagerUpgrade{
+		{Manager: "mise", Outcome: state.UpgradeRan, Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}, {Tool: "gh", From: "2.1.0", To: "2.2.0"}}},
+		{Manager: "brew-formulae", Outcome: state.UpgradeSkipped, Message: "brew is not installed"},
+	}}
+	var out bytes.Buffer
+	status.Text(&out, status.Status{Upgrade: upgrade, Timer: status.Timer{State: status.TimerUnknown, Error: "only the sync job is scheduled"}}, "/home/me", now)
+	for _, want := range []string{
+		"upgrade   ok, 3 hours ago; 2 tools changed; brew-formulae skipped (brew is not installed)\n",
+		"timer     unknown: only the sync job is scheduled\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out.String())
 		}
 	}
 }

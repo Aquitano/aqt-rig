@@ -158,7 +158,7 @@ func TestLoadRig(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rig, config.DefaultRig()) {
 		t.Fatalf("missing file: %+v, %v", rig, err)
 	}
-	write(t, root, "rig.yaml", "sync:\n  quiet: 5m\n  commit: [skills]\nupgrade:\n  managers: [mise]\n")
+	write(t, root, "rig.yaml", "sync:\n  quiet: 5m\n  commit: [skills]\nupgrade:\n  every: daily\n  managers: [mise]\n")
 	rig, err = config.LoadRig(root)
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +167,7 @@ func TestLoadRig(t *testing.T) {
 	want.Sync.Quiet = 5 * time.Minute
 	want.Sync.Commit = []string{"skills"}
 	want.Upgrade.Managers = []config.Manager{config.Mise}
+	want.Upgrade.Every = config.Daily
 	if !reflect.DeepEqual(rig, want) {
 		t.Errorf("rig = %+v, want %+v", rig, want)
 	}
@@ -175,5 +176,39 @@ func TestLoadRig(t *testing.T) {
 		if _, err := config.LoadRig(root); err == nil {
 			t.Errorf("%q was accepted", text)
 		}
+	}
+}
+
+func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
+	home := t.TempDir()
+	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work"}
+	for i, want := range []bool{true, false} {
+		changed, err := config.SaveMachine(home, machine)
+		if err != nil || changed != want {
+			t.Fatalf("save %d: changed %v, %v; want changed %v", i+1, changed, err, want)
+		}
+	}
+	got, err := config.LoadMachine(home)
+	if err != nil || got != machine {
+		t.Errorf("loaded %+v, %v; want %+v", got, err, machine)
+	}
+}
+
+// The example in the README must load on every OS, and its rig.yaml must spell out the defaults.
+func TestTheExampleConfigRepoLoads(t *testing.T) {
+	repo := filepath.Join("..", "..", "examples", "config-repo")
+	for profile, system := range map[string]config.OS{"lin": config.Linux, "mac": config.Mac, "win": config.Windows} {
+		plan, err := config.Load(repo, profile, system)
+		if err != nil || len(plan.Links) != 1 || len(plan.Templates) != 1 || len(plan.Install) != 1 {
+			t.Errorf("%s: %+v, %v", profile, plan, err)
+		}
+	}
+	rig, err := config.LoadRig(repo)
+	if err != nil || !reflect.DeepEqual(rig, config.DefaultRig()) {
+		t.Errorf("rig.yaml: %+v, %v", rig, err)
+	}
+	copied, err := config.CopiedSkills(repo, rig)
+	if err != nil || !copied["pdf-tools"] || len(copied) != 1 {
+		t.Errorf("manifest: %v, %v", copied, err)
 	}
 }

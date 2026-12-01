@@ -16,6 +16,8 @@ type State struct {
 	Links []Link       `json:"links,omitempty"`
 	Apply *ApplyResult `json:"apply,omitempty"`
 	Sync  *SyncRecord  `json:"sync,omitempty"`
+	// Upgrade is the last upgrade run that was not a dry run.
+	Upgrade *UpgradeResult `json:"upgrade,omitempty"`
 }
 
 // Link is a link in the home folder that aqt-rig made. Both paths are absolute.
@@ -165,6 +167,37 @@ func (r *SyncRecord) Record(result SyncResult) {
 		r.PushFailingSince = result.At
 	}
 	r.Last = result
+}
+
+// UpgradeOutcome is what happened to one package manager in an upgrade run.
+type UpgradeOutcome string
+
+const (
+	UpgradeRan     UpgradeOutcome = "ran"
+	UpgradeSkipped UpgradeOutcome = "skipped"
+	UpgradeFailed  UpgradeOutcome = "failed"
+)
+
+// UpgradeResult is one upgrade run.
+type UpgradeResult struct {
+	At       time.Time        `json:"at"`
+	Managers []ManagerUpgrade `json:"managers"`
+}
+
+// ManagerUpgrade is what one package manager did. Message says why it was skipped or failed.
+type ManagerUpgrade struct {
+	Manager string         `json:"manager"`
+	Outcome UpgradeOutcome `json:"outcome"`
+	Message string         `json:"message,omitempty"`
+	Changed []ToolChange   `json:"changed,omitempty"`
+}
+
+// ToolChange is a tool whose installed version changed. From is empty for a new tool and To
+// for one that is gone.
+type ToolChange struct {
+	Tool string `json:"tool"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // Store is the state folder of one home folder.

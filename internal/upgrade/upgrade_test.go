@@ -1,0 +1,159 @@
+package upgrade_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/upgrade"
+)
+
+// managers answers each command with the next of its answers, and records what ran. A program
+// without answers is not installed.
+type managers struct {
+	answers map[string][]answer
+	ran     []string
+}
+
+type answer struct {
+	out string
+	err error
+}
+
+func (m *managers) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	line := strings.Join(append([]string{name}, args...), " ")
+	m.ran = append(m.ran, line)
+	if !slices.ContainsFunc(keys(m.answers), func(k string) bool { return strings.HasPrefix(k, name+" ") }) {
+		return nil, &command.Error{Name: name, Args: args, Code: -1, Err: fmt.Errorf("%s: %w", name, command.ErrNotFound)}
+	}
+	queue := m.answers[line]
+	if len(queue) == 0 {
+		return nil, fmt.Errorf("unexpected command %s", line)
+	}
+	m.answers[line] = queue[1:]
+	return []byte(queue[0].out), queue[0].err
+}
+
+func keys(m map[string][]answer) []string {
+	found := make([]string, 0, len(m))
+	for k := range m {
+		found = append(found, k)
+	}
+	return found
+}
+
+const (
+	miseList     = "mise ls --current --json"
+	miseUpgrade  = "mise upgrade --yes"
+	miseOutdated = "mise outdated --json"
+	brewList     = "brew info --json=v2 --installed"
+	brewOutdated = "brew outdated --formula --json=v2"
+)
+
+func miseTools(goVersion string) string {
+	return `{
+  "go": [{"version": "` + goVersion + `", "requested_version": "1.27", "installed": true, "active": true}],
+  "gh": [{"version": "2.102.0", "requested_version": "2.102.0", "installed": true, "active": true}],
+  "jq": [{"version": "1.8.1", "requested_version": "latest", "installed": false, "active": true}]
+}`
+}
+
+type run struct {
+	env   upgrade.Env
+	store state.Store
+	lines []string
+}
+
+func newRun(t *testing.T, m *managers, names ...config.Manager) *run {
+	t.Helper()
+	r := &run{store: state.Open(t.TempDir())}
+	r.env = upgrade.Env{
+		Run: m.run, Managers: names, Store: r.store, Now: func() time.Time { return time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC) },
+		Print: func(_ apply.Level, label, text string) { r.lines = append(r.lines, label+" "+text) },
+	}
+	return r
+}
+
+func TestAnUpgradeReportsWhatChangedAndSkipsWhatIsNotInstalled(t *testing.T) {
+	m := &managers{answers: map[string][]answer{
+		miseList:    {{out: miseTools("1.27.1")}, {out: miseTools("1.27.2")}},
+		miseUpgrade: {{out: "mise go@1.27.2 installed, and a lot of prose"}},
+	}}
+	r := newRun(t, m, config.Mise, config.BrewFormulae)
+	if _, err := upgrade.Run(context.Background(), r.env, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{miseList, miseUpgrade, miseList, brewList}; !slices.Equal(m.ran, want) {
+		t.Errorf("ran %q, want %q", m.ran, want)
+	}
+	for _, want := range []string{"mise go 1.27.1 to 1.27.2", "brew-formulae skipped, brew is not installed"} {
+		if !slices.Contains(r.lines, want) {
+			t.Errorf("no line %q in %q", want, r.lines)
+		}
+	}
+	last, ok, err := upgrade.History{Store: r.store}.Last()
+	want := []state.ManagerUpgrade{
+		{Manager: "mise", Outcome: state.UpgradeRan, Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}}},
+		{Manager: "brew-formulae", Outcome: state.UpgradeSkipped, Message: "brew is not installed"},
+	}
+	if err != nil || !ok || fmt.Sprint(last.Managers) != fmt.Sprint(want) || last.At.IsZero() {
+		t.Errorf("saved %+v, %v, %v; want %+v", last, ok, err, want)
+	}
+}
+
+func TestAFailedUpgradeKeepsWhatChangedBeforeIt(t *testing.T) {
+	m := &managers{answers: map[string][]answer{
+		brewList: {
+			{out: `{"formulae": [{"name": "git", "linked_keg": "2.55.0", "installed": [{"version": "2.55.0"}]}, {"name": "wget", "linked_keg": null, "installed": [{"version": "1.24"}]}], "casks": [{"token": "firefox"}]}`},
+			{out: `{"formulae": [{"name": "git", "linked_keg": "2.56.0", "installed": [{"version": "2.56.0"}]}, {"name": "wget", "linked_keg": null, "installed": [{"version": "1.24"}]}], "casks": []}`},
+		},
+		"brew upgrade --formula": {{err: &command.Error{Name: "brew", Code: 1, Err: errors.New("exit status 1"), Stderr: "Error: wget: no bottle\nmore"}}},
+	}}
+	r := newRun(t, m, config.BrewFormulae)
+	result, err := upgrade.Run(context.Background(), r.env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.Managers[0]
+	if got.Outcome != state.UpgradeFailed || !strings.Contains(got.Message, "wget: no bottle") || strings.Contains(got.Message, "more") ||
+		fmt.Sprint(got.Changed) != fmt.Sprint([]state.ToolChange{{Tool: "git", From: "2.55.0", To: "2.56.0"}}) {
+		t.Errorf("result %+v", got)
+	}
+}
+
+func TestADryRunListsWhatIsOutdatedAndChangesNothing(t *testing.T) {
+	m := &managers{answers: map[string][]answer{
+		miseOutdated: {{out: `{"gh": {"name": "gh", "requested": "latest", "current": "2.102.0", "latest": "2.106.0"}}`}},
+		brewOutdated: {{out: `{"formulae": [
+			{"name": "git", "installed_versions": ["2.55.0"], "current_version": "2.56.0", "pinned": false, "pinned_version": null},
+			{"name": "node", "installed_versions": ["24.1.0"], "current_version": "25.0.0", "pinned": true, "pinned_version": "24.1.0"}
+		], "casks": []}`}},
+	}}
+	r := newRun(t, m, config.Mise, config.BrewFormulae)
+	if _, err := upgrade.Run(context.Background(), r.env, true); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{miseOutdated, brewOutdated}; !slices.Equal(m.ran, want) {
+		t.Errorf("ran %q, want %q", m.ran, want)
+	}
+	want := []string{
+		"mise gh 2.102.0 would become 2.106.0",
+		"brew-formulae git 2.55.0 would become 2.56.0",
+		"brew-formulae node 24.1.0 is pinned and stays; 25.0.0 is available",
+	}
+	if !slices.Equal(r.lines, want) {
+		t.Errorf("printed %q, want %q", r.lines, want)
+	}
+	if _, err := os.Stat(r.store.Dir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a dry run created the state folder: %v", err)
+	}
+}
