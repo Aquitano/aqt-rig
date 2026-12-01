@@ -80,7 +80,7 @@ func (r Runner) shell(ctx context.Context, command, dir string, stdout, stderr i
 	cmd := exec.CommandContext(ctx, bash, "-c", command)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.Env = withEnv(r.Environ, map[string]string{
+	cmd.Env = WithEnv(r.Environ, map[string]string{
 		"PATH":     ToolPath(r.Home, r.Getenv),
 		"DOTFILES": r.Repo,
 		"HOME":     r.Home,
@@ -119,6 +119,8 @@ func ToolPath(home string, getenv func(string) string) string {
 		filepath.Join(local, "mise", "shims"),
 		filepath.Join(local, "Microsoft", "WinGet", "Links"),
 		"C:/Program Files/PowerShell/7",
+		"/usr/local/bin",
+		"/home/linuxbrew/.linuxbrew/bin",
 	}
 	var found []string
 	for _, dir := range candidates {
@@ -131,6 +133,12 @@ func ToolPath(home string, getenv func(string) string) string {
 
 // LookPath finds a command on a PATH-style list, honouring PATHEXT on Windows.
 func LookPath(command, path string, getenv func(string) string) bool {
+	_, found := Find(command, path, getenv)
+	return found
+}
+
+// Find is LookPath that also says where the command is.
+func Find(command, path string, getenv func(string) string) (string, bool) {
 	extensions := []string{""}
 	if runtime.GOOS == "windows" {
 		extensions = append(extensions, strings.Split(strings.ToLower(getenv("PATHEXT")), ";")...)
@@ -140,17 +148,18 @@ func LookPath(command, path string, getenv func(string) string) bool {
 			continue
 		}
 		for _, ext := range extensions {
-			info, err := os.Stat(filepath.Join(dir, command+ext))
+			candidate := filepath.Join(dir, command+ext)
+			info, err := os.Stat(candidate)
 			if err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) {
-				return true
+				return candidate, true
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
-// withEnv replaces or adds variables; names compare without case on Windows.
-func withEnv(environ []string, set map[string]string) []string {
+// WithEnv replaces or adds variables; names compare without case on Windows.
+func WithEnv(environ []string, set map[string]string) []string {
 	same := func(a, b string) bool {
 		if runtime.GOOS == "windows" {
 			return strings.EqualFold(a, b)
