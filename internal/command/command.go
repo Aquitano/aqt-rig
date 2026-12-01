@@ -58,10 +58,10 @@ func Real(home string, getenv func(string) string, environ []string) Runner {
 		cmd := exec.CommandContext(ctx, program, args...)
 		cmd.Dir = home
 		cmd.Env = steps.WithEnv(environ, map[string]string{"PATH": path})
-		cmd.WaitDelay = steps.WaitDelay
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err = steps.Exec(ctx, cmd)
+		out := stdout.Bytes()
 		if err == nil {
 			return out, nil
 		}

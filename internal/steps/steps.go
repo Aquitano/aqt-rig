@@ -87,9 +87,16 @@ func (r Runner) run(ctx context.Context, step config.Step, dryRun bool) Result {
 
 var errNoBash = errors.New("bash is required to run install steps")
 
-// WaitDelay bounds the wait for output after a command is stopped, since a child it started
-// can keep its pipes open.
-const WaitDelay = 5 * time.Second
+// Exec runs cmd, made by exec.CommandContext from ctx. When ctx has a deadline, its end stops
+// every process cmd started, and the wait for output stops 5 seconds after cmd ends. Without a
+// deadline cmd runs as it is: a process group of its own would lose Ctrl-C and the terminal.
+func Exec(ctx context.Context, cmd *exec.Cmd) error {
+	if _, bound := ctx.Deadline(); !bound {
+		return cmd.Run()
+	}
+	cmd.WaitDelay = 5 * time.Second
+	return runTree(cmd)
+}
 
 func (r Runner) shell(ctx context.Context, limit time.Duration, command, dir string, stdout, stderr io.Writer) error {
 	bash, err := Bash()
@@ -109,8 +116,7 @@ func (r Runner) shell(ctx context.Context, limit time.Duration, command, dir str
 		"DOTFILES": r.Repo,
 		"HOME":     r.Home,
 	})
-	cmd.WaitDelay = WaitDelay
-	err = cmd.Run()
+	err = Exec(ctx, cmd)
 	if err != nil && limit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
 	}

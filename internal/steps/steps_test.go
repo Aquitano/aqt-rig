@@ -73,6 +73,19 @@ func TestAStepOrCheckThatHangsFailsAtItsDeadline(t *testing.T) {
 	}
 }
 
+func TestAStepStoppedAtItsDeadlineTakesItsChildrenWithIt(t *testing.T) {
+	r, dir := runner(t)
+	r.Limits = steps.Limits{Step: 500 * time.Millisecond}
+	step := config.Step{Name: "child-writes-late", Check: "false", Run: "(sleep 2; echo late > late) </dev/null >/dev/null 2>&1 & wait", Dir: dir}
+	if result := r.Run(context.Background(), []config.Step{step}, false)[0]; result.Outcome != steps.Failed {
+		t.Fatalf("outcome %v, %v", result.Outcome, result.Err)
+	}
+	time.Sleep(3 * time.Second)
+	if exists(filepath.Join(dir, "late")) {
+		t.Error("a child of the stopped step kept running and wrote its file")
+	}
+}
+
 func TestStepsRunInGitBashEvenWhenWSLComesFirst(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("only Windows has two kinds of bash")
