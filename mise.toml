@@ -1,6 +1,7 @@
 [tools]
 go = "1.27"
 golangci-lint = "2.15.0"
+goreleaser = "2.20.3"
 
 [tasks.test]
 description = "Run every Go test"
@@ -13,6 +14,10 @@ run = "golangci-lint run"
 [tasks.fmt]
 description = "Format the code the way the linter expects"
 run = "golangci-lint fmt"
+
+[tasks.release-check]
+description = "Check the GoReleaser config and build every archive into dist/ without publishing"
+run = ["goreleaser check", "goreleaser release --snapshot --clean"]
 
 [tasks.check]
 description = "What CI runs"
