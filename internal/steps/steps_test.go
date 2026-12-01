@@ -1,0 +1,102 @@
+package steps_test
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/steps"
+)
+
+func runner(t *testing.T) (steps.Runner, string) {
+	t.Helper()
+	home, repo := t.TempDir(), t.TempDir()
+	return steps.Runner{Home: home, Repo: repo, Getenv: os.Getenv, Environ: os.Environ(), Stdout: io.Discard, Stderr: io.Discard}, repo
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestRunsOnlyStepsWhoseCheckFailsAndKeepsGoingAfterAFailure(t *testing.T) {
+	r, dir := runner(t)
+	list := []config.Step{
+		{Name: "present", Check: "true", Run: "touch present", Dir: dir},
+		{Name: "broken", Check: "false", Run: "exit 3", Dir: dir},
+		{Name: "no-such-tool-aqt-rig", Run: "touch absent", Dir: dir},
+		{Name: "bash", Run: "touch bash-ran", Dir: dir},
+	}
+	results := r.Run(context.Background(), list, false)
+	want := []steps.Outcome{steps.Present, steps.Failed, steps.Installed, steps.Present}
+	for i, result := range results {
+		if result.Outcome != want[i] {
+			t.Errorf("%s: outcome %v, want %v (%v)", result.Step.Name, result.Outcome, want[i], result.Err)
+		}
+	}
+	if exists(filepath.Join(dir, "present")) || exists(filepath.Join(dir, "bash-ran")) {
+		t.Error("a step whose check passed ran")
+	}
+	if !exists(filepath.Join(dir, "absent")) {
+		t.Error("the step after a failed one did not run in its folder")
+	}
+}
+
+func TestDryRunOnlyChecks(t *testing.T) {
+	r, dir := runner(t)
+	results := r.Run(context.Background(), []config.Step{{Name: "x", Check: "false", Run: "touch ran", Dir: dir}}, true)
+	if results[0].Outcome != steps.WouldRun || exists(filepath.Join(dir, "ran")) {
+		t.Errorf("dry run: %v, ran=%v", results[0].Outcome, exists(filepath.Join(dir, "ran")))
+	}
+}
+
+func TestStepsRunInGitBashEvenWhenWSLComesFirst(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows has two kinds of bash")
+	}
+	t.Setenv("PATH", `C:\Windows\System32;`+os.Getenv("PATH"))
+	r, dir := runner(t)
+	r.Environ = os.Environ()
+	results := r.Run(context.Background(), []config.Step{{Name: "uname", Check: "false", Run: "uname -s > system", Dir: dir}}, false)
+	got, _ := os.ReadFile(filepath.Join(dir, "system"))
+	if results[0].Outcome != steps.Installed || !strings.HasPrefix(string(got), "MINGW") && !strings.HasPrefix(string(got), "MSYS") {
+		t.Errorf("outcome %v, uname %q; want Git for Windows' bash", results[0].Outcome, got)
+	}
+}
+
+func TestStepsSeeTheRepoAndTheToolPath(t *testing.T) {
+	r, dir := runner(t)
+	bin := filepath.Join(r.Home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "aqt-rig-test-tool"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	list := []config.Step{{Name: "env", Check: "false", Run: `echo "$DOTFILES" > dotfiles; command -v aqt-rig-test-tool > tool`, Dir: dir}}
+	if results := r.Run(context.Background(), list, false); results[0].Outcome != steps.Installed {
+		t.Fatalf("step failed: %v", results[0].Err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "dotfiles"))
+	if strings.TrimSpace(string(got)) != r.Repo {
+		t.Errorf("DOTFILES = %q, want %q", got, r.Repo)
+	}
+	if tool, _ := os.ReadFile(filepath.Join(dir, "tool")); len(tool) == 0 {
+		t.Error("a tool in ~/.local/bin is not on the steps' path")
+	}
+	if !steps.LookPath("aqt-rig-test-tool", steps.ToolPath(r.Home, os.Getenv), os.Getenv) {
+		t.Error("LookPath does not search the tool path")
+	}
+	if steps.LookPath("aqt-rig-test-tool", os.Getenv("PATH"), os.Getenv) {
+		t.Error("the tool was found without the tool path")
+	}
+}
