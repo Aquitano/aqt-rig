@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/lock"
@@ -175,6 +177,15 @@ func TestNoPushCommitsAndKeepsTheCommitsLocal(t *testing.T) {
 	}
 	if pc.sync().Pushed != 1 {
 		t.Error("the next run without --no-push does not push")
+	}
+}
+
+func TestTheQuietPeriodCountsFromTheWorldsClock(t *testing.T) {
+	pc := setup(t).pc
+	pc.w.clock = pc.w.clock.Add(-time.Hour)
+	pc.writeAged(ownA, "half written\n", 5*time.Second)
+	if result := pc.sync(); len(result.Committed) > 0 || !slices.Contains(waitingPaths(result), ownA) {
+		t.Errorf("a test that stalled for an hour aged its fixture: %+v", result)
 	}
 }
 

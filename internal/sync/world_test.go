@@ -264,7 +264,7 @@ func (m *machine) applyEnv() apply.Env {
 		Getenv:  func(name string) string { return map[string]string{"USER": "tester", "PATH": os.Getenv("PATH")}[name] },
 		Environ: os.Environ(), Stdout: io.Discard, Stderr: io.Discard,
 		Print: func(_ apply.Level, label, text string) { m.lines = append(m.lines, label+" "+text) },
-		Now:   time.Now,
+		Now:   func() time.Time { return m.w.clock },
 	}
 }
 
