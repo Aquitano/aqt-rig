@@ -15,6 +15,7 @@ type State struct {
 	// Links are the links apply made and found in place on its last run.
 	Links []Link       `json:"links,omitempty"`
 	Apply *ApplyResult `json:"apply,omitempty"`
+	Sync  *SyncRecord  `json:"sync,omitempty"`
 }
 
 // Link is a link in the home folder that aqt-rig made. Both paths are absolute.
@@ -27,10 +28,143 @@ type Link struct {
 type ApplyResult struct {
 	At         time.Time `json:"at"`
 	Unattended bool      `json:"unattended"`
+	// Head is the commit the checkout was on, or empty when it is not a git checkout.
+	Head string `json:"head,omitempty"`
 	// Failed names what failed: steps, files, links, skills.
 	Failed []string `json:"failed,omitempty"`
 	// HeldBack lists the uncommitted files that made an unattended apply hold back.
 	HeldBack []string `json:"held_back,omitempty"`
+	// Error is why the run stopped before it finished.
+	Error string `json:"error,omitempty"`
+}
+
+// SyncState is how a sync ended. Never is a machine where sync has not run.
+type SyncState string
+
+const (
+	SyncOK         SyncState = "ok"
+	SyncOffline    SyncState = "offline"
+	SyncConflict   SyncState = "conflict"
+	SyncBlocked    SyncState = "blocked"
+	SyncPushFailed SyncState = "push-failed"
+	SyncError      SyncState = "error"
+	SyncNever      SyncState = "never"
+)
+
+// ReasonCode says why a sync did not end ok.
+type ReasonCode string
+
+const (
+	ReasonNotOnBranch ReasonCode = "not-on-branch"
+	ReasonDetached    ReasonCode = "detached-head"
+	ReasonNoUpstream  ReasonCode = "no-upstream"
+	// ReasonInProgress is a merge, rebase, cherry-pick or revert left open in the checkout.
+	ReasonInProgress  ReasonCode = "operation-in-progress"
+	ReasonFetchFailed ReasonCode = "fetch-failed"
+	ReasonConflict    ReasonCode = "conflict"
+	// ReasonRefused is git refusing to update the checkout, such as a local file in the way.
+	ReasonRefused    ReasonCode = "update-refused"
+	ReasonPushFailed ReasonCode = "push-failed"
+	// ReasonUnfinished is a run that started and never saved how it ended.
+	ReasonUnfinished ReasonCode = "unfinished"
+	ReasonUnexpected ReasonCode = "unexpected"
+)
+
+// Reason is why a sync did not end ok. Message is git's own text where git refused.
+type Reason struct {
+	Code    ReasonCode `json:"code"`
+	Message string     `json:"message"`
+	Files   []string   `json:"files,omitempty"`
+}
+
+// WaitReason is why sync leaves a changed file for the owner.
+type WaitReason string
+
+const (
+	// WaitCopied is a file of a skill the manifest lists as copied from another repo.
+	WaitCopied WaitReason = "copied-skill"
+	// WaitQuiet is a file of an own skill that changed within the quiet period.
+	WaitQuiet WaitReason = "quiet"
+	// WaitStaged is a file of an own skill that has something staged.
+	WaitStaged WaitReason = "staged"
+	// WaitOutside is a file outside the folders sync may commit.
+	WaitOutside WaitReason = "outside-skills"
+)
+
+// Waiting is a changed file sync did not commit.
+type Waiting struct {
+	Path string     `json:"path"`
+	Why  WaitReason `json:"why"`
+}
+
+// Commit is a commit sync made of one own skill. Hash is empty in a dry run.
+type Commit struct {
+	Skill string `json:"skill"`
+	Hash  string `json:"hash,omitempty"`
+}
+
+// Update is how sync moved the checkout to what the remote has. Empty is no move.
+type Update string
+
+const (
+	FastForward Update = "fast-forward"
+	MergeCommit Update = "merge"
+)
+
+// SyncResult is one sync run.
+type SyncResult struct {
+	State     SyncState `json:"state"`
+	Reason    *Reason   `json:"reason,omitempty"`
+	At        time.Time `json:"at"`
+	Committed []Commit  `json:"committed,omitempty"`
+	Waiting   []Waiting `json:"waiting,omitempty"`
+	Update    Update    `json:"update,omitempty"`
+	// Incoming counts the commits the update brought in.
+	Incoming int `json:"incoming,omitempty"`
+	Pushed   int `json:"pushed,omitempty"`
+	// Held counts the commits that touch more than own skills, which wait for the owner's push.
+	Held int `json:"held,omitempty"`
+	// HeldBy lists the files outside own skills those commits change.
+	HeldBy []string `json:"held_by,omitempty"`
+	// Apply is what apply reported, when it ran.
+	Apply *ApplyResult `json:"apply,omitempty"`
+}
+
+// SyncRecord is the last sync and the times status needs to judge it.
+type SyncRecord struct {
+	Last           SyncResult `json:"last"`
+	FirstAttemptAt time.Time  `json:"first_attempt_at"`
+	LastOKAt       time.Time  `json:"last_ok_at,omitzero"`
+	// PushFailingSince is the first run of the current series of failed pushes.
+	PushFailingSince time.Time `json:"push_failing_since,omitzero"`
+}
+
+// Start records a run that has begun as an error, so a run that is cut off never leaves an
+// earlier ok behind. Record replaces it when the run ends.
+func (r *SyncRecord) Start(at time.Time) {
+	if r.FirstAttemptAt.IsZero() {
+		r.FirstAttemptAt = at
+	}
+	r.Last = SyncResult{State: SyncError, At: at, Reason: &Reason{
+		Code:    ReasonUnfinished,
+		Message: "a sync started at " + at.Format(time.RFC3339) + " and has not finished; if none is running, it was cut off",
+	}}
+}
+
+// Record saves how a run ended.
+func (r *SyncRecord) Record(result SyncResult) {
+	if r.FirstAttemptAt.IsZero() {
+		r.FirstAttemptAt = result.At
+	}
+	if result.State == SyncOK {
+		r.LastOKAt = result.At
+	}
+	if result.State != SyncPushFailed {
+		r.PushFailingSince = time.Time{}
+	} else if r.PushFailingSince.IsZero() {
+		r.PushFailingSince = result.At
+	}
+	r.Last = result
 }
 
 // Store is the state folder of one home folder.
@@ -58,6 +192,16 @@ func (s Store) Load() (State, error) {
 		return st, err
 	}
 	return st, json.Unmarshal(data, &st)
+}
+
+// Update loads the state, changes it and saves it.
+func (s Store) Update(change func(*State)) error {
+	st, err := s.Load()
+	if err != nil {
+		return err
+	}
+	change(&st)
+	return s.Save(st)
 }
 
 // Save replaces the state.
