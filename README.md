@@ -180,7 +180,7 @@ aqt-rig sync
 
 **`push-failed`**. The commits stay local, and the next sync tries the push again.
 
-**`offline`** and **`error`**. The next sync tries again. `aqt-rig status --brief` prints a line once no sync succeeded for three intervals.
+**`offline`** and **`error`**. The next sync tries again. A sync you interrupt ends as `error` too, with the code `unfinished`, and an `apply` you interrupt stops before its next phase and runs again on the next sync. `aqt-rig status --brief` prints a line once no sync succeeded for three intervals.
 
 Never rebase the config repository. A rebase rewrites commits the other machines already have.
 

@@ -30,7 +30,7 @@ It never fetches and changes nothing. Read these keys:
 | `never` | Sync has not run on this machine. | Run `aqt-rig sync`. When `timer.state` is `off`, tell the owner that `aqt-rig timer on` schedules it. |
 | `offline` | The remote could not be reached. | Nothing. The next run retries. |
 | `push-failed` | The commits stay local. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
-| `error` | Sync stopped on something it did not expect, such as git being busy. | Run `aqt-rig sync` once more. If it fails the same way, report `reason.message` to the owner. |
+| `error` | Sync stopped on something it did not expect, such as git being busy, or it was interrupted or cut off (`reason.code` `unfinished`). | Run `aqt-rig sync` once more. If it fails the same way, report `reason.message` to the owner. |
 | `blocked` | Sync touched nothing. `reason.code` says why: `not-on-branch`, `detached-head`, `no-upstream`, `operation-in-progress`, `update-refused`. | Fix the named cause, for example `git switch main` or finish the merge in progress, then run `aqt-rig sync`. Ask the owner before you discard any of their work. |
 | `conflict` | This machine and the remote changed the same files, listed in `reason.files`. | Resolve the conflict as below. |
 
