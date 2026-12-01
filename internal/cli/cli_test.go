@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
@@ -77,7 +78,10 @@ func (f *fixture) run(args ...string) int {
 		Prompter: refuse{f.t}, Now: time.Now, Executable: binary, UID: 501,
 	}
 	if f.machine != nil {
-		sys.Run = f.machine.run
+		sys.Runner = func(home string) command.Runner {
+			f.machine.home = home
+			return f.machine.run
+		}
 	}
 	return cli.Run(args, sys)
 }

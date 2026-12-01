@@ -42,9 +42,10 @@ type System struct {
 	// Prompter reads answers when Terminal is set.
 	Prompter values.Prompter
 	Now      func() time.Time
-	// Run runs the scheduler and the package managers. Without it, timer and upgrade fail and
-	// status reports the timer as unknown.
-	Run command.Runner
+	// Runner runs the scheduler and the package managers from a home folder, the one --home
+	// names once the flags are read. Without it, timer and upgrade fail and status reports the
+	// timer as unknown.
+	Runner func(home string) command.Runner
 	// Executable is the absolute path of this binary, which the scheduled jobs run.
 	Executable string
 	// UID is the user launchd runs the agents for.

@@ -55,11 +55,11 @@ func Terminal(version string) System {
 		Stderr:     os.Stderr,
 		Getenv:     os.Getenv,
 		Environ:    environ,
-		Terminal:   term.IsTerminal(stdin),
+		Terminal:   term.IsTerminal(stdin) && hasConsoleWindow(),
 		Color:      term.IsTerminal(stdout),
 		Prompter:   terminalPrompter{reader: reader, fd: stdin, out: os.Stdout},
 		Now:        time.Now,
-		Run:        command.Real(home, os.Getenv, environ),
+		Runner:     func(home string) command.Runner { return command.Real(home, os.Getenv, environ) },
 		Executable: executable(),
 		UID:        os.Getuid(),
 	}

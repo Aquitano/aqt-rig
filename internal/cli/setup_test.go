@@ -28,6 +28,8 @@ type fakeMachine struct {
 	loaded map[string]bool
 	// tools are the answers to `mise ls`, one per call; the last one repeats.
 	tools []string
+	// home is the folder the programs run from.
+	home string
 }
 
 func newFakeMachine() *fakeMachine {
@@ -58,7 +60,8 @@ func (m *fakeMachine) run(_ context.Context, name string, args ...string) ([]byt
 	case containsAny(args, unloads):
 		m.loaded[job] = false
 	case containsAny(args, []string{"is-active", "print", "/Query"}) && !m.loaded[job]:
-		return nil, &command.Error{Name: name, Args: args, Code: 1, Err: errors.New("exit status 1")}
+		code := map[string]int{"systemctl": 3, "launchctl": 113, "schtasks": 1}[name]
+		return nil, &command.Error{Name: name, Args: args, Code: code, Err: errors.New("exit status")}
 	}
 	return nil, nil
 }
@@ -252,6 +255,17 @@ func TestTheHomeFlagAndTheTimerNameReachTheJobs(t *testing.T) {
 	}
 	if _, err := os.Stat(state.Open(f.home).Dir()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("apply with --home wrote the state of the other home: %v", err)
+	}
+}
+
+func TestUpgradeRunsThePackageManagersFromTheHomeFlag(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.machine.tools = []string{"{}"}
+	other := t.TempDir()
+	f.expect(0, "--home", other, "--repo", f.repo, "upgrade")
+	if f.machine.home != other {
+		t.Errorf("the package managers ran from %q, want %q", f.machine.home, other)
 	}
 }
 

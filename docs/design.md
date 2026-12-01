@@ -38,7 +38,7 @@ No command asks a question when there is no terminal.
 ~/.dotfiles/rig.yaml             repo-wide settings; the Python installer never reads it
 ~/.dotfiles/<folder>/*.yaml      profiles and folder configs, unchanged from today
 ~/.config/aqt-rig/machine.yaml      repo path and profile of this machine
-~/.local/state/aqt-rig/         mode 700: last results, the last rendering of each generated file, links rig made, logs,
+~/.local/state/aqt-rig/         mode 700: last results, the last rendering of each generated file and whether it used a secret, links rig made, logs,
                                 the locks, and on Windows the Task Scheduler definitions (timer/)
 ```
 
@@ -64,7 +64,7 @@ Folder `config.yaml` files keep exactly today's keys, so `./install` and `aqt-ri
 Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, runs `apply`, turns the timers on unless `--no-timer`.
 
 - Without `--profile` it keeps the profile the machine already remembers, and only falls back to the OS default on a machine that has none.
-- Changing the profile removes the links the old profile made. `aqt-rig` records every link it creates, and `apply` removes a recorded link the profile no longer asks for. A link both profiles make stays, and so does a link `aqt-rig` did not make.
+- Changing the profile removes the links the old profile made. `aqt-rig` records every link it creates or replaces, and keeps a recorded link on the record only while it points at its recorded source. `apply` removes a recorded link the profile no longer asks for. A link both profiles make stays, and so does a link `aqt-rig` did not make: a link it finds already in place, such as one the Python installer made, is never recorded.
 - An unknown profile stops `init` before it writes `machine.yaml`.
 - At a terminal, the clone may ask for a passphrase, a host key or a login. Without one, it never waits.
 - A failed install step does not stop `init` from turning the timers on, since the hourly sync retries it. `init` then exits 1.
@@ -80,14 +80,17 @@ Makes this machine match the checkout as it is. No git.
   - File differs from base, template unchanged: an app edited it. Keep it, report it.
   - Both changed, JSON file: merge by key against the base. A key only the app changed keeps the app's value, a key only the template changed takes the template's, a key both changed keeps the app's value and is reported.
   - Both changed, other file: keep it, report that a template update is waiting.
-  - JSON values are compared by type as well as value: `true` and `1` differ.
+  - JSON values are compared by type as well as value: `true` and `1` differ. Numbers compare as written, never as floating point, so `9007199254740992` and `9007199254740993` differ, and so do `1` and `1.0`.
   - A live JSON file that does not parse is kept as it is. The failure is recorded and retried on the next run.
-  - If an app replaced the link in the home folder with a real file, that file is the live version: `aqt-rig` moves it into `out/`, restores the link, and treats it as an app edit. (Not tested.)
+  - A file is written to a temporary file beside it and renamed into place, so a write that is cut off leaves the old file whole.
+  - If an app replaced a link `aqt-rig` recorded with a real file, that file is the live version: `aqt-rig` moves it into `out/`, restores the link, and treats it as an app edit. A link it never recorded is not adopted this way. (Not tested.)
   - `--overwrite <file>` replaces named files with the template. There is no blanket `--yes`.
   - Templates keep today's syntax (`{{ name|default }}`, `{{ if os == "mac" }}`), and files still render into `out/` with links from home, so Python and Go output can be compared byte for byte during the port.
 - A real file where a link should go is never replaced without a terminal. It is reported.
 - Steps run with the extended tool path (mise shims, Homebrew, WinGet links) from a terminal and from a timer alike.
+- In an unattended run, such as sync's, a check is stopped after 2 minutes and a step after 30 minutes, and the step fails. A step whose check was stopped does not run. At a terminal both run until they end or someone stops them.
 - A failed step is reported and retried on the next run.
+- `apply` records the commit the checkout was on when it started, so a commit that arrives while it runs counts as not applied yet.
 - Ends with a reminder when own skills are uncommitted: `2 own skills not committed; aqt-rig sync pushes them`.
 
 ## `aqt-rig sync`
@@ -97,17 +100,17 @@ What the timer runs every hour.
 0. Stop as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has no upstream, has a detached HEAD, or has a merge, rebase, cherry-pick or revert in progress.
 1. Commit changed files under `sync.commit`, one commit per skill. A skill is a folder directly under a `sync.commit` folder; a changed file directly in a `sync.commit` folder counts as outside skills. A skill is skipped and listed as waiting when it is in the manifest, when anything of it is staged (committing would overwrite the staged version), or when it changed within the quiet period. Quiet time counts files and folders, so a fresh deletion waits too; a deleted skill folder is dated by the nearest folder above it. The commit is limited to the skill's folder, so other staged files stay out. It is unsigned, and the owner's hooks run. When the commit fails, the folder is unstaged again, so the next run does not take it for the owner's staging.
 2. Fetch the upstream's remote, with prompts disabled and a timeout. Any failed fetch is recorded as `offline` with git's message, and the run exits 0.
-3. Behind only: fast-forward. Ahead and behind: test the merge with `git merge-tree --write-tree`, which does not touch the working tree. On a clean test, build the merge commit from that result with `git commit-tree` and fast-forward to it. `sync` never opens a merge in the working tree, so a run cut off half-way cannot leave one behind. A conflict (`merge-tree` exit 1) is recorded as `conflict` with its files. Any refusal from git, for example a local file in the way of an incoming one or `merge-tree` refusing unrelated histories, is recorded as `blocked` with git's message; a refusal while another git command holds the index is `error`, because the next run gets past it. The fast-forward never stashes (`--no-autostash`). Both leave the tree untouched and exit 3.
-4. Push only when the difference between the remote branch and the local one touches nothing but own skills. A skill is copied when the manifest lists it in the working tree or in the commit the checkout is on after step 3. Trees are compared with renames split into a deletion and an addition, not commit logs, because a log lists no files for a merge commit. The push sends that exact commit to the upstream's branch on the upstream's remote. Otherwise report how many commits wait for the owner's own push and which files outside own skills hold them. A push that fails is recorded as `push-failed`, never as `ok`, and the run goes on to step 5.
+3. Behind only: fast-forward. Ahead and behind: test the merge with `git merge-tree --write-tree`, which does not touch the working tree. On a clean test, build the merge commit from that result with `git commit-tree` and fast-forward to it. `sync` never opens a merge in the working tree, so a run cut off half-way cannot leave one behind. A conflict (`merge-tree` exit 1) is recorded as `conflict` with its files. Any refusal from git, for example a local file in the way of an incoming one or `merge-tree` refusing unrelated histories, is recorded as `blocked` with git's message; an ignored local file counts as in the way too (`--no-overwrite-ignore`), so git never overwrites it; a refusal while another git command holds the index is `error`, because the next run gets past it. The fast-forward never stashes (`--no-autostash`). Both leave the tree untouched and exit 3.
+4. Push only when the difference between the remote branch and the local one touches nothing but own skills. Step 4 reads `rig.yaml` again after step 3, so an incoming change to `sync.commit` or `sync.manifest` already decides this push. A skill is copied when the manifest lists it in the working tree or in the commit the checkout is on after step 3. Trees are compared with renames split into a deletion and an addition, not commit logs, because a log lists no files for a merge commit. The push sends that exact commit to the upstream's branch on the upstream's remote, and no tags, whatever `push.followTags` says. Otherwise report how many commits wait for the owner's own push and which files outside own skills hold them. A push that fails is recorded as `push-failed`, never as `ok`, and the run goes on to step 5.
 5. Run `apply` when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, or the last unattended `apply` had to hold back. An unattended `apply` renders no generated file and runs no install step while any file it reads (a profile, a folder `config.yaml`, a template) has uncommitted changes. It still links skills, reports what it held back, and catches up on a later run.
 
-Any failure nobody planned for, such as git being busy with another command, is saved as `error` with the message. The saved state never stays at `ok` after a run that did not finish: a run saves `error` ("has not finished") as soon as it holds the lock, and replaces it with its result at the end. An `apply` that stops with an error also replaces the last apply result.
+Any failure nobody planned for, such as git being busy with another command, is saved as `error` with the message. The saved state never stays at `ok` after a run that did not finish: a run saves `error` ("has not finished") as soon as it holds the lock, and replaces it with its result at the end. An `apply` that stops with an error also replaces the last apply result. Every change to the saved state holds `state.lock` in the state folder while it reads and writes, so a sync and an upgrade that save at the same time never undo each other.
 
 Git never waits for anyone: no terminal prompt, an empty `GIT_ASKPASS` (which also skips `core.askPass` and `SSH_ASKPASS`), `GCM_INTERACTIVE=never`, and a timeout on every call. When the ssh command git would use is OpenSSH's `ssh`, whether default, `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`, sync keeps it and its arguments and adds `-o BatchMode=yes`; another program, such as plink, runs as configured and the timeout stops it. Credential helpers run as configured.
 
 One run at a time, through an OS lock (`sync.lock` in the state folder) that is released when the process ends. A run that finds it held says so and exits 0.
 
-`--dry-run` takes no lock and saves nothing. It fetches, then prints what it would commit, update, push and apply. The merge test writes its objects to a temporary folder, not the checkout. Instead of git's refusal it predicts a block from incoming files that have local changes, and it does not test the skills it would commit against the merge. `--no-push` does everything except the push.
+`--dry-run` takes no lock and saves nothing. It fetches, then prints what it would commit, update, push and apply. The merge test writes its objects to a temporary folder, not the checkout. Instead of git's refusal it predicts a block from incoming files that have local changes or are ignored local files, and it does not test the skills it would commit against the merge. It judges the push by the `rig.yaml` it started with. `--no-push` does everything except the push.
 
 Each run that is not a dry run appends its lines to `sync.log` in the state folder, which moves to `sync.log.1` past one megabyte.
 
@@ -135,7 +138,7 @@ timer     off: aqt-rig timer on
 logs      ~/.local/state/aqt-rig/sync.log
 ```
 
-`waiting` is worked out from the working tree at the time `status` runs, with the same rules as step 1 of `sync`. `repo` compares with the remote as of the last fetch. `upgrade` is the last run that was not a dry run: when, how many tools changed, and which managers failed or were skipped. `timer` asks the scheduler: `on` when both jobs are loaded, `off` when neither is, `unknown` with the reason when only one is or the scheduler cannot be asked.
+`waiting` is worked out from the working tree at the time `status` runs, with the same rules as step 1 of `sync`. `repo` compares with the remote as of the last fetch. `upgrade` is the last run that was not a dry run: when, how many tools changed, and which managers failed or were skipped. `timer` asks the scheduler: `on` when both jobs are loaded, `off` when the scheduler says neither is, `unknown` with the reason when only one is or the scheduler cannot be asked. "Not loaded" is the exit code each scheduler gives for that: 3 or 4 from `systemctl is-active`, and 1 from `schtasks /Query`, which also uses 1 for other failures. `launchctl print` documents no such code, so any exit code other than 0 counts as not loaded there.
 
 `--brief` prints one line, and only for four cases: sync stopped (`conflict` or `blocked`), an apply step failed or stopped, a push has failed for three intervals, or no successful sync for three intervals. Intervals are `sync.every`, and they are measured in time, from the first failed push and from the last `ok` (or the first run, when none was ok), so a timer that stopped running counts too. It is for a shell login message and for the line in the shared `AGENTS.md` that tells an agent to run it at session start.
 
@@ -143,7 +146,7 @@ logs      ~/.local/state/aqt-rig/sync.log
 
 ## `aqt-rig diff`
 
-Shows how generated files differ from their templates. A file that holds a secret shows no diff at all. Exits 0, or 3 with `--exit-code` when something differs.
+Shows how generated files differ from their templates. A file that holds a secret shows no diff at all. So does a file whose stored base came from a template that used a secret value, since the live file may still hold a secret that neither the template nor `secrets.yaml` names any more. Exits 0, or 3 with `--exit-code` when something differs.
 
 ## `aqt-rig upgrade`
 
@@ -155,7 +158,8 @@ Upgrades the managers `upgrade.managers` names, in that order. Nothing else: no 
 | `brew-formulae` | `brew info --json=v2 --installed` | `brew outdated --formula --json=v2` | `brew upgrade --formula` |
 
 - What changed is read from the installed versions before and after, never from the upgrade's own output. Each changed tool is one line with the old and the new version. For mise that is the installed, active version of each tool. For Homebrew it is the linked version of each formula.
-- mise runs in the home folder, so a project's `mise.toml` in the current folder plays no part.
+- mise runs in the home folder `--home` names, so a project's `mise.toml` in the current folder plays no part.
+- Without a terminal, as from the timer, each package manager call is stopped after an hour, and that manager fails. At a terminal it runs until it ends. On Windows, a console without a window, which is what the scheduled task gets, is not a terminal.
 - A tool is held back by pinning it where it is declared: a full version in the mise file, or `brew pin`. `mise upgrade` without `--bump` keeps each tool within the version its file asks for, and `brew upgrade` skips pinned formulae. `aqt-rig` has no hold list of its own. A dry run lists pinned formulae as pinned.
 - A manager that is not on the extended tool path is skipped with a line saying so.
 - A failed upgrade still records the tools that changed before it failed, and the run exits 1.
@@ -173,7 +177,7 @@ Two jobs: `sync` every `sync.every`, and `upgrade` daily or weekly at 10:00, on 
 
 A job keeps running the binary it was scheduled with. A new version installed in another folder, which is what mise does, runs only after `aqt-rig timer on`, so a mise install of `aqt-rig` must be pinned to a full version, or `aqt-rig upgrade` would move it away from the jobs.
 
-`timer on` twice leaves one job of each kind: a job whose definition is unchanged and loaded is left alone, and a changed one is replaced. `timer off` unloads both jobs, removes their files, and is fine when none exist. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
+`timer on` twice leaves one job of each kind: a job whose definition is unchanged and loaded is left alone, and a changed one is replaced. When the scheduler refuses the replacement, the old definition is put back, so the next `timer on` tries again. `timer off` unloads both jobs, removes their files, and is fine when none exist. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
 
 ## Releases
 

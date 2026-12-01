@@ -117,14 +117,14 @@ func runApply(sys *System, m machine, p printer, opts apply.Options) (apply.Repo
 var errNoRunner = errors.New("this build cannot run other programs")
 
 func scheduler(sys *System, m machine) (*timer.Scheduler, error) {
-	if sys.Run == nil {
+	if sys.Runner == nil {
 		return nil, errNoRunner
 	}
 	host := timer.Host{
 		OS: m.os, Home: sys.Home, UID: sys.UID,
 		SystemRoot: cmp.Or(sys.Getenv("SystemRoot"), `C:\Windows`), StateDir: state.Open(sys.Home).Dir(),
 	}
-	return timer.New(cmp.Or(sys.Getenv("AQT_RIG_TIMER_NAME"), timer.DefaultName), host, sys.Run)
+	return timer.New(cmp.Or(sys.Getenv("AQT_RIG_TIMER_NAME"), timer.DefaultName), host, sys.Runner(sys.Home))
 }
 
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
@@ -208,10 +208,13 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if sys.Run == nil {
+			if sys.Runner == nil {
 				return fail(ExitFailed, errNoRunner)
 			}
-			env := upgrade.Env{Run: sys.Run, Managers: rig.Upgrade.Managers, Store: state.Open(sys.Home), Print: p.line, Now: sys.Now}
+			env := upgrade.Env{Run: sys.Runner(sys.Home), Managers: rig.Upgrade.Managers, Store: state.Open(sys.Home), Print: p.line, Now: sys.Now}
+			if !sys.Terminal {
+				env.Limit = upgrade.UnattendedLimit
+			}
 			result, err := upgrade.Run(context.Background(), env, dryRun)
 			switch {
 			case errors.Is(err, upgrade.ErrBusy):

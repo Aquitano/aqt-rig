@@ -130,6 +130,8 @@ clean: [~/.config]             # folders whose dead links into the repository ar
 after-link: []                 # steps that run after the links
 ```
 
+A check also runs in a dry run, so it must not change anything.
+
 Templates use `{{ name }}`, `{{ name|default }}`, and whole-line `{{ if os == "windows" }}`, `{{ elif os == "mac" }}`, `{{ else }}` and `{{ end }}`. The values are `os`, `user`, the profile's `vars`, and the per-machine values in `secrets.yaml` at the root of the repository. Keep `secrets.yaml` out of git. At a terminal, `apply` asks for a missing value and saves it there. A value whose name contains `token`, `password` or `secret` never appears in any output.
 
 When an app edits a generated file, `apply` keeps the edit. For JSON it merges the template's changes key by key. `aqt-rig diff` shows what differs, and `aqt-rig apply --overwrite <file>` replaces the file with the template.
