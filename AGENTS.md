@@ -1,0 +1,51 @@
+# aqt-rig
+
+A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/design.md](docs/design.md) is the specification. Read it before changing behaviour.
+
+## Commands
+
+Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
+
+```sh
+mise run check   # lint, then every test: what CI runs
+mise run test
+mise run lint
+mise run fmt
+```
+
+A change is ready when `mise run check` passes.
+
+## Layout
+
+```
+cmd/aqt-rig        main: parses nothing, calls internal/cli, exits with its code
+internal/cli       commands, flags, output for people and for --json
+internal/config    profiles, folder config.yaml files, rig.yaml, machine.yaml
+internal/template  the template syntax of the config repo
+internal/values    per-machine values and which of them are secret
+internal/steps     install steps: a check, and a command that runs when the check fails
+internal/links     links from the home folder into the repo, and cleanup of dead ones
+internal/skills    which skill is linked into which agent, and why not
+internal/generated generated files: base, live file, template, and the merge between them
+internal/state     what aqt-rig remembers per machine
+internal/git       running git without prompts and with a timeout
+internal/sync      the sync rules
+internal/status    collecting the status and rendering it
+internal/upgrade   package upgrades
+internal/timer     systemd, launchd and Task Scheduler
+internal/lock      one run at a time
+sim/sim.py         the Python model the sync and apply rules were proven on
+```
+
+## Rules
+
+- The design decides behaviour. When code and `docs/design.md` disagree, one of them is wrong: fix it or say so, never work around it.
+- Every scenario in `sim/sim.py` has a Go test with the same name that runs against real git in a temporary folder.
+- Errors are values. Wrap them with `%w` and the operation that failed. No panics outside tests.
+- A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it.
+- Commands write to the `io.Writer` they are given and return an exit code. Only `main` exits.
+- No command asks a question when standard input is not a terminal.
+- Tests assert what a user or another program can observe: files, links, git history, output, exit codes.
+- Comments are rare. Write one only where a careful reader would otherwise change the code wrongly.
+- Paths work on Windows, macOS and Linux. Tests run on all three in CI.
+- Commits follow Conventional Commits, one logical change each.

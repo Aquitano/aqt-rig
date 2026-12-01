@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/sim/work/
+__pycache__/
+/aqt-rig
+/aqt-rig.exe

@@ -1,0 +1,19 @@
+[tools]
+go = "1.27"
+golangci-lint = "2.15.0"
+
+[tasks.test]
+description = "Run every Go test"
+run = "go test ./..."
+
+[tasks.lint]
+description = "Run golangci-lint with the repository's rules"
+run = "golangci-lint run"
+
+[tasks.fmt]
+description = "Format the code the way the linter expects"
+run = "golangci-lint fmt"
+
+[tasks.check]
+description = "What CI runs"
+depends = ["lint", "test"]
