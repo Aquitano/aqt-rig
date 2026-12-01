@@ -114,6 +114,10 @@ func (r *run) sync() state.SyncResult {
 	err := r.steps()
 	var stopped *stopError
 	switch {
+	case r.ctx.Err() != nil:
+		// A step that failed because the run was interrupted says nothing about the remote.
+		r.result.State = state.SyncError
+		r.result.Reason = &state.Reason{Code: state.ReasonUnfinished, Message: "interrupted: " + r.ctx.Err().Error()}
 	case errors.As(err, &stopped):
 		r.result.State, r.result.Reason = stopped.state, &stopped.reason
 	case err != nil:
@@ -195,6 +199,10 @@ func (r *run) commit() error {
 			r.print(apply.OK, "commit", skill.Name+": would be committed")
 			continue
 		}
+		// Commit runs on after an interrupt, so the interrupt is checked before each skill.
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
 		hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(skills): sync %s from %s", skill.Name, r.env.Machine), skill.Folder)
 		if err != nil {
 			return err
@@ -240,6 +248,9 @@ func describeWait(why state.WaitReason, n int) string {
 // fetch is step 2. No network is not a failure: the run stops as offline.
 func (r *run) fetch() error {
 	if err := r.repo.Fetch(r.ctx, r.upstream.Remote); err != nil {
+		if r.ctx.Err() != nil {
+			return err
+		}
 		r.print(apply.Warn, "fetch", "failed, offline: "+oneLine(git.Message(err)))
 		return stop(state.SyncOffline, state.ReasonFetchFailed, oneLine(git.Message(err)))
 	}
