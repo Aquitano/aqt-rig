@@ -1,0 +1,7 @@
+install:
+  - name: git
+    run: echo "install git with your package manager"
+link:
+  ~/.editorconfig: editorconfig
+generate:
+  ~/.gitconfig: gitconfig.template

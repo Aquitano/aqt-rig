@@ -1,0 +1,10 @@
+# Every key and its default. A repository without rig.yaml gets these values.
+sync:
+  branch: main
+  every: 1h
+  commit: [common/agents/skills]
+  manifest: common/agents/upstream-skills.json
+  quiet: 10m
+upgrade:
+  every: weekly
+  managers: [mise, brew-formulae]
