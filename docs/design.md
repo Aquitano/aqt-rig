@@ -34,7 +34,7 @@ No command asks a question when there is no terminal.
 ~/.dotfiles/rig.yaml             repo-wide settings; the Python installer never reads it
 ~/.dotfiles/<folder>/*.yaml      profiles and folder configs, unchanged from today
 ~/.config/aqt-rig/machine.yaml      repo path and profile of this machine
-~/.local/state/aqt-rig/         mode 700: last results, hashes of generated files, links rig made, logs
+~/.local/state/aqt-rig/         mode 700: last results, the last rendering of each generated file, links rig made, logs
 ```
 
 ```yaml

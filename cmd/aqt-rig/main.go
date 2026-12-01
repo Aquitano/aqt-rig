@@ -1,12 +1,13 @@
 package main
 
 import (
-	"fmt"
 	"os"
+
+	"github.com/Aquitano/aqt-rig/internal/cli"
 )
 
 var version = "dev"
 
 func main() {
-	fmt.Fprintln(os.Stdout, "aqt-rig", version)
+	os.Exit(cli.Run(os.Args[1:], cli.Terminal(version)))
 }

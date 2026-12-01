@@ -28,6 +28,7 @@ internal/links     links from the home folder into the repo, and cleanup of dead
 internal/skills    which skill is linked into which agent, and why not
 internal/generated generated files: base, live file, template, and the merge between them
 internal/state     what aqt-rig remembers per machine
+internal/apply     the apply run that the CLI and sync share
 internal/git       running git without prompts and with a timeout
 internal/sync      the sync rules
 internal/status    collecting the status and rendering it

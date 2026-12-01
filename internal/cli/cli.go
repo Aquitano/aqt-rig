@@ -1,0 +1,174 @@
+// Package cli is aqt-rig's command line: commands, flags, and the lines it prints.
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/values"
+)
+
+// Exit codes, as the design's table gives them.
+const (
+	ExitOK        = 0
+	ExitFailed    = 1
+	ExitUsage     = 2
+	ExitAttention = 3
+)
+
+// System is everything a command reads from the machine. main fills it in; tests use a
+// temporary home folder.
+type System struct {
+	Version string
+	Home    string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Getenv  func(string) string
+	Environ []string
+	// Terminal says whether standard input is a terminal. No command asks a question without one.
+	Terminal bool
+	// Color says whether standard output is a terminal that shows colours.
+	Color bool
+	// Prompter reads answers when Terminal is set.
+	Prompter values.Prompter
+	Now      func() time.Time
+}
+
+// exitError ends a command with a code other than 0 or 2.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+
+func (e *exitError) Unwrap() error { return e.err }
+
+func fail(code int, err error) error { return &exitError{code, err} }
+
+// errQuiet ends a command whose lines already said what went wrong.
+var errQuiet = errors.New("")
+
+// Run runs the command line and returns the exit code.
+func Run(args []string, sys System) int {
+	root := newRoot(sys)
+	root.SetArgs(args)
+	err := root.Execute()
+	var exit *exitError
+	switch {
+	case err == nil:
+		return ExitOK
+	case errors.As(err, &exit):
+		if !errors.Is(exit.err, errQuiet) {
+			newPrinter(sys.Stderr, false).line(apply.Fail, "error", exit.err.Error())
+		}
+		return exit.code
+	}
+	newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
+	return ExitUsage
+}
+
+type globals struct {
+	repo    string
+	noColor bool
+}
+
+func newRoot(sys System) *cobra.Command {
+	g := &globals{}
+	root := &cobra.Command{
+		Use:           "aqt-rig",
+		Short:         "Make this machine match its config repository",
+		Version:       sys.Version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Args:          cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+	}
+	root.SetIn(sys.Stdin)
+	root.SetOut(sys.Stdout)
+	root.SetErr(sys.Stderr)
+	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, machine.yaml, ~/.dotfiles)")
+	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
+	root.AddCommand(applyCommand(sys, g), diffCommand(sys, g))
+	return root
+}
+
+// machine is the checkout, profile and OS a command works on.
+type machine struct {
+	repo    string
+	profile string
+	os      config.OS
+}
+
+func (g *globals) machine(sys System) (machine, error) {
+	remembered, err := config.LoadMachine(sys.Home)
+	if err != nil {
+		return machine{}, err
+	}
+	repo := config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home)
+	system, err := config.CurrentOS()
+	if err != nil {
+		return machine{}, err
+	}
+	profile, err := config.ChooseProfile(remembered, repo, system)
+	if err != nil {
+		return machine{}, err
+	}
+	return machine{repo: repo, profile: profile, os: system}, nil
+}
+
+func (g *globals) printer(sys System) printer {
+	return newPrinter(sys.Stdout, sys.Color && !g.noColor && sys.Getenv("NO_COLOR") == "")
+}
+
+func applyCommand(sys System, g *globals) *cobra.Command {
+	var opts apply.Options
+	cmd := &cobra.Command{
+		Use:   "apply",
+		Short: "Make this machine match the checkout as it is",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			m, err := g.machine(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			p := g.printer(sys)
+			env := apply.Env{
+				Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
+				Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
+				Print: p.line, Now: sys.Now,
+			}
+			if sys.Terminal && !opts.DryRun {
+				env.Prompter = sys.Prompter
+			}
+			report, err := apply.Run(context.Background(), env, opts)
+			switch {
+			case errors.Is(err, apply.ErrUnknownFile):
+				return err
+			case err != nil:
+				return fail(ExitFailed, err)
+			case len(report.Failed) > 0:
+				p.line(apply.Fail, "failed", joinNames(report.Failed))
+				return fail(ExitFailed, errQuiet)
+			case opts.DryRun:
+				p.line(apply.OK, "done", "dry run, nothing changed")
+			default:
+				p.line(apply.OK, "done", "this machine matches the checkout")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
+	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with its template, even if an app changed it")
+	return cmd
+}

@@ -1,0 +1,147 @@
+package cli_test
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/config"
+)
+
+type fixture struct {
+	t    *testing.T
+	home string
+	repo string
+	env  map[string]string
+	out  bytes.Buffer
+	err  bytes.Buffer
+}
+
+func setup(t *testing.T) *fixture {
+	t.Helper()
+	system, err := config.CurrentOS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "USER": "tester"}}
+	f.write(f.repo, "base/"+config.DefaultProfile(system)+".yaml", fmt.Sprintf("os: %s\ninclude: [base]\n", system))
+	f.write(f.repo, "base/work.yaml", fmt.Sprintf("os: %s\ninclude: [base, work]\n", system))
+	f.write(f.repo, "base/config.yaml", "generate: {~/.npmrc: npmrc.template, ~/.gitconfig: gitconfig.template}\n")
+	f.write(f.repo, "work/config.yaml", "install: [{name: broken, check: 'false', run: 'exit 1'}]\n")
+	f.write(f.repo, "base/npmrc.template", "token={{ npm_auth_token }}\n")
+	f.write(f.repo, "base/gitconfig.template", "[user]\n  name = {{ user }}\n")
+	f.write(f.repo, "secrets.yaml", "npm_auth_token: s3cr3t-value\n")
+	return f
+}
+
+func (f *fixture) write(root, path, text string) {
+	f.t.Helper()
+	file := filepath.Join(root, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+type refuse struct{ t *testing.T }
+
+func (r refuse) ReadLine(string) (string, error) {
+	r.t.Error("asked a question without a terminal")
+	return "", nil
+}
+
+func (r refuse) ReadSecret(p string) (string, error) { return r.ReadLine(p) }
+
+func (r refuse) Confirm(p string) (bool, error) {
+	_, err := r.ReadLine(p)
+	return false, err
+}
+
+func (f *fixture) run(args ...string) int {
+	f.t.Helper()
+	f.out.Reset()
+	f.err.Reset()
+	return cli.Run(args, cli.System{
+		Version: "1.2.3", Home: f.home, Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
+		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
+		Prompter: refuse{f.t}, Now: time.Now,
+	})
+}
+
+func TestExitCodes(t *testing.T) {
+	f := setup(t)
+	tests := []struct {
+		args []string
+		code int
+	}{
+		{[]string{"--version"}, 0},
+		{[]string{"nope"}, 2},
+		{[]string{"apply", "--nope"}, 2},
+		{[]string{"apply", "extra"}, 2},
+		{[]string{"diff", "a", "b"}, 2},
+		{[]string{"--repo", f.repo, "apply", "--overwrite", "nope"}, 2},
+		{[]string{"--repo", f.repo, "diff", "nope"}, 2},
+		{[]string{"--repo", f.repo, "diff"}, 0},
+		{[]string{"--repo", f.repo, "diff", "--exit-code"}, 3},
+		{[]string{"--repo", f.repo, "apply", "--dry-run"}, 0},
+		{[]string{"--repo", f.repo, "apply"}, 0},
+		{[]string{"--repo", f.repo, "diff", "--exit-code"}, 0},
+		{[]string{"--repo", filepath.Join(f.repo, "missing"), "apply"}, 1},
+	}
+	for _, test := range tests {
+		if code := f.run(test.args...); code != test.code {
+			t.Errorf("aqt-rig %s: exit %d, want %d\n%s%s", strings.Join(test.args, " "), code, test.code, f.out.String(), f.err.String())
+		}
+	}
+	f.run("--version")
+	if !strings.Contains(f.out.String(), "1.2.3") {
+		t.Errorf("--version printed %q", f.out.String())
+	}
+}
+
+func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T) {
+	f := setup(t)
+	f.env["AQT_RIG_REPO"] = f.repo
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "profile: work\n")
+	if code := f.run("apply", "--no-color"); code != 1 || !strings.Contains(f.out.String(), "failed   broken") {
+		t.Errorf("exit %d; the remembered profile's failing step did not run:\n%s", code, f.out.String())
+	}
+	if strings.Contains(f.out.String(), "\033[") {
+		t.Error("--no-color printed colours")
+	}
+}
+
+func TestDiffOfAFileWithASecretShowsNothingOfIt(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "out/npmrc", "token=an-old-value\n")
+	f.write(f.repo, "out/gitconfig", "[user]\n  name = someone else\n")
+	f.run("--repo", f.repo, "diff")
+	output := f.out.String()
+	if strings.Contains(output, "s3cr3t-value") || strings.Contains(output, "an-old-value") {
+		t.Errorf("the diff showed a secret:\n%s", output)
+	}
+	if !strings.Contains(output, "npmrc differs from its template; it holds secrets, so the diff is hidden") {
+		t.Errorf("output:\n%s", output)
+	}
+	if !strings.Contains(output, "-  name = someone else") || !strings.Contains(output, "+  name = tester") {
+		t.Errorf("a file without secrets showed no diff:\n%s", output)
+	}
+}
+
+func TestNoQuestionWithoutATerminal(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "secrets.yaml", "")
+	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "npmrc: waits for npm_auth_token") {
+		t.Errorf("dry run: exit %d:\n%s", code, f.out.String())
+	}
+	if code := f.run("--repo", f.repo, "apply"); code != 1 || !strings.Contains(f.out.String(), "npmrc: waits for npm_auth_token") {
+		t.Errorf("exit %d:\n%s", code, f.out.String())
+	}
+}
