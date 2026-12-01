@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/lock"
 )
 
 // State is the remembered result of earlier runs. Later phases add their own fields.
 type State struct {
-	// Links are the links apply made and found in place on its last run.
+	// Links are the links apply made that still point where it made them point.
 	Links []Link       `json:"links,omitempty"`
 	Apply *ApplyResult `json:"apply,omitempty"`
 	Sync  *SyncRecord  `json:"sync,omitempty"`
@@ -227,8 +229,14 @@ func (s Store) Load() (State, error) {
 	return st, json.Unmarshal(data, &st)
 }
 
-// Update loads the state, changes it and saves it.
-func (s Store) Update(change func(*State)) error {
+// Update loads the state, changes it and saves it, while no other Update, in this process or
+// another, can do the same.
+func (s Store) Update(change func(*State)) (err error) {
+	held, err := lock.Wait(filepath.Join(s.dir, "state.lock"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, held.Release()) }()
 	st, err := s.Load()
 	if err != nil {
 		return err
@@ -243,7 +251,7 @@ func (s Store) Save(st State) error {
 	if err != nil {
 		return err
 	}
-	return s.write(s.file(), append(data, '\n'))
+	return WriteFile(s.file(), append(data, '\n'))
 }
 
 // Base is the text a generated file rendered to last time, and whether there is one.
@@ -258,17 +266,41 @@ func (s Store) Base(name string) (string, bool, error) {
 	return string(data), true, nil
 }
 
-// SetBase remembers what a generated file rendered to. It may hold secrets.
-func (s Store) SetBase(name, text string) error {
-	return s.write(s.basePath(name), []byte(text))
+// SetBase remembers what a generated file rendered to, which may hold secrets, and whether that
+// rendering used a secret value.
+func (s Store) SetBase(name, text string, secret bool) error {
+	marker := s.secretPath(name)
+	if secret {
+		if err := WriteFile(marker, nil); err != nil {
+			return err
+		}
+	}
+	if err := WriteFile(s.basePath(name), []byte(text)); err != nil || secret {
+		return err
+	}
+	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// BaseHeldSecret says whether the stored base of a generated file used a secret value.
+func (s Store) BaseHeldSecret(name string) bool {
+	_, err := os.Stat(s.secretPath(name))
+	return err == nil
 }
 
 func (s Store) basePath(name string) string {
 	return filepath.Join(s.dir, "bases", name)
 }
 
-// write replaces a file in the store atomically, creating the folders with mode 0700.
-func (s Store) write(path string, data []byte) error {
+func (s Store) secretPath(name string) string {
+	return filepath.Join(s.dir, "secret-bases", name)
+}
+
+// WriteFile replaces a file atomically: it writes a temporary file beside it and renames that
+// into place, so the file is never cut short. Missing folders are created with mode 0700.
+func WriteFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

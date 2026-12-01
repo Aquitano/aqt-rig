@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"errors"
 	"os"
 	"reflect"
 	"runtime"
@@ -9,6 +10,46 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
+
+func TestUpdatesTakeTurns(t *testing.T) {
+	store := state.Open(t.TempDir())
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	if err := store.Save(state.State{Sync: &state.SyncRecord{Last: state.SyncResult{State: state.SyncOK, At: now}}}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, release := make(chan struct{}), make(chan struct{})
+	upgrade := make(chan error, 1)
+	go func() {
+		upgrade <- store.Update(func(st *state.State) {
+			close(loaded)
+			<-release
+			st.Upgrade = &state.UpgradeResult{At: now}
+		})
+	}()
+	<-loaded
+	var syncErr error
+	marked := make(chan struct{})
+	go func() {
+		syncErr = store.Update(func(st *state.State) { st.Sync.Start(now) })
+		close(marked)
+	}()
+	select {
+	case <-marked:
+	case <-time.After(time.Second):
+	}
+	close(release)
+	<-marked
+	if err := errors.Join(<-upgrade, syncErr); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Sync.Last.State != state.SyncError || got.Upgrade == nil {
+		t.Errorf("one update undid the other: sync %s, upgrade %+v", got.Sync.Last.State, got.Upgrade)
+	}
+}
 
 func TestStoreRoundTripsAndIsPrivate(t *testing.T) {
 	home := t.TempDir()
@@ -24,7 +65,7 @@ func TestStoreRoundTripsAndIsPrivate(t *testing.T) {
 	if err := store.Save(want); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetBase("gitconfig", "rendered\n"); err != nil {
+	if err := store.SetBase("gitconfig", "rendered\n", false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.Load()
