@@ -1,0 +1,491 @@
+// Package sync keeps the owner's own skills in step between machines: it commits them, takes
+// in what the remote has, pushes what is only own skills, and applies the result. Anything it
+// cannot do safely it leaves for the owner and records why.
+package sync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// Env is the machine sync works on. Apply's Env carries the home folder, the checkout and the
+// printer; Machine names this machine in commit messages.
+type Env struct {
+	Apply   apply.Env
+	Machine string
+}
+
+type Options struct {
+	// DryRun fetches and prints what a run would do. It changes nothing else and saves nothing.
+	DryRun bool
+	// NoPush does everything except pushing.
+	NoPush bool
+}
+
+// ErrBusy is another sync holding the lock.
+var ErrBusy = lock.ErrHeld
+
+// LockFile is where a home folder's sync lock lives.
+func LockFile(store state.Store) string {
+	return filepath.Join(store.Dir(), "sync.lock")
+}
+
+// Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the
+// lock, or a failure to read or save the state; everything else that goes wrong is in the
+// result.
+func Run(ctx context.Context, env Env, opts Options) (state.SyncResult, error) {
+	r := &run{ctx: ctx, env: env, opts: opts, repo: git.Repo{Dir: env.Apply.Repo}, store: state.Open(env.Apply.Home)}
+	r.result.At = env.Apply.Now()
+	if opts.DryRun {
+		// The merge test writes objects; a dry run sends them to a folder it removes.
+		scratch, err := os.MkdirTemp("", "aqt-rig-dry-run-")
+		if err != nil {
+			return state.SyncResult{}, err
+		}
+		defer func() { _ = os.RemoveAll(scratch) }()
+		r.scratch = scratch
+		return r.sync(), nil
+	}
+	held, err := lock.Take(LockFile(r.store))
+	if err != nil {
+		return state.SyncResult{}, err
+	}
+	defer func() { _ = held.Release() }()
+	if err := r.store.Update(func(st *state.State) {
+		if st.Sync == nil {
+			st.Sync = &state.SyncRecord{}
+		}
+		st.Sync.Start(r.result.At)
+	}); err != nil {
+		return state.SyncResult{}, fmt.Errorf("save the state: %w", err)
+	}
+	result := r.sync()
+	if err := r.store.Update(func(st *state.State) {
+		if st.Sync == nil {
+			st.Sync = &state.SyncRecord{}
+		}
+		st.Sync.Record(result)
+	}); err != nil {
+		return result, fmt.Errorf("save the state: %w", err)
+	}
+	return result, nil
+}
+
+type run struct {
+	ctx      context.Context
+	env      Env
+	opts     Options
+	repo     git.Repo
+	store    state.Store
+	rig      config.Rig
+	upstream git.Upstream
+	result   state.SyncResult
+	// planned is what a dry run would commit, as folder paths.
+	planned []string
+	// target is the commit the checkout is on after the update, or would be in a dry run.
+	target string
+	// scratch receives the objects a dry run writes.
+	scratch string
+}
+
+// stopError ends a run in a planned state, such as offline or conflict.
+type stopError struct {
+	state  state.SyncState
+	reason state.Reason
+}
+
+func (e *stopError) Error() string { return string(e.state) + ": " + e.reason.Message }
+
+func stop(s state.SyncState, code state.ReasonCode, message string, files ...string) error {
+	return &stopError{s, state.Reason{Code: code, Message: message, Files: files}}
+}
+
+func (r *run) sync() state.SyncResult {
+	err := r.steps()
+	var stopped *stopError
+	switch {
+	case errors.As(err, &stopped):
+		r.result.State, r.result.Reason = stopped.state, &stopped.reason
+	case err != nil:
+		r.result.State = state.SyncError
+		r.result.Reason = &state.Reason{Code: state.ReasonUnexpected, Message: oneLine(err.Error())}
+	case r.result.State == "":
+		r.result.State = state.SyncOK
+	}
+	return r.result
+}
+
+func (r *run) steps() error {
+	var err error
+	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
+		return err
+	}
+	for _, step := range []func() error{r.ready, r.commit, r.fetch, r.update, r.push, r.apply} {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ready is step 0: sync touches nothing unless the checkout is on its branch, with an
+// upstream, and no git command is half done.
+func (r *run) ready() error {
+	op, err := r.repo.InProgress(r.ctx)
+	if err != nil {
+		return err
+	}
+	if op != git.NoOperation {
+		return stop(state.SyncBlocked, state.ReasonInProgress, fmt.Sprintf("a %s is in progress; finish or abort it", op))
+	}
+	want := r.rig.Sync.Branch
+	branch, err := r.repo.Branch(r.ctx)
+	switch {
+	case err != nil:
+		return err
+	case branch == "":
+		return stop(state.SyncBlocked, state.ReasonDetached, "HEAD is detached; sync works only on "+want)
+	case branch != want:
+		return stop(state.SyncBlocked, state.ReasonNotOnBranch, fmt.Sprintf("the checkout is on %s; sync works only on %s", branch, want))
+	}
+	upstream, ok, err := r.repo.Upstream(r.ctx, branch)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return stop(state.SyncBlocked, state.ReasonNoUpstream, branch+" has no upstream on a remote")
+	}
+	r.upstream = upstream
+	return nil
+}
+
+// commit is step 1: commit each own skill that has been quiet, one commit per skill, limited
+// to its folder.
+func (r *run) commit() error {
+	changes, err := r.repo.Status(r.ctx)
+	if err != nil {
+		return err
+	}
+	scope, err := NewScope(r.env.Apply.Repo, r.rig)
+	if err != nil {
+		return err
+	}
+	pending, err := Sort(r.env.Apply.Repo, changes, scope, r.rig.Sync.Quiet, r.env.Apply.Now())
+	if err != nil {
+		return err
+	}
+	r.result.Waiting = pending.Waiting
+	if n := len(pending.Waiting); n > 0 {
+		r.print(apply.Info, "waiting", countWaiting(pending.Waiting))
+	}
+	for _, skill := range pending.Ready {
+		if r.opts.DryRun {
+			r.planned = append(r.planned, skill.Folder)
+			r.result.Committed = append(r.result.Committed, state.Commit{Skill: skill.Name})
+			r.print(apply.OK, "commit", skill.Name+": would be committed")
+			continue
+		}
+		hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(skills): sync %s from %s", skill.Name, r.env.Machine), skill.Folder)
+		if err != nil {
+			return err
+		}
+		r.result.Committed = append(r.result.Committed, state.Commit{Skill: skill.Name, Hash: hash})
+		r.print(apply.OK, "commit", skill.Name+": committed")
+	}
+	return nil
+}
+
+func countWaiting(waiting []state.Waiting) string {
+	counts := map[state.WaitReason]int{}
+	for _, w := range waiting {
+		counts[w.Why]++
+	}
+	var parts []string
+	for _, why := range []state.WaitReason{state.WaitQuiet, state.WaitStaged, state.WaitCopied, state.WaitOutside} {
+		if n := counts[why]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, describeWait(why, n)))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func describeWait(why state.WaitReason, n int) string {
+	files := "files"
+	if n == 1 {
+		files = "file"
+	}
+	switch why {
+	case state.WaitQuiet:
+		return files + " of own skills changed within the quiet period"
+	case state.WaitStaged:
+		return files + " of own skills with staged changes"
+	case state.WaitCopied:
+		return files + " in skills copied from other repos"
+	case state.WaitOutside:
+		return files + " outside skills"
+	}
+	return files
+}
+
+// fetch is step 2. No network is not a failure: the run stops as offline.
+func (r *run) fetch() error {
+	if err := r.repo.Fetch(r.ctx, r.upstream.Remote); err != nil {
+		r.print(apply.Warn, "fetch", "failed, offline: "+oneLine(git.Message(err)))
+		return stop(state.SyncOffline, state.ReasonFetchFailed, oneLine(git.Message(err)))
+	}
+	r.print(apply.OK, "fetch", "fetched "+r.upstream.Remote)
+	if r.scratch == "" {
+		return nil
+	}
+	var err error
+	r.repo, err = r.repo.Scratch(r.ctx, r.scratch)
+	return err
+}
+
+// update is step 3: take in what the remote has without opening a merge in the working tree.
+// A merge is tested in memory and, when clean, committed and fast-forwarded to.
+func (r *run) update() error {
+	head, err := r.repo.Resolve(r.ctx, "HEAD")
+	if err != nil {
+		return err
+	}
+	upstream, err := r.repo.Resolve(r.ctx, r.upstream.Tracking)
+	if err != nil {
+		return err
+	}
+	r.target = head
+	ahead, behind, err := r.repo.AheadBehind(r.ctx, head, upstream)
+	if err != nil || behind == 0 {
+		return err
+	}
+	update, target := state.FastForward, upstream
+	if ahead > 0 {
+		update = state.MergeCommit
+		tree, conflicts, err := r.repo.TestMerge(r.ctx, head, upstream)
+		switch {
+		case refused(err):
+			return r.refused("git refused to test the merge: ", err)
+		case err != nil:
+			return err
+		case len(conflicts) > 0:
+			r.print(apply.Fail, "conflict", strings.Join(conflicts, ", "))
+			return stop(state.SyncConflict, state.ReasonConflict, "this machine and the remote changed the same files", conflicts...)
+		}
+		message := fmt.Sprintf("chore(sync): merge %s on %s", strings.TrimPrefix(r.upstream.Tracking, "refs/remotes/"), r.env.Machine)
+		if target, err = r.repo.CommitTree(r.ctx, tree, message, head, upstream); err != nil {
+			return err
+		}
+	}
+	if r.opts.DryRun {
+		if err := r.predictRefusal(head, target); err != nil {
+			return err
+		}
+	} else if err := r.repo.FastForward(r.ctx, target); refused(err) {
+		return r.refused("git refused the update: ", err)
+	} else if err != nil {
+		return err
+	}
+	r.target, r.result.Update, r.result.Incoming = target, update, behind
+	r.print(apply.OK, "update", fmt.Sprintf("%s %s, %s incoming", would(r.opts.DryRun, "would", "did a"), update, commits(behind)))
+	return nil
+}
+
+// refused says whether git ran and refused, rather than being stopped or not starting.
+func refused(err error) bool {
+	return git.ExitCode(err) > 0
+}
+
+// refused stops the run as blocked with git's message, unless git refused only because another
+// git command holds the index; that is an error, which the next run gets past.
+func (r *run) refused(prefix string, err error) error {
+	if r.repo.Busy(r.ctx) {
+		return err
+	}
+	message := oneLine(git.Message(err))
+	r.print(apply.Fail, "blocked", prefix+message)
+	return stop(state.SyncBlocked, state.ReasonRefused, prefix+message)
+}
+
+// predictRefusal is a dry run's stand-in for git's refusal: an incoming file with a local
+// change.
+func (r *run) predictRefusal(head, target string) error {
+	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
+	if err != nil {
+		return err
+	}
+	changes, err := r.repo.Status(r.ctx)
+	if err != nil {
+		return err
+	}
+	var overlap []string
+	for _, c := range changes {
+		for _, in := range incoming {
+			if c.Path == in || strings.HasPrefix(in, c.Path+"/") || strings.HasPrefix(c.Path, in+"/") {
+				overlap = append(overlap, c.Path)
+				break
+			}
+		}
+	}
+	if len(overlap) == 0 {
+		return nil
+	}
+	r.print(apply.Fail, "blocked", "an incoming update would meet local changes in "+strings.Join(overlap, ", "))
+	return stop(state.SyncBlocked, state.ReasonRefused, "local changes are in the way of the update", overlap...)
+}
+
+// push is step 4: push only when everything the remote lacks is own skills, judged by the tree
+// difference and by the manifest as the checkout has it after the update.
+func (r *run) push() error {
+	upstream, err := r.repo.Resolve(r.ctx, r.upstream.Tracking)
+	if err != nil {
+		return err
+	}
+	ahead, _, err := r.repo.AheadBehind(r.ctx, r.target, upstream)
+	if err != nil {
+		return err
+	}
+	ahead += len(r.planned)
+	if ahead == 0 {
+		return nil
+	}
+	touched, err := r.repo.ChangedPaths(r.ctx, upstream, r.target)
+	if err != nil {
+		return err
+	}
+	for _, folder := range r.planned {
+		touched = append(touched, folder+"/")
+	}
+	scope, err := r.scopeAfterUpdate()
+	if err != nil {
+		return err
+	}
+	if outside := scope.Outside(touched); len(outside) > 0 {
+		r.result.Held, r.result.HeldBy = ahead, outside
+		r.print(apply.Warn, "held", fmt.Sprintf("%s not pushed: they change files outside own skills (%s); push them yourself",
+			commits(ahead), shortList(outside)))
+		return nil
+	}
+	switch {
+	case r.opts.DryRun:
+		r.result.Pushed = ahead
+		r.print(apply.OK, "push", "would push "+commits(ahead)+" of own skills")
+	case r.opts.NoPush:
+		r.print(apply.Info, "push", commits(ahead)+" of own skills not pushed (--no-push)")
+	default:
+		if err := r.repo.Push(r.ctx, r.upstream.Remote, r.target, r.upstream.Merge); err != nil {
+			message := oneLine(git.Message(err))
+			r.result.State = state.SyncPushFailed
+			r.result.Reason = &state.Reason{Code: state.ReasonPushFailed, Message: message}
+			r.print(apply.Fail, "push", "failed, retried next run: "+message)
+			return nil
+		}
+		r.result.Pushed = ahead
+		r.print(apply.OK, "push", "pushed "+commits(ahead)+" of own skills")
+	}
+	return nil
+}
+
+func (r *run) scopeAfterUpdate() (Scope, error) {
+	return ScopeAt(r.ctx, r.repo, r.rig, r.target)
+}
+
+// ScopeAt is the scope push judges by: a skill is copied when the manifest lists it in the
+// working tree or in the commit rev.
+func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, rev string) (Scope, error) {
+	scope, err := NewScope(repo.Dir, rig)
+	if err != nil {
+		return Scope{}, err
+	}
+	data, ok, err := repo.Show(ctx, rev, rig.Sync.Manifest)
+	if err != nil || !ok {
+		return scope, err
+	}
+	committed, err := config.ParseCopiedSkills(rig.Sync.Manifest, data)
+	if err != nil {
+		return Scope{}, err
+	}
+	for name := range committed {
+		scope.Copied[name] = true
+	}
+	return scope, nil
+}
+
+// apply is step 5: apply when the checkout moved, the last apply failed or stopped, or the
+// last unattended apply held back.
+func (r *run) apply() error {
+	st, err := r.store.Load()
+	if err != nil {
+		return err
+	}
+	last := st.Apply
+	why := ""
+	switch {
+	case last == nil:
+		why = "it never ran here"
+	case last.Head != r.target || len(r.planned) > 0:
+		why = "the checkout moved"
+	case last.Error != "" || len(last.Failed) > 0:
+		why = "it failed last time"
+	case len(last.HeldBack) > 0:
+		why = "it held back last time"
+	}
+	if why == "" {
+		return nil
+	}
+	if r.opts.DryRun {
+		r.print(apply.Info, "apply", "would run, "+why)
+		return nil
+	}
+	r.print(apply.Info, "apply", "runs, "+why)
+	_, err = apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
+	if st, loadErr := r.store.Load(); loadErr == nil {
+		r.result.Apply = st.Apply
+	}
+	return err
+}
+
+func (r *run) print(level apply.Level, label, text string) {
+	r.env.Apply.Print(level, label, text)
+}
+
+func would(dryRun bool, planned, done string) string {
+	if dryRun {
+		return planned
+	}
+	return done
+}
+
+func commits(n int) string {
+	if n == 1 {
+		return "1 commit"
+	}
+	return fmt.Sprintf("%d commits", n)
+}
+
+func shortList(items []string) string {
+	const most = 3
+	if len(items) <= most {
+		return strings.Join(items, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(items[:most], ", "), len(items)-most)
+}
+
+// oneLine keeps a message on one line and short enough to show in a status line.
+func oneLine(text string) string {
+	const most = 300
+	text = strings.Join(strings.Fields(text), " ")
+	if len(text) > most {
+		text = text[:most] + "..."
+	}
+	return text
+}

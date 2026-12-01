@@ -1,0 +1,173 @@
+package sync_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
+)
+
+func TestASecondRunWhileTheLockIsHeldChangesNothing(t *testing.T) {
+	pc := setup(t).pc
+	pc.write(ownA, "own-a PC\n")
+	held, err := lock.Take(sync.LockFile(state.Open(pc.home)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := pc.snapshot()
+	_, err = sync.Run(context.Background(), sync.Env{Apply: pc.applyEnv(), Machine: "pc"}, sync.Options{})
+	if !errors.Is(err, sync.ErrBusy) || pc.snapshot() != before || pc.state().Sync != nil {
+		t.Errorf("a run that found the lock held: err %v, state %+v", err, pc.state().Sync)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if result := pc.sync(); result.State != state.SyncOK || len(result.Committed) != 1 {
+		t.Errorf("after the lock is released: %s", reason(result))
+	}
+}
+
+func TestARunThatIsCutOffDoesNotLeaveOK(t *testing.T) {
+	pc := setup(t).pc
+	if result := pc.sync(); result.State != state.SyncOK {
+		t.Fatalf("first run: %s", reason(result))
+	}
+	pc.write(ownA, "own-a PC\n")
+	var during *state.SyncRecord
+	env := pc.applyEnv()
+	env.Print = func(apply.Level, string, string) {
+		if during == nil {
+			during = pc.state().Sync
+		}
+	}
+	if _, err := sync.Run(context.Background(), sync.Env{Apply: env, Machine: "pc"}, sync.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if during == nil || during.Last.State != state.SyncError || during.Last.Reason.Code != state.ReasonUnfinished {
+		t.Errorf("while a run is under way, the saved state is %+v", during)
+	}
+}
+
+func TestADryRunChangesNothing(t *testing.T) {
+	m := setup(t)
+	pc := m.pc
+	m.mac.write(skills+"/new-skill/SKILL.md", "from mac\n")
+	m.mac.sync()
+	pc.write(ownB, "own-b committed by hand\n")
+	pc.git("commit", "-qam", "own-b by hand")
+	pc.write(ownA, "own-a ready to commit\n")
+	pc.git("fetch", "-q")
+	if err := os.RemoveAll(state.Open(pc.home).Dir()); err != nil {
+		t.Fatal(err)
+	}
+	repo, git, home := pc.snapshot(), listing(t, filepath.Join(pc.repo, ".git")), listing(t, pc.home)
+	result := pc.syncWith(sync.Options{DryRun: true})
+	if pc.snapshot() != repo || !reflect.DeepEqual(listing(t, filepath.Join(pc.repo, ".git")), git) || !reflect.DeepEqual(listing(t, pc.home), home) {
+		t.Error("a dry run changed the checkout, its git folder or the home folder")
+	}
+	if !reflect.DeepEqual(skillNames(result.Committed), []string{"own-a"}) || result.Committed[0].Hash != "" {
+		t.Errorf("committed %+v", result.Committed)
+	}
+	if result.Update != state.MergeCommit || result.Pushed != 3 || !pc.printed("would merge") || !pc.printed("would push 3 commits") {
+		t.Errorf("the plan: %+v\n%s", result, strings.Join(pc.lines, "\n"))
+	}
+	if !pc.printed("apply would run") {
+		t.Errorf("the plan does not say apply would run:\n%s", strings.Join(pc.lines, "\n"))
+	}
+}
+
+func TestADryRunPredictsALocalChangeInTheWay(t *testing.T) {
+	m := setup(t)
+	m.mac.write("zshrc", "alias from mac\n")
+	m.mac.commitAll("chore: zshrc")
+	m.mac.git("push", "-q", "origin", "main")
+	m.pc.write("zshrc", "alias local\n")
+	if result := m.pc.syncWith(sync.Options{DryRun: true}); result.State != state.SyncBlocked {
+		t.Errorf("dry run: %s", reason(result))
+	}
+	if result := m.pc.sync(); result.State != state.SyncBlocked {
+		t.Errorf("real run: %s", reason(result))
+	}
+}
+
+func TestGitBusyDuringTheUpdateIsAnError(t *testing.T) {
+	m := setup(t)
+	m.pc.write(ownA, "own-a PC\n")
+	m.pc.sync()
+	lock := filepath.Join(m.mac.repo, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if result := m.mac.sync(); result.State != state.SyncError {
+		t.Errorf("git busy while sync fast-forwards: %s", reason(result))
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if result := m.mac.sync(); result.State != state.SyncOK || m.mac.read(ownA) != "own-a PC\n" {
+		t.Errorf("the next run: %s", reason(result))
+	}
+}
+
+func TestNoPushCommitsAndKeepsTheCommitsLocal(t *testing.T) {
+	pc := setup(t).pc
+	pc.write(ownA, "own-a PC\n")
+	result := pc.syncWith(sync.Options{NoPush: true})
+	if result.State != state.SyncOK || len(result.Committed) != 1 || result.Pushed != 0 {
+		t.Errorf("--no-push: %+v", result)
+	}
+	if strings.Contains(pc.git("show", "origin/main:"+ownA), "own-a PC") || pc.git("rev-list", "--count", "@{u}..HEAD") != "1" {
+		t.Error("--no-push pushed")
+	}
+	if pc.sync().Pushed != 1 {
+		t.Error("the next run without --no-push does not push")
+	}
+}
+
+func TestAnApplyThatCannotStartIsAnError(t *testing.T) {
+	m := setup(t)
+	m.pc.write("common/main.yaml", "os: [not, an, os]\n")
+	m.pc.commitAll("break the profile")
+	m.pc.git("push", "-q", "origin", "main")
+	result := m.mac.sync()
+	if result.State != state.SyncError || result.Apply == nil || result.Apply.Error == "" || m.mac.state().Apply.Error == "" {
+		t.Errorf("an apply that stops before it finishes: %s, %+v", reason(result), result.Apply)
+	}
+}
+
+// listing is every file under root with its size and time.
+func listing(t *testing.T, root string) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() == "FETCH_HEAD" {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		found[p] = "folder"
+		if !d.IsDir() {
+			found[p] = fmt.Sprintf("%v %d", info.ModTime(), info.Size())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
