@@ -56,3 +56,17 @@ func TestAProgramStoppedAtItsDeadlineTakesItsChildrenWithIt(t *testing.T) {
 		t.Error("a child of the stopped program kept running and wrote its file")
 	}
 }
+
+func TestADeadlineStillEndsAChildThatHoldsTheOutputAfterItsProgramExited(t *testing.T) {
+	home := t.TempDir()
+	run := command.Real(home, os.Getenv, os.Environ())
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := run(ctx, bash(t), "-c", "(sleep 2; echo late > late) & exit 0"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a program whose child held its output past the deadline: %v", err)
+	}
+	time.Sleep(3 * time.Second)
+	if _, err := os.Stat(filepath.Join(home, "late")); err == nil {
+		t.Error("the child kept running past the deadline and wrote its file")
+	}
+}

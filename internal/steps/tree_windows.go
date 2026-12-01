@@ -1,6 +1,7 @@
 package steps
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -14,7 +15,7 @@ var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumePro
 // runTree runs cmd in a job object, which its context's end terminates whole. cmd starts
 // suspended and runs only once it is in the job, so nothing it starts can miss the job. The job
 // is not killed when its handle closes, so a service a finished command started keeps running.
-func runTree(cmd *exec.Cmd) error {
+func runTree(ctx context.Context, cmd *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return fmt.Errorf("create a job object: %w", err)
@@ -36,7 +37,7 @@ func runTree(cmd *exec.Cmd) error {
 	if entered != nil {
 		return errors.Join(entered, cmd.Process.Kill(), cmd.Wait())
 	}
-	return cmd.Wait()
+	return waitTree(ctx, cmd)
 }
 
 // enter puts a process that was started suspended into job and lets it run.

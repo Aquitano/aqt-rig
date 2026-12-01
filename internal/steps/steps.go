@@ -88,14 +88,27 @@ func (r Runner) run(ctx context.Context, step config.Step, dryRun bool) Result {
 var errNoBash = errors.New("bash is required to run install steps")
 
 // Exec runs cmd, made by exec.CommandContext from ctx. When ctx has a deadline, its end stops
-// every process cmd started, and the wait for output stops 5 seconds after cmd ends. Without a
-// deadline cmd runs as it is: a process group of its own would lose Ctrl-C and the terminal.
+// every process cmd started, also while a child still holds the output after cmd exited, and
+// the wait for output stops 5 seconds after cmd ends. Without a deadline cmd runs as it is: a
+// process group of its own would lose Ctrl-C and the terminal.
 func Exec(ctx context.Context, cmd *exec.Cmd) error {
 	if _, bound := ctx.Deadline(); !bound {
 		return cmd.Run()
 	}
 	cmd.WaitDelay = 5 * time.Second
-	return runTree(cmd)
+	return runTree(ctx, cmd)
+}
+
+// waitTree waits for a started cmd whose Cancel ends its whole tree. exec stops watching ctx
+// once cmd itself exits, so a context that ends while a child holds the output calls Cancel
+// here, and cmd counts as stopped.
+func waitTree(ctx context.Context, cmd *exec.Cmd) error {
+	stop := context.AfterFunc(ctx, func() { _ = cmd.Cancel() })
+	err := cmd.Wait()
+	if !stop() && err == nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 func (r Runner) shell(ctx context.Context, limit time.Duration, command, dir string, stdout, stderr io.Writer) error {
