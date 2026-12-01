@@ -143,6 +143,12 @@ func (r Repo) Status(ctx context.Context) ([]Change, error) {
 	return changes, nil
 }
 
+// Ignored lists the untracked files that the ignore rules hide from Status.
+func (r Repo) Ignored(ctx context.Context) ([]string, error) {
+	out, err := r.run(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	return splitZ(out), err
+}
+
 // Uncommitted lists the files with uncommitted changes, untracked ones included, as slash
 // paths relative to the repo. It does not touch the index.
 func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
@@ -349,9 +355,10 @@ func (r Repo) CommitTree(ctx context.Context, tree, message string, parents ...s
 }
 
 // FastForward moves the branch and the working tree to commit, which must descend from HEAD.
-// Git refuses when a local change is in the way; nothing is stashed and no merge is opened.
+// Git refuses when a local change or an ignored file is in the way; nothing is stashed and no
+// merge is opened.
 func (r Repo) FastForward(ctx context.Context, commit string) error {
-	_, err := r.run(ctx, "merge", "-q", "--ff-only", "--no-autostash", "--no-stat", commit)
+	_, err := r.run(ctx, "merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", commit)
 	return err
 }
 
@@ -365,13 +372,13 @@ func (r Repo) Fetch(ctx context.Context, remote string) error {
 	return err
 }
 
-// Push sends commit to ref on remote.
+// Push sends commit to ref on remote, and no tags.
 func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 	extra, err := r.networkEnv(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = r.runWith(ctx, networkTimeout, extra, "push", "-q", "--recurse-submodules=no", "--end-of-options", remote, commit+":"+ref)
+	_, err = r.runWith(ctx, networkTimeout, extra, "push", "-q", "--recurse-submodules=no", "--no-follow-tags", "--end-of-options", remote, commit+":"+ref)
 	return err
 }
 
