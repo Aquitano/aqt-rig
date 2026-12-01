@@ -137,16 +137,16 @@ func (r *run) confirm() links.Confirm {
 
 func (r *run) reportLinks(results []links.Result) bool {
 	failed := false
-	inPlace, unrecorded := 0, 0
-	recorded := map[string]bool{}
-	for _, link := range r.before.Links {
-		recorded[link.Path] = true
+	inPlace, notOurs := 0, 0
+	ours := map[string]bool{}
+	for _, link := range links.Made(results, r.before.Links) {
+		ours[link.Path] = true
 	}
 	for _, result := range results {
 		if result.Action == links.InPlace {
 			inPlace++
-			if !recorded[result.Path] {
-				unrecorded++
+			if !ours[result.Path] {
+				notOurs++
 			}
 			continue
 		}
@@ -163,8 +163,8 @@ func (r *run) reportLinks(results []links.Result) bool {
 		r.print(level, "link", result.Target+": "+text)
 	}
 	text := fmt.Sprintf("%d in place", inPlace)
-	if unrecorded > 0 {
-		text += fmt.Sprintf(", %d of them %s", unrecorded, would(r.opts.DryRun, "not recorded yet; apply records them", "recorded now"))
+	if notOurs > 0 {
+		text += fmt.Sprintf(", %d of them made outside aqt-rig, which never removes them", notOurs)
 	}
 	r.print(OK, "links", text)
 	return failed

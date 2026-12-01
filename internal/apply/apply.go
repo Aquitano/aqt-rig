@@ -78,6 +78,9 @@ type run struct {
 	opts   Options
 	store  state.Store
 	before state.State
+	// head is the commit the checkout was on before the plan was read, which is what this run
+	// applies even if the checkout moves while it runs.
+	head   string
 	report Report
 }
 
@@ -85,7 +88,7 @@ type run struct {
 // and is saved as the last apply's result; failures of single steps, files or links are in the
 // report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
-	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home)}
+	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo)}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
@@ -95,7 +98,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		return report, err
 	}
 	saveErr := r.store.Update(func(st *state.State) {
-		st.Apply = &state.ApplyResult{At: env.Now(), Unattended: opts.Unattended, Head: git.Head(ctx, env.Repo), Error: err.Error()}
+		st.Apply = &state.ApplyResult{At: env.Now(), Unattended: opts.Unattended, Head: r.head, Error: err.Error()}
 	})
 	if saveErr != nil {
 		return report, errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
@@ -128,6 +131,9 @@ func (r *run) run() (Report, error) {
 		return Report{}, err
 	}
 	runner := steps.Runner{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ, Stdout: env.Stdout, Stderr: env.Stderr}
+	if opts.Unattended {
+		runner.Limits = steps.Unattended
+	}
 	r.steps(runner.Run(ctx, plan.Install, r.opts.DryRun))
 	outcomes := r.generated(plan, variables, overwrite)
 	results, linkFailed := r.links(plan, outcomes)
@@ -138,7 +144,7 @@ func (r *run) run() (Report, error) {
 		r.steps(runner.Run(ctx, plan.AfterLink, r.opts.DryRun))
 	}
 	r.ownSkills()
-	return r.finish(links.Made(results))
+	return r.finish(links.Made(results, r.before.Links))
 }
 
 // heldBack decides whether an unattended run holds back: a file it reads, or the config file
@@ -207,7 +213,7 @@ func (r *run) finish(made []state.Link) (Report, error) {
 		return r.report, nil
 	}
 	result := &state.ApplyResult{
-		At: r.env.Now(), Unattended: r.opts.Unattended, Head: git.Head(r.ctx, r.env.Repo),
+		At: r.env.Now(), Unattended: r.opts.Unattended, Head: r.head,
 		Failed: r.report.Failed, HeldBack: r.report.HeldBack,
 	}
 	if err := r.store.Update(func(st *state.State) { st.Links, st.Apply = made, result }); err != nil {

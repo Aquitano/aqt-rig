@@ -301,6 +301,35 @@ func TestDraftConfig(t *testing.T) {
 	}
 }
 
+func TestApplyRecordsTheCommitItRead(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	head := func() string {
+		out, err := exec.Command("git", "-C", m.repo, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	read := head()
+	m.write("extra/config.yaml", "link: {~/.later.conf: extra.conf}\n")
+	m.git("commit", "-q", "-am", "a commit that arrives while apply runs")
+	m.git("switch", "-q", "--detach", "HEAD^")
+	env := m.env("main")
+	env.Print = func(_ apply.Level, label, _ string) {
+		if label == "profile" {
+			m.git("switch", "-q", "main")
+		}
+	}
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := state.Open(m.home).Load(); st.Apply == nil || st.Apply.Head != read {
+		t.Errorf("recorded %+v, want the commit apply read, %s; the newer %s never ran", st.Apply, read, head())
+	}
+}
+
 func TestAnApplyThatStopsReplacesTheLastResult(t *testing.T) {
 	m := newMachine(t)
 	m.apply(apply.Options{})
