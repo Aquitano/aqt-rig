@@ -1,0 +1,213 @@
+package status_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
+)
+
+var now = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+func ago(d time.Duration) *time.Time {
+	t := now.Add(-d)
+	return &t
+}
+
+// full has every field set, so its JSON shows every key.
+func full() status.Status {
+	return status.Status{
+		SchemaVersion: status.SchemaVersion,
+		Machine:       status.Machine{Name: "pc", Profile: "win", OS: "windows"},
+		Repo: status.Repo{
+			Path: "/home/me/.dotfiles", Branch: "main", Upstream: "refs/remotes/origin/main", Head: strings.Repeat("a", 40),
+			Unpushed: 5, Behind: 1, UnpushedOwnSkillsOnly: true, Error: "e",
+		},
+		Sync: status.Sync{
+			State: state.SyncConflict, LastAttemptAt: ago(time.Hour), LastOKAt: ago(2 * time.Hour), FirstAttemptAt: ago(9 * time.Hour),
+			PushFailingSince: ago(time.Hour), IntervalSeconds: 3600, Reason: &state.Reason{Code: state.ReasonConflict, Message: "m", Files: []string{"f"}},
+			Committed: []status.Commit{{Skill: "own-a", Hash: strings.Repeat("b", 40)}}, Pushed: 1, Held: 1, Hint: "h",
+		},
+		Waiting: status.Waiting{
+			CopiedSkills: 1, OwnSkillsQuiet: 1, OwnSkillsStaged: 1, OutsideSkills: 1, OwnSkillsReady: []string{"own-b"},
+			Files: []status.WaitingFile{{Path: "/home/me/.dotfiles/zshrc", Why: state.WaitOutside}}, Hint: "h", Error: "e",
+		},
+		Apply: status.Apply{
+			State: status.ApplyFailed, At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
+			Failed: []string{"mise"}, HeldBack: []string{"x"}, Error: "e",
+		},
+		Files:   status.Files{Differ: []status.FileDifference{{Name: "npmrc", Path: "/home/me/.npmrc", Difference: status.Differs}}, Error: "e"},
+		Skills:  status.Skills{Agents: []status.Agent{{Name: "claude", Dir: "/d", Linked: 1, NotLinked: []status.NotLinked{{Skill: "bank", Why: status.CommandMissing, Command: "bank"}}, Blocked: true}}, Error: "e"},
+		Upgrade: status.Upgrade{State: status.UpgradeFailed, At: ago(time.Hour), Failed: []string{"brew"}, Error: "e"},
+		Timer:   status.Timer{State: status.TimerOn, Error: "e"},
+		Logs:    status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
+	}
+}
+
+func keys(prefix string, value any) []string {
+	var found []string
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			found = append(found, prefix+key)
+			found = append(found, keys(prefix+key+".", child)...)
+		}
+	case []any:
+		for _, child := range v[:min(1, len(v))] {
+			found = append(found, keys(prefix, child)...)
+		}
+	}
+	return found
+}
+
+// The JSON keys are a contract with other programs. Changing one means a new schema_version.
+func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
+	data, err := json.Marshal(full())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	got := keys("", decoded)
+	slices.Sort(got)
+	want := []string{
+		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.state", "apply.unattended",
+		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
+		"logs", "logs.sync",
+		"machine", "machine.name", "machine.os", "machine.profile",
+		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
+		"schema_version",
+		"skills", "skills.agents", "skills.agents.blocked", "skills.agents.dir", "skills.agents.linked", "skills.agents.name",
+		"skills.agents.not_linked", "skills.agents.not_linked.command", "skills.agents.not_linked.skill", "skills.agents.not_linked.why", "skills.error",
+		"sync", "sync.committed", "sync.committed.hash", "sync.committed.skill", "sync.first_attempt_at", "sync.held", "sync.hint",
+		"sync.interval_seconds", "sync.last_attempt_at", "sync.last_ok_at", "sync.push_failing_since", "sync.pushed",
+		"sync.reason", "sync.reason.code", "sync.reason.files", "sync.reason.message", "sync.state",
+		"timer", "timer.error", "timer.state",
+		"upgrade", "upgrade.at", "upgrade.error", "upgrade.failed", "upgrade.state",
+		"waiting", "waiting.copied_skills", "waiting.error", "waiting.files", "waiting.files.path", "waiting.files.why", "waiting.hint",
+		"waiting.outside_skills", "waiting.own_skills_quiet", "waiting.own_skills_ready", "waiting.own_skills_staged",
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the JSON keys changed:\ngot  %v\nwant %v", got, want)
+	}
+}
+
+func TestTheTextMatchesTheDesign(t *testing.T) {
+	agents := []status.Agent{
+		{Name: "claude", Linked: 113, NotLinked: []status.NotLinked{{Skill: "bank", Why: status.CommandMissing, Command: "bank"}}},
+		{Name: "agents", Linked: 113, NotLinked: []status.NotLinked{{Skill: "bank", Why: status.CommandMissing, Command: "bank"}}},
+	}
+	s := status.Status{
+		Machine: status.Machine{Name: "pc", Profile: "win", OS: "windows"},
+		Repo:    status.Repo{Path: "/home/me/.dotfiles", Branch: "main", Upstream: "refs/remotes/origin/main", Head: "h", Unpushed: 5, UnpushedOwnSkillsOnly: true},
+		Sync:    status.Sync{State: state.SyncNever},
+		Waiting: status.Waiting{CopiedSkills: 63, OutsideSkills: 3},
+		Apply:   status.Apply{State: status.ApplyOK, At: ago(49 * time.Hour)},
+		Skills:  status.Skills{Agents: agents},
+		Upgrade: status.Upgrade{State: status.UpgradeNever},
+		Timer:   status.Timer{State: status.TimerOff},
+		Logs:    status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
+	}
+	var out bytes.Buffer
+	status.Text(&out, s, "/home/me", now)
+	want := `machine   pc (profile win, windows)
+repo      ~/.dotfiles on main, 5 commits not pushed (all skills, the next sync pushes them)
+sync      never ran here
+waiting   63 files in skills copied from other repos, 3 files outside skills
+          sync never commits these, commit them yourself
+apply     ok, 2 days ago
+files     all generated files match their templates
+skills    113 linked into claude, 113 into agents
+          not linked: bank (command bank not on PATH)
+upgrade   never ran here
+timer     off: aqt-rig timer on
+logs      ~/.local/state/aqt-rig/sync.log
+`
+	if got := strings.ReplaceAll(out.String(), `\`, "/"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTheTextOfTheMainSyncStates(t *testing.T) {
+	tests := []struct {
+		sync status.Sync
+		want []string
+	}{
+		{
+			status.Sync{State: state.SyncOK, LastAttemptAt: ago(5 * time.Minute), LastOKAt: ago(5 * time.Minute)},
+			[]string{"sync      ok, 5 minutes ago\n"},
+		},
+		{
+			status.Sync{
+				State: state.SyncConflict, LastAttemptAt: ago(2 * time.Hour), LastOKAt: ago(26 * time.Hour),
+				Reason: &state.Reason{Code: state.ReasonConflict, Message: "this machine and the remote changed the same files", Files: []string{"skills/a/SKILL.md"}}, Hint: "merge them with git",
+			},
+			[]string{"sync      conflict, 2 hours ago: this machine and the remote changed the same files (skills/a/SKILL.md)\n", "last ok: 26 hours ago", "merge them with git"},
+		},
+		{
+			status.Sync{State: state.SyncOffline, LastAttemptAt: ago(time.Minute), Reason: &state.Reason{Code: state.ReasonFetchFailed, Message: "could not resolve host"}},
+			[]string{"sync      offline, 1 minute ago: could not resolve host\n", "last ok: never"},
+		},
+	}
+	for _, test := range tests {
+		var out bytes.Buffer
+		status.Text(&out, status.Status{Sync: test.sync}, "/home/me", now)
+		for _, want := range test.want {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s: no %q in:\n%s", test.sync.State, want, out.String())
+			}
+		}
+	}
+}
+
+func TestBriefSpeaksOnlyInItsFourCases(t *testing.T) {
+	ok := status.Sync{State: state.SyncOK, LastAttemptAt: ago(time.Hour), LastOKAt: ago(time.Hour), FirstAttemptAt: ago(90 * time.Hour), IntervalSeconds: 3600}
+	with := func(change func(*status.Status)) status.Status {
+		s := status.Status{Sync: ok, Apply: status.Apply{State: status.ApplyOK}}
+		change(&s)
+		return s
+	}
+	tests := []struct {
+		name   string
+		status status.Status
+		want   string
+	}{
+		{"all well", with(func(*status.Status) {}), ""},
+		{"never ran", with(func(s *status.Status) { s.Sync = status.Sync{State: state.SyncNever, IntervalSeconds: 3600} }), ""},
+		{"held back", with(func(s *status.Status) { s.Apply.State = status.ApplyHeldBack }), ""},
+		{"offline for one interval", with(func(s *status.Status) { s.Sync.State = state.SyncOffline }), ""},
+		{"push failing for one interval", with(func(s *status.Status) {
+			s.Sync.State, s.Sync.PushFailingSince, s.Sync.LastOKAt = state.SyncPushFailed, ago(time.Hour), ago(2*time.Hour)
+		}), ""},
+		{"sync stopped", with(func(s *status.Status) {
+			s.Sync.State, s.Sync.Reason = state.SyncConflict, &state.Reason{Code: state.ReasonConflict, Files: []string{"skills/a/SKILL.md"}}
+		}), "aqt-rig: sync stopped, conflict in skills/a/SKILL.md; run aqt-rig status"},
+		{
+			"apply failed", with(func(s *status.Status) { s.Apply = status.Apply{State: status.ApplyFailed, Failed: []string{"mise"}} }),
+			"aqt-rig: apply failed: mise; run aqt-rig status",
+		},
+		{"push failing for three intervals", with(func(s *status.Status) {
+			s.Sync.State, s.Sync.PushFailingSince, s.Sync.LastOKAt = state.SyncPushFailed, ago(3*time.Hour), ago(time.Hour)
+		}), "aqt-rig: pushing own skills has failed since 2026-12-01 09:00; run aqt-rig status"},
+		{
+			"no successful sync for three intervals", with(func(s *status.Status) { s.Sync.State, s.Sync.LastOKAt = state.SyncOffline, ago(3*time.Hour) }),
+			"aqt-rig: no successful sync since 2026-12-01 09:00 (offline); run aqt-rig status",
+		},
+		{"never ok since the first attempt", with(func(s *status.Status) {
+			s.Sync.State, s.Sync.LastOKAt, s.Sync.FirstAttemptAt = state.SyncError, nil, ago(4*time.Hour)
+		}), "aqt-rig: no successful sync since 2026-12-01 08:00 (error); run aqt-rig status"},
+	}
+	for _, test := range tests {
+		if got := status.Brief(test.status, now); got != test.want {
+			t.Errorf("%s: %q, want %q", test.name, got, test.want)
+		}
+	}
+}

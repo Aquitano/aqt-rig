@@ -1,0 +1,306 @@
+package status
+
+import (
+	"fmt"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// Text writes the status for people, one labelled line per part.
+func Text(w io.Writer, s Status, home string, now time.Time) {
+	t := text{w: w, home: home, repoPath: s.Repo.Path, now: now}
+	t.line("machine", fmt.Sprintf("%s (profile %s, %s)", s.Machine.Name, s.Machine.Profile, s.Machine.OS))
+	t.line("repo", t.repo(s.Repo))
+	t.syncLines(s.Sync)
+	t.waiting(s.Waiting)
+	t.line("apply", t.apply(s.Apply))
+	t.files(s.Files)
+	t.skills(s.Skills)
+	t.line("upgrade", t.upgrade(s.Upgrade))
+	t.line("timer", t.timer(s.Timer))
+	t.line("logs", t.path(s.Logs.Sync))
+}
+
+type text struct {
+	w        io.Writer
+	home     string
+	repoPath string
+	now      time.Time
+}
+
+func (t text) line(label, text string) {
+	fmt.Fprintf(t.w, "%-10s%s\n", label, text)
+}
+
+func (t text) more(text string) {
+	t.line("", text)
+}
+
+// path shows a path under the home folder with ~.
+func (t text) path(p string) string {
+	if rel, err := filepath.Rel(t.home, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(filepath.Join("~", rel))
+	}
+	return p
+}
+
+func (t text) ago(at *time.Time) string {
+	if at == nil {
+		return "never"
+	}
+	d := t.now.Sub(*at)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return count(int(d/time.Minute), "minute") + " ago"
+	case d < 48*time.Hour:
+		return count(int(d/time.Hour), "hour") + " ago"
+	}
+	return count(int(d/(24*time.Hour)), "day") + " ago"
+}
+
+func count(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+func (t text) repo(r Repo) string {
+	where := t.path(r.Path)
+	switch {
+	case r.Error != "":
+		return where + ": " + r.Error
+	case r.Head == "":
+		return where + ": no commit"
+	case r.Branch == "":
+		return where + ", HEAD detached"
+	case r.Upstream == "":
+		return fmt.Sprintf("%s on %s, no upstream", where, r.Branch)
+	}
+	text := fmt.Sprintf("%s on %s", where, r.Branch)
+	switch {
+	case r.Unpushed == 0:
+		text += ", nothing to push"
+	case r.UnpushedOwnSkillsOnly:
+		text += fmt.Sprintf(", %s not pushed (all skills, the next sync pushes them)", count(r.Unpushed, "commit"))
+	default:
+		text += fmt.Sprintf(", %s not pushed (they change files outside own skills, push them yourself)", count(r.Unpushed, "commit"))
+	}
+	if r.Behind > 0 {
+		text += fmt.Sprintf(", %s to take in as of the last fetch", count(r.Behind, "commit"))
+	}
+	return text
+}
+
+func (t text) syncLines(s Sync) {
+	if s.State == state.SyncNever {
+		t.line("sync", "never ran here")
+		return
+	}
+	text := fmt.Sprintf("%s, %s", s.State, t.ago(s.LastAttemptAt))
+	if s.Reason != nil {
+		text += ": " + s.Reason.Message
+		if len(s.Reason.Files) > 0 {
+			text += " (" + strings.Join(inRepo(t.repoPath, s.Reason.Files), ", ") + ")"
+		}
+	}
+	t.line("sync", text)
+	if s.State != state.SyncOK {
+		t.more("last ok: " + t.ago(s.LastOKAt))
+	}
+	if s.Hint != "" {
+		t.more(s.Hint)
+	}
+}
+
+func (t text) waiting(w Waiting) {
+	if w.Error != "" {
+		t.line("waiting", "unknown: "+w.Error)
+		return
+	}
+	var parts []string
+	add := func(n int, what string) {
+		if n > 0 {
+			parts = append(parts, count(n, "file")+" "+what)
+		}
+	}
+	add(w.CopiedSkills, "in skills copied from other repos")
+	add(w.OutsideSkills, "outside skills")
+	add(w.OwnSkillsStaged, "in own skills with staged changes")
+	add(w.OwnSkillsQuiet, "in own skills changed within the quiet period, the next sync after it commits them")
+	if n := len(w.OwnSkillsReady); n > 0 {
+		parts = append(parts, fmt.Sprintf("%s ready, the next sync commits %s", strings.Join(w.OwnSkillsReady, ", "), pick(n == 1, "it", "them")))
+	}
+	if len(parts) == 0 {
+		t.line("waiting", "nothing")
+		return
+	}
+	t.line("waiting", strings.Join(parts, ", "))
+	if w.CopiedSkills+w.OutsideSkills+w.OwnSkillsStaged > 0 {
+		t.more("sync never commits these, commit them yourself")
+	}
+}
+
+func pick(first bool, a, b string) string {
+	if first {
+		return a
+	}
+	return b
+}
+
+func (t text) apply(a Apply) string {
+	when := t.ago(a.At)
+	switch a.State {
+	case ApplyNever:
+		return "never ran here"
+	case ApplyOK:
+		return "ok, " + when
+	case ApplyFailed:
+		return fmt.Sprintf("failed, %s: %s", when, strings.Join(a.Failed, ", "))
+	case ApplyHeldBack:
+		return fmt.Sprintf("held back, %s: uncommitted changes in %s; the next sync catches up", when, strings.Join(inRepo(t.repoPath, a.HeldBack), ", "))
+	case ApplyError:
+		return fmt.Sprintf("stopped, %s: %s", when, a.Error)
+	}
+	return string(a.State)
+}
+
+func (t text) files(f Files) {
+	switch {
+	case f.Error != "":
+		t.line("files", "unknown: "+f.Error)
+	case len(f.Differ) == 0:
+		t.line("files", "all generated files match their templates")
+	default:
+		names := make([]string, 0, len(f.Differ))
+		for _, d := range f.Differ {
+			names = append(names, fmt.Sprintf("%s (%s)", d.Name, d.Difference))
+		}
+		t.line("files", fmt.Sprintf("%d differ from their templates: %s", len(f.Differ), strings.Join(names, ", ")))
+		t.more("aqt-rig diff shows how")
+	}
+}
+
+func (t text) skills(s Skills) {
+	if s.Error != "" {
+		t.line("skills", "unknown: "+s.Error)
+		return
+	}
+	if len(s.Agents) == 0 {
+		t.line("skills", "no agents")
+		return
+	}
+	var counts, notLinked []string
+	for i, a := range s.Agents {
+		into := "into "
+		if i == 0 {
+			into = "linked into "
+		}
+		if a.Blocked {
+			counts = append(counts, fmt.Sprintf("none %s%s (its folder links somewhere else)", into, a.Name))
+		} else {
+			counts = append(counts, fmt.Sprintf("%d %s%s", a.Linked, into, a.Name))
+		}
+		for _, n := range a.NotLinked {
+			if text := describeNotLinked(a.Name, n); !slices.Contains(notLinked, text) {
+				notLinked = append(notLinked, text)
+			}
+		}
+	}
+	t.line("skills", strings.Join(counts, ", "))
+	if len(notLinked) > 0 {
+		t.more("not linked: " + strings.Join(notLinked, ", "))
+	}
+}
+
+func describeNotLinked(agent string, n NotLinked) string {
+	switch n.Why {
+	case CommandMissing:
+		return fmt.Sprintf("%s (command %s not on PATH)", n.Skill, n.Command)
+	case InTheWay:
+		return fmt.Sprintf("%s for %s (a real folder is in the way)", n.Skill, agent)
+	case NotYet:
+		return fmt.Sprintf("%s for %s (the next apply links it)", n.Skill, agent)
+	}
+	return n.Skill
+}
+
+func (t text) upgrade(u Upgrade) string {
+	switch u.State {
+	case UpgradeNever:
+		return "never ran here"
+	case UpgradeOK:
+		return "ok, " + t.ago(u.At)
+	case UpgradeFailed:
+		return fmt.Sprintf("failed, %s: %s", t.ago(u.At), strings.Join(u.Failed, ", "))
+	}
+	return string(u.State)
+}
+
+func (t text) timer(timer Timer) string {
+	switch timer.State {
+	case TimerOn:
+		return "on"
+	case TimerOff:
+		return "off: aqt-rig timer on"
+	case TimerUnknown:
+	}
+	return "unknown"
+}
+
+// inRepo shows paths in the repo as slash paths relative to it.
+func inRepo(repo string, paths []string) []string {
+	shown := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if rel, err := filepath.Rel(repo, p); err == nil && !strings.HasPrefix(rel, "..") {
+			p = filepath.ToSlash(rel)
+		}
+		shown = append(shown, p)
+	}
+	return shown
+}
+
+// intervals is how many sync intervals make a problem worth a login message.
+const intervals = 3
+
+// Brief is one line for a login message, or "" when nothing needs the owner: sync stopped, an
+// apply failed, a push has failed for three intervals, or no sync succeeded for three.
+func Brief(s Status, now time.Time) string {
+	const suffix = "; run aqt-rig status"
+	every := time.Duration(s.Sync.IntervalSeconds) * time.Second
+	switch {
+	case s.Sync.State == state.SyncConflict || s.Sync.State == state.SyncBlocked:
+		text := "aqt-rig: sync stopped, " + string(s.Sync.State)
+		if r := s.Sync.Reason; r != nil && len(r.Files) > 0 {
+			text += " in " + strings.Join(inRepo(s.Repo.Path, r.Files), ", ")
+		} else if r != nil {
+			text += ": " + r.Message
+		}
+		return text + suffix
+	case s.Apply.State == ApplyFailed:
+		return "aqt-rig: apply failed: " + strings.Join(s.Apply.Failed, ", ") + suffix
+	case s.Apply.State == ApplyError:
+		return "aqt-rig: apply stopped: " + s.Apply.Error + suffix
+	case s.Sync.PushFailingSince != nil && now.Sub(*s.Sync.PushFailingSince) >= intervals*every:
+		return "aqt-rig: pushing own skills has failed since " + s.Sync.PushFailingSince.Format("2006-01-02 15:04") + suffix
+	}
+	since := s.Sync.LastOKAt
+	if since == nil {
+		since = s.Sync.FirstAttemptAt
+	}
+	if since != nil && now.Sub(*since) >= intervals*every {
+		text := "aqt-rig: no successful sync since " + since.Format("2006-01-02 15:04")
+		if s.Sync.State != state.SyncOK && s.Sync.State != state.SyncNever {
+			text += " (" + string(s.Sync.State) + ")"
+		}
+		return text + suffix
+	}
+	return ""
+}

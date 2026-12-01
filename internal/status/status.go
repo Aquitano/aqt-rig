@@ -1,0 +1,519 @@
+// Package status collects what this machine knows about itself, without fetching and without
+// changing anything, and renders it for people, for a login message and as JSON.
+package status
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/generated"
+	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/skills"
+	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/steps"
+	"github.com/Aquitano/aqt-rig/internal/sync"
+	"github.com/Aquitano/aqt-rig/internal/values"
+)
+
+// SchemaVersion changes whenever a key of the JSON output changes meaning or goes away.
+const SchemaVersion = 1
+
+// Status is the JSON output of `aqt-rig status --json`. Paths are absolute, commit hashes
+// full, and a hint is for people only.
+type Status struct {
+	SchemaVersion int     `json:"schema_version"`
+	Machine       Machine `json:"machine"`
+	Repo          Repo    `json:"repo"`
+	Sync          Sync    `json:"sync"`
+	Waiting       Waiting `json:"waiting"`
+	Apply         Apply   `json:"apply"`
+	Files         Files   `json:"files"`
+	Skills        Skills  `json:"skills"`
+	Upgrade       Upgrade `json:"upgrade"`
+	Timer         Timer   `json:"timer"`
+	Logs          Logs    `json:"logs"`
+}
+
+type Machine struct {
+	Name    string    `json:"name"`
+	Profile string    `json:"profile"`
+	OS      config.OS `json:"os"`
+}
+
+type Repo struct {
+	Path string `json:"path"`
+	// Branch is empty for a detached HEAD.
+	Branch string `json:"branch"`
+	// Upstream is the remote-tracking ref, empty when the branch has none.
+	Upstream string `json:"upstream"`
+	Head     string `json:"head"`
+	// Unpushed and Behind compare with the remote as of the last fetch.
+	Unpushed int `json:"unpushed"`
+	Behind   int `json:"behind"`
+	// UnpushedOwnSkillsOnly says the unpushed commits change only own skills, so sync pushes them.
+	UnpushedOwnSkillsOnly bool   `json:"unpushed_own_skills_only"`
+	Error                 string `json:"error,omitempty"`
+}
+
+type Sync struct {
+	State            state.SyncState `json:"state"`
+	LastAttemptAt    *time.Time      `json:"last_attempt_at"`
+	LastOKAt         *time.Time      `json:"last_ok_at"`
+	FirstAttemptAt   *time.Time      `json:"first_attempt_at"`
+	PushFailingSince *time.Time      `json:"push_failing_since"`
+	IntervalSeconds  int64           `json:"interval_seconds"`
+	Reason           *state.Reason   `json:"reason"`
+	Committed        []Commit        `json:"committed"`
+	Pushed           int             `json:"pushed"`
+	Held             int             `json:"held"`
+	Hint             string          `json:"hint,omitempty"`
+}
+
+// Commit is a commit the last sync made.
+type Commit struct {
+	Skill string `json:"skill"`
+	Hash  string `json:"hash"`
+}
+
+// Waiting counts the changed files sync leaves alone, by reason.
+type Waiting struct {
+	CopiedSkills    int `json:"copied_skills"`
+	OwnSkillsQuiet  int `json:"own_skills_quiet"`
+	OwnSkillsStaged int `json:"own_skills_staged"`
+	OutsideSkills   int `json:"outside_skills"`
+	// OwnSkillsReady are own skills the next sync commits.
+	OwnSkillsReady []string      `json:"own_skills_ready"`
+	Files          []WaitingFile `json:"files"`
+	Hint           string        `json:"hint,omitempty"`
+	Error          string        `json:"error,omitempty"`
+}
+
+type WaitingFile struct {
+	Path string           `json:"path"`
+	Why  state.WaitReason `json:"why"`
+}
+
+// ApplyState is how the last apply ended.
+type ApplyState string
+
+const (
+	ApplyOK       ApplyState = "ok"
+	ApplyFailed   ApplyState = "failed"
+	ApplyHeldBack ApplyState = "held-back"
+	ApplyError    ApplyState = "error"
+	ApplyNever    ApplyState = "never"
+)
+
+type Apply struct {
+	State      ApplyState `json:"state"`
+	At         *time.Time `json:"at"`
+	Unattended bool       `json:"unattended"`
+	Head       string     `json:"head"`
+	Failed     []string   `json:"failed"`
+	HeldBack   []string   `json:"held_back"`
+	Error      string     `json:"error,omitempty"`
+}
+
+// Files lists the generated files that differ from their templates.
+type Files struct {
+	Differ []FileDifference `json:"differ"`
+	Error  string           `json:"error,omitempty"`
+}
+
+// Difference is how a generated file differs from its template.
+type Difference string
+
+const (
+	Differs        Difference = "differs"
+	NotGenerated   Difference = "not-generated"
+	WaitsForValues Difference = "waits-for-values"
+	CannotRender   Difference = "cannot-render"
+)
+
+type FileDifference struct {
+	Name       string     `json:"name"`
+	Path       string     `json:"path"`
+	Difference Difference `json:"difference"`
+}
+
+type Skills struct {
+	Agents []Agent `json:"agents"`
+	Error  string  `json:"error,omitempty"`
+}
+
+type Agent struct {
+	Name      string      `json:"name"`
+	Dir       string      `json:"dir"`
+	Linked    int         `json:"linked"`
+	NotLinked []NotLinked `json:"not_linked"`
+	// Blocked is a skills folder that links somewhere else, so nothing is linked.
+	Blocked bool `json:"blocked"`
+}
+
+// NotLinkedReason is why a skill an agent should get is not linked.
+type NotLinkedReason string
+
+const (
+	CommandMissing NotLinkedReason = "command-missing"
+	InTheWay       NotLinkedReason = "in-the-way"
+	NotYet         NotLinkedReason = "not-linked-yet"
+)
+
+type NotLinked struct {
+	Skill   string          `json:"skill"`
+	Why     NotLinkedReason `json:"why"`
+	Command string          `json:"command,omitempty"`
+}
+
+type Upgrade struct {
+	State  UpgradeState `json:"state"`
+	At     *time.Time   `json:"at"`
+	Failed []string     `json:"failed"`
+	Error  string       `json:"error,omitempty"`
+}
+
+type Timer struct {
+	State TimerState `json:"state"`
+	Error string     `json:"error,omitempty"`
+}
+
+type Logs struct {
+	Sync string `json:"sync"`
+}
+
+// Upgrades is what status needs from `aqt-rig upgrade`.
+type Upgrades interface {
+	// Last is the last upgrade run; ok is false when none ran.
+	Last() (run UpgradeRun, ok bool, err error)
+}
+
+type UpgradeRun struct {
+	At     time.Time
+	Failed []string
+}
+
+// UpgradeState is how the last upgrade ended.
+type UpgradeState string
+
+const (
+	UpgradeOK     UpgradeState = "ok"
+	UpgradeFailed UpgradeState = "failed"
+	UpgradeNever  UpgradeState = "never"
+)
+
+// Scheduler is what status needs from `aqt-rig timer`: the scheduler's live state.
+type Scheduler interface {
+	State(ctx context.Context) (TimerState, error)
+}
+
+// TimerState is whether the scheduler runs sync.
+type TimerState string
+
+const (
+	TimerOn      TimerState = "on"
+	TimerOff     TimerState = "off"
+	TimerUnknown TimerState = "unknown"
+)
+
+// Env is the machine status describes. Upgrades and Scheduler are nil until something
+// provides them.
+type Env struct {
+	Home      string
+	Repo      string
+	OS        config.OS
+	Profile   string
+	Machine   string
+	Getenv    func(string) string
+	Now       func() time.Time
+	Upgrades  Upgrades
+	Scheduler Scheduler
+}
+
+// SyncLog is where sync writes its log.
+func SyncLog(store state.Store) string {
+	return filepath.Join(store.Dir(), "sync.log")
+}
+
+// Collect reads the status. Its error is a state that cannot be read; every other failure is
+// in the part it concerns.
+func Collect(ctx context.Context, env Env) (Status, error) {
+	store := state.Open(env.Home)
+	st, err := store.Load()
+	if err != nil {
+		return Status{}, err
+	}
+	rig, rigErr := config.LoadRig(env.Repo)
+	if rigErr != nil {
+		rig = config.DefaultRig()
+	}
+	s := Status{
+		SchemaVersion: SchemaVersion,
+		Machine:       Machine{Name: env.Machine, Profile: env.Profile, OS: env.OS},
+		Sync:          collectSync(st.Sync, rig, env.Repo),
+		Apply:         collectApply(st.Apply, env.Repo),
+		Upgrade:       collectUpgrade(env.Upgrades),
+		Timer:         collectTimer(ctx, env.Scheduler),
+		Logs:          Logs{Sync: SyncLog(store)},
+	}
+	repo := git.Repo{Dir: env.Repo}
+	s.Repo = collectRepo(ctx, repo, rig)
+	s.Waiting = collectWaiting(ctx, repo, rig, env.Now())
+	if rigErr != nil {
+		s.Repo.Error = rigErr.Error()
+	}
+	plan, err := config.Load(env.Repo, env.Profile, env.OS)
+	if err != nil {
+		s.Files.Error = err.Error()
+	} else {
+		s.Files = collectFiles(env, store, st, plan)
+	}
+	s.Skills = collectSkills(env)
+	return s, nil
+}
+
+func collectSync(record *state.SyncRecord, rig config.Rig, repo string) Sync {
+	s := Sync{State: state.SyncNever, IntervalSeconds: int64(rig.Sync.Every / time.Second)}
+	if record == nil {
+		return s
+	}
+	last := record.Last
+	s.State, s.Pushed, s.Held = last.State, last.Pushed, last.Held
+	if r := last.Reason; r != nil {
+		s.Reason = &state.Reason{Code: r.Code, Message: r.Message, Files: absolute(repo, r.Files)}
+	}
+	s.LastAttemptAt, s.LastOKAt = timeOrNil(last.At), timeOrNil(record.LastOKAt)
+	s.FirstAttemptAt, s.PushFailingSince = timeOrNil(record.FirstAttemptAt), timeOrNil(record.PushFailingSince)
+	for _, c := range last.Committed {
+		s.Committed = append(s.Committed, Commit(c))
+	}
+	s.Hint = syncHint(last)
+	return s
+}
+
+func syncHint(last state.SyncResult) string {
+	switch last.State {
+	case state.SyncConflict:
+		return "this machine and the remote changed the same files; merge them with git, then the next sync continues"
+	case state.SyncBlocked:
+		return "sync changed nothing; fix what the reason names, then the next sync continues"
+	case state.SyncOffline:
+		return "the remote could not be reached; the next sync tries again"
+	case state.SyncPushFailed:
+		return "the commits stay local; the next sync tries the push again"
+	case state.SyncError:
+		return "sync stopped on something it did not expect; the next sync tries again"
+	case state.SyncOK, state.SyncNever:
+	}
+	if last.Held > 0 {
+		return "some commits change files outside own skills; sync never pushes those, push them yourself"
+	}
+	return ""
+}
+
+func collectApply(last *state.ApplyResult, repo string) Apply {
+	if last == nil {
+		return Apply{State: ApplyNever}
+	}
+	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), Error: last.Error}
+	switch {
+	case last.Error != "":
+		a.State = ApplyError
+	case len(last.Failed) > 0:
+		a.State = ApplyFailed
+	case len(last.HeldBack) > 0:
+		a.State = ApplyHeldBack
+	}
+	return a
+}
+
+func collectRepo(ctx context.Context, repo git.Repo, rig config.Rig) Repo {
+	r := Repo{Path: repo.Dir, Head: git.Head(ctx, repo.Dir)}
+	if err := r.compare(ctx, repo, rig); err != nil {
+		r.Error = err.Error()
+	}
+	return r
+}
+
+// compare fills in the branch and how it compares with its upstream.
+func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error {
+	branch, err := repo.Branch(ctx)
+	if err != nil || branch == "" || r.Head == "" {
+		return err
+	}
+	r.Branch = branch
+	upstream, ok, err := repo.Upstream(ctx, branch)
+	if err != nil || !ok {
+		return err
+	}
+	r.Upstream = upstream.Tracking
+	tracking, err := repo.Resolve(ctx, upstream.Tracking)
+	if err != nil {
+		return err
+	}
+	if r.Unpushed, r.Behind, err = repo.AheadBehind(ctx, r.Head, tracking); err != nil || r.Unpushed == 0 {
+		return err
+	}
+	touched, err := repo.ChangedPaths(ctx, tracking, r.Head)
+	if err != nil {
+		return err
+	}
+	scope, err := sync.ScopeAt(ctx, repo, rig, r.Head)
+	if err != nil {
+		return err
+	}
+	r.UnpushedOwnSkillsOnly = len(scope.Outside(touched)) == 0
+	return nil
+}
+
+func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time.Time) Waiting {
+	var w Waiting
+	changes, err := repo.Status(ctx)
+	if err != nil {
+		w.Error = err.Error()
+		return w
+	}
+	scope, err := sync.NewScope(repo.Dir, rig)
+	if err != nil {
+		w.Error = err.Error()
+		return w
+	}
+	pending, err := sync.Sort(repo.Dir, changes, scope, rig.Sync.Quiet, now)
+	if err != nil {
+		w.Error = err.Error()
+		return w
+	}
+	for _, skill := range pending.Ready {
+		w.OwnSkillsReady = append(w.OwnSkillsReady, skill.Name)
+	}
+	for _, file := range pending.Waiting {
+		w.Files = append(w.Files, WaitingFile{Path: filepath.Join(repo.Dir, filepath.FromSlash(file.Path)), Why: file.Why})
+		switch file.Why {
+		case state.WaitCopied:
+			w.CopiedSkills++
+		case state.WaitQuiet:
+			w.OwnSkillsQuiet++
+		case state.WaitStaged:
+			w.OwnSkillsStaged++
+		case state.WaitOutside:
+			w.OutsideSkills++
+		}
+	}
+	if w.CopiedSkills+w.OutsideSkills+w.OwnSkillsStaged > 0 {
+		w.Hint = "sync never commits files in copied skills, outside skills, or in own skills with staged changes; commit them yourself"
+	}
+	return w
+}
+
+func collectFiles(env Env, store state.Store, st state.State, plan config.Plan) Files {
+	machine, err := values.Load(env.Repo)
+	if err != nil {
+		return Files{Error: err.Error()}
+	}
+	recorded := map[string]bool{}
+	for _, link := range st.Links {
+		recorded[link.Path] = true
+	}
+	genEnv := generated.Env{
+		Repo: env.Repo, Home: env.Home, Store: store, Recorded: recorded,
+		Variables: values.Variables(plan.OS, values.User(env.Getenv), machine, plan.Vars),
+	}
+	var files Files
+	for _, c := range generated.Compare(genEnv, generated.Files(plan), values.Hidden(machine)) {
+		difference := Differs
+		switch c.Difference {
+		case generated.Same:
+			continue
+		case generated.Differs:
+		case generated.NotGenerated:
+			difference = NotGenerated
+		case generated.WaitsForValues:
+			difference = WaitsForValues
+		case generated.CannotRender:
+			difference = CannotRender
+		}
+		files.Differ = append(files.Differ, FileDifference{Name: c.Name, Path: config.ExpandHome(c.Target, env.Home), Difference: difference})
+	}
+	return files
+}
+
+func collectSkills(env Env) Skills {
+	profiles, err := skills.LoadProfiles(env.Repo)
+	if errors.Is(err, os.ErrNotExist) {
+		return Skills{}
+	}
+	var plan skills.Plan
+	if err == nil {
+		plan, err = skills.MakePlan(env.Home, env.Repo, profiles, func(command string) bool {
+			return steps.LookPath(command, steps.ToolPath(env.Home, env.Getenv), env.Getenv)
+		})
+	}
+	if err != nil {
+		return Skills{Error: err.Error()}
+	}
+	var s Skills
+	for _, agent := range plan.Agents {
+		a := Agent{Name: agent.Name, Dir: agent.Dir, Blocked: agent.Blocked}
+		for _, skill := range agent.Skills {
+			switch skill.Status {
+			case skills.Linked:
+				a.Linked++
+			case skills.Link:
+				a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: NotYet})
+			case skills.CommandMissing:
+				a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: CommandMissing, Command: skill.Command})
+			case skills.InTheWay:
+				a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: InTheWay})
+			case skills.Excluded:
+			}
+		}
+		s.Agents = append(s.Agents, a)
+	}
+	return s
+}
+
+func collectUpgrade(upgrades Upgrades) Upgrade {
+	if upgrades == nil {
+		return Upgrade{State: UpgradeNever}
+	}
+	run, ok, err := upgrades.Last()
+	switch {
+	case err != nil:
+		return Upgrade{State: UpgradeNever, Error: err.Error()}
+	case !ok:
+		return Upgrade{State: UpgradeNever}
+	case len(run.Failed) > 0:
+		return Upgrade{State: UpgradeFailed, At: timeOrNil(run.At), Failed: run.Failed}
+	}
+	return Upgrade{State: UpgradeOK, At: timeOrNil(run.At)}
+}
+
+func collectTimer(ctx context.Context, scheduler Scheduler) Timer {
+	if scheduler == nil {
+		return Timer{State: TimerUnknown}
+	}
+	s, err := scheduler.State(ctx)
+	if err != nil {
+		return Timer{State: TimerUnknown, Error: err.Error()}
+	}
+	return Timer{State: s}
+}
+
+// absolute turns slash paths relative to the repo into absolute ones.
+func absolute(repo string, paths []string) []string {
+	var found []string
+	for _, p := range paths {
+		found = append(found, filepath.Join(repo, filepath.FromSlash(p)))
+	}
+	return found
+}
+
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
