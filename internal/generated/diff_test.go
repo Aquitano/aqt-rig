@@ -81,6 +81,30 @@ func TestASecretRemovedFromTemplateAndValuesStaysHidden(t *testing.T) {
 	}
 }
 
+func TestAMergeThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
+	repo, home := t.TempDir(), t.TempDir()
+	template, live := filepath.Join(repo, "settings.template"), filepath.Join(repo, generated.OutDir, "settings.json")
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := []generated.File{{Target: "~/.settings.json", Name: "settings.json", Template: template}}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}}
+	write(template, `{"token": "{{ service_token }}", "theme": "light"}`)
+	generated.Execute(repo, env.Store, generated.Plan(env, files))
+	write(live, `{"token": "Bearer fixture-old-token", "theme": "light"}`)
+	write(template, `{"theme": "dark"}`)
+	env.Variables = nil
+	if o := generated.Execute(repo, env.Store, generated.Plan(env, files))[0]; o.State != generated.Merged || o.Err != nil {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if c := generated.Compare(env, files, nil)[0]; !c.Hidden || strings.Contains(c.Diff, "fixture-old-token") {
+		t.Errorf("comparison = %+v", c)
+	}
+}
+
 func TestAFileWithAnOldSecretHidesItsDiff(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
 	template := filepath.Join(repo, "npmrc.template")

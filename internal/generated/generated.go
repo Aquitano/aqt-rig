@@ -86,7 +86,8 @@ type Outcome struct {
 	// Content is written to out/ when Write is set.
 	Content string
 	Write   bool
-	// Base is remembered when SetBase is set, with whether the template uses a secret value.
+	// Base is remembered when SetBase is set. Secret says the template uses a secret value, or
+	// a merge kept the app's values beside a base that did, so the file may still hold one.
 	Base    string
 	SetBase bool
 	Secret  bool
@@ -157,7 +158,8 @@ func plan(env Env, file File) Outcome {
 		HasBase:   hasBase,
 		Overwrite: env.Overwrite[file.Name],
 	})
-	decision.File, decision.Adopt, decision.Secret = file, out.Adopt, usesSecret(text)
+	decision.File, decision.Adopt = file, out.Adopt
+	decision.Secret = usesSecret(text) || decision.State == Merged && env.Store.BaseHeldSecret(file.Name)
 	return decision
 }
 
