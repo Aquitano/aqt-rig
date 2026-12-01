@@ -4,6 +4,7 @@ package steps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
@@ -42,7 +44,17 @@ type Runner struct {
 	Environ []string
 	Stdout  io.Writer
 	Stderr  io.Writer
+	Limits  Limits
 }
+
+// Limits are how long a check and a step may run; zero is no limit.
+type Limits struct {
+	Check time.Duration
+	Step  time.Duration
+}
+
+// Unattended are the limits of a run nobody watches, who could stop a step that hangs.
+var Unattended = Limits{Check: 2 * time.Minute, Step: 30 * time.Minute}
 
 // Run runs each step whose check fails. A failed step does not stop the ones after it.
 func (r Runner) Run(ctx context.Context, steps []config.Step, dryRun bool) []Result {
@@ -58,13 +70,16 @@ func (r Runner) run(ctx context.Context, step config.Step, dryRun bool) Result {
 	if check == "" {
 		check = "command -v " + quote(step.Name)
 	}
-	if err := r.shell(ctx, check, step.Dir, io.Discard, io.Discard); err == nil {
+	err := r.shell(ctx, r.Limits.Check, check, step.Dir, io.Discard, io.Discard)
+	switch {
+	case err == nil:
 		return Result{Step: step, Outcome: Present}
-	}
-	if dryRun {
+	case errors.Is(err, context.DeadlineExceeded):
+		return Result{Step: step, Outcome: Failed, Err: fmt.Errorf("check: %w", err)}
+	case dryRun:
 		return Result{Step: step, Outcome: WouldRun}
 	}
-	if err := r.shell(ctx, step.Run, step.Dir, r.Stdout, r.Stderr); err != nil {
+	if err := r.shell(ctx, r.Limits.Step, step.Run, step.Dir, r.Stdout, r.Stderr); err != nil {
 		return Result{Step: step, Outcome: Failed, Err: err}
 	}
 	return Result{Step: step, Outcome: Installed}
@@ -72,10 +87,19 @@ func (r Runner) run(ctx context.Context, step config.Step, dryRun bool) Result {
 
 var errNoBash = errors.New("bash is required to run install steps")
 
-func (r Runner) shell(ctx context.Context, command, dir string, stdout, stderr io.Writer) error {
+// WaitDelay bounds the wait for output after a command is stopped, since a child it started
+// can keep its pipes open.
+const WaitDelay = 5 * time.Second
+
+func (r Runner) shell(ctx context.Context, limit time.Duration, command, dir string, stdout, stderr io.Writer) error {
 	bash, err := Bash()
 	if err != nil {
 		return errNoBash
+	}
+	if limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, bash, "-c", command)
 	cmd.Dir = dir
@@ -85,7 +109,12 @@ func (r Runner) shell(ctx context.Context, command, dir string, stdout, stderr i
 		"DOTFILES": r.Repo,
 		"HOME":     r.Home,
 	})
-	return cmd.Run()
+	cmd.WaitDelay = WaitDelay
+	err = cmd.Run()
+	if err != nil && limit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
+	}
+	return err
 }
 
 // Bash finds the shell steps run in. On Windows it is Git for Windows' bash beside git, because

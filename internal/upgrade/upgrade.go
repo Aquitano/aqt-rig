@@ -71,7 +71,12 @@ type Env struct {
 	Store    state.Store
 	Print    apply.Printer
 	Now      func() time.Time
+	// Limit is how long each package manager call may take; zero is no limit.
+	Limit time.Duration
 }
+
+// UnattendedLimit is the Limit of a run nobody watches, such as the timer's.
+const UnattendedLimit = time.Hour
 
 // ErrBusy is another upgrade holding the lock.
 var ErrBusy = lock.ErrHeld
@@ -80,6 +85,9 @@ var ErrBusy = lock.ErrHeld
 // changes nothing and saves nothing. A manager that is not installed is skipped.
 func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error) {
 	result := state.UpgradeResult{At: env.Now()}
+	if env.Limit > 0 {
+		env.Run = bounded(env.Run, env.Limit)
+	}
 	if dryRun {
 		for _, name := range env.Managers {
 			result.Managers = append(result.Managers, preview(ctx, env, name))
@@ -98,6 +106,19 @@ func Run(ctx context.Context, env Env, dryRun bool) (state.UpgradeResult, error)
 		return result, fmt.Errorf("save the state: %w", err)
 	}
 	return result, nil
+}
+
+// bounded stops each call of run after limit.
+func bounded(run command.Runner, limit time.Duration) command.Runner {
+	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		out, err := run(ctx, name, args...)
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%s stopped after %s: %w", name, limit, err)
+		}
+		return out, err
+	}
 }
 
 func preview(ctx context.Context, env Env, name config.Manager) state.ManagerUpgrade {

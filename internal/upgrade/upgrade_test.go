@@ -130,6 +130,30 @@ func TestAFailedUpgradeKeepsWhatChangedBeforeIt(t *testing.T) {
 	}
 }
 
+func TestAPackageManagerThatHangsFailsAtItsDeadline(t *testing.T) {
+	m := &managers{answers: map[string][]answer{miseList: {{out: miseTools("1.27.1")}, {out: miseTools("1.27.1")}}}}
+	r := newRun(t, m, config.Mise)
+	r.env.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name+" "+strings.Join(args, " ") != miseUpgrade {
+			return m.run(ctx, name, args...)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, nil
+		}
+	}
+	r.env.Limit = 50 * time.Millisecond
+	result, err := upgrade.Run(context.Background(), r.env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Managers[0]; got.Outcome != state.UpgradeFailed || !strings.Contains(got.Message, "stopped after 50ms") {
+		t.Errorf("result %+v", got)
+	}
+}
+
 func TestADryRunListsWhatIsOutdatedAndChangesNothing(t *testing.T) {
 	m := &managers{answers: map[string][]answer{
 		miseOutdated: {{out: `{"gh": {"name": "gh", "requested": "latest", "current": "2.102.0", "latest": "2.106.0"}}`}},

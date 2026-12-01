@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/steps"
@@ -52,6 +53,23 @@ func TestDryRunOnlyChecks(t *testing.T) {
 	results := r.Run(context.Background(), []config.Step{{Name: "x", Check: "false", Run: "touch ran", Dir: dir}}, true)
 	if results[0].Outcome != steps.WouldRun || exists(filepath.Join(dir, "ran")) {
 		t.Errorf("dry run: %v, ran=%v", results[0].Outcome, exists(filepath.Join(dir, "ran")))
+	}
+}
+
+func TestAStepOrCheckThatHangsFailsAtItsDeadline(t *testing.T) {
+	r, dir := runner(t)
+	r.Limits = steps.Limits{Check: 200 * time.Millisecond, Step: 200 * time.Millisecond}
+	list := []config.Step{
+		{Name: "check-hangs", Check: "sleep 10", Run: "touch ran", Dir: dir},
+		{Name: "step-hangs", Check: "false", Run: "sleep 10", Dir: dir},
+	}
+	for _, result := range r.Run(context.Background(), list, false) {
+		if result.Outcome != steps.Failed || result.Err == nil || !strings.Contains(result.Err.Error(), "stopped after 200ms") {
+			t.Errorf("%s: outcome %v, %v", result.Step.Name, result.Outcome, result.Err)
+		}
+	}
+	if exists(filepath.Join(dir, "ran")) {
+		t.Error("a step ran although its check never finished")
 	}
 }
 
