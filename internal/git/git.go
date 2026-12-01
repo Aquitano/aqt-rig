@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -372,6 +373,34 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 	}
 	_, err = r.runWith(ctx, networkTimeout, extra, "push", "-q", "--recurse-submodules=no", "--end-of-options", remote, commit+":"+ref)
 	return err
+}
+
+// Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
+// or a login, and has no timeout. Without one, git never waits for anyone.
+func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io.Writer) error {
+	env := os.Environ()
+	if terminal == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, networkTimeout)
+		defer cancel()
+		env = append(env, quietEnv...)
+	}
+	args := []string{"clone", "--end-of-options", url, dir}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = env
+	cmd.WaitDelay = waitDelay
+	var stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, progress, io.MultiWriter(progress, &stderr)
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	code := -1
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		code = exit.ExitCode()
+	}
+	return &Error{Args: args, Code: code, Stderr: strings.TrimSpace(stderr.String()), Err: err}
 }
 
 // networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a

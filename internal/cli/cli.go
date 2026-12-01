@@ -2,14 +2,15 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -41,6 +42,13 @@ type System struct {
 	// Prompter reads answers when Terminal is set.
 	Prompter values.Prompter
 	Now      func() time.Time
+	// Run runs the scheduler and the package managers. Without it, timer and upgrade fail and
+	// status reports the timer as unknown.
+	Run command.Runner
+	// Executable is the absolute path of this binary, which the scheduled jobs run.
+	Executable string
+	// UID is the user launchd runs the agents for.
+	UID int
 }
 
 // exitError ends a command with a code other than 0 or 2.
@@ -60,7 +68,7 @@ var errQuiet = errors.New("")
 
 // Run runs the command line and returns the exit code.
 func Run(args []string, sys System) int {
-	root := newRoot(sys)
+	root := newRoot(&sys)
 	root.SetArgs(args)
 	err := root.Execute()
 	var exit *exitError
@@ -79,10 +87,11 @@ func Run(args []string, sys System) int {
 
 type globals struct {
 	repo    string
+	home    string
 	noColor bool
 }
 
-func newRoot(sys System) *cobra.Command {
+func newRoot(sys *System) *cobra.Command {
 	g := &globals{}
 	root := &cobra.Command{
 		Use:           "aqt-rig",
@@ -100,8 +109,23 @@ func newRoot(sys System) *cobra.Command {
 	root.SetOut(sys.Stdout)
 	root.SetErr(sys.Stderr)
 	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, machine.yaml, ~/.dotfiles)")
+	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
-	root.AddCommand(applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g))
+	root.PersistentPreRunE = func(*cobra.Command, []string) error {
+		if g.home == "" {
+			return nil
+		}
+		home, err := filepath.Abs(g.home)
+		if err != nil {
+			return err
+		}
+		sys.Home = home
+		return nil
+	}
+	root.AddCommand(
+		initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
+		upgradeCommand(sys, g), timerCommand(sys, g),
+	)
 	return root
 }
 
@@ -112,12 +136,15 @@ type machine struct {
 	os      config.OS
 }
 
-func (g *globals) machine(sys System) (machine, error) {
+func (g *globals) machine(sys *System) (machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
 		return machine{}, err
 	}
-	repo := config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home)
+	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
+	if err != nil {
+		return machine{}, err
+	}
 	system, err := config.CurrentOS()
 	if err != nil {
 		return machine{}, err
@@ -129,7 +156,7 @@ func (g *globals) machine(sys System) (machine, error) {
 	return machine{repo: repo, profile: profile, os: system}, nil
 }
 
-func (m machine) applyEnv(sys System, say apply.Printer) apply.Env {
+func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 	return apply.Env{
 		Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
 		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
@@ -137,11 +164,11 @@ func (m machine) applyEnv(sys System, say apply.Printer) apply.Env {
 	}
 }
 
-func (g *globals) printer(sys System) printer {
+func (g *globals) printer(sys *System) printer {
 	return newPrinter(sys.Stdout, sys.Color && !g.noColor && sys.Getenv("NO_COLOR") == "")
 }
 
-func applyCommand(sys System, g *globals) *cobra.Command {
+func applyCommand(sys *System, g *globals) *cobra.Command {
 	var opts apply.Options
 	cmd := &cobra.Command{
 		Use:   "apply",
@@ -153,11 +180,7 @@ func applyCommand(sys System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			env := m.applyEnv(sys, p.line)
-			if sys.Terminal && !opts.DryRun {
-				env.Prompter = sys.Prompter
-			}
-			report, err := apply.Run(context.Background(), env, opts)
+			report, err := runApply(sys, m, p, opts)
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):
 				return err

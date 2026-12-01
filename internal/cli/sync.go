@@ -16,9 +16,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
+	"github.com/Aquitano/aqt-rig/internal/upgrade"
 )
 
-func syncCommand(sys System, g *globals) *cobra.Command {
+func syncCommand(sys *System, g *globals) *cobra.Command {
 	var opts sync.Options
 	cmd := &cobra.Command{
 		Use:   "sync",
@@ -104,7 +105,7 @@ func openLog(path string) (io.WriteCloser, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
-func statusCommand(sys System, g *globals) *cobra.Command {
+func statusCommand(sys *System, g *globals) *cobra.Command {
 	var asJSON, brief bool
 	cmd := &cobra.Command{
 		Use:   "status",
@@ -115,10 +116,15 @@ func statusCommand(sys System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			s, err := status.Collect(context.Background(), status.Env{
+			env := status.Env{
 				Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile, Machine: sys.Hostname,
-				Getenv: sys.Getenv, Now: sys.Now,
-			})
+				Getenv: sys.Getenv, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)},
+			}
+			// The login line never shows the timer, so it does not wait for the scheduler.
+			if s, err := scheduler(sys, m); err == nil && !brief {
+				env.Scheduler = s
+			}
+			s, err := status.Collect(context.Background(), env)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

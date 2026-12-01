@@ -14,7 +14,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
-func diffCommand(sys System, g *globals) *cobra.Command {
+func diffCommand(sys *System, g *globals) *cobra.Command {
 	var exitCode bool
 	cmd := &cobra.Command{
 		Use:   "diff [<file>]",
@@ -73,7 +73,7 @@ func only(files []generated.File, name string) ([]generated.File, error) {
 	return nil, fmt.Errorf("%s: %w", name, errNoSuchFile)
 }
 
-func printComparisons(p printer, sys System, comparisons []generated.Comparison) bool {
+func printComparisons(p printer, sys *System, comparisons []generated.Comparison) bool {
 	differ := false
 	for _, c := range comparisons {
 		if c.Difference == generated.Same {

@@ -20,6 +20,9 @@ type fixture struct {
 	env  map[string]string
 	out  bytes.Buffer
 	err  bytes.Buffer
+	// machine stands in for the scheduler and the package managers. It is nil unless a test
+	// sets it, so no test reaches the real ones.
+	machine *fakeMachine
 }
 
 func setup(t *testing.T) *fixture {
@@ -68,11 +71,15 @@ func (f *fixture) run(args ...string) int {
 	f.t.Helper()
 	f.out.Reset()
 	f.err.Reset()
-	return cli.Run(args, cli.System{
+	sys := cli.System{
 		Version: "1.2.3", Home: f.home, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
-		Prompter: refuse{f.t}, Now: time.Now,
-	})
+		Prompter: refuse{f.t}, Now: time.Now, Executable: binary, UID: 501,
+	}
+	if f.machine != nil {
+		sys.Run = f.machine.run
+	}
+	return cli.Run(args, sys)
 }
 
 func TestExitCodes(t *testing.T) {
@@ -86,6 +93,11 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"apply", "--nope"}, 2},
 		{[]string{"apply", "extra"}, 2},
 		{[]string{"diff", "a", "b"}, 2},
+		{[]string{"timer"}, 2},
+		{[]string{"timer", "maybe"}, 2},
+		{[]string{"init", "a", "b"}, 2},
+		{[]string{"--repo", f.repo, "timer", "on"}, 1},
+		{[]string{"--repo", f.repo, "upgrade"}, 1},
 		{[]string{"--repo", f.repo, "apply", "--overwrite", "nope"}, 2},
 		{[]string{"--repo", f.repo, "diff", "nope"}, 2},
 		{[]string{"--repo", f.repo, "diff"}, 0},

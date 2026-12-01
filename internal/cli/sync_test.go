@@ -14,8 +14,8 @@ import (
 )
 
 // withRemote makes the fixture's repo a checkout of a bare remote, with signing required but
-// impossible.
-func (f *fixture) withRemote() {
+// impossible, and returns the remote.
+func (f *fixture) withRemote() string {
 	f.t.Helper()
 	config := filepath.Join(f.t.TempDir(), "gitconfig")
 	f.write(filepath.Dir(config), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = true\n[gpg]\n program = false\n")
@@ -23,7 +23,7 @@ func (f *fixture) withRemote() {
 	f.t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.write(f.repo, ".gitignore", "out/\n")
 	remote := filepath.Join(f.t.TempDir(), "remote.git")
-	f.git(f.repo, "init", "-q", "--bare", remote)
+	f.git(f.repo, "init", "-q", "--bare", "-b", "main", remote)
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},
 		{"add", "-A"},
@@ -33,6 +33,7 @@ func (f *fixture) withRemote() {
 	} {
 		f.git(f.repo, args...)
 	}
+	return remote
 }
 
 func (f *fixture) git(dir string, args ...string) {

@@ -1,0 +1,304 @@
+package cli_test
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf16"
+
+	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+const binary = "/opt/aqt-rig/aqt-rig"
+
+// fakeMachine stands in for systemctl, launchctl or schtasks, whichever this OS uses, and for
+// mise. It remembers which jobs are loaded. Homebrew is not installed.
+type fakeMachine struct {
+	ran    []string
+	loaded map[string]bool
+	// tools are the answers to `mise ls`, one per call; the last one repeats.
+	tools []string
+}
+
+func newFakeMachine() *fakeMachine {
+	return &fakeMachine{loaded: map[string]bool{}}
+}
+
+var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-(sync|upgrade)`)
+
+// mutating are the words of the scheduler commands that load and unload a job.
+var loads, unloads = []string{"enable", "bootstrap", "/Create"}, []string{"disable", "bootout", "/Delete"}
+
+func (m *fakeMachine) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	m.ran = append(m.ran, strings.Join(append([]string{name}, args...), " "))
+	job := jobName.FindString(strings.Join(args, " "))
+	switch {
+	case name == "mise" && args[0] == "ls":
+		answer := m.tools[0]
+		if len(m.tools) > 1 {
+			m.tools = m.tools[1:]
+		}
+		return []byte(answer), nil
+	case name == "mise":
+		return nil, nil
+	case name == "brew":
+		return nil, &command.Error{Name: name, Args: args, Code: -1, Err: command.ErrNotFound}
+	case containsAny(args, loads):
+		m.loaded[job] = true
+	case containsAny(args, unloads):
+		m.loaded[job] = false
+	case containsAny(args, []string{"is-active", "print", "/Query"}) && !m.loaded[job]:
+		return nil, &command.Error{Name: name, Args: args, Code: 1, Err: errors.New("exit status 1")}
+	}
+	return nil, nil
+}
+
+func containsAny(args, words []string) bool {
+	return slices.ContainsFunc(args, func(arg string) bool { return slices.Contains(words, arg) })
+}
+
+// changes lists the commands that loaded or unloaded a job.
+func (m *fakeMachine) changes() []string {
+	var found []string
+	for _, line := range m.ran {
+		if containsAny(strings.Fields(line), append(slices.Clone(loads), unloads...)) {
+			found = append(found, line)
+		}
+	}
+	return found
+}
+
+// snapshot lists every file and link under root with its content or target, decoding the
+// UTF-16 of Task Scheduler definitions. State is left out, since each run records its time.
+func snapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == "state.json" {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		if target, err := os.Readlink(path); err == nil {
+			found[rel] = "-> " + target
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		found[rel] = decode(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func decode(data []byte) string {
+	if len(data) < 2 || data[0] != 0xff || data[1] != 0xfe {
+		return string(data)
+	}
+	units := make([]uint16, 0, len(data)/2)
+	for i := 2; i+1 < len(data); i += 2 {
+		units = append(units, uint16(data[i])|uint16(data[i+1])<<8)
+	}
+	return string(utf16.Decode(units))
+}
+
+func (f *fixture) expect(want int, args ...string) string {
+	f.t.Helper()
+	if code := f.run(args...); code != want {
+		f.t.Errorf("aqt-rig %s: exit %d, want %d\n%s%s", strings.Join(args, " "), code, want, f.out.String(), f.err.String())
+	}
+	return f.out.String()
+}
+
+func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T) {
+	f := setup(t)
+	remote := f.withRemote()
+	f.machine = newFakeMachine()
+	system, _ := config.CurrentOS()
+	checkout := filepath.Join(f.home, ".dotfiles")
+
+	out := f.expect(0, "init", remote)
+	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h", "timer    aqt-rig-upgrade scheduled, weekly"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if !f.machine.loaded["aqt-rig-sync"] || !f.machine.loaded["aqt-rig-upgrade"] {
+		t.Errorf("jobs loaded: %v", f.machine.loaded)
+	}
+	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: checkout, Profile: config.DefaultProfile(system)}) {
+		t.Errorf("machine.yaml: %+v, %v", got, err)
+	}
+	if target, err := os.Readlink(filepath.Join(f.home, ".gitconfig")); err != nil || !strings.Contains(target, "gitconfig") {
+		t.Errorf("~/.gitconfig: %q, %v", target, err)
+	}
+	var definitions strings.Builder
+	for path, text := range snapshot(t, f.home) {
+		if strings.Contains(path, "aqt-rig-sync") {
+			definitions.WriteString(text)
+		}
+	}
+	for _, want := range []string{binary, f.home, checkout} {
+		if !strings.Contains(definitions.String(), want) {
+			t.Errorf("the sync job does not run with %s:\n%s", want, definitions.String())
+		}
+	}
+
+	before := snapshot(t, f.home)
+	f.machine.ran = nil
+	out = f.expect(0, "init", remote)
+	if after := snapshot(t, f.home); !mapsEqual(before, after) {
+		t.Errorf("the second init changed files:\nbefore %v\nafter  %v", before, after)
+	}
+	if changes := f.machine.changes(); len(changes) > 0 {
+		t.Errorf("the second init changed the scheduler: %q", changes)
+	}
+	if !strings.Contains(out, checkout+" exists, so nothing is cloned") || !strings.Contains(out, "unchanged") || !strings.Contains(out, "aqt-rig-sync already scheduled") {
+		t.Errorf("second init:\n%s", out)
+	}
+
+	if out := f.expect(0, "status"); !strings.Contains(out, "timer     on\n") {
+		t.Errorf("status after init:\n%s", out)
+	}
+	f.expect(0, "timer", "off")
+	if out := f.expect(0, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on\n") {
+		t.Errorf("status after timer off:\n%s", out)
+	}
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "work/config.yaml", "link: {~/.workrc: workrc}\n")
+	f.write(f.repo, "work/workrc", "work\n")
+	f.write(f.repo, "base/mine", "mine\n")
+	if err := os.Symlink(filepath.Join(f.repo, "base", "mine"), filepath.Join(f.home, ".mine")); err != nil {
+		t.Fatal(err)
+	}
+	system, _ := config.CurrentOS()
+	linked := func(name string) bool {
+		_, err := os.Lstat(filepath.Join(f.home, name))
+		return err == nil
+	}
+
+	f.expect(0, "--repo", f.repo, "init", "--profile", "work", "--no-timer")
+	f.expect(0, "--repo", f.repo, "init", "--no-timer")
+	if got, _ := config.LoadMachine(f.home); got.Profile != "work" || !linked(".workrc") {
+		t.Errorf("an init without --profile did not keep work: %+v", got)
+	}
+	f.expect(0, "--repo", f.repo, "init", "--profile", config.DefaultProfile(system), "--no-timer")
+	if linked(".workrc") {
+		t.Error("the link only work made is still there")
+	}
+	if !linked(".gitconfig") || !linked(".mine") {
+		t.Error("a link both profiles make, or one aqt-rig did not make, is gone")
+	}
+}
+
+func TestInitStopsBeforeWritingAnythingWhenItCannot(t *testing.T) {
+	f := setup(t)
+	if out := f.expect(1, "--repo", filepath.Join(f.home, "missing"), "init"); out != "" || !strings.Contains(f.err.String(), "give the URL of the config repository") {
+		t.Errorf("init without a checkout or URL:\n%s%s", out, f.err.String())
+	}
+	f.expect(1, "--repo", f.repo, "init", "--profile", "nope", "--no-timer")
+	if _, err := os.Stat(config.MachineFile(f.home)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an unknown profile wrote machine.yaml: %v", err)
+	}
+}
+
+func TestTheHomeFlagAndTheTimerNameReachTheJobs(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.env["AQT_RIG_TIMER_NAME"] = "rig-TEST"
+	other := t.TempDir()
+	f.expect(0, "--home", other, "--repo", f.repo, "timer", "on")
+	if !f.machine.loaded["rig-TEST-sync"] || !f.machine.loaded["rig-TEST-upgrade"] {
+		t.Errorf("jobs loaded: %v", f.machine.loaded)
+	}
+	var definitions strings.Builder
+	for path, text := range snapshot(t, other) {
+		if strings.Contains(path, "rig-TEST-sync") {
+			definitions.WriteString(text)
+		}
+	}
+	if !strings.Contains(definitions.String(), "--home") || !strings.Contains(definitions.String(), other) {
+		t.Errorf("the sync job does not run with --home %s:\n%s", other, definitions.String())
+	}
+	f.expect(0, "--home", other, "--repo", f.repo, "apply")
+	if _, err := os.Stat(state.Open(other).Dir()); err != nil {
+		t.Errorf("apply with --home kept no state there: %v", err)
+	}
+	if _, err := os.Stat(state.Open(f.home).Dir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("apply with --home wrote the state of the other home: %v", err)
+	}
+}
+
+func TestUpgradeFromTheCommandLineShowsInStatus(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	tools := func(version string) string {
+		return `{"go": [{"version": "` + version + `", "installed": true, "active": true}]}`
+	}
+	f.machine.tools = []string{tools("1.27.1"), tools("1.27.2")}
+	out := f.expect(0, "--repo", f.repo, "upgrade")
+	if !strings.Contains(out, "mise     go 1.27.1 to 1.27.2") || !strings.Contains(out, "brew-formulae skipped, brew is not installed") {
+		t.Errorf("upgrade:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "upgrade   ok, just now; 1 tool changed; brew-formulae skipped (brew is not installed)\n") {
+		t.Errorf("status after upgrade:\n%s", out)
+	}
+}
+
+func TestVersionSaysWhatTheBuildKnows(t *testing.T) {
+	checkout := &debug.BuildInfo{Main: debug.Module{Version: "v0.0.0-20261201162256-7742a1e06e77+dirty"}, Settings: []debug.BuildSetting{
+		{Key: "vcs.revision", Value: "7742a1e06e77aaaabbbbccccddddeeeeffff0000"}, {Key: "vcs.time", Value: "2026-12-01T16:22:56Z"}, {Key: "vcs.modified", Value: "true"},
+	}}
+	tests := []struct {
+		build cli.Build
+		info  *debug.BuildInfo
+		want  string
+	}{
+		{cli.Build{Version: "1.2.0", Commit: "abc1234", Date: "2026-12-01T10:00:00Z"}, checkout, "1.2.0 (commit abc1234, built 2026-12-01T10:00:00Z)"},
+		{cli.Build{}, checkout, "dev (commit 7742a1e06e77 with local changes, committed 2026-12-01T16:22:56Z)"},
+		{cli.Build{}, &debug.BuildInfo{Main: debug.Module{Version: "v1.3.0"}}, "1.3.0"},
+		{cli.Build{}, nil, "dev"},
+	}
+	for _, test := range tests {
+		if got := cli.Describe(test.build, test.info); got != test.want {
+			t.Errorf("%+v: %q, want %q", test.build, got, test.want)
+		}
+	}
+}
+
+func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	if out := f.expect(1, "--repo", f.repo, "init", "--profile", "work"); !strings.Contains(out, "failed   broken") {
+		t.Errorf("init with a failing step:\n%s", out)
+	}
+	if !f.machine.loaded["aqt-rig-sync"] || !f.machine.loaded["aqt-rig-upgrade"] {
+		t.Errorf("a failed step kept the jobs from being scheduled: %v", f.machine.loaded)
+	}
+}

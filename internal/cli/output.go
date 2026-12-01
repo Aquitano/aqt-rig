@@ -11,6 +11,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
 // printer writes one line per item: a short label, then the text.
@@ -40,23 +41,27 @@ func joinNames(names []string) string {
 // Terminal is the System of a real process.
 func Terminal(version string) System {
 	home, _ := os.UserHomeDir()
+	environ := os.Environ()
 	hostname, _ := os.Hostname()
 	stdin := int(os.Stdin.Fd())
 	stdout := int(os.Stdout.Fd())
 	reader := bufio.NewReader(os.Stdin)
 	return System{
-		Version:  version,
-		Home:     home,
-		Hostname: hostname,
-		Stdin:    os.Stdin,
-		Stdout:   os.Stdout,
-		Stderr:   os.Stderr,
-		Getenv:   os.Getenv,
-		Environ:  os.Environ(),
-		Terminal: term.IsTerminal(stdin),
-		Color:    term.IsTerminal(stdout),
-		Prompter: terminalPrompter{reader: reader, fd: stdin, out: os.Stdout},
-		Now:      time.Now,
+		Version:    version,
+		Home:       home,
+		Hostname:   hostname,
+		Stdin:      os.Stdin,
+		Stdout:     os.Stdout,
+		Stderr:     os.Stderr,
+		Getenv:     os.Getenv,
+		Environ:    environ,
+		Terminal:   term.IsTerminal(stdin),
+		Color:      term.IsTerminal(stdout),
+		Prompter:   terminalPrompter{reader: reader, fd: stdin, out: os.Stdout},
+		Now:        time.Now,
+		Run:        command.Real(home, os.Getenv, environ),
+		Executable: executable(),
+		UID:        os.Getuid(),
 	}
 }
 
