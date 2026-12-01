@@ -1,0 +1,267 @@
+package generated_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/generated"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+const (
+	settingsTemplate = `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`
+	gitconfig        = "[user]\n  name = me\n"
+)
+
+// machine is one home folder and checkout with a settings.json and a gitconfig template.
+type machine struct {
+	t         *testing.T
+	repo      string
+	home      string
+	store     state.Store
+	recorded  map[string]bool
+	overwrite map[string]bool
+}
+
+func newMachine(t *testing.T) *machine {
+	t.Helper()
+	m := &machine{t: t, repo: t.TempDir(), home: t.TempDir(), recorded: map[string]bool{}, overwrite: map[string]bool{}}
+	m.store = state.Open(m.home)
+	m.template("settings.json.template", settingsTemplate)
+	m.template("gitconfig.template", gitconfig)
+	return m
+}
+
+func (m *machine) template(name, text string) {
+	m.t.Helper()
+	if err := os.WriteFile(filepath.Join(m.repo, name), []byte(text), 0o644); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *machine) files() []generated.File {
+	return []generated.File{
+		{Target: "~/.claude/settings.json", Name: "claude-settings.json", Template: filepath.Join(m.repo, "settings.json.template")},
+		{Target: "~/.gitconfig", Name: "gitconfig", Template: filepath.Join(m.repo, "gitconfig.template")},
+	}
+}
+
+func (m *machine) env() generated.Env {
+	return generated.Env{Repo: m.repo, Home: m.home, Store: m.store, Variables: map[string]string{"os": "linux"}, Overwrite: m.overwrite, Recorded: m.recorded}
+}
+
+// apply plans and executes, and returns each file's state by name.
+func (m *machine) apply() map[string]generated.Outcome {
+	m.t.Helper()
+	got := map[string]generated.Outcome{}
+	for _, o := range generated.Execute(m.repo, m.store, generated.Plan(m.env(), m.files())) {
+		got[o.Name] = o
+	}
+	return got
+}
+
+func (m *machine) live(name string) string {
+	m.t.Helper()
+	data, err := os.ReadFile(filepath.Join(m.repo, generated.OutDir, name))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (m *machine) edit(name, text string) {
+	m.t.Helper()
+	if err := os.WriteFile(filepath.Join(m.repo, generated.OutDir, name), []byte(text), 0o644); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *machine) settings() map[string]any {
+	m.t.Helper()
+	var v map[string]any
+	if err := json.Unmarshal([]byte(m.live("claude-settings.json")), &v); err != nil {
+		m.t.Fatal(err)
+	}
+	return v
+}
+
+func TestOutputNames(t *testing.T) {
+	for target, want := range map[string]string{"~/.gitconfig": "gitconfig", "~/.npmrc": "npmrc", "~/.claude/settings.json": "claude-settings.json"} {
+		if got := generated.OutputName(target); got != want {
+			t.Errorf("%s: %s, want %s", target, got, want)
+		}
+	}
+}
+
+func TestFirstRunCreatesThenStaysInStep(t *testing.T) {
+	m := newMachine(t)
+	if got := m.apply(); got["gitconfig"].State != generated.Created || m.live("gitconfig") != gitconfig {
+		t.Fatalf("first run: %v, %q", got["gitconfig"].State, m.live("gitconfig"))
+	}
+	m.edit("claude-settings.json", "{\n    \"theme\": \"dark\",\n    \"model\": \"opus\",\n    \"env\": {\"TIMEOUT\": \"120000\"}\n}\n")
+	got := m.apply()
+	if got["gitconfig"].State != generated.InStep || got["claude-settings.json"].State != generated.InStep {
+		t.Errorf("second run: %v, %v", got["gitconfig"].State, got["claude-settings.json"].State)
+	}
+	if got["claude-settings.json"].Write {
+		t.Error("a JSON file that differs only in formatting was rewritten")
+	}
+}
+
+// Scenario 11 of sim/sim.py.
+func TestGeneratedFiles(t *testing.T) {
+	dev, other := newMachine(t), newMachine(t)
+	dev.apply()
+	other.apply()
+	dev.edit("claude-settings.json", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "light"}`)
+	dev.edit("gitconfig", "[user]\n  name = me\n[credential]\n  helper = gh\n")
+	got := dev.apply()
+	if got["claude-settings.json"].State != generated.AppEdited || dev.settings()["model"] != "sonnet" {
+		t.Errorf("an app edit with an unchanged template: %v, model %v", got["claude-settings.json"].State, dev.settings()["model"])
+	}
+
+	for _, m := range []*machine{dev, other} {
+		m.template("settings.json.template", `{"model": "opus", "env": {"TIMEOUT": "600000", "NEW": "1"}, "theme": "dim"}`)
+		m.template("gitconfig.template", "[user]\n  name = me\n[pull]\n  rebase = true\n")
+	}
+	got = dev.apply()
+	merged := dev.settings()
+	if !reflect.DeepEqual(merged["env"], map[string]any{"TIMEOUT": "600000", "NEW": "1"}) || merged["model"] != "sonnet" {
+		t.Errorf("the template change did not arrive beside the app edit: %v", merged)
+	}
+	if merged["theme"] != "light" || !reflect.DeepEqual(got["claude-settings.json"].Conflicts, []string{"theme"}) {
+		t.Errorf("a key both changed: theme %v, conflicts %v", merged["theme"], got["claude-settings.json"].Conflicts)
+	}
+	if got["gitconfig"].State != generated.Waiting || dev.live("gitconfig") != "[user]\n  name = me\n[credential]\n  helper = gh\n" {
+		t.Errorf("a non-JSON file both changed: %v, %q", got["gitconfig"].State, dev.live("gitconfig"))
+	}
+
+	again := dev.apply()
+	if !reflect.DeepEqual(dev.settings(), merged) || again["gitconfig"].State != generated.Waiting || again["claude-settings.json"].State != generated.AppEdited {
+		t.Errorf("a second run changed something: %v, %v", again["claude-settings.json"].State, again["gitconfig"].State)
+	}
+
+	got = other.apply()
+	if got["claude-settings.json"].State != generated.Updated || other.settings()["theme"] != "dim" || got["gitconfig"].State != generated.Updated {
+		t.Errorf("an untouched machine: %v, %v", got["claude-settings.json"].State, got["gitconfig"].State)
+	}
+}
+
+// Scenario 25 of sim/sim.py.
+func TestBrokenLiveJSON(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	m.edit("claude-settings.json", `{"model":`)
+	m.template("settings.json.template", `{"model": "updated"}`)
+	got := m.apply()["claude-settings.json"]
+	if got.State != generated.BrokenLive || !got.State.Failed() || m.live("claude-settings.json") != `{"model":` {
+		t.Errorf("a half-written file: %v, %q", got.State, m.live("claude-settings.json"))
+	}
+	m.edit("claude-settings.json", settingsTemplate)
+	if got := m.apply()["claude-settings.json"]; got.State != generated.Updated || m.settings()["model"] != "updated" {
+		t.Errorf("once valid again: %v, %v", got.State, m.settings())
+	}
+}
+
+// Scenario 26 of sim/sim.py.
+func TestJSONTypes(t *testing.T) {
+	m := newMachine(t)
+	m.template("settings.json.template", `{"value": 1}`)
+	m.apply()
+	m.edit("claude-settings.json", `{"value": true}`)
+	m.template("settings.json.template", `{"value": 2}`)
+	m.apply()
+	if m.settings()["value"] != true {
+		t.Errorf("value = %v, want the app's true", m.settings()["value"])
+	}
+}
+
+func TestOverwrite(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	m.edit("gitconfig", "edited by an app\n")
+	m.overwrite["gitconfig"] = true
+	if got := m.apply()["gitconfig"]; got.State != generated.Overwritten || m.live("gitconfig") != gitconfig {
+		t.Errorf("overwrite: %v, %q", got.State, m.live("gitconfig"))
+	}
+	if got := m.apply()["gitconfig"]; got.State != generated.InStep {
+		t.Errorf("overwrite of a file in step: %v", got.State)
+	}
+}
+
+func TestWithoutABaseADifferentFileIsKept(t *testing.T) {
+	m := newMachine(t)
+	if err := os.MkdirAll(filepath.Join(m.repo, generated.OutDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.edit("gitconfig", "written by the Python installer from an older template\n")
+	if got := m.apply()["gitconfig"]; got.State != generated.Waiting || got.State.Failed() {
+		t.Errorf("state %v", got.State)
+	}
+}
+
+func TestTemplatesThatCannotRender(t *testing.T) {
+	m := newMachine(t)
+	m.template("gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	m.template("settings.json.template", `{"model": {{ model|"opus" }},}`)
+	got := m.apply()
+	if got["gitconfig"].State != generated.NeedsValues || !reflect.DeepEqual(got["gitconfig"].Missing, []string{"git_email"}) {
+		t.Errorf("missing value: %v, %v", got["gitconfig"].State, got["gitconfig"].Missing)
+	}
+	if got["claude-settings.json"].State != generated.BrokenTemplate {
+		t.Errorf("invalid JSON rendering: %v", got["claude-settings.json"].State)
+	}
+	m.template("gitconfig.template", "{{ if os == \"mac\" }}\n")
+	if got := m.apply()["gitconfig"]; got.State != generated.BrokenTemplate {
+		t.Errorf("unclosed block: %v", got.State)
+	}
+	if _, err := os.Stat(filepath.Join(m.repo, generated.OutDir)); err == nil {
+		t.Error("a template that could not render wrote something")
+	}
+	if missing := generated.MissingValues(m.files(), map[string]string{}); !reflect.DeepEqual(missing, []string(nil)) {
+		t.Errorf("MissingValues on broken templates = %v", missing)
+	}
+}
+
+func TestARealFileThatReplacedTheLinkIsAdopted(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	home := filepath.Join(m.home, ".gitconfig")
+	if err := os.WriteFile(home, []byte("[user]\n  name = me\n[core]\n  editor = vim\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.recorded[home] = true
+	got := m.apply()["gitconfig"]
+	if got.State != generated.AppEdited || got.Adopt != home {
+		t.Errorf("state %v, adopt %q", got.State, got.Adopt)
+	}
+	if _, err := os.Lstat(home); err == nil || m.live("gitconfig") != "[user]\n  name = me\n[core]\n  editor = vim\n" {
+		t.Error("the app's file was not moved into out/")
+	}
+}
+
+func TestAFileApplyNeverLinkedIsNotAdopted(t *testing.T) {
+	m := newMachine(t)
+	home := filepath.Join(m.home, ".gitconfig")
+	if err := os.WriteFile(home, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.apply()["gitconfig"]; got.Adopt != "" {
+		t.Error("a file apply never linked was adopted")
+	}
+	if data, _ := os.ReadFile(home); string(data) != "mine\n" {
+		t.Error("the file was moved")
+	}
+}
+
+func TestFilesComeFromThePlan(t *testing.T) {
+	plan := config.Plan{Templates: []config.Template{{Target: "~/.npmrc", Path: "/repo/npmrc.template"}}}
+	want := []generated.File{{Target: "~/.npmrc", Name: "npmrc", Template: "/repo/npmrc.template"}}
+	if got := generated.Files(plan); !reflect.DeepEqual(got, want) {
+		t.Errorf("files = %v", got)
+	}
+}

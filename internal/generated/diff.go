@@ -1,0 +1,92 @@
+package generated
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/aymanbagabas/go-udiff"
+
+	"github.com/Aquitano/aqt-rig/internal/template"
+	"github.com/Aquitano/aqt-rig/internal/values"
+)
+
+// Difference is how a generated file compares to its template.
+type Difference int
+
+const (
+	Same Difference = iota
+	Differs
+	NotGenerated
+	WaitsForValues
+	CannotRender
+)
+
+// Comparison is one file's difference. Diff is empty when the file holds a secret.
+type Comparison struct {
+	File
+	Difference Difference
+	Diff       string
+	Hidden     bool
+	Missing    []string
+	Err        error
+}
+
+// Compare shows how each live file differs from its template now. It writes nothing.
+func Compare(env Env, files []File, hidden []string) []Comparison {
+	comparisons := make([]Comparison, 0, len(files))
+	for _, file := range files {
+		comparisons = append(comparisons, compare(env, file, hidden))
+	}
+	return comparisons
+}
+
+func compare(env Env, file File, hidden []string) Comparison {
+	c := Comparison{File: file}
+	text, err := template.ReadFile(file.Template)
+	if err != nil {
+		c.Difference, c.Err = CannotRender, err
+		return c
+	}
+	rendered, missing, err := template.Render(text, env.Variables)
+	switch {
+	case err != nil:
+		c.Difference, c.Err = CannotRender, err
+		return c
+	case len(missing) > 0:
+		c.Difference, c.Missing = WaitsForValues, missing
+		return c
+	}
+	path, _ := livePath(env, file)
+	live, hasLive, err := read(path)
+	switch {
+	case err != nil:
+		c.Difference, c.Err = CannotRender, err
+		return c
+	case !hasLive:
+		c.Difference = NotGenerated
+		return c
+	case sameContent(strings.HasSuffix(file.Target, ".json"), live, rendered):
+		return c
+	}
+	c.Difference = Differs
+	// The live file may hold an old secret that no current value matches, so a template that
+	// uses a secret value hides the whole diff too.
+	if values.HoldsSecret(hidden, live, rendered) || slices.ContainsFunc(template.Names(text), values.IsSecret) {
+		c.Hidden = true
+		return c
+	}
+	c.Diff = udiff.Unified("current", "new", live, rendered)
+	return c
+}
+
+func sameContent(isJSON bool, a, b string) bool {
+	if !isJSON {
+		return a == b
+	}
+	va, errA := parseJSON(a)
+	vb, errB := parseJSON(b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	return equal(va, vb)
+}
