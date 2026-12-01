@@ -1,0 +1,179 @@
+package config_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+)
+
+func write(t *testing.T, root, path, text string) {
+	t.Helper()
+	file := filepath.Join(root, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func repo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	write(t, root, "shared/config.yaml", "link: {~/.a: a, ~/.x: x}\ninstall: [{name: one, run: 'true'}]\nclean: ['~']\n")
+	write(t, root, "linux/config.yaml",
+		"link: {~/.b: files/b, ~/.a: other/a}\ngenerate: {~/.c: c.template}\nafter-link: [{name: two, run: 'true', check: 'false'}]\n")
+	write(t, root, "linux/dev.yaml", "os: linux\ninclude: [shared, linux]\nvars: {key: value, number: 600000, flag: true, word: yes, empty: null, ratio: 1.0}\n")
+	write(t, root, "linux/lin.yaml", "os: linux\ninclude: [linux]\n")
+	return root
+}
+
+func TestLoadMergesIncludesInOrderWithPathsFromEachFolder(t *testing.T) {
+	root := repo(t)
+	plan, err := config.Load(root, "dev", config.Linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLinks := []config.Link{{"~/.a", "linux/other/a"}, {"~/.x", "shared/x"}, {"~/.b", "linux/files/b"}}
+	if !reflect.DeepEqual(plan.Links, wantLinks) {
+		t.Errorf("links = %v, want %v", plan.Links, wantLinks)
+	}
+	wantTemplates := []config.Template{{"~/.c", filepath.Join(root, "linux", "c.template")}}
+	if !reflect.DeepEqual(plan.Templates, wantTemplates) {
+		t.Errorf("templates = %v, want %v", plan.Templates, wantTemplates)
+	}
+	wantInstall := []config.Step{{Name: "one", Run: "true", Dir: filepath.Join(root, "shared")}}
+	if !reflect.DeepEqual(plan.Install, wantInstall) {
+		t.Errorf("install = %v, want %v", plan.Install, wantInstall)
+	}
+	wantAfter := []config.Step{{Name: "two", Run: "true", Check: "false", Dir: filepath.Join(root, "linux")}}
+	if !reflect.DeepEqual(plan.AfterLink, wantAfter) {
+		t.Errorf("after-link = %v, want %v", plan.AfterLink, wantAfter)
+	}
+	if !reflect.DeepEqual(plan.Clean, []string{"~"}) {
+		t.Errorf("clean = %v", plan.Clean)
+	}
+	wantInputs := []string{"linux/dev.yaml", "shared/config.yaml", "linux/config.yaml", "linux/c.template"}
+	if !reflect.DeepEqual(plan.Inputs, wantInputs) {
+		t.Errorf("inputs = %v, want %v", plan.Inputs, wantInputs)
+	}
+}
+
+func TestVarsReadAsPythonPrintsThem(t *testing.T) {
+	plan, err := config.Load(repo(t), "dev", config.Linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"key": "value", "number": "600000", "flag": "True", "word": "True", "empty": "None", "ratio": "1.0"}
+	if !reflect.DeepEqual(plan.Vars, want) {
+		t.Errorf("vars = %v, want %v", plan.Vars, want)
+	}
+}
+
+func TestLoadErrorsNameTheFile(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		text    string
+		profile string
+		os      config.OS
+		keys    []string
+	}{
+		{name: "unknown folder keys", file: "shared/config.yaml", text: "links: {}\nsteps: []\n", profile: "dev", os: config.Linux, keys: []string{"links", "steps"}},
+		{name: "unknown profile keys", file: "linux/dev.yaml", text: "os: linux\nincludes: [shared]\n", profile: "dev", os: config.Linux, keys: []string{"includes"}},
+		{name: "step without run", file: "shared/config.yaml", text: "install: [{name: one}]\n", profile: "dev", os: config.Linux},
+		{name: "step with an unknown key", file: "shared/config.yaml", text: "install: [{name: one, run: x, when: y}]\n", profile: "dev", os: config.Linux},
+		{name: "profile for another OS", file: "linux/dev.yaml", profile: "dev", os: config.Mac},
+		{name: "unknown profile", profile: "nope", os: config.Linux},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := repo(t)
+			if test.text != "" {
+				write(t, root, test.file, test.text)
+			}
+			_, err := config.Load(root, test.profile, test.os)
+			var configErr *config.Error
+			if !errors.As(err, &configErr) {
+				t.Fatalf("error = %v, want a *config.Error", err)
+			}
+			wantPath := root
+			if test.file != "" {
+				wantPath = filepath.Join(root, filepath.FromSlash(test.file))
+			}
+			if configErr.Path != wantPath {
+				t.Errorf("path = %s, want %s", configErr.Path, wantPath)
+			}
+			var unknown *config.UnknownKeysError
+			if test.keys != nil && (!errors.As(err, &unknown) || !reflect.DeepEqual(unknown.Keys, test.keys)) {
+				t.Errorf("error = %v, want unknown keys %v", err, test.keys)
+			}
+		})
+	}
+}
+
+func TestChooseProfile(t *testing.T) {
+	root := repo(t)
+	profile, _ := config.ChooseProfile(config.Machine{}, root, config.Linux)
+	if profile != "lin" {
+		t.Errorf("no memory: %s, want the OS default lin", profile)
+	}
+	write(t, root, "profile.local", "dev\n")
+	profile, _ = config.ChooseProfile(config.Machine{}, root, config.Linux)
+	if profile != "dev" {
+		t.Errorf("profile.local: %s, want dev", profile)
+	}
+	profile, _ = config.ChooseProfile(config.Machine{Profile: "work"}, root, config.Linux)
+	if profile != "work" {
+		t.Errorf("machine.yaml: %s, want work", profile)
+	}
+}
+
+func TestLoadMachine(t *testing.T) {
+	home := t.TempDir()
+	machine, err := config.LoadMachine(home)
+	if err != nil || machine != (config.Machine{}) {
+		t.Fatalf("missing file: %v, %v", machine, err)
+	}
+	write(t, home, ".config/aqt-rig/machine.yaml", "repo: ~/conf\nprofile: dev\n")
+	machine, err = config.LoadMachine(home)
+	want := config.Machine{Repo: filepath.Join(home, "conf"), Profile: "dev"}
+	if err != nil || machine != want {
+		t.Errorf("machine = %v, %v, want %v", machine, err, want)
+	}
+	write(t, home, ".config/aqt-rig/machine.yaml", "repository: x\n")
+	if _, err := config.LoadMachine(home); err == nil {
+		t.Error("an unknown key was accepted")
+	}
+}
+
+func TestLoadRig(t *testing.T) {
+	root := t.TempDir()
+	rig, err := config.LoadRig(root)
+	if err != nil || !reflect.DeepEqual(rig, config.DefaultRig()) {
+		t.Fatalf("missing file: %+v, %v", rig, err)
+	}
+	write(t, root, "rig.yaml", "sync:\n  quiet: 5m\n  commit: [skills]\nupgrade:\n  managers: [mise]\n")
+	rig, err = config.LoadRig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.DefaultRig()
+	want.Sync.Quiet = 5 * time.Minute
+	want.Sync.Commit = []string{"skills"}
+	want.Upgrade.Managers = []config.Manager{config.Mise}
+	if !reflect.DeepEqual(rig, want) {
+		t.Errorf("rig = %+v, want %+v", rig, want)
+	}
+	for _, text := range []string{"sync: {every: soon}\n", "upgrade: {managers: [apt]}\n", "sync: {brnach: main}\n", "timers: {}\n"} {
+		write(t, root, "rig.yaml", text)
+		if _, err := config.LoadRig(root); err == nil {
+			t.Errorf("%q was accepted", text)
+		}
+	}
+}
