@@ -28,8 +28,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		Use:   "init [<git-url>]",
 		Short: "Set this machine up from the config repository and turn the timer on",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			ctx := context.Background()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
 			p := g.printer(sys)
 			m, err := g.machine(sys)
 			if err != nil {
@@ -51,7 +51,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p.line(apply.OK, "machine", fmt.Sprintf("profile %s, repo %s%s", m.profile, m.repo, pick(changed, "", ", unchanged")))
-			report, err := runApply(sys, m, p, apply.Options{})
+			report, err := runApply(ctx, sys, m, p, apply.Options{})
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -106,12 +106,12 @@ func rememberedProfile(sys *System, m machine) (string, error) {
 	return config.ChooseProfile(remembered, m.repo, m.os)
 }
 
-func runApply(sys *System, m machine, p printer, opts apply.Options) (apply.Report, error) {
+func runApply(ctx context.Context, sys *System, m machine, p printer, opts apply.Options) (apply.Report, error) {
 	env := m.applyEnv(sys, p.line)
 	if sys.Terminal && !opts.DryRun {
 		env.Prompter = sys.Prompter
 	}
-	return apply.Run(context.Background(), env, opts)
+	return apply.Run(ctx, env, opts)
 }
 
 var errNoRunner = errors.New("this build cannot run other programs")
@@ -139,13 +139,13 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 	if err != nil {
 		return err
 	}
-	changes, err := s.On(ctx, timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every, UpgradeEvery: rig.Upgrade.Every})
-	for _, c := range changes {
+	scheduled, err := s.On(ctx, timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every, UpgradeEvery: rig.Upgrade.Every})
+	for _, job := range scheduled {
 		every := string(rig.Upgrade.Every)
-		if c.Job == s.Names()[0] {
+		if job == s.Names()[0] {
 			every = "every " + interval(rig.Sync.Every)
 		}
-		p.line(apply.OK, "timer", fmt.Sprintf("%s %s, %s", c.Job, pick(c.Changed, "scheduled", "already scheduled"), every))
+		p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, %s", job, every))
 	}
 	return err
 }
@@ -163,8 +163,8 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 		Short:     "Schedule sync and upgrade, or remove them from the scheduler",
 		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 		ValidArgs: []string{"on", "off"},
-		RunE: func(_ *cobra.Command, args []string) error {
-			ctx := context.Background()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
 			p := g.printer(sys)
 			m, err := g.machine(sys)
 			if err != nil {
@@ -198,7 +198,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 		Use:   "upgrade",
 		Short: "Upgrade the tools mise and Homebrew installed, within the versions their files allow",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
 			m, err := g.machine(sys)
 			if err != nil {
@@ -215,7 +215,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			if !sys.Terminal {
 				env.Limit = upgrade.UnattendedLimit
 			}
-			result, err := upgrade.Run(context.Background(), env, dryRun)
+			result, err := upgrade.Run(cmd.Context(), env, dryRun)
 			switch {
 			case errors.Is(err, upgrade.ErrBusy):
 				p.line(apply.Info, "upgrade", "another upgrade is running; this one stops")

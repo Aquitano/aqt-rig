@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -68,17 +69,6 @@ func (m *fakeMachine) run(_ context.Context, name string, args ...string) ([]byt
 
 func containsAny(args, words []string) bool {
 	return slices.ContainsFunc(args, func(arg string) bool { return slices.Contains(words, arg) })
-}
-
-// changes lists the commands that loaded or unloaded a job.
-func (m *fakeMachine) changes() []string {
-	var found []string
-	for _, line := range m.ran {
-		if containsAny(strings.Fields(line), append(slices.Clone(loads), unloads...)) {
-			found = append(found, line)
-		}
-	}
-	return found
 }
 
 // snapshot lists every file and link under root with its content or target, decoding the
@@ -159,15 +149,14 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	}
 
 	before := snapshot(t, f.home)
-	f.machine.ran = nil
 	out = f.expect(0, "init", remote)
 	if after := snapshot(t, f.home); !mapsEqual(before, after) {
 		t.Errorf("the second init changed files:\nbefore %v\nafter  %v", before, after)
 	}
-	if changes := f.machine.changes(); len(changes) > 0 {
-		t.Errorf("the second init changed the scheduler: %q", changes)
+	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true, "aqt-rig-upgrade": true}) {
+		t.Errorf("jobs loaded after the second init: %v", f.machine.loaded)
 	}
-	if !strings.Contains(out, checkout+" exists, so nothing is cloned") || !strings.Contains(out, "unchanged") || !strings.Contains(out, "aqt-rig-sync already scheduled") {
+	if !strings.Contains(out, checkout+" exists, so nothing is cloned") || !strings.Contains(out, "unchanged") || !strings.Contains(out, "aqt-rig-sync scheduled") {
 		t.Errorf("second init:\n%s", out)
 	}
 

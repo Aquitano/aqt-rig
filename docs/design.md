@@ -68,7 +68,7 @@ Clones the repo when a URL is given and the folder is missing, otherwise uses th
 - An unknown profile stops `init` before it writes `machine.yaml`.
 - At a terminal, the clone may ask for a passphrase, a host key or a login. Without one, it never waits.
 - A failed install step does not stop `init` from turning the timers on, since the hourly sync retries it. `init` then exits 1.
-- A second `init` changes nothing: `machine.yaml` is rewritten only when it differs, and the timers are left alone when their definitions are unchanged and loaded.
+- A second `init` changes no file: `machine.yaml` is rewritten only when it differs, and the timers are registered again with the same definitions.
 
 ## `aqt-rig apply`
 
@@ -88,7 +88,7 @@ Makes this machine match the checkout as it is. No git.
   - Templates keep today's syntax (`{{ name|default }}`, `{{ if os == "mac" }}`), and files still render into `out/` with links from home, so Python and Go output can be compared byte for byte during the port.
 - A real file where a link should go is never replaced without a terminal. It is reported.
 - Steps run with the extended tool path (mise shims, Homebrew, WinGet links) from a terminal and from a timer alike.
-- In an unattended run, such as sync's, a check is stopped after 2 minutes and a step after 30 minutes, and the step fails. A step whose check was stopped does not run. At a terminal both run until they end or someone stops them.
+- In an unattended run, such as sync's, a check is stopped after 2 minutes and a step after 30 minutes, and the step fails. Stopping one ends every process it started too: its process group on Linux and macOS, its job object on Windows. A step whose check was stopped does not run. At a terminal both run until they end or someone stops them.
 - A failed step is reported and retried on the next run.
 - `apply` records the commit the checkout was on when it started, so a commit that arrives while it runs counts as not applied yet.
 - Ends with a reminder when own skills are uncommitted: `2 own skills not committed; aqt-rig sync pushes them`.
@@ -146,7 +146,7 @@ logs      ~/.local/state/aqt-rig/sync.log
 
 ## `aqt-rig diff`
 
-Shows how generated files differ from their templates. A file that holds a secret shows no diff at all. So does a file whose stored base came from a template that used a secret value, since the live file may still hold a secret that neither the template nor `secrets.yaml` names any more. Exits 0, or 3 with `--exit-code` when something differs.
+Shows how generated files differ from their templates. A file that holds a secret shows no diff at all. So does a file whose stored base came from a template that used a secret value, since the live file may still hold a secret that neither the template nor `secrets.yaml` names any more. That mark is cleared only when the live file becomes the new rendering, because it was written or already matched. A merge keeps the app's values, which may still hold the old secret, so the mark stays. Exits 0, or 3 with `--exit-code` when something differs.
 
 ## `aqt-rig upgrade`
 
@@ -159,7 +159,7 @@ Upgrades the managers `upgrade.managers` names, in that order. Nothing else: no 
 
 - What changed is read from the installed versions before and after, never from the upgrade's own output. Each changed tool is one line with the old and the new version. For mise that is the installed, active version of each tool. For Homebrew it is the linked version of each formula.
 - mise runs in the home folder `--home` names, so a project's `mise.toml` in the current folder plays no part.
-- Without a terminal, as from the timer, each package manager call is stopped after an hour, and that manager fails. At a terminal it runs until it ends. On Windows, a console without a window, which is what the scheduled task gets, is not a terminal.
+- Without a terminal, as from the timer, each package manager call is stopped after an hour, with every process it started, and that manager fails. At a terminal it runs until it ends. On Windows, a console without a window, which is what the scheduled task gets, is not a terminal.
 - A tool is held back by pinning it where it is declared: a full version in the mise file, or `brew pin`. `mise upgrade` without `--bump` keeps each tool within the version its file asks for, and `brew upgrade` skips pinned formulae. `aqt-rig` has no hold list of its own. A dry run lists pinned formulae as pinned.
 - A manager that is not on the extended tool path is skipped with a line saying so.
 - A failed upgrade still records the tools that changed before it failed, and the run exits 1.
@@ -172,12 +172,12 @@ Upgrades the managers `upgrade.managers` names, in that order. Nothing else: no 
 Two jobs: `sync` every `sync.every`, and `upgrade` daily or weekly at 10:00, on Mondays when weekly. Each runs the absolute path of the binary that ran `timer on`, with `--home` and `--repo`, so it does not depend on `PATH`. The jobs are called `aqt-rig-sync` and `aqt-rig-upgrade`. `AQT_RIG_TIMER_NAME` replaces the `aqt-rig` part, for example for a test that must not touch the real jobs.
 
 - Linux: a oneshot systemd user service per job, started by a user timer in `~/.config/systemd/user`. The sync timer fires one minute after it starts and then `sync.every` after each run. The timer starts at login, or at boot with lingering, so a machine that was off catches up. The upgrade timer uses `OnCalendar` with `Persistent=true` for the same reason. Without `loginctl enable-linger`, the jobs run only while the user is logged in. `aqt-rig` does not turn lingering on.
-- macOS: a launchd agent per job in `~/Library/LaunchAgents`, loaded into the user's GUI domain with `launchctl bootstrap`. The sync agent has `StartInterval` and `RunAtLoad`, and the upgrade agent has `StartCalendarInterval`. A changed agent is booted out before it is loaded again, since `bootstrap` refuses one that is loaded.
+- macOS: a launchd agent per job in `~/Library/LaunchAgents`, loaded into the user's GUI domain with `launchctl bootstrap`. The sync agent has `StartInterval` and `RunAtLoad`, and the upgrade agent has `StartCalendarInterval`. A loaded agent is booted out before it is loaded again, since `bootstrap` refuses one that is loaded.
 - Windows: a Task Scheduler task per job, registered with `schtasks /Create /XML` from a UTF-16 definition kept in the state folder. The task runs as the user with an interactive logon, so git reaches the remote with the same ssh-agent and credential manager as in a terminal. It starts `aqt-rig` through `conhost.exe --headless`, which gives it a console without a window. A console program that a task starts directly opens a window on every run. `StartWhenAvailable` runs a start the machine missed while it was off, and the battery settings are off so a laptop runs the jobs too. A task with an interactive logon runs only while the user is logged in.
 
 A job keeps running the binary it was scheduled with. A new version installed in another folder, which is what mise does, runs only after `aqt-rig timer on`, so a mise install of `aqt-rig` must be pinned to a full version, or `aqt-rig upgrade` would move it away from the jobs.
 
-`timer on` twice leaves one job of each kind: a job whose definition is unchanged and loaded is left alone, and a changed one is replaced. When the scheduler refuses the replacement, the old definition is put back, so the next `timer on` tries again. `timer off` unloads both jobs, removes their files, and is fine when none exist. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
+`timer on` always writes both definitions and registers them, replacing a job that is loaded, so it leaves one job of each kind however often it runs. It never skips a job whose files look current, because files can match while the scheduler runs something else: an earlier `timer on` may have failed after writing one file of two, or after `systemctl daemon-reload` loaded a definition that `systemctl enable` then refused. Each `timer on` restarts the systemd timers, and on macOS loads the sync agent again, which runs a sync at once. `timer off` unloads both jobs, removes their files, and is fine when none exist. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
 
 ## Releases
 

@@ -5,7 +5,6 @@
 package timer
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,8 +56,7 @@ type Host struct {
 	UID int
 	// SystemRoot is the Windows folder, where conhost.exe is.
 	SystemRoot string
-	// StateDir keeps the Task Scheduler definitions, so a second `timer on` can tell they
-	// did not change.
+	// StateDir keeps the Task Scheduler definitions, which schtasks reads from a file.
 	StateDir string
 }
 
@@ -72,8 +70,8 @@ type file struct {
 type backend interface {
 	files(job string, spec Spec, kind Job) []file
 	registered(ctx context.Context, job string) (bool, error)
-	// register loads a job whose files are written. loaded says the scheduler has an older
-	// version of it.
+	// register loads a job whose files are written. loaded says the scheduler has a version
+	// of it loaded already.
 	register(ctx context.Context, job string, files []file, loaded bool) error
 	// unregister unloads a job that is loaded or still has files.
 	unregister(ctx context.Context, job string, loaded bool) error
@@ -122,43 +120,35 @@ func (s *Scheduler) job(kind Job) string {
 	return s.name + "-" + string(kind)
 }
 
-// Change says whether turning a job on or off changed anything.
+// Change says whether turning a job off changed anything.
 type Change struct {
 	Job     string
 	Changed bool
 }
 
-// On schedules both jobs. A job whose definition is unchanged and loaded is left alone, so a
-// second run changes nothing.
-func (s *Scheduler) On(ctx context.Context, spec Spec) ([]Change, error) {
-	var changes []Change
+// On writes both jobs' definitions and registers them, replacing a loaded version, so the
+// scheduler runs what the files say however an earlier On ended. It returns the jobs it
+// scheduled.
+func (s *Scheduler) On(ctx context.Context, spec Spec) ([]string, error) {
+	var scheduled []string
 	for _, kind := range jobs {
 		job := s.job(kind)
 		files := s.backend.files(job, spec, kind)
 		loaded, err := s.backend.registered(ctx, job)
 		if err != nil {
-			return changes, err
-		}
-		previous, err := onDisk(files)
-		if err != nil {
-			return changes, err
-		}
-		if loaded && unchanged(previous, files) {
-			changes = append(changes, Change{Job: job})
-			continue
+			return scheduled, err
 		}
 		for _, f := range files {
 			if err := write(f); err != nil {
-				return changes, err
+				return scheduled, err
 			}
 		}
 		if err := s.backend.register(ctx, job, files, loaded); err != nil {
-			// The old definition goes back, so the next On sees a change and registers again.
-			return changes, errors.Join(fmt.Errorf("schedule %s: %w", job, err), restore(previous))
+			return scheduled, fmt.Errorf("schedule %s: %w", job, err)
 		}
-		changes = append(changes, Change{Job: job, Changed: true})
+		scheduled = append(scheduled, job)
 	}
-	return changes, nil
+	return scheduled, nil
 }
 
 // Off removes both jobs and their files. Jobs that do not exist are fine.
@@ -216,40 +206,6 @@ func (s *Scheduler) State(ctx context.Context) (status.TimerState, error) {
 }
 
 var _ status.Scheduler = (*Scheduler)(nil)
-
-// onDisk reads the files as they are now. A missing file has no data.
-func onDisk(files []file) ([]file, error) {
-	found := make([]file, 0, len(files))
-	for _, f := range files {
-		data, err := os.ReadFile(f.path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		found = append(found, file{f.path, data})
-	}
-	return found, nil
-}
-
-func unchanged(previous, files []file) bool {
-	for i, f := range files {
-		if previous[i].data == nil || !bytes.Equal(previous[i].data, f.data) {
-			return false
-		}
-	}
-	return true
-}
-
-func restore(previous []file) error {
-	var errs []error
-	for _, f := range previous {
-		if f.data != nil {
-			errs = append(errs, write(f))
-		} else if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
 
 func present(files []file) bool {
 	for _, f := range files {

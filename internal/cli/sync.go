@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +24,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 		Use:   "sync",
 		Short: "Commit own skills, take in the remote's changes, push own skills, and apply",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -44,7 +43,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				}
 			}
 			env := sync.Env{Apply: m.applyEnv(sys, say), Machine: sys.Hostname}
-			result, err := sync.Run(context.Background(), env, opts)
+			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
 				say(apply.Info, "sync", "another sync is running; this one stops")
@@ -111,7 +110,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 		Use:   "status",
 		Short: "Show what this machine knows about itself, without fetching",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -124,7 +123,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			if s, err := scheduler(sys, m); err == nil && !brief {
 				env.Scheduler = s
 			}
-			s, err := status.Collect(context.Background(), env)
+			s, err := status.Collect(cmd.Context(), env)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

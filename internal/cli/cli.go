@@ -2,9 +2,13 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
+	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -71,7 +75,10 @@ var errQuiet = errors.New("")
 func Run(args []string, sys System) int {
 	root := newRoot(&sys)
 	root.SetArgs(args)
-	err := root.Execute()
+	// An interrupt or a stop request cancels the run, which also ends the steps it started.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := root.ExecuteContext(ctx)
 	var exit *exitError
 	switch {
 	case err == nil:
@@ -175,13 +182,13 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Use:   "apply",
 		Short: "Make this machine match the checkout as it is",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			report, err := runApply(sys, m, p, opts)
+			report, err := runApply(cmd.Context(), sys, m, p, opts)
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):
 				return err

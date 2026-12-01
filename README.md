@@ -76,7 +76,7 @@ Every command takes `--repo PATH`, `--home PATH` and `--no-color`. The repositor
 | `init [<git-url>] [--profile NAME] [--no-timer]` | Clones the repository when the folder is missing, writes `~/.config/aqt-rig/machine.yaml`, applies, and turns the timer on. Without `--profile` it keeps the profile the machine remembers. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Makes this machine match the checkout as it is: install steps, generated files, links, skill links, after-link steps. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Shows how generated files differ from their templates. A file that holds a secret shows no diff. | `aqt-rig diff gitconfig` |
-| `sync [--dry-run] [--no-push]` | Commits own skills, takes in the remote's changes, pushes own skills, and applies. The timer runs it. | `aqt-rig sync --dry-run` |
+| `sync [--dry-run] [--no-push]` | Commits own skills, takes in the remote's changes, pushes own skills, and applies. The timer runs it. A dry run is a forecast, and the real run decides. | `aqt-rig sync --dry-run` |
 | `status [--json] [--brief]` | Says what this machine knows about itself, without fetching. `--brief` prints one line, and only when something needs you. | `aqt-rig status --brief` |
 | `upgrade [--dry-run]` | Upgrades the tools mise and Homebrew installed, within the versions their own files allow. | `aqt-rig upgrade --dry-run` |
 | `timer on\|off` | Schedules `sync` and `upgrade`, or removes both jobs. | `aqt-rig timer off` |

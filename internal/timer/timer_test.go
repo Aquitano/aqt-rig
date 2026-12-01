@@ -136,10 +136,11 @@ func gone(t *testing.T, paths ...string) {
 func TestSystemdUserTimers(t *testing.T) {
 	w := setup(t, config.Linux)
 	query := []string{"systemctl --user is-active --quiet test-rig-sync.timer", "systemctl --user is-active --quiet test-rig-upgrade.timer"}
-	w.step(t, "the first on", w.on, []string{
+	on := []string{
 		query[0], "systemctl --user daemon-reload", "systemctl --user enable test-rig-sync.timer", "systemctl --user restart test-rig-sync.timer",
 		query[1], "systemctl --user daemon-reload", "systemctl --user enable test-rig-upgrade.timer", "systemctl --user restart test-rig-upgrade.timer",
-	}, status.TimerOn)
+	}
+	w.step(t, "the first on", w.on, on, status.TimerOn)
 
 	units := []string{".config", "systemd", "user"}
 	files := map[string]string{
@@ -184,7 +185,7 @@ WantedBy=timers.target
 		}
 	}
 
-	w.step(t, "the second on", w.on, query, status.TimerOn)
+	w.step(t, "the second on", w.on, on, status.TimerOn)
 	w.step(t, "the first off", w.off, []string{
 		query[0], "systemctl --user disable --now test-rig-sync.timer", query[1], "systemctl --user disable --now test-rig-upgrade.timer", "systemctl --user daemon-reload",
 	}, status.TimerOff)
@@ -231,9 +232,10 @@ func TestLaunchdAgents(t *testing.T) {
 		t.Errorf("upgrade plist:\n%s\nwant:\n%s", got, want)
 	}
 
-	w.step(t, "the second on", w.on, query, status.TimerOn)
-	w.spec.SyncEvery = time.Hour
-	w.step(t, "an on with a new interval", w.on, []string{query[0], "launchctl bootout gui/501/test-rig-sync", "launchctl bootstrap gui/501 " + syncPlist, query[1]}, status.TimerOn)
+	w.step(t, "the second on", w.on, []string{
+		query[0], "launchctl bootout gui/501/test-rig-sync", "launchctl bootstrap gui/501 " + syncPlist,
+		query[1], "launchctl bootout gui/501/test-rig-upgrade", "launchctl bootstrap gui/501 " + upgradePlist,
+	}, status.TimerOn)
 	w.step(t, "the first off", w.off, []string{query[0], "launchctl bootout gui/501/test-rig-sync", query[1], "launchctl bootout gui/501/test-rig-upgrade"}, status.TimerOff)
 	gone(t, syncPlist, upgradePlist)
 	w.step(t, "the second off", w.off, query, status.TimerOff)
@@ -244,10 +246,11 @@ func TestTaskSchedulerTasks(t *testing.T) {
 	w.spec = timer.Spec{Binary: `C:\Program Files\aqt-rig\aqt-rig.exe`, Home: `C:\Users\me`, Repo: `C:\Users\me\dot "files"\`, SyncEvery: time.Hour, UpgradeEvery: config.Daily}
 	query := []string{"schtasks /Query /TN test-rig-sync", "schtasks /Query /TN test-rig-upgrade"}
 	syncXML, upgradeXML := w.path("state", "timer", "test-rig-sync.xml"), w.path("state", "timer", "test-rig-upgrade.xml")
-	w.step(t, "the first on", w.on, []string{
+	on := []string{
 		query[0], "schtasks /Create /TN test-rig-sync /XML " + syncXML + " /F",
 		query[1], "schtasks /Create /TN test-rig-upgrade /XML " + upgradeXML + " /F",
-	}, status.TimerOn)
+	}
+	w.step(t, "the first on", w.on, on, status.TimerOn)
 
 	task := func(job, trigger string) string {
 		return `<?xml version="1.0" encoding="UTF-16"?>
@@ -300,29 +303,45 @@ func TestTaskSchedulerTasks(t *testing.T) {
 		t.Errorf("upgrade task:\n%s\nwant:\n%s", got, want)
 	}
 
-	w.step(t, "the second on", w.on, query, status.TimerOn)
+	w.step(t, "the second on", w.on, on, status.TimerOn)
 	w.step(t, "the first off", w.off, []string{query[0], "schtasks /Delete /TN test-rig-sync /F", query[1], "schtasks /Delete /TN test-rig-upgrade /F"}, status.TimerOff)
 	gone(t, syncXML, upgradeXML)
 	w.step(t, "the second off", w.off, query, status.TimerOff)
 }
 
-func TestAReplacementThatFailedIsTriedAgain(t *testing.T) {
-	w := setup(t, config.Windows)
+func TestAnOnAfterAFailedOneLoadsTheDefinitionOnDisk(t *testing.T) {
+	w := setup(t, config.Linux)
+	service := w.path(".config", "systemd", "user", "test-rig-sync.service")
+	var loaded string
+	scheduler, err := timer.New("test-rig", timer.Host{OS: config.Linux, Home: w.home}, func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if has(args, "daemon-reload") {
+			data, err := os.ReadFile(service)
+			if err != nil {
+				return nil, err
+			}
+			loaded = string(data)
+		}
+		return w.fake.run(ctx, name, args...)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.timer = scheduler
 	if err := w.on(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	w.spec.SyncEvery = 2 * time.Hour
+	first := w.spec
+	w.spec.Binary = "/opt/new/aqt-rig"
 	w.fake.refuse = true
 	if err := w.on(context.Background()); err == nil {
 		t.Fatal("a refused registration succeeded")
 	}
-	w.fake.refuse = false
-	w.fake.ran = nil
+	w.spec, w.fake.refuse = first, false
 	if err := w.on(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if register := "schtasks /Create /TN test-rig-sync /XML " + w.path("state", "timer", "test-rig-sync.xml") + " /F"; !slices.Contains(w.fake.ran, register) {
-		t.Errorf("the next on did not register the new definition:\n%s", strings.Join(w.fake.ran, "\n"))
+	if onDisk := w.read(t, ".config", "systemd", "user", "test-rig-sync.service"); loaded != onDisk || !strings.Contains(loaded, first.Binary) {
+		t.Errorf("systemd runs\n%s\nwhile the file says\n%s", loaded, onDisk)
 	}
 }
 
