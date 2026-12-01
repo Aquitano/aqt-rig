@@ -101,11 +101,11 @@ func Exec(ctx context.Context, cmd *exec.Cmd) error {
 
 // waitTree waits for a started cmd whose Cancel ends its whole tree. exec stops watching ctx
 // once cmd itself exits, so a context that ends while a child holds the output calls Cancel
-// here, and cmd counts as stopped.
+// here, and cmd counts as stopped, whatever its own exit code was.
 func waitTree(ctx context.Context, cmd *exec.Cmd) error {
 	stop := context.AfterFunc(ctx, func() { _ = cmd.Cancel() })
 	err := cmd.Wait()
-	if !stop() && err == nil {
+	if !stop() {
 		return ctx.Err()
 	}
 	return err

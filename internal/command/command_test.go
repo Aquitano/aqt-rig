@@ -70,3 +70,12 @@ func TestADeadlineStillEndsAChildThatHoldsTheOutputAfterItsProgramExited(t *test
 		t.Error("the child kept running past the deadline and wrote its file")
 	}
 }
+
+func TestADeadlineThatEndsAChildIsTheErrorEvenWhenItsProgramFailed(t *testing.T) {
+	run := command.Real(t.TempDir(), os.Getenv, os.Environ())
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := run(ctx, bash(t), "-c", "sleep 3 & exit 7"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a failed program whose child held its output past the deadline: %v", err)
+	}
+}
