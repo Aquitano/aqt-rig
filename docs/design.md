@@ -83,16 +83,26 @@ Makes this machine match the checkout as it is. No git.
 
 What the timer runs every hour.
 
-0. Stop as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has no upstream, has a detached HEAD, or has a merge or rebase in progress.
-1. Commit changed files under `sync.commit`, one skill at a time. A skill is skipped and listed as waiting when it is in the manifest, when anything of it is staged (committing would overwrite the staged version), or when it changed within the quiet period. Quiet time counts files and folders, so a fresh deletion waits too. The commit is limited to those paths, so other staged files stay out. It is unsigned.
-2. Fetch, with prompts disabled and a timeout. No network: record `offline`, exit 0.
-3. Behind only: fast-forward. Ahead and behind: test the merge with `git merge-tree`, which does not touch the working tree. On a clean test, build the merge commit from that result with `git commit-tree` and fast-forward to it. `sync` never opens a merge in the working tree, so a run cut off half-way cannot leave one behind. A conflict is recorded as `conflict` with its files. Any refusal from git, for example a local file in the way of an incoming one, is recorded as `blocked` with git's message. Both leave the tree untouched and exit 3.
-4. Push only when the difference between the remote branch and the local one touches nothing but own skills, judged by the manifest as it is after step 3. Trees are compared, not commit logs, because a log lists no files for a merge commit. Otherwise report how many commits wait for the owner's own push. A push that fails is recorded as `push-failed`, never as `ok`.
-5. Run `apply` when the checkout moved, a step failed last time, or the last unattended `apply` had to hold back. An unattended `apply` renders no generated file and runs no install step while any file it reads (a profile, a folder `config.yaml`, a template) has uncommitted changes. It still links skills, reports what it held back, and catches up on a later run.
+0. Stop as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has no upstream, has a detached HEAD, or has a merge, rebase, cherry-pick or revert in progress.
+1. Commit changed files under `sync.commit`, one commit per skill. A skill is a folder directly under a `sync.commit` folder; a changed file directly in a `sync.commit` folder counts as outside skills. A skill is skipped and listed as waiting when it is in the manifest, when anything of it is staged (committing would overwrite the staged version), or when it changed within the quiet period. Quiet time counts files and folders, so a fresh deletion waits too; a deleted skill folder is dated by the nearest folder above it. The commit is limited to the skill's folder, so other staged files stay out. It is unsigned, and the owner's hooks run. When the commit fails, the folder is unstaged again, so the next run does not take it for the owner's staging.
+2. Fetch the upstream's remote, with prompts disabled and a timeout. Any failed fetch is recorded as `offline` with git's message, and the run exits 0.
+3. Behind only: fast-forward. Ahead and behind: test the merge with `git merge-tree --write-tree`, which does not touch the working tree. On a clean test, build the merge commit from that result with `git commit-tree` and fast-forward to it. `sync` never opens a merge in the working tree, so a run cut off half-way cannot leave one behind. A conflict (`merge-tree` exit 1) is recorded as `conflict` with its files. Any refusal from git, for example a local file in the way of an incoming one or `merge-tree` refusing unrelated histories, is recorded as `blocked` with git's message; a refusal while another git command holds the index is `error`, because the next run gets past it. The fast-forward never stashes (`--no-autostash`). Both leave the tree untouched and exit 3.
+4. Push only when the difference between the remote branch and the local one touches nothing but own skills. A skill is copied when the manifest lists it in the working tree or in the commit the checkout is on after step 3. Trees are compared with renames split into a deletion and an addition, not commit logs, because a log lists no files for a merge commit. The push sends that exact commit to the upstream's branch on the upstream's remote. Otherwise report how many commits wait for the owner's own push and which files outside own skills hold them. A push that fails is recorded as `push-failed`, never as `ok`, and the run goes on to step 5.
+5. Run `apply` when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, or the last unattended `apply` had to hold back. An unattended `apply` renders no generated file and runs no install step while any file it reads (a profile, a folder `config.yaml`, a template) has uncommitted changes. It still links skills, reports what it held back, and catches up on a later run.
 
-Any failure nobody planned for, such as git being busy with another command, is saved as `error` with the message. The saved state never stays at `ok` after a run that did not finish.
+Any failure nobody planned for, such as git being busy with another command, is saved as `error` with the message. The saved state never stays at `ok` after a run that did not finish: a run saves `error` ("has not finished") as soon as it holds the lock, and replaces it with its result at the end. An `apply` that stops with an error also replaces the last apply result.
 
-One run at a time, through an OS lock that is released when the process ends. The lock, `init`, links, install steps, `upgrade` and the timers are not part of the Python model.
+Git never waits for anyone: no terminal prompt, an empty `GIT_ASKPASS` (which also skips `core.askPass` and `SSH_ASKPASS`), `GCM_INTERACTIVE=never`, and a timeout on every call. When the ssh command git would use is OpenSSH's `ssh`, whether default, `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`, sync keeps it and its arguments and adds `-o BatchMode=yes`; another program, such as plink, runs as configured and the timeout stops it. Credential helpers run as configured.
+
+One run at a time, through an OS lock (`sync.lock` in the state folder) that is released when the process ends. A run that finds it held says so and exits 0.
+
+`--dry-run` takes no lock and saves nothing. It fetches, then prints what it would commit, update, push and apply. The merge test writes its objects to a temporary folder, not the checkout. Instead of git's refusal it predicts a block from incoming files that have local changes, and it does not test the skills it would commit against the merge. `--no-push` does everything except the push.
+
+Each run that is not a dry run appends its lines to `sync.log` in the state folder, which moves to `sync.log.1` past one megabyte.
+
+Exit codes: `ok` and `offline` 0, `conflict` and `blocked` 3, `push-failed`, `error` and a failed `apply` step 1.
+
+The lock, `init`, links, install steps, `upgrade` and the timers are not part of the Python model.
 
 ## `aqt-rig status`
 
@@ -114,9 +124,11 @@ timer     off: aqt-rig timer on
 logs      ~/.local/state/aqt-rig/sync.log
 ```
 
-`--brief` prints one line, and only for four cases: sync stopped, an apply step failed, a push has failed for three intervals, or no successful sync for three intervals. It is for a shell login message and for the line in the shared `AGENTS.md` that tells an agent to run it at session start.
+`waiting` is worked out from the working tree at the time `status` runs, with the same rules as step 1 of `sync`. `repo` compares with the remote as of the last fetch. `upgrade` shows "never ran here" and `timer` "unknown" until those commands exist.
 
-`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), `last_ok_at` and `last_attempt_at`, apply and upgrade results, skill counts per agent, a structured `reason`, and a `hint` meant for people only. No shell commands inside JSON.
+`--brief` prints one line, and only for four cases: sync stopped (`conflict` or `blocked`), an apply step failed or stopped, a push has failed for three intervals, or no successful sync for three intervals. Intervals are `sync.every`, and they are measured in time, from the first failed push and from the last `ok` (or the first run, when none was ok), so a timer that stopped running counts too. It is for a shell login message and for the line in the shared `AGENTS.md` that tells an agent to run it at session start.
+
+`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), `last_ok_at` and `last_attempt_at`, apply and upgrade results, skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
 
 ## `aqt-rig diff`
 

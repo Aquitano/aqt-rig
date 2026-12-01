@@ -69,7 +69,7 @@ func (f *fixture) run(args ...string) int {
 	f.out.Reset()
 	f.err.Reset()
 	return cli.Run(args, cli.System{
-		Version: "1.2.3", Home: f.home, Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
+		Version: "1.2.3", Home: f.home, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
 		Prompter: refuse{f.t}, Now: time.Now,
 	})

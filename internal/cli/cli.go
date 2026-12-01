@@ -27,11 +27,13 @@ const (
 type System struct {
 	Version string
 	Home    string
-	Stdin   io.Reader
-	Stdout  io.Writer
-	Stderr  io.Writer
-	Getenv  func(string) string
-	Environ []string
+	// Hostname names this machine in sync's commits and in status.
+	Hostname string
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	Getenv   func(string) string
+	Environ  []string
 	// Terminal says whether standard input is a terminal. No command asks a question without one.
 	Terminal bool
 	// Color says whether standard output is a terminal that shows colours.
@@ -99,7 +101,7 @@ func newRoot(sys System) *cobra.Command {
 	root.SetErr(sys.Stderr)
 	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, machine.yaml, ~/.dotfiles)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
-	root.AddCommand(applyCommand(sys, g), diffCommand(sys, g))
+	root.AddCommand(applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g))
 	return root
 }
 
@@ -127,6 +129,14 @@ func (g *globals) machine(sys System) (machine, error) {
 	return machine{repo: repo, profile: profile, os: system}, nil
 }
 
+func (m machine) applyEnv(sys System, say apply.Printer) apply.Env {
+	return apply.Env{
+		Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
+		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
+		Print: say, Now: sys.Now,
+	}
+}
+
 func (g *globals) printer(sys System) printer {
 	return newPrinter(sys.Stdout, sys.Color && !g.noColor && sys.Getenv("NO_COLOR") == "")
 }
@@ -143,11 +153,7 @@ func applyCommand(sys System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			env := apply.Env{
-				Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
-				Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
-				Print: p.line, Now: sys.Now,
-			}
+			env := m.applyEnv(sys, p.line)
 			if sys.Terminal && !opts.DryRun {
 				env.Prompter = sys.Prompter
 			}

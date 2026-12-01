@@ -40,12 +40,14 @@ func joinNames(names []string) string {
 // Terminal is the System of a real process.
 func Terminal(version string) System {
 	home, _ := os.UserHomeDir()
+	hostname, _ := os.Hostname()
 	stdin := int(os.Stdin.Fd())
 	stdout := int(os.Stdout.Fd())
 	reader := bufio.NewReader(os.Stdin)
 	return System{
 		Version:  version,
 		Home:     home,
+		Hostname: hostname,
 		Stdin:    os.Stdin,
 		Stdout:   os.Stdout,
 		Stderr:   os.Stderr,
