@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -138,7 +139,11 @@ func (s *Scheduler) On(ctx context.Context, spec Spec) ([]Change, error) {
 		if err != nil {
 			return changes, err
 		}
-		if loaded && unchanged(files) {
+		previous, err := onDisk(files)
+		if err != nil {
+			return changes, err
+		}
+		if loaded && unchanged(previous, files) {
 			changes = append(changes, Change{Job: job})
 			continue
 		}
@@ -148,7 +153,8 @@ func (s *Scheduler) On(ctx context.Context, spec Spec) ([]Change, error) {
 			}
 		}
 		if err := s.backend.register(ctx, job, files, loaded); err != nil {
-			return changes, fmt.Errorf("schedule %s: %w", job, err)
+			// The old definition goes back, so the next On sees a change and registers again.
+			return changes, errors.Join(fmt.Errorf("schedule %s: %w", job, err), restore(previous))
 		}
 		changes = append(changes, Change{Job: job, Changed: true})
 	}
@@ -211,13 +217,38 @@ func (s *Scheduler) State(ctx context.Context) (status.TimerState, error) {
 
 var _ status.Scheduler = (*Scheduler)(nil)
 
-func unchanged(files []file) bool {
+// onDisk reads the files as they are now. A missing file has no data.
+func onDisk(files []file) ([]file, error) {
+	found := make([]file, 0, len(files))
 	for _, f := range files {
-		if data, err := os.ReadFile(f.path); err != nil || !bytes.Equal(data, f.data) {
+		data, err := os.ReadFile(f.path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		found = append(found, file{f.path, data})
+	}
+	return found, nil
+}
+
+func unchanged(previous, files []file) bool {
+	for i, f := range files {
+		if previous[i].data == nil || !bytes.Equal(previous[i].data, f.data) {
 			return false
 		}
 	}
 	return true
+}
+
+func restore(previous []file) error {
+	var errs []error
+	for _, f := range previous {
+		if f.data != nil {
+			errs = append(errs, write(f))
+		} else if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func present(files []file) bool {
@@ -236,13 +267,15 @@ func write(f file) error {
 	return os.WriteFile(f.path, f.data, 0o600)
 }
 
-// exists reads the answer of a command that exits 0 when a job exists. Any other exit code
-// means it does not; a command that could not run is an error.
-func exists(err error) (bool, error) {
+// exists reads the answer of a command that exits 0 when a job exists and with one of the
+// missing codes when the scheduler knows no such job. Anything else means the scheduler could
+// not be asked.
+func exists(err error, missing ...int) (bool, error) {
+	var failed *command.Error
 	switch {
 	case err == nil:
 		return true, nil
-	case command.Exited(err):
+	case errors.As(err, &failed) && slices.Contains(missing, failed.Code):
 		return false, nil
 	}
 	return false, err

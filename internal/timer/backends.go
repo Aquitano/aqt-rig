@@ -55,7 +55,8 @@ func (b systemd) systemctl(ctx context.Context, args ...string) error {
 }
 
 func (b systemd) registered(ctx context.Context, job string) (bool, error) {
-	return exists(b.systemctl(ctx, "is-active", "--quiet", job+".timer"))
+	// systemctl says 3 for a unit that is not active and 4 for no such unit.
+	return exists(b.systemctl(ctx, "is-active", "--quiet", job+".timer"), 3, 4)
 }
 
 func (b systemd) register(ctx context.Context, job string, _ []file, _ bool) error {
@@ -135,6 +136,10 @@ func (b launchd) target(job string) string {
 
 func (b launchd) registered(ctx context.Context, job string) (bool, error) {
 	_, err := b.run(ctx, "launchctl", "print", b.target(job))
+	// launchctl documents no exit code for a service it cannot find, so any refusal counts.
+	if command.Exited(err) {
+		return false, nil
+	}
 	return exists(err)
 }
 
@@ -228,7 +233,9 @@ func (b taskScheduler) files(job string, spec Spec, kind Job) []file {
 
 func (b taskScheduler) registered(ctx context.Context, job string) (bool, error) {
 	_, err := b.run(ctx, "schtasks", "/Query", "/TN", job)
-	return exists(err)
+	// schtasks says 1 for a task it cannot find, and for most other failures too; its message
+	// is translated, so the code is all there is to go on.
+	return exists(err, 1)
 }
 
 func (b taskScheduler) register(ctx context.Context, job string, files []file, _ bool) error {

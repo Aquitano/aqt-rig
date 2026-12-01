@@ -23,9 +23,14 @@ import (
 type scheduler struct {
 	ran    []string
 	loaded map[string]bool
+	// refuse makes every command that loads a job fail.
+	refuse bool
 }
 
 var jobName = regexp.MustCompile(`test-rig-(sync|upgrade)`)
+
+// missing is the exit code each scheduler gives for a job it does not have.
+var missing = map[string]int{"systemctl": 3, "launchctl": 113, "schtasks": 1}
 
 func (s *scheduler) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	line := strings.Join(append([]string{name}, args...), " ")
@@ -34,8 +39,10 @@ func (s *scheduler) run(_ context.Context, name string, args ...string) ([]byte,
 	switch {
 	case has(args, "is-active", "print", "/Query"):
 		if !s.loaded[job] {
-			return nil, &command.Error{Name: name, Args: args, Code: 1, Err: errors.New("exit status 1")}
+			return nil, &command.Error{Name: name, Args: args, Code: missing[name], Err: errors.New("exit status")}
 		}
+	case has(args, "enable", "bootstrap", "/Create") && s.refuse:
+		return nil, &command.Error{Name: name, Args: args, Code: 1, Err: errors.New("exit status 1")}
 	case has(args, "enable", "bootstrap", "/Create"):
 		s.loaded[job] = true
 	case has(args, "disable", "bootout", "/Delete"):
@@ -297,6 +304,39 @@ func TestTaskSchedulerTasks(t *testing.T) {
 	w.step(t, "the first off", w.off, []string{query[0], "schtasks /Delete /TN test-rig-sync /F", query[1], "schtasks /Delete /TN test-rig-upgrade /F"}, status.TimerOff)
 	gone(t, syncXML, upgradeXML)
 	w.step(t, "the second off", w.off, query, status.TimerOff)
+}
+
+func TestAReplacementThatFailedIsTriedAgain(t *testing.T) {
+	w := setup(t, config.Windows)
+	if err := w.on(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	w.spec.SyncEvery = 2 * time.Hour
+	w.fake.refuse = true
+	if err := w.on(context.Background()); err == nil {
+		t.Fatal("a refused registration succeeded")
+	}
+	w.fake.refuse = false
+	w.fake.ran = nil
+	if err := w.on(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if register := "schtasks /Create /TN test-rig-sync /XML " + w.path("state", "timer", "test-rig-sync.xml") + " /F"; !slices.Contains(w.fake.ran, register) {
+		t.Errorf("the next on did not register the new definition:\n%s", strings.Join(w.fake.ran, "\n"))
+	}
+}
+
+func TestASchedulerThatCannotBeAskedIsUnknown(t *testing.T) {
+	noBus := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		return nil, &command.Error{Name: name, Args: args, Code: 1, Stderr: "Failed to connect to bus: No medium found", Err: errors.New("exit status 1")}
+	}
+	s, err := timer.New("test-rig", timer.Host{OS: config.Linux, Home: t.TempDir()}, noBus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.State(context.Background()); got != status.TimerUnknown || err == nil || !strings.Contains(err.Error(), "Failed to connect to bus") {
+		t.Errorf("state %s, %v", got, err)
+	}
 }
 
 func TestOneJobOfTwoIsNeitherOnNorOff(t *testing.T) {
