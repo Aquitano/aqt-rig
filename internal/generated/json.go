@@ -91,13 +91,14 @@ func (v *value) encode(buf *bytes.Buffer) {
 	buf.WriteByte('}')
 }
 
-// canonical is the value with sorted keys and normalised numbers, so formatting does not
-// count as a change while true and 1 still differ.
+// canonical is the value with sorted keys and without whitespace, so formatting does not count
+// as a change while true and 1 still differ. Numbers stay as written: read as float64,
+// 9007199254740992 and 9007199254740993 would be equal.
 func (v *value) canonical() string {
 	var buf bytes.Buffer
 	v.encode(&buf)
 	out := jsontext.Value(buf.Bytes())
-	if err := out.Canonicalize(); err != nil {
+	if err := out.Canonicalize(jsontext.CanonicalizeRawInts(false), jsontext.CanonicalizeRawFloats(false)); err != nil {
 		return buf.String()
 	}
 	return string(out)

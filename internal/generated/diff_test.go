@@ -63,6 +63,24 @@ func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 	}
 }
 
+func TestASecretRemovedFromTemplateAndValuesStaysHidden(t *testing.T) {
+	repo, home := t.TempDir(), t.TempDir()
+	template := filepath.Join(repo, "settings.template")
+	if err := os.WriteFile(template, []byte("{{ service_token }}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := []generated.File{{Target: "~/.settings", Name: "settings", Template: template}}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}}
+	generated.Execute(repo, env.Store, generated.Plan(env, files))
+	if err := os.WriteFile(template, []byte("token is no longer needed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.Variables = nil
+	if c := generated.Compare(env, files, nil)[0]; !c.Hidden || strings.Contains(c.Diff, "fixture-old-token") {
+		t.Errorf("comparison = %+v", c)
+	}
+}
+
 func TestAFileWithAnOldSecretHidesItsDiff(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
 	template := filepath.Join(repo, "npmrc.template")

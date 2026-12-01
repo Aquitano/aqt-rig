@@ -51,17 +51,6 @@ const (
 	BrokenTemplate
 )
 
-// Failed says whether a file in this state makes the run fail.
-func (s State) Failed() bool {
-	switch s {
-	case BrokenLive, NeedsValues, BrokenTemplate:
-		return true
-	case Created, InStep, Updated, AppEdited, Merged, Waiting, Overwritten:
-		return false
-	}
-	return false
-}
-
 // File is one generated file of a plan.
 type File struct {
 	// Target is where the home folder links from, as the config writes it.
@@ -97,9 +86,10 @@ type Outcome struct {
 	// Content is written to out/ when Write is set.
 	Content string
 	Write   bool
-	// Base is remembered when SetBase is set.
+	// Base is remembered when SetBase is set, with whether the template uses a secret value.
 	Base    string
 	SetBase bool
+	Secret  bool
 	// Conflicts are the JSON keys both the app and the template changed; the app's value stays.
 	Conflicts []string
 	Missing   []string
@@ -167,7 +157,7 @@ func plan(env Env, file File) Outcome {
 		HasBase:   hasBase,
 		Overwrite: env.Overwrite[file.Name],
 	})
-	decision.File, decision.Adopt = file, out.Adopt
+	decision.File, decision.Adopt, decision.Secret = file, out.Adopt, usesSecret(text)
 	return decision
 }
 
@@ -300,12 +290,12 @@ func execute(dest string, store state.Store, o Outcome) error {
 		}
 	}
 	if o.Write {
-		if err := os.WriteFile(dest, []byte(o.Content), 0o600); err != nil {
+		if err := state.WriteFile(dest, []byte(o.Content)); err != nil {
 			return err
 		}
 	}
 	if o.SetBase {
-		return store.SetBase(o.Name, o.Base)
+		return store.SetBase(o.Name, o.Base, o.Secret)
 	}
 	return nil
 }

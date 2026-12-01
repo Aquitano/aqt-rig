@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -158,7 +159,7 @@ func TestBrokenLiveJSON(t *testing.T) {
 	m.edit("claude-settings.json", `{"model":`)
 	m.template("settings.json.template", `{"model": "updated"}`)
 	got := m.apply()["claude-settings.json"]
-	if got.State != generated.BrokenLive || !got.State.Failed() || m.live("claude-settings.json") != `{"model":` {
+	if got.State != generated.BrokenLive || m.live("claude-settings.json") != `{"model":` {
 		t.Errorf("a half-written file: %v, %q", got.State, m.live("claude-settings.json"))
 	}
 	m.edit("claude-settings.json", settingsTemplate)
@@ -177,6 +178,33 @@ func TestJSONTypes(t *testing.T) {
 	m.apply()
 	if m.settings()["value"] != true {
 		t.Errorf("value = %v, want the app's true", m.settings()["value"])
+	}
+}
+
+func TestLargeIntegersCompareExactly(t *testing.T) {
+	m := newMachine(t)
+	m.template("settings.json.template", `{"id": 9007199254740992}`)
+	m.apply()
+	m.edit("claude-settings.json", `{"id": 9007199254740993}`)
+	m.template("settings.json.template", `{"id": 42}`)
+	m.apply()
+	if live := m.live("claude-settings.json"); !strings.Contains(live, "9007199254740993") {
+		t.Errorf("the app's 9007199254740993 was taken for the base and replaced: %s", live)
+	}
+}
+
+func TestAnUpdateReplacesTheFileInsteadOfTruncatingIt(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	// A second name for the old file shows whether its bytes were ever cut short.
+	second := filepath.Join(t.TempDir(), "old")
+	if err := os.Link(filepath.Join(m.repo, generated.OutDir, "gitconfig"), second); err != nil {
+		t.Fatal(err)
+	}
+	m.template("gitconfig.template", "[user]\n  name = updated\n")
+	m.apply()
+	if old, _ := os.ReadFile(second); string(old) != gitconfig || m.live("gitconfig") != "[user]\n  name = updated\n" {
+		t.Errorf("the old file reads %q, the new one %q", old, m.live("gitconfig"))
 	}
 }
 
@@ -199,7 +227,7 @@ func TestWithoutABaseADifferentFileIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.edit("gitconfig", "written by the Python installer from an older template\n")
-	if got := m.apply()["gitconfig"]; got.State != generated.Waiting || got.State.Failed() {
+	if got := m.apply()["gitconfig"]; got.State != generated.Waiting {
 		t.Errorf("state %v", got.State)
 	}
 }

@@ -70,13 +70,17 @@ func compare(env Env, file File, hidden []string) Comparison {
 	}
 	c.Difference = Differs
 	// The live file may hold an old secret that no current value matches, so a template that
-	// uses a secret value hides the whole diff too.
-	if values.HoldsSecret(hidden, live, rendered) || slices.ContainsFunc(template.Names(text), values.IsSecret) {
+	// uses a secret value, now or in the rendering the base keeps, hides the whole diff too.
+	if values.HoldsSecret(hidden, live, rendered) || usesSecret(text) || env.Store.BaseHeldSecret(file.Name) {
 		c.Hidden = true
 		return c
 	}
 	c.Diff = udiff.Unified("current", "new", live, rendered)
 	return c
+}
+
+func usesSecret(text string) bool {
+	return slices.ContainsFunc(template.Names(text), values.IsSecret)
 }
 
 func sameContent(isJSON bool, a, b string) bool {
