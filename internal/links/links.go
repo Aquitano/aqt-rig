@@ -216,11 +216,28 @@ func link(e Entry) error {
 	return Make(e.Path, e.Source)
 }
 
-// Made lists the links that are in place after execution, for the state.
-func Made(results []Result) []state.Link {
+// Made lists the links that are aqt-rig's after execution, for the state: the links it created
+// or replaced, and the recorded ones still in place with their recorded source. A link found in
+// place that aqt-rig did not make stays unrecorded, so a later run never removes it.
+func Made(results []Result, recorded []state.Link) []state.Link {
+	sources := map[string]string{}
+	for _, link := range recorded {
+		sources[filepath.Clean(link.Path)] = link.Source
+	}
 	var made []state.Link
 	for _, r := range results {
-		if r.Source != "" && !r.Failed() && r.Action != SourceMissing {
+		owned := false
+		switch r.Action {
+		case Create, Relink:
+			owned = true
+		case InTheWay:
+			owned = r.Replaced
+		case InPlace:
+			source, ok := sources[r.Path]
+			owned = ok && SamePath(source, r.Source)
+		case SourceMissing, RemoveDead, RemoveStale:
+		}
+		if owned && !r.Failed() {
 			made = append(made, state.Link{Path: r.Path, Source: r.Source})
 		}
 	}

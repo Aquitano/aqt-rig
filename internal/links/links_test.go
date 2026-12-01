@@ -117,7 +117,7 @@ func TestExecuteMakesRelativeLinksAndKeepsRealFilesWithoutATerminal(t *testing.T
 	if again["~/new/deep"] != links.InPlace || again["~/elsewhere"] != links.InPlace {
 		t.Errorf("second plan = %v, want everything in place", again)
 	}
-	made := links.Made(results)
+	made := links.Made(results, nil)
 	if len(made) != 2 {
 		t.Errorf("recorded %v, want the two links made", made)
 	}
@@ -157,7 +157,7 @@ func TestCleanRemovesOnlyDeadLinksIntoTheRepo(t *testing.T) {
 func TestLinksTheOldProfileMadeAreRemoved(t *testing.T) {
 	f := setup(t)
 	old := links.Execute(f.plan([]links.Want{f.want("x", "a"), f.want("y", "b"), f.want("z", "c")}, nil, nil), nil)
-	recorded := links.Made(old)
+	recorded := links.Made(old, nil)
 	// Someone pointed ~/z somewhere else by hand since; it is no longer aqt-rig's link.
 	if err := os.Remove(filepath.Join(f.home, "z")); err != nil {
 		t.Fatal(err)
@@ -167,6 +167,23 @@ func TestLinksTheOldProfileMadeAreRemoved(t *testing.T) {
 	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("plan = %v, want %v", got, want)
+	}
+}
+
+func TestOnlyLinksApplyMadeAreItsOwn(t *testing.T) {
+	f := setup(t)
+	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "by-hand"))
+	recorded := links.Made(links.Execute(f.plan([]links.Want{f.want("by-hand", "a"), f.want("made", "b")}, nil, nil), nil), nil)
+	if got := actions(f.plan(nil, nil, recorded)); !reflect.DeepEqual(got, map[string]links.Action{"~/made": links.RemoveStale}) {
+		t.Errorf("after the profile drops both links: %v; a link found in place is not apply's to remove", got)
+	}
+	if err := os.Remove(filepath.Join(f.home, "made")); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join(f.repo, "c"), filepath.Join(f.home, "made"))
+	recorded = links.Made(links.Execute(f.plan([]links.Want{f.want("made", "c")}, nil, recorded), nil), recorded)
+	if len(recorded) != 0 {
+		t.Errorf("recorded %v; a link someone pointed elsewhere by hand is no longer apply's", recorded)
 	}
 }
 
@@ -183,7 +200,7 @@ func TestHomeAndRepoReachedThroughLinks(t *testing.T) {
 	for _, name := range []string{"a", "b"} {
 		f.file(t, filepath.Join(f.repo, name), name)
 	}
-	recorded := links.Made(links.Execute(f.plan([]links.Want{f.want("x", "a"), f.want("y", "b")}, nil, nil), nil))
+	recorded := links.Made(links.Execute(f.plan([]links.Want{f.want("x", "a"), f.want("y", "b")}, nil, nil), nil), nil)
 	symlink(t, filepath.Join(f.repo, "gone"), filepath.Join(f.home, "dead"))
 	got := actions(f.plan([]links.Want{f.want("x", "a")}, []string{f.home}, recorded))
 	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale, "~/dead": links.RemoveDead}
