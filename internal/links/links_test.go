@@ -1,0 +1,243 @@
+package links_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+type fixture struct {
+	home, repo string
+}
+
+func setup(t *testing.T) fixture {
+	t.Helper()
+	f := fixture{home: t.TempDir(), repo: links.Canonical(t.TempDir())}
+	for _, name := range []string{"a", "b", "c"} {
+		f.file(t, filepath.Join(f.repo, name), name)
+	}
+	return f
+}
+
+func (f fixture) file(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f fixture) want(target, source string) links.Want {
+	return links.Want{Target: "~/" + target, Path: filepath.Join(f.home, filepath.FromSlash(target)), Source: source}
+}
+
+func (f fixture) plan(wants []links.Want, clean []string, recorded []state.Link) []links.Entry {
+	return links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: wants, Clean: clean, Recorded: recorded})
+}
+
+func actions(entries []links.Entry) map[string]links.Action {
+	got := map[string]links.Action{}
+	for _, e := range entries {
+		got[e.Target] = e.Action
+	}
+	return got
+}
+
+func symlink(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanClassifiesEveryPath(t *testing.T) {
+	f := setup(t)
+	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "absolute"))
+	symlink(t, filepath.Join(f.repo, "b"), filepath.Join(f.home, "elsewhere"))
+	symlink(t, filepath.Join(f.repo, "gone"), filepath.Join(f.home, "dead"))
+	f.file(t, filepath.Join(f.home, "real"), "mine")
+	wants := []links.Want{
+		f.want("new/deep", "a"),
+		f.want("absolute", "a"),
+		f.want("elsewhere", "a"),
+		f.want("dead", "a"),
+		f.want("real", "a"),
+		f.want("missing", "nope"),
+		{Target: "~/pending", Path: filepath.Join(f.home, "pending"), Source: "out/later", Pending: true},
+	}
+	before := snapshot(t, f.home)
+	got := actions(f.plan(wants, nil, nil))
+	want := map[string]links.Action{
+		"~/new/deep": links.Create, "~/absolute": links.InPlace, "~/elsewhere": links.Relink, "~/dead": links.Relink,
+		"~/real": links.InTheWay, "~/missing": links.SourceMissing, "~/pending": links.Create,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("plan = %v, want %v", got, want)
+	}
+	if after := snapshot(t, f.home); !reflect.DeepEqual(before, after) {
+		t.Error("planning changed the home folder")
+	}
+}
+
+func TestExecuteMakesRelativeLinksAndKeepsRealFilesWithoutATerminal(t *testing.T) {
+	f := setup(t)
+	symlink(t, filepath.Join(f.repo, "b"), filepath.Join(f.home, "elsewhere"))
+	f.file(t, filepath.Join(f.home, "real"), "mine")
+	wants := []links.Want{f.want("new/deep", "a"), f.want("elsewhere", "a"), f.want("real", "a"), f.want("missing", "nope")}
+	results := links.Execute(f.plan(wants, nil, nil), nil)
+	failed := map[string]bool{}
+	for _, r := range results {
+		failed[r.Target] = r.Failed()
+	}
+	if !reflect.DeepEqual(failed, map[string]bool{"~/new/deep": false, "~/elsewhere": false, "~/real": true, "~/missing": true}) {
+		t.Errorf("failed = %v", failed)
+	}
+	raw, err := os.Readlink(filepath.Join(f.home, "new", "deep"))
+	if err != nil || filepath.IsAbs(raw) {
+		t.Errorf("link text = %q, %v; want a relative path", raw, err)
+	}
+	if text, _ := os.ReadFile(filepath.Join(f.home, "elsewhere")); string(text) != "a" {
+		t.Errorf("relinked file reads %q", text)
+	}
+	if text, _ := os.ReadFile(filepath.Join(f.home, "real")); string(text) != "mine" {
+		t.Error("a real file was replaced without a terminal")
+	}
+	again := actions(f.plan(wants[:2], nil, nil))
+	if again["~/new/deep"] != links.InPlace || again["~/elsewhere"] != links.InPlace {
+		t.Errorf("second plan = %v, want everything in place", again)
+	}
+	made := links.Made(results)
+	if len(made) != 2 {
+		t.Errorf("recorded %v, want the two links made", made)
+	}
+}
+
+func TestARealFileIsReplacedOnlyWhenSomeoneAgrees(t *testing.T) {
+	for _, agree := range []bool{false, true} {
+		f := setup(t)
+		f.file(t, filepath.Join(f.home, "real"), "mine")
+		asked := 0
+		results := links.Execute(f.plan([]links.Want{f.want("real", "a")}, nil, nil), func(links.Entry) (bool, error) {
+			asked++
+			return agree, nil
+		})
+		text, _ := os.ReadFile(filepath.Join(f.home, "real"))
+		if asked != 1 || results[0].Failed() == agree || (string(text) == "a") != agree {
+			t.Errorf("agree=%v: asked %d, failed %v, file %q", agree, asked, results[0].Failed(), text)
+		}
+	}
+}
+
+func TestCleanRemovesOnlyDeadLinksIntoTheRepo(t *testing.T) {
+	f := setup(t)
+	outside := t.TempDir()
+	symlink(t, filepath.Join(f.repo, "gone"), filepath.Join(f.home, "dead-in-repo"))
+	symlink(t, filepath.Join(outside, "gone"), filepath.Join(f.home, "dead-elsewhere"))
+	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "alive"))
+	symlink(t, filepath.Join(f.repo, "gone"), filepath.Join(f.home, "sub", "too-deep"))
+	links.Execute(f.plan(nil, []string{f.home}, nil), nil)
+	for name, kept := range map[string]bool{"dead-in-repo": false, "dead-elsewhere": true, "alive": true, "sub/too-deep": true} {
+		if links.Exists(filepath.Join(f.home, filepath.FromSlash(name))) != kept {
+			t.Errorf("%s: kept = %v, want %v", name, !kept, kept)
+		}
+	}
+}
+
+func TestLinksTheOldProfileMadeAreRemoved(t *testing.T) {
+	f := setup(t)
+	old := links.Execute(f.plan([]links.Want{f.want("x", "a"), f.want("y", "b"), f.want("z", "c")}, nil, nil), nil)
+	recorded := links.Made(old)
+	// Someone pointed ~/z somewhere else by hand since; it is no longer aqt-rig's link.
+	if err := os.Remove(filepath.Join(f.home, "z")); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "z"))
+	got := actions(f.plan([]links.Want{f.want("x", "a")}, nil, recorded))
+	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("plan = %v, want %v", got, want)
+	}
+}
+
+// linkedDir returns a path that is a link to a new temporary folder, as macOS's /var is.
+func linkedDir(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "linked")
+	symlink(t, t.TempDir(), path)
+	return path
+}
+
+func TestHomeAndRepoReachedThroughLinks(t *testing.T) {
+	f := fixture{home: linkedDir(t), repo: linkedDir(t)}
+	for _, name := range []string{"a", "b"} {
+		f.file(t, filepath.Join(f.repo, name), name)
+	}
+	recorded := links.Made(links.Execute(f.plan([]links.Want{f.want("x", "a"), f.want("y", "b")}, nil, nil), nil))
+	symlink(t, filepath.Join(f.repo, "gone"), filepath.Join(f.home, "dead"))
+	got := actions(f.plan([]links.Want{f.want("x", "a")}, []string{f.home}, recorded))
+	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale, "~/dead": links.RemoveDead}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("plan = %v, want %v", got, want)
+	}
+}
+
+func TestAPathThatIsTheSourceThroughALinkedFolderIsNeverRemoved(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "dir", "file"), "repo copy")
+	symlink(t, filepath.Join(f.repo, "dir"), filepath.Join(f.home, "dir"))
+	results := links.Execute(f.plan([]links.Want{f.want("dir/file", "dir/file")}, nil, nil), nil)
+	if results[0].Action != links.InPlace {
+		t.Errorf("action = %v, want InPlace", results[0].Action)
+	}
+	if text, _ := os.ReadFile(filepath.Join(f.repo, "dir", "file")); string(text) != "repo copy" {
+		t.Error("the source in the repo was removed")
+	}
+}
+
+func TestAJunctionIsALink(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions exist only on Windows")
+	}
+	f := setup(t)
+	if err := os.MkdirAll(filepath.Join(f.repo, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.home, "folder")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", path, filepath.Join(f.repo, "folder")).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v %s", err, out)
+	}
+	if got := actions(f.plan([]links.Want{f.want("folder", "folder")}, nil, nil)); got["~/folder"] != links.InPlace {
+		t.Errorf("a junction to the source planned %v", got["~/folder"])
+	}
+	if got := actions(f.plan([]links.Want{f.want("folder", "a")}, nil, nil)); got["~/folder"] != links.Relink {
+		t.Errorf("a junction elsewhere planned %v, want Relink", got["~/folder"])
+	}
+}
+
+func snapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		target, _ := os.Readlink(path)
+		found[path] = d.Type().String() + target
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
