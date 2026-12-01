@@ -11,6 +11,7 @@ mise run check   # lint, then every test: what CI runs
 mise run test
 mise run lint
 mise run fmt
+mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
 ```
 
 A change is ready when `mise run check` passes.
@@ -34,8 +35,11 @@ internal/sync      the sync rules
 internal/status    collecting the status and rendering it
 internal/upgrade   package upgrades
 internal/timer     systemd, launchd and Task Scheduler
+internal/command   the one way to run the scheduler and the package managers, replaced in tests
 internal/lock      one run at a time
 sim/sim.py         the Python model the sync and apply rules were proven on
+examples/config-repo  the README's example config repo; config and cli tests load it
+skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 ```
 
 ## Rules
@@ -47,6 +51,7 @@ sim/sim.py         the Python model the sync and apply rules were proven on
 - Commands write to the `io.Writer` they are given and return an exit code. Only `main` exits.
 - No command asks a question when standard input is not a terminal.
 - Tests assert what a user or another program can observe: files, links, git history, output, exit codes.
+- No test reaches the real scheduler or a real package manager. They run through a `command.Runner`, and tests pass a fake.
 - Comments are rare. Write one only where a careful reader would otherwise change the code wrongly.
 - Paths work on Windows, macOS and Linux. Tests run on all three in CI.
 - Commits follow Conventional Commits, one logical change each.

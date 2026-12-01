@@ -1,0 +1,63 @@
+---
+name: aqt-rig
+description: Operate aqt-rig, which keeps this machine and its agent skills in step with a config repository. Use when `aqt-rig status --brief` printed a line, when a sync stopped, when a skill edit did not reach another machine, or before changing files in the config repository.
+---
+
+# aqt-rig
+
+`aqt-rig` links this machine's agent skills and dotfiles to a config repository, usually `~/.dotfiles`. A timer runs `aqt-rig sync` every hour: it commits edited own skills, takes in the remote's changes, pushes own skills, and applies. Edit skills in place, and sync commits and pushes the edit for every other machine.
+
+## Read the state first
+
+```sh
+aqt-rig status --json
+```
+
+It never fetches and changes nothing. Read these keys:
+
+- `sync.state` and `sync.reason` (`code`, `message`, `files`): what the last sync did and why it stopped.
+- `repo.unpushed`, `repo.behind`, `repo.unpushed_own_skills_only`: the checkout compared with the remote as of the last fetch.
+- `waiting.files`: changed files sync leaves alone, each with `why`.
+- `apply.state`, `timer.state`, `upgrade.state`.
+
+`hint` fields are for people. Act on `state` and `reason.code`.
+
+## What each sync state means
+
+| `sync.state` | Meaning | What you do |
+|---|---|---|
+| `ok` | The last run finished. | Nothing. |
+| `never` | Sync has not run on this machine. | Run `aqt-rig sync`. When `timer.state` is `off`, tell the owner that `aqt-rig timer on` schedules it. |
+| `offline` | The remote could not be reached. | Nothing. The next run retries. |
+| `push-failed` | The commits stay local. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
+| `error` | Sync stopped on something it did not expect, such as git being busy. | Run `aqt-rig sync` once more. If it fails the same way, report `reason.message` to the owner. |
+| `blocked` | Sync touched nothing. `reason.code` says why: `not-on-branch`, `detached-head`, `no-upstream`, `operation-in-progress`, `update-refused`. | Fix the named cause, for example `git switch main` or finish the merge in progress, then run `aqt-rig sync`. Ask the owner before you discard any of their work. |
+| `conflict` | This machine and the remote changed the same files, listed in `reason.files`. | Resolve the conflict as below. |
+
+`waiting.files` with `why` `outside-skills`, `copied-skill` or `staged` are for the owner to commit. Sync commits a file with `why` `quiet` on its own once the quiet period has passed.
+
+## Resolve a skill conflict
+
+Use plain git in the config repository, then let sync continue:
+
+```sh
+cd ~/.dotfiles
+git merge origin/main
+# edit each file git names: keep both machines' changes unless one clearly replaces the other
+git add <each resolved file>
+git commit --no-edit
+aqt-rig sync
+```
+
+`aqt-rig sync` pushes the merge when it changes only own skills, and exits 0. Check `aqt-rig status` afterwards: `sync` says `ok`.
+
+## Work with the repository the way sync expects
+
+- Merge. Never rebase the config repository, and never force-push it. Other machines already have its commits.
+- Edit an own skill in place and leave the commit to sync. A skill listed in the manifest (`sync.manifest` in `rig.yaml`, by default `common/agents/upstream-skills.json`) is copied from another repository, and sync never commits it. Never edit the copy without its manifest entry: change the skill in its source repository, then copy it here again and update the manifest in the same commit.
+- Run `aqt-rig apply --dry-run` to see what apply would change. Run `aqt-rig apply --overwrite <file>` only when the owner asks for that file. It replaces an app's edits with the template.
+- Run `aqt-rig upgrade` only when the owner asks. `aqt-rig upgrade --dry-run` is always safe.
+
+## Exit codes
+
+0 done (also `offline`), 1 failed, 2 wrong usage, 3 sync stopped and needs the owner (`conflict`, `blocked`).
