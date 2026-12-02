@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 496" width="1100" height="496" role="img" aria-labelledby="t d">
+  <title id="t">aqt-rig init</title>
+  <desc id="d">aqt-rig init clones the config repository, applies the lin profile, links two skills into each agent folder and schedules the hourly sync.</desc>
+  <defs>
+    <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse">
+      <rect x="5" y="5" width="1" height="1" fill="#4a443a"/>
+    </pattern>
+  </defs>
+  <rect width="1100" height="496" fill="#1b1916"/>
+  <rect width="1100" height="496" fill="url(#dots)"/>
+  <rect x="20.5" y="20.5" width="1059" height="455" fill="#1b1916" stroke="#4d483d" stroke-width="1" stroke-dasharray="5 5"/>
+  <g fill="#8c8068" shape-rendering="crispEdges">
+    <rect x="16" y="16" width="9" height="9"/>
+    <rect x="1075" y="16" width="9" height="9"/>
+    <rect x="16" y="471" width="9" height="9"/>
+    <rect x="1075" y="471" width="9" height="9"/>
+  </g>
+  <g fill="#4d483d">
+    <circle cx="64" cy="64" r="6"/>
+    <circle cx="86" cy="64" r="6"/>
+    <circle cx="108" cy="64" r="6"/>
+  </g>
+  <text x="550" y="69" fill="#8c8068" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" text-anchor="middle">~/.dotfiles</text>
+  <line x1="21" y1="88.5" x2="1079" y2="88.5" stroke="#4d483d" stroke-width="1"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" xml:space="preserve">
+    <text x="64" y="118" font-size="16"><tspan fill="#dba544">$</tspan><tspan fill="#ecdcb0" font-weight="700"> aqt-rig init</tspan><tspan fill="#b3a88f"> git@github.com:you/dotfiles.git</tspan></text>
+    <text x="64" y="152" font-size="16"><tspan fill="#dba544" font-weight="700">clone   </tspan><tspan x="150.4"><tspan fill="#ecdcb0">git@github.com:you/dotfiles.git</tspan><tspan fill="#b3a88f"> into </tspan><tspan fill="#ecdcb0">/home/you/.dotfiles</tspan></tspan></text>
+    <text x="64" y="178" font-size="16"><tspan fill="#a8c47c" font-weight="700">machine </tspan><tspan x="150.4"><tspan fill="#b3a88f">profile lin, repo </tspan><tspan fill="#ecdcb0">/home/you/.dotfiles</tspan></tspan></text>
+    <text x="64" y="204" font-size="16"><tspan fill="#dba544" font-weight="700">profile </tspan><tspan x="150.4"><tspan fill="#b3a88f">lin on linux</tspan></tspan></text>
+    <text x="64" y="230" font-size="16"><tspan fill="#a8c47c" font-weight="700">step    </tspan><tspan x="150.4"><tspan fill="#b3a88f">git: present</tspan></tspan></text>
+    <text x="64" y="256" font-size="16"><tspan fill="#a8c47c" font-weight="700">file    </tspan><tspan x="150.4"><tspan fill="#b3a88f">gitconfig: created</tspan></tspan></text>
+    <text x="64" y="282" font-size="16"><tspan fill="#a8c47c" font-weight="700">link    </tspan><tspan x="150.4"><tspan fill="#ecdcb0">~/.editorconfig</tspan><tspan fill="#b3a88f">: created</tspan></tspan></text>
+    <text x="64" y="308" font-size="16"><tspan fill="#a8c47c" font-weight="700">link    </tspan><tspan x="150.4"><tspan fill="#ecdcb0">~/.gitconfig</tspan><tspan fill="#b3a88f">: created</tspan></tspan></text>
+    <text x="64" y="334" font-size="16"><tspan fill="#a8c47c" font-weight="700">links   </tspan><tspan x="150.4"><tspan fill="#b3a88f">0 in place</tspan></tspan></text>
+    <text x="64" y="360" font-size="16"><tspan fill="#a8c47c" font-weight="700">skills  </tspan><tspan x="150.4"><tspan fill="#b3a88f">agents: 0 linked, 2 newly linked</tspan></tspan></text>
+    <text x="64" y="386" font-size="16"><tspan fill="#a8c47c" font-weight="700">skills  </tspan><tspan x="150.4"><tspan fill="#b3a88f">claude: 0 linked, 2 newly linked</tspan></tspan></text>
+    <text x="64" y="412" font-size="16"><tspan fill="#a8c47c" font-weight="700">timer   </tspan><tspan x="150.4"><tspan fill="#ecdcb0">aqt-rig-sync</tspan><tspan fill="#b3a88f"> scheduled, every 1h</tspan></tspan></text>
+    <text x="64" y="438" font-size="16"><tspan fill="#a8c47c" font-weight="700">done    </tspan><tspan x="150.4"><tspan fill="#b3a88f">this machine is set up</tspan></tspan></text>
+  </g>
+</svg>

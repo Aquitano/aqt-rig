@@ -1,6 +1,6 @@
 # aqt-rig
 
-A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/design.md](docs/design.md) is the specification. Read it before changing behaviour.
+A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) is the specification. Read it before changing behaviour.
 
 ## Commands
 
@@ -44,7 +44,7 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 
 ## Rules
 
-- The design decides behaviour. When code and `docs/design.md` disagree, one of them is wrong: fix it or say so, never work around it.
+- The design decides behaviour. When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
 - Every scenario in `sim/sim.py` has a Go test with the same name that runs against real git in a temporary folder.
 - Errors are values. Wrap them with `%w` and the operation that failed. No panics outside tests.
 - A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it.

@@ -30,21 +30,9 @@ aqt-rig init
 
 Every other machine clones it with `init`:
 
-```sh
-$ aqt-rig init <git-url>
-clone    <git-url> into /home/you/.dotfiles
-machine  profile lin, repo /home/you/.dotfiles
-profile  lin on linux
-step     git: present
-file     gitconfig: created
-link     ~/.editorconfig: created
-link     ~/.gitconfig: created
-links    0 in place
-skills   agents: 0 linked, 2 newly linked
-skills   claude: 0 linked, 2 newly linked
-timer    aqt-rig-sync scheduled, every 1h
-done     this machine is set up
-```
+<p align="center">
+  <img src="docs/assets/init.svg" alt="aqt-rig init clones the repo into ~/.dotfiles, applies the lin profile, creates ~/.gitconfig and ~/.editorconfig links, links two skills into each agent folder, and schedules aqt-rig-sync every hour." width="100%">
+</p>
 
 `init` clones the repo, runs install steps, renders templates, links dotfiles and agent skills, and registers an hourly timer.
 
@@ -93,7 +81,7 @@ conflict without rebasing or force-pushing.
 ## Learn more
 
 - [Reference](docs/reference.md) covers every `rig.yaml` key, template rule, scheduler detail, sync state, and exit code.
-- [Design](docs/design.md) gives the full specification and explains the rules behind `sync` and `apply`.
+- [Design](docs/design.md) shows how `apply` and `sync` work, in diagrams. [Spec](docs/spec.md) holds every rule.
 - [Example config](examples/config-repo) is a starter repository with Linux, macOS, and Windows profiles, a template, and two skills.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and handle each sync state.
 
