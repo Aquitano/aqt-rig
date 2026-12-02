@@ -195,14 +195,25 @@ func firstLine(text string) string {
 	return strings.TrimSpace(text)
 }
 
-// ErrCannotDecrypt is a file SOPS could not decrypt on this machine.
+// ErrCannotDecrypt is a file SOPS has no key for on this machine.
 var ErrCannotDecrypt = errors.New("cannot decrypt " + File)
 
-// Decrypt returns the values in the repo's encrypted file.
+// noKey is how sops says none of its keys opens the file: its exit code, or its message, since
+// the mise shim on Windows exits 1 for every failure.
+func noKey(failed *command.Error) bool {
+	return failed.Code == 128 || strings.HasPrefix(failed.Stderr, "Failed to get the data key")
+}
+
+// Decrypt returns the values in the repo's encrypted file. A file this machine has no key for
+// fails with ErrCannotDecrypt; one that fails its integrity check, or that sops cannot run on,
+// fails with another error.
 func (t Tools) Decrypt(ctx context.Context) (map[string]string, error) {
 	out, err := t.sops(ctx, nil, "decrypt", "--output-type", "json", File)
-	if err != nil {
+	if failed, ok := errors.AsType[*command.Error](err); ok && noKey(failed) {
 		return nil, fmt.Errorf("%w: %w", ErrCannotDecrypt, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", File, err)
 	}
 	var raw map[string]*string
 	if err := json.Unmarshal(out, &raw); err != nil {
@@ -327,8 +338,10 @@ func (s Shared) Hint(missing []string) string {
 		return slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(names, name) })
 	}
 	switch {
-	case s.Unread != nil && in(s.stored):
+	case errors.Is(s.Unread, ErrCannotDecrypt) && in(s.stored):
 		return "this machine cannot decrypt " + File + "; on a machine that can, run aqt-rig secret allow with the key aqt-rig secret key prints here"
+	case s.Unread != nil && in(s.stored):
+		return "aqt-rig cannot read " + File + "; see the secrets warning"
 	case in(s.Names):
 		return "store the value with aqt-rig secret set"
 	}

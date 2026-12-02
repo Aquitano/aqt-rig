@@ -222,6 +222,22 @@ func TestCheckFindsUndeclaredUndefinedAndBrokenValues(t *testing.T) {
 		t.Errorf("a schema that cannot read the values: %+v %v", report, err)
 	}
 
+	write(t, filepath.Join(tools.Repo, secrets.Schema), schema)
+	stored, err := os.ReadFile(filepath.Join(tools.Repo, secrets.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mac = `"mac": "ENC[AES256_GCM,data:`
+	tampered := strings.Replace(string(stored), mac, mac+"AAAA", 1)
+	if tampered == string(stored) {
+		t.Fatalf("no MAC in %s", stored)
+	}
+	write(t, filepath.Join(tools.Repo, secrets.File), tampered)
+	if report, err := tools.Check(ctx); err != nil || len(report.Problems) == 0 || report.Unchecked != "" {
+		t.Errorf("a file that fails its integrity check: %+v %v", report, err)
+	}
+	write(t, filepath.Join(tools.Repo, secrets.File), string(stored))
+
 	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "DB_PASSWORD=", "DATABASE_PASSWORD=", 1))
 	keyless := tools
 	keyless.Home = t.TempDir()

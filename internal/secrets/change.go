@@ -227,7 +227,7 @@ func stage(repo string) (string, map[string][]byte, error) {
 		return "", nil, err
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), stagePrefix) {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), stagePrefix) {
 			if err := os.RemoveAll(filepath.Join(repo, entry.Name())); err != nil {
 				return "", nil, err
 			}
@@ -262,7 +262,8 @@ func publishFrom(dir, repo string, original map[string][]byte, publish []string)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if !bytes.Equal(now, original[name]) {
+		before, existed := original[name]
+		if existed != (err == nil) || !bytes.Equal(now, before) {
 			return fmt.Errorf("%s changed while the command ran, perhaps by a sync; nothing was changed, run it again", name)
 		}
 	}
@@ -286,15 +287,19 @@ const stagePrefix = ".aqt-rig-secret-"
 
 var errOneKey = errors.New("give one post-quantum age public key, as aqt-rig secret key prints it")
 
-func oneKey(recipient string) error {
+// oneKey returns the one key recipient holds, written as age writes it.
+func oneKey(recipient string) (string, error) {
 	keys, err := age.ParsePostQuantumRecipients(strings.NewReader(recipient))
 	switch {
 	case err != nil:
-		return fmt.Errorf("%w: %w", errOneKey, err)
+		return "", fmt.Errorf("%w: %w", errOneKey, err)
 	case len(keys) != 1 || strings.Contains(recipient, ","):
-		return errOneKey
+		return "", errOneKey
 	}
-	return nil
+	if key, ok := keys[0].(fmt.Stringer); ok {
+		return key.String(), nil
+	}
+	return recipient, nil
 }
 
 var fileRule = regexp.MustCompile(`^` + regexp.QuoteMeta(File) + `$`)
@@ -304,12 +309,12 @@ var fileRule = regexp.MustCompile(`^` + regexp.QuoteMeta(File) + `$`)
 // names recipient. It says false when the rule listed the key already; the file is encrypted
 // for the rule's keys either way, which repairs one that missed a listed key.
 func (t Tools) Allow(ctx context.Context, recipient string) (bool, error) {
-	recipient = strings.TrimSpace(recipient)
-	if err := oneKey(recipient); err != nil {
+	recipient, err := oneKey(strings.TrimSpace(recipient))
+	if err != nil {
 		return false, err
 	}
 	var added bool
-	err := t.staged(func(s Tools) error {
+	err = t.staged(func(s Tools) error {
 		path := filepath.Join(s.Repo, Rules)
 		previous, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -356,24 +361,37 @@ func (t Tools) Allow(ctx context.Context, recipient string) (bool, error) {
 	return added, err
 }
 
-// recipients are the age keys the encrypted file can be read with.
+// recipients are the age keys the encrypted file can be read with. It fails when the file can
+// also be read another way, such as with PGP or in key groups, which updatekeys could drop
+// without the age keys showing it.
 func recipients(dir string) ([]string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, File))
 	if err != nil {
 		return nil, err
 	}
 	var doc struct {
-		SOPS struct {
-			Age []struct {
-				Recipient string `json:"recipient"`
-			} `json:"age"`
-		} `json:"sops"`
+		SOPS map[string]json.RawMessage `json:"sops"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("%s: %w", File, err)
 	}
-	keys := make([]string, 0, len(doc.SOPS.Age))
-	for _, key := range doc.SOPS.Age {
+	var listed []struct {
+		Recipient string `json:"recipient"`
+	}
+	for field, raw := range doc.SOPS {
+		var list []json.RawMessage
+		if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
+			continue
+		}
+		if field != "age" {
+			return nil, fmt.Errorf("%s can be read with %s, which aqt-rig does not manage; change its keys with sops yourself", File, field)
+		}
+		if err := json.Unmarshal(raw, &listed); err != nil {
+			return nil, fmt.Errorf("%s: %w", File, err)
+		}
+	}
+	keys := make([]string, 0, len(listed))
+	for _, key := range listed {
 		keys = append(keys, key.Recipient)
 	}
 	return keys, nil

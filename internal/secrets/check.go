@@ -65,7 +65,8 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 	if loaded.Names == nil {
 		return report, nil
 	}
-	return report, t.checkValues(ctx, &report, loaded.Names, len(stored) > 0)
+	err = t.checkValues(ctx, &report, loaded.Names, len(stored) > 0)
+	return report, err
 }
 
 // checkValues checks the stored values against the schema, or, with none stored, that the

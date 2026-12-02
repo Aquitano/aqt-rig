@@ -174,7 +174,7 @@ aqt-rig secret allow <public-key>     # on a machine that can decrypt: allow the
 aqt-rig secret check                  # every name declared; with a key, every value typed
 ```
 
-The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`, and `status` need only `sops` on the tool path; `set` and `check` also need `varlock`. `apply` never asks for a name `.env.schema` declares; store it with `secret set`. A machine that cannot decrypt prints a `secrets` warning, and files that use a shared name with no value here wait, even where the template gives a default. Without a key, `check` checks the names and warns that the values went unchecked; a CI job that should check types needs a key that `secret allow` let in. No `secret` command commits; commit and push `.sops.yaml` and `secrets.sops.json` yourself.
+The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`, and `status` need only `sops` on the tool path; `set` and `check` also need `varlock`. `apply` never asks for a name `.env.schema` declares; store it with `secret set`. A machine that cannot decrypt prints a `secrets` warning, and files that use a shared name with no value here wait, even where the template gives a default. Without a key, `check` checks the names and warns that the values went unchecked; a CI job that should check types needs a key that `secret allow` let in. No `secret` command commits; commit and push `.env.schema`, `.sops.yaml`, and `secrets.sops.json` yourself.
 
 ## Generated files
 
