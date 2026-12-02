@@ -4,12 +4,14 @@ package skills
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/links"
 )
 
@@ -29,8 +31,25 @@ type Profiles struct {
 	Requires map[string]string
 }
 
-// LoadProfiles reads skill-profiles.json. Every top-level key except requires is an agent.
-func LoadProfiles(repo string) (Profiles, error) {
+// Load plans the skill links that skill-profiles.json asks for, with the commands skills need
+// looked up on the tool path. A repo without the file has nothing to link.
+func Load(home, repo string, getenv func(string) string) (Plan, error) {
+	profiles, err := loadProfiles(repo)
+	if errors.Is(err, os.ErrNotExist) {
+		return Plan{}, nil
+	}
+	if err != nil {
+		return Plan{}, err
+	}
+	path := command.ToolPath(home, getenv)
+	return MakePlan(home, repo, profiles, func(program string) bool {
+		_, found := command.Find(program, path, getenv)
+		return found
+	})
+}
+
+// loadProfiles reads skill-profiles.json. Every top-level key except requires is an agent.
+func loadProfiles(repo string) (Profiles, error) {
 	file := filepath.Join(repo, filepath.FromSlash(ProfilesFile))
 	data, err := os.ReadFile(file)
 	if err != nil {

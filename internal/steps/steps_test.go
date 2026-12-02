@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 )
@@ -124,10 +125,10 @@ func TestStepsSeeTheRepoAndTheToolPath(t *testing.T) {
 	if tool, _ := os.ReadFile(filepath.Join(dir, "tool")); len(tool) == 0 {
 		t.Error("a tool in ~/.local/bin is not on the steps' path")
 	}
-	if !steps.LookPath("aqt-rig-test-tool", steps.ToolPath(r.Home, os.Getenv), os.Getenv) {
-		t.Error("LookPath does not search the tool path")
+	if _, found := command.Find("aqt-rig-test-tool", command.ToolPath(r.Home, os.Getenv), os.Getenv); !found {
+		t.Error("Find does not search the tool path")
 	}
-	if steps.LookPath("aqt-rig-test-tool", os.Getenv("PATH"), os.Getenv) {
+	if _, found := command.Find("aqt-rig-test-tool", os.Getenv("PATH"), os.Getenv); found {
 		t.Error("the tool was found without the tool path")
 	}
 }

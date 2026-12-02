@@ -1,5 +1,6 @@
-// Package command runs the programs aqt-rig hands work to: the scheduler and the package
-// managers. Everything that runs them takes a Runner, so tests see the exact commands.
+// Package command starts the programs aqt-rig runs: it finds them on the tool path, ends a
+// program's whole process tree at its deadline, and reports a failure as an Error. The scheduler
+// and the package managers run through a Runner, so tests see the exact commands.
 package command
 
 import (
@@ -7,12 +8,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
-
-	"github.com/Aquitano/aqt-rig/internal/steps"
+	"time"
 )
+
+// OutputWait bounds the wait for a program's output after it ends, since a child such as ssh
+// can keep its pipes open.
+const OutputWait = 5 * time.Second
 
 // Runner runs a program and returns what it wrote to standard output.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -21,13 +27,23 @@ type Runner func(ctx context.Context, name string, args ...string) ([]byte, erro
 var ErrNotFound = exec.ErrNotFound
 
 // Error is a program that ran and did not succeed, or did not start. Code is its exit code, or
-// -1 when it did not start.
+// -1 when it did not start or was stopped.
 type Error struct {
 	Name   string
 	Args   []string
 	Code   int
 	Stderr string
 	Err    error
+}
+
+// NewError is the Error of name run with args, which ended in err after writing stderr.
+func NewError(name string, args []string, stderr string, err error) *Error {
+	code := -1
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		code = exit.ExitCode()
+	}
+	return &Error{Name: name, Args: args, Code: code, Stderr: strings.TrimSpace(stderr), Err: err}
 }
 
 func (e *Error) Error() string {
@@ -49,28 +65,21 @@ func Exited(err error) bool {
 // Real runs programs from the home folder, found on the extended tool path, so a timer finds
 // mise and Homebrew where a terminal does.
 func Real(home string, getenv func(string) string, environ []string) Runner {
-	path := steps.ToolPath(home, getenv)
+	path := ToolPath(home, getenv)
 	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		program, err := find(name, path, getenv)
 		if err != nil {
-			return nil, &Error{Name: name, Args: args, Code: -1, Err: err}
+			return nil, NewError(name, args, "", err)
 		}
 		cmd := exec.CommandContext(ctx, program, args...)
 		cmd.Dir = home
-		cmd.Env = steps.WithEnv(environ, map[string]string{"PATH": path})
+		cmd.Env = WithEnv(environ, map[string]string{"PATH": path})
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err = steps.Exec(ctx, cmd)
-		out := stdout.Bytes()
-		if err == nil {
-			return out, nil
+		if err := Exec(ctx, cmd); err != nil {
+			return stdout.Bytes(), NewError(name, args, stderr.String(), err)
 		}
-		code := -1
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			code = exit.ExitCode()
-		}
-		return out, &Error{Name: name, Args: args, Code: code, Stderr: strings.TrimSpace(stderr.String()), Err: err}
+		return stdout.Bytes(), nil
 	}
 }
 
@@ -79,8 +88,104 @@ func find(name, path string, getenv func(string) string) (string, error) {
 	if filepath.IsAbs(name) {
 		return name, nil
 	}
-	if found, ok := steps.Find(name, path, getenv); ok {
+	if found, ok := Find(name, path, getenv); ok {
 		return found, nil
 	}
 	return "", fmt.Errorf("%s is not on the tool path: %w", name, ErrNotFound)
+}
+
+// Exec runs cmd, made by exec.CommandContext from ctx. When ctx has a deadline, its end stops
+// every process cmd started, also while a child still holds the output after cmd exited, and
+// the wait for output stops OutputWait after cmd ends. Without a deadline cmd runs as it is: a
+// process group of its own would lose Ctrl-C and the terminal.
+func Exec(ctx context.Context, cmd *exec.Cmd) error {
+	if _, bound := ctx.Deadline(); !bound {
+		return cmd.Run()
+	}
+	cmd.WaitDelay = OutputWait
+	return runTree(ctx, cmd)
+}
+
+// waitTree waits for a started cmd whose Cancel ends its whole tree. exec stops watching ctx
+// once cmd itself exits, so a context that ends while a child holds the output calls Cancel
+// here, and cmd counts as stopped, whatever its own exit code was.
+func waitTree(ctx context.Context, cmd *exec.Cmd) error {
+	stop := context.AfterFunc(ctx, func() { _ = cmd.Cancel() })
+	err := cmd.Wait()
+	if !stop() {
+		return ctx.Err()
+	}
+	return err
+}
+
+// ToolPath is PATH with the bin folders installers add to shell profiles in front, so a tool
+// installed by an earlier step is found the same way from a terminal and from a timer.
+func ToolPath(home string, getenv func(string) string) string {
+	local := getenv("LOCALAPPDATA")
+	if local == "" {
+		local = home
+	}
+	candidates := []string{
+		"/opt/homebrew/bin",
+		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".local", "share", "mise", "shims"),
+		filepath.Join(local, "mise", "shims"),
+		filepath.Join(local, "Microsoft", "WinGet", "Links"),
+		"C:/Program Files/PowerShell/7",
+		"/usr/local/bin",
+		"/home/linuxbrew/.linuxbrew/bin",
+	}
+	var found []string
+	for _, dir := range candidates {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			found = append(found, filepath.FromSlash(dir))
+		}
+	}
+	return strings.Join(append(found, getenv("PATH")), string(os.PathListSeparator))
+}
+
+// Find looks a command up on a PATH-style list, honouring PATHEXT on Windows.
+func Find(command, path string, getenv func(string) string) (string, bool) {
+	extensions := []string{""}
+	if runtime.GOOS == "windows" {
+		extensions = append(extensions, strings.Split(strings.ToLower(getenv("PATHEXT")), ";")...)
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" {
+			continue
+		}
+		for _, ext := range extensions {
+			candidate := filepath.Join(dir, command+ext)
+			info, err := os.Stat(candidate)
+			if err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) {
+				return candidate, true
+			}
+		}
+	}
+	return "", false
+}
+
+// WithEnv replaces or adds variables; names compare without case on Windows.
+func WithEnv(environ []string, set map[string]string) []string {
+	same := func(a, b string) bool {
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(a, b)
+		}
+		return a == b
+	}
+	out := make([]string, 0, len(environ)+len(set))
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		replaced := false
+		for key := range set {
+			replaced = replaced || same(name, key)
+		}
+		if !replaced {
+			out = append(out, entry)
+		}
+	}
+	for key, value := range set {
+		out = append(out, key+"="+value)
+	}
+	return out
 }

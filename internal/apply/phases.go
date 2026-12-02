@@ -1,9 +1,7 @@
 package apply
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -194,16 +192,7 @@ func describeLink(result links.Result, dryRun bool) (Level, string) {
 }
 
 func (r *run) skills() {
-	profiles, err := skills.LoadProfiles(r.env.Repo)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	var plan skills.Plan
-	if err == nil {
-		plan, err = skills.MakePlan(r.env.Home, r.env.Repo, profiles, func(command string) bool {
-			return steps.LookPath(command, steps.ToolPath(r.env.Home, r.env.Getenv), r.env.Getenv)
-		})
-	}
+	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Getenv)
 	if err != nil {
 		r.print(Fail, "skills", err.Error())
 		r.fail("skills")

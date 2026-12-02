@@ -4,8 +4,6 @@ package status
 
 import (
 	"context"
-	"errors"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -14,7 +12,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/steps"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -438,16 +435,7 @@ func collectFiles(env Env, store state.Store, st state.State, plan config.Plan) 
 }
 
 func collectSkills(env Env) Skills {
-	profiles, err := skills.LoadProfiles(env.Repo)
-	if errors.Is(err, os.ErrNotExist) {
-		return Skills{}
-	}
-	var plan skills.Plan
-	if err == nil {
-		plan, err = skills.MakePlan(env.Home, env.Repo, profiles, func(command string) bool {
-			return steps.LookPath(command, steps.ToolPath(env.Home, env.Getenv), env.Getenv)
-		})
-	}
+	plan, err := skills.Load(env.Home, env.Repo, env.Getenv)
 	if err != nil {
 		return Skills{Error: err.Error()}
 	}

@@ -14,38 +14,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
 const (
 	timeout        = time.Minute
 	networkTimeout = 2 * time.Minute
-	// waitDelay bounds the wait for output after git is killed, since a child such as ssh can
-	// keep its pipes open.
-	waitDelay = 5 * time.Second
 )
-
-// Error is a git command that did not succeed. Code is git's exit code, or -1 when git did not
-// start or was stopped by the timeout.
-type Error struct {
-	Args   []string
-	Code   int
-	Stderr string
-	Err    error
-}
-
-func (e *Error) Error() string {
-	text := fmt.Sprintf("git %s: %v", strings.Join(e.Args, " "), e.Err)
-	if e.Stderr != "" {
-		text += ": " + e.Stderr
-	}
-	return text
-}
-
-func (e *Error) Unwrap() error { return e.Err }
 
 // Message is what git said, or the error when it said nothing.
 func Message(err error) string {
-	var gitErr *Error
+	var gitErr *command.Error
 	if errors.As(err, &gitErr) && gitErr.Stderr != "" {
 		return gitErr.Stderr
 	}
@@ -54,7 +34,7 @@ func Message(err error) string {
 
 // ExitCode is git's exit code when err is a git command that ran and failed, and -1 otherwise.
 func ExitCode(err error) int {
-	var gitErr *Error
+	var gitErr *command.Error
 	if errors.As(err, &gitErr) {
 		return gitErr.Code
 	}
@@ -97,21 +77,17 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "--no-optional-locks"}, args...)...)
 	cmd.Env = append(append(append(os.Environ(), quietEnv...), r.env...), extra...)
-	cmd.WaitDelay = waitDelay
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	cmd.WaitDelay = command.OutputWait
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
 	if err == nil {
-		return out, nil
+		return stdout.Bytes(), nil
 	}
-	code := -1
-	var exit *exec.ExitError
 	if ctx.Err() != nil {
 		err = fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
-	} else if errors.As(err, &exit) {
-		code = exit.ExitCode()
 	}
-	return out, &Error{Args: args, Code: code, Stderr: strings.TrimSpace(stderr.String()), Err: err}
+	return stdout.Bytes(), command.NewError("git", args, stderr.String(), err)
 }
 
 func (r Repo) text(ctx context.Context, args ...string) (string, error) {
@@ -398,19 +374,13 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 	args := []string{"clone", "--end-of-options", url, dir}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = env
-	cmd.WaitDelay = waitDelay
+	cmd.WaitDelay = command.OutputWait
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, progress, io.MultiWriter(progress, &stderr)
-	err := cmd.Run()
-	if err == nil {
-		return nil
+	if err := cmd.Run(); err != nil {
+		return command.NewError("git", args, stderr.String(), err)
 	}
-	code := -1
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		code = exit.ExitCode()
-	}
-	return &Error{Args: args, Code: code, Stderr: strings.TrimSpace(stderr.String()), Err: err}
+	return nil
 }
 
 // networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a

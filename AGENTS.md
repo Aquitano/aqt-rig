@@ -35,7 +35,7 @@ internal/sync      the sync rules
 internal/status    collecting the status and rendering it
 internal/upgrade   package upgrades
 internal/timer     systemd, launchd and Task Scheduler
-internal/command   the one way to run the scheduler and the package managers, replaced in tests
+internal/command   starting programs: the tool path, a deadline that ends the whole process tree, one error type; the Runner tests replace
 internal/lock      one run at a time
 sim/sim.py         the Python model the sync and apply rules were proven on
 examples/config-repo  the README's example config repo; config and cli tests load it

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
@@ -87,31 +88,7 @@ func (r Runner) run(ctx context.Context, step config.Step, dryRun bool) Result {
 
 var errNoBash = errors.New("bash is required to run install steps")
 
-// Exec runs cmd, made by exec.CommandContext from ctx. When ctx has a deadline, its end stops
-// every process cmd started, also while a child still holds the output after cmd exited, and
-// the wait for output stops 5 seconds after cmd ends. Without a deadline cmd runs as it is: a
-// process group of its own would lose Ctrl-C and the terminal.
-func Exec(ctx context.Context, cmd *exec.Cmd) error {
-	if _, bound := ctx.Deadline(); !bound {
-		return cmd.Run()
-	}
-	cmd.WaitDelay = 5 * time.Second
-	return runTree(ctx, cmd)
-}
-
-// waitTree waits for a started cmd whose Cancel ends its whole tree. exec stops watching ctx
-// once cmd itself exits, so a context that ends while a child holds the output calls Cancel
-// here, and cmd counts as stopped, whatever its own exit code was.
-func waitTree(ctx context.Context, cmd *exec.Cmd) error {
-	stop := context.AfterFunc(ctx, func() { _ = cmd.Cancel() })
-	err := cmd.Wait()
-	if !stop() {
-		return ctx.Err()
-	}
-	return err
-}
-
-func (r Runner) shell(ctx context.Context, limit time.Duration, command, dir string, stdout, stderr io.Writer) error {
+func (r Runner) shell(ctx context.Context, limit time.Duration, script, dir string, stdout, stderr io.Writer) error {
 	bash, err := Bash()
 	if err != nil {
 		return errNoBash
@@ -121,15 +98,15 @@ func (r Runner) shell(ctx context.Context, limit time.Duration, command, dir str
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	cmd := exec.CommandContext(ctx, bash, "-c", command)
+	cmd := exec.CommandContext(ctx, bash, "-c", script)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.Env = WithEnv(r.Environ, map[string]string{
-		"PATH":     ToolPath(r.Home, r.Getenv),
+	cmd.Env = command.WithEnv(r.Environ, map[string]string{
+		"PATH":     command.ToolPath(r.Home, r.Getenv),
 		"DOTFILES": r.Repo,
 		"HOME":     r.Home,
 	})
-	err = Exec(ctx, cmd)
+	err = command.Exec(ctx, cmd)
 	if err != nil && limit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
 	}
@@ -151,84 +128,6 @@ func Bash() (string, error) {
 		}
 	}
 	return exec.LookPath("bash")
-}
-
-// ToolPath is PATH with the bin folders installers add to shell profiles in front, so a tool
-// installed by an earlier step is found the same way from a terminal and from a timer.
-func ToolPath(home string, getenv func(string) string) string {
-	local := getenv("LOCALAPPDATA")
-	if local == "" {
-		local = home
-	}
-	candidates := []string{
-		"/opt/homebrew/bin",
-		filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".local", "share", "mise", "shims"),
-		filepath.Join(local, "mise", "shims"),
-		filepath.Join(local, "Microsoft", "WinGet", "Links"),
-		"C:/Program Files/PowerShell/7",
-		"/usr/local/bin",
-		"/home/linuxbrew/.linuxbrew/bin",
-	}
-	var found []string
-	for _, dir := range candidates {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			found = append(found, filepath.FromSlash(dir))
-		}
-	}
-	return strings.Join(append(found, getenv("PATH")), string(os.PathListSeparator))
-}
-
-// LookPath finds a command on a PATH-style list, honouring PATHEXT on Windows.
-func LookPath(command, path string, getenv func(string) string) bool {
-	_, found := Find(command, path, getenv)
-	return found
-}
-
-// Find is LookPath that also says where the command is.
-func Find(command, path string, getenv func(string) string) (string, bool) {
-	extensions := []string{""}
-	if runtime.GOOS == "windows" {
-		extensions = append(extensions, strings.Split(strings.ToLower(getenv("PATHEXT")), ";")...)
-	}
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
-			continue
-		}
-		for _, ext := range extensions {
-			candidate := filepath.Join(dir, command+ext)
-			info, err := os.Stat(candidate)
-			if err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) {
-				return candidate, true
-			}
-		}
-	}
-	return "", false
-}
-
-// WithEnv replaces or adds variables; names compare without case on Windows.
-func WithEnv(environ []string, set map[string]string) []string {
-	same := func(a, b string) bool {
-		if runtime.GOOS == "windows" {
-			return strings.EqualFold(a, b)
-		}
-		return a == b
-	}
-	out := make([]string, 0, len(environ)+len(set))
-	for _, entry := range environ {
-		name, _, _ := strings.Cut(entry, "=")
-		replaced := false
-		for key := range set {
-			replaced = replaced || same(name, key)
-		}
-		if !replaced {
-			out = append(out, entry)
-		}
-	}
-	for key, value := range set {
-		out = append(out, key+"="+value)
-	}
-	return out
 }
 
 var safe = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
