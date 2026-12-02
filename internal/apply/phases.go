@@ -78,6 +78,8 @@ func describeFile(o generated.Outcome, dryRun bool) (Level, string) {
 		return OK, would(dryRun, "would be replaced with the template", "replaced with the template")
 	case generated.BrokenLive:
 		return Fail, "not valid JSON, kept; retried next run"
+	case generated.Unreadable:
+		return Fail, "cannot be read, kept; retried next run"
 	case generated.NeedsValues:
 		return Fail, "waits for " + joined(o.Missing) + "; run aqt-rig apply in a terminal or add them to secrets.yaml"
 	case generated.BrokenTemplate:

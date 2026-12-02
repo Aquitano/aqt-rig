@@ -82,6 +82,7 @@ Makes this machine match the checkout as it is. No git.
   - Both changed, other file: keep it, report that a template update is waiting.
   - JSON values are compared by type as well as value: `true` and `1` differ. Numbers compare as written, never as floating point, so `9007199254740992` and `9007199254740993` differ, and so do `1` and `1.0`.
   - A live JSON file that does not parse is kept as it is. The failure is recorded and retried on the next run.
+  - A live file or a base that cannot be read, for example for lack of permission, is kept as it is and reported with the reason. The failure is recorded and retried on the next run.
   - A file is written to a temporary file beside it and renamed into place, so a write that is cut off leaves the old file whole.
   - If an app replaced a link `aqt-rig` recorded with a real file, that file is the live version: `aqt-rig` moves it into `out/`, restores the link, and treats it as an app edit. A link it never recorded is not adopted this way. (Not tested.)
   - `--overwrite <file>` replaces named files with the template. There is no blanket `--yes`.

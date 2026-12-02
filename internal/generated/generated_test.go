@@ -168,6 +168,22 @@ func TestBrokenLiveJSON(t *testing.T) {
 	}
 }
 
+func TestALiveFileThatCannotBeReadIsKeptAndNotCalledBrokenJSON(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	live := filepath.Join(m.repo, generated.OutDir, "claude-settings.json")
+	if err := os.Remove(live); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := m.apply()["claude-settings.json"]
+	if info, err := os.Stat(live); got.State != generated.Unreadable || got.Err == nil || err != nil || !info.IsDir() {
+		t.Errorf("a live file that cannot be read: %v, %v; still in place: %v", got.State, got.Err, err)
+	}
+}
+
 // Scenario 26 of sim/sim.py.
 func TestJSONTypes(t *testing.T) {
 	m := newMachine(t)

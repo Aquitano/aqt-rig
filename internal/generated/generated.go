@@ -49,6 +49,8 @@ const (
 	NeedsValues
 	// BrokenTemplate: the template has a syntax error, or a JSON template renders invalid JSON.
 	BrokenTemplate
+	// Unreadable: the live file or the base cannot be read. The file is kept, and the run fails.
+	Unreadable
 )
 
 // File is one generated file of a plan.
@@ -136,11 +138,11 @@ func plan(env Env, file File) Outcome {
 	path, adopt := livePath(env, file)
 	live, hasLive, err := read(path)
 	if err != nil {
-		return Outcome{File: file, Adopt: adopt, State: BrokenLive, Err: err}
+		return Outcome{File: file, Adopt: adopt, State: Unreadable, Err: err}
 	}
 	base, hasBase, err := env.Store.Base(file.Name)
 	if err != nil {
-		return Outcome{File: file, Adopt: adopt, State: BrokenLive, Err: err}
+		return Outcome{File: file, Adopt: adopt, State: Unreadable, Err: err}
 	}
 	out := Decide(Input{
 		JSON:      strings.HasSuffix(file.Target, ".json"),
