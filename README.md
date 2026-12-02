@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="aqt-rig. Machines as code. Dotfiles, install steps and agent skills for Linux, macOS and Windows in one git repo." width="100%">
+  <img src="docs/assets/banner.svg" alt="aqt-rig. Machines as code. Dotfiles, tools and agent skills for Linux, macOS and Windows. A ginger cat sleeps in the corner." width="100%">
 </p>
 
 <p align="center">
@@ -28,13 +28,11 @@ git remote add origin <git-url> && git push -u origin main
 aqt-rig init
 ```
 
-Every other machine clones it with `init`:
+Every other machine clones it with `init`. `init` clones the repo, runs install steps, renders templates, links dotfiles and agent skills, and registers an hourly timer.
 
 <p align="center">
-  <img src="docs/assets/init.svg" alt="aqt-rig init clones the repo into ~/.dotfiles, applies the lin profile, creates ~/.gitconfig and ~/.editorconfig links, links two skills into each agent folder, and schedules aqt-rig-sync every hour." width="100%">
+  <img src="docs/assets/commands.svg" alt="The main aqt-rig commands: new starts a config repo from the example, init clones the repo and sets the machine up, apply installs tools, renders templates and links dotfiles and skills, sync pulls, pushes your skills and applies every hour, status shows what the machine is missing or stuck on, diff compares generated files with their templates, and upgrade updates mise and Homebrew tools within their pins." width="100%">
 </p>
-
-`init` clones the repo, runs install steps, renders templates, links dotfiles and agent skills, and registers an hourly timer.
 
 ---
 
