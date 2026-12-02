@@ -16,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
@@ -222,6 +223,38 @@ func TestAnApplyThatCannotStartIsAnError(t *testing.T) {
 	result := m.mac.sync()
 	if result.State != state.SyncError || result.Apply == nil || result.Apply.Error == "" || m.mac.state().Apply.Error == "" {
 		t.Errorf("an apply that stops before it finishes: %s, %+v", reason(result), result.Apply)
+	}
+}
+
+func TestAFolderWithoutASkillFileIsNeitherCommittedNorPushed(t *testing.T) {
+	pc := setup(t).pc
+	cache, draft := skills+"/.cache/index.json", skills+"/draft/notes.md"
+	pc.write(cache, "{}\n")
+	pc.write(draft, "not a skill yet\n")
+	result := pc.sync()
+	if len(result.Committed) > 0 || result.Pushed > 0 || pc.tryGit("cat-file", "-e", "origin/main:"+cache) == nil {
+		t.Errorf("a folder without SKILL.md was committed or pushed: %+v", result)
+	}
+	want := []state.Waiting{{Path: cache, Why: state.WaitOutside}, {Path: draft, Why: state.WaitOutside}}
+	if !reflect.DeepEqual(result.Waiting, want) {
+		t.Errorf("waiting %+v, want %+v", result.Waiting, want)
+	}
+	env := pc.applyEnv()
+	s, err := status.Collect(context.Background(), status.Env{Home: pc.home, Repo: pc.repo, OS: env.OS, Profile: env.Profile, Getenv: env.Getenv, Now: env.Now})
+	if err != nil || s.Waiting.OutsideSkills != 2 || len(s.Waiting.OwnSkillsReady) > 0 {
+		t.Errorf("status shows %+v, %v", s.Waiting, err)
+	}
+}
+
+func TestAnOwnerCommitOfAFolderWithoutASkillFileHoldsThePush(t *testing.T) {
+	pc := setup(t).pc
+	tool := skills + "/tool-state/state.json"
+	pc.write(tool, "{}\n")
+	pc.commitAll("chore: tool state")
+	pc.write(ownA, "own-a PC\n")
+	result := pc.sync()
+	if result.Pushed > 0 || result.Held != 2 || !reflect.DeepEqual(result.HeldBy, []string{tool}) || pc.tryGit("cat-file", "-e", "origin/main:"+tool) == nil {
+		t.Errorf("a commit of a folder without SKILL.md was pushed: %+v", result)
 	}
 }
 

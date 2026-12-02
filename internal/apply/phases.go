@@ -263,6 +263,11 @@ func (r *run) ownSkills() {
 	if err != nil {
 		return
 	}
+	committed, err := git.Repo{Dir: r.env.Repo}.FoldersWith(r.ctx, git.Head(r.ctx, r.env.Repo), config.SkillFile, scope.Dirs)
+	if err != nil {
+		return
+	}
+	scope.AddSkills(committed)
 	uncommitted, err := git.Uncommitted(r.ctx, r.env.Repo)
 	if err != nil {
 		return

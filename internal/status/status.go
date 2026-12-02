@@ -356,7 +356,7 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error
 	if err != nil {
 		return err
 	}
-	scope, err := sync.ScopeAt(ctx, repo, rig, r.Head)
+	scope, err := sync.PushScope(ctx, repo, rig, tracking, r.Head)
 	if err != nil {
 		return err
 	}
@@ -371,7 +371,7 @@ func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time
 		w.Error = err.Error()
 		return w
 	}
-	scope, err := config.NewScope(repo.Dir, rig)
+	scope, err := sync.ScopeAt(ctx, repo, rig, git.Head(ctx, repo.Dir))
 	if err != nil {
 		w.Error = err.Error()
 		return w

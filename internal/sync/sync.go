@@ -183,7 +183,7 @@ func (r *run) commit() error {
 	if err != nil {
 		return err
 	}
-	scope, err := config.NewScope(r.env.Apply.Repo, r.rig)
+	scope, err := ScopeAt(r.ctx, r.repo, r.rig, git.Head(r.ctx, r.repo.Dir))
 	if err != nil {
 		return err
 	}
@@ -391,7 +391,7 @@ func (r *run) push() error {
 	for _, folder := range r.planned {
 		touched = append(touched, folder+"/")
 	}
-	scope, err := r.scopeAfterUpdate()
+	scope, err := r.scopeAfterUpdate(upstream)
 	if err != nil {
 		return err
 	}
@@ -424,22 +424,40 @@ func (r *run) push() error {
 // scopeAfterUpdate reads rig.yaml again, since the update may have changed sync.commit or
 // sync.manifest. A dry run's working tree has not moved, so it keeps the rig.yaml it started
 // with.
-func (r *run) scopeAfterUpdate() (config.Scope, error) {
+func (r *run) scopeAfterUpdate(upstream string) (config.Scope, error) {
 	rig, err := config.LoadRig(r.env.Apply.Repo)
 	if err != nil {
 		return config.Scope{}, err
 	}
-	return ScopeAt(r.ctx, r.repo, rig, r.target)
+	return PushScope(r.ctx, r.repo, rig, upstream, r.target)
 }
 
-// ScopeAt is the scope push judges by: a skill is copied when the manifest lists it in the
-// working tree or in the commit rev.
-func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, rev string) (config.Scope, error) {
+// ScopeAt is the scope of the working tree, with the skill folders at revs added, so that a
+// skill deleted since one of them still counts.
+func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, revs ...string) (config.Scope, error) {
 	scope, err := config.NewScope(repo.Dir, rig)
 	if err != nil {
 		return config.Scope{}, err
 	}
-	data, ok, err := repo.Show(ctx, rev, rig.Sync.Manifest)
+	for _, rev := range revs {
+		folders, err := repo.FoldersWith(ctx, rev, config.SkillFile, scope.Dirs)
+		if err != nil {
+			return config.Scope{}, err
+		}
+		scope.AddSkills(folders)
+	}
+	return scope, nil
+}
+
+// PushScope is the scope push judges the commits from..to by: a skill folder holds SKILL.md in
+// the working tree or at either end, and a skill is copied when the manifest lists it in the
+// working tree or at to.
+func PushScope(ctx context.Context, repo git.Repo, rig config.Rig, from, to string) (config.Scope, error) {
+	scope, err := ScopeAt(ctx, repo, rig, from, to)
+	if err != nil {
+		return config.Scope{}, err
+	}
+	data, ok, err := repo.Show(ctx, to, rig.Sync.Manifest)
 	if err != nil || !ok {
 		return scope, err
 	}

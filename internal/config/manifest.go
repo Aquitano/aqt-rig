@@ -10,24 +10,67 @@ import (
 	"strings"
 )
 
+// SkillFile is the file that makes a folder directly under a sync.commit folder a skill.
+const SkillFile = "SKILL.md"
+
 // Scope is what sync may commit and push by itself: the files of own skills, which are the
 // skill folders under the sync.commit folders that the manifest does not list as copied.
 type Scope struct {
 	Dirs   []string
 	Copied map[string]bool
+	// Skills are the slash paths of the folders that hold SkillFile in the working tree, or at a
+	// revision whose folders were added with AddSkills.
+	Skills map[string]bool
 }
 
-// NewScope reads the manifest in the working tree.
+// NewScope reads the manifest and the skill folders in the working tree.
 func NewScope(repo string, rig Rig) (Scope, error) {
 	copied, err := CopiedSkills(repo, rig)
 	if err != nil {
 		return Scope{}, err
 	}
-	dirs := make([]string, 0, len(rig.Sync.Commit))
+	scope := Scope{Copied: copied, Skills: map[string]bool{}}
 	for _, dir := range rig.Sync.Commit {
-		dirs = append(dirs, path.Clean(strings.Trim(dir, "/")))
+		dir = path.Clean(strings.Trim(dir, "/"))
+		scope.Dirs = append(scope.Dirs, dir)
+		if err := scope.addWorkingTreeSkills(repo, dir); err != nil {
+			return Scope{}, err
+		}
 	}
-	return Scope{Dirs: dirs, Copied: copied}, nil
+	return scope, nil
+}
+
+func (s Scope) addWorkingTreeSkills(repo, dir string) error {
+	entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(dir)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		folder := dir + "/" + entry.Name()
+		info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(folder), SkillFile))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return err
+		case info.Mode().IsRegular():
+			s.Skills[folder] = true
+		}
+	}
+	return nil
+}
+
+// AddSkills adds the skill folders found at a revision, so that a skill deleted from the
+// working tree still counts.
+func (s Scope) AddSkills(folders []string) {
+	for _, folder := range folders {
+		s.Skills[folder] = true
+	}
 }
 
 // Skill is a skill folder: its name and its slash path in the repo.
@@ -37,13 +80,14 @@ type Skill struct {
 }
 
 // SkillOf finds the skill folder a slash path is in. ok is false for a path outside every
-// sync.commit folder, or directly inside one rather than in a skill folder.
+// skill folder, which includes a folder under a sync.commit folder that holds no SkillFile.
 func (s Scope) SkillOf(file string) (Skill, bool) {
 	for _, dir := range s.Dirs {
 		rest, inDir := strings.CutPrefix(file, dir+"/")
-		name, _, inSkill := strings.Cut(rest, "/")
-		if inDir && inSkill && name != "" {
-			return Skill{Name: name, Folder: dir + "/" + name}, true
+		name, _, inFolder := strings.Cut(rest, "/")
+		folder := dir + "/" + name
+		if inDir && inFolder && s.Skills[folder] {
+			return Skill{Name: name, Folder: folder}, true
 		}
 	}
 	return Skill{}, false

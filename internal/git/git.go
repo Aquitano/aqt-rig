@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -272,6 +273,31 @@ func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool,
 	}
 	data, err = r.run(ctx, "cat-file", "blob", object)
 	return data, err == nil, err
+}
+
+// FoldersWith lists, as slash paths, the folders directly under dirs that hold a regular file
+// called name at rev. An empty rev, which Head gives before the first commit, has none.
+func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) ([]string, error) {
+	if rev == "" || len(dirs) == 0 {
+		return nil, nil
+	}
+	out, err := r.run(ctx, append([]string{"ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev, "--"}, dirs...)...)
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	for _, entry := range splitZ(out) {
+		info, file, ok := strings.Cut(entry, "\t")
+		mode, _, _ := strings.Cut(info, " ")
+		if !ok || (mode != "100644" && mode != "100755") || path.Base(file) != name {
+			continue
+		}
+		folder := path.Dir(file)
+		if slices.Contains(dirs, path.Dir(folder)) {
+			folders = append(folders, folder)
+		}
+	}
+	return folders, nil
 }
 
 // Commit commits paths as they are in the working tree, and nothing else, without signing:

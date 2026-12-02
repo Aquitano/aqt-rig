@@ -95,7 +95,7 @@ Every command takes `--repo PATH`, `--home PATH` and `--no-color`. The repositor
 |---|---|---|
 | `sync.branch` | `main` | The branch sync works on. On any other branch, sync stops as `blocked`. |
 | `sync.every` | `1h` | How often the timer runs sync. At least `1m`. |
-| `sync.commit` | `[common/agents/skills]` | Folders sync may commit by itself. Each folder directly under one is a skill. |
+| `sync.commit` | `[common/agents/skills]` | Folders sync may commit by itself. Each folder directly under one that holds a `SKILL.md` is a skill. |
 | `sync.manifest` | `common/agents/upstream-skills.json` | Lists the skills copied from other repositories. Sync never commits them. |
 | `sync.quiet` | `10m` | Sync commits a skill only after it went this long without a change. |
 | `upgrade.every` | `weekly` | `weekly` runs on Mondays at 10:00, `daily` at 10:00 every day. |
