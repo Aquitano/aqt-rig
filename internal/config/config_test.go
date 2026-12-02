@@ -22,14 +22,20 @@ func write(t *testing.T, root, path, text string) {
 	}
 }
 
+const rigProfiles = `profiles:
+  dev: {os: linux, include: [shared, linux], vars: {key: value, number: 600000, flag: true, word: yes, empty: null, ratio: 1.0}}
+  lin: {os: linux, include: [linux]}
+default:
+  linux: lin
+`
+
 func repo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	write(t, root, "shared/config.yaml", "link: {~/.a: a, ~/.x: x}\ninstall: [{name: one, run: 'true'}]\nclean: ['~']\n")
 	write(t, root, "linux/config.yaml",
 		"link: {~/.b: files/b, ~/.a: other/a}\ngenerate: {~/.c: c.template}\nafter-link: [{name: two, run: 'true', check: 'false'}]\n")
-	write(t, root, "linux/dev.yaml", "os: linux\ninclude: [shared, linux]\nvars: {key: value, number: 600000, flag: true, word: yes, empty: null, ratio: 1.0}\n")
-	write(t, root, "linux/lin.yaml", "os: linux\ninclude: [linux]\n")
+	write(t, root, "rig.yaml", rigProfiles)
 	return root
 }
 
@@ -58,7 +64,7 @@ func TestLoadMergesIncludesInOrderWithPathsFromEachFolder(t *testing.T) {
 	if !reflect.DeepEqual(plan.Clean, []string{"~"}) {
 		t.Errorf("clean = %v", plan.Clean)
 	}
-	wantInputs := []string{"linux/dev.yaml", "shared/config.yaml", "linux/config.yaml", "linux/c.template"}
+	wantInputs := []string{"rig.yaml", "shared/config.yaml", "linux/config.yaml", "linux/c.template"}
 	if !reflect.DeepEqual(plan.Inputs, wantInputs) {
 		t.Errorf("inputs = %v, want %v", plan.Inputs, wantInputs)
 	}
@@ -67,7 +73,7 @@ func TestLoadMergesIncludesInOrderWithPathsFromEachFolder(t *testing.T) {
 func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "real/base/config.yaml", "link: {~/.a: not-yet}\n")
-	write(t, root, "real/base/lin.yaml", "os: linux\ninclude: [base]\n")
+	write(t, root, "real/rig.yaml", "profiles: {lin: {os: linux, include: [base]}}\n")
 	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "repo")); err != nil {
 		t.Fatal(err)
 	}
@@ -101,11 +107,16 @@ func TestLoadErrorsNameTheFile(t *testing.T) {
 		keys    []string
 	}{
 		{name: "unknown folder keys", file: "shared/config.yaml", text: "links: {}\nsteps: []\n", profile: "dev", os: config.Linux, keys: []string{"links", "steps"}},
-		{name: "unknown profile keys", file: "linux/dev.yaml", text: "os: linux\nincludes: [shared]\n", profile: "dev", os: config.Linux, keys: []string{"includes"}},
+		{name: "unknown profile keys", file: "rig.yaml", text: "profiles: {dev: {os: linux, includes: [shared]}}\n", profile: "dev", os: config.Linux, keys: []string{"includes"}},
+		{name: "unknown OS", file: "rig.yaml", text: "profiles: {dev: {os: bsd, include: [shared]}}\n", profile: "dev", os: config.Linux},
+		{name: "include without config.yaml", file: "rig.yaml", text: "profiles: {dev: {os: linux, include: [shared, nothing]}}\n", profile: "dev", os: config.Linux},
+		{name: "default names a missing profile", file: "rig.yaml", text: rigProfiles + "  mac: work\n", profile: "dev", os: config.Linux},
+		{name: "default names a profile for another OS", file: "rig.yaml", text: rigProfiles + "  windows: lin\n", profile: "dev", os: config.Linux},
 		{name: "step without run", file: "shared/config.yaml", text: "install: [{name: one}]\n", profile: "dev", os: config.Linux},
 		{name: "step with an unknown key", file: "shared/config.yaml", text: "install: [{name: one, run: x, when: y}]\n", profile: "dev", os: config.Linux},
-		{name: "profile for another OS", file: "linux/dev.yaml", profile: "dev", os: config.Mac},
-		{name: "unknown profile", profile: "nope", os: config.Linux},
+		{name: "profile for another OS", file: "rig.yaml", profile: "dev", os: config.Mac},
+		{name: "unknown profile", file: "rig.yaml", profile: "nope", os: config.Linux},
+		{name: "no default for this OS", file: "rig.yaml", profile: "", os: config.Mac},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -118,11 +129,7 @@ func TestLoadErrorsNameTheFile(t *testing.T) {
 			if !errors.As(err, &configErr) {
 				t.Fatalf("error = %v, want a *config.Error", err)
 			}
-			wantPath := root
-			if test.file != "" {
-				wantPath = filepath.Join(root, filepath.FromSlash(test.file))
-			}
-			if configErr.Path != wantPath {
+			if wantPath := filepath.Join(root, filepath.FromSlash(test.file)); configErr.Path != wantPath {
 				t.Errorf("path = %s, want %s", configErr.Path, wantPath)
 			}
 			var unknown *config.UnknownKeysError
@@ -137,7 +144,7 @@ func TestChooseProfile(t *testing.T) {
 	root := repo(t)
 	profile, _ := config.ChooseProfile(config.Machine{}, root, config.Linux)
 	if profile != "lin" {
-		t.Errorf("no memory: %s, want the OS default lin", profile)
+		t.Errorf("no memory: %s, want rig.yaml's default lin", profile)
 	}
 	write(t, root, "profile.local", "dev\n")
 	profile, _ = config.ChooseProfile(config.Machine{}, root, config.Linux)
@@ -213,7 +220,11 @@ func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 // The example in the README must load on every OS, and its rig.yaml must spell out the defaults.
 func TestTheExampleConfigRepoLoads(t *testing.T) {
 	repo := filepath.Join("..", "..", "examples", "config-repo")
-	for profile, system := range map[string]config.OS{"lin": config.Linux, "mac": config.Mac, "win": config.Windows} {
+	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
+		profile, err := config.ChooseProfile(config.Machine{}, repo, system)
+		if err != nil {
+			t.Fatal(err)
+		}
 		plan, err := config.Load(repo, profile, system)
 		if err != nil || len(plan.Links) != 1 || len(plan.Templates) != 1 || len(plan.Install) != 1 {
 			t.Errorf("%s: %+v, %v", profile, plan, err)

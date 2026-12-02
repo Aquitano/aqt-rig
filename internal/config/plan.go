@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -36,17 +37,96 @@ func CurrentOS() (OS, error) {
 	return "", fmt.Errorf("unsupported OS: %s", runtime.GOOS)
 }
 
-// DefaultProfile is the profile a machine without a remembered one uses.
-func DefaultProfile(os OS) string {
-	switch os {
-	case Linux:
-		return "lin"
-	case Mac:
-		return "mac"
-	case Windows:
-		return "win"
+func validOS(os OS) bool {
+	return os == Linux || os == Mac || os == Windows
+}
+
+// Profile is one entry of rig.yaml's profiles: an OS and the folders it includes, in order.
+type Profile struct {
+	OS      OS
+	Include []string
+	Vars    map[string]string
+}
+
+// Profiles are the profiles rig.yaml declares, and the one each OS uses by default.
+type Profiles struct {
+	Named   map[string]Profile
+	Default map[OS]string
+}
+
+// LoadProfiles reads the profiles and the defaults in rig.yaml. A repo without rig.yaml has
+// none.
+func LoadProfiles(repo string) (Profiles, error) {
+	profiles := Profiles{Named: map[string]Profile{}, Default: map[OS]string{}}
+	path := filepath.Join(repo, rigFile)
+	if !isFile(path) {
+		return profiles, nil
 	}
-	return ""
+	top, err := readMapping(path, rigKeys...)
+	if err != nil {
+		return Profiles{}, err
+	}
+	named, err := pairs(top["profiles"])
+	if err != nil {
+		return Profiles{}, &Error{path, fmt.Errorf("profiles: %w", err)}
+	}
+	for _, entry := range named {
+		profile, err := readProfile(repo, entry.value)
+		if err != nil {
+			return Profiles{}, &Error{path, fmt.Errorf("profile %s: %w", entry.key, err)}
+		}
+		profiles.Named[entry.key] = profile
+	}
+	defaults, err := pairs(top["default"])
+	if err != nil {
+		return Profiles{}, &Error{path, fmt.Errorf("default: %w", err)}
+	}
+	for _, entry := range defaults {
+		name, err := decode[string](entry.value)
+		if err != nil {
+			return Profiles{}, &Error{path, fmt.Errorf("default %s: %w", entry.key, err)}
+		}
+		os := OS(entry.key)
+		profile, ok := profiles.Named[name]
+		switch {
+		case !validOS(os):
+			return Profiles{}, &Error{path, fmt.Errorf("default: %s is not an OS (linux, mac, windows)", entry.key)}
+		case !ok:
+			return Profiles{}, &Error{path, fmt.Errorf("default %s: no profile is called %s", os, name)}
+		case profile.OS != os:
+			return Profiles{}, &Error{path, fmt.Errorf("default %s: profile %s is for %s", os, name, profile.OS)}
+		}
+		profiles.Default[os] = name
+	}
+	return profiles, nil
+}
+
+func readProfile(repo string, node *yaml.Node) (Profile, error) {
+	spec, err := sub(node, "os", "include", "vars")
+	if err != nil {
+		return Profile{}, err
+	}
+	os, err := decode[OS](spec["os"])
+	if err != nil {
+		return Profile{}, fmt.Errorf("os: %w", err)
+	}
+	if !validOS(os) {
+		return Profile{}, fmt.Errorf("os: %q is none of linux, mac, windows", os)
+	}
+	includes, err := decode[[]string](spec["include"])
+	if err != nil {
+		return Profile{}, fmt.Errorf("include: %w", err)
+	}
+	for _, folder := range includes {
+		if !isFile(filepath.Join(repo, filepath.FromSlash(folder), configFile)) {
+			return Profile{}, fmt.Errorf("include: %s has no %s", folder, configFile)
+		}
+	}
+	vars, err := StringMap(spec["vars"])
+	if err != nil {
+		return Profile{}, fmt.Errorf("vars: %w", err)
+	}
+	return Profile{OS: os, Include: includes, Vars: vars}, nil
 }
 
 // Link asks for Target in the home folder to link to Source, a slash path relative to the repo.
@@ -86,68 +166,31 @@ type Plan struct {
 
 const configFile = "config.yaml"
 
-// Profiles finds the profiles in a repo: the YAML files beside a folder's config.yaml.
-func Profiles(repo string) (map[string]string, error) {
-	matches, err := filepath.Glob(filepath.Join(repo, "*", "*.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	slices.Sort(matches)
-	found := map[string]string{}
-	for _, path := range matches {
-		if filepath.Base(path) == configFile || !isFile(filepath.Join(filepath.Dir(path), configFile)) {
-			continue
-		}
-		name := strings.TrimSuffix(filepath.Base(path), ".yaml")
-		if _, twice := found[name]; twice {
-			return nil, &Error{path, fmt.Errorf("profile %s is defined twice", name)}
-		}
-		found[name] = path
-	}
-	return found, nil
-}
-
 // Load resolves a profile into the plan for a machine running os. An empty os takes the one
 // the profile is for.
 func Load(repo, profile string, os OS) (Plan, error) {
-	profiles, err := Profiles(repo)
+	profiles, err := LoadProfiles(repo)
 	if err != nil {
 		return Plan{}, err
 	}
-	path, ok := profiles[profile]
+	path := filepath.Join(repo, rigFile)
+	if profile == "" {
+		return Plan{}, &Error{path, fmt.Errorf("default names no profile for %s; choose one with aqt-rig init --profile", os)}
+	}
+	spec, ok := profiles.Named[profile]
 	if !ok {
-		names := make([]string, 0, len(profiles))
-		for name := range profiles {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		return Plan{}, &Error{repo, fmt.Errorf("unknown profile %s (available: %s)", profile, strings.Join(names, ", "))}
-	}
-	spec, err := readMapping(path, "os", "include", "vars")
-	if err != nil {
-		return Plan{}, err
-	}
-	declared, err := decode[string](spec["os"])
-	if err != nil {
-		return Plan{}, &Error{path, err}
+		names := slices.Sorted(maps.Keys(profiles.Named))
+		return Plan{}, &Error{path, fmt.Errorf("unknown profile %s (available: %s)", profile, strings.Join(names, ", "))}
 	}
 	if os == "" {
-		os = OS(declared)
+		os = spec.OS
 	}
-	if OS(declared) != os {
-		return Plan{}, &Error{path, fmt.Errorf("profile %s is for %s, not %s", profile, declared, os)}
+	if spec.OS != os {
+		return Plan{}, &Error{path, fmt.Errorf("profile %s is for %s, not %s", profile, spec.OS, os)}
 	}
-	vars, err := StringMap(spec["vars"])
-	if err != nil {
-		return Plan{}, &Error{path, fmt.Errorf("vars: %w", err)}
-	}
-	includes, err := decode[[]string](spec["include"])
-	if err != nil {
-		return Plan{}, &Error{path, fmt.Errorf("include: %w", err)}
-	}
-	b := builder{repo: repo, plan: Plan{Profile: profile, OS: os, Vars: vars}}
+	b := builder{repo: repo, plan: Plan{Profile: profile, OS: os, Vars: spec.Vars}}
 	b.input(path)
-	for _, folder := range includes {
+	for _, folder := range spec.Include {
 		if err := b.include(filepath.Join(repo, filepath.FromSlash(folder))); err != nil {
 			return Plan{}, err
 		}

@@ -201,7 +201,7 @@ func TestCheckFindsUndeclaredUndefinedAndBrokenValues(t *testing.T) {
 	if err := tools.Set(ctx, "DB_PASSWORD", "long enough to pass the type check"); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(tools.Repo, "base", "lin.yaml"), "os: linux\ninclude: [base]\nvars: {editor: vim}\n")
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base], vars: {editor: vim}}}\n")
 	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "generate: {~/.npmrc: npmrc.template}\n")
 	write(t, filepath.Join(tools.Repo, "base", "npmrc.template"), "{{ NPM_AUTH_TOKEN }} {{ editor }} {{ git_email }} {{ typo }} {{ user }}\n")
 	write(t, filepath.Join(tools.Repo, "secrets.yaml.example"), "# Your email\ngit_email:\n")

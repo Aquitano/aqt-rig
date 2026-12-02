@@ -110,7 +110,7 @@ func (r *Report) noteUnread(unread error) bool {
 }
 
 func undefined(repo string, schema []string) ([]Undefined, error) {
-	profiles, err := config.Profiles(repo)
+	profiles, err := config.LoadProfiles(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func undefined(repo string, schema []string) ([]Undefined, error) {
 		return nil, err
 	}
 	var found []Undefined
-	for _, profile := range slices.Sorted(maps.Keys(profiles)) {
+	for _, profile := range slices.Sorted(maps.Keys(profiles.Named)) {
 		plan, err := config.Load(repo, profile, "")
 		if err != nil {
 			return nil, err

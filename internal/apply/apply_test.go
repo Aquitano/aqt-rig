@@ -38,8 +38,7 @@ func newMachine(t *testing.T) *machine {
 		t.Fatal(err)
 	}
 	m := &machine{t: t, home: t.TempDir(), repo: links.Canonical(t.TempDir()), os: system}
-	m.write("common/main.yaml", fmt.Sprintf("os: %s\ninclude: [common]\n", system))
-	m.write("common/other.yaml", fmt.Sprintf("os: %s\ninclude: [common, extra]\n", system))
+	m.write("rig.yaml", fmt.Sprintf("profiles:\n  main: {os: %[1]s, include: [common]}\n  other: {os: %[1]s, include: [common, extra]}\n", system))
 	m.write("common/config.yaml", `clean: ['~']
 link: {~/.tool.conf: tool.conf}
 generate: {~/.gitconfig: gitconfig.template, ~/.config/app/settings.json: settings.json.template}
@@ -523,7 +522,7 @@ func TestApplyRecordsTheCommitItRead(t *testing.T) {
 func TestAnApplyThatStopsReplacesTheLastResult(t *testing.T) {
 	m := newMachine(t)
 	m.apply(apply.Options{})
-	m.write("common/main.yaml", "os: [not an os]\n")
+	m.write("rig.yaml", "profiles: {main: {os: [not an os]}}\n")
 	if _, err := apply.Run(context.Background(), m.env("main"), apply.Options{}); err == nil {
 		t.Fatal("a broken profile applied")
 	}

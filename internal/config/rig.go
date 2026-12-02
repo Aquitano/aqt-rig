@@ -75,14 +75,21 @@ func DefaultRig() Rig {
 	}
 }
 
-// LoadRig reads rig.yaml at the repo root, filling in the default for each missing key.
+const rigFile = "rig.yaml"
+
+// rigKeys are the keys rig.yaml may hold. LoadRig leaves profiles and default to LoadProfiles,
+// so a broken profile stops only what needs a profile.
+var rigKeys = []string{"sync", "upgrade", "profiles", "default"}
+
+// LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
+// missing key.
 func LoadRig(repo string) (Rig, error) {
 	rig := DefaultRig()
-	path := filepath.Join(repo, "rig.yaml")
+	path := filepath.Join(repo, rigFile)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return rig, nil
 	}
-	top, err := readMapping(path, "sync", "upgrade")
+	top, err := readMapping(path, rigKeys...)
 	if err != nil {
 		return Rig{}, err
 	}
@@ -234,7 +241,8 @@ func RepoPath(flag, env string, machine Machine, home string) string {
 }
 
 // ChooseProfile picks the profile machine.yaml remembers, else the one the Python
-// installer remembered in profile.local, else the OS default.
+// installer remembered in profile.local, else rig.yaml's default for os. It is empty when
+// rig.yaml names none, and Load then says so.
 func ChooseProfile(machine Machine, repo string, os OS) (string, error) {
 	if machine.Profile != "" {
 		return machine.Profile, nil
@@ -246,7 +254,11 @@ func ChooseProfile(machine Machine, repo string, os OS) (string, error) {
 	if remembered := strings.TrimSpace(data); remembered != "" {
 		return remembered, nil
 	}
-	return DefaultProfile(os), nil
+	profiles, err := LoadProfiles(repo)
+	if err != nil {
+		return "", err
+	}
+	return profiles.Default[os], nil
 }
 
 // ExpandHome turns a leading ~ into the home folder.

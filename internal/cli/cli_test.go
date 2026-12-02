@@ -34,8 +34,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "USER": "tester"}}
-	f.write(f.repo, "base/"+config.DefaultProfile(system)+".yaml", fmt.Sprintf("os: %s\ninclude: [base]\n", system))
-	f.write(f.repo, "base/work.yaml", fmt.Sprintf("os: %s\ninclude: [base, work]\n", system))
+	f.write(f.repo, "rig.yaml", fmt.Sprintf("profiles:\n  main: {os: %[1]s, include: [base]}\n  work: {os: %[1]s, include: [base, work]}\ndefault: {%[1]s: main}\n", system))
 	f.write(f.repo, "base/config.yaml", "generate: {~/.npmrc: npmrc.template, ~/.gitconfig: gitconfig.template}\n")
 	f.write(f.repo, "work/config.yaml", "install: [{name: broken, check: 'false', run: 'exit 1'}]\n")
 	f.write(f.repo, "base/npmrc.template", "token={{ npm_auth_token }}\n")

@@ -58,15 +58,12 @@ Layout of [examples/config-repo](../examples/config-repo):
 
 ```text
 config-repo/
-├── rig.yaml                     settings for sync and upgrade
+├── rig.yaml                     profiles, and settings for sync and upgrade
 ├── .gitignore                   keeps secrets.yaml out of git
 ├── base/
 │   ├── config.yaml              install steps, links, and generated files
 │   ├── editorconfig             linked to ~/.editorconfig
-│   ├── gitconfig.template       rendered into ~/.gitconfig
-│   ├── lin.yaml                 profile for Linux
-│   ├── mac.yaml                 profile for macOS
-│   └── win.yaml                 profile for Windows
+│   └── gitconfig.template       rendered into ~/.gitconfig
 └── common/agents/
     ├── skill-profiles.json      which agent gets which skills
     ├── upstream-skills.json     skills copied from other repositories
@@ -83,7 +80,7 @@ Machine-local files live outside the repository:
 
 ## `rig.yaml`
 
-`rig.yaml` sits at the repository root. Every key is optional; missing keys use these defaults.
+`rig.yaml` sits at the repository root. It declares the profiles (see [Profiles and folder configs](#profiles-and-folder-configs)). Every other key is optional; missing keys use these defaults.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -97,16 +94,19 @@ Machine-local files live outside the repository:
 
 ## Profiles and folder configs
 
-A folder with `config.yaml` is a folder config; other `.yaml` files in it are profiles named after the file. Each profile sets its OS and ordered `include` list:
+`rig.yaml` declares each profile with its OS, the folders it includes in order, and optional `vars`. `default` names the profile a machine uses for its OS until `aqt-rig init --profile` picks another:
 
 ```yaml
-os: windows          # linux, mac, or windows
-include: [base]
-vars:                # optional values for templates
-  editor: code
+profiles:
+  win: {os: windows, include: [base, windows]}     # os is linux, mac, or windows
+  lin:
+    os: linux
+    include: [base, linux, linux/devbox]           # folders from the repo root, nested ones too
+    vars: {GIT_SIGNING_FORMAT: ssh}                # values for templates
+default: {windows: win, linux: lin}
 ```
 
-Without a remembered profile, a machine uses `lin`, `mac`, or `win` for its OS.
+Every included folder needs a `config.yaml`. Loading a profile fails with an error naming `rig.yaml` when a profile includes a folder without one, or when `default` names a missing profile or a profile for another OS. `sync` still commits, pulls and pushes with such a `rig.yaml`; only its `apply` fails.
 
 `config.yaml` supports five optional keys with folder-relative paths. Later folders in `include` override earlier targets.
 
