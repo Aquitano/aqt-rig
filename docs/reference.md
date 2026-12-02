@@ -25,7 +25,7 @@ mise can also install from GitHub releases:
 mise use -g --pin github:Aquitano/aqt-rig@latest
 ```
 
-Keep `aqt-rig` pinned in mise. The scheduled job invokes the binary by absolute path, and mise installs versions in separate directories, so an unpinned `aqt-rig` moves away during `aqt-rig upgrade`. After upgrading or moving `aqt-rig`, run `aqt-rig timer on` to update the job.
+Keep `aqt-rig` pinned in mise. The scheduled job invokes the binary by absolute path, and mise installs versions in separate directories, so an unpinned `aqt-rig` moves away during `aqt-rig upgrade`. After upgrading or moving `aqt-rig`, run `aqt-rig timer on` to update the job. Until then, `aqt-rig status` shows the timer as `outdated`.
 
 ## Quick start
 
@@ -278,6 +278,8 @@ Stopping a timed-out command ends its child processes too. `sync` always applies
 `aqt-rig status` reads local state without fetching. It prints machine, repository, last sync, waiting files, last apply, generated files, skill links, last upgrade, timer, and log path.
 
 A repo without a remote shows `local only, no remote` on the repo line and `"local_only": true` under `repo` in `--json`. That is healthy, and `--brief` says nothing about it.
+
+The timer line is `on`, `off`, `unknown` with the scheduler's error, or `outdated` when the job is loaded but its files differ from what `aqt-rig timer on` would write now. That happens after an upgrade or a move of the binary, a move of the repository, or a change to `sync.every`. Run `aqt-rig timer on` to schedule the job again.
 
 `aqt-rig status --brief` prints nothing when healthy. It prints one line when sync stopped as `conflict` or `blocked`, when an apply step failed or stopped, or after three `sync.every` intervals of a failing push, a held push with unpushed commits, or no successful sync. Files that wait for values never make it print, since a machine that may not decrypt the shared values waits for them for good; run `aqt-rig status` to see them.
 

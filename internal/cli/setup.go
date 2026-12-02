@@ -154,22 +154,31 @@ func scheduler(sys *System, m machine) (*timer.Scheduler, error) {
 	return timer.New(cmp.Or(sys.Getenv("AQT_RIG_TIMER_NAME"), timer.DefaultName), host, sys.Runner(sys.Home))
 }
 
-func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
+// jobSpec is the job `timer on` schedules now, which status compares the scheduled one with.
+func jobSpec(sys *System, m machine) (timer.Spec, error) {
 	rig, err := config.LoadRig(m.repo)
 	if err != nil {
-		return err
+		return timer.Spec{}, err
 	}
 	if sys.Executable == "" {
-		return errors.New("cannot tell where this binary is, so the job could not run it")
+		return timer.Spec{}, errors.New("cannot tell where this binary is, so the job could not run it")
+	}
+	return timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}, nil
+}
+
+func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
+	spec, err := jobSpec(sys, m)
+	if err != nil {
+		return err
 	}
 	s, err := scheduler(sys, m)
 	if err != nil {
 		return err
 	}
-	if err := s.On(ctx, timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}); err != nil {
+	if err := s.On(ctx, spec); err != nil {
 		return err
 	}
-	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(rig.Sync.Every)))
+	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(spec.SyncEvery)))
 	return nil
 }
 

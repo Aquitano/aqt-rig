@@ -247,6 +247,21 @@ func TestTheHomeFlagAndTheTimerNameReachTheJobs(t *testing.T) {
 	}
 }
 
+func TestStatusSaysTheJobIsOutdatedUntilTimerOnSchedulesThisBinary(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.executable = "/opt/aqt-rig/1.0.0/aqt-rig"
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.executable = binary
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     outdated: aqt-rig timer on\n") {
+		t.Errorf("status after the binary moved:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
+		t.Errorf("status after timer on:\n%s", out)
+	}
+}
+
 func TestUpgradeRunsThePackageManagersFromTheHomeFlag(t *testing.T) {
 	f := setup(t)
 	f.machine = newFakeMachine()

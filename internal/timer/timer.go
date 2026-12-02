@@ -5,6 +5,7 @@
 package timer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -150,19 +151,31 @@ func (s *Scheduler) Off(ctx context.Context) (bool, error) {
 	return loaded, nil
 }
 
-// State is on when the job is scheduled and off when it is not.
-func (s *Scheduler) State(ctx context.Context) (status.TimerState, error) {
+// State is off when the job is not scheduled, outdated when it is but its files differ from
+// what On(want) would write, and on otherwise. A nil want is not compared.
+func (s *Scheduler) State(ctx context.Context, want *Spec) (status.TimerState, error) {
 	loaded, err := s.backend.registered(ctx, s.job)
 	switch {
 	case err != nil:
 		return status.TimerUnknown, err
-	case loaded:
-		return status.TimerOn, nil
+	case !loaded:
+		return status.TimerOff, nil
+	case want != nil && !written(s.backend.files(s.job, *want)):
+		return status.TimerOutdated, nil
 	}
-	return status.TimerOff, nil
+	return status.TimerOn, nil
 }
 
-var _ status.Scheduler = (*Scheduler)(nil)
+// written says whether each file holds exactly its data.
+func written(files []file) bool {
+	for _, f := range files {
+		data, err := os.ReadFile(f.path)
+		if err != nil || !bytes.Equal(data, f.data) {
+			return false
+		}
+	}
+	return true
+}
 
 func present(files []file) bool {
 	for _, f := range files {

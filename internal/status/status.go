@@ -212,13 +212,15 @@ type Scheduler interface {
 	State(ctx context.Context) (TimerState, error)
 }
 
-// TimerState is whether the scheduler runs sync.
+// TimerState is whether the scheduler runs sync, and whether it runs what `aqt-rig timer on`
+// would schedule now.
 type TimerState string
 
 const (
-	TimerOn      TimerState = "on"
-	TimerOff     TimerState = "off"
-	TimerUnknown TimerState = "unknown"
+	TimerOn       TimerState = "on"
+	TimerOutdated TimerState = "outdated"
+	TimerOff      TimerState = "off"
+	TimerUnknown  TimerState = "unknown"
 )
 
 // Env is the machine status describes. Upgrades and Scheduler are nil until something

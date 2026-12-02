@@ -287,6 +287,8 @@ func (t text) timer(timer Timer) string {
 	switch timer.State {
 	case TimerOn:
 		return "on"
+	case TimerOutdated:
+		return "outdated: aqt-rig timer on"
 	case TimerOff:
 		return "off: aqt-rig timer on"
 	case TimerUnknown:
