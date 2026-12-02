@@ -68,6 +68,9 @@ func (s Scope) addWorkingTreeSkills(repo, dir string) error {
 // or macOS would also find skill.md.
 func holdsSkillFile(folder string) (bool, error) {
 	entries, err := os.ReadDir(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
