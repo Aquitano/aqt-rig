@@ -47,9 +47,9 @@ A profile selects an OS and an ordered list of folders. When two folders declare
                     │ normal run, or clean inputs        │ unattended +
                     ▼                                    │ uncommitted
 ┌──────────────────────────────────────────┐             │ config/template
-│ load variables (built-ins, secrets.yaml, │             ▼
-│ profile vars); prompt at terminal if any │   ┌─────────────────────────┐
-│ are missing                              │   │ held back               │
+│ load variables: built-ins, decrypted     │             ▼
+│ secrets.sops.json, secrets.yaml, profile │   ┌─────────────────────────┐
+│ vars; prompt for missing machine values  │   │ held back               │
 └───────────────────┬──────────────────────┘   │  run skill links only   │
                     ▼                          │  record held-back files │
 ┌──────────────────────────────────────────┐   └────────────┬────────────┘

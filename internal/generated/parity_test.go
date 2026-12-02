@@ -37,7 +37,7 @@ func TestParityWithThePythonInstaller(t *testing.T) {
 	if err != nil {
 		t.Fatal("read secrets.yaml failed")
 	}
-	variables := values.Variables(plan.OS, values.User(os.Getenv), machine, plan.Vars)
+	variables := values.Variables(plan.OS, values.User(os.Getenv), nil, machine, plan.Vars)
 
 	t.Run("generated files", func(t *testing.T) {
 		for _, file := range generated.Files(plan) {
@@ -46,7 +46,7 @@ func TestParityWithThePythonInstaller(t *testing.T) {
 				t.Errorf("%s: cannot read the template", file.Name)
 				continue
 			}
-			rendered, missing, err := template.Render(text, variables)
+			rendered, missing, err := template.Render(text, variables, nil)
 			if err != nil || len(missing) > 0 {
 				t.Errorf("%s: does not render (%d values missing)", file.Name, len(missing))
 				continue

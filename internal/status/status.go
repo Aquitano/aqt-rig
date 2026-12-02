@@ -10,6 +10,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -224,9 +225,13 @@ type Env struct {
 	Profile   string
 	Machine   string
 	Getenv    func(string) string
+	Environ   []string
 	Now       func() time.Time
 	Upgrades  Upgrades
 	Scheduler Scheduler
+	// Brief leaves out the generated files, which the one-line status never shows, so a login
+	// shell neither renders templates nor decrypts secrets.
+	Brief bool
 }
 
 // SyncLog is where sync writes its log.
@@ -261,11 +266,13 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
-	plan, err := config.Load(env.Repo, env.Profile, env.OS)
-	if err != nil {
-		s.Files.Error = err.Error()
-	} else {
-		s.Files = collectFiles(env, store, st, plan)
+	if !env.Brief {
+		plan, err := config.Load(env.Repo, env.Profile, env.OS)
+		if err != nil {
+			s.Files.Error = err.Error()
+		} else {
+			s.Files = collectFiles(ctx, env, store, st, plan)
+		}
 	}
 	s.Skills = collectSkills(env)
 	return s, nil
@@ -405,17 +412,22 @@ func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time
 	return w
 }
 
-func collectFiles(env Env, store state.Store, st state.State, plan config.Plan) Files {
+func collectFiles(ctx context.Context, env Env, store state.Store, st state.State, plan config.Plan) Files {
 	machine, err := values.Load(env.Repo)
 	if err != nil {
 		return Files{Error: err.Error()}
 	}
+	shared, err := secrets.Tools{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ}.Read(ctx)
+	if err != nil {
+		return Files{Error: err.Error()}
+	}
+	variables := values.Variables(plan.OS, values.User(env.Getenv), shared.Values, machine, plan.Vars)
 	genEnv := generated.Env{
-		Repo: env.Repo, Home: env.Home, Store: store, Recorded: st.LinkPaths(),
-		Variables: values.Variables(plan.OS, values.User(env.Getenv), machine, plan.Vars),
+		Repo: env.Repo, Home: env.Home, Store: store, Recorded: st.LinkPaths(), Variables: variables,
+		Secrets: shared.Names, Unavailable: shared.Unavailable(variables),
 	}
 	var files Files
-	for _, c := range generated.Compare(genEnv, generated.Files(plan), values.Hidden(machine)) {
+	for _, c := range generated.Compare(genEnv, generated.Files(plan), shared.Hidden(machine)) {
 		difference := Differs
 		switch c.Difference {
 		case generated.Same:

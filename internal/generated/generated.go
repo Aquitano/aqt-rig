@@ -108,6 +108,11 @@ type Env struct {
 	Home      string
 	Store     state.Store
 	Variables map[string]string
+	// Secrets are names whose values are secret whatever they are called.
+	Secrets []string
+	// Unavailable are names with a value this machine cannot read; a template that uses one
+	// waits for it even where it gives a default.
+	Unavailable []string
 	// Overwrite names the files to replace with the rendering, by Name.
 	Overwrite map[string]bool
 	// Recorded are the home folder paths of links apply made before.
@@ -128,7 +133,7 @@ func plan(env Env, file File) Outcome {
 	if err != nil {
 		return Outcome{File: file, State: BrokenTemplate, Err: err}
 	}
-	rendered, missing, err := template.Render(text, env.Variables)
+	rendered, missing, err := template.Render(text, env.Variables, env.Unavailable)
 	switch {
 	case err != nil:
 		return Outcome{File: file, State: BrokenTemplate, Err: err}
@@ -154,7 +159,7 @@ func plan(env Env, file File) Outcome {
 		Overwrite: env.Overwrite[file.Name],
 	})
 	out.File, out.Adopt = file, adopt
-	out.Secret = usesSecret(text) || out.State == Merged && env.Store.BaseHeldSecret(file.Name)
+	out.Secret = usesSecret(env, text) || out.State == Merged && env.Store.BaseHeldSecret(file.Name)
 	return out
 }
 
@@ -305,7 +310,7 @@ func MissingValues(files []File, variables map[string]string) []string {
 		if err != nil {
 			continue
 		}
-		_, missing, err := template.Render(text, variables)
+		_, missing, err := template.Render(text, variables, nil)
 		if err != nil {
 			continue
 		}

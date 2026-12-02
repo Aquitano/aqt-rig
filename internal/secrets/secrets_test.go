@@ -1,0 +1,307 @@
+package secrets_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/secrets"
+)
+
+const schema = `# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json"), format=json)
+# ---
+# @sensitive @required @type=string(startsWith=npm_)
+NPM_AUTH_TOKEN=
+# @sensitive @internal @type=string(minLength=24)
+DB_PASSWORD=
+# @sensitive @optional
+NOTE_unencrypted=
+`
+
+// needTools skips a test without sops and varlock, except in CI, where they must be there.
+func needTools(t *testing.T) {
+	t.Helper()
+	for _, tool := range []string{"sops", "varlock"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			if os.Getenv("CI") != "" {
+				t.Fatalf("%s is not installed", tool)
+			}
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+}
+
+func newTools(t *testing.T) secrets.Tools {
+	t.Helper()
+	tools := secrets.Tools{Home: t.TempDir(), Repo: t.TempDir(), Getenv: os.Getenv, Environ: os.Environ()}
+	write(t, filepath.Join(tools.Repo, secrets.Schema), schema)
+	return tools
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestTheKeyIsMadeOncePrivately(t *testing.T) {
+	home := t.TempDir()
+	first, created, err := secrets.Key(home)
+	if err != nil || !created || !strings.HasPrefix(first, "age1pq1") {
+		t.Fatalf("key %.20s created %v: %v", first, created, err)
+	}
+	again, created, err := secrets.Key(home)
+	if err != nil || created || again != first {
+		t.Errorf("second call made a new key: %v %v", created, err)
+	}
+	info, err := os.Stat(secrets.KeyFile(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", info.Mode().Perm())
+	}
+}
+
+func TestASetValueIsEncryptedAndReadBack(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	if _, err := tools.Allow(ctx, mustKey(t, tools.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "NPM_AUTH_TOKEN", "npm_fake"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "DB_PASSWORD", `fake "quoted" password, long`); err != nil {
+		t.Fatal(err)
+	}
+	stored := read(t, filepath.Join(tools.Repo, secrets.File))
+	if strings.Contains(stored, "npm_fake") || strings.Contains(stored, "quoted") {
+		t.Fatalf("a value is stored in plain text:\n%s", stored)
+	}
+	names, err := secrets.Names(tools.Repo)
+	if err != nil || !reflect.DeepEqual(names, []string{"DB_PASSWORD", "NPM_AUTH_TOKEN"}) {
+		t.Errorf("names %v: %v", names, err)
+	}
+	shared, err := tools.Read(ctx)
+	want := map[string]string{"NPM_AUTH_TOKEN": "npm_fake", "DB_PASSWORD": `fake "quoted" password, long`}
+	if err != nil || shared.Unread != nil || !reflect.DeepEqual(shared.Values, want) {
+		t.Errorf("read %v %v: %v", shared.Values, shared.Unread, err)
+	}
+}
+
+func TestSetRefusesAValueThatBreaksItsTypeAndKeepsTheFile(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	if _, err := tools.Allow(ctx, mustKey(t, tools.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "NPM_AUTH_TOKEN", "npm_fake"); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, filepath.Join(tools.Repo, secrets.File))
+	err := tools.Set(ctx, "NPM_AUTH_TOKEN", "ghp_wrong_kind")
+	if err == nil || strings.Contains(err.Error(), "ghp_") || !strings.Contains(err.Error(), "NPM_AUTH_TOKEN") {
+		t.Errorf("error %v", err)
+	}
+	if read(t, filepath.Join(tools.Repo, secrets.File)) != before {
+		t.Error("the file was not put back")
+	}
+	if err := tools.Set(ctx, "GITHUB_TOKEN", "x"); err == nil || !strings.Contains(err.Error(), "not declared") {
+		t.Errorf("an undeclared name: %v", err)
+	}
+	if err := tools.Set(ctx, "NOTE_unencrypted", "fake note"); err == nil || !strings.Contains(err.Error(), "unencrypted") {
+		t.Errorf("a name SOPS leaves in plain text: %v", err)
+	}
+	overridden := tools
+	overridden.Environ = append(slices.Clone(tools.Environ), "NPM_AUTH_TOKEN=npm_from_the_environment")
+	if err := overridden.Set(ctx, "NPM_AUTH_TOKEN", "ghp_wrong_kind"); err == nil {
+		t.Error("a valid value in the environment let a broken one through")
+	}
+	if read(t, filepath.Join(tools.Repo, secrets.File)) != before {
+		t.Error("a refused value changed the file")
+	}
+	if entries, _ := os.ReadDir(tools.Repo); len(entries) != 3 {
+		t.Errorf("the repo holds %d entries, a staging folder was left behind", len(entries))
+	}
+	_, withoutLoader, _ := strings.Cut(schema, "# ---\n")
+	write(t, filepath.Join(tools.Repo, secrets.Schema), withoutLoader)
+	if err := tools.Set(ctx, "NPM_AUTH_TOKEN", "ghp_wrong_kind"); err == nil {
+		t.Error("a schema that loads no values let a broken one through")
+	}
+}
+
+func TestTheFirstSetNeedsTheReposOwnRules(t *testing.T) {
+	needTools(t)
+	tools := newTools(t)
+	mustKey(t, tools.Home)
+	err := tools.Set(context.Background(), "NPM_AUTH_TOKEN", "npm_fake")
+	if err == nil || !strings.Contains(err.Error(), "secret allow") {
+		t.Errorf("error %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tools.Repo, secrets.File)); !os.IsNotExist(err) {
+		t.Error("a file was stored")
+	}
+}
+
+func TestAMachineWithoutAccessReadsNamesButNoValues(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	if _, err := tools.Allow(ctx, mustKey(t, tools.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "NPM_AUTH_TOKEN", "npm_fake"); err != nil {
+		t.Fatal(err)
+	}
+	other := tools
+	other.Home = t.TempDir()
+	mustKey(t, other.Home)
+	shared, err := other.Read(ctx)
+	if err != nil || shared.Unread == nil || shared.Values != nil || !slices.Contains(shared.Unavailable(nil), "NPM_AUTH_TOKEN") {
+		t.Errorf("read %v %v: %v", shared, shared.Unread, err)
+	}
+	if _, err := tools.Allow(ctx, mustKey(t, other.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if shared, err := other.Read(ctx); err != nil || shared.Values["NPM_AUTH_TOKEN"] != "npm_fake" {
+		t.Errorf("after allow: %v %v", shared.Unread, err)
+	}
+}
+
+func TestCheckFindsUndeclaredUndefinedAndBrokenValues(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	if _, err := tools.Allow(ctx, mustKey(t, tools.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "DB_PASSWORD", "long enough to pass the type check"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tools.Repo, "base", "lin.yaml"), "os: linux\ninclude: [base]\nvars: {editor: vim}\n")
+	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "generate: {~/.npmrc: npmrc.template}\n")
+	write(t, filepath.Join(tools.Repo, "base", "npmrc.template"), "{{ NPM_AUTH_TOKEN }} {{ editor }} {{ git_email }} {{ typo }} {{ user }}\n")
+	write(t, filepath.Join(tools.Repo, "secrets.yaml.example"), "# Your email\ngit_email:\n")
+	report, err := tools.Check(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := secrets.Report{
+		Undefined: []secrets.Undefined{{Profile: "lin", Names: []string{"typo"}}},
+		Broken:    map[string]string{"NPM_AUTH_TOKEN": report.Broken["NPM_AUTH_TOKEN"]},
+	}
+	if !reflect.DeepEqual(report, want) || report.Broken["NPM_AUTH_TOKEN"] == "" {
+		t.Errorf("report %+v", report)
+	}
+
+	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "json secrets.sops.json", "json missing.json", 1))
+	if report, err := tools.Check(ctx); err != nil || len(report.Problems) == 0 || !report.Failed() {
+		t.Errorf("a schema that cannot read the values: %+v %v", report, err)
+	}
+
+	write(t, filepath.Join(tools.Repo, secrets.Schema), schema)
+	stored, err := os.ReadFile(filepath.Join(tools.Repo, secrets.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mac = `"mac": "ENC[AES256_GCM,data:`
+	tampered := strings.Replace(string(stored), mac, mac+"AAAA", 1)
+	if tampered == string(stored) {
+		t.Fatalf("no MAC in %s", stored)
+	}
+	write(t, filepath.Join(tools.Repo, secrets.File), tampered)
+	if report, err := tools.Check(ctx); err != nil || len(report.Problems) == 0 || report.Unchecked != "" {
+		t.Errorf("a file that fails its integrity check: %+v %v", report, err)
+	}
+	write(t, filepath.Join(tools.Repo, secrets.File), string(stored))
+
+	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "DB_PASSWORD=", "DATABASE_PASSWORD=", 1))
+	keyless := tools
+	keyless.Home = t.TempDir()
+	report, err = keyless.Check(ctx)
+	if err != nil || !slices.Equal(report.Undeclared, []string{"DB_PASSWORD"}) || report.Broken != nil || report.Unchecked == "" {
+		t.Errorf("without a key: %+v %v", report, err)
+	}
+}
+
+func mustKey(t *testing.T, home string) string {
+	t.Helper()
+	public, _, err := secrets.Key(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return public
+}
+
+func TestAllowNeverDropsAKeyTheFileHas(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	if _, err := tools.Allow(ctx, mustKey(t, tools.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "NPM_AUTH_TOKEN", "npm_fake"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(tools.Repo, secrets.Rules)); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, filepath.Join(tools.Repo, secrets.File))
+	_, err := tools.Allow(ctx, mustKey(t, t.TempDir()))
+	if err == nil || !strings.Contains(err.Error(), "leaves out") {
+		t.Errorf("error %v", err)
+	}
+	if read(t, filepath.Join(tools.Repo, secrets.File)) != before {
+		t.Error("the file changed")
+	}
+}
+
+func TestSOPSSettingsFromTheShellDoNotChooseTheKeys(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	tools.Environ = append(slices.Clone(tools.Environ), "SOPS_AGE_RECIPIENTS="+mustKey(t, t.TempDir()))
+	own := mustKey(t, tools.Home)
+	if _, err := tools.Allow(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "NPM_AUTH_TOKEN", "npm_fake"); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		SOPS struct {
+			Age []struct {
+				Recipient string `json:"recipient"`
+			} `json:"age"`
+		} `json:"sops"`
+	}
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(tools.Repo, secrets.File))), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.SOPS.Age) != 1 || doc.SOPS.Age[0].Recipient != own {
+		t.Errorf("encrypted for %d keys", len(doc.SOPS.Age))
+	}
+}

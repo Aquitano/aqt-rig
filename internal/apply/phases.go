@@ -9,6 +9,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 )
@@ -31,13 +32,13 @@ func (r *run) steps(results []steps.Result) {
 }
 
 func (r *run) generated() []generated.Outcome {
-	env := generated.Env{Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Variables: r.variables, Overwrite: r.overwrite, Recorded: r.before.LinkPaths()}
+	env := generated.Env{Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Variables: r.variables, Secrets: r.shared.Names, Unavailable: r.shared.Unavailable(r.variables), Overwrite: r.overwrite, Recorded: r.before.LinkPaths()}
 	outcomes := generated.Plan(env, generated.Files(r.plan))
 	if !r.opts.DryRun {
 		outcomes = generated.Execute(r.env.Repo, r.store, outcomes)
 	}
 	for _, o := range outcomes {
-		level, text := describeFile(o, r.opts.DryRun)
+		level, text := describeFile(o, r.opts.DryRun, r.shared)
 		if o.Adopt != "" {
 			text += "; an app replaced its link with a real file, which " + would(r.opts.DryRun, "moves", "moved") + " into out/"
 		}
@@ -56,7 +57,7 @@ func (r *run) generated() []generated.Outcome {
 	return outcomes
 }
 
-func describeFile(o generated.Outcome, dryRun bool) (Level, string) {
+func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Level, string) {
 	switch o.State {
 	case generated.Created:
 		return OK, would(dryRun, "would be created", "created")
@@ -81,6 +82,9 @@ func describeFile(o generated.Outcome, dryRun bool) (Level, string) {
 	case generated.Unreadable:
 		return Fail, "cannot be read, kept; retried next run"
 	case generated.NeedsValues:
+		if hint := shared.Hint(o.Missing); hint != "" {
+			return Fail, "waits for " + joined(o.Missing) + "; " + hint
+		}
 		return Fail, "waits for " + joined(o.Missing) + "; run aqt-rig apply in a terminal or add them to secrets.yaml"
 	case generated.BrokenTemplate:
 		return Fail, "the template cannot render"

@@ -48,7 +48,7 @@ func compare(env Env, file File, hidden []string) Comparison {
 		c.Difference, c.Err = CannotRender, err
 		return c
 	}
-	rendered, missing, err := template.Render(text, env.Variables)
+	rendered, missing, err := template.Render(text, env.Variables, env.Unavailable)
 	switch {
 	case err != nil:
 		c.Difference, c.Err = CannotRender, err
@@ -72,7 +72,7 @@ func compare(env Env, file File, hidden []string) Comparison {
 	c.Difference = Differs
 	// The live file may hold an old secret that no current value matches, so a template that
 	// uses a secret value, now or in the rendering the base keeps, hides the whole diff too.
-	if values.HoldsSecret(hidden, live, rendered) || usesSecret(text) || env.Store.BaseHeldSecret(file.Name) {
+	if values.HoldsSecret(hidden, live, rendered) || usesSecret(env, text) || env.Store.BaseHeldSecret(file.Name) {
 		c.Hidden = true
 		return c
 	}
@@ -80,8 +80,10 @@ func compare(env Env, file File, hidden []string) Comparison {
 	return c
 }
 
-func usesSecret(text string) bool {
-	return slices.ContainsFunc(template.Names(text), values.IsSecret)
+func usesSecret(env Env, text string) bool {
+	return slices.ContainsFunc(template.Names(text), func(name string) bool {
+		return values.IsSecret(name) || slices.Contains(env.Secrets, name)
+	})
 }
 
 func sameContent(isJSON bool, a, b string) bool {

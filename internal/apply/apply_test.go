@@ -82,7 +82,9 @@ func (m *machine) env(profile string) apply.Env {
 	m.lines = nil
 	return apply.Env{
 		Home: m.home, Repo: m.repo, OS: m.os, Profile: profile,
-		Getenv:  func(name string) string { return map[string]string{"USER": "tester", "PATH": os.Getenv("PATH")}[name] },
+		Getenv: func(name string) string {
+			return map[string]string{"USER": "tester", "PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT")}[name]
+		},
 		Environ: os.Environ(), Stdout: io.Discard, Stderr: io.Discard,
 		Print: func(_ apply.Level, label, text string) { m.lines = append(m.lines, label+" "+text) },
 		Now:   func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },

@@ -81,10 +81,12 @@ func HoldsSecret(hidden []string, texts ...string) bool {
 	return false
 }
 
-// Variables are the built-ins, then this machine's values, then the profile's vars, which win:
-// a profile decides how its machines work, so an old value in secrets.yaml cannot override it.
-func Variables(os config.OS, user string, machine, profile map[string]string) map[string]string {
+// Variables are the built-ins, then the values every machine shares, then this machine's
+// values, then the profile's vars, which win: a profile decides how its machines work, so an
+// old value in secrets.yaml cannot override it.
+func Variables(os config.OS, user string, shared, machine, profile map[string]string) map[string]string {
 	variables := map[string]string{"os": string(os), "user": user}
+	maps.Copy(variables, shared)
 	maps.Copy(variables, machine)
 	maps.Copy(variables, profile)
 	return variables
@@ -193,4 +195,32 @@ func hints(example string) (map[string]string, error) {
 		}
 	}
 	return found, nil
+}
+
+// ExampleNames lists the names secrets.yaml.example declares, which each machine sets itself.
+func ExampleNames(repo string) ([]string, error) {
+	path := filepath.Join(repo, Example)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, &config.Error{Path: path, Err: err}
+	}
+	if len(doc.Content) == 0 {
+		return nil, nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, &config.Error{Path: path, Err: errors.New("must be a mapping")}
+	}
+	var names []string
+	for i := 0; i < len(root.Content); i += 2 {
+		names = append(names, root.Content[i].Value)
+	}
+	return names, nil
 }

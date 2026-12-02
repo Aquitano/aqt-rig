@@ -10,7 +10,7 @@ This design went through three independent reviews before any code existed, and 
 2. Keep the owner's own skills in step on every machine without manual pulls or pushes.
 3. Upgrade mise tools and Homebrew formulae daily or weekly, from the timer's sync.
 
-Out of scope: deploying Docker stacks, a package list format of its own, secrets beyond today's per-machine values file.
+Out of scope: deploying Docker stacks, a package list format of its own, secrets for more than one group of machines.
 
 ## Commands
 
@@ -23,6 +23,7 @@ aqt-rig status [--json] [--brief]
 aqt-rig diff [<file>] [--exit-code]
 aqt-rig upgrade [--dry-run]
 aqt-rig timer on|off
+aqt-rig secret key | allow [<public-key>] | set <name> | check
 ```
 
 Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH`, `--no-color`.
@@ -39,6 +40,7 @@ No command asks a question when there is no terminal.
 ~/.dotfiles/rig.yaml             repo-wide settings; the Python installer never reads it
 ~/.dotfiles/<folder>/*.yaml      profiles and folder configs, unchanged from today
 ~/.config/aqt-rig/machine.yaml      repo path and profile of this machine
+~/.config/aqt-rig/age.key           mode 600: this machine's age key for the repo's secrets
 ~/.local/state/aqt-rig/         mode 700: last results, the last rendering of each generated file and whether it used a secret, links rig made, logs,
                                 the locks, and on Windows the Task Scheduler definitions (timer/)
 ```
@@ -109,7 +111,7 @@ What the timer runs every hour.
 2. Fetch the upstream's remote, with prompts disabled and a timeout. Any failed fetch is recorded as `offline` with git's message, and the run exits 0, unless an interrupt stopped it.
 3. Behind only: fast-forward. Ahead and behind: test the merge with `git merge-tree --write-tree`, which does not touch the working tree. On a clean test, build the merge commit from that result with `git commit-tree` and fast-forward to it. `sync` never opens a merge in the working tree, so a run cut off half-way cannot leave one behind. A conflict (`merge-tree` exit 1) is recorded as `conflict` with its files. Any refusal from git, for example a local file in the way of an incoming one or `merge-tree` refusing unrelated histories, is recorded as `blocked` with git's message; an ignored local file counts as in the way too (`--no-overwrite-ignore`), so git never overwrites it; a refusal while another git command holds the index is `error`, because the next run gets past it. The fast-forward never stashes (`--no-autostash`). Both leave the tree untouched and exit 3.
 4. Push only when the difference between the remote branch and the local one touches nothing but own skills. Step 4 reads `rig.yaml` again after step 3, so an incoming change to `sync.commit` or `sync.manifest` already decides this push. A skill is copied when the manifest lists it in the working tree or in the commit the checkout is on after step 3. A folder is a skill when it holds `SKILL.md` in the working tree, in the remote branch or in the commit sync would push, so a commit that adds files to a folder without `SKILL.md` holds the push like any other file outside own skills. Trees are compared with renames split into a deletion and an addition, not commit logs, because a log lists no files for a merge commit. The push sends that exact commit to the upstream's branch on the upstream's remote, and no tags, whatever `push.followTags` says. Otherwise report how many commits wait for the owner's own push and which files outside own skills hold them. A push that fails is recorded as `push-failed`, never as `ok`, and the run goes on to step 5.
-5. Run `apply` when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, or the last unattended `apply` had to hold back. An unattended `apply` renders no generated file and runs no install step while any file it reads (a profile, a folder `config.yaml`, a template) has uncommitted changes. It still links skills, reports what it held back, and catches up on a later run.
+5. Run `apply` when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, or the last unattended `apply` had to hold back. An unattended `apply` renders no generated file and runs no install step while any file it reads (a profile, a folder `config.yaml`, a template) has uncommitted changes, `secrets.sops.json` and `.env.schema` included. It still links skills, reports what it held back, and catches up on a later run.
 
 The timer's sync, which passes the hidden flag `--scheduled`, runs `upgrade` afterwards when one is due: none ran on this machine, or the last one started at least `upgrade.every` ago, which is a day for `daily` and seven days for `weekly`. An upgrade run by hand counts. After a run in which a package manager failed, for example offline, the next one is due a day later. The upgrade runs whatever state the sync ended in, but not after a sync that found the lock held, one that could not read or save the state, or one that was interrupted. Any other sync, at a terminal or from an agent, never upgrades. The upgrade keeps its own lock, limits and saved result, and when another upgrade holds its lock, the sync leaves it out without a line. Its lines go to the sync's output and to `sync.log`. A failed upgrade shows there and in `status`, and does not change the sync's exit code.
 
@@ -187,6 +189,34 @@ One job: `sync` every `sync.every`. It runs the absolute path of the binary that
 The job keeps running the binary it was scheduled with. A new version installed in another folder, which is what mise does, runs only after `aqt-rig timer on`, so a mise install of `aqt-rig` must be pinned to a full version, or `aqt-rig upgrade` would move it away from the job.
 
 `timer on` always writes the definition and registers it, replacing a job that is loaded, so it leaves one job however often it runs. It never skips a job whose files look current, because files can match while the scheduler runs something else: an earlier `timer on` may have failed after writing one file of two, or after `systemctl daemon-reload` loaded a definition that `systemctl enable` then refused. Each `timer on` restarts the systemd timer, and on macOS loads the agent again, which runs a sync at once. `timer off` unloads the job, removes its files, and is fine when neither exists. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
+
+## `aqt-rig secret`
+
+Secrets that every machine shares live in the repo, encrypted with SOPS for the age keys of the machines that may read them. Three files at the repo root hold them:
+
+```
+.env.schema          every secret's name, type and description in @env-spec, as Varlock reads it; plain text
+secrets.sops.json    the values: a flat JSON object of strings, encrypted by SOPS; the names stay readable
+.sops.yaml           the age public keys of the machines allowed to decrypt secrets.sops.json
+```
+
+`.env.schema` starts with `# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json"), format=json)` and a `# ---` line, so Varlock reads the same values in apps and in the commands below.
+
+- `key` prints this machine's age public key, and creates `~/.config/aqt-rig/age.key` first when there is none. The key is a post-quantum (ML-KEM hybrid) age key. On Linux and macOS the file has mode 600; on Windows it takes the access of its folder.
+- `allow [<public-key>]` adds a key, by default this machine's, to the `.sops.yaml` rule SOPS uses for `secrets.sops.json`: the first rule without a `path_regex` or with one that matches. It creates the file or the rule when missing, and refuses a rule with `key_groups` and a file that can be read other than with age keys. It then runs `sops updatekeys`, also when the rule listed the key already, and fails without changing anything unless the file now lists the key and still lists every key it listed before; a rule that leaves one out must be fixed first. Only a machine that can already decrypt can do that, except while no file exists yet.
+- `set <name>` reads a value at a terminal without echo, or with `--stdin` from standard input, and stores it with `sops set --value-stdin`, so the value never appears in a command line. Without a terminal it recognises, such as in mintty, and without `--stdin` it fails rather than read a value that shows as it is typed. The name must be declared in `.env.schema`. The first `set` needs the repo's own `.sops.yaml`, which `allow` writes. SOPS gets it with `--config` whenever it encrypts, and `SOPS_*` variables from the shell are left out, so neither a rule outside the repo nor `SOPS_AGE_RECIPIENTS` chooses the keys. Names the tools read for themselves (`PATH`, `PATHEXT`, `DO_NOT_TRACK`, `SOPS_*`, `VARLOCK_*`) are refused. Before writing the value, `set` fails when the file encrypts only some values (an `encrypted_regex`, `unencrypted_regex`, `encrypted_suffix`, either comment regex, or `mac_only_encrypted` setting) or the name ends in the file's unencrypted suffix, `_unencrypted` by default. After writing, it fails when the file holds the value as given, when the decrypted value is not the one given, when Varlock cannot read the values, or when the new value breaks its type; it names the rule, never the value. Other values that break their types do not stop `set`; `check` reports them.
+- `set` and `allow` work on copies of the three files in a folder inside the repo, and move the changed files into place only when everything passed, so a failure leaves the repo as it was. `allow` moves `.sops.yaml` before `secrets.sops.json`; when only the first move succeeds it says so, and running it again finishes the change. When a file changed in the repo while they ran, for example by a sync, they change nothing and say so. One of them runs at a time on a machine, and it removes the folder a killed run left behind.
+- `check` needs no key. It loads the schema with Varlock and fails when a name in `secrets.sops.json` is not declared in `.env.schema`, or when a template of any profile uses a name that nothing defines: a built-in, a profile's `vars`, a name in `.env.schema`, or a name in `secrets.yaml.example`. When this machine can decrypt the file, it also fails on a value that is not a string, on every value that breaks its type, including a required name that has no value yet, and on anything that keeps Varlock from reading the values. When the file holds no names, it fails on every required name, on any machine, and ignores a schema that cannot load, since a loader that reads the file has nothing to read. Only a machine without a key for the file leaves the values unchecked; a file that fails SOPS's integrity check fails `check`. It is meant for the config repo's CI.
+- None of them commits. The changed files are outside own skills, so sync holds its push until the owner pushes.
+- Varlock runs with its telemetry off, on `.env.schema` alone (`--path .env.schema`, `--skip-cache`, `--include-internal`), so a schema that imports other files is not supported. To check values, `aqt-rig` decrypts them with SOPS and hands them to Varlock in its environment, which wins over what the schema loads, with every other declared name taken out of it, so Varlock checks exactly the values `secrets.sops.json` holds. A schema Varlock cannot load with those values, such as one whose loader fails, fails `set` and `check`. Its own output is never shown, since it prints the first characters of a value that breaks its type and quotes a failing loader's output; `aqt-rig` reads `varlock load --format json-full --agent` and prints each item's error, or that the schema did not load, instead. A value that output shows is hidden: `diff` and `status` treat every shared value as secret, whatever its name. `set` and `check` need `varlock` and `sops` on the tool path. `apply` needs only `sops`. These two come from `PATH` first and then from the installers' bin folders, so the version a terminal runs wins over a mise shim, which fails in a folder that pins no version.
+
+`apply` and `diff` read the shared names and values; `status` does too, except with `--brief`, which never shows generated files. They decrypt `secrets.sops.json` with `sops -d` when the file exists, so a timer depends on neither Varlock nor a shell.
+
+- The values come after the built-ins and before `secrets.yaml` and the profile's `vars`, so a machine can still override one.
+- A shared name is one `.env.schema` declares or `secrets.sops.json` holds. It is secret, whatever it is called: its value never appears in output, a template that uses it shows no diff, and its stored base is marked. `apply` never asks for one at a terminal and never writes it to `secrets.yaml`. A shared name without a value here, because it was never set or this machine cannot decrypt it, makes a template that uses it wait as `needs values`, even where the template gives a default, unless `secrets.yaml` or the profile's `vars` set it. `apply` says how to get the value: `secret set`, or `secret allow` on a machine that can decrypt. `apply` reads the declared names from the lines of `.env.schema` that assign a name, without Varlock.
+- When decryption fails, because this machine has no key, is not allowed yet, or `sops` is missing, `apply` prints the reason as a `secrets` warning and goes on, and the files that use the stored values wait.
+
+SOPS stores one checksum over the whole file, so two machines that set secrets between syncs change the same line and sync stops as `conflict`. Keep one side, then run `secret set` again for the other side's value.
 
 ## Releases
 
