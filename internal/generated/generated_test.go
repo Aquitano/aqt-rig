@@ -182,6 +182,9 @@ func TestALiveFileThatCannotBeReadIsKeptAndNotCalledBrokenJSON(t *testing.T) {
 	if info, err := os.Stat(live); got.State != generated.Unreadable || got.Err == nil || err != nil || !info.IsDir() {
 		t.Errorf("a live file that cannot be read: %v, %v; still in place: %v", got.State, got.Err, err)
 	}
+	if c := generated.Compare(m.env(), m.files()[:1], nil)[0]; c.Difference != generated.CannotRead || c.Err == nil {
+		t.Errorf("compared, a live file that cannot be read: %v, %v", c.Difference, c.Err)
+	}
 }
 
 // Scenario 26 of sim/sim.py.

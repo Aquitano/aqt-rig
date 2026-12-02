@@ -129,6 +129,7 @@ const (
 	NotGenerated   Difference = "not-generated"
 	WaitsForValues Difference = "waits-for-values"
 	CannotRender   Difference = "cannot-render"
+	Unreadable     Difference = "unreadable"
 )
 
 type FileDifference struct {
@@ -424,6 +425,8 @@ func collectFiles(env Env, store state.Store, st state.State, plan config.Plan) 
 			difference = WaitsForValues
 		case generated.CannotRender:
 			difference = CannotRender
+		case generated.CannotRead:
+			difference = Unreadable
 		}
 		files.Differ = append(files.Differ, FileDifference{Name: c.Name, Path: config.ExpandHome(c.Target, env.Home), Difference: difference})
 	}

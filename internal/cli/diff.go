@@ -90,6 +90,8 @@ func printComparisons(p printer, sys *System, comparisons []generated.Comparison
 			p.line(apply.Warn, "file", c.Name+": waits for "+joinNames(c.Missing))
 		case generated.CannotRender:
 			p.line(apply.Fail, "file", fmt.Sprintf("%s: the template cannot render: %v", c.Name, c.Err))
+		case generated.CannotRead:
+			p.line(apply.Fail, "file", fmt.Sprintf("%s: cannot be read: %v", c.Name, c.Err))
 		case generated.Same:
 		}
 	}

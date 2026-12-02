@@ -19,6 +19,7 @@ const (
 	NotGenerated
 	WaitsForValues
 	CannotRender
+	CannotRead
 )
 
 // Comparison is one file's difference. Diff is empty when the file holds a secret.
@@ -60,7 +61,7 @@ func compare(env Env, file File, hidden []string) Comparison {
 	live, hasLive, err := read(path)
 	switch {
 	case err != nil:
-		c.Difference, c.Err = CannotRender, err
+		c.Difference, c.Err = CannotRead, err
 		return c
 	case !hasLive:
 		c.Difference = NotGenerated
