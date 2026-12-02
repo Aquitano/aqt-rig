@@ -64,6 +64,22 @@ func TestLoadMergesIncludesInOrderWithPathsFromEachFolder(t *testing.T) {
 	}
 }
 
+func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "real/base/config.yaml", "link: {~/.a: not-yet}\n")
+	write(t, root, "real/base/lin.yaml", "os: linux\ninclude: [base]\n")
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "repo")); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(filepath.Join(root, "repo"), "lin", config.Linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []config.Link{{"~/.a", "base/not-yet"}}; !reflect.DeepEqual(plan.Links, want) {
+		t.Errorf("links = %v, want %v", plan.Links, want)
+	}
+}
+
 func TestVarsReadAsPythonPrintsThem(t *testing.T) {
 	plan, err := config.Load(repo(t), "dev", config.Linux)
 	if err != nil {

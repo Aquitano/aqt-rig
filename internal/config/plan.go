@@ -267,15 +267,22 @@ func (b *builder) fromRepo(path string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
+// resolve follows links in the longest part of path that exists and keeps the rest as it is.
 func resolve(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return filepath.Clean(path)
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved
+	rest := ""
+	for dir := abs; ; dir = filepath.Dir(dir) {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		if filepath.Dir(dir) == dir {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
 	}
-	return abs
 }
 
 func upsert[T any](list []T, item T, key func(T) string) []T {
