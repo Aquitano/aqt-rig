@@ -62,25 +62,50 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 	if report.Undefined, err = undefined(t.Repo, loaded.Names); err != nil {
 		return Report{}, err
 	}
-	if len(stored) == 0 || loaded.Names == nil {
+	if loaded.Names == nil {
 		return report, nil
 	}
-	values, unread := t.Decrypt(ctx)
-	switch {
-	case errors.Is(unread, command.ErrNotFound):
-		return Report{}, unread
-	case errors.Is(unread, ErrCannotDecrypt):
-		report.Unchecked = unread.Error()
-	case unread != nil:
-		report.Problems = []string{unread.Error()}
-	default:
-		checked, err := t.Validate(ctx, values)
-		if err != nil {
-			return Report{}, err
+	return report, t.checkValues(ctx, &report, loaded.Names, len(stored) > 0)
+}
+
+// checkValues checks the stored values against the schema, or, with none stored, that the
+// schema requires none.
+func (t Tools) checkValues(ctx context.Context, report *Report, names []string, stored bool) error {
+	values := map[string]string{}
+	if stored {
+		var unread error
+		values, unread = t.Decrypt(ctx)
+		if errors.Is(unread, command.ErrNotFound) {
+			return unread
 		}
-		report.Broken, report.Problems = checked.Broken, checked.Root
+		if report.noteUnread(unread) {
+			return nil
+		}
 	}
-	return report, nil
+	checked, err := t.Validate(ctx, names, values)
+	if err != nil {
+		return err
+	}
+	report.Broken = checked.Broken
+	// With nothing stored, a loader that reads the encrypted file has nothing to read.
+	if checked.RootFailed && stored {
+		report.Problems = []string{errSchema.Error()}
+	}
+	return nil
+}
+
+// noteUnread records why the values could not be read, and says whether they could not: only a
+// failed decryption leaves them unchecked, anything else is a problem.
+func (r *Report) noteUnread(unread error) bool {
+	switch {
+	case unread == nil:
+		return false
+	case errors.Is(unread, ErrCannotDecrypt):
+		r.Unchecked = unread.Error()
+	default:
+		r.Problems = []string{unread.Error()}
+	}
+	return true
 }
 
 func undefined(repo string, schema []string) ([]Undefined, error) {

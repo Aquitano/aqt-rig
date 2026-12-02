@@ -22,11 +22,11 @@ import (
 )
 
 // Loaded is what Varlock made of .env.schema: every declared name, each value's broken rule,
-// and the problems that are not about one value, such as a decryption that failed.
+// and whether it had a problem that is not about one value, such as a loader that failed.
 type Loaded struct {
-	Names  []string
-	Broken map[string]string
-	Root   []string
+	Names      []string
+	Broken     map[string]string
+	RootFailed bool
 }
 
 // Load runs Varlock on the schema alone, without the .env files beside it or its cache.
@@ -44,26 +44,26 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 	}
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Config == nil {
 		if runErr != nil {
-			return Loaded{}, fmt.Errorf("varlock cannot load %s; run varlock load in %s to see why: %w", Schema, t.Repo, runErr)
+			return Loaded{}, fmt.Errorf("varlock cannot load %s; check its decorators, plugins and loader: %w", Schema, runErr)
 		}
 		return Loaded{}, fmt.Errorf("varlock printed no schema for %s", Schema)
 	}
 	return Loaded{
-		Names:  slices.Sorted(maps.Keys(doc.Config)),
-		Broken: doc.Errors.ConfigItems,
-		Root:   doc.Errors.Root,
+		Names:      slices.Sorted(maps.Keys(doc.Config)),
+		Broken:     doc.Errors.ConfigItems,
+		RootFailed: len(doc.Errors.Root) > 0,
 	}, nil
 }
 
-// Validate checks values, as SOPS decrypted them, against the schema. Varlock gets them in its
-// environment, which wins over what the schema loads and over .env files, with every other
-// declared name left out of it, so it checks exactly these values.
-func (t Tools) Validate(ctx context.Context, values map[string]string) (Loaded, error) {
-	names, err := t.Load(ctx)
-	if err != nil {
-		return Loaded{}, err
-	}
-	t.hide, t.add = names.Names, values
+// errSchema is a schema Varlock could not load with the values. Its own message is not shown,
+// since it can quote what the schema's loader printed.
+var errSchema = errors.New("varlock could not load " + Schema + " with the stored values; check its plugins and loader")
+
+// Validate checks values, as SOPS decrypted them, against the schema that declares names.
+// Varlock gets them in its environment, which wins over what the schema loads and over .env
+// files, with every other declared name left out of it, so it checks exactly these values.
+func (t Tools) Validate(ctx context.Context, names []string, values map[string]string) (Loaded, error) {
+	t.hide, t.add = names, values
 	return t.Load(ctx)
 }
 
@@ -116,14 +116,18 @@ func (t Tools) checkStored(ctx context.Context, name, value string) error {
 	if values[name] != value {
 		return fmt.Errorf("SOPS did not store %s as given", name)
 	}
-	loaded, err := t.Validate(ctx, values)
+	schema, err := t.Load(ctx)
+	if err != nil {
+		return err
+	}
+	loaded, err := t.Validate(ctx, schema.Names, values)
 	switch {
 	case err != nil:
 		return err
 	case !slices.Contains(loaded.Names, name):
 		return fmt.Errorf("%s is not declared in %s; declare it there first", name, Schema)
-	case len(loaded.Root) > 0:
-		return fmt.Errorf("varlock could not read the values: %s", loaded.Root[0])
+	case loaded.RootFailed:
+		return errSchema
 	case loaded.Broken[name] != "":
 		return fmt.Errorf("%s: %s", name, loaded.Broken[name])
 	}
@@ -250,9 +254,10 @@ func stage(repo string) (string, map[string][]byte, error) {
 	return dir, original, nil
 }
 
-// publishFrom moves the changed files into the repo, unless one changed there meanwhile.
+// publishFrom moves the changed files into the repo, unless one of the files the change read
+// changed there meanwhile.
 func publishFrom(dir, repo string, original map[string][]byte, publish []string) error {
-	for _, name := range publish {
+	for _, name := range []string{Schema, Rules, File} {
 		now, err := os.ReadFile(filepath.Join(repo, name))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err

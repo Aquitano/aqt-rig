@@ -25,6 +25,35 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 		repo, _, err := g.repoPath(sys)
 		return secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ}, err
 	}
+	var fromStdin bool
+	set := &cobra.Command{
+		Use:   "set <name>",
+		Short: "Store a secret, read at the terminal without echo or with --stdin from standard input",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			t, err := tools()
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			declared, err := secrets.Declared(t.Repo)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			if !slices.Contains(declared, args[0]) {
+				return fail(ExitFailed, fmt.Errorf("%s is not declared in %s; declare it there first", args[0], secrets.Schema))
+			}
+			value, err := readValue(cmd, sys, args[0], fromStdin)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			if err := t.Set(cmd.Context(), args[0], value); err != nil {
+				return fail(ExitFailed, err)
+			}
+			g.printer(sys).line(apply.OK, "set", args[0]+" stored in "+secrets.File+"; commit and push it")
+			return nil
+		},
+	}
+	set.Flags().BoolVar(&fromStdin, "stdin", false, "read the value from standard input")
 	cmd.AddCommand(
 		&cobra.Command{
 			Use:   "key",
@@ -54,33 +83,7 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 				return allowKey(cmd.Context(), sys, g.printer(sys), t, args)
 			},
 		},
-		&cobra.Command{
-			Use:   "set <name>",
-			Short: "Store a secret, read at the terminal or from standard input",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				t, err := tools()
-				if err != nil {
-					return fail(ExitFailed, err)
-				}
-				declared, err := secrets.Declared(t.Repo)
-				if err != nil {
-					return fail(ExitFailed, err)
-				}
-				if !slices.Contains(declared, args[0]) {
-					return fail(ExitFailed, fmt.Errorf("%s is not declared in %s; declare it there first", args[0], secrets.Schema))
-				}
-				value, err := readValue(cmd, sys, args[0])
-				if err != nil {
-					return fail(ExitFailed, err)
-				}
-				if err := t.Set(cmd.Context(), args[0], value); err != nil {
-					return fail(ExitFailed, err)
-				}
-				g.printer(sys).line(apply.OK, "set", args[0]+" stored in "+secrets.File+"; commit and push it")
-				return nil
-			},
-		},
+		set,
 		&cobra.Command{
 			Use:   "check",
 			Short: "Check that the repo declares every name it uses, and each value against its type",
@@ -132,24 +135,31 @@ func allowKey(ctx context.Context, sys *System, p printer, t secrets.Tools, args
 	return nil
 }
 
-var errNoValue = errors.New("no value given")
+var (
+	errNoValue    = errors.New("no value given")
+	errNoTerminal = errors.New("no terminal to read the value without echo; pipe it in with --stdin")
+)
 
-// readValue reads the value without echo at a terminal, else all of standard input without
-// its final line break.
-func readValue(cmd *cobra.Command, sys *System, name string) (string, error) {
+// readValue reads the value without echo at a terminal, or with fromStdin all of standard input
+// without its final line break. Without either it fails: a console it cannot recognise, such as
+// mintty's, would show the value as it is typed.
+func readValue(cmd *cobra.Command, sys *System, name string, fromStdin bool) (string, error) {
 	var value string
-	if sys.Terminal && sys.Prompter != nil {
-		answer, err := sys.Prompter.ReadSecret(cmd.Context(), name+": ")
-		if err != nil {
-			return "", err
-		}
-		value = answer
-	} else {
+	switch {
+	case fromStdin:
 		data, err := io.ReadAll(sys.Stdin)
 		if err != nil {
 			return "", err
 		}
 		value = strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	case sys.Terminal && sys.Prompter != nil:
+		answer, err := sys.Prompter.ReadSecret(cmd.Context(), name+": ")
+		if err != nil {
+			return "", err
+		}
+		value = answer
+	default:
+		return "", errNoTerminal
 	}
 	if value == "" {
 		return "", errNoValue

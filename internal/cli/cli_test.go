@@ -162,3 +162,11 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, f.out.String())
 	}
 }
+
+func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	if code := f.run("--repo", f.repo, "secret", "set", "NPM_AUTH_TOKEN"); code != 1 || !strings.Contains(f.err.String(), "--stdin") {
+		t.Errorf("without a terminal or --stdin: exit %d\n%s", code, f.err.String())
+	}
+}

@@ -168,12 +168,13 @@ NPM_AUTH_TOKEN=
 ```sh
 aqt-rig secret allow                  # on the first machine: make its key and allow it
 aqt-rig secret set NPM_AUTH_TOKEN     # asks for the value without echo
+printf %s "$TOKEN" | aqt-rig secret set NPM_AUTH_TOKEN --stdin
 aqt-rig secret key                    # on a new machine: print its public key
 aqt-rig secret allow <public-key>     # on a machine that can decrypt: allow the new one
-aqt-rig secret check                  # in the config repo's CI: every name declared and typed
+aqt-rig secret check                  # every name declared; with a key, every value typed
 ```
 
-The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`, and `status` need only `sops` on the tool path; `set` and `check` also need `varlock`. `apply` never asks for a name `.env.schema` declares; store it with `secret set`. A machine that cannot decrypt prints a `secrets` warning, and files that use a shared name with no value here wait, even where the template gives a default. No `secret` command commits; commit and push `.sops.yaml` and `secrets.sops.json` yourself.
+The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`, and `status` need only `sops` on the tool path; `set` and `check` also need `varlock`. `apply` never asks for a name `.env.schema` declares; store it with `secret set`. A machine that cannot decrypt prints a `secrets` warning, and files that use a shared name with no value here wait, even where the template gives a default. Without a key, `check` checks the names and warns that the values went unchecked; a CI job that should check types needs a key that `secret allow` let in. No `secret` command commits; commit and push `.sops.yaml` and `secrets.sops.json` yourself.
 
 ## Generated files
 

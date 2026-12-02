@@ -57,7 +57,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: before.LinkPaths(), Variables: variables,
 				Secrets: shared.Names, Unavailable: shared.Unavailable(variables),
 			}
-			differ := printComparisons(p, sys, generated.Compare(env, files, values.Hidden(machine)))
+			differ := printComparisons(p, sys, generated.Compare(env, files, shared.Hidden(machine)))
 			if differ && exitCode {
 				return fail(ExitAttention, errQuiet)
 			}

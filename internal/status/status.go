@@ -427,7 +427,7 @@ func collectFiles(ctx context.Context, env Env, store state.Store, st state.Stat
 		Secrets: shared.Names, Unavailable: shared.Unavailable(variables),
 	}
 	var files Files
-	for _, c := range generated.Compare(genEnv, generated.Files(plan), values.Hidden(machine)) {
+	for _, c := range generated.Compare(genEnv, generated.Files(plan), shared.Hidden(machine)) {
 		difference := Differs
 		switch c.Difference {
 		case generated.Same:

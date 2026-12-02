@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 const (
@@ -65,21 +65,9 @@ func Names(repo string) ([]string, error) {
 // Key returns this machine's age public key, and makes the key first when there is none.
 func Key(home string) (recipient string, created bool, err error) {
 	path := KeyFile(home)
-	data, err := os.ReadFile(path)
-	if err == nil {
-		identities, err := age.ParseIdentities(bytes.NewReader(data))
-		if err != nil {
-			return "", false, fmt.Errorf("%s: %w", path, err)
-		}
-		for _, identity := range identities {
-			if hybrid, ok := identity.(*age.HybridIdentity); ok {
-				return hybrid.Recipient().String(), false, nil
-			}
-		}
-		return "", false, fmt.Errorf("%s holds no post-quantum age key", path)
-	}
+	recipient, err = readKey(path)
 	if !errors.Is(err, fs.ErrNotExist) {
-		return "", false, err
+		return recipient, false, err
 	}
 	identity, err := age.GenerateHybridIdentity()
 	if err != nil {
@@ -88,13 +76,51 @@ func Key(home string) (recipient string, created bool, err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", false, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
+	recipient = identity.Recipient().String()
+	text := fmt.Sprintf("# created by aqt-rig on %s\n# public key: %s\n%s\n", time.Now().UTC().Format(time.RFC3339), recipient, identity)
+	if err := createOnce(path, text); errors.Is(err, fs.ErrExist) {
+		// Another run made the key first; a link to nothing reads as missing and fails here.
+		recipient, err = readKey(path)
+		return recipient, false, err
+	} else if err != nil {
 		return "", false, err
 	}
-	public := identity.Recipient().String()
-	_, err = fmt.Fprintf(file, "# created by aqt-rig on %s\n# public key: %s\n%s\n", time.Now().UTC().Format(time.RFC3339), public, identity)
-	return public, true, errors.Join(err, file.Close())
+	return recipient, true, nil
+}
+
+func readKey(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	identities, err := age.ParseIdentities(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	for _, identity := range identities {
+		if hybrid, ok := identity.(*age.HybridIdentity); ok {
+			return hybrid.Recipient().String(), nil
+		}
+	}
+	return "", fmt.Errorf("%s holds no post-quantum age key", path)
+}
+
+// createOnce writes text to a file beside path, which CreateTemp makes readable by its owner
+// only, and links it there, so path appears complete or not at all, and fails with fs.ErrExist
+// when path is already taken.
+func createOnce(path, text string) (err error) {
+	file, err := os.CreateTemp(filepath.Dir(path), ".age.key-*")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.Remove(file.Name())) }()
+	if _, err := file.WriteString(text); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Link(file.Name(), path)
 }
 
 // Tools runs sops and varlock in the repo with this machine's key and Varlock's telemetry off.
@@ -133,7 +159,11 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 		"VARLOCK_TELEMETRY_DISABLED": "true",
 		"DO_NOT_TRACK":               "1",
 	}
-	maps.Copy(set, t.add)
+	for name, value := range t.add {
+		if !reserved(name) {
+			set[name] = value
+		}
+	}
 	cmd.Env = command.WithEnv(environ, set)
 	cmd.Stdin = stdin
 	var out, errOut bytes.Buffer
@@ -150,9 +180,10 @@ func (t Tools) sops(ctx context.Context, stdin io.Reader, args ...string) ([]byt
 	return out, err
 }
 
-// logLine is a line sops logs while it works, such as "2026/12/02 19:00:22 Syncing keys for
-// file ...", which comes before the error.
-var logLine = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} |INFO|level=info`)
+// logLine is a line sops logs while it works, which comes before the error: "2026/12/02
+// 19:00:22 Syncing keys for file ..." from updatekeys, or "[AGE]\t time=... level=info msg=..."
+// with --verbose.
+var logLine = regexp.MustCompile(`^(?:\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} |(?:\[\w+\]\s+)?(?:time=\S+ level=(?:info|debug) |INFO\[))`)
 
 // firstLine is the first line of what sops printed that is not one of its log lines.
 func firstLine(text string) string {
@@ -173,9 +204,16 @@ func (t Tools) Decrypt(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCannotDecrypt, err)
 	}
-	var values map[string]string
-	if err := json.Unmarshal(out, &values); err != nil {
+	var raw map[string]*string
+	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, fmt.Errorf("%s must be a flat object of strings: %w", File, err)
+	}
+	values := make(map[string]string, len(raw))
+	for name, value := range raw {
+		if value == nil {
+			return nil, fmt.Errorf("%s must be a flat object of strings: %s is null", File, name)
+		}
+		values[name] = *value
 	}
 	return values, nil
 }
@@ -183,8 +221,7 @@ func (t Tools) Decrypt(ctx context.Context) (map[string]string, error) {
 var declaration = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
 // Declared lists the names .env.schema declares, read without Varlock, so apply needs neither
-// Varlock nor a shell. A line inside a multi-line value may add a name that is not one, which
-// only keeps that name from being asked for.
+// Varlock nor a shell. Lines inside a quoted value that spans lines declare nothing.
 func Declared(repo string) ([]string, error) {
 	data, err := os.ReadFile(filepath.Join(repo, Schema))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -194,12 +231,38 @@ func Declared(repo string) ([]string, error) {
 		return nil, err
 	}
 	var names []string
+	var open string
 	for line := range strings.Lines(string(data)) {
-		if m := declaration.FindStringSubmatch(strings.TrimSpace(line)); m != nil && !slices.Contains(names, m[1]) {
+		line = strings.TrimSpace(line)
+		if open != "" {
+			if strings.Contains(line, open) {
+				open = ""
+			}
+			continue
+		}
+		m := declaration.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		if !slices.Contains(names, m[1]) {
 			names = append(names, m[1])
 		}
+		open = unclosedQuote(strings.TrimSpace(line[len(m[0]):]))
 	}
 	return names, nil
+}
+
+// unclosedQuote is the quote a value opens and does not close on its line, such as `"` or `"""`.
+func unclosedQuote(value string) string {
+	for _, quote := range []string{`"""`, `'''`, "```", `"`, `'`, "`"} {
+		if strings.HasPrefix(value, quote) {
+			if strings.Contains(value[len(quote):], quote) {
+				return ""
+			}
+			return quote
+		}
+	}
+	return ""
 }
 
 // Shared is what the repo holds for every machine.
@@ -244,6 +307,18 @@ func (s Shared) Unavailable(variables map[string]string) []string {
 		}
 	}
 	return names
+}
+
+// Hidden are the values output must never show: the machine's secret values and every shared
+// value, whatever its name.
+func (s Shared) Hidden(machine map[string]string) []string {
+	hidden := values.Hidden(machine)
+	for _, value := range s.Values {
+		if value != "" {
+			hidden = append(hidden, value)
+		}
+	}
+	return hidden
 }
 
 // Hint says how to get the shared values among missing, or nothing when none is shared.

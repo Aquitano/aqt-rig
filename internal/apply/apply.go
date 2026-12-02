@@ -206,8 +206,8 @@ func (r *run) interrupted() error {
 	return nil
 }
 
-// heldBack decides whether an unattended run holds back: a file it reads, or the config file
-// that did not load, has uncommitted changes.
+// heldBack decides whether an unattended run holds back: a file it reads, the shared secrets
+// included, or the config file that did not load, has uncommitted changes.
 func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	if !r.opts.Unattended {
 		return nil, nil
@@ -216,7 +216,7 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	inputs := plan.Inputs
+	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema})
 	var configErr *config.Error
 	if errors.As(loadErr, &configErr) {
 		if rel, err := filepath.Rel(r.env.Repo, configErr.Path); err == nil {
