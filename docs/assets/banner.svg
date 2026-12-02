@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 300" width="1100" height="300" role="img" aria-labelledby="t d">
+  <title id="t">aqt-rig</title>
+  <desc id="d">Machines as code. Dotfiles, install steps and agent skills for Linux, macOS and Windows in one git repo.</desc>
+  <defs>
+    <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse">
+      <rect x="5" y="5" width="1" height="1" fill="#4a443a"/>
+    </pattern>
+    <pattern id="cells" x="120" y="76" width="12" height="12" patternUnits="userSpaceOnUse">
+      <path d="M0 0.5h12M0.5 0v12" stroke="#bfae82" stroke-width="1" fill="none"/>
+    </pattern>
+  </defs>
+  <rect width="1100" height="300" fill="#1b1916"/>
+  <rect width="1100" height="300" fill="url(#dots)"/>
+  <rect x="20.5" y="20.5" width="1059" height="259" fill="none" stroke="#4d483d" stroke-width="1" stroke-dasharray="5 5"/>
+  <g fill="#8c8068" shape-rendering="crispEdges">
+    <rect x="16" y="16" width="9" height="9"/>
+    <rect x="1075" y="16" width="9" height="9"/>
+    <rect x="16" y="275" width="9" height="9"/>
+    <rect x="1075" y="275" width="9" height="9"/>
+  </g>
+  <g stroke="#48443b" stroke-width="1" shape-rendering="crispEdges">
+    <line x1="84" y1="100.5" x2="1016" y2="100.5"/>
+    <line x1="84" y1="118.5" x2="1016" y2="118.5"/>
+    <line x1="84" y1="136.5" x2="1016" y2="136.5"/>
+  </g>
+  <path fill="#e9d9ad" d="M144 76h36v12.5h-36zM144 88h36v12.5h-36zM156 100h12v12.5h-12zM132 112h60v12.5h-60zM132 124h12v12.5h-12zM180 124h12v12.5h-12zM120 136h36v12.5h-36zM168 136h36v12.5h-36zM120 148h36v12.5h-36zM168 148h36v12.5h-36z"/>
+  <path fill="url(#cells)" d="M144 76h36v12.5h-36zM144 88h36v12.5h-36zM156 100h12v12.5h-12zM132 112h60v12.5h-60zM132 124h12v12.5h-12zM180 124h12v12.5h-12zM120 136h36v12.5h-36zM168 136h36v12.5h-36zM120 148h36v12.5h-36zM168 148h36v12.5h-36z"/>
+  <text x="228" y="158" fill="#ecdcb0" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="94" font-weight="700" letter-spacing="-2">aqt-rig</text>
+  <text x="120" y="212" fill="#e8dfca" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="26" font-weight="700">Machines as code.</text>
+  <text x="120" y="244" fill="#b9ae96" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="20">Dotfiles, install steps and agent skills for Linux, macOS and Windows in one git repo.</text>
+</svg>
