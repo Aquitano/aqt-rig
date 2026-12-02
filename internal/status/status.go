@@ -62,6 +62,7 @@ type Sync struct {
 	LastOKAt         *time.Time      `json:"last_ok_at"`
 	FirstAttemptAt   *time.Time      `json:"first_attempt_at"`
 	PushFailingSince *time.Time      `json:"push_failing_since"`
+	HeldSince        *time.Time      `json:"held_since"`
 	IntervalSeconds  int64           `json:"interval_seconds"`
 	Reason           *state.Reason   `json:"reason"`
 	Committed        []Commit        `json:"committed"`
@@ -282,6 +283,7 @@ func collectSync(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 	}
 	s.LastAttemptAt, s.LastOKAt = timeOrNil(last.At), timeOrNil(record.LastOKAt)
 	s.FirstAttemptAt, s.PushFailingSince = timeOrNil(record.FirstAttemptAt), timeOrNil(record.PushFailingSince)
+	s.HeldSince = timeOrNil(record.HeldSince)
 	for _, c := range last.Committed {
 		s.Committed = append(s.Committed, Commit(c))
 	}

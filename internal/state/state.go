@@ -151,6 +151,8 @@ type SyncRecord struct {
 	LastOKAt       time.Time  `json:"last_ok_at,omitzero"`
 	// PushFailingSince is the first run of the current series of failed pushes.
 	PushFailingSince time.Time `json:"push_failing_since,omitzero"`
+	// HeldSince is the first run of the current series of runs whose push was held.
+	HeldSince time.Time `json:"held_since,omitzero"`
 }
 
 // Start records a run that has begun as an error, so a run that is cut off never leaves an
@@ -178,7 +180,23 @@ func (r *SyncRecord) Record(result SyncResult) {
 	} else if r.PushFailingSince.IsZero() {
 		r.PushFailingSince = result.At
 	}
+	r.recordHeld(result)
 	r.Last = result
+}
+
+func (r *SyncRecord) recordHeld(result SyncResult) {
+	if result.Held > 0 {
+		if r.HeldSince.IsZero() {
+			r.HeldSince = result.At
+		}
+		return
+	}
+	switch result.State {
+	case SyncOK, SyncPushFailed:
+		r.HeldSince = time.Time{}
+	case SyncOffline, SyncConflict, SyncBlocked, SyncError, SyncNever:
+		// The run may have stopped before the push step, so it says nothing about the push.
+	}
 }
 
 // UpgradeOutcome is what happened to one package manager in an upgrade run.

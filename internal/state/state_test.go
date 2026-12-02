@@ -86,3 +86,25 @@ func TestStoreRoundTripsAndIsPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldSinceCountsFromTheFirstHeldRunUntilAPushStepHoldsNothing(t *testing.T) {
+	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
+	var record state.SyncRecord
+	steps := []struct {
+		result state.SyncResult
+		want   time.Time
+	}{
+		{state.SyncResult{State: state.SyncOK, At: at(0), Held: 1}, at(0)},
+		{state.SyncResult{State: state.SyncOK, At: at(1), Held: 2}, at(0)},
+		{state.SyncResult{State: state.SyncOffline, At: at(2)}, at(0)},
+		{state.SyncResult{State: state.SyncError, At: at(3)}, at(0)},
+		{state.SyncResult{State: state.SyncOK, At: at(4)}, time.Time{}},
+	}
+	for i, step := range steps {
+		record.Record(step.result)
+		if !record.HeldSince.Equal(step.want) {
+			t.Errorf("run %d (%s, held %d): held since %v, want %v", i, step.result.State, step.result.Held, record.HeldSince, step.want)
+		}
+	}
+}

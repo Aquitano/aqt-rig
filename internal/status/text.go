@@ -286,10 +286,10 @@ func inRepo(repo string, paths []string) []string {
 const intervals = 3
 
 // Brief is one line for a login message, or "" when nothing needs the owner: sync stopped, an
-// apply failed, a push has failed for three intervals, or no sync succeeded for three.
+// apply failed, a push has failed or been held for three intervals, or no sync succeeded for
+// three.
 func Brief(s Status, now time.Time) string {
 	const suffix = "; run aqt-rig status"
-	every := time.Duration(s.Sync.IntervalSeconds) * time.Second
 	switch {
 	case s.Sync.State == state.SyncConflict || s.Sync.State == state.SyncBlocked:
 		text := "aqt-rig: sync stopped, " + string(s.Sync.State)
@@ -303,19 +303,34 @@ func Brief(s Status, now time.Time) string {
 		return "aqt-rig: apply failed: " + strings.Join(s.Apply.Failed, ", ") + suffix
 	case s.Apply.State == ApplyError:
 		return "aqt-rig: apply stopped: " + s.Apply.Error + suffix
-	case s.Sync.PushFailingSince != nil && now.Sub(*s.Sync.PushFailingSince) >= intervals*every:
-		return "aqt-rig: pushing own skills has failed since " + s.Sync.PushFailingSince.Format("2006-01-02 15:04") + suffix
+	}
+	if text := overdue(s, now); text != "" {
+		return text + suffix
+	}
+	return ""
+}
+
+// overdue describes a sync problem that has lasted three intervals, or is "".
+func overdue(s Status, now time.Time) string {
+	every := time.Duration(s.Sync.IntervalSeconds) * time.Second
+	lasted := func(since *time.Time) bool { return since != nil && now.Sub(*since) >= intervals*every }
+	switch {
+	case lasted(s.Sync.PushFailingSince):
+		return "aqt-rig: pushing own skills has failed since " + s.Sync.PushFailingSince.Format("2006-01-02 15:04")
+	case s.Repo.Unpushed > 0 && lasted(s.Sync.HeldSince):
+		return fmt.Sprintf("aqt-rig: sync has held %s for your push since %s, so this machine's skills are not shared until you push",
+			count(s.Repo.Unpushed, "commit"), s.Sync.HeldSince.Format("2006-01-02 15:04"))
 	}
 	since := s.Sync.LastOKAt
 	if since == nil {
 		since = s.Sync.FirstAttemptAt
 	}
-	if since != nil && now.Sub(*since) >= intervals*every {
-		text := "aqt-rig: no successful sync since " + since.Format("2006-01-02 15:04")
-		if s.Sync.State != state.SyncOK && s.Sync.State != state.SyncNever {
-			text += " (" + string(s.Sync.State) + ")"
-		}
-		return text + suffix
+	if !lasted(since) {
+		return ""
 	}
-	return ""
+	text := "aqt-rig: no successful sync since " + since.Format("2006-01-02 15:04")
+	if s.Sync.State != state.SyncOK && s.Sync.State != state.SyncNever {
+		text += " (" + string(s.Sync.State) + ")"
+	}
+	return text
 }

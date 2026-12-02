@@ -30,7 +30,7 @@ func full() status.Status {
 		},
 		Sync: status.Sync{
 			State: state.SyncConflict, LastAttemptAt: ago(time.Hour), LastOKAt: ago(2 * time.Hour), FirstAttemptAt: ago(9 * time.Hour),
-			PushFailingSince: ago(time.Hour), IntervalSeconds: 3600, Reason: &state.Reason{Code: state.ReasonConflict, Message: "m", Files: []string{"f"}},
+			PushFailingSince: ago(time.Hour), HeldSince: ago(time.Hour), IntervalSeconds: 3600, Reason: &state.Reason{Code: state.ReasonConflict, Message: "m", Files: []string{"f"}},
 			Committed: []status.Commit{{Skill: "own-a", Hash: strings.Repeat("b", 40)}}, Pushed: 1, Held: 1, Hint: "h",
 		},
 		Waiting: status.Waiting{
@@ -89,7 +89,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"schema_version",
 		"skills", "skills.agents", "skills.agents.blocked", "skills.agents.dir", "skills.agents.linked", "skills.agents.name",
 		"skills.agents.not_linked", "skills.agents.not_linked.command", "skills.agents.not_linked.skill", "skills.agents.not_linked.why", "skills.error",
-		"sync", "sync.committed", "sync.committed.hash", "sync.committed.skill", "sync.first_attempt_at", "sync.held", "sync.hint",
+		"sync", "sync.committed", "sync.committed.hash", "sync.committed.skill", "sync.first_attempt_at", "sync.held", "sync.held_since", "sync.hint",
 		"sync.interval_seconds", "sync.last_attempt_at", "sync.last_ok_at", "sync.push_failing_since", "sync.pushed",
 		"sync.reason", "sync.reason.code", "sync.reason.files", "sync.reason.message", "sync.state",
 		"timer", "timer.error", "timer.state",
@@ -173,7 +173,7 @@ func TestTheTextOfTheMainSyncStates(t *testing.T) {
 	}
 }
 
-func TestBriefSpeaksOnlyInItsFourCases(t *testing.T) {
+func TestBriefSpeaksOnlyInItsFiveCases(t *testing.T) {
 	ok := status.Sync{State: state.SyncOK, LastAttemptAt: ago(time.Hour), LastOKAt: ago(time.Hour), FirstAttemptAt: ago(90 * time.Hour), IntervalSeconds: 3600}
 	with := func(change func(*status.Status)) status.Status {
 		s := status.Status{Sync: ok, Apply: status.Apply{State: status.ApplyOK}}
@@ -202,6 +202,12 @@ func TestBriefSpeaksOnlyInItsFourCases(t *testing.T) {
 		{"push failing for three intervals", with(func(s *status.Status) {
 			s.Sync.State, s.Sync.PushFailingSince, s.Sync.LastOKAt = state.SyncPushFailed, ago(3*time.Hour), ago(time.Hour)
 		}), "aqt-rig: pushing own skills has failed since 2026-12-01 09:00; run aqt-rig status"},
+		{"push held for one interval", with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(time.Hour), 2 }), ""},
+		{
+			"push held for three intervals", with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(3*time.Hour), 2 }),
+			"aqt-rig: sync has held 2 commits for your push since 2026-12-01 09:00, so this machine's skills are not shared until you push; run aqt-rig status",
+		},
+		{"held, but pushed by hand since", with(func(s *status.Status) { s.Sync.HeldSince = ago(3 * time.Hour) }), ""},
 		{
 			"no successful sync for three intervals", with(func(s *status.Status) { s.Sync.State, s.Sync.LastOKAt = state.SyncOffline, ago(3*time.Hour) }),
 			"aqt-rig: no successful sync since 2026-12-01 09:00 (offline); run aqt-rig status",
