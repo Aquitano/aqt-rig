@@ -5,7 +5,7 @@ description: Operate aqt-rig, which keeps this machine and its agent skills in s
 
 # aqt-rig
 
-`aqt-rig` links this machine's agent skills and dotfiles to a config repository, usually `~/.dotfiles`. A timer runs `aqt-rig sync` every hour: it commits edited own skills, takes in the remote's changes, pushes own skills, and applies. Edit skills in place, and sync commits and pushes the edit for every other machine.
+`aqt-rig` links this machine's agent skills and dotfiles to a config repository, usually `~/.dotfiles`. A timer runs `aqt-rig sync` every hour: it commits edited own skills, takes in the remote's changes, pushes own skills, and applies. When the last upgrade is older than `upgrade.every`, that sync also runs `aqt-rig upgrade`. Edit skills in place, and sync commits and pushes the edit for every other machine.
 
 ## Read the state first
 
@@ -56,7 +56,7 @@ aqt-rig sync
 - Merge. Never rebase the config repository, and never force-push it. Other machines already have its commits.
 - Edit an own skill in place and leave the commit to sync. A skill listed in the manifest (`sync.manifest` in `rig.yaml`, by default `common/agents/upstream-skills.json`) is copied from another repository, and sync never commits it. Never edit the copy without its manifest entry: change the skill in its source repository, then copy it here again and update the manifest in the same commit.
 - Run `aqt-rig apply --dry-run` to see what apply would change. Run `aqt-rig apply --overwrite <file>` only when the owner asks for that file. It replaces an app's edits with the template.
-- Run `aqt-rig upgrade` only when the owner asks. `aqt-rig upgrade --dry-run` is always safe.
+- Run `aqt-rig upgrade` only when the owner asks. `aqt-rig upgrade --dry-run` is always safe. Only the timer's sync upgrades; an `aqt-rig sync` you run does not. `aqt-rig sync --dry-run` says whether an upgrade is due.
 
 ## Exit codes
 

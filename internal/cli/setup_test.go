@@ -34,10 +34,10 @@ type fakeMachine struct {
 }
 
 func newFakeMachine() *fakeMachine {
-	return &fakeMachine{loaded: map[string]bool{}}
+	return &fakeMachine{loaded: map[string]bool{}, tools: []string{"{}"}}
 }
 
-var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-(sync|upgrade)`)
+var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-sync`)
 
 // mutating are the words of the scheduler commands that load and unload a job.
 var loads, unloads = []string{"enable", "bootstrap", "/Create"}, []string{"disable", "bootout", "/Delete"}
@@ -122,12 +122,12 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	checkout := filepath.Join(f.home, ".dotfiles")
 
 	out := f.expect(0, "init", remote)
-	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h", "timer    aqt-rig-upgrade scheduled, weekly"} {
+	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
 	}
-	if !f.machine.loaded["aqt-rig-sync"] || !f.machine.loaded["aqt-rig-upgrade"] {
+	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true}) {
 		t.Errorf("jobs loaded: %v", f.machine.loaded)
 	}
 	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: checkout, Profile: config.DefaultProfile(system)}) {
@@ -153,7 +153,7 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	if after := snapshot(t, f.home); !mapsEqual(before, after) {
 		t.Errorf("the second init changed files:\nbefore %v\nafter  %v", before, after)
 	}
-	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true, "aqt-rig-upgrade": true}) {
+	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true}) {
 		t.Errorf("jobs loaded after the second init: %v", f.machine.loaded)
 	}
 	if !strings.Contains(out, checkout+" exists, so nothing is cloned") || !strings.Contains(out, "unchanged") || !strings.Contains(out, "aqt-rig-sync scheduled") {
@@ -226,7 +226,7 @@ func TestTheHomeFlagAndTheTimerNameReachTheJobs(t *testing.T) {
 	f.env["AQT_RIG_TIMER_NAME"] = "rig-TEST"
 	other := t.TempDir()
 	f.expect(0, "--home", other, "--repo", f.repo, "timer", "on")
-	if !f.machine.loaded["rig-TEST-sync"] || !f.machine.loaded["rig-TEST-upgrade"] {
+	if !f.machine.loaded["rig-TEST-sync"] {
 		t.Errorf("jobs loaded: %v", f.machine.loaded)
 	}
 	var definitions strings.Builder
@@ -250,7 +250,6 @@ func TestTheHomeFlagAndTheTimerNameReachTheJobs(t *testing.T) {
 func TestUpgradeRunsThePackageManagersFromTheHomeFlag(t *testing.T) {
 	f := setup(t)
 	f.machine = newFakeMachine()
-	f.machine.tools = []string{"{}"}
 	other := t.TempDir()
 	f.expect(0, "--home", other, "--repo", f.repo, "upgrade")
 	if f.machine.home != other {
@@ -301,7 +300,7 @@ func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
 	if out := f.expect(1, "--repo", f.repo, "init", "--profile", "work"); !strings.Contains(out, "failed   broken") {
 		t.Errorf("init with a failing step:\n%s", out)
 	}
-	if !f.machine.loaded["aqt-rig-sync"] || !f.machine.loaded["aqt-rig-upgrade"] {
-		t.Errorf("a failed step kept the jobs from being scheduled: %v", f.machine.loaded)
+	if !f.machine.loaded["aqt-rig-sync"] {
+		t.Errorf("a failed step kept the job from being scheduled: %v", f.machine.loaded)
 	}
 }

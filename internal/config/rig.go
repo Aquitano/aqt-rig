@@ -35,13 +35,23 @@ type UpgradeSettings struct {
 	Managers []Manager
 }
 
-// Period is how often the upgrade job runs.
+// Period is how long an upgrade stays current before the timer's sync runs the next one.
 type Period string
 
 const (
 	Daily  Period = "daily"
 	Weekly Period = "weekly"
 )
+
+func (p Period) Duration() time.Duration {
+	switch p {
+	case Daily:
+		return 24 * time.Hour
+	case Weekly:
+		return 7 * 24 * time.Hour
+	}
+	return 0
+}
 
 // Manager is a package manager `aqt-rig upgrade` runs.
 type Manager string

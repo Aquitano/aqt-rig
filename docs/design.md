@@ -8,7 +8,7 @@ This design went through three independent reviews before any code existed, and 
 
 1. Set up a machine from a profile: install steps, generated files, links, skill links.
 2. Keep the owner's own skills in step on every machine without manual pulls or pushes.
-3. Upgrade mise tools and Homebrew formulae on a schedule.
+3. Upgrade mise tools and Homebrew formulae daily or weekly, from the timer's sync.
 
 Out of scope: deploying Docker stacks, a package list format of its own, secrets beyond today's per-machine values file.
 
@@ -26,7 +26,7 @@ aqt-rig timer on|off
 
 Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH`, `--no-color`.
 
-`--home` names the home folder `aqt-rig` works on: `machine.yaml`, the state folder, links. It defaults to the user's own. The scheduled jobs pass it, because a scheduler cannot set environment variables per job.
+`--home` names the home folder `aqt-rig` works on: `machine.yaml`, the state folder, links. It defaults to the user's own. The scheduled job passes it, because a scheduler cannot set environment variables per job.
 
 `--version` prints the version, commit and build date a release stamps in. A `go install` of a tag prints the module version, and a build in a checkout prints `dev` with the commit and its commit time.
 
@@ -61,14 +61,14 @@ Folder `config.yaml` files keep exactly today's keys, so `./install` and `aqt-ri
 
 ## `aqt-rig init`
 
-Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, runs `apply`, turns the timers on unless `--no-timer`.
+Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, runs `apply`, turns the timer on unless `--no-timer`.
 
 - Without `--profile` it keeps the profile the machine already remembers, and only falls back to the OS default on a machine that has none.
 - Changing the profile removes the links the old profile made. `aqt-rig` records every link it creates or replaces, and keeps a recorded link on the record only while it points at its recorded source. `apply` removes a recorded link the profile no longer asks for. A link both profiles make stays, and so does a link `aqt-rig` did not make: a link it finds already in place, such as one the Python installer made, is never recorded.
 - An unknown profile stops `init` before it writes `machine.yaml`.
 - At a terminal, the clone may ask for a passphrase, a host key or a login. Without one, it never waits.
-- A failed install step does not stop `init` from turning the timers on, since the hourly sync retries it. `init` then exits 1.
-- A second `init` changes no file: `machine.yaml` is rewritten only when it differs, and the timers are registered again with the same definitions.
+- A failed install step does not stop `init` from turning the timer on, since the hourly sync retries it. `init` then exits 1.
+- A second `init` changes no file: `machine.yaml` is rewritten only when it differs, and the timer is registered again with the same definition.
 
 ## `aqt-rig apply`
 
@@ -106,19 +106,21 @@ What the timer runs every hour.
 4. Push only when the difference between the remote branch and the local one touches nothing but own skills. Step 4 reads `rig.yaml` again after step 3, so an incoming change to `sync.commit` or `sync.manifest` already decides this push. A skill is copied when the manifest lists it in the working tree or in the commit the checkout is on after step 3. A folder is a skill when it holds `SKILL.md` in the working tree, in the remote branch or in the commit sync would push, so a commit that adds files to a folder without `SKILL.md` holds the push like any other file outside own skills. Trees are compared with renames split into a deletion and an addition, not commit logs, because a log lists no files for a merge commit. The push sends that exact commit to the upstream's branch on the upstream's remote, and no tags, whatever `push.followTags` says. Otherwise report how many commits wait for the owner's own push and which files outside own skills hold them. A push that fails is recorded as `push-failed`, never as `ok`, and the run goes on to step 5.
 5. Run `apply` when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, or the last unattended `apply` had to hold back. An unattended `apply` renders no generated file and runs no install step while any file it reads (a profile, a folder `config.yaml`, a template) has uncommitted changes. It still links skills, reports what it held back, and catches up on a later run.
 
+The timer's sync, which passes the hidden flag `--scheduled`, runs `upgrade` afterwards when one is due: none ran on this machine, or the last one started at least `upgrade.every` ago, which is a day for `daily` and seven days for `weekly`. An upgrade run by hand counts. After a run in which a package manager failed, for example offline, the next one is due a day later. The upgrade runs whatever state the sync ended in, but not after a sync that found the lock held, one that could not read or save the state, or one that was interrupted. Any other sync, at a terminal or from an agent, never upgrades. The upgrade keeps its own lock, limits and saved result, and when another upgrade holds its lock, the sync leaves it out without a line. Its lines go to the sync's output and to `sync.log`. A failed upgrade shows there and in `status`, and does not change the sync's exit code.
+
 Any failure nobody planned for, such as git being busy with another command, is saved as `error` with the message. So is an interrupted run, whatever its step made of the failure, with the code `unfinished`: a run that was stopped is never `ok`, `offline`, `conflict`, `blocked` or `push-failed`. The saved state never stays at `ok` after a run that did not finish: a run saves `error` ("has not finished") as soon as it holds the lock, and replaces it with its result at the end. An `apply` that stops with an error also replaces the last apply result. Every change to the saved state holds `state.lock` in the state folder while it reads and writes, so a sync and an upgrade that save at the same time never undo each other.
 
 Git never waits for anyone: no terminal prompt, an empty `GIT_ASKPASS` (which also skips `core.askPass` and `SSH_ASKPASS`), `GCM_INTERACTIVE=never`, and a timeout on every call. When the ssh command git would use is OpenSSH's `ssh`, whether default, `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`, sync keeps it and its arguments and adds `-o BatchMode=yes`; another program, such as plink, runs as configured and the timeout stops it. Credential helpers run as configured.
 
 One run at a time, through an OS lock (`sync.lock` in the state folder) that is released when the process ends. A run that finds it held says so and exits 0.
 
-`--dry-run` takes no lock and saves nothing. It fetches, then prints what it would commit, update, push and apply. The merge test writes its objects to a temporary folder, not the checkout. Instead of git's refusal it predicts a block from incoming files that have local changes or are ignored local files, and it does not test the skills it would commit against the merge. It judges the push by the `rig.yaml` it started with. `--no-push` does everything except the push.
+`--dry-run` takes no lock and saves nothing. It fetches, then prints what it would commit, update, push and apply. The merge test writes its objects to a temporary folder, not the checkout. Instead of git's refusal it predicts a block from incoming files that have local changes or are ignored local files, and it does not test the skills it would commit against the merge. It judges the push by the `rig.yaml` it started with. It also says whether an upgrade is due, and runs none. `--no-push` does everything except the push.
 
 Each run that is not a dry run appends its lines to `sync.log` in the state folder, which moves to `sync.log.1` past one megabyte.
 
 Exit codes: `ok` and `offline` 0, `conflict` and `blocked` 3, `push-failed`, `error` and a failed `apply` step 1.
 
-The lock, `init`, links, install steps, `upgrade` and the timers are not part of the Python model.
+The lock, `init`, links, install steps, `upgrade` and the timer are not part of the Python model.
 
 ## `aqt-rig status`
 
@@ -140,7 +142,7 @@ timer     off: aqt-rig timer on
 logs      ~/.local/state/aqt-rig/sync.log
 ```
 
-`waiting` is worked out from the working tree at the time `status` runs, with the same rules as step 1 of `sync`. A changed file in a folder without `SKILL.md` counts as outside skills there too. `repo` compares with the remote as of the last fetch. `upgrade` is the last run that was not a dry run: when, how many tools changed, and which managers failed or were skipped. `timer` asks the scheduler: `on` when both jobs are loaded, `off` when the scheduler says neither is, `unknown` with the reason when only one is or the scheduler cannot be asked. "Not loaded" is the exit code each scheduler gives for that: 3 or 4 from `systemctl is-active`, and 1 from `schtasks /Query`, which also uses 1 for other failures. `launchctl print` documents no such code, so any exit code other than 0 counts as not loaded there.
+`waiting` is worked out from the working tree at the time `status` runs, with the same rules as step 1 of `sync`. A changed file in a folder without `SKILL.md` counts as outside skills there too. `repo` compares with the remote as of the last fetch. `upgrade` is the last run that was not a dry run: when, how many tools changed, and which managers failed or were skipped. `timer` asks the scheduler: `on` when the sync job is loaded, `off` when the scheduler says it is not, `unknown` with the reason when the scheduler cannot be asked. "Not loaded" is the exit code each scheduler gives for that: 3 or 4 from `systemctl is-active`, and 1 from `schtasks /Query`, which also uses 1 for other failures. `launchctl print` documents no such code, so any exit code other than 0 counts as not loaded there.
 
 `--brief` prints one line, and only for five cases: sync stopped (`conflict` or `blocked`), an apply step failed or stopped, a push has failed for three intervals, sync has held the push for three intervals while commits are still unpushed, or no successful sync for three intervals. Intervals are `sync.every`, and they are measured in time, from the first failed push, from the first held push and from the last `ok` (or the first run, when none was ok), so a timer that stopped running counts too. A held push stops this machine from sharing its skills until the owner pushes, so the line says how many commits wait and since when. The held push counts from the first run of a series whose push was held. A run that reaches the push step and holds nothing ends the series, and a run that stops before it leaves the series as it is. It is for a shell login message and for the line in the shared `AGENTS.md` that tells an agent to run it at session start.
 
@@ -161,7 +163,7 @@ Upgrades the managers `upgrade.managers` names, in that order. Nothing else: no 
 
 - What changed is read from the installed versions before and after, never from the upgrade's own output. Each changed tool is one line with the old and the new version. For mise that is the installed, active version of each tool. For Homebrew it is the linked version of each formula.
 - mise runs in the home folder `--home` names, so a project's `mise.toml` in the current folder plays no part.
-- Without a terminal, as from the timer, each package manager call is stopped after an hour, with every process it started, and that manager fails. At a terminal it runs until it ends. On Windows, a console without a window, which is what the scheduled task gets, is not a terminal.
+- Without a terminal, as from the timer's sync, each package manager call is stopped after an hour, with every process it started, and that manager fails. At a terminal it runs until it ends. On Windows, a console without a window, which is what the scheduled task gets, is not a terminal.
 - A tool is held back by pinning it where it is declared: a full version in the mise file, or `brew pin`. `mise upgrade` without `--bump` keeps each tool within the version its file asks for, and `brew upgrade` skips pinned formulae. `aqt-rig` has no hold list of its own. A dry run lists pinned formulae as pinned.
 - A manager that is not on the extended tool path is skipped with a line saying so.
 - A failed upgrade still records the tools that changed before it failed, and the run exits 1.
@@ -171,15 +173,15 @@ Upgrades the managers `upgrade.managers` names, in that order. Nothing else: no 
 
 ## `aqt-rig timer on|off`
 
-Two jobs: `sync` every `sync.every`, and `upgrade` daily or weekly at 10:00, on Mondays when weekly. Each runs the absolute path of the binary that ran `timer on`, with `--home` and `--repo`, so it does not depend on `PATH`. The jobs are called `aqt-rig-sync` and `aqt-rig-upgrade`. `AQT_RIG_TIMER_NAME` replaces the `aqt-rig` part, for example for a test that must not touch the real jobs.
+One job: `sync` every `sync.every`. It runs the absolute path of the binary that ran `timer on`, with `--home` and `--repo`, so it does not depend on `PATH`. The job is called `aqt-rig-sync`. `AQT_RIG_TIMER_NAME` replaces the `aqt-rig` part, for example for a test that must not touch the real job. Upgrades have no job of their own: the timer's sync runs `upgrade` when one is due.
 
-- Linux: a oneshot systemd user service per job, started by a user timer in `~/.config/systemd/user`. The sync timer fires one minute after it starts and then `sync.every` after each run. The timer starts at login, or at boot with lingering, so a machine that was off catches up. The upgrade timer uses `OnCalendar` with `Persistent=true` for the same reason. Without `loginctl enable-linger`, the jobs run only while the user is logged in. `aqt-rig` does not turn lingering on.
-- macOS: a launchd agent per job in `~/Library/LaunchAgents`, loaded into the user's GUI domain with `launchctl bootstrap`. The sync agent has `StartInterval` and `RunAtLoad`, and the upgrade agent has `StartCalendarInterval`. A loaded agent is booted out before it is loaded again, since `bootstrap` refuses one that is loaded.
-- Windows: a Task Scheduler task per job, registered with `schtasks /Create /XML` from a UTF-16 definition kept in the state folder. The task runs as the user with an interactive logon, so git reaches the remote with the same ssh-agent and credential manager as in a terminal. It starts `aqt-rig` through `conhost.exe --headless`, which gives it a console without a window. A console program that a task starts directly opens a window on every run. `StartWhenAvailable` runs a start the machine missed while it was off, and the battery settings are off so a laptop runs the jobs too. A task with an interactive logon runs only while the user is logged in.
+- Linux: a oneshot systemd user service, started by a user timer in `~/.config/systemd/user`. The timer fires one minute after it starts and then `sync.every` after each run. The timer starts at login, or at boot with lingering, so a machine that was off catches up. Without `loginctl enable-linger`, the job runs only while the user is logged in. `aqt-rig` does not turn lingering on.
+- macOS: a launchd agent in `~/Library/LaunchAgents`, loaded into the user's GUI domain with `launchctl bootstrap`. The agent has `StartInterval` and `RunAtLoad`. A loaded agent is booted out before it is loaded again, since `bootstrap` refuses one that is loaded.
+- Windows: a Task Scheduler task, registered with `schtasks /Create /XML` from a UTF-16 definition kept in the state folder. The task runs as the user with an interactive logon, so git reaches the remote with the same ssh-agent and credential manager as in a terminal. It starts `aqt-rig` through `conhost.exe --headless`, which gives it a console without a window. A console program that a task starts directly opens a window on every run. `StartWhenAvailable` runs a start the machine missed while it was off, and the battery settings are off so a laptop runs the job too. A task with an interactive logon runs only while the user is logged in.
 
-A job keeps running the binary it was scheduled with. A new version installed in another folder, which is what mise does, runs only after `aqt-rig timer on`, so a mise install of `aqt-rig` must be pinned to a full version, or `aqt-rig upgrade` would move it away from the jobs.
+The job keeps running the binary it was scheduled with. A new version installed in another folder, which is what mise does, runs only after `aqt-rig timer on`, so a mise install of `aqt-rig` must be pinned to a full version, or `aqt-rig upgrade` would move it away from the job.
 
-`timer on` always writes both definitions and registers them, replacing a job that is loaded, so it leaves one job of each kind however often it runs. It never skips a job whose files look current, because files can match while the scheduler runs something else: an earlier `timer on` may have failed after writing one file of two, or after `systemctl daemon-reload` loaded a definition that `systemctl enable` then refused. Each `timer on` restarts the systemd timers, and on macOS loads the sync agent again, which runs a sync at once. `timer off` unloads both jobs, removes their files, and is fine when none exist. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
+`timer on` always writes the definition and registers it, replacing a job that is loaded, so it leaves one job however often it runs. It never skips a job whose files look current, because files can match while the scheduler runs something else: an earlier `timer on` may have failed after writing one file of two, or after `systemctl daemon-reload` loaded a definition that `systemctl enable` then refused. Each `timer on` restarts the systemd timer, and on macOS loads the agent again, which runs a sync at once. `timer off` unloads the job, removes its files, and is fine when neither exists. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
 
 ## Releases
 

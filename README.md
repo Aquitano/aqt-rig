@@ -27,9 +27,9 @@ With mise, which installs from the GitHub releases:
 mise use -g --pin github:Aquitano/aqt-rig@latest
 ```
 
-Keep the version pinned. The scheduled jobs run the binary by its full path, and mise keeps each version in a folder of its own, so an unpinned `aqt-rig` would move away from the jobs at the next `aqt-rig upgrade`.
+Keep the version pinned. The scheduled job runs the binary by its full path, and mise keeps each version in a folder of its own, so an unpinned `aqt-rig` would move away from the job at the next `aqt-rig upgrade`.
 
-To move to a new version, or after you move `aqt-rig` anywhere else, install it and run `aqt-rig timer on` again. The jobs then run the new binary.
+To move to a new version, or after you move `aqt-rig` anywhere else, install it and run `aqt-rig timer on` again. The job then runs the new binary.
 
 ## Quick start
 
@@ -47,13 +47,13 @@ These steps take an empty machine to a running timer, starting from the example 
    git push -u origin main
    ```
 
-2. Set the machine up. `init` clones the repository into `~/.dotfiles`, remembers the profile for your OS, applies it, and schedules `sync` and `upgrade`:
+2. Set the machine up. `init` clones the repository into `~/.dotfiles`, remembers the profile for your OS, applies it, and schedules `sync`, which also runs `upgrade` when one is due:
 
    ```sh
    aqt-rig init git@github.com:you/my-config.git
    ```
 
-   You see one line per step, file, link and agent, then a `timer` line for `aqt-rig-sync` and one for `aqt-rig-upgrade`, and last `done     this machine is set up`.
+   You see one line per step, file, link and agent, then a `timer` line for `aqt-rig-sync`, and last `done     this machine is set up`.
 
 3. Check the machine:
 
@@ -65,7 +65,7 @@ These steps take an empty machine to a running timer, starting from the example 
 
 Run step 2 on every other machine. An edit to a skill in `~/.dotfiles/common/agents/skills/review` then reaches the other machines without a pull or a push: the first sync after the quiet period commits and pushes it, and the next sync on each other machine takes it in.
 
-On a Linux machine that nobody logs in to, such as a server, run `loginctl enable-linger` once. Without it, systemd runs the jobs only while you are logged in.
+On a Linux machine that nobody logs in to, such as a server, run `loginctl enable-linger` once. Without it, systemd runs the job only while you are logged in.
 
 ## Commands
 
@@ -76,10 +76,10 @@ Every command takes `--repo PATH`, `--home PATH` and `--no-color`. The repositor
 | `init [<git-url>] [--profile NAME] [--no-timer]` | Clones the repository when the folder is missing, writes `~/.config/aqt-rig/machine.yaml`, applies, and turns the timer on. Without `--profile` it keeps the profile the machine remembers. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Makes this machine match the checkout as it is: install steps, generated files, links, skill links, after-link steps. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Shows how generated files differ from their templates. A file that holds a secret shows no diff. | `aqt-rig diff gitconfig` |
-| `sync [--dry-run] [--no-push]` | Commits own skills, takes in the remote's changes, pushes own skills, and applies. The timer runs it. A dry run is a forecast, and the real run decides. | `aqt-rig sync --dry-run` |
+| `sync [--dry-run] [--no-push]` | Commits own skills, takes in the remote's changes, pushes own skills, and applies. The timer runs it, and the timer's sync also upgrades once `upgrade.every` has passed. A dry run is a forecast, and the real run decides. | `aqt-rig sync --dry-run` |
 | `status [--json] [--brief]` | Says what this machine knows about itself, without fetching. `--brief` prints one line, and only when something needs you. | `aqt-rig status --brief` |
 | `upgrade [--dry-run]` | Upgrades the tools mise and Homebrew installed, within the versions their own files allow. | `aqt-rig upgrade --dry-run` |
-| `timer on\|off` | Schedules `sync` and `upgrade`, or removes both jobs. | `aqt-rig timer off` |
+| `timer on\|off` | Schedules `sync`, or removes the job. | `aqt-rig timer off` |
 
 `aqt-rig --version` prints the version, the commit and the build date.
 
@@ -98,7 +98,7 @@ Every command takes `--repo PATH`, `--home PATH` and `--no-color`. The repositor
 | `sync.commit` | `[common/agents/skills]` | Folders sync may commit by itself. Each folder directly under one that holds a `SKILL.md` is a skill. |
 | `sync.manifest` | `common/agents/upstream-skills.json` | Lists the skills copied from other repositories. Sync never commits them. |
 | `sync.quiet` | `10m` | Sync commits a skill only after it went this long without a change. |
-| `upgrade.every` | `weekly` | `weekly` runs on Mondays at 10:00, `daily` at 10:00 every day. |
+| `upgrade.every` | `weekly` | How long an upgrade stays current: `daily` is a day, `weekly` seven days. The timer's first sync after that runs `upgrade`. |
 | `upgrade.managers` | `[mise, brew-formulae]` | The package managers `upgrade` runs. A manager that is not installed is skipped. |
 
 ### Profiles and folder configs

@@ -50,7 +50,7 @@ type System struct {
 	// names once the flags are read. Without it, timer and upgrade fail and status reports the
 	// timer as unknown.
 	Runner func(home string) command.Runner
-	// Executable is the absolute path of this binary, which the scheduled jobs run.
+	// Executable is the absolute path of this binary, which the scheduled job runs.
 	Executable string
 	// UID is the user launchd runs the agents for.
 	UID int

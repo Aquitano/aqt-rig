@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,14 +13,17 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
+	"github.com/Aquitano/aqt-rig/internal/timer"
 	"github.com/Aquitano/aqt-rig/internal/upgrade"
 )
 
 func syncCommand(sys *System, g *globals) *cobra.Command {
 	var opts sync.Options
+	var scheduled bool
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Commit own skills, take in the remote's changes, push own skills, and apply",
@@ -51,11 +55,17 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			case err != nil:
 				return fail(ExitFailed, err)
 			}
-			return syncEnd(say, result, opts)
+			end := syncEnd(say, result, opts)
+			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
+				upgradeWhenDue(cmd.Context(), sys, m, say, opts.DryRun)
+			}
+			return end
 		},
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "fetch and say what sync would do; change nothing else")
 	cmd.Flags().BoolVar(&opts.NoPush, "no-push", false, "do everything except pushing")
+	cmd.Flags().BoolVar(&scheduled, timer.ScheduledFlag, false, "run as the timer does: also upgrade when an upgrade is due")
+	_ = cmd.Flags().MarkHidden(timer.ScheduledFlag)
 	return cmd
 }
 
@@ -88,6 +98,37 @@ func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) erro
 		say(apply.OK, "done", "ok")
 	}
 	return nil
+}
+
+// upgradeWhenDue runs the upgrade an unattended sync owes when none ran here or the last one is
+// at least `upgrade.every` old. What goes wrong is said in lines and never changes sync's exit
+// code; another upgrade holding the lock is no failure.
+func upgradeWhenDue(ctx context.Context, sys *System, m machine, say apply.Printer, dryRun bool) {
+	failed := func(err error) { say(apply.Fail, "upgrade", "failed: "+err.Error()) }
+	rig, err := config.LoadRig(m.repo)
+	if err != nil {
+		failed(err)
+		return
+	}
+	due, err := upgrade.History{Store: state.Open(sys.Home)}.Due(rig.Upgrade.Every, sys.Now())
+	switch {
+	case err != nil:
+		failed(err)
+		return
+	case dryRun:
+		say(apply.Info, "upgrade", pick(due, "due, the timer's next sync runs it", "not due"))
+		return
+	case !due:
+		return
+	}
+	env, err := upgradeEnv(sys, rig, say)
+	if err != nil {
+		failed(err)
+		return
+	}
+	if _, err := upgrade.Run(ctx, env, false); err != nil && !errors.Is(err, upgrade.ErrBusy) {
+		failed(err)
+	}
 }
 
 // openLog opens the sync log for appending. A log over a megabyte becomes sync.log.1 first.

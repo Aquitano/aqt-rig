@@ -323,3 +323,17 @@ func (h History) Last() (state.UpgradeResult, bool, error) {
 }
 
 var _ status.Upgrades = History{}
+
+// Due says whether an upgrade is owed: none ran here, or the last one is at least a period old.
+// After a run in which a manager failed, for example offline, the next one is owed a day later.
+func (h History) Due(every config.Period, now time.Time) (bool, error) {
+	last, ok, err := h.Last()
+	if err != nil {
+		return false, err
+	}
+	wait := every.Duration()
+	if slices.ContainsFunc(last.Managers, func(m state.ManagerUpgrade) bool { return m.Outcome == state.UpgradeFailed }) {
+		wait = min(wait, 24*time.Hour)
+	}
+	return !ok || now.Sub(last.At) >= wait, nil
+}

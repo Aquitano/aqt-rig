@@ -229,10 +229,10 @@ func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
 		{Manager: "brew-formulae", Outcome: state.UpgradeSkipped, Message: "brew is not installed"},
 	}}
 	var out bytes.Buffer
-	status.Text(&out, status.Status{Upgrade: upgrade, Timer: status.Timer{State: status.TimerUnknown, Error: "only the sync job is scheduled"}}, "/home/me", now)
+	status.Text(&out, status.Status{Upgrade: upgrade, Timer: status.Timer{State: status.TimerUnknown, Error: "Failed to connect to bus: No medium found"}}, "/home/me", now)
 	for _, want := range []string{
 		"upgrade   ok, 3 hours ago; 2 tools changed; brew-formulae skipped (brew is not installed)\n",
-		"timer     unknown: only the sync job is scheduled\n",
+		"timer     unknown: Failed to connect to bus: No medium found\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in:\n%s", want, out.String())

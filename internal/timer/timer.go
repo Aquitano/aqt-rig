@@ -1,7 +1,7 @@
-// Package timer schedules the two jobs that keep a machine in step without anyone watching:
-// sync at the interval in rig.yaml, and upgrade daily or weekly. Linux gets systemd user
-// timers, macOS launchd agents, Windows Task Scheduler tasks. Each job runs the binary that
-// turned the timer on, by its absolute path, with the home folder and the repo.
+// Package timer schedules the job that keeps a machine in step without anyone watching: sync at
+// the interval in rig.yaml. Linux gets a systemd user timer, macOS a launchd agent, Windows a
+// Task Scheduler task. The job runs the binary that turned the timer on, by its absolute path,
+// with the home folder and the repo.
 package timer
 
 import (
@@ -21,34 +21,26 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
-// DefaultName names the jobs aqt-rig-sync and aqt-rig-upgrade.
+// DefaultName names the job aqt-rig-sync.
 const DefaultName = "aqt-rig"
 
-// Job is what a scheduled job runs.
-type Job string
-
-const (
-	Sync    Job = "sync"
-	Upgrade Job = "upgrade"
-)
-
-var jobs = []Job{Sync, Upgrade}
-
-// Spec is what the jobs run and how often.
+// Spec is what the job runs and how often.
 type Spec struct {
 	// Binary is the absolute path of aqt-rig.
-	Binary       string
-	Home         string
-	Repo         string
-	SyncEvery    time.Duration
-	UpgradeEvery config.Period
+	Binary    string
+	Home      string
+	Repo      string
+	SyncEvery time.Duration
 }
 
-func (s Spec) args(job Job) []string {
-	return []string{s.Binary, "--home", s.Home, "--repo", s.Repo, string(job)}
+// ScheduledFlag marks the timer's sync, the only sync that also upgrades.
+const ScheduledFlag = "scheduled"
+
+func (s Spec) args() []string {
+	return []string{s.Binary, "--home", s.Home, "--repo", s.Repo, "sync", "--" + ScheduledFlag}
 }
 
-// Host is the machine the jobs are scheduled on.
+// Host is the machine the job is scheduled on.
 type Host struct {
 	OS   config.OS
 	Home string
@@ -60,7 +52,7 @@ type Host struct {
 	StateDir string
 }
 
-// file is one file of a job's definition.
+// file is one file of the job's definition.
 type file struct {
 	path string
 	data []byte
@@ -68,7 +60,7 @@ type file struct {
 
 // backend is one operating system's scheduler.
 type backend interface {
-	files(job string, spec Spec, kind Job) []file
+	files(job string, spec Spec) []file
 	registered(ctx context.Context, job string) (bool, error)
 	// register loads a job whose files are written. loaded says the scheduler has a version
 	// of it loaded already.
@@ -79,15 +71,15 @@ type backend interface {
 	removed(ctx context.Context) error
 }
 
-// Scheduler turns the two jobs on and off and reads whether they are on.
+// Scheduler turns the job on and off and reads whether it is on.
 type Scheduler struct {
-	name    string
+	job     string
 	backend backend
 }
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// New returns the scheduler of host, which names its jobs name-sync and name-upgrade.
+// New returns the scheduler of host, which names its job name-sync.
 func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q cannot name a scheduled job: use letters, digits, dots, dashes and underscores", name)
@@ -104,97 +96,70 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	default:
 		return nil, fmt.Errorf("no scheduler for %s", host.OS)
 	}
-	return &Scheduler{name: name, backend: b}, nil
+	return &Scheduler{job: name + "-sync", backend: b}, nil
 }
 
-// Name is the scheduler's name for a job.
-func (s *Scheduler) Name(kind Job) string {
-	return s.name + "-" + string(kind)
+// Job is the scheduler's name for the job.
+func (s *Scheduler) Job() string {
+	return s.job
 }
 
-// Change says whether turning a job off changed anything.
-type Change struct {
-	Job     string
-	Changed bool
-}
-
-// On writes both jobs' definitions and registers them, replacing a loaded version, so the
-// scheduler runs what the files say however an earlier On ended. It returns the jobs it
-// scheduled.
-func (s *Scheduler) On(ctx context.Context, spec Spec) ([]string, error) {
-	var scheduled []string
-	for _, kind := range jobs {
-		job := s.Name(kind)
-		files := s.backend.files(job, spec, kind)
-		loaded, err := s.backend.registered(ctx, job)
-		if err != nil {
-			return scheduled, err
-		}
-		for _, f := range files {
-			if err := write(f); err != nil {
-				return scheduled, err
-			}
-		}
-		if err := s.backend.register(ctx, job, files, loaded); err != nil {
-			return scheduled, fmt.Errorf("schedule %s: %w", job, err)
-		}
-		scheduled = append(scheduled, job)
+// On writes the job's definition and registers it, replacing a loaded version, so the
+// scheduler runs what the files say however an earlier On ended.
+func (s *Scheduler) On(ctx context.Context, spec Spec) error {
+	files := s.backend.files(s.job, spec)
+	loaded, err := s.backend.registered(ctx, s.job)
+	if err != nil {
+		return err
 	}
-	return scheduled, nil
+	for _, f := range files {
+		if err := write(f); err != nil {
+			return err
+		}
+	}
+	if err := s.backend.register(ctx, s.job, files, loaded); err != nil {
+		return fmt.Errorf("schedule %s: %w", s.job, err)
+	}
+	return nil
 }
 
-// Off removes both jobs and their files. Jobs that do not exist are fine.
-func (s *Scheduler) Off(ctx context.Context) ([]Change, error) {
-	var changes []Change
+// Off removes the job and its files and says whether that changed anything. A job that does
+// not exist is fine.
+func (s *Scheduler) Off(ctx context.Context) (bool, error) {
+	loaded, err := s.backend.registered(ctx, s.job)
+	if err != nil {
+		return false, err
+	}
+	files := s.backend.files(s.job, Spec{})
+	if loaded || present(files) {
+		if err := s.backend.unregister(ctx, s.job, loaded); err != nil {
+			return false, fmt.Errorf("remove %s: %w", s.job, err)
+		}
+	}
 	removed := false
-	for _, kind := range jobs {
-		job := s.Name(kind)
-		loaded, err := s.backend.registered(ctx, job)
-		if err != nil {
-			return changes, err
+	for _, f := range files {
+		err := os.Remove(f.path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
 		}
-		files := s.backend.files(job, Spec{}, kind)
-		if loaded || present(files) {
-			if err := s.backend.unregister(ctx, job, loaded); err != nil {
-				return changes, fmt.Errorf("remove %s: %w", job, err)
-			}
-		}
-		gone := false
-		for _, f := range files {
-			err := os.Remove(f.path)
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return changes, err
-			}
-			gone = gone || err == nil
-		}
-		removed = removed || gone
-		changes = append(changes, Change{Job: job, Changed: loaded || gone})
+		removed = removed || err == nil
 	}
 	if removed {
-		return changes, s.backend.removed(ctx)
+		return true, s.backend.removed(ctx)
 	}
-	return changes, nil
+	return loaded, nil
 }
 
-// State is on when both jobs are scheduled and off when neither is.
+// State is on when the job is scheduled and off when it is not.
 func (s *Scheduler) State(ctx context.Context) (status.TimerState, error) {
-	var on []string
-	for _, kind := range jobs {
-		loaded, err := s.backend.registered(ctx, s.Name(kind))
-		if err != nil {
-			return status.TimerUnknown, err
-		}
-		if loaded {
-			on = append(on, s.Name(kind))
-		}
-	}
-	switch len(on) {
-	case 0:
-		return status.TimerOff, nil
-	case len(jobs):
+	loaded, err := s.backend.registered(ctx, s.job)
+	switch {
+	case err != nil:
+		return status.TimerUnknown, err
+	case loaded:
 		return status.TimerOn, nil
 	}
-	return status.TimerUnknown, fmt.Errorf("only %s is scheduled; aqt-rig timer on schedules both jobs", on[0])
+	return status.TimerOff, nil
 }
 
 var _ status.Scheduler = (*Scheduler)(nil)

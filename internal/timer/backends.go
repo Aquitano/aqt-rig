@@ -6,47 +6,29 @@ import (
 	"encoding/xml"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
-	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
-// The upgrade job runs at this time of day, on Mondays when it is weekly.
-const upgradeHour = 10
-
-// systemd runs each job as a oneshot service started by a timer in the user's systemd. The
-// sync timer fires a minute after it starts, which is also a minute after each login or boot,
-// so a machine that was off catches up; the upgrade timer is Persistent for the same reason.
+// systemd runs the job as a oneshot service started by a timer in the user's systemd. The
+// timer fires a minute after it starts, which is also a minute after each login or boot, so a
+// machine that was off catches up.
 type systemd struct {
 	run command.Runner
 	dir string
 }
 
-func (b systemd) files(job string, spec Spec, kind Job) []file {
-	service := fmt.Sprintf("[Unit]\nDescription=aqt-rig %s\n\n[Service]\nType=oneshot\nExecStart=%s\n", kind, systemdCommand(spec.args(kind)))
-	var schedule string
-	switch kind {
-	case Sync:
-		schedule = fmt.Sprintf("OnActiveSec=1min\nOnUnitActiveSec=%ds\n", int(spec.SyncEvery/time.Second))
-	case Upgrade:
-		schedule = fmt.Sprintf("OnCalendar=%s\nPersistent=true\n", onCalendar(spec.UpgradeEvery))
-	}
-	timer := fmt.Sprintf("[Unit]\nDescription=Run aqt-rig %s\n\n[Timer]\n%s\n[Install]\nWantedBy=timers.target\n", kind, schedule)
+func (b systemd) files(job string, spec Spec) []file {
+	service := fmt.Sprintf("[Unit]\nDescription=aqt-rig sync\n\n[Service]\nType=oneshot\nExecStart=%s\n", systemdCommand(spec.args()))
+	timer := fmt.Sprintf("[Unit]\nDescription=Run aqt-rig sync\n\n[Timer]\nOnActiveSec=1min\nOnUnitActiveSec=%ds\n\n[Install]\nWantedBy=timers.target\n", int(spec.SyncEvery/time.Second))
 	return []file{
 		{filepath.Join(b.dir, job+".service"), []byte(service)},
 		{filepath.Join(b.dir, job+".timer"), []byte(timer)},
 	}
-}
-
-func onCalendar(every config.Period) string {
-	at := fmt.Sprintf("*-*-* %02d:00:00", upgradeHour)
-	if every == config.Weekly {
-		return "Mon " + at
-	}
-	return at
 }
 
 func (b systemd) systemctl(ctx context.Context, args ...string) error {
@@ -93,15 +75,15 @@ func systemdCommand(args []string) string {
 	return strings.Join(quoted, " ")
 }
 
-// launchd loads each job as an agent in the user's GUI domain. The sync agent also runs when it
-// loads, at login; launchd runs a calendar job it missed during sleep once the machine wakes.
+// launchd loads the job as an agent in the user's GUI domain. The agent also runs when it loads,
+// at login.
 type launchd struct {
 	run    command.Runner
 	dir    string
 	domain string
 }
 
-func (b launchd) files(job string, spec Spec, kind Job) []file {
+func (b launchd) files(job string, spec Spec) []file {
 	var plist strings.Builder
 	plist.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -112,20 +94,11 @@ func (b launchd) files(job string, spec Spec, kind Job) []file {
 	<key>ProgramArguments</key>
 	<array>
 `)
-	for _, arg := range spec.args(kind) {
+	for _, arg := range spec.args() {
 		plist.WriteString("\t\t<string>" + escape(arg) + "</string>\n")
 	}
 	plist.WriteString("\t</array>\n\t<key>ProcessType</key>\n\t<string>Background</string>\n")
-	switch kind {
-	case Sync:
-		fmt.Fprintf(&plist, "\t<key>StartInterval</key>\n\t<integer>%d</integer>\n\t<key>RunAtLoad</key>\n\t<true/>\n", int(spec.SyncEvery/time.Second))
-	case Upgrade:
-		plist.WriteString("\t<key>StartCalendarInterval</key>\n\t<dict>\n")
-		if spec.UpgradeEvery == config.Weekly {
-			plist.WriteString("\t\t<key>Weekday</key>\n\t\t<integer>1</integer>\n")
-		}
-		fmt.Fprintf(&plist, "\t\t<key>Hour</key>\n\t\t<integer>%d</integer>\n\t\t<key>Minute</key>\n\t\t<integer>0</integer>\n\t</dict>\n", upgradeHour)
-	}
+	fmt.Fprintf(&plist, "\t<key>StartInterval</key>\n\t<integer>%d</integer>\n\t<key>RunAtLoad</key>\n\t<true/>\n", int(spec.SyncEvery/time.Second))
 	plist.WriteString("</dict>\n</plist>\n")
 	return []file{{filepath.Join(b.dir, job+".plist"), []byte(plist.String())}}
 }
@@ -162,7 +135,7 @@ func (b launchd) unregister(ctx context.Context, job string, loaded bool) error 
 
 func (b launchd) removed(context.Context) error { return nil }
 
-// taskScheduler registers each job as a task of the current user with an interactive logon,
+// taskScheduler registers the job as a task of the current user with an interactive logon,
 // so git reaches the remote with the same ssh-agent and credential manager as in a terminal.
 // The task starts aqt-rig through `conhost.exe --headless`, which gives it a console without a
 // window; started directly, a console program opens a window on every run. StartWhenAvailable
@@ -173,40 +146,24 @@ type taskScheduler struct {
 	conhost string
 }
 
-func (b taskScheduler) files(job string, spec Spec, kind Job) []file {
-	var trigger string
-	switch kind {
-	case Sync:
-		trigger = fmt.Sprintf(`    <TimeTrigger>
-      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
-      <Repetition>
-        <Interval>PT%dM</Interval>
-      </Repetition>
-    </TimeTrigger>
-`, int(spec.SyncEvery/time.Minute))
-	case Upgrade:
-		schedule := "<ScheduleByDay>\n        <DaysInterval>1</DaysInterval>\n      </ScheduleByDay>"
-		if spec.UpgradeEvery == config.Weekly {
-			schedule = "<ScheduleByWeek>\n        <WeeksInterval>1</WeeksInterval>\n        <DaysOfWeek>\n          <Monday />\n        </DaysOfWeek>\n      </ScheduleByWeek>"
-		}
-		trigger = fmt.Sprintf(`    <CalendarTrigger>
-      <StartBoundary>2026-01-05T%02d:00:00</StartBoundary>
-      %s
-    </CalendarTrigger>
-`, upgradeHour, schedule)
-	}
-	arguments := make([]string, 0, 1+len(spec.args(kind)))
-	arguments = append(arguments, "--headless")
-	for _, arg := range spec.args(kind) {
+func (b taskScheduler) files(job string, spec Spec) []file {
+	arguments := []string{"--headless"}
+	for _, arg := range spec.args() {
 		arguments = append(arguments, windowsArg(arg))
 	}
 	task := `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>aqt-rig ` + string(kind) + `</Description>
+    <Description>aqt-rig sync</Description>
   </RegistrationInfo>
   <Triggers>
-` + trigger + `  </Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Repetition>
+        <Interval>PT` + strconv.Itoa(int(spec.SyncEvery/time.Minute)) + `M</Interval>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
   <Principals>
     <Principal id="Author">
       <LogonType>InteractiveToken</LogonType>

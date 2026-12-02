@@ -5,11 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
@@ -120,5 +123,44 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	log, _ := os.ReadFile(filepath.Join(state.Open(f.home).Dir(), "sync.log"))
 	if !strings.Contains(string(log), "another aqt-rig run is in progress") || !strings.Contains(string(log), "blocked") {
 		t.Errorf("sync.log:\n%s", log)
+	}
+}
+
+func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
+	f := setup(t)
+	f.withRemote()
+	f.machine = newFakeMachine()
+	store := state.Open(f.home)
+	upgradesAfter := func(last state.UpgradeResult, args ...string) bool {
+		t.Helper()
+		if err := store.Update(func(st *state.State) { st.Upgrade = &last }); err != nil {
+			t.Fatal(err)
+		}
+		f.machine.ran = nil
+		f.expect(0, append([]string{"--repo", f.repo, "sync"}, args...)...)
+		return slices.Contains(f.machine.ran, "mise upgrade --yes")
+	}
+	ago := func(d time.Duration) state.UpgradeResult { return state.UpgradeResult{At: time.Now().Add(-d)} }
+	failedAgo := func(d time.Duration) state.UpgradeResult {
+		r := ago(d)
+		r.Managers = []state.ManagerUpgrade{{Manager: "mise", Outcome: state.UpgradeFailed}}
+		return r
+	}
+	const day = 24 * time.Hour
+
+	if upgradesAfter(ago(6*day), "--scheduled") {
+		t.Error("the timer's sync ran the weekly upgrade six days after the last one")
+	}
+	if upgradesAfter(ago(7 * day)) {
+		t.Error("a sync the timer did not start ran the upgrade")
+	}
+	if !upgradesAfter(ago(7*day), "--scheduled") {
+		t.Error("the timer's sync did not run the weekly upgrade a week after the last one")
+	}
+	if log, _ := os.ReadFile(status.SyncLog(store)); !strings.Contains(string(log), "mise     upgrading") {
+		t.Errorf("the upgrade is not in sync.log:\n%s", log)
+	}
+	if upgradesAfter(failedAgo(day-time.Hour), "--scheduled") || !upgradesAfter(failedAgo(day), "--scheduled") {
+		t.Error("a failed upgrade is not tried again a day later, and not sooner")
 	}
 }

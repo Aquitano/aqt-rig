@@ -160,21 +160,17 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 		return err
 	}
 	if sys.Executable == "" {
-		return errors.New("cannot tell where this binary is, so the jobs could not run it")
+		return errors.New("cannot tell where this binary is, so the job could not run it")
 	}
 	s, err := scheduler(sys, m)
 	if err != nil {
 		return err
 	}
-	scheduled, err := s.On(ctx, timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every, UpgradeEvery: rig.Upgrade.Every})
-	for _, job := range scheduled {
-		every := string(rig.Upgrade.Every)
-		if job == s.Name(timer.Sync) {
-			every = "every " + interval(rig.Sync.Every)
-		}
-		p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, %s", job, every))
+	if err := s.On(ctx, timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}); err != nil {
+		return err
 	}
-	return err
+	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(rig.Sync.Every)))
+	return nil
 }
 
 func interval(d time.Duration) string {
@@ -187,7 +183,7 @@ func interval(d time.Duration) string {
 func timerCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:       "timer on|off",
-		Short:     "Schedule sync and upgrade, or remove them from the scheduler",
+		Short:     "Schedule sync, or remove it from the scheduler",
 		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 		ValidArgs: []string{"on", "off"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -207,13 +203,11 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			changes, err := s.Off(ctx)
-			for _, c := range changes {
-				p.line(apply.OK, "timer", c.Job+" "+pick(c.Changed, "removed", "was not scheduled"))
-			}
+			changed, err := s.Off(ctx)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			p.line(apply.OK, "timer", s.Job()+" "+pick(changed, "removed", "was not scheduled"))
 			return nil
 		},
 	}
@@ -235,12 +229,9 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if sys.Runner == nil {
-				return fail(ExitFailed, errNoRunner)
-			}
-			env := upgrade.Env{Run: sys.Runner(sys.Home), Managers: rig.Upgrade.Managers, Store: state.Open(sys.Home), Print: p.line, Now: sys.Now}
-			if !sys.Terminal {
-				env.Limit = upgrade.UnattendedLimit
+			env, err := upgradeEnv(sys, rig, p.line)
+			if err != nil {
+				return fail(ExitFailed, err)
 			}
 			result, err := upgrade.Run(cmd.Context(), env, dryRun)
 			switch {
@@ -270,6 +261,17 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list what is outdated and change nothing")
 	return cmd
+}
+
+func upgradeEnv(sys *System, rig config.Rig, say apply.Printer) (upgrade.Env, error) {
+	if sys.Runner == nil {
+		return upgrade.Env{}, errNoRunner
+	}
+	env := upgrade.Env{Run: sys.Runner(sys.Home), Managers: rig.Upgrade.Managers, Store: state.Open(sys.Home), Print: say, Now: sys.Now}
+	if !sys.Terminal {
+		env.Limit = upgrade.UnattendedLimit
+	}
+	return env, nil
 }
 
 func pick(first bool, a, b string) string {
