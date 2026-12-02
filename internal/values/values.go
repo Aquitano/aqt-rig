@@ -53,20 +53,7 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, user strin
 		m.Problems = append(m.Problems, loaded.Unread.Error())
 	}
 	for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
-		item := loaded.Items[name]
-		if item.Sensitive {
-			m.Sensitive = append(m.Sensitive, name)
-		}
-		switch {
-		case item.Problem != "":
-			m.Unavailable = append(m.Unavailable, name)
-			// The hint on the waiting file says how to get a shared value this machine cannot read.
-			if slices.Contains(used, name) && (item.Set || !slices.Contains(loaded.Stored, name)) {
-				m.Problems = append(m.Problems, problem(name, item))
-			}
-		case item.Set:
-			m.Variables[name] = item.Value
-		}
+		m.take(name, loaded.Items[name], used)
 	}
 	// A var the schema does not declare reaches templates as it is; Varlock saw the others.
 	for name, value := range plan.Vars {
@@ -81,6 +68,24 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, user strin
 		}
 	}
 	return m, nil
+}
+
+// take adds one value Varlock resolved: as a variable when it is valid, else as unavailable,
+// with a problem line when a template uses it.
+func (m *Machine) take(name string, item secrets.Value, used []string) {
+	if item.Sensitive {
+		m.Sensitive = append(m.Sensitive, name)
+	}
+	switch {
+	case item.Problem != "":
+		m.Unavailable = append(m.Unavailable, name)
+		// The hint on the waiting file says how to get a shared value this machine cannot read.
+		if slices.Contains(used, name) && (item.Set || !slices.Contains(m.loaded.Stored, name)) {
+			m.Problems = append(m.Problems, problem(name, item))
+		}
+	case item.Set:
+		m.Variables[name] = item.Value
+	}
 }
 
 func problem(name string, item secrets.Value) string {
