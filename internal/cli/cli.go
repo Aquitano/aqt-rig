@@ -189,6 +189,13 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			if !opts.DryRun {
+				held, err := takeRunLock(sys)
+				if err != nil {
+					return fail(ExitFailed, err)
+				}
+				defer func() { _ = held.Release() }()
+			}
 			p := g.printer(sys)
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
 			switch {

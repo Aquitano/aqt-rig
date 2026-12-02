@@ -91,8 +91,19 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := run(0, "sync"); !strings.Contains(out, "another sync is running") {
+	if out := run(0, "sync"); !strings.Contains(out, "another aqt-rig run is in progress") {
 		t.Errorf("a second sync:\n%s", out)
+	}
+	run(1, "apply")
+	if !strings.Contains(f.err.String(), "another aqt-rig run is in progress") {
+		t.Errorf("apply while a sync runs:\n%s", f.err.String())
+	}
+	run(0, "apply", "--dry-run")
+	machineFile := filepath.Join(f.home, ".config", "aqt-rig", "machine.yaml")
+	before, _ := os.ReadFile(machineFile)
+	run(1, "init", "--profile", "work", "--no-timer")
+	if after, _ := os.ReadFile(machineFile); string(after) != string(before) {
+		t.Errorf("init while a sync runs changed machine.yaml from %q to %q", before, after)
 	}
 	if err := held.Release(); err != nil {
 		t.Fatal(err)
@@ -107,7 +118,7 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 		t.Errorf("status --json after a blocked sync holds a command or the wrong state:\n%s", out)
 	}
 	log, _ := os.ReadFile(filepath.Join(state.Open(f.home).Dir(), "sync.log"))
-	if !strings.Contains(string(log), "another sync is running") || !strings.Contains(string(log), "blocked") {
+	if !strings.Contains(string(log), "another aqt-rig run is in progress") || !strings.Contains(string(log), "blocked") {
 		t.Errorf("sync.log:\n%s", log)
 	}
 }

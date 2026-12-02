@@ -46,7 +46,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
-				say(apply.Info, "sync", "another sync is running; this one stops")
+				say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
 				return nil
 			case err != nil:
 				return fail(ExitFailed, err)

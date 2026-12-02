@@ -16,7 +16,9 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 	"github.com/Aquitano/aqt-rig/internal/timer"
 	"github.com/Aquitano/aqt-rig/internal/upgrade"
 )
@@ -35,23 +37,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if err := checkout(ctx, sys, p, m.repo, args); err != nil {
-				return fail(ExitFailed, err)
-			}
-			if profile != "" {
-				m.profile = profile
-			} else if m.profile, err = rememberedProfile(sys, m); err != nil {
-				return fail(ExitFailed, err)
-			}
-			if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
-				return fail(ExitFailed, err)
-			}
-			changed, err := config.SaveMachine(sys.Home, config.Machine{Repo: m.repo, Profile: m.profile})
-			if err != nil {
-				return fail(ExitFailed, err)
-			}
-			p.line(apply.OK, "machine", fmt.Sprintf("profile %s, repo %s%s", m.profile, m.repo, pick(changed, "", ", unchanged")))
-			report, err := runApply(ctx, sys, m, p, apply.Options{})
+			report, err := setUp(ctx, sys, p, &m, profile, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -106,6 +92,47 @@ func rememberedProfile(sys *System, m machine) (string, error) {
 	return config.ChooseProfile(remembered, m.repo, m.os)
 }
 
+var errRunning = errors.New("another aqt-rig run is in progress; run this again when it ends")
+
+// takeRunLock takes the lock sync holds, so a manual apply and the one a sync runs never
+// change the same files at once.
+func takeRunLock(sys *System) (*lock.Lock, error) {
+	held, err := lock.Take(sync.LockFile(state.Open(sys.Home)))
+	if errors.Is(err, lock.ErrHeld) {
+		return nil, errRunning
+	}
+	return held, err
+}
+
+// setUp clones the repo if needed, saves the machine's profile and applies it, all under the
+// run lock. The lock is released before the timer is turned on, since launchd starts a sync
+// right away.
+func setUp(ctx context.Context, sys *System, p printer, m *machine, profile string, args []string) (apply.Report, error) {
+	held, err := takeRunLock(sys)
+	if err != nil {
+		return apply.Report{}, err
+	}
+	defer func() { _ = held.Release() }()
+	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
+		return apply.Report{}, err
+	}
+	if profile != "" {
+		m.profile = profile
+	} else if m.profile, err = rememberedProfile(sys, *m); err != nil {
+		return apply.Report{}, err
+	}
+	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
+		return apply.Report{}, err
+	}
+	changed, err := config.SaveMachine(sys.Home, config.Machine{Repo: m.repo, Profile: m.profile})
+	if err != nil {
+		return apply.Report{}, err
+	}
+	p.line(apply.OK, "machine", fmt.Sprintf("profile %s, repo %s%s", m.profile, m.repo, pick(changed, "", ", unchanged")))
+	return runApply(ctx, sys, *m, p, apply.Options{})
+}
+
+// runApply runs apply; the caller holds the run lock unless this is a dry run.
 func runApply(ctx context.Context, sys *System, m machine, p printer, opts apply.Options) (apply.Report, error) {
 	env := m.applyEnv(sys, p.line)
 	if sys.Terminal && !opts.DryRun {
