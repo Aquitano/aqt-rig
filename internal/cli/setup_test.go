@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -302,5 +304,78 @@ func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
 	}
 	if !f.machine.loaded["aqt-rig-sync"] {
 		t.Errorf("a failed step kept the job from being scheduled: %v", f.machine.loaded)
+	}
+}
+
+func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(gitconfig, []byte("[init]\n\tdefaultBranch = trunk\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	gitDir := "GIT_DIR"
+	if runtime.GOOS == "windows" {
+		gitDir = "git_dir"
+	}
+	t.Setenv(gitDir, filepath.Join(t.TempDir(), "elsewhere"))
+
+	out := f.expect(0, "new", dir)
+	if err := os.Unsetenv(gitDir); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "aqt-rig init with --repo naming this folder") {
+		t.Errorf("new does not say what comes next:\n%s", out)
+	}
+	written := snapshot(t, dir)
+	maps.DeleteFunc(written, func(path, _ string) bool { return strings.HasPrefix(path, ".git"+string(filepath.Separator)) })
+	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo")); !mapsEqual(written, example) {
+		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
+	}
+	if branch, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(branch)) != "main" {
+		t.Errorf("branch %q, %v", branch, err)
+	}
+	if err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "-q", "HEAD").Run(); err == nil {
+		t.Error("new made a commit")
+	}
+	f.expect(0, "--repo", dir, "init", "--no-timer")
+
+	f.expect(1, "new", dir)
+	if !strings.Contains(f.err.String(), dir+" is not empty") {
+		t.Errorf("a second new:\n%s", f.err.String())
+	}
+}
+
+func TestNewLeavesNothingBehindWhenGitFails(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	t.Setenv("PATH", t.TempDir())
+
+	f.expect(1, "new", dir)
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("new left %s behind: %v", dir, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.home, ".aqt-rig-new-*")); len(left) > 0 {
+		t.Errorf("new left its build folder behind: %v", left)
+	}
+}
+
+func TestNewFillsTheEmptyFolderItRunsIn(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	f.expect(0, "new", ".")
+	for _, name := range []string{"rig.yaml", ".gitignore", ".git"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("no %s: %v", name, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.home, ".aqt-rig-new-*")); len(left) > 0 {
+		t.Errorf("new left its build folder behind: %v", left)
 	}
 }

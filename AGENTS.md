@@ -38,7 +38,7 @@ internal/timer     systemd, launchd and Task Scheduler
 internal/command   starting programs: the tool path, a deadline that ends the whole process tree, one error type; the Runner tests replace
 internal/lock      one run at a time
 sim/sim.py         the Python model the sync and apply rules were proven on
-examples/config-repo  the README's example config repo; config and cli tests load it
+examples/config-repo  the example config repo that aqt-rig new writes out; config and cli tests load it
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 ```
 

@@ -387,6 +387,35 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 	return err
 }
 
+// repoLocation are the variables `git rev-parse --local-env-vars` lists. Each one can point a
+// command at another repository, so Init removes them, in any case since Windows ignores it.
+var repoLocation = []string{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+	"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+	"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+}
+
+// Init makes dir a new repository whose first branch is branch, whatever repository the
+// environment points at.
+func Init(ctx context.Context, dir, branch string) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	args := []string{"init", "-q", "--initial-branch=" + branch, "--end-of-options", dir}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = slices.DeleteFunc(append(os.Environ(), quietEnv...), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(repoLocation, strings.ToUpper(name))
+	})
+	cmd.WaitDelay = command.OutputWait
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return command.NewError("git", args, stderr.String(), err)
+	}
+	return nil
+}
+
 // Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
 // or a login, and has no timeout. Without one, git never waits for anyone.
 func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io.Writer) error {

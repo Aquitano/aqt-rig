@@ -133,7 +133,7 @@ func newRoot(sys *System) *cobra.Command {
 		return nil
 	}
 	root.AddCommand(
-		initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
+		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
 		upgradeCommand(sys, g), timerCommand(sys, g),
 	)
 	return root
@@ -146,12 +146,18 @@ type machine struct {
 	os      config.OS
 }
 
-func (g *globals) machine(sys *System) (machine, error) {
+// repoPath is the checkout --repo, AQT_RIG_REPO or machine.yaml names, else ~/.dotfiles.
+func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
-		return machine{}, err
+		return "", config.Machine{}, err
 	}
 	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
+	return repo, remembered, err
+}
+
+func (g *globals) machine(sys *System) (machine, error) {
+	repo, remembered, err := g.repoPath(sys)
 	if err != nil {
 		return machine{}, err
 	}
