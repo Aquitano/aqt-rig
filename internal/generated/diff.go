@@ -8,7 +8,6 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/template"
-	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // Difference is how a generated file compares to its template.
@@ -25,7 +24,7 @@ const (
 	Obstructed
 )
 
-// Comparison is one file's difference. Diff is empty when the file holds a secret.
+// Comparison is one file's difference. Diff is empty when the file holds a sensitive value.
 type Comparison struct {
 	File
 	Difference Difference
@@ -79,9 +78,9 @@ func compare(env Env, file File, hidden []string) Comparison {
 		return c
 	}
 	c.Difference = Differs
-	// The live file may hold an old secret that no current value matches, so a template that
-	// uses a secret value, now or in the rendering the base keeps, hides the whole diff too.
-	if values.HoldsSecret(hidden, live, rendered) || usesSecret(env, text) || env.Store.BaseHeldSecret(file.Name) {
+	// The live file may hold an old value that no current value matches, so a template that
+	// uses a sensitive value, now or in the rendering the base keeps, hides the whole diff too.
+	if holdsAny(hidden, live, rendered) || usesSecret(env, text) || env.Store.BaseHeldSecret(file.Name) {
 		c.Hidden = true
 		return c
 	}
@@ -91,7 +90,14 @@ func compare(env Env, file File, hidden []string) Comparison {
 
 func usesSecret(env Env, text string) bool {
 	return slices.ContainsFunc(template.Names(text), func(name string) bool {
-		return values.IsSecret(name) || slices.Contains(env.Secrets, name)
+		return slices.Contains(env.Secrets, name)
+	})
+}
+
+// holdsAny says whether any of the texts contains one of the hidden values.
+func holdsAny(hidden []string, texts ...string) bool {
+	return slices.ContainsFunc(hidden, func(value string) bool {
+		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, value) })
 	})
 }
 

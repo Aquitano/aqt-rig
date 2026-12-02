@@ -18,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // machine is a home folder and a checkout, both temporary.
@@ -147,9 +148,11 @@ func TestPhasesRunInOrder(t *testing.T) {
 
 func TestGeneratedFilesReadValuesThatAfterLinkStepsProvide(t *testing.T) {
 	m := newMachine(t)
-	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	m.withSchema()
+	m.write(values.Local, "")
+	m.write("common/gitconfig.template", "[user]\n  email = {{ GIT_EMAIL }}\n")
 	m.write("common/config.yaml", `generate: {~/.gitconfig: gitconfig.template}
-after-link: [{name: values, check: 'test -e "$DOTFILES/secrets.yaml"', run: 'echo "git_email: me@example.test" > "$DOTFILES/secrets.yaml"'}]
+after-link: [{name: values, check: 'test -s "$DOTFILES/.env.local"', run: 'echo GIT_EMAIL=me@example.test > "$DOTFILES/.env.local"'}]
 `)
 	report := m.apply(apply.Options{})
 	if len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
@@ -648,24 +651,6 @@ func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error
 }
 
 func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
-
-func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
-	m := newMachine(t)
-	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
-	env := m.env("main")
-	env.Prompter = &prompter{answers: []string{"me@example.test"}}
-	report, err := apply.Run(context.Background(), env, apply.Options{})
-	if err != nil || len(report.Failed) > 0 {
-		t.Fatalf("%v %v", err, report.Failed)
-	}
-	if m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
-		t.Errorf("gitconfig = %q", m.read(".gitconfig"))
-	}
-	data, _ := os.ReadFile(filepath.Join(m.repo, "secrets.yaml"))
-	if !strings.Contains(string(data), "git_email: me@example.test") {
-		t.Errorf("secrets.yaml = %q", data)
-	}
-}
 
 func TestOverwriteNeedsAGeneratedFile(t *testing.T) {
 	m := newMachine(t)

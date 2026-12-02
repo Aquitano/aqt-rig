@@ -69,7 +69,7 @@ func TestASecretRemovedFromTemplateAndValuesStaysHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []generated.File{{Target: "~/.settings", Name: "settings", Template: template}}
-	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}, Secrets: []string{"service_token"}}
 	generated.Execute(env, generated.Plan(env, files))
 	if err := os.WriteFile(template, []byte("token is no longer needed\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestAMergeThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
 		}
 	}
 	files := []generated.File{{Target: "~/.settings.json", Name: "settings.json", Template: template}}
-	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}, Secrets: []string{"service_token"}}
 	write(template, `{"token": "{{ service_token }}", "theme": "light"}`)
 	generated.Execute(env, generated.Plan(env, files))
 	write(live, `{"token": "Bearer fixture-old-token", "theme": "light"}`)
@@ -113,7 +113,7 @@ func TestAFileWithAnOldSecretHidesItsDiff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte("token=old-token\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home)}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Secrets: []string{"npm_auth_token"}}
 	c := generated.Compare(env, []generated.File{{Target: "~/.npmrc", Name: "npmrc", Template: template}}, nil)[0]
 	if !c.Hidden || strings.Contains(c.Diff, "old-token") {
 		t.Errorf("comparison = %+v", c)

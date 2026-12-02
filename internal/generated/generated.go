@@ -106,7 +106,7 @@ type Env struct {
 	Home      string
 	Store     state.Store
 	Variables map[string]string
-	// Secrets are names whose values are secret whatever they are called.
+	// Secrets are the names whose values are sensitive.
 	Secrets []string
 	// Unavailable are names with a value this machine cannot read; a template that uses one
 	// waits for it even where it gives a default.
@@ -360,6 +360,24 @@ func execute(env Env, o Outcome) error {
 		return env.Store.SetBase(o.Name, o.Base, o.Secret)
 	}
 	return nil
+}
+
+// Names lists the values the files' templates use, in any branch. A template that cannot be
+// read uses none.
+func Names(files []File) []string {
+	var names []string
+	for _, file := range files {
+		text, err := template.ReadFile(file.Template)
+		if err != nil {
+			continue
+		}
+		for _, name := range template.Names(text) {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // MissingValues lists the values the files' templates need and the variables lack.

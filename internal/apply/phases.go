@@ -8,8 +8,8 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/names"
-	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/steps"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 func (r *run) steps(results []steps.Result) {
@@ -31,8 +31,8 @@ func (r *run) steps(results []steps.Result) {
 
 func (r *run) generatedEnv() generated.Env {
 	return generated.Env{
-		Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Variables: r.variables, Secrets: r.shared.Names,
-		Unavailable: r.shared.Unavailable(r.variables), Overwrite: r.overwrite, Recorded: r.before.LinkPaths(), Replace: r.replace,
+		Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Overwrite: r.overwrite, Recorded: r.before.LinkPaths(), Replace: r.replace,
+		Variables: r.values.Variables, Secrets: r.values.Sensitive, Unavailable: r.values.Unavailable,
 	}
 }
 
@@ -43,7 +43,7 @@ func (r *run) generated() {
 		outcomes = generated.Execute(env, outcomes)
 	}
 	for _, o := range outcomes {
-		level, text := describeFile(o, r.opts.DryRun, r.shared)
+		level, text := describeFile(o, r.opts.DryRun, r.values)
 		if o.Found.Kind == links.Replaceable && o.Write {
 			text += "; " + would(r.opts.DryRun, "would replace", "replaced") + " the link to " + o.Found.Target
 		}
@@ -61,7 +61,7 @@ func (r *run) generated() {
 	}
 }
 
-func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Level, string) {
+func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Level, string) {
 	switch o.State {
 	case generated.Created:
 		return OK, would(dryRun, "would be created", "created")
@@ -86,10 +86,7 @@ func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Leve
 	case generated.Unreadable:
 		return Fail, "cannot be read, kept; retried next run"
 	case generated.NeedsValues:
-		if hint := shared.Hint(o.Missing); hint != "" {
-			return Fail, "waits for " + names.List(o.Missing) + "; " + hint
-		}
-		return Fail, "waits for " + names.List(o.Missing) + "; run aqt-rig apply in a terminal or add them to secrets.yaml"
+		return Fail, "waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
 	case generated.BrokenTemplate:
 		return Fail, "the template cannot render"
 	case generated.InTheWay:

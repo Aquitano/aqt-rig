@@ -88,8 +88,7 @@ type run struct {
 	report Report
 
 	plan      config.Plan
-	variables map[string]string
-	shared    secrets.Shared
+	values    values.Machine
 	overwrite map[string]bool
 	// replace are generated files' targets where someone agreed to replace what is in the way.
 	replace map[string]links.Found
@@ -223,8 +222,7 @@ func (r *run) afterLink() error {
 // generate reads the values and writes the generated files to their targets. A recorded link
 // a file replaced, such as one into the old out/ folder, leaves the records.
 func (r *run) generate() error {
-	var err error
-	if r.variables, err = r.readVariables(); err != nil {
+	if err := r.readValues(); err != nil {
 		return err
 	}
 	if err := r.interrupted(); err != nil {
@@ -285,8 +283,8 @@ func (r *run) interrupted() error {
 	return nil
 }
 
-// heldBack decides whether an unattended run holds back: a file it reads, the shared secrets
-// included, or the config file that did not load, has uncommitted changes.
+// heldBack decides whether an unattended run holds back: a file it reads, the schema and the
+// shared values included, or the config file that did not load, has uncommitted changes.
 func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	if !r.opts.Unattended {
 		return nil, nil
@@ -311,38 +309,30 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	return held, nil
 }
 
-func (r *run) readVariables() (map[string]string, error) {
-	machine, err := values.Load(r.env.Repo)
-	if err != nil {
-		return nil, err
-	}
+// readValues loads the values after the after-link steps, which may install Varlock and SOPS,
+// and at a terminal asks for the missing ones and loads again.
+func (r *run) readValues() error {
 	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ}
-	shared, err := tools.Read(r.ctx)
-	if err != nil {
-		return nil, err
-	}
-	if shared.Unread != nil {
-		r.print(Warn, "secrets", shared.Unread.Error())
-	}
-	r.shared = shared
 	user := values.User(r.env.Getenv)
-	variables := values.Variables(r.plan.OS, user, shared.Values, machine, r.plan.Vars)
-	// A shared name is never asked for: its value belongs in the encrypted file, not secrets.yaml.
-	missing := slices.DeleteFunc(generated.MissingValues(generated.Files(r.plan), variables), func(name string) bool {
-		return slices.Contains(shared.Names, name)
-	})
-	if len(missing) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
-		return variables, nil
-	}
-	r.print(Info, "values", "this machine needs "+names.List(missing))
-	answers, err := values.Ask(r.ctx, r.env.Repo, missing, r.env.Prompter, r.env.Stdout)
+	loaded, err := values.Load(r.ctx, tools, r.plan, user)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for name, value := range answers {
-		machine[name] = value
+	missing := loaded.Missing(generated.Files(r.plan))
+	if len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil {
+		r.print(Info, "values", "this machine needs "+names.List(missing))
+		if err := loaded.Ask(r.ctx, tools, missing, r.env.Prompter, r.env.Stdout); err != nil {
+			return err
+		}
+		if loaded, err = values.Load(r.ctx, tools, r.plan, user); err != nil {
+			return err
+		}
 	}
-	return values.Variables(r.plan.OS, user, shared.Values, machine, r.plan.Vars), nil
+	for _, problem := range loaded.Problems {
+		r.print(Warn, "values", problem)
+	}
+	r.values = loaded
+	return nil
 }
 
 func overwriteNames(plan config.Plan, names []string) (map[string]bool, error) {

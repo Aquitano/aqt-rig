@@ -61,11 +61,12 @@ func (f *fixture) status() statusJSON {
 // Two machines set up from the example config repo with init, as a person would: an edit to
 // an own skill on one reaches the other through sync, and status on both says so.
 func TestAnEditedSkillTravelsBetweenTwoMachines(t *testing.T) {
+	needVarlock(t)
 	seed := &fixture{t: t, repo: t.TempDir()}
 	copyTree(t, filepath.Join("..", "..", "examples", "config-repo"), seed.repo)
 	remote := seed.withRemote()
 	machine := func() *fixture {
-		return &fixture{t: t, home: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "USER": "tester"}, machine: newFakeMachine()}
+		return &fixture{t: t, home: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, machine: newFakeMachine()}
 	}
 	a, b := machine(), machine()
 	a.expect(0, "init", remote)

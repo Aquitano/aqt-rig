@@ -3,7 +3,6 @@ package secrets
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -63,26 +62,5 @@ func TestAValueStoredAsGivenIsRefused(t *testing.T) {
 	}
 	if err := storedEncrypted(dir, "TOKEN", "the real value"); err != nil {
 		t.Errorf("ciphertext was refused: %v", err)
-	}
-}
-
-func TestOutputHidesEverySharedValue(t *testing.T) {
-	shared := Shared{Values: map[string]string{"NPM_AUTH_TOKEN": "npm_abc", "REGION": "eu-1", "EMPTY": ""}}
-	hidden := shared.Hidden(map[string]string{"npm_token": "machine-secret", "editor": "vim"})
-	slices.Sort(hidden)
-	if want := []string{"eu-1", "machine-secret", "npm_abc"}; !slices.Equal(hidden, want) {
-		t.Errorf("hidden %v, want %v", hidden, want)
-	}
-}
-
-func TestAValueOverSeveralLinesDeclaresNothing(t *testing.T) {
-	dir := t.TempDir()
-	schema := "# @required\nCERT=\"-----BEGIN-----\nNOT_A_NAME=abc\n-----END-----\"\nTOKEN='one line'\nKEY=\"\"\"\nALSO_NOT=1\n\"\"\"\nLAST=\n"
-	if err := os.WriteFile(filepath.Join(dir, Schema), []byte(schema), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	names, err := Declared(dir)
-	if want := []string{"CERT", "TOKEN", "KEY", "LAST"}; err != nil || !slices.Equal(names, want) {
-		t.Errorf("declared %v %v, want %v", names, err, want)
 	}
 }

@@ -6,14 +6,29 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
+
+const schema = `# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json || echo {}"), format=json)
+# ---
+# Your email for git commits
+# @required @sensitive=false
+GIT_EMAIL=
+# @sensitive=false
+GIT_SIGNING_FORMAT=openpgp
+# @required
+NPM_AUTH_TOKEN=
+`
 
 type prompter struct {
 	answers []string
@@ -36,73 +51,128 @@ func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error
 
 func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
 
-func TestProfileVarsWinOverMachineValues(t *testing.T) {
-	got := values.Variables(config.Linux, "me", nil, map[string]string{"key": "machine", "other": "machine", "os": "x"}, map[string]string{"key": "profile"})
-	want := map[string]string{"os": "x", "user": "me", "key": "profile", "other": "machine"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("variables = %v, want %v", got, want)
+// repo writes a repo with the schema and a template that uses names, and returns its tools.
+func repo(t *testing.T, names ...string) (secrets.Tools, config.Plan) {
+	t.Helper()
+	for _, tool := range []string{"sops", "varlock"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			if os.Getenv("CI") != "" {
+				t.Fatalf("%s is not installed", tool)
+			}
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	tools := secrets.Tools{Home: t.TempDir(), Repo: t.TempDir(), Getenv: os.Getenv, Environ: os.Environ()}
+	write(t, tools.Repo, secrets.Schema, schema)
+	var text strings.Builder
+	for _, name := range names {
+		text.WriteString("{{ " + name + " }}\n")
+	}
+	write(t, tools.Repo, "file.template", text.String())
+	plan := config.Plan{OS: config.Linux, Templates: []config.Template{{Target: "~/.file", Path: filepath.Join(tools.Repo, "file.template")}}}
+	return tools, plan
+}
+
+func write(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestAskSavesAnswersPrivatelyAndHidesSecretsWhileTyping(t *testing.T) {
-	repo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repo, values.Example), []byte("# Your email\ngit_email: x\n"), 0o644); err != nil {
+func TestProfileVarsWinAndOnesTheSchemaDoesNotDeclareArePublic(t *testing.T) {
+	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "EDITOR", "GIT_EMAIL", "NPM_AUTH_TOKEN")
+	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=openpgp\nGIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=npm_fake\n")
+	tools.Environ = append(slices.Clone(tools.Environ), "GIT_EMAIL=from-the-shell@example.test")
+	plan.Vars = map[string]string{"GIT_SIGNING_FORMAT": "ssh", "EDITOR": "vim"}
+	m, err := values.Load(context.Background(), tools, plan, "me")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, values.File), []byte("git_name: me"), 0o600); err != nil {
+	want := map[string]string{
+		"os": "linux", "user": "me", "GIT_SIGNING_FORMAT": "ssh", "EDITOR": "vim",
+		"GIT_EMAIL": "me@example.test", "NPM_AUTH_TOKEN": "npm_fake",
+	}
+	if !reflect.DeepEqual(m.Variables, want) || len(m.Unavailable)+len(m.Problems) > 0 {
+		t.Errorf("variables %v, unavailable %v, problems %v", m.Variables, m.Unavailable, m.Problems)
+	}
+	if !slices.Equal(m.Sensitive, []string{"NPM_AUTH_TOKEN"}) || !slices.Equal(m.Hidden(), []string{"npm_fake"}) {
+		t.Errorf("sensitive %v, hidden %v", m.Sensitive, m.Hidden())
+	}
+}
+
+func TestARequiredValueWithoutOneWaitsAndIsAskedFor(t *testing.T) {
+	tools, plan := repo(t, "GIT_EMAIL", "UNDECLARED")
+	m, err := values.Load(context.Background(), tools, plan, "me")
+	if err != nil {
 		t.Fatal(err)
 	}
-	p := &prompter{answers: []string{"me@example.test", "token value"}}
+	if !slices.Contains(m.Unavailable, "GIT_EMAIL") || !slices.Equal(m.Problems, []string{"GIT_EMAIL is required and has no value"}) {
+		t.Errorf("unavailable %v, problems %v", m.Unavailable, m.Problems)
+	}
+	if got := m.Missing(nil); !slices.Equal(got, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}) {
+		t.Errorf("missing without templates %v", got)
+	}
+	write(t, tools.Repo, secrets.File, `{"NPM_AUTH_TOKEN": "ENC[...]", "sops": {}}`)
+	if m, err = values.Load(context.Background(), tools, plan, "me"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Missing(nil); !slices.Equal(got, []string{"GIT_EMAIL"}) {
+		t.Errorf("a name the shared file holds was asked for: %v", got)
+	}
+}
+
+func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
+	tools, plan := repo(t, "GIT_EMAIL", "NPM_AUTH_TOKEN")
+	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=ssh")
+	m, err := values.Load(context.Background(), tools, plan, "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed := `it's "$HOME" ${X} C:\Users\new\tab #not a comment`
+	p := &prompter{answers: []string{"me@example.test", typed}}
 	var out bytes.Buffer
-	answers, err := values.Ask(context.Background(), repo, []string{"git_email", "npm_auth_token"}, p, &out)
-	if err != nil {
+	if err := m.Ask(context.Background(), tools, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}, p, &out); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"git_email": "me@example.test", "npm_auth_token": "token value"}
-	if !reflect.DeepEqual(answers, want) {
-		t.Errorf("answers = %v", answers)
+	if out.String() != "Your email for git commits\n" || !slices.Equal(p.secret, []string{"NPM_AUTH_TOKEN: "}) {
+		t.Errorf("descriptions %q, hidden prompts %v", out.String(), p.secret)
 	}
-	if out.String() != "Your email\n" {
-		t.Errorf("hint output = %q", out.String())
-	}
-	if !reflect.DeepEqual(p.secret, []string{"npm_auth_token: "}) {
-		t.Errorf("hidden prompts = %v", p.secret)
-	}
-	saved, err := values.Load(repo)
-	if err != nil {
+	if m, err = values.Load(context.Background(), tools, plan, "me"); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(saved, map[string]string{"git_name": "me", "git_email": "me@example.test", "npm_auth_token": "token value"}) {
-		t.Errorf("saved = %v", saved)
+	if m.Variables["NPM_AUTH_TOKEN"] != typed || m.Variables["GIT_EMAIL"] != "me@example.test" || m.Variables["GIT_SIGNING_FORMAT"] != "ssh" {
+		t.Errorf("variables %v", m.Variables)
 	}
 	if runtime.GOOS != "windows" {
-		info, _ := os.Stat(filepath.Join(repo, values.File))
-		if info.Mode().Perm() != 0o600 {
+		if info, _ := os.Stat(filepath.Join(tools.Repo, values.Local)); info.Mode().Perm() != 0o600 {
 			t.Errorf("mode = %v, want 0600", info.Mode().Perm())
 		}
 	}
 }
 
 func TestCancellingSavesNothing(t *testing.T) {
-	repo := t.TempDir()
-	_, err := values.Ask(context.Background(), repo, []string{"git_email", "git_name"}, &prompter{answers: []string{"first"}}, io.Discard)
+	tools, plan := repo(t)
+	m, err := values.Load(context.Background(), tools, plan, "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.Ask(context.Background(), tools, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}, &prompter{answers: []string{"first"}}, io.Discard)
 	if !errors.Is(err, values.ErrCancelled) {
 		t.Fatalf("error = %v, want ErrCancelled", err)
 	}
-	if _, err := os.Stat(filepath.Join(repo, values.File)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("secrets.yaml was written")
+	if _, err := os.Stat(filepath.Join(tools.Repo, values.Local)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s was written", values.Local)
 	}
 }
 
-func TestWhichValuesAreSecret(t *testing.T) {
-	for name, secret := range map[string]bool{"npm_auth_token": true, "db_password": true, "client_secret": true, "git_email": false} {
-		if values.IsSecret(name) != secret {
-			t.Errorf("IsSecret(%s) = %v", name, !secret)
-		}
-	}
-	hidden := values.Hidden(map[string]string{"api_token": "abc123", "git_email": "me@example.test"})
-	if !values.HoldsSecret(hidden, "x", "key=abc123") || values.HoldsSecret(hidden, "me@example.test") {
-		t.Error("HoldsSecret looks at the wrong values")
+func TestWithoutASchemaVarlockDoesNotRun(t *testing.T) {
+	repo := t.TempDir()
+	tools := secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}
+	m, err := values.Load(context.Background(), tools, config.Plan{OS: config.Mac, Vars: map[string]string{"EDITOR": "vim"}}, "me")
+	want := map[string]string{"os": "mac", "user": "me", "EDITOR": "vim"}
+	if err != nil || !reflect.DeepEqual(m.Variables, want) || len(m.Problems) > 0 {
+		t.Errorf("variables %v, problems %v: %v", m.Variables, m.Problems, err)
 	}
 }
 

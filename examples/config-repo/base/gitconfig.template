@@ -1,6 +1,6 @@
 [user]
 	name = {{ user }}
-	email = {{ git_email|you@example.com }}
+	email = {{ GIT_EMAIL }}
 [init]
 	defaultBranch = main
 {{ if os == "windows" }}
