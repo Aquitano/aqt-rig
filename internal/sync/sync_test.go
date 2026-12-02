@@ -228,7 +228,7 @@ func TestAnApplyThatCannotStartIsAnError(t *testing.T) {
 
 func TestAFolderWithoutASkillFileIsNeitherCommittedNorPushed(t *testing.T) {
 	pc := setup(t).pc
-	cache, draft := skills+"/.cache/index.json", skills+"/draft/notes.md"
+	cache, draft := skills+"/.cache/index.json", skills+"/draft/skill.md"
 	pc.write(cache, "{}\n")
 	pc.write(draft, "not a skill yet\n")
 	result := pc.sync()

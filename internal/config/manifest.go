@@ -53,16 +53,30 @@ func (s Scope) addWorkingTreeSkills(repo, dir string) error {
 			continue
 		}
 		folder := dir + "/" + entry.Name()
-		info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(folder), SkillFile))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
+		ok, err := holdsSkillFile(filepath.Join(repo, filepath.FromSlash(folder)))
+		if err != nil {
 			return err
-		case info.Mode().IsRegular():
+		}
+		if ok {
 			s.Skills[folder] = true
 		}
 	}
 	return nil
+}
+
+// holdsSkillFile looks for an entry named exactly SKILL.md, as git does, since a stat on Windows
+// or macOS would also find skill.md.
+func holdsSkillFile(folder string) (bool, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Name() == SkillFile {
+			return entry.Type().IsRegular(), nil
+		}
+	}
+	return false, nil
 }
 
 // AddSkills adds the skill folders found at a revision, so that a skill deleted from the
