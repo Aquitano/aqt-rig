@@ -54,6 +54,9 @@ type System struct {
 	Executable string
 	// UID is the user launchd runs the agents for.
 	UID int
+	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
+	// Without it, nothing says whether the timer runs without a login.
+	LingerDir string
 }
 
 // exitError ends a command with a code other than 0 or 2.

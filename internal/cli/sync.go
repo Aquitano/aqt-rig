@@ -19,6 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/sync"
 	"github.com/Aquitano/aqt-rig/internal/timer"
 	"github.com/Aquitano/aqt-rig/internal/upgrade"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 func syncCommand(sys *System, g *globals) *cobra.Command {
@@ -187,7 +188,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 					fmt.Fprintln(sys.Stdout, line)
 				}
 			default:
-				status.Text(sys.Stdout, s, sys.Home, sys.Now())
+				status.Text(sys.Stdout, s, sys.Home, values.User(sys.Getenv), sys.Now())
 			}
 			return nil
 		},

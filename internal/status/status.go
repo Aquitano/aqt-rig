@@ -185,7 +185,9 @@ type Upgrade struct {
 
 type Timer struct {
 	State TimerState `json:"state"`
-	Error string     `json:"error,omitempty"`
+	// Linger, on Linux only, says whether systemd starts the job at boot rather than at login.
+	Linger *bool  `json:"linger,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 type Logs struct {
@@ -207,9 +209,11 @@ const (
 	UpgradeNever  UpgradeState = "never"
 )
 
-// Scheduler is what status needs from `aqt-rig timer`: the scheduler's live state.
+// Scheduler is what status needs from `aqt-rig timer`: the scheduler's live state, and on
+// Linux whether it runs the job without a login.
 type Scheduler interface {
 	State(ctx context.Context) (TimerState, error)
+	Linger() *bool
 }
 
 // TimerState is whether the scheduler runs sync, and whether it runs what `aqt-rig timer on`
@@ -517,10 +521,11 @@ func collectTimer(ctx context.Context, scheduler Scheduler) Timer {
 		return Timer{State: TimerUnknown}
 	}
 	s, err := scheduler.State(ctx)
+	timer := Timer{State: s, Linger: scheduler.Linger()}
 	if err != nil {
-		return Timer{State: TimerUnknown, Error: err.Error()}
+		timer.State, timer.Error = TimerUnknown, err.Error()
 	}
-	return Timer{State: s}
+	return timer
 }
 
 // absolute turns slash paths relative to the repo into absolute ones.

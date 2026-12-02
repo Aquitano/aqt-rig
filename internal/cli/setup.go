@@ -18,9 +18,11 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 	"github.com/Aquitano/aqt-rig/internal/timer"
 	"github.com/Aquitano/aqt-rig/internal/upgrade"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 func initCommand(sys *System, g *globals) *cobra.Command {
@@ -150,6 +152,7 @@ func scheduler(sys *System, m machine) (*timer.Scheduler, error) {
 	host := timer.Host{
 		OS: m.os, Home: sys.Home, UID: sys.UID,
 		SystemRoot: cmp.Or(sys.Getenv("SystemRoot"), `C:\Windows`), StateDir: state.Open(sys.Home).Dir(),
+		LingerDir: sys.LingerDir, User: values.User(sys.Getenv),
 	}
 	return timer.New(cmp.Or(sys.Getenv("AQT_RIG_TIMER_NAME"), timer.DefaultName), host, sys.Runner(sys.Home))
 }
@@ -179,6 +182,9 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 		return err
 	}
 	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(spec.SyncEvery)))
+	if linger := s.Linger(); linger != nil && !*linger {
+		p.line(apply.Warn, "timer", status.LingerHint(values.User(sys.Getenv)))
+	}
 	return nil
 }
 

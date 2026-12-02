@@ -51,6 +51,10 @@ type Host struct {
 	SystemRoot string
 	// StateDir keeps the Task Scheduler definitions, which schtasks reads from a file.
 	StateDir string
+	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
+	LingerDir string
+	// User is the account the job runs as.
+	User string
 }
 
 // file is one file of the job's definition.
@@ -76,6 +80,7 @@ type backend interface {
 type Scheduler struct {
 	job     string
 	backend backend
+	linger  string
 }
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -86,9 +91,13 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 		return nil, fmt.Errorf("%q cannot name a scheduled job: use letters, digits, dots, dashes and underscores", name)
 	}
 	var b backend
+	linger := ""
 	switch host.OS {
 	case config.Linux:
 		b = systemd{run: run, dir: filepath.Join(host.Home, ".config", "systemd", "user")}
+		if host.LingerDir != "" && host.User != "" {
+			linger = filepath.Join(host.LingerDir, host.User)
+		}
 	case config.Mac:
 		b = launchd{run: run, dir: filepath.Join(host.Home, "Library", "LaunchAgents"), domain: fmt.Sprintf("gui/%d", host.UID)}
 	case config.Windows:
@@ -97,7 +106,7 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	default:
 		return nil, fmt.Errorf("no scheduler for %s", host.OS)
 	}
-	return &Scheduler{job: name + "-sync", backend: b}, nil
+	return &Scheduler{job: name + "-sync", backend: b, linger: linger}, nil
 }
 
 // Job is the scheduler's name for the job.
@@ -164,6 +173,20 @@ func (s *Scheduler) State(ctx context.Context, want *Spec) (status.TimerState, e
 		return status.TimerOutdated, nil
 	}
 	return status.TimerOn, nil
+}
+
+// Linger says whether systemd starts the user's timers at boot, so the job runs without a
+// login. It is nil off Linux and when that cannot be told.
+func (s *Scheduler) Linger() *bool {
+	if s.linger == "" {
+		return nil
+	}
+	_, err := os.Stat(s.linger)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	on := err == nil
+	return &on
 }
 
 // written says whether each file holds exactly its data.

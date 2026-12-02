@@ -63,6 +63,7 @@ func Terminal(version string) System {
 		Runner:     func(home string) command.Runner { return command.Real(home, os.Getenv, environ) },
 		Executable: executable(),
 		UID:        os.Getuid(),
+		LingerDir:  "/var/lib/systemd/linger",
 	}
 }
 

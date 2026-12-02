@@ -29,6 +29,9 @@ type fixture struct {
 	machine *fakeMachine
 	// executable is where the running aqt-rig is.
 	executable string
+	// lingerDir stands in for /var/lib/systemd/linger. Without it, nothing says whether
+	// lingering is on.
+	lingerDir string
 }
 
 func setup(t *testing.T) *fixture {
@@ -82,7 +85,7 @@ func (f *fixture) run(args ...string) int {
 	sys := cli.System{
 		Version: "1.2.3", Home: f.home, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
-		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501,
+		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir,
 	}
 	if f.machine != nil {
 		sys.Runner = func(home string) command.Runner {
