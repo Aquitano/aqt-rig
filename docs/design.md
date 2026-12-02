@@ -4,16 +4,16 @@
 
 ## Pieces
 
-A config repository holds `rig.yaml`, OS profiles, folder `config.yaml` files, templates, and shared agent skills. Machine-specific values stay out of git in `secrets.yaml` at the repository root. Per-machine configuration lives in `~/.config/aqt-rig/machine.yaml`, which stores the repository path and active profile. Saved run results, template bases, recorded links, locks, and `sync.log` live in `~/.local/state/aqt-rig/`.
+A config repository holds `rig.yaml` with the profiles, folder `config.yaml` files, templates, `.env.schema` with every value the templates use, and shared agent skills. Machine-specific values stay out of git in `.env.local` at the repository root. Per-machine configuration lives in `~/.config/aqt-rig/machine.yaml`, which stores the repository path and active profile. Saved run results, template bases, recorded links, locks, and `sync.log` live in `~/.local/state/aqt-rig/`.
 
 ```text
 ┌────────────────────────────────────┐   ┌─────────────────────────────────┐
 │ Config repository                  │   │ Machine config and state        │
-│  rig.yaml (sync, upgrade settings) │   │  ~/.config/aqt-rig/machine.yaml │
-│  profiles (*.yaml)                 │   │  ~/.local/state/aqt-rig/        │
+│  rig.yaml: profiles, sync, upgrade │   │  ~/.config/aqt-rig/machine.yaml │
+│  .env.schema, secrets.sops.json    │   │  ~/.local/state/aqt-rig/        │
 │  folder config.yaml files          │   │    state.json, bases/, *.lock,  │
 │  templates, common/agents/skills/* │   │    sync.log                     │
-│  skill-profiles.json               │   │  secrets.yaml (repo, ignored)   │
+│  skill-profiles.json               │   │  .env.local (repo, ignored)     │
 │  upstream-skills.json              │   └────────────────┬────────────────┘
 └─────────────────┬──────────────────┘                    │
                   │                                       │
@@ -34,7 +34,7 @@ A config repository holds `rig.yaml`, OS profiles, folder `config.yaml` files, t
 └───────────────────┘       └───────────────────┘       └──────────────────┘
 ```
 
-A profile selects an OS and an ordered list of folders. When two folders declare the same target path, the later folder wins. `aqt-rig` records every home link it creates or replaces in `state.json`, so switching profiles removes links the old profile made while leaving links created outside `aqt-rig` untouched.
+A profile in `rig.yaml` selects an OS and an ordered list of folders. When two folders declare the same target path, the later folder wins. `aqt-rig` records every home link it creates or replaces in `state.json`, so switching profiles removes links the old profile made while leaving links created outside `aqt-rig` untouched.
 
 ## One apply run
 
@@ -64,10 +64,11 @@ A profile selects an OS and an ordered list of folders. When two folders declare
                     ▼                                       │
 ┌──────────────────────────────────────────┐                │
 │ 4. generated files                       │                │
-│    load variables: built-ins, decrypted  │                │
-│    secrets.sops.json, secrets.yaml,      │                │
-│    profile vars; ask for missing values; │                │
-│    render templates into home targets    │                │
+│    load values: one varlock load over    │                │
+│    .env.schema, .env.local, shared       │                │
+│    values; profile vars win; ask for     │                │
+│    missing ones; render templates into   │                │
+│    home targets                          │                │
 └───────────────────┬──────────────────────┘                │
                     ▼                                       │
 ┌──────────────────────────────────────────┐                │
@@ -81,7 +82,7 @@ A profile selects an OS and an ordered list of folders. When two folders declare
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-Install steps and after-link steps run in bash on an extended tool path that includes mise shims, Homebrew, and WinGet links. Generated files come last, so a tool an after-link step installs, such as `sops`, can decrypt their values on a new machine; a step whose check reads a generated file sees it one run later. An interrupt stops `apply` between phases, never halfway through one. In an unattended run, uncommitted edits to a profile, folder `config.yaml`, or template cause `apply` to hold back and update only skill links.
+Install steps and after-link steps run in bash on an extended tool path that includes mise shims, Homebrew, and WinGet links. Generated files come last, so a `varlock` and `sops` that an after-link step installs can load their values on a new machine; a step whose check reads a generated file sees it one run later. An interrupt stops `apply` between phases, never halfway through one. In an unattended run, uncommitted edits to `rig.yaml`, a folder `config.yaml`, a template, `.env.schema`, or `secrets.sops.json` cause `apply` to hold back and update only skill links.
 
 ## One sync run
 

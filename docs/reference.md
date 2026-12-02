@@ -59,7 +59,8 @@ Layout of [examples/config-repo](../examples/config-repo):
 ```text
 config-repo/
 ├── rig.yaml                     profiles, and settings for sync and upgrade
-├── .gitignore                   keeps secrets.yaml out of git
+├── .gitignore                   keeps .env.local out of git
+├── .env.schema                  every value the templates use, for Varlock
 ├── base/
 │   ├── config.yaml              install steps, links, and generated files
 │   ├── editorconfig             linked to ~/.editorconfig
@@ -142,28 +143,36 @@ Skill links and the links of `link:` follow one rule. A link `aqt-rig` recorded,
 
 ## Templates and secrets
 
-Templates support `{{ name }}`, `{{ name|default }}`, and whole-line `{{ if os == "windows" }}`, `{{ elif os == "mac" }}`, `{{ else }}`, and `{{ end }}`.
+Templates support `{{ NAME }}`, `{{ NAME|default }}`, and whole-line `{{ if os == "windows" }}`, `{{ elif os == "mac" }}`, `{{ else }}`, and `{{ end }}`.
 
-Variables come from four sources in order:
+Apart from the built-ins `os` and `user`, every value comes from [Varlock](https://varlock.dev):
 
-1. Built-ins `os` and `user`.
-2. Shared secrets in `secrets.sops.json`, when this machine can decrypt it.
-3. Per-machine values in `secrets.yaml` at the repository root.
-4. The profile's `vars`, which override `secrets.yaml`.
-
-Keep `secrets.yaml` out of git. At a terminal, `apply` prompts for missing variables without defaults and saves them to `secrets.yaml`. Without a terminal, no command prompts.
-
-Variables whose names contain `token`, `password`, or `secret` are secrets, and so is every name in `secrets.sops.json`. Terminal input is not echoed, secret values never appear in output, and `aqt-rig diff` hides the diff for a file that holds a secret, or whose template or stored base uses one.
-
-### Shared secrets
-
-Values every machine needs, such as an npm token, can live in the repository, encrypted with [SOPS](https://getsops.io) for the [age](https://age-encryption.org) key of each allowed machine. [Varlock](https://varlock.dev) checks them against types in `.env.schema`:
+- `.env.schema` declares each value with its type, description, and decorators, and may give a default. It is committed.
+- `.env.local` holds this machine's own values. Keep it out of git. Varlock reads it over the schema by itself.
+- `secrets.sops.json` holds the values every machine shares, encrypted (see [Shared secrets](#shared-secrets)).
+- The profile's `vars` go to Varlock in its environment, so they win over `.env.local`. A var the schema does not declare still reaches templates.
 
 ```sh
 # .env.schema
-# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json"), format=json)
+# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json || echo {}"), format=json)
 # ---
-# @sensitive @required @type=string(startsWith=npm_)
+# Your email for git commits
+# @required @sensitive=false @type=email
+GIT_EMAIL=
+```
+
+`apply`, `diff`, and `status` run `varlock load` once and read only its JSON. A value is sensitive unless the schema marks it `@sensitive=false`: sensitive values never appear in output, and `aqt-rig diff` hides the diff of a file whose template or stored base uses one. Variables in your shell named like a template's value are left out, so a terminal and the timer render the same.
+
+At a terminal, `apply` asks for each required value without one, and each value a template needs and lacks, unless `secrets.sops.json` holds it. It shows the value's description, hides the input of sensitive values, and appends the answers to `.env.local`. Without a terminal, no command asks.
+
+A template waits, even where it gives a default, while a value it uses breaks its type, is required and unset, or is in `secrets.sops.json` without a value here. Without `varlock` on the tool path, every template that uses a declared value waits. `apply` loads values after the after-link steps, so on a new machine an install step or an after-link step that installs `varlock` and `sops`, such as `mise install` with the mise file the same run links, lets the first `apply` render; otherwise the next `apply` or sync does. The `|| echo {}` in the header keeps a machine that cannot decrypt `secrets.sops.json` rendering what does not need it, since Varlock otherwise drops every value when a loader fails.
+
+### Shared secrets
+
+Values every machine needs, such as an npm token, can live in the repository, encrypted with [SOPS](https://getsops.io) for the [age](https://age-encryption.org) key of each allowed machine. Declare them in `.env.schema` like any other value:
+
+```sh
+# @type=string(startsWith=npm_)
 NPM_AUTH_TOKEN=
 ```
 
@@ -176,7 +185,7 @@ aqt-rig secret allow <public-key>     # on a machine that can decrypt: allow the
 aqt-rig secret check                  # every name declared; with a key, every value typed
 ```
 
-The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`, and `status` need only `sops` on the tool path; `set` and `check` also need `varlock`. `apply` never asks for a name `.env.schema` declares; store it with `secret set`. A machine that cannot decrypt prints a `secrets` warning, and files that use a shared name with no value here wait, even where the template gives a default. Without a key, `check` checks the names and warns that the values went unchecked; a CI job that should check types needs a key that `secret allow` let in. No `secret` command commits; commit and push `.env.schema`, `.sops.yaml`, and `secrets.sops.json` yourself.
+The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. Every command that reads values needs `varlock`, and `sops` for the shared ones. `apply` never asks for a name `secrets.sops.json` holds. On a machine that cannot decrypt, files that use a shared value wait, even where the template gives a default, and `apply` says to run `secret allow` on a machine that can. `check` fails on a stored value that breaks its type, but not on a required value without one, since that may be a machine's own. Without a key, `check` checks the names and warns that the values went unchecked; a CI job that should check types needs a key that `secret allow` let in. No `secret` command commits; commit and push `.env.schema`, `.sops.yaml`, and `secrets.sops.json` yourself.
 
 ## Generated files
 
@@ -197,8 +206,8 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 |---|---|---|
 | `new [<dir>]` | Writes [examples/config-repo](../examples/config-repo) into `<dir>` or the default repo path and runs `git init` on `sync.branch`. Refuses non-empty folders; commits nothing. | `aqt-rig new ~/.dotfiles` |
 | `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Keeps the remembered profile without `--profile`. | `aqt-rig init --no-timer` |
-| `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, and generated files. | `aqt-rig apply --dry-run` |
-| `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using secrets. | `aqt-rig diff gitconfig` |
+| `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, then loads values and renders generated files. | `aqt-rig apply --dry-run` |
+| `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using sensitive values. | `aqt-rig diff gitconfig` |
 | `sync [--dry-run] [--no-push]` | Commits own skills, pulls remote changes, pushes own skills, and applies. Dry runs only fetch. | `aqt-rig sync --dry-run` |
 | `status [--json] [--brief]` | Reports local state without fetching. `--brief` prints one line only when action is needed. | `aqt-rig status --brief` |
 | `upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within their declared bounds. | `aqt-rig upgrade --dry-run` |
