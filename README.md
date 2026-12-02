@@ -54,7 +54,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 |---|---|
 | `aqt-rig new [<dir>]` | Writes the example config repo into an empty folder and runs `git init`. |
 | `aqt-rig init [<git-url>]` | Clones the repo if missing, saves the profile, applies it, and turns the timer on. |
-| `aqt-rig apply [--dry-run]` | Runs install steps, renders templates, links files and skills, and runs after-link steps. |
+| `aqt-rig apply [--dry-run]` | Runs install steps, links files and skills, runs after-link steps, then renders templates. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills, pulls remote changes, pushes own skills, and applies. |
 | `aqt-rig status [--json \| --brief]` | Prints local state without fetching. |
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with their templates. Files with secrets show no diff. |

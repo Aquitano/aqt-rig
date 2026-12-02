@@ -11,6 +11,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 )
 
@@ -92,13 +93,16 @@ func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Leve
 	return Fail, "unknown state"
 }
 
-// links plans the config's links and the generated files' links together, and executes them
-// unless this is a dry run.
-func (r *run) links(outcomes []generated.Outcome) []links.Result {
+func (r *run) configWants() []links.Want {
 	var wants []links.Want
 	for _, link := range r.plan.Links {
 		wants = append(wants, links.Want{Target: link.Target, Path: config.ExpandHome(link.Target, r.env.Home), Source: link.Source})
 	}
+	return wants
+}
+
+func (r *run) generatedWants(outcomes []generated.Outcome) []links.Want {
+	var wants []links.Want
 	for _, o := range outcomes {
 		out := filepath.Join(r.env.Repo, generated.OutDir, o.Name)
 		pending := o.Write || o.Adopt != ""
@@ -110,11 +114,19 @@ func (r *run) links(outcomes []generated.Outcome) []links.Result {
 			Pending: pending && r.opts.DryRun, Moved: o.Adopt != "",
 		})
 	}
-	var clean []string
+	return wants
+}
+
+// links plans links and executes them unless this is a dry run. Only a run that cleans removes
+// dead links from the config's clean folders.
+func (r *run) links(wants []links.Want, clean bool, recorded []state.Link) []links.Result {
+	var dirs []string
 	for _, dir := range r.plan.Clean {
-		clean = append(clean, config.ExpandHome(dir, r.env.Home))
+		if clean {
+			dirs = append(dirs, config.ExpandHome(dir, r.env.Home))
+		}
 	}
-	entries := links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: clean, Recorded: r.before.Links})
+	entries := links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: dirs, Recorded: recorded})
 	var results []links.Result
 	if r.opts.DryRun {
 		for _, e := range entries {
@@ -256,9 +268,9 @@ func (r *run) reportAgent(agent skills.Agent) {
 	}
 }
 
-// ownSkills reminds the owner of own skills with uncommitted changes, which sync commits.
+// remindOwnSkills reminds the owner of own skills with uncommitted changes, which sync commits.
 // Without git or rig.yaml there is nothing to remind of.
-func (r *run) ownSkills() {
+func (r *run) remindOwnSkills() {
 	rig, err := config.LoadRig(r.env.Repo)
 	if err != nil {
 		return

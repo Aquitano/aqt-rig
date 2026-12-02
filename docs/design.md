@@ -47,21 +47,14 @@ A profile selects an OS and an ordered list of folders. When two folders declare
                     │ normal run, or clean inputs        │ unattended +
                     ▼                                    │ uncommitted
 ┌──────────────────────────────────────────┐             │ config/template
-│ load variables: built-ins, decrypted     │             ▼
-│ secrets.sops.json, secrets.yaml, profile │   ┌─────────────────────────┐
-│ vars; prompt for missing machine values  │   │ held back               │
-└───────────────────┬──────────────────────┘   │  run skill links only   │
-                    ▼                          │  record held-back files │
-┌──────────────────────────────────────────┐   └────────────┬────────────┘
-│ 1. install steps                         │                │
-│    check first; run with bash if failed  │                │
-└───────────────────┬──────────────────────┘                │
-                    ▼                                       │
-┌──────────────────────────────────────────┐                │
-│ 2. link unit (not split by interrupt)    │                │
-│    a. render templates into out/         │                │
-│    b. create, relink, clean home links   │                │
-│    c. link skills into ~/.<agent>/skills │                │
+│ 1. install steps                         │             ▼
+│    check first; run with bash if failed  │   ┌─────────────────────────┐
+└───────────────────┬──────────────────────┘   │ held back               │
+                    ▼                          │  run skill links only   │
+┌──────────────────────────────────────────┐   │  record held-back files │
+│ 2. link unit (not split by interrupt)    │   └────────────┬────────────┘
+│    a. create, relink, clean home links   │                │
+│    b. link skills into ~/.<agent>/skills │                │
 └───────────────────┬──────────────────────┘                │
                     ▼                                       │
 ┌──────────────────────────────────────────┐                │
@@ -70,17 +63,25 @@ A profile selects an OS and an ordered list of folders. When two folders declare
 └───────────────────┬──────────────────────┘                │
                     ▼                                       │
 ┌──────────────────────────────────────────┐                │
-│ 4. remind if own skills are uncommitted  │                │
+│ 4. generated files                       │                │
+│    load variables: built-ins, decrypted  │                │
+│    secrets.sops.json, secrets.yaml,      │                │
+│    profile vars; ask for missing values; │                │
+│    render templates into out/, link them │                │
+└───────────────────┬──────────────────────┘                │
+                    ▼                                       │
+┌──────────────────────────────────────────┐                │
+│ 5. remind if own skills are uncommitted  │                │
 └───────────────────┬──────────────────────┘                │
                     │                                       │
                     └───────────────────┬───────────────────┘
                                         ▼
 ┌────────────────────────────────────────────────────────────────────────┐
-│ save apply result (and recorded links if unit ran) to state.json       │
+│ save apply result (and recorded links if a unit ran) to state.json     │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-Install steps and after-link steps run in bash on an extended tool path that includes mise shims, Homebrew, and WinGet links. An interrupt stops `apply` between phases, never halfway through the link unit. In an unattended run, uncommitted edits to a profile, folder `config.yaml`, or template cause `apply` to hold back and update only skill links.
+Install steps and after-link steps run in bash on an extended tool path that includes mise shims, Homebrew, and WinGet links. Generated files come last, so a tool an after-link step installs, such as `sops`, can decrypt their values on a new machine; a step whose check reads a generated file sees it one run later. An interrupt stops `apply` between phases, never halfway through one. In an unattended run, uncommitted edits to a profile, folder `config.yaml`, or template cause `apply` to hold back and update only skill links.
 
 ## One sync run
 

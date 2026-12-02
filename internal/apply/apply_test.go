@@ -18,7 +18,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // machine is a home folder and a checkout, both temporary.
@@ -45,7 +44,7 @@ func newMachine(t *testing.T) *machine {
 link: {~/.tool.conf: tool.conf}
 generate: {~/.gitconfig: gitconfig.template, ~/.config/app/settings.json: settings.json.template}
 install: [{name: early, check: 'false', run: 'echo install >> "$HOME/log"'}]
-after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.gitconfig" && test -e "$HOME/.agents/skills/alpha" && echo after >> "$HOME/log"'}]
+after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.tool.conf" && test -e "$HOME/.agents/skills/alpha" && echo after >> "$HOME/log"'}]
 `)
 	m.write("extra/config.yaml", "link: {~/.extra.conf: extra.conf}\n")
 	m.write("extra/extra.conf", "extra\n")
@@ -137,13 +136,25 @@ func TestPhasesRunInOrder(t *testing.T) {
 		t.Fatalf("failed: %v\n%s", report.Failed, strings.Join(m.lines, "\n"))
 	}
 	if log := m.read("log"); log != "install\nafter\n" {
-		t.Errorf("log = %q; the after-link step must see the generated link and the skill link", log)
+		t.Errorf("log = %q; the after-link step must see the link and the skill link", log)
 	}
 	if m.read(".gitconfig") != "[user]\n  name = tester\n" || m.read(".tool.conf") != "tool\n" {
 		t.Errorf("gitconfig %q, tool.conf %q", m.read(".gitconfig"), m.read(".tool.conf"))
 	}
 	if !m.printed("link ~/.tool.conf: created") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestGeneratedFilesReadValuesThatAfterLinkStepsProvide(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	m.write("common/config.yaml", `generate: {~/.gitconfig: gitconfig.template}
+after-link: [{name: values, check: 'test -e "$DOTFILES/secrets.yaml"', run: 'echo "git_email: me@example.test" > "$DOTFILES/secrets.yaml"'}]
+`)
+	report := m.apply(apply.Options{})
+	if len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
+		t.Errorf("failed %v, gitconfig %q", report.Failed, m.read(".gitconfig"))
 	}
 }
 
@@ -402,9 +413,6 @@ func TestAnInterruptWhileAnAppsFileIsAdoptedStillRestoresItsLink(t *testing.T) {
 	if st, _ := state.Open(m.home).Load(); st.Apply == nil || st.Apply.Error == "" {
 		t.Errorf("the interrupted apply was saved as %+v", st.Apply)
 	}
-	if strings.Count(m.read("log"), "after") != 1 {
-		t.Error("the interrupted apply ran the after-link steps")
-	}
 }
 
 func TestAnUnattendedRunInterruptedBeforeItHoldsBackLinksNoSkill(t *testing.T) {
@@ -429,8 +437,10 @@ func TestAnUnattendedRunInterruptedBeforeItHoldsBackLinksNoSkill(t *testing.T) {
 	}
 }
 
-func TestAnApplyThatFailsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testing.T) {
+func TestAnApplyThatStopsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testing.T) {
 	m := newMachine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	env := m.env("main")
 	other := env
 	env.Print = func(_ apply.Level, label, _ string) {
@@ -438,11 +448,11 @@ func TestAnApplyThatFailsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testi
 			if _, err := apply.Run(context.Background(), other, apply.Options{}); err != nil {
 				t.Fatal(err)
 			}
-			m.write(values.File, "[not yaml")
+			cancel()
 		}
 	}
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err == nil {
-		t.Fatal("an apply with broken values succeeded")
+	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+		t.Fatal("an interrupted apply succeeded")
 	}
 	if st, _ := state.Open(m.home).Load(); len(st.Links) == 0 {
 		t.Error("the failed apply erased the link records the other apply saved")

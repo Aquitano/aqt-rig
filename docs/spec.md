@@ -6,7 +6,7 @@ This design went through three independent reviews before any code existed, and 
 
 ## Scope of version 1
 
-1. Set up a machine from a profile: install steps, generated files, links, skill links.
+1. Set up a machine from a profile: install steps, links, skill links, generated files.
 2. Keep the owner's own skills in step on every machine without manual pulls or pushes.
 3. Upgrade mise tools and Homebrew formulae daily or weekly, from the timer's sync.
 
@@ -81,7 +81,8 @@ Clones the repo when a URL is given and the folder is missing, otherwise uses th
 
 Makes this machine match the checkout as it is. No git.
 
-- Order: install steps, generated files, links, skill links, after-link steps. A step whose check passes is skipped.
+- Order: install steps, links, skill links, after-link steps, then generated files. A step whose check passes is skipped.
+- Values and shared secrets are read only for the generated files, after the after-link steps, so a tool an after-link step installs, such as `sops` pinned in a mise file the same run links, can decrypt them on a new machine. At a terminal the question for missing values comes there too. A step whose check reads a generated file sees it one run later.
 - Generated files: `aqt-rig` stores, per file, the template as it last rendered it (the base). The stored base is the rendering, not the merged file: a scratch test showed that storing the merged file drops the app's edits on the next run.
   - File equals base, template changed: rewrite.
   - File differs from base, template unchanged: an app edited it. Keep it, report it.
@@ -98,7 +99,7 @@ Makes this machine match the checkout as it is. No git.
 - Steps run with the extended tool path (mise shims, Homebrew, WinGet links) from a terminal and from a timer alike.
 - In an unattended run, such as sync's, a check is stopped after 2 minutes and a step after 30 minutes, and the step fails. Stopping one ends every process it started too: its process group on Linux and macOS, its job object on Windows. That holds also when the step itself has exited and a process it started still holds its output. A step whose check was stopped does not run. At a terminal both run until they end or someone stops them.
 - A failed step is reported and retried on the next run.
-- An interrupt (Ctrl+C, or a stop request such as SIGTERM) stops `apply` before the install steps, between two steps, or before the after-link steps. Generated files, links and skill links share work, such as an app's file that moves into `out/` and gets its link back, so they run as one unit that an interrupt does not split, and an unattended run that holds back checks for an interrupt before it links skills. The run is saved as stopped, never as a success. It saves the links it made once it got through that unit, and otherwise leaves the saved link records alone, so the next run picks up from there. At a terminal the first interrupt also ends a question that waits for an answer, and a second interrupt ends `aqt-rig` at once.
+- An interrupt (Ctrl+C, or a stop request such as SIGTERM) stops `apply` before the install steps, between two steps, before the after-link steps, or before the generated files. Links and skill links run as one unit, and generated files with their links as another, since an app's file that moves into `out/` must get its link back. An interrupt does not split either unit, and an unattended run that holds back checks for an interrupt before it links skills. The run is saved as stopped, never as a success. It saves the links it made once it got through a unit, and otherwise leaves the saved link records alone, so the next run picks up from there. At a terminal the first interrupt also ends a question that waits for an answer, and a second interrupt ends `aqt-rig` at once.
 - `apply` records the commit the checkout was on when it started, so a commit that arrives while it runs counts as not applied yet.
 - Ends with a reminder when own skills are uncommitted: `2 own skills not committed; aqt-rig sync commits them`.
 
