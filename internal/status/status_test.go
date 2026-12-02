@@ -107,14 +107,14 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 
 func TestTheTextMatchesTheDesign(t *testing.T) {
 	agents := []status.Agent{
-		{Name: "claude", Linked: 113, NotLinked: []status.NotLinked{{Skill: "bank", Why: status.CommandMissing, Command: "bank"}}},
-		{Name: "agents", Linked: 113, NotLinked: []status.NotLinked{{Skill: "bank", Why: status.CommandMissing, Command: "bank"}}},
+		{Name: "claude", Linked: 40, NotLinked: []status.NotLinked{{Skill: "atlas", Why: status.CommandMissing, Command: "atlas"}}},
+		{Name: "agents", Linked: 40, NotLinked: []status.NotLinked{{Skill: "atlas", Why: status.CommandMissing, Command: "atlas"}}},
 	}
 	s := status.Status{
 		Machine: status.Machine{Name: "pc", Profile: "win", OS: "windows"},
-		Repo:    status.Repo{Path: "/home/me/.dotfiles", Branch: "main", Upstream: "refs/remotes/origin/main", Head: "h", Unpushed: 5, UnpushedOwnSkillsOnly: true},
+		Repo:    status.Repo{Path: "/home/me/.dotfiles", Branch: "main", Upstream: "refs/remotes/origin/main", Head: "h", Unpushed: 2, UnpushedOwnSkillsOnly: true},
 		Sync:    status.Sync{State: state.SyncNever},
-		Waiting: status.Waiting{CopiedSkills: 63, OutsideSkills: 3},
+		Waiting: status.Waiting{CopiedSkills: 12, OutsideSkills: 4},
 		Apply:   status.Apply{State: status.ApplyOK, At: ago(49 * time.Hour)},
 		Skills:  status.Skills{Agents: agents},
 		Upgrade: status.Upgrade{State: status.UpgradeNever},
@@ -124,14 +124,14 @@ func TestTheTextMatchesTheDesign(t *testing.T) {
 	var out bytes.Buffer
 	status.Text(&out, s, "/home/me", now)
 	want := `machine   pc (profile win, windows)
-repo      ~/.dotfiles on main, 5 commits not pushed (all skills, the next sync pushes them)
+repo      ~/.dotfiles on main, 2 commits not pushed (all skills, the next sync pushes them)
 sync      never ran here
-waiting   63 files in skills copied from other repos, 3 files outside skills
+waiting   12 files in skills copied from other repos, 4 files outside skills
           sync never commits these, commit them yourself
 apply     ok, 2 days ago
 files     all generated files match their templates
-skills    113 linked into claude, 113 into agents
-          not linked: bank (command bank not on PATH)
+skills    40 linked into claude, 40 into agents
+          not linked: atlas (command atlas not on PATH)
 upgrade   never ran here
 timer     off: aqt-rig timer on
 logs      ~/.local/state/aqt-rig/sync.log

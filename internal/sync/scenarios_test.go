@@ -124,18 +124,18 @@ func Test_s06_blocked_states(t *testing.T) {
 	pc.write(ownA, "own-a PC\n")
 	pc.git("checkout", "-q", "-b", "wip")
 	before := pc.snapshot()
-	if result := pc.sync(); result.State != state.SyncBlocked || pc.snapshot() != before {
+	if result := pc.sync(); result.State != state.SyncBlocked || result.Reason == nil || result.Reason.Code != state.ReasonNotOnBranch || pc.snapshot() != before {
 		t.Errorf("on another branch: nothing committed, nothing touched: %s", reason(result))
 	}
 	pc.git("checkout", "-q", "--detach", "main")
 	before = pc.snapshot()
-	if result := pc.sync(); result.State != state.SyncBlocked || pc.snapshot() != before {
+	if result := pc.sync(); result.State != state.SyncBlocked || result.Reason == nil || result.Reason.Code != state.ReasonDetached || pc.snapshot() != before {
 		t.Errorf("detached HEAD: nothing touched: %s", reason(result))
 	}
 	pc.git("checkout", "-q", "main")
 	pc.git("branch", "--unset-upstream")
 	before = pc.snapshot()
-	if result := pc.sync(); result.State != state.SyncBlocked || pc.snapshot() != before {
+	if result := pc.sync(); result.State != state.SyncBlocked || result.Reason == nil || result.Reason.Code != state.ReasonNoUpstream || pc.snapshot() != before {
 		t.Errorf("no upstream: nothing touched: %s", reason(result))
 	}
 }

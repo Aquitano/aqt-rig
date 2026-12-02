@@ -140,7 +140,7 @@ func TestPhasesRunInOrder(t *testing.T) {
 	if m.read(".gitconfig") != "[user]\n  name = tester\n" || m.read(".tool.conf") != "tool\n" {
 		t.Errorf("gitconfig %q, tool.conf %q", m.read(".gitconfig"), m.read(".tool.conf"))
 	}
-	if !m.printed("links 3 in place") && !m.printed("~/.tool.conf: created") {
+	if !m.printed("link ~/.tool.conf: created") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
 }

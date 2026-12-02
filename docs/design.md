@@ -127,14 +127,14 @@ Reads local state, never fetches, exits 0 whenever it can read.
 ```
 $ aqt-rig status
 machine   pc (profile win, windows)
-repo      ~/.dotfiles on main, 5 commits not pushed (all skills, the next sync pushes them)
+repo      ~/.dotfiles on main, 2 commits not pushed (all skills, the next sync pushes them)
 sync      never ran here
-waiting   63 files in skills copied from other repos, 3 files outside skills
+waiting   12 files in skills copied from other repos, 4 files outside skills
           sync never commits these, commit them yourself
 apply     ok, 2 days ago
 files     all generated files match their templates
-skills    113 linked into claude, 113 into agents
-          not linked: bank (command bank not on PATH)
+skills    40 linked into claude, 40 into agents
+          not linked: atlas (command atlas not on PATH)
 upgrade   never ran here
 timer     off: aqt-rig timer on
 logs      ~/.local/state/aqt-rig/sync.log
