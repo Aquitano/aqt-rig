@@ -262,7 +262,7 @@ func (r *run) ownSkills() {
 	if err != nil {
 		return
 	}
-	copied, err := config.CopiedSkills(r.env.Repo, rig)
+	scope, err := config.NewScope(r.env.Repo, rig)
 	if err != nil {
 		return
 	}
@@ -272,12 +272,9 @@ func (r *run) ownSkills() {
 	}
 	own := map[string]bool{}
 	for path := range uncommitted {
-		for _, scope := range rig.Sync.Commit {
-			rest, inScope := strings.CutPrefix(path, strings.TrimSuffix(scope, "/")+"/")
-			name, _, inSkill := strings.Cut(rest, "/")
-			if inScope && inSkill && !copied[name] {
-				own[name] = true
-			}
+		if scope.Own(path) {
+			skill, _ := scope.SkillOf(path)
+			own[skill.Name] = true
 		}
 	}
 	if len(own) > 0 {

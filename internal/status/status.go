@@ -370,7 +370,7 @@ func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time
 		w.Error = err.Error()
 		return w
 	}
-	scope, err := sync.NewScope(repo.Dir, rig)
+	scope, err := config.NewScope(repo.Dir, rig)
 	if err != nil {
 		w.Error = err.Error()
 		return w

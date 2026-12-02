@@ -180,7 +180,7 @@ func (r *run) commit() error {
 	if err != nil {
 		return err
 	}
-	scope, err := NewScope(r.env.Apply.Repo, r.rig)
+	scope, err := config.NewScope(r.env.Apply.Repo, r.rig)
 	if err != nil {
 		return err
 	}
@@ -416,20 +416,20 @@ func (r *run) push() error {
 // scopeAfterUpdate reads rig.yaml again, since the update may have changed sync.commit or
 // sync.manifest. A dry run's working tree has not moved, so it keeps the rig.yaml it started
 // with.
-func (r *run) scopeAfterUpdate() (Scope, error) {
+func (r *run) scopeAfterUpdate() (config.Scope, error) {
 	rig, err := config.LoadRig(r.env.Apply.Repo)
 	if err != nil {
-		return Scope{}, err
+		return config.Scope{}, err
 	}
 	return ScopeAt(r.ctx, r.repo, rig, r.target)
 }
 
 // ScopeAt is the scope push judges by: a skill is copied when the manifest lists it in the
 // working tree or in the commit rev.
-func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, rev string) (Scope, error) {
-	scope, err := NewScope(repo.Dir, rig)
+func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, rev string) (config.Scope, error) {
+	scope, err := config.NewScope(repo.Dir, rig)
 	if err != nil {
-		return Scope{}, err
+		return config.Scope{}, err
 	}
 	data, ok, err := repo.Show(ctx, rev, rig.Sync.Manifest)
 	if err != nil || !ok {
@@ -437,7 +437,7 @@ func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, rev string) (Sc
 	}
 	committed, err := config.ParseCopiedSkills(rig.Sync.Manifest, data)
 	if err != nil {
-		return Scope{}, err
+		return config.Scope{}, err
 	}
 	for name := range committed {
 		scope.Copied[name] = true
