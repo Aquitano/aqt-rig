@@ -30,13 +30,9 @@ func (r *run) steps(results []steps.Result) {
 	}
 }
 
-func (r *run) generated(plan config.Plan, variables map[string]string, overwrite map[string]bool) []generated.Outcome {
-	recorded := map[string]bool{}
-	for _, link := range r.before.Links {
-		recorded[link.Path] = true
-	}
-	env := generated.Env{Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Variables: variables, Overwrite: overwrite, Recorded: recorded}
-	outcomes := generated.Plan(env, generated.Files(plan))
+func (r *run) generated() []generated.Outcome {
+	env := generated.Env{Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Variables: r.variables, Overwrite: r.overwrite, Recorded: r.before.LinkPaths()}
+	outcomes := generated.Plan(env, generated.Files(r.plan))
 	if !r.opts.DryRun {
 		outcomes = generated.Execute(r.env.Repo, r.store, outcomes)
 	}
@@ -91,10 +87,10 @@ func describeFile(o generated.Outcome, dryRun bool) (Level, string) {
 }
 
 // links plans the config's links and the generated files' links together, and executes them
-// unless this is a dry run. It reports whether any link failed.
-func (r *run) links(plan config.Plan, outcomes []generated.Outcome) ([]links.Result, bool) {
+// unless this is a dry run.
+func (r *run) links(outcomes []generated.Outcome) []links.Result {
 	var wants []links.Want
-	for _, link := range plan.Links {
+	for _, link := range r.plan.Links {
 		wants = append(wants, links.Want{Target: link.Target, Path: config.ExpandHome(link.Target, r.env.Home), Source: link.Source})
 	}
 	for _, o := range outcomes {
@@ -109,7 +105,7 @@ func (r *run) links(plan config.Plan, outcomes []generated.Outcome) ([]links.Res
 		})
 	}
 	var clean []string
-	for _, dir := range plan.Clean {
+	for _, dir := range r.plan.Clean {
 		clean = append(clean, config.ExpandHome(dir, r.env.Home))
 	}
 	entries := links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: clean, Recorded: r.before.Links})
@@ -121,7 +117,8 @@ func (r *run) links(plan config.Plan, outcomes []generated.Outcome) ([]links.Res
 	} else {
 		results = links.Execute(entries, r.confirm())
 	}
-	return results, r.reportLinks(results)
+	r.reportLinks(results)
+	return results
 }
 
 func (r *run) confirm() links.Confirm {
@@ -133,8 +130,7 @@ func (r *run) confirm() links.Confirm {
 	}
 }
 
-func (r *run) reportLinks(results []links.Result) bool {
-	failed := false
+func (r *run) reportLinks(results []links.Result) {
 	inPlace, notOurs := 0, 0
 	ours := map[string]bool{}
 	for _, link := range links.Made(results, r.before.Links) {
@@ -155,7 +151,7 @@ func (r *run) reportLinks(results []links.Result) bool {
 		// A dry run cannot know whether someone at the terminal agrees to replace a real file.
 		if result.Failed() && (!r.opts.DryRun || result.Action != links.InTheWay) {
 			level = Fail
-			failed = true
+			r.linkFailed = true
 			r.fail(result.Target)
 		}
 		r.print(level, "link", result.Target+": "+text)
@@ -165,7 +161,6 @@ func (r *run) reportLinks(results []links.Result) bool {
 		text += fmt.Sprintf(", %d of them made outside aqt-rig, which never removes them", notOurs)
 	}
 	r.print(OK, "links", text)
-	return failed
 }
 
 func describeLink(result links.Result, dryRun bool) (Level, string) {

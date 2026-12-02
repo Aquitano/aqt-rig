@@ -107,16 +107,8 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	return &Scheduler{name: name, backend: b}, nil
 }
 
-// Names are the names of the jobs.
-func (s *Scheduler) Names() []string {
-	names := make([]string, 0, len(jobs))
-	for _, kind := range jobs {
-		names = append(names, s.job(kind))
-	}
-	return names
-}
-
-func (s *Scheduler) job(kind Job) string {
+// Name is the scheduler's name for a job.
+func (s *Scheduler) Name(kind Job) string {
 	return s.name + "-" + string(kind)
 }
 
@@ -132,7 +124,7 @@ type Change struct {
 func (s *Scheduler) On(ctx context.Context, spec Spec) ([]string, error) {
 	var scheduled []string
 	for _, kind := range jobs {
-		job := s.job(kind)
+		job := s.Name(kind)
 		files := s.backend.files(job, spec, kind)
 		loaded, err := s.backend.registered(ctx, job)
 		if err != nil {
@@ -156,7 +148,7 @@ func (s *Scheduler) Off(ctx context.Context) ([]Change, error) {
 	var changes []Change
 	removed := false
 	for _, kind := range jobs {
-		job := s.job(kind)
+		job := s.Name(kind)
 		loaded, err := s.backend.registered(ctx, job)
 		if err != nil {
 			return changes, err
@@ -188,12 +180,12 @@ func (s *Scheduler) Off(ctx context.Context) ([]Change, error) {
 func (s *Scheduler) State(ctx context.Context) (status.TimerState, error) {
 	var on []string
 	for _, kind := range jobs {
-		loaded, err := s.backend.registered(ctx, s.job(kind))
+		loaded, err := s.backend.registered(ctx, s.Name(kind))
 		if err != nil {
 			return status.TimerUnknown, err
 		}
 		if loaded {
-			on = append(on, s.job(kind))
+			on = append(on, s.Name(kind))
 		}
 	}
 	switch len(on) {

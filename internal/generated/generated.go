@@ -122,34 +122,27 @@ func Plan(env Env, files []File) []Outcome {
 }
 
 func plan(env Env, file File) Outcome {
-	out := Outcome{File: file}
 	text, err := template.ReadFile(file.Template)
 	if err != nil {
-		out.State, out.Err = BrokenTemplate, err
-		return out
+		return Outcome{File: file, State: BrokenTemplate, Err: err}
 	}
 	rendered, missing, err := template.Render(text, env.Variables)
 	switch {
 	case err != nil:
-		out.State, out.Err = BrokenTemplate, err
-		return out
+		return Outcome{File: file, State: BrokenTemplate, Err: err}
 	case len(missing) > 0:
-		out.State, out.Missing = NeedsValues, missing
-		return out
+		return Outcome{File: file, State: NeedsValues, Missing: missing}
 	}
 	path, adopt := livePath(env, file)
-	out.Adopt = adopt
 	live, hasLive, err := read(path)
 	if err != nil {
-		out.State, out.Err = BrokenLive, err
-		return out
+		return Outcome{File: file, Adopt: adopt, State: BrokenLive, Err: err}
 	}
 	base, hasBase, err := env.Store.Base(file.Name)
 	if err != nil {
-		out.State, out.Err = BrokenLive, err
-		return out
+		return Outcome{File: file, Adopt: adopt, State: BrokenLive, Err: err}
 	}
-	decision := Decide(Input{
+	out := Decide(Input{
 		JSON:      strings.HasSuffix(file.Target, ".json"),
 		Rendered:  rendered,
 		Live:      live,
@@ -158,9 +151,9 @@ func plan(env Env, file File) Outcome {
 		HasBase:   hasBase,
 		Overwrite: env.Overwrite[file.Name],
 	})
-	decision.File, decision.Adopt = file, out.Adopt
-	decision.Secret = usesSecret(text) || decision.State == Merged && env.Store.BaseHeldSecret(file.Name)
-	return decision
+	out.File, out.Adopt = file, adopt
+	out.Secret = usesSecret(text) || out.State == Merged && env.Store.BaseHeldSecret(file.Name)
+	return out
 }
 
 // livePath is the file in out/, unless an app replaced a link apply made in the home folder

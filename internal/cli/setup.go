@@ -142,7 +142,7 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 	scheduled, err := s.On(ctx, timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every, UpgradeEvery: rig.Upgrade.Every})
 	for _, job := range scheduled {
 		every := string(rig.Upgrade.Every)
-		if job == s.Names()[0] {
+		if job == s.Name(timer.Sync) {
 			every = "every " + interval(rig.Sync.Every)
 		}
 		p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, %s", job, every))

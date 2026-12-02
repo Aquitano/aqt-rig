@@ -26,7 +26,9 @@ type Env struct {
 }
 
 type Options struct {
-	// DryRun fetches and prints what a run would do. It changes nothing else and saves nothing.
+	// DryRun fetches and prints what a run would do. It changes nothing else and saves nothing:
+	// it takes no lock, plans commits instead of making them, tests the merge in a scratch object
+	// store, predicts git's refusal instead of updating, and neither pushes nor applies.
 	DryRun bool
 	// NoPush does everything except pushing.
 	NoPush bool
@@ -90,7 +92,8 @@ type run struct {
 	rig      config.Rig
 	upstream git.Upstream
 	result   state.SyncResult
-	// planned is what a dry run would commit, as folder paths.
+	// planned is what a dry run would commit, as folder paths. Push and apply count them as
+	// commits.
 	planned []string
 	// target is the commit the checkout is on after the update, or would be in a dry run.
 	target string
@@ -134,7 +137,7 @@ func (r *run) steps() error {
 	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
 		return err
 	}
-	for _, step := range []func() error{r.ready, r.commit, r.fetch, r.update, r.push, r.apply} {
+	for _, step := range []func() error{r.ready, r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply} {
 		if err := step(); err != nil {
 			return err
 		}
@@ -255,7 +258,12 @@ func (r *run) fetch() error {
 		return stop(state.SyncOffline, state.ReasonFetchFailed, oneLine(git.Message(err)))
 	}
 	r.print(apply.OK, "fetch", "fetched "+r.upstream.Remote)
-	if r.scratch == "" {
+	return nil
+}
+
+// useScratch makes a dry run's later git commands write their objects into the scratch folder.
+func (r *run) useScratch() error {
+	if !r.opts.DryRun {
 		return nil
 	}
 	var err error
@@ -285,7 +293,7 @@ func (r *run) update() error {
 		tree, conflicts, err := r.repo.TestMerge(r.ctx, head, upstream)
 		switch {
 		case refused(err):
-			return r.refused("git refused to test the merge: ", err)
+			return r.stopRefused("git refused to test the merge: ", err)
 		case err != nil:
 			return err
 		case len(conflicts) > 0:
@@ -302,7 +310,7 @@ func (r *run) update() error {
 			return err
 		}
 	} else if err := r.repo.FastForward(r.ctx, target); refused(err) {
-		return r.refused("git refused the update: ", err)
+		return r.stopRefused("git refused the update: ", err)
 	} else if err != nil {
 		return err
 	}
@@ -316,9 +324,9 @@ func refused(err error) bool {
 	return git.ExitCode(err) > 0
 }
 
-// refused stops the run as blocked with git's message, unless git refused only because another
-// git command holds the index; that is an error, which the next run gets past.
-func (r *run) refused(prefix string, err error) error {
+// stopRefused stops the run as blocked with git's message, unless git refused only because
+// another git command holds the index; that is an error, which the next run gets past.
+func (r *run) stopRefused(prefix string, err error) error {
 	if r.repo.Busy(r.ctx) {
 		return err
 	}
@@ -472,10 +480,8 @@ func (r *run) apply() error {
 		return nil
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
-	_, err = apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
-	if st, loadErr := r.store.Load(); loadErr == nil {
-		r.result.Apply = st.Apply
-	}
+	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
+	r.result.Apply = report.Saved
 	return err
 }
 

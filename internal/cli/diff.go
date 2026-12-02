@@ -43,12 +43,8 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			recorded := map[string]bool{}
-			for _, link := range before.Links {
-				recorded[link.Path] = true
-			}
 			env := generated.Env{
-				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: recorded,
+				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: before.LinkPaths(),
 				Variables: values.Variables(plan.OS, values.User(sys.Getenv), machine, plan.Vars),
 			}
 			differ := printComparisons(g.printer(sys), sys, generated.Compare(env, files, values.Hidden(machine)))

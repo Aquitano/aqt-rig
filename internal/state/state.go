@@ -12,7 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/lock"
 )
 
-// State is the remembered result of earlier runs. Later phases add their own fields.
+// State is the remembered result of earlier runs.
 type State struct {
 	// Links are the links apply made that still point where it made them point.
 	Links []Link       `json:"links,omitempty"`
@@ -26,6 +26,15 @@ type State struct {
 type Link struct {
 	Path   string `json:"path"`
 	Source string `json:"source"`
+}
+
+// LinkPaths are the home folder paths of the links apply made.
+func (s State) LinkPaths() map[string]bool {
+	paths := make(map[string]bool, len(s.Links))
+	for _, link := range s.Links {
+		paths[link.Path] = true
+	}
+	return paths
 }
 
 // ApplyResult is how the last apply ended.

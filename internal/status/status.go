@@ -407,12 +407,8 @@ func collectFiles(env Env, store state.Store, st state.State, plan config.Plan) 
 	if err != nil {
 		return Files{Error: err.Error()}
 	}
-	recorded := map[string]bool{}
-	for _, link := range st.Links {
-		recorded[link.Path] = true
-	}
 	genEnv := generated.Env{
-		Repo: env.Repo, Home: env.Home, Store: store, Recorded: recorded,
+		Repo: env.Repo, Home: env.Home, Store: store, Recorded: st.LinkPaths(),
 		Variables: values.Variables(plan.OS, values.User(env.Getenv), machine, plan.Vars),
 	}
 	var files Files

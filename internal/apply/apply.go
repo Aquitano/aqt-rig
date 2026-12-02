@@ -67,6 +67,8 @@ type Report struct {
 	Failed []string
 	// HeldBack lists the uncommitted files that made an unattended run hold back.
 	HeldBack []string
+	// Saved is what the run saved as the last apply's result; nil when it saved none.
+	Saved *state.ApplyResult
 }
 
 // ErrUnknownFile is an --overwrite name that matches no generated file.
@@ -82,10 +84,16 @@ type run struct {
 	// applies even if the checkout moves while it runs.
 	head   string
 	report Report
-	// made are the links aqt-rig made. They replace the saved records only once linked, so a run
-	// that stops earlier keeps the records another run saved meanwhile.
-	made   []state.Link
-	linked bool
+
+	plan      config.Plan
+	variables map[string]string
+	overwrite map[string]bool
+	runner    steps.Runner
+	// made are the links aqt-rig made, nil until the links phase ran. They replace the saved
+	// records only then, so a run that stops earlier keeps the records another run saved
+	// meanwhile.
+	made       *[]state.Link
+	linkFailed bool
 }
 
 // Run applies the checkout to the machine. An error means the run stopped before it finished,
@@ -110,67 +118,21 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	save := func(st *state.State) {
 		st.Apply = result
-		if r.linked {
-			st.Links = r.made
+		if r.made != nil {
+			st.Links = *r.made
 		}
 	}
 	if saveErr := r.store.Update(save); saveErr != nil {
 		return r.report, errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
 	}
+	r.report.Saved = result
 	return r.report, err
 }
 
 func (r *run) run() error {
-	env, opts, ctx := r.env, r.opts, r.ctx
-	plan, err := config.Load(env.Repo, env.Profile, env.OS)
-	held, heldErr := r.heldBack(plan, err)
-	switch {
-	case heldErr != nil:
-		return heldErr
-	case len(held) > 0:
-		r.report.HeldBack = held
-		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", joined(held)))
-		if err := r.interrupted(); err != nil {
-			return err
-		}
-		r.skills()
-		return r.interrupted()
-	case err != nil:
-		return err
-	}
-	overwrite, err := overwriteNames(plan, opts.Overwrite)
+	phases, err := r.prepare()
 	if err != nil {
 		return err
-	}
-	r.print(Info, "profile", fmt.Sprintf("%s on %s", plan.Profile, plan.OS))
-	variables, err := r.variables(plan)
-	if err != nil {
-		return err
-	}
-	runner := steps.Runner{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ, Stdout: env.Stdout, Stderr: env.Stderr}
-	if opts.Unattended {
-		runner.Limits = steps.Unattended
-	}
-	linkFailed := false
-	phases := []func(){
-		func() { r.steps(runner.Run(ctx, plan.Install, opts.DryRun)) },
-		// Generated files, links and skill links share work, such as an app's file that moves into
-		// out/ and gets its link back, so an interrupt waits until all three are done.
-		func() {
-			outcomes := r.generated(plan, variables, overwrite)
-			var results []links.Result
-			results, linkFailed = r.links(plan, outcomes)
-			r.made, r.linked = links.Made(results, r.before.Links), true
-			r.skills()
-		},
-		func() {
-			if linkFailed {
-				r.print(Warn, "after", "after-link steps skipped, linking failed")
-			} else {
-				r.steps(runner.Run(ctx, plan.AfterLink, opts.DryRun))
-			}
-		},
-		r.ownSkills,
 	}
 	for _, phase := range phases {
 		if err := r.interrupted(); err != nil {
@@ -179,6 +141,59 @@ func (r *run) run() error {
 		phase()
 	}
 	return r.interrupted()
+}
+
+// prepare reads the plan and returns the phases to run. An unattended run that holds back runs
+// only the skill links.
+func (r *run) prepare() ([]func(), error) {
+	plan, loadErr := config.Load(r.env.Repo, r.env.Profile, r.env.OS)
+	held, err := r.heldBack(plan, loadErr)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(held) > 0:
+		r.report.HeldBack = held
+		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", joined(held)))
+		return []func(){r.skills}, nil
+	case loadErr != nil:
+		return nil, loadErr
+	}
+	r.plan = plan
+	if r.overwrite, err = overwriteNames(plan, r.opts.Overwrite); err != nil {
+		return nil, err
+	}
+	r.print(Info, "profile", fmt.Sprintf("%s on %s", plan.Profile, plan.OS))
+	if r.variables, err = r.readVariables(); err != nil {
+		return nil, err
+	}
+	r.runner = steps.Runner{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, Stdout: r.env.Stdout, Stderr: r.env.Stderr}
+	if r.opts.Unattended {
+		r.runner.Limits = steps.Unattended
+	}
+	return []func(){r.install, r.link, r.afterLink, r.ownSkills}, nil
+}
+
+func (r *run) install() {
+	r.steps(r.runner.Run(r.ctx, r.plan.Install, r.opts.DryRun))
+}
+
+// link writes generated files, links and skill links as one phase: they share work, such as an
+// app's file that moves into out/ and gets its link back, so an interrupt waits until all three
+// are done.
+func (r *run) link() {
+	outcomes := r.generated()
+	results := r.links(outcomes)
+	made := links.Made(results, r.before.Links)
+	r.made = &made
+	r.skills()
+}
+
+func (r *run) afterLink() {
+	if r.linkFailed {
+		r.print(Warn, "after", "after-link steps skipped, linking failed")
+		return
+	}
+	r.steps(r.runner.Run(r.ctx, r.plan.AfterLink, r.opts.DryRun))
 }
 
 // interrupted is the error of a run whose context has ended, so the next phase does not start.
@@ -215,14 +230,14 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	return held, nil
 }
 
-func (r *run) variables(plan config.Plan) (map[string]string, error) {
+func (r *run) readVariables() (map[string]string, error) {
 	machine, err := values.Load(r.env.Repo)
 	if err != nil {
 		return nil, err
 	}
 	user := values.User(r.env.Getenv)
-	variables := values.Variables(plan.OS, user, machine, plan.Vars)
-	missing := generated.MissingValues(generated.Files(plan), variables)
+	variables := values.Variables(r.plan.OS, user, machine, r.plan.Vars)
+	missing := generated.MissingValues(generated.Files(r.plan), variables)
 	if len(missing) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
 		return variables, nil
 	}
@@ -234,7 +249,7 @@ func (r *run) variables(plan config.Plan) (map[string]string, error) {
 	for name, value := range answers {
 		machine[name] = value
 	}
-	return values.Variables(plan.OS, user, machine, plan.Vars), nil
+	return values.Variables(r.plan.OS, user, machine, r.plan.Vars), nil
 }
 
 func overwriteNames(plan config.Plan, names []string) (map[string]bool, error) {
