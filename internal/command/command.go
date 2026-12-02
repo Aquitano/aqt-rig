@@ -121,6 +121,11 @@ func waitTree(ctx context.Context, cmd *exec.Cmd) error {
 // ToolPath is PATH with the bin folders installers add to shell profiles in front, so a tool
 // installed by an earlier step is found the same way from a terminal and from a timer.
 func ToolPath(home string, getenv func(string) string) string {
+	return strings.Join(append(ToolDirs(home, getenv), getenv("PATH")), string(os.PathListSeparator))
+}
+
+// ToolDirs are the bin folders installers add to shell profiles that exist on this machine.
+func ToolDirs(home string, getenv func(string) string) []string {
 	local := getenv("LOCALAPPDATA")
 	if local == "" {
 		local = home
@@ -141,7 +146,7 @@ func ToolPath(home string, getenv func(string) string) string {
 			found = append(found, filepath.FromSlash(dir))
 		}
 	}
-	return strings.Join(append(found, getenv("PATH")), string(os.PathListSeparator))
+	return found
 }
 
 // Find looks a command up on a PATH-style list, honouring PATHEXT on Windows.

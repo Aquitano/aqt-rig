@@ -107,7 +107,8 @@ func Profiles(repo string) (map[string]string, error) {
 	return found, nil
 }
 
-// Load resolves a profile into the plan for a machine running os.
+// Load resolves a profile into the plan for a machine running os. An empty os takes the one
+// the profile is for.
 func Load(repo, profile string, os OS) (Plan, error) {
 	profiles, err := Profiles(repo)
 	if err != nil {
@@ -129,6 +130,9 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	declared, err := decode[string](spec["os"])
 	if err != nil {
 		return Plan{}, &Error{path, err}
+	}
+	if os == "" {
+		os = OS(declared)
 	}
 	if OS(declared) != os {
 		return Plan{}, &Error{path, fmt.Errorf("profile %s is for %s, not %s", profile, declared, os)}

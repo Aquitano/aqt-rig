@@ -23,15 +23,22 @@ other
 
 func TestKeepsTheBranchForTheOS(t *testing.T) {
 	for os, kept := range map[string]string{"linux": "linux", "mac": "mac", "windows": "other"} {
-		text, missing, err := template.Render(branches, map[string]string{"os": os})
+		text, missing, err := template.Render(branches, map[string]string{"os": os}, nil)
 		if err != nil || text != "always\n"+kept+"\n" || missing != nil {
 			t.Errorf("%s: %q, %v, %v", os, text, missing, err)
 		}
 	}
 }
 
+func TestAnUnavailableValueIgnoresItsDefault(t *testing.T) {
+	text, missing, err := template.Render("{{ token|none }} {{ other|x }}\n", nil, []string{"token"})
+	if err != nil || text != "{{ token|none }} x\n" || !reflect.DeepEqual(missing, []string{"token"}) {
+		t.Errorf("text %q, missing %v: %v", text, missing, err)
+	}
+}
+
 func TestDefaultsAndMissingValues(t *testing.T) {
-	text, missing, err := template.Render("{{ a }} {{ b|x }} {{c| y }} {{ d }} {{ d }}\n", map[string]string{"a": "1"})
+	text, missing, err := template.Render("{{ a }} {{ b|x }} {{c| y }} {{ d }} {{ d }}\n", map[string]string{"a": "1"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,14 +51,14 @@ func TestDefaultsAndMissingValues(t *testing.T) {
 }
 
 func TestValuesInAnInactiveBranchAreNotMissing(t *testing.T) {
-	_, missing, err := template.Render("{{ if os == \"mac\" }}\n{{ key }}\n{{ end }}\n", map[string]string{"os": "linux"})
+	_, missing, err := template.Render("{{ if os == \"mac\" }}\n{{ key }}\n{{ end }}\n", map[string]string{"os": "linux"}, nil)
 	if err != nil || missing != nil {
 		t.Errorf("missing = %v, %v; want none", missing, err)
 	}
 }
 
 func TestKeepsALastLineWithoutNewline(t *testing.T) {
-	text, _, _ := template.Render("a\nb", nil)
+	text, _, _ := template.Render("a\nb", nil, nil)
 	if text != "a\nb" {
 		t.Errorf("text = %q", text)
 	}
@@ -59,7 +66,7 @@ func TestKeepsALastLineWithoutNewline(t *testing.T) {
 
 func TestRejectsUnbalancedBlocks(t *testing.T) {
 	for _, text := range []string{"{{ if os == \"mac\" }}\n", "{{ end }}\n", "{{ else }}\n", "{{ elif os == \"mac\" }}\n"} {
-		if _, _, err := template.Render(text, nil); !errors.Is(err, template.ErrSyntax) {
+		if _, _, err := template.Render(text, nil, nil); !errors.Is(err, template.ErrSyntax) {
 			t.Errorf("%q: error = %v, want ErrSyntax", text, err)
 		}
 	}

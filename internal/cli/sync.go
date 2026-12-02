@@ -158,7 +158,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			}
 			env := status.Env{
 				Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile, Machine: sys.Hostname,
-				Getenv: sys.Getenv, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)},
+				Getenv: sys.Getenv, Environ: sys.Environ, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)}, Brief: brief,
 			}
 			// The login line never shows the timer, so it does not wait for the scheduler.
 			if s, err := scheduler(sys, m); err == nil && !brief {

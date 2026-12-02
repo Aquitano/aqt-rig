@@ -44,9 +44,10 @@ linters:
           msg: return an exit code to main
     gosec:
       excludes:
-        # The tool exists to run git, install steps and package managers, and to read the files its config names.
+        # The tool exists to run git, install steps and package managers, and to read and write the files its config names.
         - G204
         - G304
+        - G703
     nolintlint:
       require-explanation: true
       require-specific: true

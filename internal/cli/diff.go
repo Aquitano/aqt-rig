@@ -10,6 +10,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -20,7 +21,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 		Use:   "diff [<file>]",
 		Short: "Show how generated files differ from their templates",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -39,15 +40,24 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			shared, err := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ}.Read(cmd.Context())
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
 			before, err := state.Open(sys.Home).Load()
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			env := generated.Env{
-				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: before.LinkPaths(),
-				Variables: values.Variables(plan.OS, values.User(sys.Getenv), machine, plan.Vars),
+			p := g.printer(sys)
+			if shared.Unread != nil {
+				p.line(apply.Warn, "secrets", shared.Unread.Error())
 			}
-			differ := printComparisons(g.printer(sys), sys, generated.Compare(env, files, values.Hidden(machine)))
+			variables := values.Variables(plan.OS, values.User(sys.Getenv), shared.Values, machine, plan.Vars)
+			env := generated.Env{
+				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: before.LinkPaths(), Variables: variables,
+				Secrets: shared.Names, Unavailable: shared.Unavailable(variables),
+			}
+			differ := printComparisons(p, sys, generated.Compare(env, files, values.Hidden(machine)))
 			if differ && exitCode {
 				return fail(ExitAttention, errQuiet)
 			}

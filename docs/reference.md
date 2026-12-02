@@ -78,6 +78,7 @@ config-repo/
 Machine-local files live outside the repository:
 
 - `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine.
+- `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
 
 ## `rig.yaml`
@@ -141,15 +142,38 @@ Every top-level key except `requires` is an agent name. `exclude` lists glob pat
 
 Templates support `{{ name }}`, `{{ name|default }}`, and whole-line `{{ if os == "windows" }}`, `{{ elif os == "mac" }}`, `{{ else }}`, and `{{ end }}`.
 
-Variables come from three sources in order:
+Variables come from four sources in order:
 
 1. Built-ins `os` and `user`.
-2. Per-machine values in `secrets.yaml` at the repository root.
-3. The profile's `vars`, which override `secrets.yaml`.
+2. Shared secrets in `secrets.sops.json`, when this machine can decrypt it.
+3. Per-machine values in `secrets.yaml` at the repository root.
+4. The profile's `vars`, which override `secrets.yaml`.
 
 Keep `secrets.yaml` out of git. At a terminal, `apply` prompts for missing variables without defaults and saves them to `secrets.yaml`. Without a terminal, no command prompts.
 
-Variables whose names contain `token`, `password`, or `secret` are secrets. Terminal input is not echoed, secret values never appear in output, and `aqt-rig diff` hides the diff for a file that holds a secret, or whose template or stored base uses one.
+Variables whose names contain `token`, `password`, or `secret` are secrets, and so is every name in `secrets.sops.json`. Terminal input is not echoed, secret values never appear in output, and `aqt-rig diff` hides the diff for a file that holds a secret, or whose template or stored base uses one.
+
+### Shared secrets
+
+Values every machine needs, such as an npm token, can live in the repository, encrypted with [SOPS](https://getsops.io) for the [age](https://age-encryption.org) key of each allowed machine. [Varlock](https://varlock.dev) checks them against types in `.env.schema`:
+
+```sh
+# .env.schema
+# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json"), format=json)
+# ---
+# @sensitive @required @type=string(startsWith=npm_)
+NPM_AUTH_TOKEN=
+```
+
+```sh
+aqt-rig secret allow                  # on the first machine: make its key and allow it
+aqt-rig secret set NPM_AUTH_TOKEN     # asks for the value without echo
+aqt-rig secret key                    # on a new machine: print its public key
+aqt-rig secret allow <public-key>     # on a machine that can decrypt: allow the new one
+aqt-rig secret check                  # in the config repo's CI: every name declared and typed
+```
+
+The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`, and `status` need only `sops` on the tool path; `set` and `check` also need `varlock`. `apply` never asks for a name `.env.schema` declares; store it with `secret set`. A machine that cannot decrypt prints a `secrets` warning, and files that use a shared name with no value here wait, even where the template gives a default. No `secret` command commits; commit and push `.sops.yaml` and `secrets.sops.json` yourself.
 
 ## Generated files
 
@@ -176,6 +200,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 | `status [--json] [--brief]` | Reports local state without fetching. `--brief` prints one line only when action is needed. | `aqt-rig status --brief` |
 | `upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within their declared bounds. | `aqt-rig upgrade --dry-run` |
 | `timer on\|off` | Registers or removes the `aqt-rig-sync` job. | `aqt-rig timer off` |
+| `secret key\|allow\|set\|check` | Prints this machine's key, allows a key, stores a value, or checks names and types. See [Shared secrets](#shared-secrets). | `aqt-rig secret set NPM_AUTH_TOKEN` |
 
 To hold a tool during `upgrade`, pin a full version in your mise config, such as `gh = "2.102.0"`, or run `brew pin <formula>`.
 

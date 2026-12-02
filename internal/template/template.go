@@ -28,9 +28,10 @@ type frame struct {
 }
 
 // Render returns the output and the required variables it lacks, in order of first use.
-// A variable without a value and without a default stays in the output as written.
-func Render(text string, variables map[string]string) (string, []string, error) {
-	r := renderer{variables: variables}
+// A variable without a value and without a default stays in the output as written. Unavailable
+// names have a value that cannot be read here, so they count as lacking even with a default.
+func Render(text string, variables map[string]string, unavailable []string) (string, []string, error) {
+	r := renderer{variables: variables, unavailable: unavailable}
 	var out strings.Builder
 	for i, line := range lines(text) {
 		directive, err := r.directive(line, i+1)
@@ -48,9 +49,10 @@ func Render(text string, variables map[string]string) (string, []string, error) 
 }
 
 type renderer struct {
-	variables map[string]string
-	missing   []string
-	frames    []frame
+	variables   map[string]string
+	unavailable []string
+	missing     []string
+	frames      []frame
 }
 
 // directive handles a line that is an if, elif, else or end, and says whether it was one.
@@ -101,7 +103,7 @@ func (r *renderer) substitute(match string) string {
 	if value, ok := r.variables[name]; ok {
 		return value
 	}
-	if hasDefault {
+	if hasDefault && !slices.Contains(r.unavailable, name) {
 		return strings.TrimSpace(m[2])
 	}
 	if !slices.Contains(r.missing, name) {

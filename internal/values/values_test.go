@@ -37,7 +37,7 @@ func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error
 func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
 
 func TestProfileVarsWinOverMachineValues(t *testing.T) {
-	got := values.Variables(config.Linux, "me", map[string]string{"key": "machine", "other": "machine", "os": "x"}, map[string]string{"key": "profile"})
+	got := values.Variables(config.Linux, "me", nil, map[string]string{"key": "machine", "other": "machine", "os": "x"}, map[string]string{"key": "profile"})
 	want := map[string]string{"os": "x", "user": "me", "key": "profile", "other": "machine"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("variables = %v, want %v", got, want)

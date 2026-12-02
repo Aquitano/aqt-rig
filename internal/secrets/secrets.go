@@ -1,0 +1,261 @@
+// Package secrets keeps the values every machine shares encrypted in the repo: SOPS holds
+// them, an age key per machine reads them, and Varlock checks them against .env.schema.
+package secrets
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"filippo.io/age"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
+)
+
+const (
+	File   = "secrets.sops.json"
+	Schema = ".env.schema"
+	Rules  = ".sops.yaml"
+)
+
+const timeout = 2 * time.Minute
+
+// KeyFile is this machine's age key.
+func KeyFile(home string) string {
+	return filepath.Join(home, ".config", "aqt-rig", "age.key")
+}
+
+// Names lists the names in the repo's encrypted file, which SOPS leaves readable, so no key is
+// needed. A repo without the file has none.
+func Names(repo string) ([]string, error) {
+	path := filepath.Join(repo, File)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	names := make([]string, 0, len(doc))
+	for name := range doc {
+		if name != "sops" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// Key returns this machine's age public key, and makes the key first when there is none.
+func Key(home string) (recipient string, created bool, err error) {
+	path := KeyFile(home)
+	data, err := os.ReadFile(path)
+	if err == nil {
+		identities, err := age.ParseIdentities(bytes.NewReader(data))
+		if err != nil {
+			return "", false, fmt.Errorf("%s: %w", path, err)
+		}
+		for _, identity := range identities {
+			if hybrid, ok := identity.(*age.HybridIdentity); ok {
+				return hybrid.Recipient().String(), false, nil
+			}
+		}
+		return "", false, fmt.Errorf("%s holds no post-quantum age key", path)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", false, err
+	}
+	identity, err := age.GenerateHybridIdentity()
+	if err != nil {
+		return "", false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", false, err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", false, err
+	}
+	public := identity.Recipient().String()
+	_, err = fmt.Fprintf(file, "# created by aqt-rig on %s\n# public key: %s\n%s\n", time.Now().UTC().Format(time.RFC3339), public, identity)
+	return public, true, errors.Join(err, file.Close())
+}
+
+// Tools runs sops and varlock in the repo with this machine's key and Varlock's telemetry off.
+type Tools struct {
+	Home    string
+	Repo    string
+	Getenv  func(string) string
+	Environ []string
+	// hide are variables left out of the tools' environment, and add are variables set in it.
+	hide []string
+	add  map[string]string
+}
+
+// run returns what the program wrote. Callers decide whether its stderr may be shown.
+// The tools come from PATH first, so the versions a terminal runs win over mise's shims, which
+// fail in a folder that pins no version; the timer's short PATH still finds the shims.
+func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...string) (stdout []byte, stderr string, err error) {
+	path := strings.Join(append([]string{t.Getenv("PATH")}, command.ToolDirs(t.Home, t.Getenv)...), string(os.PathListSeparator))
+	program, ok := command.Find(name, path, t.Getenv)
+	if !ok {
+		return nil, "", fmt.Errorf("%s is not on the tool path: %w", name, command.ErrNotFound)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// SOPS_* settings from the shell, such as SOPS_AGE_RECIPIENTS, would win over .sops.yaml.
+	environ := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.HasPrefix(strings.ToUpper(key), "SOPS_") ||
+			slices.ContainsFunc(t.hide, func(hidden string) bool { return strings.EqualFold(key, hidden) })
+	})
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.Dir = t.Repo
+	set := map[string]string{
+		"PATH":                       path,
+		"SOPS_AGE_KEY_FILE":          KeyFile(t.Home),
+		"VARLOCK_TELEMETRY_DISABLED": "true",
+		"DO_NOT_TRACK":               "1",
+	}
+	maps.Copy(set, t.add)
+	cmd.Env = command.WithEnv(environ, set)
+	cmd.Stdin = stdin
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err = command.Exec(ctx, cmd)
+	return out.Bytes(), errOut.String(), err
+}
+
+func (t Tools) sops(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
+	out, stderr, err := t.run(ctx, stdin, "sops", args...)
+	if err != nil && !errors.Is(err, command.ErrNotFound) {
+		return out, command.NewError("sops", args, firstLine(stderr), err)
+	}
+	return out, err
+}
+
+// logLine is a line sops logs while it works, such as "2026/12/02 19:00:22 Syncing keys for
+// file ...", which comes before the error.
+var logLine = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} |INFO|level=info`)
+
+// firstLine is the first line of what sops printed that is not one of its log lines.
+func firstLine(text string) string {
+	for line := range strings.Lines(text) {
+		if line = strings.TrimSpace(line); line != "" && !logLine.MatchString(line) {
+			return line
+		}
+	}
+	return strings.TrimSpace(text)
+}
+
+// ErrCannotDecrypt is a file SOPS could not decrypt on this machine.
+var ErrCannotDecrypt = errors.New("cannot decrypt " + File)
+
+// Decrypt returns the values in the repo's encrypted file.
+func (t Tools) Decrypt(ctx context.Context) (map[string]string, error) {
+	out, err := t.sops(ctx, nil, "decrypt", "--output-type", "json", File)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCannotDecrypt, err)
+	}
+	var values map[string]string
+	if err := json.Unmarshal(out, &values); err != nil {
+		return nil, fmt.Errorf("%s must be a flat object of strings: %w", File, err)
+	}
+	return values, nil
+}
+
+var declaration = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=`)
+
+// Declared lists the names .env.schema declares, read without Varlock, so apply needs neither
+// Varlock nor a shell. A line inside a multi-line value may add a name that is not one, which
+// only keeps that name from being asked for.
+func Declared(repo string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(repo, Schema))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for line := range strings.Lines(string(data)) {
+		if m := declaration.FindStringSubmatch(strings.TrimSpace(line)); m != nil && !slices.Contains(names, m[1]) {
+			names = append(names, m[1])
+		}
+	}
+	return names, nil
+}
+
+// Shared is what the repo holds for every machine.
+type Shared struct {
+	// Names are the names .env.schema declares or secrets.sops.json holds. Each is secret, and
+	// none is asked for at a terminal.
+	Names []string
+	// Values are nil when the file could not be decrypted, and Unread says why.
+	Values map[string]string
+	Unread error
+	stored []string
+}
+
+// Read returns the shared names and, when this machine can decrypt the file, its values. Its
+// error is a file that cannot be read at all.
+func (t Tools) Read(ctx context.Context) (Shared, error) {
+	declared, err := Declared(t.Repo)
+	if err != nil {
+		return Shared{}, err
+	}
+	stored, err := Names(t.Repo)
+	if err != nil {
+		return Shared{}, err
+	}
+	names := slices.Concat(declared, stored)
+	slices.Sort(names)
+	shared := Shared{Names: slices.Compact(names), stored: stored}
+	if len(stored) > 0 {
+		shared.Values, shared.Unread = t.Decrypt(ctx)
+	}
+	return shared, nil
+}
+
+// Unavailable are the shared names without a value here: declared but never set, or stored
+// where this machine cannot decrypt them, and set by nothing else. A template waits for them
+// rather than fall back to its default.
+func (s Shared) Unavailable(variables map[string]string) []string {
+	var names []string
+	for _, name := range s.Names {
+		if _, set := variables[name]; !set {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// Hint says how to get the shared values among missing, or nothing when none is shared.
+func (s Shared) Hint(missing []string) string {
+	in := func(names []string) bool {
+		return slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(names, name) })
+	}
+	switch {
+	case s.Unread != nil && in(s.stored):
+		return "this machine cannot decrypt " + File + "; on a machine that can, run aqt-rig secret allow with the key aqt-rig secret key prints here"
+	case in(s.Names):
+		return "store the value with aqt-rig secret set"
+	}
+	return ""
+}

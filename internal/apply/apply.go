@@ -15,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -87,6 +88,7 @@ type run struct {
 
 	plan      config.Plan
 	variables map[string]string
+	shared    secrets.Shared
 	overwrite map[string]bool
 	runner    steps.Runner
 	// made are the links aqt-rig made, nil until the links phase ran. They replace the saved
@@ -235,9 +237,21 @@ func (r *run) readVariables() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ}
+	shared, err := tools.Read(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if shared.Unread != nil {
+		r.print(Warn, "secrets", shared.Unread.Error())
+	}
+	r.shared = shared
 	user := values.User(r.env.Getenv)
-	variables := values.Variables(r.plan.OS, user, machine, r.plan.Vars)
-	missing := generated.MissingValues(generated.Files(r.plan), variables)
+	variables := values.Variables(r.plan.OS, user, shared.Values, machine, r.plan.Vars)
+	// A shared name is never asked for: its value belongs in the encrypted file, not secrets.yaml.
+	missing := slices.DeleteFunc(generated.MissingValues(generated.Files(r.plan), variables), func(name string) bool {
+		return slices.Contains(shared.Names, name)
+	})
 	if len(missing) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
 		return variables, nil
 	}
@@ -249,7 +263,7 @@ func (r *run) readVariables() (map[string]string, error) {
 	for name, value := range answers {
 		machine[name] = value
 	}
-	return values.Variables(r.plan.OS, user, machine, r.plan.Vars), nil
+	return values.Variables(r.plan.OS, user, shared.Values, machine, r.plan.Vars), nil
 }
 
 func overwriteNames(plan config.Plan, names []string) (map[string]bool, error) {
