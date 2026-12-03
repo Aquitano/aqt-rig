@@ -115,6 +115,8 @@ func (r *Report) unread(repo string, why error) bool {
 		return false
 	case errors.Is(why, command.ErrNotFound):
 		r.Unchecked = "varlock is not on the tool path, so the values and the variables templates use went unchecked"
+	case errors.Is(why, secrets.ErrNoMiseVersion):
+		r.Unchecked = "mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; pin one with mise use, globally with -g or in a mise file in the repo"
 	default:
 		r.add(repo, config.Errors{{Path: filepath.Join(repo, secrets.Schema), Message: why.Error()}})
 	}
