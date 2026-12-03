@@ -29,6 +29,7 @@ func tsRepo(t *testing.T) string {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "config: ts\n")
 	write(t, root, "rig.ts", "export default rig({});\n")
+	write(t, root, ".gitattributes", config.LockAttribute+"\n")
 	write(t, root, "base/rig.ts", baseRig)
 	write(t, root, "base/a", "")
 	write(t, root, "base/z", "")
@@ -423,5 +424,18 @@ func TestALockFileThatRepeatsAKeyIsEdited(t *testing.T) {
 	write(t, root, config.LockFile, head+body)
 	if s := lockState(t, root); s.State != config.LockEdited || s.Why != "it repeats the key ~/.b" {
 		t.Errorf("state = %s (%s)", s.State, s.Why)
+	}
+}
+
+func TestATypeScriptRepoWithoutTheMergeAttributeIsAProblem(t *testing.T) {
+	root := tsRepo(t)
+	if err := os.Remove(filepath.Join(root, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	_, list := config.Check(root)
+	if !slices.ContainsFunc(list, func(e *config.Error) bool {
+		return strings.HasSuffix(e.Error(), ".gitattributes: has no line rig.lock.yaml merge=aqt-rig-lock, so two machines that build conflict in rig.lock.yaml")
+	}) {
+		t.Errorf("problems: %v", []*config.Error(list))
 	}
 }

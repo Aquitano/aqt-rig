@@ -496,3 +496,28 @@ func IsMerge(ctx context.Context, repo string) bool {
 	_, err := Repo{Dir: repo}.run(ctx, "rev-parse", "-q", "--verify", "HEAD^2")
 	return err == nil
 }
+
+// LockDriver is the merge driver that keeps this side of rig.lock.yaml, which aqt-rig build
+// writes again. It is echo, so a merge needs no aqt-rig binary, and its exit 0 keeps the file.
+var LockDriver = map[string]string{
+	"merge.aqt-rig-lock.name":   "aqt-rig: keep this side of rig.lock.yaml, rebuilt by aqt-rig build",
+	"merge.aqt-rig-lock.driver": `echo "aqt-rig: kept this side of %P; run aqt-rig build, then commit it" >&2`,
+}
+
+// EnsureLockDriver writes the lock file's merge driver into the clone's own git config where
+// it is missing or different, and says whether it wrote anything.
+func EnsureLockDriver(ctx context.Context, repo string) (bool, error) {
+	r := Repo{Dir: repo}
+	wrote := false
+	for _, key := range []string{"merge.aqt-rig-lock.name", "merge.aqt-rig-lock.driver"} {
+		value := LockDriver[key]
+		if current, err := r.run(ctx, "config", "--local", "--get", key); err == nil && strings.TrimRight(string(current), "\r\n") == value {
+			continue
+		}
+		if _, err := r.run(ctx, "config", "--local", key, value); err != nil {
+			return wrote, fmt.Errorf("set %s: %w", key, err)
+		}
+		wrote = true
+	}
+	return wrote, nil
+}

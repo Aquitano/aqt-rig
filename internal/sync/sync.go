@@ -143,6 +143,11 @@ func (r *run) steps() error {
 	if err := r.ready(); err != nil {
 		return err
 	}
+	if r.rig.Config == config.TypeScript && !r.opts.DryRun {
+		if _, err := git.EnsureLockDriver(r.ctx, r.env.Apply.Repo); err != nil {
+			return err
+		}
+	}
 	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply}
 	if r.result.LocalOnly {
 		steps = []func() error{r.commit, r.stayLocal, r.apply}

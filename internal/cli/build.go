@@ -12,6 +12,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
@@ -27,6 +28,9 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
+			if err := ensureDriver(cmd.Context(), p, repo); err != nil {
+				return fail(ExitFailed, err)
+			}
 			rt := runtimeFor(cmd.Context(), sys, p)
 			if check {
 				return checkLock(cmd.Context(), rt, p, repo)
@@ -120,6 +124,11 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	if rig, err := config.LoadRig(repo); err != nil || rig.Config != config.TypeScript {
 		return stop, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
 	}
+	if write {
+		if err := ensureDriver(ctx, p, repo); err != nil {
+			return stop, err
+		}
+	}
 	status, err := config.CheckLock(repo)
 	if err != nil || status.State == config.LockFresh || status.State == config.LockNewer {
 		return stop, err
@@ -139,4 +148,21 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	}
 	p.line(apply.Warn, "built", config.LockFile+" was "+string(status.State)+" ("+status.Why+"); built it again from "+config.EntryFile+", commit it")
 	return stop, nil
+}
+
+// ensureDriver makes sure a TypeScript repo's clone has the merge driver for rig.lock.yaml.
+func ensureDriver(ctx context.Context, p printer, repo string) error {
+	if !isGitRepo(repo) {
+		return nil
+	}
+	wrote, err := git.EnsureLockDriver(ctx, repo)
+	if wrote {
+		p.line(apply.Info, "git", "merges keep this side of "+config.LockFile+", which aqt-rig build writes again")
+	}
+	return err
+}
+
+func isGitRepo(repo string) bool {
+	_, err := os.Stat(filepath.Join(repo, ".git"))
+	return err == nil
 }

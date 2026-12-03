@@ -1,0 +1,142 @@
+package sync_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// typeScript turns the world's repo into one written in TypeScript, with two modules in two
+// files and a lock file built from them, and brings every machine up to it.
+func typeScript(t *testing.T) *world {
+	t.Helper()
+	w := setup(t)
+	pc := w.pc
+	system, _ := config.CurrentOS()
+	pc.write("rig.yaml", "config: ts\nsync:\n  branch: main\n  quiet: 10m\n")
+	if err := os.Remove(filepath.Join(pc.repo, "common", "config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	pc.write("rig.ts", "// profiles\n")
+	pc.write("mods/a.ts", "export const a = 1;\n")
+	pc.write("mods/b.ts", "export const b = 1;\n")
+	pc.write(".gitattributes", "rig.lock.yaml merge=aqt-rig-lock\n")
+	pc.build(system)
+	pc.commitAll("feat: config in TypeScript")
+	pc.git("push", "-q", "origin", "main")
+	for _, m := range []*machine{w.mac, w.devbox} {
+		m.git("pull", "-q", "--ff-only")
+	}
+	return w
+}
+
+// build writes rig.lock.yaml for the machine's sources, as aqt-rig build would.
+func (m *machine) build(system config.OS) {
+	m.w.t.Helper()
+	files := map[string][]byte{}
+	for _, file := range []string{"rig.ts", "mods/a.ts", "mods/b.ts"} {
+		data, err := os.ReadFile(filepath.Join(m.repo, filepath.FromSlash(file)))
+		if err != nil {
+			m.w.t.Fatal(err)
+		}
+		files[file] = data
+	}
+	evaluated := fmt.Sprintf(`{"profiles": {"main": {"os": %q, "include": ["mods/a.ts#a", "mods/b.ts#b"]}},
+		"modules": {"mods/a.ts#a": {"dir": "mods", "link": {"~/a.conf": "a.ts"}}, "mods/b.ts#b": {"dir": "mods", "link": {"~/b.conf": "b.ts"}}}}`, system)
+	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(evaluated))
+	if err != nil {
+		m.w.t.Fatal(err)
+	}
+	m.write(config.LockFile, string(lock))
+}
+
+func TestTwoMachinesThatChangeDifferentModulesMergeWithoutAConflict(t *testing.T) {
+	w := typeScript(t)
+	system, _ := config.CurrentOS()
+	w.pc.write("mods/a.ts", "export const a = 2;\n")
+	w.pc.build(system)
+	w.pc.commitAll("feat: a on pc")
+	w.pc.git("push", "-q", "origin", "main")
+	w.mac.write("mods/b.ts", "export const b = 2;\n")
+	w.mac.build(system)
+	w.mac.commitAll("feat: b on mac")
+
+	result := w.mac.sync()
+	if result.State != state.SyncOK && result.State != state.SyncPushFailed {
+		t.Fatalf("sync: %s", reason(result))
+	}
+	if !strings.Contains(w.mac.read("mods/a.ts"), "a = 2") || !strings.Contains(w.mac.read("mods/b.ts"), "b = 2") {
+		t.Error("the merge did not take in both sources")
+	}
+	status, err := config.CheckLock(w.mac.repo)
+	if err != nil || status.State != config.LockStale || status.Why != "mods/a.ts changed since it was generated" {
+		t.Errorf("the kept lock file: %+v %v", status, err)
+	}
+	st := w.mac.state()
+	want := "rig.lock.yaml is stale after a merge (mods/a.ts changed since it was generated); run aqt-rig apply at a terminal, then commit it"
+	if st.Apply == nil || st.Apply.Stale != want || !slices.Equal(st.Apply.HeldBack, []string{config.LockFile}) {
+		t.Errorf("the unattended apply after the merge: %+v", st.Apply)
+	}
+	if _, err := os.Lstat(filepath.Join(w.mac.home, "a.conf")); err == nil {
+		t.Error("a held back apply linked from a stale lock file")
+	}
+}
+
+func TestTwoMachinesThatChangeTheSameModuleConflictOnlyInItsSource(t *testing.T) {
+	w := typeScript(t)
+	system, _ := config.CurrentOS()
+	w.pc.write("mods/a.ts", "export const a = 2;\n")
+	w.pc.build(system)
+	w.pc.commitAll("feat: a on pc")
+	w.pc.git("push", "-q", "origin", "main")
+	w.mac.write("mods/a.ts", "export const a = 3;\n")
+	w.mac.build(system)
+	w.mac.commitAll("feat: a on mac")
+
+	result := w.mac.sync()
+	if result.State != state.SyncConflict || result.Reason == nil || !slices.Equal(result.Reason.Files, []string{"mods/a.ts"}) {
+		t.Errorf("sync: %s", reason(result))
+	}
+}
+
+func TestARebaseOrARevertLeavesTheLockFileStaleNeverWrong(t *testing.T) {
+	w := typeScript(t)
+	system, _ := config.CurrentOS()
+	w.pc.write("mods/a.ts", "export const a = 2;\n")
+	w.pc.build(system)
+	w.pc.commitAll("feat: a on pc")
+	w.pc.git("push", "-q", "origin", "main")
+	w.mac.write("mods/b.ts", "export const b = 2;\n")
+	w.mac.build(system)
+	w.mac.commitAll("feat: b on mac")
+	w.mac.git("fetch", "-q")
+	w.mac.ensureDriver()
+	w.mac.git("rebase", "-q", "origin/main")
+	if status, _ := config.CheckLock(w.mac.repo); status.State != config.LockStale {
+		t.Errorf("after a rebase the lock file is %s (%s)", status.State, status.Why)
+	}
+
+	w.pc.git("revert", "--no-edit", "HEAD")
+	if status, _ := config.CheckLock(w.pc.repo); status.State != config.LockFresh {
+		t.Errorf("a revert of a commit with both: %s (%s)", status.State, status.Why)
+	}
+	w.pc.write("mods/a.ts", "export const a = 4;\n")
+	w.pc.commitAll("feat: a without a build")
+	w.pc.build(system)
+	w.pc.commitAll("chore: build")
+	w.pc.git("revert", "--no-edit", "HEAD~1")
+	if status, _ := config.CheckLock(w.pc.repo); status.State != config.LockStale {
+		t.Errorf("a revert of the source alone: %s (%s)", status.State, status.Why)
+	}
+}
+
+func (m *machine) ensureDriver() {
+	m.w.t.Helper()
+	m.git("config", "merge.aqt-rig-lock.driver", `echo "aqt-rig: kept this side of %P; run aqt-rig build, then commit it" >&2`)
+}

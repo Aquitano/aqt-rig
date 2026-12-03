@@ -421,3 +421,17 @@ func repeatedKey(body []byte) string {
 	}
 	return walk(&doc)
 }
+
+// LockAttribute is the .gitattributes line that merges rig.lock.yaml with aqt-rig's driver.
+const LockAttribute = LockFile + " merge=aqt-rig-lock"
+
+func checkLockAttribute(repo string, list *Errors) {
+	path := filepath.Join(repo, ".gitattributes")
+	text, _ := readIfExists(path)
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.Join(strings.Fields(line), " ") == LockAttribute {
+			return
+		}
+	}
+	*list = append(*list, &Error{Path: path, Message: "has no line " + LockAttribute + ", so two machines that build conflict in " + LockFile})
+}
