@@ -27,12 +27,12 @@ type machine struct {
 	store     state.Store
 	recorded  map[string]bool
 	overwrite map[string]bool
-	replace   map[string]bool
+	replace   map[string]links.Found
 }
 
 func newMachine(t *testing.T) *machine {
 	t.Helper()
-	m := &machine{t: t, repo: t.TempDir(), home: t.TempDir(), recorded: map[string]bool{}, overwrite: map[string]bool{}, replace: map[string]bool{}}
+	m := &machine{t: t, repo: t.TempDir(), home: t.TempDir(), recorded: map[string]bool{}, overwrite: map[string]bool{}, replace: map[string]links.Found{}}
 	m.store = state.Open(m.home)
 	m.template("settings.json.template", settingsTemplate)
 	m.template("gitconfig.template", gitconfig)
@@ -350,7 +350,9 @@ func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 	if _, isLink := links.Target(home); !isLink || !links.Exists(filepath.Join(settings, "inside")) {
 		t.Error("what was in the way was replaced without a yes")
 	}
-	m.replace[home], m.replace[settings] = true, true
+	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
+		m.replace[e.Path] = e.Found
+	}
 	got = m.apply()
 	if got["gitconfig"].State != generated.Created || got["claude-settings.json"].State != generated.Created {
 		t.Errorf("after a yes: %v, %v", got["gitconfig"].State, got["claude-settings.json"].State)
@@ -360,6 +362,37 @@ func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(outside); string(data) != gitconfig {
 		t.Error("the file the link pointed to changed")
+	}
+}
+
+func TestAYesCoversOnlyWhatWasThereWhenItWasGiven(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("gitconfig")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gitconfig"), home); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
+		m.replace[e.Path] = e.Found
+	}
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.apply(); got["gitconfig"].State != generated.InTheWay || !links.Exists(filepath.Join(home, "inside")) {
+		t.Errorf("a folder that replaced the approved link: %v", got["gitconfig"].State)
+	}
+}
+
+func TestATargetInTheWayIsReportedBeforeMissingValues(t *testing.T) {
+	m := newMachine(t)
+	m.template("gitconfig.template", "[user]\n\temail = {{ GIT_EMAIL }}\n")
+	if err := os.MkdirAll(m.target("gitconfig"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.apply(); got["gitconfig"].State != generated.InTheWay {
+		t.Errorf("state %v, want in the way", got["gitconfig"].State)
 	}
 }
 

@@ -316,6 +316,34 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 }
 
 // confirmer answers every question with yes and keeps them.
+func TestTheQuestionNamesEveryRealFolderAYesDeletes(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	skillNames := []string{"alpha", "beta", "gamma", "delta", "epsilon"}
+	for _, name := range skillNames {
+		m.write("common/agents/skills/"+name+"/SKILL.md", "# "+name+"\n")
+		if err := os.MkdirAll(filepath.Join(m.home, ".claude", "skills", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.commitAll()
+	env := m.env("main")
+	no := &confirmer{}
+	env.Prompter = no
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(no.asked) != 1 {
+		t.Fatalf("questions: %q", no.asked)
+	}
+	_, deletes, _ := strings.Cut(no.asked[0], "Replacing deletes")
+	for _, name := range skillNames {
+		if !strings.Contains(deletes, "~/.claude/skills/"+name+" (a real folder)") {
+			t.Errorf("%s is not named among what a yes deletes: %q", name, no.asked[0])
+		}
+	}
+}
+
 type confirmer struct{ asked []string }
 
 func (c *confirmer) ReadLine(context.Context, string) (string, error) { return "", io.EOF }

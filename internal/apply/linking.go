@@ -3,6 +3,7 @@ package apply
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
@@ -76,7 +77,8 @@ func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
 	}
 	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), names.List(append(deleted, others...)))
 	if len(deleted) > 0 {
-		question += fmt.Sprintf("Replacing deletes %s: %s. ", count(len(deleted), "real file or folder", "real files and folders"), names.List(deleted))
+		// Every real file and folder a yes deletes is named, however many there are.
+		question += fmt.Sprintf("Replacing deletes %s: %s. ", count(len(deleted), "real file or folder", "real files and folders"), strings.Join(deleted, ", "))
 	}
 	if len(inTheWay) == 1 {
 		question += "Replace it? [y/N] "

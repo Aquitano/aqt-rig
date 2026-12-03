@@ -115,8 +115,9 @@ type Env struct {
 	Overwrite map[string]bool
 	// Recorded are the home folder paths of links apply made before.
 	Recorded map[string]bool
-	// Replace are the targets where someone agreed to replace what is in the way.
-	Replace map[string]bool
+	// Replace are the targets where someone agreed to replace what is in the way, with what
+	// they saw there. Anything else found there later stays in the way.
+	Replace map[string]links.Found
 }
 
 // inTheWay says whether what is at a target stays until someone agrees to replace it.
@@ -145,7 +146,7 @@ func InTheWayOf(env Env, files []File) []links.Entry {
 func inspect(env Env, file File) (string, links.Found) {
 	path := config.ExpandHome(file.Target, env.Home)
 	found := links.Inspect(path, env.Repo, env.Recorded)
-	if inTheWay(found) && env.Replace[path] {
+	if inTheWay(found) && approved(env, path, found) {
 		return path, links.Found{Kind: links.Nothing}
 	}
 	return path, found
@@ -160,7 +161,16 @@ func Plan(env Env, files []File) []Outcome {
 	return outcomes
 }
 
+func approved(env Env, path string, found links.Found) bool {
+	seen, ok := env.Replace[path]
+	return ok && seen == found
+}
+
 func plan(env Env, file File) Outcome {
+	path, found := inspect(env, file)
+	if inTheWay(found) {
+		return Outcome{File: file, State: InTheWay, Found: found}
+	}
 	text, err := template.ReadFile(file.Template)
 	if err != nil {
 		return Outcome{File: file, State: BrokenTemplate, Err: err}
@@ -171,10 +181,6 @@ func plan(env Env, file File) Outcome {
 		return Outcome{File: file, State: BrokenTemplate, Err: err}
 	case len(missing) > 0:
 		return Outcome{File: file, State: NeedsValues, Missing: missing}
-	}
-	path, found := inspect(env, file)
-	if inTheWay(found) {
-		return Outcome{File: file, State: InTheWay, Found: found}
 	}
 	live, hasLive, err := readLive(env, path, found)
 	if err != nil {
@@ -329,7 +335,7 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 func execute(env Env, o Outcome) error {
 	if o.Write {
 		dest := config.ExpandHome(o.Target, env.Home)
-		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) && env.Replace[dest] {
+		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) && approved(env, dest, found) {
 			if err := links.Remove(dest, found); err != nil {
 				return err
 			}

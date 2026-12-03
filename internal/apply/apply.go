@@ -92,7 +92,7 @@ type run struct {
 	shared    secrets.Shared
 	overwrite map[string]bool
 	// replace are generated files' targets where someone agreed to replace what is in the way.
-	replace map[string]bool
+	replace map[string]links.Found
 	runner  steps.Runner
 	// made are the links aqt-rig made, nil until the links phase ran. They replace the saved
 	// records only then, so a run that stops earlier keeps the records another run saved
@@ -105,7 +105,7 @@ type run struct {
 // or was interrupted, and is saved as the last apply's result; failures of single steps, files
 // or links are in the report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
-	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]bool{}}
+	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Found{}}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
@@ -195,8 +195,13 @@ func (r *run) link() error {
 	entries := r.planLinks(wants, true, recorded)
 	generatedInTheWay := generated.InTheWayOf(generated.Env{Repo: r.env.Repo, Home: r.env.Home, Recorded: r.before.LinkPaths()}, generated.Files(r.plan))
 	replace := r.replaceInTheWay(append(links.InTheWayOf(entries), generatedInTheWay...))
-	for _, e := range generatedInTheWay {
-		r.replace[e.Path] = replace
+	if err := r.interrupted(); err != nil {
+		return err
+	}
+	if replace {
+		for _, e := range generatedInTheWay {
+			r.replace[e.Path] = e.Found
+		}
 	}
 	files, skillLinks := splitSkills(r.executeLinks(entries, replace), skillPlan)
 	made := append(links.Made(files, recorded), carried...)
@@ -220,6 +225,9 @@ func (r *run) afterLink() error {
 func (r *run) generate() error {
 	var err error
 	if r.variables, err = r.readVariables(); err != nil {
+		return err
+	}
+	if err := r.interrupted(); err != nil {
 		return err
 	}
 	r.generated()
