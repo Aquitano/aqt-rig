@@ -352,3 +352,7 @@ func WriteFile(path string, data []byte) error {
 	}
 	return nil
 }
+
+// LockConflictHint is how to settle a merge whose only conflict is rig.lock.yaml, which both
+// sides built: build it again from the merged TypeScript, and push by hand.
+const LockConflictHint = "in the repo run git merge @{upstream}, then aqt-rig build, then git add rig.lock.yaml and git commit --no-edit, then git push, since sync holds a push that changes files outside own skills"

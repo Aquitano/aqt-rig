@@ -3,7 +3,7 @@ package examples
 
 import "embed"
 
-// ConfigRepo holds the folder config-repo, dot files included.
+// ConfigRepo holds the folders config-repo and config-repo-ts, dot files included.
 //
-//go:embed all:config-repo
+//go:embed all:config-repo all:config-repo-ts
 var ConfigRepo embed.FS

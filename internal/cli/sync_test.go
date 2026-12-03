@@ -203,3 +203,35 @@ func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 		t.Error("a failed upgrade is not tried again a day later, and not sooner")
 	}
 }
+
+// Without a remembered profile, sync chooses the default only when it applies, so profiles that
+// do not load, as with a stale lock file, stop only the apply.
+func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
+	f := setup(t)
+	if err := os.RemoveAll(f.repo); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(0, "new", f.repo, "--config", "ts")
+	f.writeIn(f.repo, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(f.repo, "base", "rig.ts")))
+	f.committed()
+	out := f.expect(1, "--repo", f.repo, "sync")
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "rig.lock.yaml: is stale") {
+		t.Errorf("sync:\n%s%s", out, f.err.String())
+	}
+}
+
+func TestSyncAppliesNoProfileWhenTheRememberedOneCannotBeRead(t *testing.T) {
+	f := setup(t)
+	if err := os.RemoveAll(f.repo); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(0, "new", f.repo, "--config", "yaml")
+	f.committed()
+	if err := os.Mkdir(filepath.Join(f.repo, "profile.local"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := f.expect(1, "--repo", f.repo, "sync") + f.err.String()
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "profile.local") || strings.Contains(out, "profile  ") {
+		t.Errorf("sync:\n%s", out)
+	}
+}

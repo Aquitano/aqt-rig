@@ -35,7 +35,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, err := g.machine(sys)
+			m, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -116,6 +116,9 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, profile stri
 	}
 	defer func() { _ = held.Release() }()
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
+		return apply.Report{}, err
+	}
+	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
 	if profile != "" {

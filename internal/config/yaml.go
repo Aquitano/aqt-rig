@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,7 +74,7 @@ func (p problems) at(line int, format string, args ...any) {
 // file, or one that cannot be read or parsed, which it adds to the problems.
 func readFile(path string, list *Errors) (*yaml.Node, problems) {
 	p := problems{path: path, list: list}
-	data, err := os.ReadFile(path)
+	data, err := readSource(path)
 	if err != nil {
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
@@ -84,6 +83,12 @@ func readFile(path string, list *Errors) (*yaml.Node, problems) {
 		p.add(nil, "cannot be read: %v", err)
 		return nil, p
 	}
+	return parseFile(path, data, list)
+}
+
+// parseFile parses data, read from path, with its anchors and merge keys resolved.
+func parseFile(path string, data []byte, list *Errors) (*yaml.Node, problems) {
+	p := problems{path: path, list: list}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		var syntax *yaml.LoadError
@@ -111,6 +116,16 @@ type mapping map[string]*yaml.Node
 // that start with x-, which may hold anchors for the others. An empty file is an empty mapping.
 func readMapping(path string, list *Errors, allowed ...string) (mapping, problems) {
 	top, p := readFile(path, list)
+	return topMapping(top, p, allowed)
+}
+
+// parseMapping is readMapping of bytes already read from path.
+func parseMapping(path string, data []byte, list *Errors, allowed ...string) (mapping, problems) {
+	top, p := parseFile(path, data, list)
+	return topMapping(top, p, allowed)
+}
+
+func topMapping(top *yaml.Node, p problems, allowed []string) (mapping, problems) {
 	if top == nil {
 		return mapping{}, p
 	}

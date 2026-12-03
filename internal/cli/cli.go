@@ -137,7 +137,7 @@ func newRoot(sys *System) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), validateCommand(sys, g),
+		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), validateCommand(sys, g), buildCommand(sys, g),
 	)
 	return root
 }
@@ -157,6 +157,17 @@ func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 	}
 	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
 	return repo, remembered, err
+}
+
+// repoAndOS is the machine without its profile, which init chooses once it holds the run lock
+// and the checkout exists.
+func (g *globals) repoAndOS(sys *System) (machine, error) {
+	repo, _, err := g.repoPath(sys)
+	if err != nil {
+		return machine{}, err
+	}
+	system, err := config.CurrentOS()
+	return machine{repo: repo, os: system}, err
 }
 
 func (g *globals) machine(sys *System) (machine, error) {
@@ -194,16 +205,17 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Make this machine match the checkout as it is",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m, err := g.machine(sys)
-			if err != nil {
-				return fail(ExitFailed, err)
-			}
 			if !opts.DryRun {
 				held, err := takeRunLock(sys)
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
 				defer func() { _ = held.Release() }()
+			}
+			m, stop, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
+			defer stop()
+			if err != nil {
+				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
 			report, err := runApply(cmd.Context(), sys, m, p, opts)

@@ -39,8 +39,11 @@ jobs:
           go-version-file: go.mod
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
-          install_args: sops github:dmno-dev/varlock
+          install_args: sops github:dmno-dev/varlock node npm:typescript
       - run: go test ./...
+        env:
+          AQT_RIG_TEST_NODE: "1"
+          AQT_RIG_TEST_TSC: "1"
 
   release-config:
     runs-on: ubuntu-24.04

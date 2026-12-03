@@ -12,13 +12,13 @@
 <p align="center">
   <a href="docs/reference.md">Reference</a> ·
   <a href="docs/design.md">Design</a> ·
-  <a href="examples/config-repo">Example config</a> ·
+  <a href="examples/config-repo-ts">Example config</a> ·
   <a href="skills/aqt-rig/SKILL.md">Agent skill</a>
 </p>
 
 ---
 
-Start a config repository from the [example](examples/config-repo), push it to a private remote, and set the machine up:
+Start a config repository from the [example](examples/config-repo-ts), push it to a private remote, and set the machine up:
 
 ```sh
 aqt-rig new ~/.dotfiles
@@ -36,7 +36,8 @@ On a single machine the remote can wait: without one, the repo is local only, an
 
 ---
 
-- **Set up every machine from one git repository.** Profiles in `rig.yaml` pick an OS and an ordered list of folders. `aqt-rig` runs bash install steps, renders templates with values from a [Varlock](https://varlock.dev) schema, links dotfiles into your home folder, and links skills into `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, or any other agent folder you declare.
+- **Write the config in TypeScript, with types.** `rig.ts` declares profiles from modules you define once and reuse: links, generated files and install steps, with paths relative to each module's file. `aqt-rig build` runs it with Node, pinned through mise, and writes the result to `rig.lock.yaml`, which the owner commits and every other command reads, so a new machine applies before any runtime is installed. The types reject unknown keys, OS names and template values the schema does not declare. Plain `rig.yaml` with folder `config.yaml` files is the alternative that needs no runtime at all.
+- **Set up every machine from one git repository.** Each profile picks an OS and an ordered list of modules. `aqt-rig` runs bash install steps, renders templates with values from a [Varlock](https://varlock.dev) schema, links dotfiles into your home folder, and links skills into `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, or any other agent folder you declare.
 - **Edit a skill once and get it on every machine.** Every hour, `aqt-rig sync` commits own skills untouched for 10 minutes, fetches remote changes, pushes when only own skills changed, and applies updates.
 - **Keep app edits to generated JSON files.** Desktop apps rewrite their own settings files. `aqt-rig apply` merges JSON key by key against the last rendered base so template updates keep what the app changed.
 - **Never wake up to a broken git tree.** `aqt-rig sync` tests merges in memory with `git merge-tree --write-tree`, never stashes, and never resolves conflicts for you. When two machines edit the same skill, sync leaves the tree alone, records the files, and exits 3.
@@ -52,7 +53,8 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 
 | Command | What it does |
 |---|---|
-| `aqt-rig new [<dir>]` | Writes the example config repo into an empty folder and runs `git init`. |
+| `aqt-rig new [<dir>]` | Writes the example config repo into an empty folder and runs `git init`. TypeScript unless `--config yaml`. |
+| `aqt-rig build [--check]` | Runs `rig.ts` with Node and writes `rig.lock.yaml`. `--check` fails when a build here differs from the committed one. |
 | `aqt-rig init [<git-url>]` | Clones the repo if missing, saves the profile, applies it, and turns the timer on. |
 | `aqt-rig apply [--dry-run]` | Runs install steps, links files and skills, runs after-link steps, then renders templates. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills, pulls remote changes, pushes own skills, and applies. |
@@ -72,7 +74,7 @@ Paste this prompt into Claude Code, Codex, or another coding agent:
 ```text
 Read skills/aqt-rig/SKILL.md from github.com/Aquitano/aqt-rig and run
 `aqt-rig status --json`. If this machine is not set up yet, read
-docs/reference.md and examples/config-repo, then help me build a config
+docs/reference.md and examples/config-repo-ts, then help me build a config
 repository and run `aqt-rig apply --dry-run` before changing anything.
 If a sync stopped, follow the skill to inspect the reason and resolve any
 conflict without rebasing or force-pushing.
@@ -80,9 +82,9 @@ conflict without rebasing or force-pushing.
 
 ## Learn more
 
-- [Reference](docs/reference.md) covers every `rig.yaml` key, template rule, scheduler detail, sync state, and exit code.
+- [Reference](docs/reference.md) covers `rig.ts` and `rig.yaml`, every template rule, scheduler detail, sync state, and exit code.
 - [Design](docs/design.md) shows how `apply` and `sync` work, in diagrams. [Spec](docs/spec.md) holds every rule.
-- [Example config](examples/config-repo) is a starter repository with Linux, macOS, and Windows profiles, a template, and two skills.
+- [Example config](examples/config-repo-ts) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, a template, and two skills. [The same repository in YAML](examples/config-repo) needs no runtime.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and handle each sync state.
 
 ## License

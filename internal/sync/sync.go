@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
@@ -332,6 +333,10 @@ func (r *run) update() error {
 			return err
 		case len(conflicts) > 0:
 			r.print(apply.Fail, "conflict", strings.Join(conflicts, ", "))
+			if slices.Equal(conflicts, []string{config.LockFile}) {
+				r.print(apply.Info, "next", state.LockConflictHint)
+				return stop(state.SyncConflict, state.ReasonConflict, "only rig.lock.yaml conflicts: both sides built it from their own rig.ts changes", conflicts...)
+			}
 			return stop(state.SyncConflict, state.ReasonConflict, "this machine and the remote changed the same files", conflicts...)
 		}
 		message := fmt.Sprintf("chore(sync): merge %s on %s", strings.TrimPrefix(r.upstream.Tracking, "refs/remotes/"), r.env.Machine)
@@ -534,7 +539,18 @@ func (r *run) apply() error {
 		return nil
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
-	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
+	env := r.env.Apply
+	if env.Profile == "" {
+		// A config that does not load leaves the profile empty, and apply saves why it stopped.
+		// Anything else, such as a profile.local that cannot be read, stops the apply here.
+		profile, err := config.ChooseProfile(config.Machine{}, env.Repo, env.OS)
+		var broken *config.Error
+		if err != nil && !errors.As(err, &broken) {
+			return err
+		}
+		env.Profile = profile
+	}
+	report, err := apply.Run(r.ctx, env, apply.Options{Unattended: true})
 	r.result.Apply = report.Saved
 	return err
 }

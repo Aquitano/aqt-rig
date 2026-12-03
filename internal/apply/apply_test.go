@@ -861,3 +861,50 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		t.Errorf("status files %+v", s.Files)
 	}
 }
+
+// typeScript turns the machine's repo into one written in TypeScript, with a fresh lock file
+// that asks for what common/config.yaml asks for.
+func (m *machine) typeScript() {
+	m.t.Helper()
+	m.write("rig.yaml", "config: ts\n")
+	m.write("rig.ts", "export default rig({ profiles: { main: { os: \"linux\", use: [common] } } });\n")
+	m.write("common/rig.ts", "export const common = module(import.meta, { link: { \"~/.tool.conf\": \"tool.conf\" } });\n")
+	evaluated := fmt.Sprintf(`{"profiles": {"main": {"os": %q, "include": ["common/rig.ts#common"]}},
+		"modules": {"common/rig.ts#common": {"dir": "common", "link": {"~/.tool.conf": "tool.conf"},
+		"install": [{"name": "early", "check": "false", "run": "echo install >> \"$HOME/log\""}]}}}`, m.os)
+	files := map[string][]byte{}
+	for _, file := range []string{"rig.ts", "common/rig.ts"} {
+		data, err := os.ReadFile(filepath.Join(m.repo, filepath.FromSlash(file)))
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		files[file] = data
+	}
+	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(evaluated))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	m.write(config.LockFile, string(lock))
+}
+
+func TestAnUnattendedRunNeverRunsTypeScriptAndStopsOnAStaleLockFile(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.typeScript()
+	m.commitAll()
+
+	m.write("common/rig.ts", "// an edit in progress\n")
+	report := m.apply(apply.Options{Unattended: true})
+	if !reflect.DeepEqual(report.HeldBack, []string{"common/rig.ts"}) || m.read(".tool.conf") != "" {
+		t.Errorf("uncommitted edit: held back %v, link %q", report.HeldBack, m.read(".tool.conf"))
+	}
+
+	m.git("commit", "-q", "-am", "feat: rig.ts without its lock file")
+	_, err := apply.Run(context.Background(), m.env("main"), apply.Options{Unattended: true})
+	if err == nil || !strings.Contains(err.Error(), "rig.lock.yaml: is stale: common/rig.ts changed since it was generated") {
+		t.Errorf("committed without the lock file: %v", err)
+	}
+	if m.read(".tool.conf") != "" || m.read("log") != "" {
+		t.Error("a stale lock file changed the machine")
+	}
+}

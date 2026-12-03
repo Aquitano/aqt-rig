@@ -1,0 +1,288 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+)
+
+const evaluated = `{"profiles":{"win":{"os":"windows","include":["base/rig.ts#base"],"vars":{"FLAG":"yes","N":600000}},
+"lin":{"os":"linux","include":["base/rig.ts#base","base/rig.ts#extra"]}},
+"default":{"windows":"win","linux":"lin"},
+"modules":{"base/rig.ts#extra":{"dir":"base","afterLink":[],"link":{"~/.b":"b"}},
+"base/rig.ts#base":{"link":{"~/.z":"z","~/.a":"a"},"dir":"base","install":[{"name":"one","run":"echo one\necho two"}]}}}`
+
+const baseRig = "import { module } from \"../.rig/aqt-rig.ts\";\n\nexport const base = module(import.meta, {});\n\nexport const extra = module(import.meta, {});\n"
+
+// tsRepo writes a TypeScript repo whose rig.lock.yaml is fresh.
+func tsRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "config: ts\n")
+	write(t, root, "rig.ts", "export default rig({});\n")
+	write(t, root, "base/rig.ts", baseRig)
+	write(t, root, "base/a", "")
+	write(t, root, "base/z", "")
+	write(t, root, "base/b", "")
+	writeLock(t, root, evaluated)
+	return root
+}
+
+func writeLock(t *testing.T, root, json string) {
+	t.Helper()
+	files := map[string][]byte{}
+	for _, file := range []string{"rig.ts", "base/rig.ts"} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[file] = data
+	}
+	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(json))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, config.LockFile, string(lock))
+}
+
+func lockState(t *testing.T, root string) config.LockStatus {
+	t.Helper()
+	status, err := config.CheckLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+func TestTheLockFileIsTheSameBytesForTheSameInputs(t *testing.T) {
+	lf := map[string][]byte{"rig.ts": []byte("a\nb\n")}
+	crlf := map[string][]byte{"rig.ts": []byte("a\r\nb\r\n")}
+	one, err := config.RenderLock("node@26.14.0", lf, []byte(evaluated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := config.RenderLock("node@26.14.0", crlf, []byte(evaluated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(one) != string(two) {
+		t.Errorf("CRLF in an input changed the lock file:\n%s\n%s", one, two)
+	}
+	if strings.Contains(string(one), "\r") {
+		t.Errorf("lock file has CRLF:\n%s", one)
+	}
+	_, body, _ := strings.Cut(string(one), "  output: ")
+	_, body, _ = strings.Cut(body, "\n")
+	wantBody := `profiles:
+  lin:
+    os: linux
+    include:
+      - base/rig.ts#base
+      - base/rig.ts#extra
+  win:
+    os: windows
+    include:
+      - base/rig.ts#base
+    vars:
+      FLAG: "yes"
+      N: 600000
+default:
+  linux: lin
+  windows: win
+modules:
+  base/rig.ts#base:
+    dir: base
+    install:
+      - name: one
+        run: |-
+          echo one
+          echo two
+    link:
+      ~/.z: z
+      ~/.a: a
+  base/rig.ts#extra:
+    dir: base
+    link:
+      ~/.b: b
+    afterLink: []
+`
+	if body != wantBody {
+		t.Errorf("body:\n%s\nwant:\n%s", body, wantBody)
+	}
+}
+
+func TestAFreshLockFileLoadsLikeRigYAML(t *testing.T) {
+	root := tsRepo(t)
+	if s := lockState(t, root); s.State != config.LockFresh {
+		t.Fatalf("state = %s (%s)", s.State, s.Why)
+	}
+	plan, err := config.Load(root, "win", config.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLinks := []config.Link{{"~/.z", "base/z"}, {"~/.a", "base/a"}}
+	if !reflect.DeepEqual(plan.Links, wantLinks) {
+		t.Errorf("links = %v, want %v", plan.Links, wantLinks)
+	}
+	if plan.Vars["FLAG"] != "yes" || plan.Vars["N"] != "600000" {
+		t.Errorf("vars = %v", plan.Vars)
+	}
+	if !reflect.DeepEqual(plan.Install, []config.Step{{Name: "one", Run: "echo one\necho two", Dir: filepath.Join(root, "base")}}) {
+		t.Errorf("install = %v", plan.Install)
+	}
+}
+
+func TestAStaleLockFileNamesTheChangedFileAndStopsLoad(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, "base/rig.ts", baseRig+"// changed\n")
+	s := lockState(t, root)
+	if s.State != config.LockStale || s.Why != "base/rig.ts changed since it was generated" {
+		t.Fatalf("state = %s (%s)", s.State, s.Why)
+	}
+	_, err := config.Load(root, "win", config.Windows)
+	if err == nil || !strings.Contains(err.Error(), "rig.lock.yaml: is stale: base/rig.ts changed") {
+		t.Errorf("Load = %v", err)
+	}
+}
+
+func TestAnInputCheckedOutWithCRLFKeepsTheLockFileFresh(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, "base/rig.ts", strings.ReplaceAll(baseRig, "\n", "\r\n"))
+	if s := lockState(t, root); s.State != config.LockFresh {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
+	}
+}
+
+func TestAHandEditedLockFileIsEdited(t *testing.T) {
+	root := tsRepo(t)
+	path := filepath.Join(root, config.LockFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, config.LockFile, strings.Replace(string(data), "~/.b: b", "~/.b: c", 1))
+	if s := lockState(t, root); s.State != config.LockEdited {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
+	}
+	if _, err := config.Load(root, "win", config.Windows); err == nil || !strings.Contains(err.Error(), "changed by hand") {
+		t.Errorf("Load = %v", err)
+	}
+}
+
+func TestAMissingLockFileIsMissing(t *testing.T) {
+	root := tsRepo(t)
+	if err := os.Remove(filepath.Join(root, config.LockFile)); err != nil {
+		t.Fatal(err)
+	}
+	if s := lockState(t, root); s.State != config.LockMissing {
+		t.Errorf("state = %s", s.State)
+	}
+}
+
+func TestAProblemInAModuleIsOnTheLineThatExportsIt(t *testing.T) {
+	root := tsRepo(t)
+	if err := os.Remove(filepath.Join(root, "base", "b")); err != nil {
+		t.Fatal(err)
+	}
+	_, list := config.Check(root)
+	var got []string
+	for _, e := range list {
+		got = append(got, e.Error())
+	}
+	want := []string{
+		filepath.Join(root, "base", "rig.ts") + ":5: module base/rig.ts#extra: unknown key afterLink; did you mean after-link?",
+		filepath.Join(root, "base", "rig.ts") + ":5: module base/rig.ts#extra: link: ~/.b: b does not exist; did you mean a?",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestOnlyConfigTSInRigYAMLMakesARepoTypeScript(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.ts", "an unrelated file\n")
+	if _, err := config.Load(root, "dev", config.Linux); err != nil {
+		t.Errorf("a YAML repo with an unrelated rig.ts: %v", err)
+	}
+	write(t, root, "rig.yaml", "config: ts\n"+rigProfiles)
+	if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), "profiles: belongs in rig.ts when config is ts") {
+		t.Errorf("LoadRig = %v", err)
+	}
+}
+
+func TestRigYAMLMayDeclareModulesInline(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "files/a", "")
+	write(t, root, "rig.yaml", "modules:\n  shell: {dir: files, link: {~/.a: a}}\nprofiles:\n  lin: {os: linux, include: [shell]}\n")
+	plan, err := config.Load(root, "lin", config.Linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(plan.Links, []config.Link{{"~/.a", "files/a"}}) {
+		t.Errorf("links = %v", plan.Links)
+	}
+}
+
+func TestALockFileOfAnotherFormat(t *testing.T) {
+	for _, c := range []struct {
+		format string
+		want   config.LockState
+	}{
+		{"0", config.LockFresh},
+		{"2", config.LockNewer},
+	} {
+		root := tsRepo(t)
+		path := filepath.Join(root, config.LockFile)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, config.LockFile, strings.Replace(string(data), "  format: 1\n", "  format: "+c.format+"\n", 1))
+		if s := lockState(t, root); s.State != c.want {
+			t.Errorf("format %s: state = %s (%s), want %s", c.format, s.State, s.Why, c.want)
+		}
+	}
+	_, err := config.Load(func() string {
+		root := tsRepo(t)
+		data, _ := os.ReadFile(filepath.Join(root, config.LockFile))
+		write(t, root, config.LockFile, strings.Replace(string(data), "  format: 1\n", "  format: 2\n", 1))
+		return root
+	}(), "win", config.Windows)
+	if err == nil || !strings.Contains(err.Error(), "written by a newer aqt-rig (format 2, this one reads up to 1); upgrade aqt-rig") {
+		t.Errorf("Load = %v", err)
+	}
+}
+
+func TestALockFileThatCannotBeReadIsReportedOnItsPath(t *testing.T) {
+	root := tsRepo(t)
+	path := filepath.Join(root, config.LockFile)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.Load(root, "win", config.Windows)
+	if err == nil || !strings.Contains(err.Error(), path+": cannot be read") {
+		t.Errorf("Load = %v", err)
+	}
+}
+
+func TestAFileNameThatYAMLWouldMisreadKeepsTheLockFileReadable(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, "base/part #old.ts", "export {};\n")
+	files := map[string][]byte{"rig.ts": []byte("export default rig({});\n"), "base/rig.ts": []byte(baseRig), "base/part #old.ts": []byte("export {};\n")}
+	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(evaluated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, config.LockFile, string(lock))
+	if s := lockState(t, root); s.State != config.LockFresh || !slices.Contains(s.Files, "base/part #old.ts") {
+		t.Errorf("state = %s (%s), files %q\n%s", s.State, s.Why, s.Files, lock)
+	}
+}

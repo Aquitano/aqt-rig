@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
@@ -32,6 +33,9 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			}
 			if report.Unchecked != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
+			}
+			if rig, err := config.LoadRig(repo); err == nil && rig.Config == config.TypeScript {
+				newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks rig.lock.yaml, not the types of rig.ts; run tsc --noEmit in the repo, in an editor or CI, for those")
 			}
 			if err := printProblems(sys, g, report.Problems, asJSON); err != nil {
 				return fail(ExitFailed, err)

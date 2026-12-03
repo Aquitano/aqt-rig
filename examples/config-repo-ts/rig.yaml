@@ -1,0 +1,17 @@
+# The profiles and modules are in rig.ts. aqt-rig runs it with this runtime, through mise exec,
+# and writes rig.lock.yaml, which every other command reads.
+config: ts
+runtime:
+  use: node@26.14.0
+  install: auto     # auto, ask or never: may aqt-rig let mise install the runtime?
+
+# Every key below and its default. A repository without them gets these values.
+sync:
+  branch: main
+  every: 1h
+  commit: [common/agents/skills]
+  manifest: common/agents/upstream-skills.json
+  quiet: 10m
+upgrade:
+  every: weekly
+  managers: [mise, brew-formulae]

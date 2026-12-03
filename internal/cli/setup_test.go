@@ -19,7 +19,9 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 const binary = "/opt/aqt-rig/aqt-rig"
@@ -382,7 +384,7 @@ after-link: [{name: late, check: 'false', run: 'echo after >> "$HOME/log"'}]
 	}
 }
 
-func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
+func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
@@ -405,8 +407,15 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	}
 	written := snapshot(t, dir)
 	maps.DeleteFunc(written, func(path, _ string) bool { return strings.HasPrefix(path, ".git"+string(filepath.Separator)) })
-	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo")); !mapsEqual(written, example) {
+	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo-ts")); !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
+	}
+	yamlDir := filepath.Join(f.home, "config-yaml")
+	f.expect(0, "new", yamlDir, "--config", "yaml")
+	written = snapshot(t, yamlDir)
+	maps.DeleteFunc(written, func(path, _ string) bool { return strings.HasPrefix(path, ".git"+string(filepath.Separator)) })
+	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo")); !mapsEqual(written, example) {
+		t.Errorf("new --config yaml wrote\n%v\nthe example is\n%v", written, example)
 	}
 	if branch, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(branch)) != "main" {
 		t.Errorf("branch %q, %v", branch, err)
@@ -452,5 +461,149 @@ func TestNewFillsTheEmptyFolderItRunsIn(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(f.home, ".aqt-rig-new-*")); len(left) > 0 {
 		t.Errorf("new left its build folder behind: %v", left)
+	}
+}
+
+func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts", "--runtime-install", "never", "--secrets", "none")
+	rig, err := os.ReadFile(filepath.Join(dir, "rig.yaml"))
+	if err != nil || !strings.Contains(string(rig), "install: never") {
+		t.Errorf("rig.yaml: %s %v", rig, err)
+	}
+	if schema, err := os.ReadFile(filepath.Join(dir, ".env.schema")); err != nil || strings.Contains(string(schema), "@setValuesBulk") {
+		t.Errorf(".env.schema: %s %v", schema, err)
+	}
+	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
+		t.Errorf("lock file: %v %v", status, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	out := f.expect(0, "--repo", dir, "apply", "--dry-run")
+	if !strings.Contains(out, "~/.editorconfig: would be created") || strings.Contains(out, "build") {
+		t.Errorf("apply --dry-run:\n%s", out)
+	}
+}
+
+// A dry run and diff plan from a stale lock file built in memory and write nothing; a real
+// apply writes it, and build --check then agrees with it. They need mise and Node, so they run
+// only with AQT_RIG_TEST_NODE=1.
+func TestOnlyARealApplyWritesAStaleLockFile(t *testing.T) {
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
+	}
+	f := setup(t)
+	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+		f.env[name] = os.Getenv(name)
+	}
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts")
+	f.writeIn(dir, "base/inputrc", "set editing-mode vi\n")
+	f.writeIn(dir, "base/rig.ts", `import { module } from "../.rig/aqt-rig.ts";
+
+export const base = module(import.meta, {
+  link: { "~/.editorconfig": "editorconfig", "~/.inputrc": "inputrc" },
+});
+`)
+	committed, err := os.ReadFile(filepath.Join(dir, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := "rig.lock.yaml is stale (base/rig.ts changed since it was generated); planned from rig.ts as it is, and the next apply or aqt-rig build writes it"
+	for _, args := range [][]string{{"apply", "--dry-run"}, {"diff"}} {
+		out := f.expect(0, append([]string{"--repo", dir}, args...)...)
+		if !strings.Contains(out, stale) {
+			t.Errorf("%s does not say %q:\n%s", args[0], stale, out)
+		}
+		if now, _ := os.ReadFile(filepath.Join(dir, config.LockFile)); string(now) != string(committed) {
+			t.Errorf("%s wrote rig.lock.yaml", args[0])
+		}
+	}
+	if out := f.expect(0, "--repo", dir, "apply", "--dry-run"); !strings.Contains(out, "~/.inputrc: would be created") {
+		t.Errorf("the dry run did not plan from rig.ts:\n%s", out)
+	}
+	f.expect(1, "--repo", dir, "build", "--check")
+	f.expect(0, "--repo", dir, "apply")
+	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
+		t.Errorf("lock file after apply: %v %v", status, err)
+	}
+	f.expect(0, "--repo", dir, "build", "--check")
+	f.expect(0, "--repo", dir, "--home", filepath.Join(f.home, "not-there"), "build")
+}
+
+func (f *fixture) writeIn(dir, path, text string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(path)), []byte(text), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// A TypeScript repo from new is valid and its lock file is what rig.ts builds; init on it with
+// a stale lock file builds it and sets the machine up. They need mise and Node, so they run
+// only with AQT_RIG_TEST_NODE=1.
+func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
+	}
+	f := setup(t)
+	mise, err := exec.LookPath("mise")
+	if err != nil {
+		t.Skip("mise is not on PATH")
+	}
+	f.env["PATH"] = filepath.Dir(mise)
+	// Without LOCALAPPDATA the mise shims are off the tool path, so validate does not reach a
+	// varlock shim that has no version for a temporary folder.
+	for _, name := range []string{"SYSTEMROOT", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+		f.env[name] = os.Getenv(name)
+	}
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
+	f.expect(0, "--repo", dir, "validate")
+	f.expect(0, "--repo", dir, "build", "--check")
+
+	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
+	out := f.expect(0, "--repo", dir, "init", "--no-timer")
+	if !strings.Contains(out, "rig.lock.yaml was stale") || !strings.Contains(out, "this machine is set up") {
+		t.Errorf("init:\n%s", out)
+	}
+	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
+		t.Errorf("lock file after init: %v %v", status, err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".editorconfig")); err != nil {
+		t.Errorf("init made no link: %v", err)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A run that writes takes the run lock before it builds a stale lock file, so it never changes
+// the lock file under a running sync.
+func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts")
+	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
+	before := mustRead(t, filepath.Join(dir, config.LockFile))
+	held, err := lock.Take(sync.LockFile(state.Open(f.home)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	for _, args := range [][]string{{"apply"}, {"init", "--no-timer"}, {"build"}} {
+		f.err.Reset()
+		f.expect(1, append([]string{"--repo", dir}, args...)...)
+		if !strings.Contains(f.err.String(), "another aqt-rig run is in progress") {
+			t.Errorf("%s while a sync runs:\n%s", args[0], f.err.String())
+		}
+	}
+	if mustRead(t, filepath.Join(dir, config.LockFile)) != before {
+		t.Error("a run that waited for the lock built rig.lock.yaml")
 	}
 }

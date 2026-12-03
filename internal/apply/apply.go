@@ -297,7 +297,7 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema})
+	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema}, config.LockInputs(r.env.Repo))
 	var configErr *config.Error
 	if errors.As(loadErr, &configErr) {
 		if rel, err := filepath.Rel(r.env.Repo, configErr.Path); err == nil {

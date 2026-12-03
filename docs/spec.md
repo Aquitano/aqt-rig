@@ -15,7 +15,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>]
+aqt-rig new [<dir>] [--config yaml|ts] [--runtime-install auto|ask|never] [--secrets sops|none]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
 aqt-rig sync [--dry-run] [--no-push]
@@ -25,6 +25,7 @@ aqt-rig upgrade [--dry-run]
 aqt-rig timer on|off
 aqt-rig secret key | allow [<public-key>] | set <name> | check
 aqt-rig validate [--json]
+aqt-rig build [--check]
 ```
 
 Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH`, `--no-color`.
@@ -38,8 +39,10 @@ No command asks a question when there is no terminal.
 ## Files
 
 ```
-~/.dotfiles/rig.yaml             repo-wide settings and the profiles
-~/.dotfiles/<folder>/config.yaml folder configs
+~/.dotfiles/rig.yaml             repo-wide settings, and in a YAML repo the profiles
+~/.dotfiles/rig.ts               in a TypeScript repo: the profiles, and the modules it imports
+~/.dotfiles/rig.lock.yaml        in a TypeScript repo: what aqt-rig build wrote from rig.ts, which every command reads
+~/.dotfiles/<folder>/config.yaml in a YAML repo: folder configs
 ~/.dotfiles/.env.schema          every value templates use, for Varlock (see Values)
 ~/.dotfiles/.env.local           gitignored: this machine's own values
 ~/.config/aqt-rig/machine.yaml      repo path and profile of this machine
@@ -67,6 +70,8 @@ default: {windows: win, linux: lin}                    # the profile a machine w
 
 `sync.every` is at least a minute.
 
+A repo writes its profiles in TypeScript, which `aqt-rig new` writes unless told `--config yaml` (see The config in TypeScript), or in YAML, which needs no runtime. The rest of this section is the YAML format, which the lock file of a TypeScript repo also uses.
+
 A profile has an `os` (`linux`, `mac` or `windows`), an ordered `include` list of folders, and optional `vars`. An included folder is a slash path from the repo root, nested folders too, that holds a `config.yaml`. Its paths are relative to that folder, and a target a later folder declares again takes the later folder's source. `default` maps an OS to a profile for that OS. Reading the profiles fails when a profile's `os` is none of these, when it includes a folder without `config.yaml`, or when `default` names a profile that does not exist or one for another OS. Sync's steps 0 to 4 read only `sync`, so a broken profile list stops only the `apply` of step 5.
 
 Folder `config.yaml` files hold `install`, `link`, `generate`, `clean` and `after-link`. Install steps install the mise, Brewfile, winget and apt lists.
@@ -82,9 +87,99 @@ profiles:
 
 A problem in a config file names the file and the line, as in `rig.yaml:12: profile lin: os: bsd is none of linux, mac, windows`. A command that reads the config stops at the first problem it finds and says how many more there are, which `aqt-rig validate` lists.
 
+## The config in TypeScript
+
+TypeScript is the default format, and an authoring layer only: `aqt-rig build` runs it once and writes `rig.lock.yaml`, which is committed, and every other command reads that file with the same loader and rules as YAML. No command but `build`, and the commands below that rebuild a lock file that is not fresh, starts a JavaScript runtime, so a new machine applies without one.
+
+```
+rig.yaml           config: ts, runtime, sync, upgrade; no profiles, default or modules
+rig.ts             export default rig({profiles, default}); imports the modules
+<any>/<file>.ts    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
+.rig/aqt-rig.ts    the helpers and their types, written by aqt-rig build; committed
+rig.lock.yaml      written by aqt-rig build; committed; never edited by hand
+```
+
+### Finding the config
+
+`rig.yaml` at the repo root says `config: ts`. `rig.ts` beside it is the one entry: it exports the profiles and imports every module, directly or through other files. Only `config: ts` selects TypeScript: in a repo whose `rig.yaml` does not say it, a `rig.ts` is a file like any other.
+
+```yaml
+# rig.yaml
+config: ts
+runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
+```
+
+`sync` and `upgrade` stay in `rig.yaml`, because sync reads them before and after it pulls, and `status --brief` reads them at every login; neither may depend on rig.ts.
+
+### Modules
+
+`module(import.meta, spec)` declares what a folder's `config.yaml` would hold, with paths relative to the folder of the file that calls it; `afterLink` is `after-link`. `use` lists modules it builds on. A profile's `use` lists modules, never folders. A profile applies its modules depth first, each module once, after the modules it uses, in the order written. A module is named after the file and the export that hold it, such as `common/rig.ts#git`, or after its file and its place among that file's modules when it is not exported. Two modules with one name, such as an export named `2` and the second module of the same file that is not exported, stop the build with a message that names both. A `use` that leads back to a module it came from, which only a change to a `use` list after `module()` can make, stops the build and names the modules of the cycle; a module that two others use is not a cycle. A profile or module may have any name, `__proto__` included.
+
+### Types
+
+`.rig/aqt-rig.ts` gives `os` and `default` as literal unions (`default` names only a profile of that OS), rejects unknown keys in object literals, allows only targets under `~/`, and types `vars` from `.env.schema`: every declared name, as `number` for `@type=number` or `port`, `boolean` for `boolean`, the options of `enum(...)`, and `string` otherwise. A name the schema does not declare is a type error, unlike in `rig.yaml`.
+
+### Building and keeping it deterministic
+
+`aqt-rig build` writes `.rig/aqt-rig.ts`, then starts Node once through `mise exec <runtime> -- node`, from the home folder so a `mise.toml` in the repo plays no part, or from the temporary folder while the home folder does not exist, with a three-minute limit. Node 26 is the newest line whose permission model is stable and covers the network. aqt-rig has no type check of its own: types are the editor's and `tsc --noEmit`'s, in the repo or its CI, and `validate` says so for a TypeScript repo. The example, and so `aqt-rig new`, puts a `mise.toml` at the repo root that pins `node` at the runtime's version and `"npm:typescript"`, so `mise exec -- tsc --noEmit` runs the check; it serves tsc only, and `rig.yaml` still names the runtime that builds.
+
+- Flags: `--permission --allow-fs-read=<repo>/* --disable-warning=ExperimentalWarning --no-addons --input-type=module -`. The permission model denies the network, other programs, workers, WASI, the inspector, `process.binding`, writing, and reading outside the repo. Node calls it a guardrail, not a security boundary.
+- Environment: Node gets only what mise needs to find itself, its installs and its settings, and what Windows needs to start a program (`PATH`, `HOME`, `USERPROFILE`, `LOCALAPPDATA`, `APPDATA`, `SYSTEMROOT`, `PATHEXT`, the `XDG_*` folders and `MISE_*` folders), plus `TZ=UTC`. Node cannot deny reading the environment, so the loader takes `process` away.
+- Loader: A loader embedded in `aqt-rig` reads standard input. Its module hooks give every file the format its extension says, an ES module for `.js` and `.mjs` and TypeScript for `.ts` and `.mts`, whatever a `package.json` says, so `require` does not exist. They let rig.ts load only `.ts`, `.mts`, `.js`, `.mjs` and `.json` files inside the repo and outside `node_modules`, so a `node:` built-in, a package, a URL or a file elsewhere is refused, through `require` too, and a file is named by its path alone, so an import with a query or a fragment, such as `./base/rig.ts?v=1`, is refused. Every file loaded, by a computed `import()` as well, is in the lock file's hashes. The loader keeps a list of the globals that are plain JavaScript (the language's own objects, typed arrays and collections, `Intl`, `console`, `structuredClone`, `queueMicrotask`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, `atob` and `btoa`) and takes every other global away, since a list of what to refuse is never complete: `performance.mark` reads the clock, an `Event` carries a timestamp, and Node adds globals with every release. Reading one of them, and `new Date()` without arguments, `Date()`, `Date.now` and `Math.random`, throws `aqt-rig: rig.ts must give the same result on every machine and every run, so it cannot ...`, with the reason for the known ones: the clock for `performance`, waiting for `Atomics` and the timers, the machine for `process` and `navigator`, the network for `fetch`, `WebSocket` and `EventSource`, memory collection for `WeakRef` and `FinalizationRegistry`. What stays is narrowed where it reads the clock: an `Intl.DateTimeFormat` refuses `format` and `formatToParts` without a date, and `console` is only `log`, `info`, `debug`, `warn` and `error`, frozen, since `console.time` measures time and prints through a `log` a config could replace. These are guardrails against accidents, not a proof: `build --check` on another machine is what shows a result does not depend on the machine. It ends every list of locales that `Intl`, the `toLocale` methods and `localeCompare` get with `en-US`, so `en-US` is the fallback when rig.ts names no locale, an empty list, or none that Node supports, while a supported choice such as `fr-FR` stays; and it sets `UTC` when rig.ts names no time zone. Node on Windows reads both from the system, not the environment. It sends what rig.ts prints to standard error, and writes the result and the loaded files to standard output as JSON.
+- TypeScript: Node runs `.ts` by removing the types, so only syntax that is types alone works: an `enum`, a `namespace` with code, parameter properties and `import x = require()` stop the build with a message that names the rule. A type imported without `type` fails at run time. The example's `tsconfig.json` sets `erasableSyntaxOnly` and `verbatimModuleSyntax`, so `tsc` reports both first.
+- Paths of this machine: A build fails when a text in the result holds the absolute path of the repo or of the home folder, as `import.meta.dirname`, `import.meta.filename` or a stack trace gives it, in any case and with either slash. The path must end where a name cannot go on, so with the repo at `/tmp/rig` the texts `/tmp/rig` and `/tmp/rig/base` fail and `/tmp/rig-cache` does not.
+
+### The lock file
+
+`aqt-rig` turns the JSON into `rig.lock.yaml`: a header that says it is generated, a `generated` block, then `profiles` (sorted by name, each with `os`, the flattened `include` list of module names, and `vars`), `default`, and `modules` (sorted by name, keys in the order `dir`, `install`, `link`, `generate`, `clean`, `after-link`). Indentation is two spaces, lines end in LF, a multi-line command is a literal block, and text that YAML 1.1 reads as a boolean, such as `yes`, is quoted. The `generated` block records the lock format, the runtime, the first 16 hex digits of the SHA-256 of each file rig.ts read, and the same hash of the body after the block. Hashes read CRLF as LF, so a checkout that converts line endings hashes the same on every OS.
+
+### Lock states
+
+`aqt-rig` checks the lock file without a runtime:
+
+| State | When |
+|---|---|
+| fresh | every recorded hash matches |
+| missing | there is no `rig.lock.yaml` |
+| stale | a recorded file changed or is gone, or the runtime in `rig.yaml` differs |
+| edited | the body's hash differs, or the `generated` block does not parse |
+| newer | the lock format is newer than this `aqt-rig` reads |
+
+### What each command does with a lock file that is not fresh
+
+- `apply` and `init` build the lock file again when it is stale, missing or edited, before they read it, at a terminal or not, and say so: `rig.lock.yaml was stale (rig.ts changed since it was generated); built it again from rig.ts, commit it`. `init` builds it after it clones. `apply --dry-run` and `diff` build it in memory, plan from that, write no file, and say `rig.lock.yaml is stale (...); planned from rig.ts as it is, and the next apply or aqt-rig build writes it`. A build that fails stops the command. A newer lock file is never built again: the command fails with `it was written by a newer aqt-rig (format 2, this one reads up to 1); upgrade aqt-rig`.
+- `aqt-rig build --check` builds in memory and fails, naming the first line that differs, when the result is not the committed `rig.lock.yaml`. A config repo's CI runs it on another OS to find a lock file that depends on the machine that built it.
+- `sync`, the timer and `status` never start a runtime; `status` shows the problem on its `files` line. An unattended `apply` with a lock file that is not fresh holds back under the rule of step 5 when rig.ts, a file it imports, or `rig.lock.yaml` has uncommitted changes, since that is an edit in progress. Otherwise the committed TypeScript and lock file disagree, and it stops before the install steps, saved as an `apply` error that `status --brief` reports, and changes nothing.
+- `validate` never builds. A lock file that is not fresh is a problem on `rig.lock.yaml` with the reason. A missing or edited one gives no profiles to check.
+- `runtime.install`: `auto` lets `mise exec` install the pinned version. `ask` asks once at a terminal when `mise where` finds none, and acts as `never` without a terminal. `never` fails with `node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml`.
+- A real `apply`, `init` and `build` take the run lock that sync holds before they build or choose a profile, so a build never changes the lock file under a running sync.
+- Building writes `rig.lock.yaml` through a temporary file that is renamed into place, so a run that reads it while a build writes sees the old file or the new one. The rename replaces a `rig.lock.yaml` that is a link instead of writing through it, and a build fails when `.rig` is a link that leads out of the repo, so a build writes only inside the repo.
+
+### Formats
+
+An `aqt-rig` reads every lock format up to its own as fresh. The format changes only when an older `aqt-rig` cannot read the new body, and the `format` and `output` lines of the `generated` block keep their form in every format. The trap: the pin of `aqt-rig` lives in the same repo and `apply` installs it, so a lock file in a format the machine's `aqt-rig` cannot read would stop the `apply` that would upgrade it. A release that changes the format therefore reads the old one and keeps writing it until a later release, so the owner moves the repo only after every machine runs an `aqt-rig` that reads the new format.
+
+### Merges and conflict recovery
+
+Two machines that each change a different file and build both change the `output` line, and usually neighbouring `files` lines, so their merge always conflicts in `rig.lock.yaml`. Sync then says `only rig.lock.yaml conflicts: both sides built it from their own rig.ts changes`, and the hint gives the commands: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`, since sync holds a push that changes files outside own skills. Sync never runs rig.ts and never settles the conflict itself.
+
+### Problems
+
+A problem in a module of the lock file is reported on the line of the file that exports it, such as `common/rig.ts:4: module common/rig.ts#common: link: ~/.tmux.conf: tmux.con does not exist`, and a problem in a profile on the line of `rig.ts` that names it. Positions inside a module are not kept, since the lock file would change with every edit above them.
+
+### One loader
+
+The lock file is `rig.yaml`'s format with modules inline, so a hand-written `rig.yaml` may declare them too: `modules: {shell: {dir: files, link: {~/.inputrc: inputrc}}}`, and a profile's `include` names a module or a folder. A module's `dir`, by default the repo root, is where its paths start.
+
+### Held back
+
+The inputs of a TypeScript repo's plan are `rig.yaml`, `rig.ts`, `rig.lock.yaml`, the files the lock file lists, and the templates.
+
 ## `aqt-rig new`
 
 Writes the example config repository from `examples/config-repo` into `<dir>`, or into the checkout `init` would use, and runs `git init` there on the `sync.branch` of its `rig.yaml`. It refuses a folder that exists and is not empty. It commits nothing: the first commit and the remote are the owner's, and `init` takes over from there. Until the owner adds a remote, the repo is local only, and `sync` keeps it that way without complaint.
+
+At a terminal it asks, for each of these without a flag, whether to write the profiles in TypeScript or YAML, for TypeScript whether mise may install the runtime (`runtime.install`), and whether shared values come from SOPS or nowhere; without a terminal it takes `ts`, `auto` and `sops`. TypeScript writes `examples/config-repo-ts`, whose `rig.lock.yaml` is committed, so the new repo applies before any runtime is installed. `none` leaves the `@setValuesBulk` header out of `.env.schema`.
 
 ## `aqt-rig init`
 
@@ -136,7 +231,7 @@ What the timer runs every hour.
 2. Fetch the upstream's remote, with prompts disabled and a timeout. Any failed fetch is recorded as `offline` with git's message, and the run exits 0, unless an interrupt stopped it.
 3. Behind only: fast-forward. Ahead and behind: test the merge with `git merge-tree --write-tree`, which does not touch the working tree. On a clean test, build the merge commit from that result with `git commit-tree` and fast-forward to it. `sync` never opens a merge in the working tree, so a run cut off half-way cannot leave one behind. A conflict (`merge-tree` exit 1) is recorded as `conflict` with its files. Any refusal from git, for example a local file in the way of an incoming one or `merge-tree` refusing unrelated histories, is recorded as `blocked` with git's message; an ignored local file counts as in the way too (`--no-overwrite-ignore`), so git never overwrites it; a refusal while another git command holds the index is `error`, because the next run gets past it. The fast-forward never stashes (`--no-autostash`). Both leave the tree untouched and exit 3.
 4. Push only when the difference between the remote branch and the local one touches nothing but own skills. Step 4 reads `rig.yaml` again after step 3, so an incoming change to `sync.commit` or `sync.manifest` already decides this push. A skill is copied when the manifest lists it in the working tree or in the commit the checkout is on after step 3. A folder is a skill when it holds `SKILL.md` in the working tree, in the remote branch or in the commit sync would push, so a commit that adds files to a folder without `SKILL.md` holds the push like any other file outside own skills. Trees are compared with renames split into a deletion and an addition, not commit logs, because a log lists no files for a merge commit. The push sends that exact commit to the upstream's branch on the upstream's remote, and no tags, whatever `push.followTags` says. Otherwise report how many commits wait for the owner's own push and which files outside own skills hold them. A push that fails is recorded as `push-failed`, never as `ok`, and the run goes on to step 5.
-5. Run `apply` when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, the last unattended `apply` had to hold back, or files waited for values after the last `apply`, since a value added to `.env.local` or a `varlock` installed since then makes no commit. An unattended `apply` renders no generated file and runs no install step while any file it reads (`rig.yaml`, a folder `config.yaml`, a template) has uncommitted changes, `secrets.sops.json` and `.env.schema` included. It still links skills, reports what it held back, and catches up on a later run.
+5. Run `apply`, with the default profile for the OS when the machine remembers none, chosen only now since the profiles may load only after the update, when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, the last unattended `apply` had to hold back, or files waited for values after the last `apply`, since a value added to `.env.local` or a `varlock` installed since then makes no commit. An unattended `apply` renders no generated file and runs no install step while any file it reads (`rig.yaml`, a folder `config.yaml`, a template) has uncommitted changes, `secrets.sops.json` and `.env.schema` included. It still links skills, reports what it held back, and catches up on a later run.
 
 The timer's sync, which passes the hidden flag `--scheduled`, runs `upgrade` afterwards when one is due: none ran on this machine, or the last one started at least `upgrade.every` ago, which is a day for `daily` and seven days for `weekly`. An upgrade run by hand counts. After a run in which a package manager failed, for example offline, the next one is due a day later. The upgrade runs whatever state the sync ended in, but not after a sync that found the lock held, one that could not read or save the state, or one that was interrupted. Any other sync, at a terminal or from an agent, never upgrades. The upgrade keeps its own lock, limits and saved result, and when another upgrade holds its lock, the sync leaves it out without a line. Its lines go to the sync's output and to `sync.log`. A failed upgrade shows there and in `status`, and does not change the sync's exit code.
 

@@ -296,3 +296,19 @@ func TestFilesThatWaitForValuesBringApplyBack(t *testing.T) {
 		t.Errorf("apply would not run again:\n%s", strings.Join(m.pc.lines, "\n"))
 	}
 }
+
+func TestAConflictOnlyInTheLockFileSaysHowToBuildItAgain(t *testing.T) {
+	m := setup(t)
+	m.pc.write("rig.lock.yaml", "built on pc\n")
+	m.pc.commitAll("feat: build on pc")
+	m.pc.git("push", "-q", "origin", "main")
+	m.mac.write("rig.lock.yaml", "built on mac\n")
+	m.mac.commitAll("feat: build on mac")
+	result := m.mac.sync()
+	if result.State != state.SyncConflict || result.Reason == nil || !strings.HasPrefix(result.Reason.Message, "only rig.lock.yaml conflicts") {
+		t.Errorf("result: %s", reason(result))
+	}
+	if !m.mac.printed("git merge @{upstream}, then aqt-rig build, then git add rig.lock.yaml and git commit --no-edit, then git push") {
+		t.Error("sync does not say how to settle it")
+	}
+}
