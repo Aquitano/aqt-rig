@@ -11,6 +11,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -189,5 +190,33 @@ func TestStatusSaysNothingAboutHEADsLockFileWhenItMatchesHEAD(t *testing.T) {
 	w.pc.write("rig.yaml", "config: ts\nruntime: {use: node@99.0.0}\nsync:\n  branch: main\n  quiet: 10m\n")
 	if got := status.HeadLock(context.Background(), w.pc.repo); got != "" {
 		t.Errorf("HeadLock = %q", got)
+	}
+}
+
+// A lock file that is a link is never put back, even when what it points to is fresh.
+func TestSyncNeverPutsBackALockFileThatIsALink(t *testing.T) {
+	w := typeScript(t)
+	system, _ := config.CurrentOS()
+	w.mac.write("rig.ts", w.mac.read("rig.ts")+"// edited\n")
+	w.mac.commitAll("feat: rig.ts without a build")
+	w.mac.git("push", "-q", "origin", "main")
+	w.mac.build(system)
+	elsewhere := filepath.Join(w.base, "fresh.lock.yaml")
+	if err := os.Rename(filepath.Join(w.mac.repo, config.LockFile), elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(w.mac.repo, config.LockFile)); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	w.pc.git("pull", "-q", "--ff-only")
+	w.pc.write("rig.ts", w.pc.read("rig.ts")+"// from pc\n")
+	w.pc.build(system)
+	w.pc.commitAll("feat: rig.ts and its lock file from pc")
+	w.pc.git("push", "-q", "origin", "main")
+	if result := w.mac.sync(); result.State != state.SyncBlocked {
+		t.Errorf("sync: %s", reason(result))
+	}
+	if _, isLink := links.Target(filepath.Join(w.mac.repo, config.LockFile)); !isLink {
+		t.Error("the linked lock file was replaced")
 	}
 }
