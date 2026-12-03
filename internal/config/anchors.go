@@ -112,7 +112,8 @@ func (x expander) mergeSources(value *yaml.Node) ([]*yaml.Node, *unresolved) {
 }
 
 // addPairs adds key-value pairs to a mapping's content. A key it holds already keeps its
-// place, and takes the new value only when replace is set.
+// place, and only when replace is set takes the new key and value, so a problem with the key
+// points at the one the mapping writes.
 func addPairs(content, pairs []*yaml.Node, replace bool) []*yaml.Node {
 	for i := 0; i+1 < len(pairs); i += 2 {
 		key, value := pairs[i], pairs[i+1]
@@ -127,7 +128,7 @@ func addPairs(content, pairs []*yaml.Node, replace bool) []*yaml.Node {
 		case at < 0:
 			content = append(content, key, value)
 		case replace:
-			content[at+1] = value
+			content[at], content[at+1] = key, value
 		}
 	}
 	return content
