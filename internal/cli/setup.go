@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -58,7 +59,35 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		var missing *pflag.ValueRequiredError
+		if !errors.As(err, &missing) || missing.GetFlag().Name != "profile" {
+			return err
+		}
+		return g.profileNeedsName(sys)
+	})
 	return cmd
+}
+
+// profileNeedsName is the error of --profile without a name. It lists the profiles of the repo
+// init works on without a URL, unless that repo cannot be found or read.
+func (g *globals) profileNeedsName(sys *System) error {
+	// pflag stops before --home is applied.
+	if err := g.applyHome(sys); err != nil {
+		return fail(ExitFailed, err)
+	}
+	repo, _, err := g.repoPath(sys, newPrinter(io.Discard, false))
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	profiles, err := config.LoadProfiles(repo)
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	if len(profiles.Named) == 0 {
+		return fail(ExitUsage, fmt.Errorf("--profile needs a name, and %s declares no profile yet", filepath.Join(repo, profiles.File)))
+	}
+	return fail(ExitUsage, fmt.Errorf("--profile needs a name; the profiles in %s are:\n%s", filepath.Join(repo, profiles.File), profiles.Describe()))
 }
 
 // initTarget is the repo init works on. A URL names where to clone, which need not exist yet,
@@ -139,6 +168,11 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 		m.profile = profile
 	} else if m.profile, err = config.ChooseProfile(remembered, m.repo, m.os); err != nil {
 		return apply.Report{}, err
+	}
+	if m.profile == "" && sys.Terminal {
+		if m.profile, err = pickProfile(ctx, sys, *m); err != nil {
+			return apply.Report{}, err
+		}
 	}
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
 		return apply.Report{}, err

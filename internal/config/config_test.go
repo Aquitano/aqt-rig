@@ -122,7 +122,8 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 		{name: "a key that overrides a merged one", file: "shared/config.yaml", text: "x-step: &step {name: one, run: x, when: y}\ninstall:\n  - <<: *step\n    when: z\n", profile: "dev", os: config.Linux, line: 4, message: "install: unknown key when"},
 		{name: "profile for another OS", file: "rig.yaml", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
 		{name: "unknown profile", file: "rig.yaml", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
-		{name: "no default for this OS", file: "rig.yaml", profile: "", os: config.Mac, message: "default names no profile for mac; choose one with aqt-rig init --profile"},
+		{name: "no default for this OS", file: "rig.yaml", profile: "", os: config.Mac, message: "no profile is the default for mac; the profiles are:\n  dev  linux\n  lin  linux\nrun aqt-rig init --profile <name>, or add mac: <name> under default in rig.yaml"},
+		{name: "no profile at all", file: "rig.yaml", text: "sync: {branch: main}\n", profile: "", os: config.Linux, message: "declares no profile; add one under profiles in rig.yaml"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

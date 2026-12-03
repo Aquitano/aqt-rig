@@ -2,10 +2,13 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
@@ -56,5 +59,46 @@ func TestNewAndInitWithAURLIgnoreTheCurrentFolder(t *testing.T) {
 	f.expect(0, "init", remote, "--no-timer")
 	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != filepath.Join(f.home, ".dotfiles") {
 		t.Errorf("init <git-url> remembered %+v, %v", got, err)
+	}
+}
+
+func TestInitProfileWithoutANameListsTheProfiles(t *testing.T) {
+	f := setup(t)
+	system, _ := config.CurrentOS()
+	f.dir = f.repo
+	f.expect(2, "init", "--profile")
+	want := fmt.Sprintf("error    --profile needs a name; the profiles in %s are:\n           main  %[2]s\n           work  %[2]s\n", filepath.Join(f.repo, "rig.yaml"), system)
+	if f.err.String() != want {
+		t.Errorf("printed:\n%s\nwant:\n%s", f.err.String(), want)
+	}
+	f.dir = t.TempDir()
+	if f.expect(1, "init", "--profile"); !strings.Contains(f.err.String(), "found no config repository") {
+		t.Errorf("without a repo:\n%s", f.err.String())
+	}
+}
+
+func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
+	f := setup(t)
+	system, _ := config.CurrentOS()
+	other := map[config.OS]config.OS{config.Linux: config.Mac, config.Mac: config.Windows, config.Windows: config.Linux}[system]
+	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
+  main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
+  work: {os: %[1]s, include: [base, work]}
+  away: {os: %[2]s, include: [base]}
+`, system, other))
+
+	f.expect(1, "--repo", f.repo, "init", "--no-timer")
+	want := fmt.Sprintf("error    %s: no profile is the default for %s; the profiles are:\n           away  %s\n           main  %[2]s\n           work  %[2]s\n"+
+		"         run aqt-rig init --profile <name>, or add %[2]s: <name> under default in rig.yaml\n", filepath.Join(f.repo, "rig.yaml"), system, other)
+	if f.err.String() != want {
+		t.Errorf("without a terminal:\n%s\nwant:\n%s", f.err.String(), want)
+	}
+
+	var offered []string
+	defer cli.AnswerProfileWith("main", &offered)()
+	f.terminal = true
+	f.expect(0, "--repo", f.repo, "init", "--no-timer")
+	if got, err := config.LoadMachine(f.home); err != nil || got.Profile != "main" || !slices.Equal(offered, []string{"main", "work"}) {
+		t.Errorf("at a terminal: offered %v, remembered %+v, %v", offered, got, err)
 	}
 }
