@@ -66,7 +66,7 @@ func TestAnEditedSkillTravelsBetweenTwoMachines(t *testing.T) {
 	copyTree(t, filepath.Join("..", "..", "examples", "config-repo"), seed.repo)
 	remote := seed.withRemote()
 	machine := func() *fixture {
-		return &fixture{t: t, home: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, machine: newFakeMachine()}
+		return &fixture{t: t, home: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, machine: newFakeMachine(), executable: binary}
 	}
 	a, b := machine(), machine()
 	a.expect(0, "init", remote)

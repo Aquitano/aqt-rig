@@ -5,6 +5,7 @@
 package timer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -50,6 +51,10 @@ type Host struct {
 	SystemRoot string
 	// StateDir keeps the Task Scheduler definitions, which schtasks reads from a file.
 	StateDir string
+	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
+	LingerDir string
+	// User is the account the job runs as.
+	User string
 }
 
 // file is one file of the job's definition.
@@ -75,6 +80,7 @@ type backend interface {
 type Scheduler struct {
 	job     string
 	backend backend
+	linger  string
 }
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -85,9 +91,13 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 		return nil, fmt.Errorf("%q cannot name a scheduled job: use letters, digits, dots, dashes and underscores", name)
 	}
 	var b backend
+	linger := ""
 	switch host.OS {
 	case config.Linux:
 		b = systemd{run: run, dir: filepath.Join(host.Home, ".config", "systemd", "user")}
+		if host.LingerDir != "" && host.User != "" {
+			linger = filepath.Join(host.LingerDir, host.User)
+		}
 	case config.Mac:
 		b = launchd{run: run, dir: filepath.Join(host.Home, "Library", "LaunchAgents"), domain: fmt.Sprintf("gui/%d", host.UID)}
 	case config.Windows:
@@ -96,7 +106,7 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	default:
 		return nil, fmt.Errorf("no scheduler for %s", host.OS)
 	}
-	return &Scheduler{job: name + "-sync", backend: b}, nil
+	return &Scheduler{job: name + "-sync", backend: b, linger: linger}, nil
 }
 
 // Job is the scheduler's name for the job.
@@ -150,19 +160,45 @@ func (s *Scheduler) Off(ctx context.Context) (bool, error) {
 	return loaded, nil
 }
 
-// State is on when the job is scheduled and off when it is not.
-func (s *Scheduler) State(ctx context.Context) (status.TimerState, error) {
+// State is off when the job is not scheduled, outdated when it is but its files differ from
+// what On(want) would write, and on otherwise. A nil want is not compared.
+func (s *Scheduler) State(ctx context.Context, want *Spec) (status.TimerState, error) {
 	loaded, err := s.backend.registered(ctx, s.job)
 	switch {
 	case err != nil:
 		return status.TimerUnknown, err
-	case loaded:
-		return status.TimerOn, nil
+	case !loaded:
+		return status.TimerOff, nil
+	case want != nil && !written(s.backend.files(s.job, *want)):
+		return status.TimerOutdated, nil
 	}
-	return status.TimerOff, nil
+	return status.TimerOn, nil
 }
 
-var _ status.Scheduler = (*Scheduler)(nil)
+// Linger says whether systemd starts the user's timers at boot, so the job runs without a
+// login. It is nil off Linux and when that cannot be told.
+func (s *Scheduler) Linger() *bool {
+	if s.linger == "" {
+		return nil
+	}
+	_, err := os.Stat(s.linger)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	on := err == nil
+	return &on
+}
+
+// written says whether each file holds exactly its data.
+func written(files []file) bool {
+	for _, f := range files {
+		data, err := os.ReadFile(f.path)
+		if err != nil || !bytes.Equal(data, f.data) {
+			return false
+		}
+	}
+	return true
+}
 
 func present(files []file) bool {
 	for _, f := range files {

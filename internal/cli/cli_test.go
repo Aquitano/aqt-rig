@@ -27,6 +27,11 @@ type fixture struct {
 	// machine stands in for the scheduler and the package managers. It is nil unless a test
 	// sets it, so no test reaches the real ones.
 	machine *fakeMachine
+	// executable is where the running aqt-rig is.
+	executable string
+	// lingerDir stands in for /var/lib/systemd/linger. Without it, nothing says whether
+	// lingering is on.
+	lingerDir string
 }
 
 func setup(t *testing.T) *fixture {
@@ -35,7 +40,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}}
+	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, executable: binary}
 	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
   main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
   work: {os: %[1]s, include: [base, work], vars: {REGISTRY: registry.example.test}}
@@ -80,7 +85,7 @@ func (f *fixture) run(args ...string) int {
 	sys := cli.System{
 		Version: "1.2.3", Home: f.home, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
-		Prompter: refuse{f.t}, Now: time.Now, Executable: binary, UID: 501,
+		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir,
 	}
 	if f.machine != nil {
 		sys.Runner = func(home string) command.Runner {

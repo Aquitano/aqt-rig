@@ -25,6 +25,8 @@ It never fetches and changes nothing. Read these keys:
 
 `hint` fields are for people. Act on `state` and `reason.code`.
 
+When `timer.state` is `outdated`, the scheduled job differs from the one `aqt-rig timer on` would schedule now, for example because an upgrade moved the binary. Tell the owner that `aqt-rig timer on` schedules it again. On Linux, when `timer.linger` is `false`, the job runs only while the owner is logged in. Tell the owner that `sudo loginctl enable-linger <user>` runs it at boot. It needs root, so leave it to the owner.
+
 ## What each sync state means
 
 | `sync.state` | Meaning | What you do |

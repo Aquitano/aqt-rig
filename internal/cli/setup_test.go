@@ -247,6 +247,59 @@ func TestTheHomeFlagAndTheTimerNameReachTheJobs(t *testing.T) {
 	}
 }
 
+func TestStatusSaysTheJobIsOutdatedUntilTimerOnSchedulesThisBinary(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.executable = "/opt/aqt-rig/1.0.0/aqt-rig"
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.executable = binary
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     outdated: aqt-rig timer on\n") {
+		t.Errorf("status after the binary moved:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
+		t.Errorf("status after timer on:\n%s", out)
+	}
+}
+
+const lingerHint = "runs only while you are logged in; to run it at boot: sudo loginctl enable-linger tester"
+
+func TestStatusOnLinuxSaysWhenTheJobRunsOnlyWhileYouAreLoggedIn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("lingering is systemd's")
+	}
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.lingerDir = t.TempDir()
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on; "+lingerHint+"\n") {
+		t.Errorf("status without lingering:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status", "--json"); !strings.Contains(out, `"linger": false`) {
+		t.Errorf("status --json without lingering:\n%s", out)
+	}
+	f.write(f.lingerDir, "tester", "")
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
+		t.Errorf("status with lingering:\n%s", out)
+	}
+}
+
+func TestTimerOnOnLinuxWarnsWhenTheJobRunsOnlyWhileYouAreLoggedIn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("lingering is systemd's")
+	}
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.lingerDir = t.TempDir()
+	if out := f.expect(0, "--repo", f.repo, "timer", "on"); !strings.Contains(out, "timer    "+lingerHint+"\n") {
+		t.Errorf("timer on without lingering:\n%s", out)
+	}
+	f.write(f.lingerDir, "tester", "")
+	if out := f.expect(0, "--repo", f.repo, "timer", "on"); strings.Contains(out, "loginctl") {
+		t.Errorf("timer on with lingering:\n%s", out)
+	}
+}
+
 func TestUpgradeRunsThePackageManagersFromTheHomeFlag(t *testing.T) {
 	f := setup(t)
 	f.machine = newFakeMachine()

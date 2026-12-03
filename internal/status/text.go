@@ -12,9 +12,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// Text writes the status for people, one labelled line per part.
-func Text(w io.Writer, s Status, home string, now time.Time) {
-	t := text{w: w, home: home, repoPath: s.Repo.Path, now: now}
+// Text writes the status for people, one labelled line per part. user is the account the
+// timer's advice names.
+func Text(w io.Writer, s Status, home, user string, now time.Time) {
+	t := text{w: w, home: home, user: user, repoPath: s.Repo.Path, now: now}
 	t.line("machine", fmt.Sprintf("%s (profile %s, %s)", s.Machine.Name, s.Machine.Profile, s.Machine.OS))
 	t.line("repo", t.repo(s.Repo))
 	t.syncLines(s.Sync)
@@ -30,6 +31,7 @@ func Text(w io.Writer, s Status, home string, now time.Time) {
 type text struct {
 	w        io.Writer
 	home     string
+	user     string
 	repoPath string
 	now      time.Time
 }
@@ -284,17 +286,28 @@ func (t text) upgrade(u Upgrade) string {
 }
 
 func (t text) timer(timer Timer) string {
+	text := "unknown"
 	switch timer.State {
 	case TimerOn:
-		return "on"
+		text = "on"
+	case TimerOutdated:
+		text = "outdated: aqt-rig timer on"
 	case TimerOff:
-		return "off: aqt-rig timer on"
+		text = "off: aqt-rig timer on"
 	case TimerUnknown:
+		if timer.Error != "" {
+			text = "unknown: " + timer.Error
+		}
 	}
-	if timer.Error != "" {
-		return "unknown: " + timer.Error
+	if timer.Linger != nil && !*timer.Linger {
+		text += "; " + LingerHint(t.user)
 	}
-	return "unknown"
+	return text
+}
+
+// LingerHint is what to do when the timer runs only while user is logged in.
+func LingerHint(user string) string {
+	return "runs only while you are logged in; to run it at boot: sudo loginctl enable-linger " + user
 }
 
 // inRepo shows paths in the repo as slash paths relative to it.

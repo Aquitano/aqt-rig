@@ -19,6 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/sync"
 	"github.com/Aquitano/aqt-rig/internal/timer"
 	"github.com/Aquitano/aqt-rig/internal/upgrade"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 func syncCommand(sys *System, g *globals) *cobra.Command {
@@ -165,7 +166,11 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			}
 			// The login line never shows the timer, so it does not wait for the scheduler.
 			if s, err := scheduler(sys, m); err == nil && !brief {
-				env.Scheduler = s
+				job := scheduledJob{Scheduler: s}
+				if spec, err := jobSpec(sys, m); err == nil {
+					job.want = &spec
+				}
+				env.Scheduler = job
 			}
 			s, err := status.Collect(cmd.Context(), env)
 			if err != nil {
@@ -183,7 +188,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 					fmt.Fprintln(sys.Stdout, line)
 				}
 			default:
-				status.Text(sys.Stdout, s, sys.Home, sys.Now())
+				status.Text(sys.Stdout, s, sys.Home, values.User(sys.Getenv), sys.Now())
 			}
 			return nil
 		},
@@ -192,4 +197,14 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&brief, "brief", false, "say one line, and only when something needs the owner")
 	cmd.MarkFlagsMutuallyExclusive("json", "brief")
 	return cmd
+}
+
+// scheduledJob is the scheduler as status asks it, with the job `timer on` would schedule now.
+type scheduledJob struct {
+	*timer.Scheduler
+	want *timer.Spec
+}
+
+func (j scheduledJob) State(ctx context.Context) (status.TimerState, error) {
+	return j.Scheduler.State(ctx, j.want)
 }

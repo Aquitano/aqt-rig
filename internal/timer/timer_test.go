@@ -109,7 +109,7 @@ func (w *world) step(t *testing.T, what string, action func(context.Context) err
 	if !slices.Equal(w.fake.ran, want) {
 		t.Errorf("%s ran:\n%s\nwant:\n%s", what, strings.Join(w.fake.ran, "\n"), strings.Join(want, "\n"))
 	}
-	if got, err := w.timer.State(context.Background()); got != after || err != nil {
+	if got, err := w.timer.State(context.Background(), &w.spec); got != after || err != nil {
 		t.Errorf("after %s the state is %s, %v; want %s", what, got, err, after)
 	}
 }
@@ -301,7 +301,7 @@ func TestASchedulerThatCannotBeAskedIsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.State(context.Background()); got != status.TimerUnknown || err == nil || !strings.Contains(err.Error(), "Failed to connect to bus") {
+	if got, err := s.State(context.Background(), nil); got != status.TimerUnknown || err == nil || !strings.Contains(err.Error(), "Failed to connect to bus") {
 		t.Errorf("state %s, %v", got, err)
 	}
 }
