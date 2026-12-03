@@ -522,12 +522,6 @@ func EnsureLockDriver(ctx context.Context, repo string) (bool, error) {
 	return wrote, nil
 }
 
-// Restore puts a tracked file back as HEAD has it, in the index and the working tree.
-func (r Repo) Restore(ctx context.Context, path string) error {
-	_, err := r.run(ctx, "checkout", "-q", "HEAD", "--", path)
-	return err
-}
-
 // ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
 // file the commit does not have is missing from the result.
 func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
@@ -562,4 +556,14 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 		files[p], out = rest[:size], rest[size+1:]
 	}
 	return files, nil
+}
+
+// IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.
+func (r Repo) IndexMatchesHead(ctx context.Context, path string) bool {
+	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":"+path)
+	if err != nil || index == "" {
+		return false
+	}
+	head, err := r.text(ctx, "rev-parse", "-q", "--verify", "HEAD:"+path)
+	return err == nil && head == index
 }

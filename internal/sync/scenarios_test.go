@@ -546,7 +546,7 @@ func Test_s30_rebuilt_lock_in_the_way(t *testing.T) {
 		t.Errorf("a dry run predicts the lock file is put back: %s", reason(predicted))
 	}
 	result := m.mac.sync()
-	if result.State != state.SyncOK || !strings.HasSuffix(m.mac.read("rig.ts"), "// from pc\n") || !m.mac.printed("did put back rig.lock.yaml from HEAD") {
+	if result.State != state.SyncOK || !strings.HasSuffix(m.mac.read("rig.ts"), "// from pc\n") || !m.mac.printed("put back rig.lock.yaml from HEAD, since a build nobody committed was in the way") {
 		t.Errorf("a fresh, unstaged lock file in the way is put back and the update goes ahead: %s", reason(result))
 	}
 	if m.mac.git("status", "--porcelain", "--", "rig.lock.yaml") != "" {
@@ -574,5 +574,22 @@ func Test_s30_rebuilt_lock_in_the_way(t *testing.T) {
 	m.pc.git("push", "-q", "origin", "main")
 	if result := m.mac.sync(); result.State != state.SyncBlocked || m.mac.git("status", "--porcelain", "--", "rig.lock.yaml") == "" {
 		t.Errorf("with another local edit in the way, sync blocks and leaves the lock file alone: %s", reason(result))
+	}
+
+	m.mac.git("checkout", "-q", "--", "zshrc", "rig.lock.yaml")
+	m.mac.git("pull", "-q", "--ff-only")
+	m.mac.git("rm", "-q", "--cached", "rig.lock.yaml")
+	m.mac.git("commit", "-q", "-m", "chore: stop tracking the lock file")
+	m.mac.git("push", "-q", "origin", "main")
+	m.mac.build(system)
+	m.pc.git("pull", "-q", "--ff-only")
+	m.pc.write("rig.ts", m.pc.read("rig.ts")+"// tracked again\n")
+	m.pc.build(system)
+	m.pc.git("add", "-f", "rig.ts", "rig.lock.yaml")
+	m.pc.commitAll("chore: track the lock file again")
+	m.pc.git("push", "-q", "origin", "main")
+	predicted = m.mac.syncWith(sync.Options{DryRun: true})
+	if result := m.mac.sync(); result.State != state.SyncBlocked || predicted.State != state.SyncBlocked {
+		t.Errorf("an untracked lock file in the way blocks, and the dry run says so: %s, predicted %s", reason(result), reason(predicted))
 	}
 }

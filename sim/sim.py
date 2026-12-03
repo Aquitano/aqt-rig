@@ -214,9 +214,10 @@ def lock_fresh(repo: Path) -> bool:
 
 
 def lock_only_rebuilt(repo: Path, overlap: list[str]) -> bool:
-    """The only thing in the way is a lock file that apply rebuilt and nobody staged."""
+    """The only thing in the way is a tracked lock file that apply rebuilt and nobody staged."""
+    tracked = git(repo, "ls-files", "--error-unmatch", "--", LOCK, check=False).returncode == 0
     staged = out(repo, "diff", "--cached", "--name-only", "--", LOCK)
-    return overlap == [LOCK] and not staged and lock_fresh(repo)
+    return overlap == [LOCK] and tracked and not staged and lock_fresh(repo)
 
 
 def dirty_paths(machine: Machine) -> set[str]:
@@ -303,11 +304,8 @@ def run_sync(machine: Machine) -> dict:
             if test.returncode != 0:
                 files = [line for line in test.stdout.split("\n\n")[0].splitlines()[1:] if line]
                 return stop("conflict", ", ".join(files))
-        if lock_only_rebuilt(repo, overlap):
-            # A rebuilt lock file must not block what comes in: put back HEAD's, and the next
-            # apply at a terminal builds it again.
-            git(repo, "checkout", "-q", "HEAD", "--", LOCK)
-            result["restored"] = LOCK
+        lock_in_the_way = lock_only_rebuilt(repo, overlap)
+        if lock_in_the_way:
             overlap = []
         if overlap:
             return stop("blocked", f"local edit in the way: {', '.join(overlap)}")
@@ -319,6 +317,18 @@ def run_sync(machine: Machine) -> dict:
             moved = git(repo, "merge", "-q", "--ff-only", merge, check=False)
         else:
             moved = git(repo, "merge", "-q", "--ff-only", "@{u}", check=False)
+        if moved.returncode != 0 and lock_in_the_way:
+            # Only after git refused: put back HEAD's lock file, try once more, and put the rebuilt
+            # bytes back when that fails too. The next apply at a terminal builds it again.
+            rebuilt = (repo / LOCK).read_bytes()
+            head_lock = subprocess.run(["git", "show", f"HEAD:{LOCK}"], cwd=repo, env=ENV, capture_output=True, check=True).stdout
+            (repo / LOCK).write_bytes(head_lock)
+            target = merge if ahead else "@{u}"
+            moved = git(repo, "merge", "-q", "--ff-only", target, check=False)
+            if moved.returncode != 0:
+                (repo / LOCK).write_bytes(rebuilt)
+            else:
+                result["restored"] = LOCK
         if moved.returncode != 0:
             return stop("blocked", "git refused the update: " + " ".join(moved.stderr.split())[:300])
 
@@ -837,6 +847,21 @@ def s30_rebuilt_lock_in_the_way():
     git(pc.repo, "push", "-q", "origin", "main")
     result = sync(mac)
     check("30 rebuilt lock", "with another local edit in the way, sync blocks and leaves the lock file alone", result["state"] == "blocked" and (mac.repo / LOCK).read_text() == built_lock(mac.repo), result["why"])
+
+    git(mac.repo, "checkout", "-q", "--", "zshrc", LOCK)
+    git(mac.repo, "pull", "-q", "--ff-only")
+    git(mac.repo, "rm", "-q", "--cached", LOCK)
+    git(mac.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "chore: stop tracking the lock file")
+    git(mac.repo, "push", "-q", "origin", "main")
+    (mac.repo / LOCK).write_text(built_lock(mac.repo))
+    git(pc.repo, "pull", "-q", "--ff-only")
+    pc.write(SOURCE, pc.read(SOURCE) + "tracked again\n")
+    (pc.repo / LOCK).write_text(built_lock(pc.repo))
+    git(pc.repo, "add", "-f", SOURCE, LOCK)
+    git(pc.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "chore: track the lock file again")
+    git(pc.repo, "push", "-q", "origin", "main")
+    result = sync(mac)
+    check("30 rebuilt lock", "an untracked lock file in the way stays and blocks", result["state"] == "blocked" and (mac.repo / LOCK).exists(), result["why"])
 
 
 SCENARIOS += [s30_rebuilt_lock_in_the_way]

@@ -2,7 +2,7 @@
 
 The project and its command are both `aqt-rig`. The shorter `rig` is taken: Homebrew has a formula and Debian a package of that name.
 
-This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 67 checks across 30 scenarios on three simulated machines). The Go tests port those scenarios.
+This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 68 checks across 30 scenarios on three simulated machines). The Go tests port those scenarios.
 
 ## Scope of version 1
 
@@ -177,7 +177,7 @@ An `aqt-rig` reads every lock format up to its own as fresh. The format changes 
 
 ### An uncommitted lock file in the way of an update
 
-A lock file that `apply` built and nobody committed yet must not block what comes in. When git refuses sync's fast-forward only because of `rig.lock.yaml`, the lock file is not staged (its index entry equals HEAD), and it is fresh for the working tree's TypeScript, sync puts back `rig.lock.yaml` from HEAD and fast-forwards; the next `apply` at a terminal builds it again. A staged lock file, a stale or edited one, or anything else in the way leaves sync `blocked` as before. A dry run predicts the same. This is the one tracked file sync changes in the working tree other than by the fast-forward, and only while it holds its lock.
+A lock file that `apply` built and nobody committed yet must not block what comes in. Sync first tries the fast-forward as before. When git refuses it only because of `rig.lock.yaml`, the lock file is tracked and its index entry equals HEAD's, and it is fresh for the working tree's TypeScript, sync keeps its bytes, writes HEAD's `rig.lock.yaml` over the working tree file alone, after checking once more that the index entry and the file are as checked, and tries the fast-forward again. When that fails too, it puts the kept bytes back and is `blocked`. The next `apply` at a terminal builds the lock file again. A staged, untracked, stale or edited lock file, or anything else in the way, leaves sync `blocked` as before. A dry run predicts the same. This is the one tracked file sync changes in the working tree other than by the fast-forward, and only while it holds its lock.
 
 ### The helper file
 

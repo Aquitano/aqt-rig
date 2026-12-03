@@ -4,6 +4,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -614,38 +615,68 @@ func (r *run) lockOnlyInTheWay(head, target string) (bool, error) {
 	if err != nil || len(overlap) != 1 || overlap[0].Path != config.LockFile || overlap[0].Staged {
 		return false, err
 	}
+	if !r.repo.IndexMatchesHead(r.ctx, config.LockFile) {
+		return false, nil
+	}
 	status, err := config.CheckLock(r.env.Apply.Repo)
 	return err == nil && status.State == config.LockFresh, nil
 }
 
-// putBackLock puts back HEAD's rig.lock.yaml when a rebuilt one is all that is in the way of the
-// update, or says a dry run would, and says whether it did.
-func (r *run) putBackLock(head, target string) (bool, error) {
-	putBack, err := r.lockOnlyInTheWay(head, target)
-	if err != nil || !putBack {
-		return false, err
-	}
-	r.print(apply.Info, "lock", fmt.Sprintf("%s put back %s from HEAD, since a build nobody committed was in the way; the next apply at a terminal builds it again", would(r.opts.DryRun, "would", "did"), config.LockFile))
-	if r.opts.DryRun {
-		return true, nil
-	}
-	return true, r.repo.Restore(r.ctx, config.LockFile)
-}
-
-// moveTo fast-forwards the checkout from head to target, after putting back a rebuilt lock file
-// that is all that is in the way. A dry run predicts what git would refuse instead.
+// moveTo fast-forwards the checkout from head to target. When git refuses only because of a
+// rig.lock.yaml a build wrote and nobody staged, it puts back HEAD's and tries once more, and puts
+// the rebuilt bytes back when that fails too. A dry run predicts the same.
 func (r *run) moveTo(head, target string) error {
-	putBack, err := r.putBackLock(head, target)
-	switch {
-	case err != nil:
-		return err
-	case r.opts.DryRun:
+	if r.opts.DryRun {
+		putBack, err := r.lockOnlyInTheWay(head, target)
+		if err != nil {
+			return err
+		}
+		if putBack {
+			r.print(apply.Info, "lock", "would put back "+config.LockFile+" from HEAD, since a build nobody committed is in the way; the next apply at a terminal builds it again")
+		}
 		return r.predictRefusal(head, target, putBack)
 	}
-	if err := r.repo.FastForward(r.ctx, target); refused(err) {
-		return r.stopRefused("git refused the update: ", err)
-	} else if err != nil {
+	err := r.repo.FastForward(r.ctx, target)
+	if !refused(err) {
 		return err
 	}
+	putBack, checkErr := r.lockOnlyInTheWay(head, target)
+	if checkErr != nil {
+		return checkErr
+	}
+	if !putBack {
+		return r.stopRefused("git refused the update: ", err)
+	}
+	rebuilt, putErr := r.putBackLock()
+	if putErr != nil {
+		return putErr
+	}
+	if err := r.repo.FastForward(r.ctx, target); err != nil {
+		path := filepath.Join(r.env.Apply.Repo, config.LockFile)
+		return errors.Join(r.stopRefused("git refused the update: ", err), os.WriteFile(path, rebuilt, 0o600))
+	}
+	r.print(apply.Info, "lock", "put back "+config.LockFile+" from HEAD, since a build nobody committed was in the way; the next apply at a terminal builds it again")
 	return nil
+}
+
+// putBackLock writes HEAD's rig.lock.yaml over the working tree's and returns the bytes it
+// replaced. It touches only the file, and only when the index entry still equals HEAD's and the
+// file still holds what was checked.
+func (r *run) putBackLock() ([]byte, error) {
+	path := filepath.Join(r.env.Apply.Repo, config.LockFile)
+	rebuilt, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	head, err := r.repo.ReadAt(r.ctx, "HEAD", []string{config.LockFile})
+	if err != nil {
+		return nil, err
+	}
+	if !r.repo.IndexMatchesHead(r.ctx, config.LockFile) {
+		return nil, errors.New(config.LockFile + " was staged meanwhile; it stays")
+	}
+	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, rebuilt) {
+		return nil, errors.Join(errors.New(config.LockFile+" changed meanwhile; it stays"), err)
+	}
+	return rebuilt, os.WriteFile(path, head[config.LockFile], 0o600)
 }
