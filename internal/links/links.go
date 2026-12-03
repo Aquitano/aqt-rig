@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -291,8 +292,7 @@ func Remove(path string, found Found) error {
 // replaceWithLink makes the link beside what is in the way before removing it, so a link that
 // cannot be made leaves what was there in place.
 func replaceWithLink(e Entry) error {
-	staged := filepath.Join(filepath.Dir(e.Path), "."+filepath.Base(e.Path)+".aqt-rig-new")
-	_ = os.Remove(staged)
+	staged := filepath.Join(filepath.Dir(e.Path), fmt.Sprintf(".%s.aqt-rig-%d", filepath.Base(e.Path), time.Now().UnixNano()))
 	if err := Make(staged, e.Source); err != nil {
 		return err
 	}
