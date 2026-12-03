@@ -5,6 +5,7 @@ package links
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -100,7 +101,7 @@ func Inspect(path, repo string, recorded map[string]bool) Found {
 	}
 	target, _ := Target(path)
 	_, statErr := os.Stat(path)
-	if recorded[filepath.Clean(path)] || statErr != nil || Within(target, Canonical(repo)) {
+	if recorded[filepath.Clean(path)] || errors.Is(statErr, fs.ErrNotExist) || Within(target, Canonical(repo)) {
 		return Found{Kind: Replaceable, Target: target}
 	}
 	return Found{Kind: OtherLink, Target: target}
@@ -257,10 +258,15 @@ func Execute(entries []Entry, replace bool) []Result {
 		case Relink:
 			result.Err = errors.Join(os.Remove(e.Path), link(e))
 		case InTheWay:
-			if replace {
-				result.Replaced = true
-				result.Err = errors.Join(Remove(e.Path, e.Found), link(e))
+			if !replace {
+				break
 			}
+			if !Exists(e.Source) {
+				result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+				break
+			}
+			result.Replaced = true
+			result.Err = errors.Join(Remove(e.Path, e.Found), link(e))
 		case RemoveDead, RemoveStale:
 			result.Err = os.Remove(e.Path)
 		}
