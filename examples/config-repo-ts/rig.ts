@@ -10,4 +10,9 @@ export default rig({
   },
   // The profile a machine uses until aqt-rig init --profile picks another.
   default: { linux: "lin", mac: "mac", windows: "win" },
+  // Each agent gets a link per skill in common/agents/skills, in ~/.<agent>/skills unless dir
+  // says otherwise. exclude leaves skills out by pattern; requires names a command a skill needs.
+  skills: {
+    agents: { claude: {}, agents: {} },
+  },
 });

@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -73,6 +75,7 @@ func Helper(repo string) (string, error) {
 		fmt.Fprintf(&vars, "  readonly %s?: %s;\n", item.name, item.tsType)
 	}
 	vars.WriteString("}\n")
+	vars.WriteString("\n/** The skills in the repo's sync.commit folders and common/agents/skills. */\nexport type SkillName = " + skillUnion(repo) + ";\n")
 	return helperHeader + helper + vars.String(), nil
 }
 
@@ -134,4 +137,28 @@ func or(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// skillUnion is the union of the skill names found where a skills source may be, or string when
+// there is none.
+func skillUnion(repo string) string {
+	rig, err := config.LoadRig(repo)
+	folders := []string{config.DefaultSkillSource}
+	if err == nil {
+		folders = append(folders, rig.Sync.Commit...)
+	}
+	var names []string
+	for _, folder := range folders {
+		names = append(names, config.SkillNames(filepath.Join(repo, filepath.FromSlash(folder)))...)
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	if len(names) == 0 {
+		return "string"
+	}
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = strconv.Quote(name)
+	}
+	return strings.Join(quoted, " | ")
 }
