@@ -320,3 +320,25 @@ func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
 		t.Error("the held back run applied the lock file it built from an ignored module")
 	}
 }
+
+// Sync makes the hook match the rig.yaml its update brought, before it pushes: a commit that turns
+// the hook on installs it, and one that switches to lock: local removes it.
+func TestSyncMakesTheHookMatchTheRigYAMLItTookIn(t *testing.T) {
+	w := typeScript(t)
+	hookFile := filepath.Join(w.mac.repo, ".git", "hooks", "pre-push")
+	for _, test := range []struct {
+		rig  string
+		want bool
+	}{
+		{"config: ts\nhooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n", true},
+		{"config: ts\nlock: local\nhooks: {pre-push: false}\nsync:\n  branch: main\n  quiet: 10m\n", false},
+	} {
+		w.pc.write("rig.yaml", test.rig)
+		w.pc.commitAll("chore: rig.yaml")
+		w.pc.git("push", "-q", "origin", "main")
+		w.mac.sync()
+		if _, err := os.Stat(hookFile); (err == nil) != test.want {
+			t.Errorf("after a sync that took in\n%s\nthe hook is there: %v, want %v\n%s", test.rig, err == nil, test.want, strings.Join(w.mac.lines, "\n"))
+		}
+	}
+}

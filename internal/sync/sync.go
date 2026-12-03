@@ -148,10 +148,9 @@ func (r *run) steps() error {
 	if r.committedLock() {
 		r.repo = r.repo.WithLockDriver()
 	}
-	r.ensureHook()
-	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply}
+	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply}
 	if r.result.LocalOnly {
-		steps = []func() error{r.commit, r.stayLocal, r.apply}
+		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply}
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -656,13 +655,18 @@ func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
 	return checked, nil
 }
 
-// ensureHook makes the clone's pre-push hook match rig.yaml, as init and apply do, so a push the
-// owner makes from a clone only sync ever set up is checked too. A dry run changes nothing.
-func (r *run) ensureHook() {
-	if r.opts.DryRun || r.rig.Config != config.TypeScript {
-		return
+// ensureHook makes the clone's pre-push hook match the rig.yaml the update brought, before the
+// push, as init and apply do, so a push the owner makes from a clone only sync ever set up is
+// checked too. A dry run changes nothing, and a rig.yaml that does not load leaves the hook.
+func (r *run) ensureHook() error {
+	if r.opts.DryRun {
+		return nil
 	}
-	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, hook.Wanted(r.rig))
+	rig, err := config.LoadRig(r.env.Apply.Repo)
+	if err != nil {
+		return nil //nolint:nilerr // Push and apply report a rig.yaml that does not load.
+	}
+	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, hook.Wanted(rig))
 	switch {
 	case err != nil:
 		r.print(apply.Warn, "hook", err.Error())
@@ -671,6 +675,7 @@ func (r *run) ensureHook() {
 	case result.Message() != "":
 		r.print(apply.Info, "hook", result.Message())
 	}
+	return nil
 }
 
 // committedLock says whether the repo commits rig.lock.yaml, which is when sync merges it with

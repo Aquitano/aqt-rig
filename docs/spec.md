@@ -217,7 +217,7 @@ A lock file that `apply` built and nobody committed yet must not block what come
 
 With `lock: committed`, `hooks: {pre-push: true}` in `rig.yaml` gives the clone a git `pre-push` hook that refuses a push whose lock file is not fresh for the TypeScript it carries, so a stale lock file never reaches the other machines. Without the key it is off, and nothing changes for a repo that does not ask for it.
 
-A real `init`, `apply` and `build`, and `sync` when it is not a dry run, make the hook match the setting, as they do for the merge driver, though sync writes the hook file only and still no git config. The hook lives in the clone's hooks folder: `.git/hooks`, or the folder `core.hooksPath` names when that folder is inside the clone's git folder. Its text is:
+A real `init`, `apply` and `build`, and `sync` when it is not a dry run, make the hook match the setting, as they do for the merge driver, though sync writes the hook file only and still no git config. Sync does it after its update and before its push, from the `rig.yaml` the update brought, so a commit that turns the hook on, off or to `lock: local` takes effect for the next push. The hook lives in the clone's hooks folder: `.git/hooks`, or the folder `core.hooksPath` names when that folder is inside the clone's git folder. Its text is:
 
 ```sh
 #!/bin/sh
