@@ -86,6 +86,21 @@ for (const name of ["DateTimeFormat", "NumberFormat", "Collator", "PluralRules",
   Pinned.supportedLocalesOf = Real.supportedLocalesOf;
   Intl[name] = Pinned;
 }
+// A DateTimeFormat formats the current time when it gets no date.
+const formats = Intl.DateTimeFormat.prototype;
+const undated = refuse("read the clock (Intl.DateTimeFormat without a date)", "; pass the date to format");
+const realFormat = Object.getOwnPropertyDescriptor(formats, "format").get;
+Object.defineProperty(formats, "format", {
+  get() {
+    const format = realFormat.call(this);
+    return (date) => (date === undefined ? undated() : format(date));
+  },
+  configurable: true,
+});
+const realParts = formats.formatToParts;
+formats.formatToParts = function formatToParts(date) {
+  return date === undefined ? undated() : realParts.call(this, date);
+};
 const localeMethods = [
   [Date.prototype, ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"], true],
   [Number.prototype, ["toLocaleString"], false],
@@ -104,7 +119,10 @@ for (const [proto, names, zoned, at = 0] of localeMethods) {
     };
   }
 }
-for (const name of ["log", "info", "debug", "dir", "table"]) console[name] = console.error;
+// What rig.ts prints goes to standard error. The real console also measures time (console.time)
+// and prints through its own log, which a config could replace to read it, so only these stay.
+const say = console.error.bind(console);
+globalThis.console = Object.freeze({ log: say, info: say, debug: say, warn: say, error: say });
 
 // A list of what to refuse is never complete: an Event carries a timestamp, a Buffer can hold
 // memory nobody wrote, and Node adds globals with every release. So everything on the global
@@ -148,6 +166,11 @@ for (const name of others) {
 for (const name of others) {
   const [what, hint] = KNOWN[name] ?? [`use ${name}`, ", which is not part of the plain JavaScript a config needs"];
   Object.defineProperty(globalThis, name, { get: refuse(what, hint), configurable: true });
+}
+// Loading them leaves entries under symbols, such as the network dispatcher, which cannot be
+// deleted but can be emptied.
+for (const key of Object.getOwnPropertySymbols(globalThis)) {
+  if (!Reflect.deleteProperty(globalThis, key)) globalThis[key] = undefined;
 }
 
 function relative(url) {
