@@ -123,6 +123,18 @@ func Names(text string) []string {
 	return names
 }
 
+// Line is the number of the first line that uses the variable name, or 0 when none does.
+func Line(text, name string) int {
+	for i, line := range lines(text) {
+		for _, m := range variable.FindAllStringSubmatch(line, -1) {
+			if m[1] == name {
+				return i + 1
+			}
+		}
+	}
+	return 0
+}
+
 // ReadFile reads a template the way Python's read_text does: CRLF and CR become LF.
 func ReadFile(path string) (string, error) {
 	data, err := os.ReadFile(path)

@@ -1,9 +1,11 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -130,4 +132,53 @@ func siblings(base, written string) []string {
 		names = append(names, path.Join(parent, e.Name()))
 	}
 	return names
+}
+
+// Check reads rig.yaml, every profile, and once each the config.yaml of every folder a profile
+// includes. It returns the plan of each profile whose OS is known, and every problem it found,
+// link sources and templates that do not exist included.
+func Check(repo string) (map[string]Plan, Errors) {
+	var list Errors
+	readRig(repo, &list)
+	profiles := readProfiles(repo, &list)
+	if len(profiles.Named) == 0 {
+		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Message: "declares no profile"})
+	}
+	folders := map[string]folderConfig{}
+	plans := map[string]Plan{}
+	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
+		profile := profiles.Named[name]
+		b := newBuilder(repo, &list, name, profile)
+		for _, folder := range profile.Include {
+			f, read := folders[folder]
+			if !read {
+				if !isFile(filepath.Join(repo, filepath.FromSlash(folder), configFile)) {
+					continue
+				}
+				f = readFolder(repo, folder, &list)
+				checkSources(f, &list)
+				folders[folder] = f
+			}
+			b.add(f)
+		}
+		if profile.OS != "" {
+			plans[name] = b.plan
+		}
+	}
+	return plans, list
+}
+
+func checkSources(f folderConfig, list *Errors) {
+	p := problems{path: f.path, list: list}
+	dir := filepath.Dir(f.path)
+	for _, link := range f.links {
+		if _, err := os.Stat(link.path); err != nil {
+			p.at(link.line, "link: %s: %s does not exist%s", link.target, link.written, Suggest(link.written, siblings(dir, link.written)))
+		}
+	}
+	for _, t := range f.templates {
+		if !isFile(t.path) {
+			p.at(t.line, "generate: %s: %s does not exist%s", t.target, t.written, Suggest(t.written, siblings(dir, t.written)))
+		}
+	}
 }
