@@ -184,7 +184,20 @@ func plan(env Env, file File) Outcome {
 		}
 		out.IfReplaced = &ifReplaced
 	}
+	if out.IfReplaced == nil {
+		out.Missing = missingValues(env, file)
+	}
 	return out
+}
+
+// missingValues are the values a template waits for, so what is in the way of it still names them.
+func missingValues(env Env, file File) []string {
+	text, err := template.ReadFile(file.Template)
+	if err != nil {
+		return nil
+	}
+	_, missing, _ := template.Render(text, env.Variables, env.Unavailable)
+	return missing
 }
 
 // planAt decides what happens to a file whose target is free, or replaced with consent.

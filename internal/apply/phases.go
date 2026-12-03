@@ -96,8 +96,11 @@ func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Lev
 
 func inTheWay(o generated.Outcome, machine values.Machine) string {
 	text := o.Found.String() + " is in the way, kept; apply in a terminal asks to replace it"
-	if o.IfReplaced != nil {
+	switch {
+	case o.IfReplaced != nil:
 		text += "; " + ifReplaced(*o.IfReplaced, machine)
+	case len(o.Missing) > 0:
+		text += "; it also waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
 	}
 	return text
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -415,8 +416,8 @@ func TestATargetInTheWayIsReportedBeforeMissingValues(t *testing.T) {
 	if err := os.MkdirAll(m.target("gitconfig"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.apply(); got["gitconfig"].State != generated.InTheWay {
-		t.Errorf("state %v, want in the way", got["gitconfig"].State)
+	if got := m.apply(); got["gitconfig"].State != generated.InTheWay || !slices.Equal(got["gitconfig"].Missing, []string{"GIT_EMAIL"}) {
+		t.Errorf("state %v, missing %v; want in the way, waiting for GIT_EMAIL", got["gitconfig"].State, got["gitconfig"].Missing)
 	}
 }
 
