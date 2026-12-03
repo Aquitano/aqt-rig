@@ -36,6 +36,9 @@ rig({ profiles: { lin: { os: "linux", use: [base], vars: { GIT_EMAIL: 42 } } } }
 // A key rig() does not have.
 rig({ profiles: {}, sync: { every: "1h" } });
 
+// A skill that does not exist under requires.
+rig({ profiles: {}, skills: { requires: { "pdf-tool": "pdftotext" } } });
+
 // TypeScript that Node cannot run by removing its types, and a type imported as a value.
 enum Shell { Zsh }
 import { Step } from "../../../../examples/config-repo-ts/.rig/aqt-rig.ts";

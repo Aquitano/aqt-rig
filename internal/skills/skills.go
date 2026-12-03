@@ -3,76 +3,34 @@
 package skills
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-const (
-	// Source is where the shared skills live in the repo.
-	Source = "common/agents/skills"
-	// ProfilesFile says which skills each agent leaves out and which need a command.
-	ProfilesFile = "common/agents/skill-profiles.json"
-)
-
-// Profiles is skill-profiles.json: per agent the skill name patterns it leaves out, and the
-// command a skill needs on the tool path.
-type Profiles struct {
-	Exclude  map[string][]string
-	Requires map[string]string
-}
-
-// Load plans the skill links that skill-profiles.json asks for, with the commands skills need
-// looked up on the tool path. A repo without the file has nothing to link.
+// Load plans the skill links the config's skills block asks for, with the commands skills need
+// looked up on the tool path. Without agents in the block nothing is linked.
 func Load(home, repo string, getenv func(string) string) (Plan, error) {
-	profiles, err := loadProfiles(repo)
-	if errors.Is(err, os.ErrNotExist) {
-		return Plan{}, nil
-	}
+	settings, err := config.LoadSkills(repo)
 	if err != nil {
 		return Plan{}, err
 	}
+	if len(settings.Agents) == 0 {
+		return Plan{Source: settings.Source}, nil
+	}
 	path := command.ToolPath(home, getenv)
-	return MakePlan(home, repo, profiles, func(program string) bool {
+	return MakePlan(home, repo, settings, func(program string) bool {
 		_, found := command.Find(program, path, getenv)
 		return found
 	})
-}
-
-// loadProfiles reads skill-profiles.json. Every top-level key except requires is an agent.
-func loadProfiles(repo string) (Profiles, error) {
-	file := filepath.Join(repo, filepath.FromSlash(ProfilesFile))
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return Profiles{}, err
-	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return Profiles{}, fmt.Errorf("%s: %w", file, err)
-	}
-	profiles := Profiles{Exclude: map[string][]string{}, Requires: map[string]string{}}
-	for key, value := range raw {
-		if key == "requires" {
-			err = json.Unmarshal(value, &profiles.Requires)
-		} else {
-			var agent struct {
-				Exclude []string `json:"exclude"`
-			}
-			err = json.Unmarshal(value, &agent)
-			profiles.Exclude[key] = agent.Exclude
-		}
-		if err != nil {
-			return Profiles{}, fmt.Errorf("%s: %s: %w", file, key, err)
-		}
-	}
-	return profiles, nil
 }
 
 // Status is what happens to one skill for one agent.
@@ -114,6 +72,8 @@ type Agent struct {
 }
 
 type Plan struct {
+	// Source is where the shared skills live, as a slash path from the repo root.
+	Source string
 	Agents []Agent
 }
 
@@ -124,7 +84,7 @@ func (p Plan) Wants(home string) []links.Want {
 		for _, skill := range agent.Skills {
 			if skill.Status == Link {
 				backup := filepath.Join(agent.Dir+".pre-aqt-rig", skill.Name)
-				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(Source, skill.Name), Backup: backup})
+				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(p.Source, skill.Name), Backup: backup})
 			}
 		}
 	}
@@ -139,37 +99,35 @@ func Display(p, home string) string {
 	return p
 }
 
-// Plan decides, for each agent and each skill, whether it is linked and why not. It changes nothing.
-func MakePlan(home, repo string, profiles Profiles, found func(command string) bool) (Plan, error) {
-	source := links.Canonical(filepath.Join(repo, filepath.FromSlash(Source)))
+// MakePlan decides, for each agent and each skill, whether it is linked and why not. It changes
+// nothing.
+func MakePlan(home, repo string, settings config.Skills, found func(command string) bool) (Plan, error) {
+	source := links.Canonical(filepath.Join(repo, filepath.FromSlash(settings.Source)))
 	names, err := Names(source)
 	if err != nil {
 		return Plan{}, err
 	}
-	agents := make([]string, 0, len(profiles.Exclude))
-	for agent := range profiles.Exclude {
-		agents = append(agents, agent)
+	if err := sameRealFolder(home, settings.Agents); err != nil {
+		return Plan{}, err
 	}
-	slices.Sort(agents)
 	managed := []string{source}
-	for _, agent := range agents {
-		managed = append(managed, links.Canonical(agentDir(home, agent)))
+	for _, agent := range settings.Agents {
+		if !insideHome(home, agent.Path(home)) {
+			return Plan{}, fmt.Errorf("skills: agent %s: %s leads out of the home folder through a link", agent.Name, agent.Dir)
+		}
+		managed = append(managed, links.Canonical(agent.Path(home)))
 	}
 	missing := map[string]string{}
-	for skill, command := range profiles.Requires {
+	for skill, command := range settings.Requires {
 		if !found(command) {
 			missing[skill] = command
 		}
 	}
-	var plan Plan
-	for _, name := range agents {
-		plan.Agents = append(plan.Agents, planAgent(name, agentDir(home, name), source, names, profiles.Exclude[name], missing, managed))
+	plan := Plan{Source: settings.Source}
+	for _, agent := range settings.Agents {
+		plan.Agents = append(plan.Agents, planAgent(agent.Name, agent.Path(home), source, names, agent.Exclude, missing, managed))
 	}
 	return plan, nil
-}
-
-func agentDir(home, agent string) string {
-	return filepath.Join(home, "."+agent, "skills")
 }
 
 // Names lists the skills in a skills folder: the folders in it that hold a regular SKILL.md.
@@ -233,7 +191,9 @@ func removals(dir, source string, selected map[string]bool, managed []string) []
 	for _, entry := range entries {
 		entryPath := filepath.Join(dir, entry.Name())
 		target, isLink := links.Target(entryPath)
-		if !isLink || selected[entry.Name()] {
+		// A link aqt-rig makes is named after the skill folder it points to; any other link,
+		// such as ~/bin/quick-review to a skill, is the owner's.
+		if !isLink || selected[entry.Name()] || filepath.Base(target) != entry.Name() {
 			continue
 		}
 		into := filepath.Dir(target)
@@ -259,4 +219,138 @@ func Prune(plan Plan) []error {
 		}
 	}
 	return errs
+}
+
+// insideHome says whether the folder that holds dir, with the links in the part of it that exists
+// followed, is inside the home folder, so no link on the way sends linking or cleanup elsewhere.
+// dir itself being a link is the blocked case the plan reports.
+func insideHome(home, dir string) bool {
+	rel, err := filepath.Rel(resolved(home), resolved(filepath.Dir(dir)))
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
+}
+
+// resolved follows the links in the longest part of path that exists.
+func resolved(path string) string {
+	rest := ""
+	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
+		if target, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(target, rest)
+		}
+		if filepath.Dir(dir) == dir {
+			return filepath.Clean(path)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
+}
+
+// Layout is where the plan links skills from and into.
+// Layout is where the plan links skills from and into. An agent whose folder is blocked gets no
+// link, so it is not part of it.
+func (p Plan) Layout(repo string) state.SkillLayout {
+	layout := state.SkillLayout{Source: links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source)))}
+	for _, agent := range p.Agents {
+		if !agent.Blocked {
+			layout.Dirs = append(layout.Dirs, agent.Dir)
+		}
+	}
+	return layout
+}
+
+// Retire removes the skill links an earlier layout made that this plan no longer wants: in a
+// folder that is no agent's any more, every link shaped like aqt-rig's into the old or the new
+// source, and in an agent's folder, those into an old source. Nothing else in such a folder is
+// touched. Without an earlier layout nothing is removed.
+func Retire(before *state.SkillLayout, plan Plan, home, repo string) []error {
+	if before == nil {
+		return nil
+	}
+	now := plan.Layout(repo)
+	var sources []string
+	if !links.SamePath(before.Source, now.Source) {
+		sources = append(sources, before.Source)
+	}
+	var errs []error
+	for _, dir := range before.Dirs {
+		from := sources
+		if !slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
+			from = []string{before.Source, now.Source}
+		}
+		if len(from) == 0 {
+			continue
+		}
+		if !safeToClean(home, dir) {
+			errs = append(errs, fmt.Errorf("skills: %s held aqt-rig's skill links and is not cleaned: it or the folder above it is a link, or it leads out of the home folder", dir))
+			continue
+		}
+		errs = append(errs, removeShaped(dir, from)...)
+	}
+	return errs
+}
+
+// safeToClean says whether old skill links may be removed from a folder: it is inside the home
+// folder, and neither it nor the folder above it is a link.
+func safeToClean(home, dir string) bool {
+	_, dirIsLink := links.Target(dir)
+	_, parentIsLink := links.Target(filepath.Dir(dir))
+	return !dirIsLink && !parentIsLink && insideHome(home, dir)
+}
+
+// removeShaped removes the links in dir that are named after the skill folder they point to in
+// one of sources.
+func removeShaped(dir string, sources []string) []error {
+	if len(sources) == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var errs []error
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		target, isLink := links.Target(path)
+		if !isLink || filepath.Base(target) != entry.Name() {
+			continue
+		}
+		if slices.ContainsFunc(sources, func(s string) bool { return links.SamePath(filepath.Dir(target), s) }) {
+			if err := os.Remove(path); err != nil {
+				errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
+			}
+		}
+	}
+	return errs
+}
+
+// sameRealFolder fails when two agents' folders are the same folder, or one inside the other,
+// once the links on their way are followed, which validate cannot see.
+func sameRealFolder(home string, agents []config.SkillAgent) error {
+	for i, a := range agents {
+		for _, b := range agents[i+1:] {
+			x, y := resolved(a.Path(home)), resolved(b.Path(home))
+			if links.SamePath(x, y) || inside(x, y) || inside(y, x) {
+				return fmt.Errorf("skills: agents %s and %s link into the same folder %s through a link; give each agent a folder of its own", a.Name, b.Name, x)
+			}
+		}
+	}
+	return nil
+}
+
+// inside compares each name the way links.SamePath does, which ignores case where the file
+// system does.
+func inside(parent, child string) bool {
+	// A root ends in the separator, which would leave an empty last name that nothing matches.
+	separator := string(filepath.Separator)
+	names := func(path string) []string {
+		return strings.Split(strings.TrimSuffix(filepath.Clean(path), separator), separator)
+	}
+	p, c := names(parent), names(child)
+	if len(c) <= len(p) {
+		return false
+	}
+	for i := range p {
+		if !links.SamePath(p[i], c[i]) {
+			return false
+		}
+	}
+	return true
 }

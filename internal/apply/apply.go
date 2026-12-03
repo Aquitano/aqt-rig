@@ -102,6 +102,8 @@ type run struct {
 	// meanwhile.
 	made       *[]state.Link
 	linkFailed bool
+	// layout is where this run's skill links come from and go, nil until it planned them.
+	layout *state.SkillLayout
 }
 
 // Run applies the checkout to the machine. An error means the run stopped before it finished,
@@ -128,6 +130,9 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		st.Apply = result
 		if r.made != nil {
 			st.Links = *r.made
+		}
+		if r.layout != nil {
+			st.Skills = r.layout
 		}
 	}
 	if saveErr := r.store.Update(save); saveErr != nil {

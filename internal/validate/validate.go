@@ -55,7 +55,6 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 	if declared != nil {
 		list = append(list, undefined(plans, declared)...)
 	}
-	list = append(list, skillProfiles(tools.Repo)...)
 	report.add(tools.Repo, list)
 	return report, nil
 }

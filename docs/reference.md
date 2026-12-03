@@ -59,7 +59,7 @@ Layout of [examples/config-repo-ts](../examples/config-repo-ts):
 ```text
 config-repo-ts/
 ├── rig.yaml                     config: ts, the runtime, and settings for sync and upgrade
-├── rig.ts                       the profiles, built from modules
+├── rig.ts                       the profiles, built from modules, and which agent gets which skill
 ├── rig.lock.yaml                what aqt-rig build wrote from rig.ts; committed, never edited
 ├── tsconfig.json                for an editor and tsc
 ├── mise.toml                    the node and typescript that tsc runs with
@@ -71,7 +71,6 @@ config-repo-ts/
 │   ├── editorconfig             linked to ~/.editorconfig
 │   └── gitconfig.template       rendered into ~/.gitconfig
 └── common/agents/
-    ├── skill-profiles.json      which agent gets which skills
     ├── upstream-skills.json     skills copied from other repositories
     └── skills/
         ├── review/SKILL.md      your own skill, which sync commits and pushes
@@ -199,21 +198,34 @@ base/config.yaml:6: link: ~/.editorconfig: editorconfg does not exist; did you m
 rig.yaml:8: sync: unknown key brnch; did you mean branch?
 ```
 
-`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, and skills under `requires` in `skill-profiles.json` that do not exist. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, it says so and leaves the values and template variables unchecked. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
+`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, the problems of the `skills` block, and a leftover `skill-profiles.json`. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, it says so and leaves the values and template variables unchecked. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
 
-## Skills and `skill-profiles.json`
+## Skills
 
-Each direct subfolder of `common/agents/skills` holding a regular `SKILL.md` is a skill. `common/agents/skill-profiles.json` names the agents, and `apply` links matching skills into `~/.<agent>/skills`:
+The `skills` block says which agent gets which shared skill. It sits in `rig.ts` beside `profiles`, or at the top level of a YAML repository's `rig.yaml`, and applies to every profile:
 
-```json
-{
-  "claude": {"exclude": []},
-  "agents": {"exclude": ["pdf-*"]},
-  "requires": {"pdf-tools": "pdftotext"}
-}
+```ts
+skills: {
+  agents: {
+    claude: {},                                      // links into ~/.claude/skills
+    agents: { exclude: ["pdf-*"] },                  // glob patterns of skill names to leave out
+    opencode: { dir: "~/.config/opencode/skills" },  // another folder in the home folder
+  },
+  requires: { "pdf-tools": "pdftotext" },            // a skill, and the command it needs
+},
 ```
 
-Every top-level key except `requires` is an agent name. `exclude` lists glob patterns of skill names to skip. `requires` maps a skill name to a command that must exist on the extended tool path before `apply` links it.
+```yaml
+skills:
+  agents:
+    claude: {}
+    agents: {exclude: [pdf-*]}
+  requires: {pdf-tools: pdftotext}
+```
+
+`skills.source`, the folder of the shared skills, is set in `rig.yaml` in both formats and defaults to `common/agents/skills`; it must be one of the `sync.commit` folders. Each direct subfolder of it holding a regular `SKILL.md` is a skill. `apply` links each skill an agent gets into the agent's folder, `~/.<agent>/skills` unless `dir` names another one under `~/`. `requires` maps a skill name to a command that must exist on the extended tool path before `apply` links it; in `rig.ts` a skill name that does not exist is a type error. Without a `skills` block, or without agents in it, no skill is linked.
+
+`common/agents/skill-profiles.json` is no longer read. `validate`, `apply` and `status` report a repository that still has it and say which of its keys to move into `skills`. `validate` also reports an agent folder that a profile links with `link`, and a `source` outside every `sync.commit` folder, whose skills sync would never commit.
 
 Skill links and the links of `link:` follow one rule. A link `aqt-rig` recorded, a dead link, or a link into this repository is replaced. Anything else at the path is in the way: a link to another folder, such as an old dotfiles checkout, a real file, or a real folder. `apply` reports it and, at a terminal, asks once per run whether to replace everything in the way. A yes removes a link without touching what it points to, and moves a real file or folder aside: `~/.gitconfig` to `~/.gitconfig.pre-aqt-rig`, a skill such as `~/.claude/skills/review` to `~/.claude/skills.pre-aqt-rig/review`. Without a terminal it is kept, and it never makes `apply` fail.
 

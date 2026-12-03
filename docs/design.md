@@ -13,7 +13,7 @@ A config repository holds `rig.yaml` with the profiles, folder `config.yaml` fil
 │  .env.schema, secrets.sops.json    │   │  ~/.local/state/aqt-rig/        │
 │  folder config.yaml files          │   │    state.json, bases/, *.lock,  │
 │  templates, common/agents/skills/* │   │    sync.log                     │
-│  skill-profiles.json               │   │  .env.local (repo, ignored)     │
+│  skills block in rig.ts or rig.yaml│   │  .env.local (repo, ignored)     │
 │  upstream-skills.json              │   └────────────────┬────────────────┘
 └─────────────────┬──────────────────┘                    │
                   │                                       │

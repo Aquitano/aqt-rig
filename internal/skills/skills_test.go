@@ -5,22 +5,29 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/skills"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 type fixture struct {
 	home, repo, source string
-	profiles           skills.Profiles
+	profiles           config.Skills
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{home: t.TempDir(), repo: links.Canonical(t.TempDir())}
-	f.source = filepath.Join(f.repo, filepath.FromSlash(skills.Source))
-	f.profiles = skills.Profiles{Exclude: map[string][]string{"agents": {"synced"}, "claude": {"synced"}}, Requires: map[string]string{}}
+	f.source = filepath.Join(f.repo, filepath.FromSlash(config.DefaultSkillSource))
+	f.profiles = config.Skills{Source: config.DefaultSkillSource, Requires: map[string]string{}, Agents: []config.SkillAgent{
+		{Name: "agents", Dir: "~/.agents/skills", Exclude: []string{"synced"}},
+		{Name: "claude", Dir: "~/.claude/skills", Exclude: []string{"synced"}},
+	}}
 	for _, name := range []string{"alpha", "beta"} {
 		f.skill(t, name)
 	}
@@ -134,7 +141,7 @@ func TestAHomeReachedThroughALinkWorksTheSame(t *testing.T) {
 	if err := os.Symlink(filepath.Join(f.home, ".claude", "skills", "gone"), f.link("agents", "gone")); err != nil {
 		t.Fatal(err)
 	}
-	f.profiles.Exclude["claude"] = []string{"beta"}
+	f.profiles.Agents[1].Exclude = []string{"beta"}
 	f.apply(t)
 	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
 		t.Errorf("alpha: %v, want InPlace", a)
@@ -173,7 +180,7 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.profiles.Requires["alpha"] = "no-such-command"
-	f.profiles.Exclude["claude"] = []string{"synced", "gam*"}
+	f.profiles.Agents[1].Exclude = []string{"synced", "gam*"}
 	plan := f.apply(t)
 	if s := status(plan, "claude", "alpha"); s != skills.CommandMissing {
 		t.Errorf("alpha: %v, want CommandMissing", s)
@@ -232,9 +239,124 @@ func TestAJunctionToTheSkillCountsAsLinked(t *testing.T) {
 	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
 		t.Errorf("action %v, want InPlace", a)
 	}
-	f.profiles.Exclude["claude"] = []string{"alpha"}
+	f.profiles.Agents[1].Exclude = []string{"alpha"}
 	f.apply(t)
 	if links.Exists(f.link("claude", "alpha")) || !links.Exists(filepath.Join(f.source, "alpha", "SKILL.md")) {
 		t.Error("the stale junction was not removed, or its target went with it")
+	}
+}
+
+func TestAnAgentFolderThatLeadsOutOfHomeThroughALinkIsRefused(t *testing.T) {
+	f := setup(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(f.home, ".shared")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	f.profiles.Agents[0].Dir = "~/.shared/skills"
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "leads out of the home folder") {
+		t.Errorf("MakePlan = %v", err)
+	}
+}
+
+func TestCleanupLeavesALinkNamedOtherThanItsSkill(t *testing.T) {
+	f := setup(t)
+	bin := filepath.Join(f.home, "bin")
+	mkdir(t, bin)
+	mine := filepath.Join(bin, "quick-review")
+	if err := os.Symlink(filepath.Join(f.source, "alpha"), mine); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	f.profiles.Agents = []config.SkillAgent{{Name: "tools", Dir: "~/bin", Exclude: []string{"*"}}}
+	f.apply(t)
+	if _, err := os.Lstat(mine); err != nil {
+		t.Errorf("cleanup removed the owner's link: %v", err)
+	}
+}
+
+func TestAgentsWhoseFoldersMeetThroughALinkAreRefused(t *testing.T) {
+	f := setup(t)
+	mkdir(t, filepath.Join(f.home, ".a", "skills"))
+	if err := os.Symlink(filepath.Join(f.home, ".a"), filepath.Join(f.home, ".b")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/.a/skills"}, {Name: "b", Dir: "~/.b/skills"}}
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "agents a and b link into the same folder") {
+		t.Errorf("MakePlan = %v", err)
+	}
+}
+
+func TestAgentFoldersNestedButForCaseMeetWhereCaseIsIgnored(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("this file system tells the two names apart")
+	}
+	f := setup(t)
+	mkdir(t, filepath.Join(f.home, "Skills", "inner"))
+	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/Skills"}, {Name: "b", Dir: "~/skills/inner"}}
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil {
+		t.Error("MakePlan accepted nested agent folders that differ only in case")
+	}
+}
+
+func TestARetiredFolderThatIsALinkIsNotCleaned(t *testing.T) {
+	f := setup(t)
+	elsewhere := t.TempDir()
+	if err := os.Symlink(filepath.Join(f.source, "alpha"), filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	retired := filepath.Join(f.home, ".old")
+	if err := os.Symlink(elsewhere, retired); err != nil {
+		t.Fatal(err)
+	}
+	before := &state.SkillLayout{Source: links.Canonical(f.source), Dirs: []string{retired}}
+	errs := skills.Retire(before, f.plan(t), f.home, f.repo)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
+		t.Errorf("Retire = %v", errs)
+	}
+	if _, err := os.Lstat(filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Errorf("a link behind a retired folder that is a link was removed: %v", err)
+	}
+}
+
+func TestAnAgentFolderThatBecameALinkIsNotCleanedOfAnOldSource(t *testing.T) {
+	f := setup(t)
+	oldSource := filepath.Join(t.TempDir(), "skills")
+	mkdir(t, filepath.Join(oldSource, "alpha"))
+	elsewhere := t.TempDir()
+	if err := os.Symlink(filepath.Join(oldSource, "alpha"), filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	mkdir(t, filepath.Join(f.home, ".claude"))
+	agent := filepath.Join(f.home, ".claude", "skills")
+	if err := os.Symlink(elsewhere, agent); err != nil {
+		t.Fatal(err)
+	}
+	before := &state.SkillLayout{Source: links.Canonical(oldSource), Dirs: []string{agent}}
+	errs := skills.Retire(before, f.plan(t), f.home, f.repo)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
+		t.Errorf("Retire = %v", errs)
+	}
+	if _, err := os.Lstat(filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Errorf("a link outside the home folder was removed through an agent folder that became a link: %v", err)
+	}
+}
+
+func TestAFolderIsInsideTheRootOfItsDrive(t *testing.T) {
+	folder := t.TempDir()
+	root := filepath.VolumeName(folder) + string(filepath.Separator)
+	if !skills.Inside(root, folder) || skills.Inside(folder, root) || skills.Inside(folder, folder) {
+		t.Errorf("inside(%q, %q) is wrong", root, folder)
+	}
+}
+
+func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
+	f := setup(t)
+	mkdir(t, filepath.Join(f.home, ".claude"))
+	blocked := filepath.Join(f.home, ".claude", "skills")
+	if err := os.Symlink(t.TempDir(), blocked); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	layout := f.plan(t).Layout(f.repo)
+	if slices.ContainsFunc(layout.Dirs, func(d string) bool { return links.SamePath(d, blocked) }) {
+		t.Errorf("layout %v holds the blocked agent's folder", layout.Dirs)
 	}
 }

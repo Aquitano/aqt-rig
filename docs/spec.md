@@ -93,7 +93,7 @@ TypeScript is the default format, and an authoring layer only: `aqt-rig build` r
 
 ```
 rig.yaml           config: ts, runtime, sync, upgrade; no profiles, default or modules
-rig.ts             export default rig({profiles, default}); imports the modules
+rig.ts             export default rig({profiles, default, skills}); imports the modules
 <any>/<file>.ts    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
 .rig/aqt-rig.ts    the helpers and their types, written by aqt-rig build; committed
 rig.lock.yaml      written by aqt-rig build; committed; never edited by hand
@@ -174,6 +174,53 @@ The lock file is `rig.yaml`'s format with modules inline, so a hand-written `rig
 ### Held back
 
 The inputs of a TypeScript repo's plan are `rig.yaml`, `rig.ts`, `rig.lock.yaml`, the files the lock file lists, and the templates.
+
+## Skills
+
+The config's `skills` block says where the shared skills are and which agent gets which. It sits in `rig.ts` beside `profiles`, or at the top level of a YAML repo's `rig.yaml`, and the lock file holds it as `rig.yaml` would. It is the same for every profile.
+
+```ts
+export default rig({
+  profiles: { ... },
+  skills: {
+    agents: {
+      claude: {},                                  // links into ~/.claude/skills
+      agents: { exclude: ["pdf-*"] },              // glob patterns of skill names it leaves out
+      opencode: { dir: "~/.config/opencode/skills" },
+    },
+    requires: { "pdf-tools": "pdftotext" },        // a skill, and the command it needs on the tool path
+  },
+});
+```
+
+```yaml
+# rig.yaml of a TypeScript repo, only when the source is not the default
+skills:
+  source: common/agents/skills
+```
+
+```yaml
+# rig.yaml of a YAML repo
+skills:
+  source: common/agents/skills                     # the default
+  agents:
+    claude: {}
+    agents: {exclude: [pdf-*]}
+  requires: {pdf-tools: pdftotext}
+```
+
+- A skill is a folder directly under `source` that holds a regular `SKILL.md`. `source` is a slash path from the repo root, defaults to `common/agents/skills`, and must be one of the `sync.commit` folders, where sync looks for skills. Any other value, when agents are declared or `rig.yaml` sets `source`, is a problem `validate` reports, naming those folders, and the skills phase of `apply` fails on it. `source` is set in `rig.yaml` in both formats, even in a TypeScript repo whose `rig.yaml` holds nothing else of the block, because the types rig.ts imports are written from it before rig.ts runs.
+- Each agent under `agents` gets a link per skill in its folder. The folder is `dir`, a path under `~/` that does not climb out with `..`, and defaults to `~/.<name>/skills`. An agent whose folder leads out of the home folder through a link fails the skills phase before anything is linked or removed. `exclude` lists glob patterns of skill names the agent leaves out; a malformed one is a problem. Two agents whose folders are the same or one inside the other, compared name by name without case on macOS and Windows, are a problem; when they only meet through a link on the machine, which `validate` cannot see, the skills phase fails before anything is linked.
+- `requires` maps a skill to a command that must be on the extended tool path before any agent gets it.
+- Without a `skills` block, or with one that names no agent, no skill is linked, as before with no `skill-profiles.json`.
+- `common/agents/skill-profiles.json` is not read any more. A repo that still has it gets a problem from `validate` and a failed `skills` line from `apply` and `status` that name the agents and `requires` it holds and say to move them into `skills`.
+- `.rig/aqt-rig.ts` types the keys of `requires` as the skill names under `source` when it is written, so a misspelt skill is a type error, and the types, the linker and sync agree on where skills are. `exclude` stays text, since it holds patterns.
+- The loader checks the same for both formats, and `validate` reports: a key other than `source`, `agents` and `requires`, or other than `dir` and `exclude` in an agent; a `dir` outside the home folder; a skill under `requires` that is not a skill folder under `source`, with `did you mean`; an agent folder that is also the target of a `link` of a module or folder some profile includes; and a `source` that is inside no `sync.commit` folder, since sync would never commit those skills.
+- Cleanup in an agent folder removes only links shaped like the ones aqt-rig makes: a link whose own name is the name of the skill folder it points to. A link such as `~/bin/quick-review` to the `review` skill is the owner's and stays.
+- Each apply that is not a dry run records in the state the source and the agent folders it linked. The next apply removes, from every recorded folder that is no agent's folder any more, the links shaped as above that point into the recorded or the current source, and from an agent's folder those that point into a recorded source the config no longer names. It touches nothing else in such a folder and never deletes the folder. Every recorded folder it would remove links from gets the guards of an agent folder, whether it is still an agent's or not: when it leads out of the home folder, or it or the folder above it is a link, it is skipped and reported. Nothing is retired when the skills phase is refused, and the recorded layout holds only the agents whose skills were linked, not a blocked one. On a machine whose state records no layout yet, nothing is cleaned this way. aqt-rig does not record each skill link: a link named like a skill that points at that skill in the recorded source counts as its own, as it does in a current agent folder.
+- Skill links follow the one linking rule (see `aqt-rig apply`). An agent folder that is itself a link, for example to a whole skills folder of an old checkout, gets nothing linked into it, and the run fails for that agent until the owner removes the link.
+
+The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool writes it.
 
 ## `aqt-rig new`
 
@@ -287,7 +334,7 @@ Reads the whole config and reports every problem it finds, so an owner or an age
 
 - It reads `rig.yaml`, every profile, and once each the folder `config.yaml` of every folder a profile includes. A repo whose `rig.yaml` is missing or declares no profile has that problem.
 - Each problem is one line, `file:line: message`, with the file as a slash path relative to the repo. A problem about a whole file, such as one that does not parse, has no line. Lines are sorted by file and line.
-- It reports unknown keys; values of the wrong type; a missing profile `os` or step `name` or `run`; a profile `os` that is not an OS; an included folder that does not exist or has no `config.yaml`; a `default` that names a missing profile or a profile for another OS; a link source or a template that does not exist; a template that does not parse; a template variable that nothing defines; and in `skill-profiles.json`, an agent key other than `exclude` and a skill under `requires` that is not a skill folder under `common/agents/skills`.
+- It reports unknown keys; values of the wrong type; a missing profile `os` or step `name` or `run`; a profile `os` that is not an OS; an included folder that does not exist or has no `config.yaml`; a `default` that names a missing profile or a profile for another OS; a link source or a template that does not exist; a template that does not parse; a template variable that nothing defines; the problems of the `skills` block (see Skills); and a leftover `common/agents/skill-profiles.json`.
 - Nothing defines a variable under the rule of `aqt-rig secret check`: for a profile that includes the template, the template needs the name in that profile's OS branch without a default, and the name is not a built-in, not in that profile's `vars` and not declared in `.env.schema`. The problem is on the template's first line that uses the name and lists the profiles that lack it.
 - An unknown key or name close to a known one adds `did you mean <name>?`. Close is an edit distance, counting an insertion, a deletion, a substitution or a swap of two neighbours as one, of at most a quarter of the name's length and at least 1.
 - With a `.env.schema` and `varlock` on the tool path, it runs `varlock load` once in the repo, as `apply` does but without a profile's `vars`, and reports a schema Varlock cannot load and each value that breaks its type, on the line of `.env.local` that sets it, else the line of `.env.schema` that declares it. The message is Varlock's for a public value and only that it is invalid for a sensitive one. A required value that is unset is no problem, as in `secret check`. The names Varlock returns are the declared ones. Without `varlock`, it says on standard error that the values and the template variables went unchecked, and checks the rest. Without `.env.schema`, no name is declared and Varlock does not run.

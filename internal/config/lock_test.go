@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -284,5 +285,123 @@ func TestAFileNameThatYAMLWouldMisreadKeepsTheLockFileReadable(t *testing.T) {
 	write(t, root, config.LockFile, string(lock))
 	if s := lockState(t, root); s.State != config.LockFresh || !slices.Contains(s.Files, "base/part #old.ts") {
 		t.Errorf("state = %s (%s), files %q\n%s", s.State, s.Why, s.Files, lock)
+	}
+}
+
+func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	settings, err := config.LoadSkills(root)
+	if err != nil || len(settings.Agents) != 0 || settings.Source != config.DefaultSkillSource {
+		t.Errorf("without a skills block: %+v %v", settings, err)
+	}
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    opencode: {dir: ~/.config/opencode/skills}\n    claude: {exclude: [pdf-*]}\n  requires: {review: gh}\n")
+	settings, err = config.LoadSkills(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range settings.Agents {
+		got = append(got, a.Name+" "+a.Dir+" "+strings.Join(a.Exclude, ","))
+	}
+	want := []string{"claude ~/.claude/skills pdf-*", "opencode ~/.config/opencode/skills "}
+	if !reflect.DeepEqual(got, want) || settings.Requires["review"] != "gh" {
+		t.Errorf("agents %q, requires %v", got, settings.Requires)
+	}
+}
+
+func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    shared: {dir: ~/../shared}\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "~/../shared is not in the home folder") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}
+
+func TestAMalformedExcludePatternIsAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    claude: {exclude: ['review[']}\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "review[ is not a glob pattern") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}
+
+func TestTheLockFileKeepsASkillsBlockTheLoaderMustReject(t *testing.T) {
+	json := `{"profiles": {}, "skills": {"agents": ["claude"], "requires": "pdf"}}`
+	lock, err := config.RenderLock(config.DefaultRuntime, map[string][]byte{}, []byte(json))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lock), "agents:\n    - claude") || !strings.Contains(string(lock), "requires: pdf") {
+		t.Errorf("lock file:\n%s", lock)
+	}
+}
+
+func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/skills}\n    b: {dir: ~/skills/inner}\n    c: {dir: ~/skills/}\n")
+	_, err := config.LoadSkills(root)
+	if err == nil || !strings.Contains(err.Error(), "b: ~/skills/inner overlaps ~/skills of agent a") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}
+
+func TestALeftoverSkillProfilesFileFailsOnlyTheSkills(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skill-profiles.json", `{"claude": {"exclude": []}}`)
+	if _, err := config.Load(root, "dev", config.Linux); err != nil {
+		t.Errorf("Load = %v", err)
+	}
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "skill-profiles.json: is not read any more") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}
+
+func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
+	root := repo(t)
+	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
+	write(t, root, "rig.yaml", rigProfiles+"sync: {commit: [shared]}\nskills:\n  source: shared/skills\n  agents: {claude: {}}\n")
+	_, list := config.Check(root)
+	if !slices.ContainsFunc(list, func(e *config.Error) bool {
+		return strings.HasSuffix(e.Error(), "skills: source: shared/skills is not one of the sync.commit folders (shared), where sync looks for skills")
+	}) {
+		t.Errorf("problems: %v", []*config.Error(list))
+	}
+}
+
+func TestATypeScriptRepoKeepsOnlyTheSkillSourceInRigYAML(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, "rig.yaml", "config: ts\nskills:\n  source: common/agents/skills\n  agents: {claude: {}}\n")
+	if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), "skills: agents: belongs in rig.ts when config is ts; rig.yaml holds only skills.source") {
+		t.Errorf("LoadRig = %v", err)
+	}
+}
+
+func TestAgentFoldersThatDifferOnlyInCaseOverlapWhereCaseIsIgnored(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/Skills}\n    b: {dir: ~/skills/inner}\n")
+	_, err := config.LoadSkills(root)
+	ignoresCase := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
+		t.Errorf("LoadSkills = %v", err)
+	}
+	// The two small sigmas and the capital one are one letter to such a file system.
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/Σ}\n    b: {dir: ~/ς/inner}\n")
+	_, err = config.LoadSkills(root)
+	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
+		t.Errorf("LoadSkills with sigmas = %v", err)
+	}
+}
+
+func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
+	root := repo(t)
+	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "source: shared/skills is not one of the sync.commit folders") {
+		t.Errorf("LoadSkills without agents = %v", err)
+	}
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n  agents: {claude: {}}\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
+		t.Errorf("LoadSkills with an agent = %v", err)
 	}
 }

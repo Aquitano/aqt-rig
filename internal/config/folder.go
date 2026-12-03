@@ -186,6 +186,8 @@ func Check(repo string) (map[string]Plan, Errors) {
 			plans[name] = b.plan
 		}
 	}
+	checkSkills(profiles.Skills, plans, &list)
+	list = append(list, profiles.leftover...)
 	return plans, list
 }
 

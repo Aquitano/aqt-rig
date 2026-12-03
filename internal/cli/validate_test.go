@@ -11,8 +11,8 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
-// A copy of the example repo with a mistake of each kind in rig.yaml, a folder config.yaml, a
-// template and skill-profiles.json.
+// A copy of the example repo with a mistake of each kind in rig.yaml, its skills block, a folder
+// config.yaml and a template.
 func brokenExample(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": t.TempDir(), "USER": "tester"}}
@@ -27,6 +27,11 @@ profiles:
 default: {linux: lin, mac: mca, windows: lin}
 sync:
   brnch: main
+skills:
+  agents:
+    claude: {}
+    agents: {exlude: []}
+  requires: {pdf-tool: pdftotext}
 `)
 	f.write(f.repo, "base/config.yaml", `install:
   - name: git
@@ -41,12 +46,6 @@ after-lnk: []
 clean: ~/.config
 `)
 	f.write(f.repo, "base/gitconfig.template", "[user]\n\tname = {{ user }}\n\temail = {{ GIT_EMAIL }}\n\tformat = {{ GIT_SIGNING_FORMT }}\n")
-	f.write(f.repo, "common/agents/skill-profiles.json", `{
-  "claude": {"exclude": []},
-  "agents": {"exlude": []},
-  "requires": {"pdf-tool": "pdftotext"}
-}
-`)
 	return f
 }
 
@@ -63,13 +62,13 @@ func TestValidateListsEveryProblem(t *testing.T) {
 		"base/config.yaml:11: clean: expected a list",
 		"base/gitconfig.template:3: GIT_EMAIL is not in .env.schema, the built-ins or the vars of profile lin",
 		"base/gitconfig.template:4: GIT_SIGNING_FORMT is not in .env.schema, the built-ins or the vars of profile lin; did you mean GIT_SIGNING_FORMAT?",
-		"common/agents/skill-profiles.json:3: agents: unknown key exlude; did you mean exclude?",
-		"common/agents/skill-profiles.json:4: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
 		"rig.yaml:4: profile mac: os: Mac is none of linux, mac, windows; did you mean mac?",
 		"rig.yaml:5: profile win: include: bsae does not exist; did you mean base?",
 		"rig.yaml:6: default: mac: no profile is called mca; did you mean mac?",
 		"rig.yaml:6: default: windows: profile lin is for linux",
 		"rig.yaml:8: sync: unknown key brnch; did you mean branch?",
+		"rig.yaml:12: skills: agents: agents: unknown key exlude; did you mean exclude?",
+		"rig.yaml:13: skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" || f.err.Len() > 0 {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())
@@ -86,7 +85,7 @@ func TestValidateListsEveryProblem(t *testing.T) {
 	if err := json.Unmarshal(f.out.Bytes(), &problems); err != nil || len(problems) != len(want) {
 		t.Fatalf("--json printed %d problems, %v:\n%s", len(problems), err, f.out.String())
 	}
-	if last := problems[len(problems)-1]; last.File != "rig.yaml" || last.Line != 8 || last.Message != "sync: unknown key brnch; did you mean branch?" {
+	if last := problems[len(problems)-1]; last.File != "rig.yaml" || last.Line != 13 || last.Message != "skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?" {
 		t.Errorf("--json: last problem %+v", last)
 	}
 }
@@ -126,31 +125,43 @@ func TestValidateChecksTheSyntaxOfEveryTemplate(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsSkillProfilesTheLoaderRejects(t *testing.T) {
+func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": t.TempDir(), "USER": "tester"}}
 	if err := os.CopyFS(f.repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
 		t.Fatal(err)
 	}
-	f.write(f.repo, "common/agents/skill-profiles.json", `{
-  "claude": {"exclude": "review"},
-  "agents": {"exclude": ["review",
-    7, null]},
-  "requires": {"pdf-tools": 42, "review": null}
-}
-`)
+	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "rig.yaml", strings.Replace(string(rig), `skills:
+  agents:
+    claude: {}
+    agents: {}
+`, `skills:
+  source: shared/skills
+  agents:
+    claude: {exclude: review}
+    agents: {dir: /etc/skills}
+    opencode: {dir: ~/.editorconfig}
+  requires: {pdf-tools: [pdftotext]}
+`, 1))
+	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
+	f.write(f.repo, "common/agents/skill-profiles.json", `{"claude": {"exclude": []}, "agents": {"exclude": ["pdf-*"]}, "requires": {}}`)
 	want := []string{
-		"common/agents/skill-profiles.json:2: claude: exclude: expected a list of strings",
-		"common/agents/skill-profiles.json:4: agents: exclude: expected a string",
-		"common/agents/skill-profiles.json:5: requires: pdf-tools: expected a string",
+		"common/agents/skill-profiles.json: is not read any more; move agents and requires (agents, claude, requires) into skills in rig.yaml and remove the file",
+		"rig.yaml:11: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
+		"rig.yaml:13: skills: agents: claude: exclude: expected a list",
+		"rig.yaml:14: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
+		"rig.yaml:15: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.yaml:16: skills: requires: pdf-tools: expected a single value",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())
 	}
-	for _, profiles := range []string{`{"claude": {"exclude": "review"}}`, `{"agents": {"exclude": [7]}}`, `{"requires": {"pdf-tools": 42}}`} {
-		f.write(f.repo, "common/agents/skill-profiles.json", profiles)
-		if _, err := skills.Load(f.home, f.repo, func(string) string { return "" }); err == nil {
-			t.Errorf("the loader accepts %s", profiles)
-		}
+	f.write(f.repo, "rig.yaml", string(rig))
+	if _, err := skills.Load(f.home, f.repo, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "skill-profiles.json: is not read any more") {
+		t.Errorf("the loader accepts a leftover skill-profiles.json: %v", err)
 	}
 }
 

@@ -282,4 +282,6 @@ for (const [name, profile] of Object.entries(config.profiles)) {
 }
 
 const files = Object.fromEntries([...loaded].map(([url, source]) => [relative(url), source]).sort());
-stdout.write(JSON.stringify({ files, config: { profiles, default: config.default ?? {}, modules } }));
+const result = { profiles, default: config.default ?? {}, modules };
+if (config.skills) result.skills = config.skills;
+stdout.write(JSON.stringify({ files, config: result }));

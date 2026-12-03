@@ -41,7 +41,7 @@ func newMachine(t *testing.T) *machine {
 		t.Fatal(err)
 	}
 	m := &machine{t: t, home: t.TempDir(), repo: links.Canonical(t.TempDir()), os: system}
-	m.write("rig.yaml", fmt.Sprintf("profiles:\n  main: {os: %[1]s, include: [common]}\n  other: {os: %[1]s, include: [common, extra]}\n", system))
+	m.write("rig.yaml", fmt.Sprintf("profiles:\n  main: {os: %[1]s, include: [common]}\n  other: {os: %[1]s, include: [common, extra]}\nskills: {agents: {agents: {}, claude: {}}}\n", system))
 	m.write("common/config.yaml", `clean: ['~']
 link: {~/.tool.conf: tool.conf}
 generate: {~/.gitconfig: gitconfig.template, ~/.config/app/settings.json: settings.json.template}
@@ -54,7 +54,6 @@ after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.tool.conf" && te
 	m.write("common/gitconfig.template", "[user]\n  name = {{ user }}\n")
 	m.write("common/settings.json.template", settings)
 	m.write("common/agents/skills/alpha/SKILL.md", "# alpha\n")
-	m.write("common/agents/skill-profiles.json", `{"agents": {"exclude": []}, "claude": {"exclude": []}}`)
 	m.write(".gitignore", "out/\n")
 	return m
 }
@@ -906,5 +905,45 @@ func TestAnUnattendedRunNeverRunsTypeScriptAndStopsOnAStaleLockFile(t *testing.T
 	}
 	if m.read(".tool.conf") != "" || m.read("log") != "" {
 		t.Error("a stale lock file changed the machine")
+	}
+}
+
+func TestAnAgentTheConfigNoLongerNamesLosesItsSkillLinksAndNothingElse(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
+		t.Fatalf("the first apply linked no skill for agents: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(m.home, ".agents", "skills", "notes.md"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rig, err := os.ReadFile(filepath.Join(m.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.write("rig.yaml", strings.Replace(string(rig), "skills: {agents: {agents: {}, claude: {}}}", "skills: {agents: {claude: {}}}", 1))
+	m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err == nil {
+		t.Error("the link of an agent the config no longer names stayed")
+	}
+	if m.read(".agents/skills/notes.md") != "mine\n" {
+		t.Error("the retired folder lost a file aqt-rig did not make")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("claude lost its link: %v", err)
+	}
+}
+
+func TestNothingIsRetiredWhenTheSkillsAreRefused(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	rig, err := os.ReadFile(filepath.Join(m.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.write("rig.yaml", strings.Replace(string(rig), "skills: {agents: {agents: {}, claude: {}}}", "skills: {source: elsewhere, agents: {claude: {}}}", 1))
+	_, _ = apply.Run(context.Background(), m.env("main"), apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
+		t.Errorf("a refused skills phase retired a folder: %v", err)
 	}
 }

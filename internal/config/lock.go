@@ -186,7 +186,7 @@ func readLock(repo string, list *Errors) mapping {
 	case status.State == LockStale:
 		*list = append(*list, &Error{Path: path, Message: "is stale: " + status.Why + "; run aqt-rig build or aqt-rig apply, and commit it"})
 	}
-	top, _ := parseMapping(path, data, list, "generated", "profiles", "default", "modules")
+	top, _ := parseMapping(path, data, list, "generated", "profiles", "default", "modules", "skills")
 	return top
 }
 
@@ -226,6 +226,10 @@ func RenderLock(runtime string, files map[string][]byte, evaluated []byte) ([]by
 	if defaults := lookup(top, "default"); defaults != nil && len(defaults.Content) > 0 {
 		ordered(defaults, osNames...)
 		appendPair(body, "default", defaults)
+	}
+	if skills := lookup(top, "skills"); skills != nil && len(skills.Content) > 0 {
+		orderSkills(skills)
+		appendPair(body, "skills", skills)
 	}
 	if modules := lookup(top, "modules"); modules != nil {
 		for _, module := range sortedPairs(modules) {
@@ -370,4 +374,18 @@ func readSource(path string) ([]byte, error) {
 		return data.([]byte), nil
 	}
 	return os.ReadFile(path)
+}
+
+// orderSkills sorts the skills block's agents and requires by name, and each agent's keys.
+func orderSkills(skills *yaml.Node) {
+	ordered(skills, skillKeys...)
+	if agents := lookup(skills, "agents"); agents != nil && agents.Kind == yaml.MappingNode {
+		for _, agent := range sortedPairs(agents) {
+			ordered(agent.value, "dir", "exclude")
+		}
+		*agents = *sortedMapping(agents)
+	}
+	if requires := lookup(skills, "requires"); requires != nil && requires.Kind == yaml.MappingNode {
+		*requires = *sortedMapping(requires)
+	}
 }

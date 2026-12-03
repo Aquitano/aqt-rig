@@ -41,6 +41,21 @@ export interface Profile {
   readonly vars?: Vars;
 }
 
+/** An agent that gets the shared skills, one link per skill in its folder. */
+export interface SkillAgent {
+  /** Its skills folder; ~/.<name>/skills when left out. */
+  readonly dir?: `~/${string}`;
+  /** Glob patterns of skill names it leaves out. */
+  readonly exclude?: readonly string[];
+}
+
+/** Which agent gets which shared skill, and the command a skill needs. Where the skills are is skills.source in rig.yaml. */
+export interface Skills {
+  readonly agents?: { readonly [name: string]: SkillAgent };
+  /** A skill, and the command that must be on the tool path before any agent gets it. */
+  readonly requires?: { readonly [skill in SkillName]?: string };
+}
+
 declare const rigBrand: unique symbol;
 
 /** What rig.ts exports by default. */
@@ -63,6 +78,7 @@ export function module(meta: ImportMeta, spec: ModuleSpec): Module {
 export function rig<const O extends Record<string, OS>>(spec: {
   readonly profiles: { readonly [K in keyof O]: Profile & { readonly os: O[K] } };
   readonly default?: { readonly [S in OS]?: { [K in keyof O]: O[K] extends S ? K : never }[keyof O] };
+  readonly skills?: Skills;
 }): Rig {
   return { [RIG]: true, ...spec } as unknown as Rig;
 }

@@ -3,6 +3,7 @@ package apply
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -30,10 +31,12 @@ func (r *run) skillPlan() *skills.Plan {
 		return nil
 	}
 	if !r.opts.DryRun {
-		for _, err := range skills.Prune(plan) {
+		for _, err := range slices.Concat(skills.Retire(r.before.Skills, plan, r.env.Home, r.env.Repo), skills.Prune(plan)) {
 			r.print(Fail, "skills", err.Error())
 			r.fail("skills")
 		}
+		layout := plan.Layout(r.env.Repo)
+		r.layout = &layout
 	}
 	return &plan
 }
