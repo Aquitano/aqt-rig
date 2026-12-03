@@ -35,8 +35,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, stop, err := g.builtMachine(ctx, sys, true)
-			defer stop()
+			m, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

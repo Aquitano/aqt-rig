@@ -31,6 +31,11 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 			if check {
 				return checkLock(cmd.Context(), rt, p, repo)
 			}
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			changed, err := rt.Build(cmd.Context(), repo)
 			if err != nil {
 				return fail(ExitFailed, err)

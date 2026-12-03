@@ -19,7 +19,9 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 const binary = "/opt/aqt-rig/aqt-rig"
@@ -579,4 +581,29 @@ func mustRead(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// A run that writes takes the run lock before it builds a stale lock file, so it never changes
+// the lock file under a running sync.
+func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts")
+	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
+	before := mustRead(t, filepath.Join(dir, config.LockFile))
+	held, err := lock.Take(sync.LockFile(state.Open(f.home)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	for _, args := range [][]string{{"apply"}, {"init", "--no-timer"}, {"build"}} {
+		f.err.Reset()
+		f.expect(1, append([]string{"--repo", dir}, args...)...)
+		if !strings.Contains(f.err.String(), "another aqt-rig run is in progress") {
+			t.Errorf("%s while a sync runs:\n%s", args[0], f.err.String())
+		}
+	}
+	if mustRead(t, filepath.Join(dir, config.LockFile)) != before {
+		t.Error("a run that waited for the lock built rig.lock.yaml")
+	}
 }
