@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,3 +115,24 @@ func TestTheExampleRepoHoldsWhatBuildWrites(t *testing.T) {
 		t.Errorf("%s is %s (%s); run aqt-rig --repo examples/config-repo-ts build", config.LockFile, status.State, status.Why)
 	}
 }
+
+// testdata/mistakes holds a file of mistakes and what tsc says about each, so a change to the
+// helpers that weakens an error shows in errors.txt.
+func TestTypeScriptReportsEachMistake(t *testing.T) {
+	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
+		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc on testdata/mistakes")
+	}
+	dir := filepath.Join("testdata", "mistakes")
+	cmd := exec.Command("tsc", "-p", ".", "--pretty", "false")
+	cmd.Dir = dir
+	got, _ := cmd.Output()
+	want, err := os.ReadFile(filepath.Join(dir, "errors.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if norm(string(got)) != norm(string(want)) {
+		t.Errorf("tsc printed:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func norm(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
