@@ -10,6 +10,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -460,19 +461,26 @@ func collectSkills(env Env) Skills {
 	if err != nil {
 		return Skills{Error: err.Error()}
 	}
+	actions := map[string]links.Action{}
+	for _, e := range links.Plan(links.Input{Home: env.Home, Repo: env.Repo, Want: plan.Wants(env.Home)}) {
+		actions[e.Path] = e.Action
+	}
 	var s Skills
 	for _, agent := range plan.Agents {
 		a := Agent{Name: agent.Name, Dir: agent.Dir, Blocked: agent.Blocked}
 		for _, skill := range agent.Skills {
 			switch skill.Status {
-			case skills.Linked:
-				a.Linked++
 			case skills.Link:
-				a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: NotYet})
+				switch actions[filepath.Clean(skill.Path)] {
+				case links.InPlace:
+					a.Linked++
+				case links.InTheWay:
+					a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: InTheWay})
+				case links.Create, links.Relink, links.SourceMissing, links.RemoveDead, links.RemoveStale:
+					a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: NotYet})
+				}
 			case skills.CommandMissing:
 				a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: CommandMissing, Command: skill.Command})
-			case skills.InTheWay:
-				a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: InTheWay})
 			case skills.Excluded:
 			}
 		}

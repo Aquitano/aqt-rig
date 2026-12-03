@@ -240,7 +240,7 @@ func describeNotLinked(agent string, n NotLinked) string {
 	case CommandMissing:
 		return fmt.Sprintf("%s (command %s not on PATH)", n.Skill, n.Command)
 	case InTheWay:
-		return fmt.Sprintf("%s for %s (a real folder is in the way)", n.Skill, agent)
+		return fmt.Sprintf("%s for %s (something else is in the way)", n.Skill, agent)
 	case NotYet:
 		return fmt.Sprintf("%s for %s (the next apply links it)", n.Skill, agent)
 	}

@@ -254,11 +254,93 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	if !slices.Contains(report.Failed, "gitconfig") {
 		t.Errorf("a file waiting for a value did not fail: %v", report.Failed)
 	}
-	if m.read(".tool.conf") != "mine\n" || !slices.Contains(report.Failed, "~/.tool.conf") {
+	if m.read(".tool.conf") != "mine\n" || slices.Contains(report.Failed, "~/.tool.conf") {
 		t.Errorf("file %q, failed %v", m.read(".tool.conf"), report.Failed)
 	}
-	if fileExists(filepath.Join(m.home, "log")) && strings.Contains(m.read("log"), "after") {
-		t.Error("after-link steps ran although linking failed")
+	if !m.printed("~/.tool.conf: a real file is in the way, kept") {
+		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// confirmer answers every question with yes and keeps them.
+type confirmer struct{ asked []string }
+
+func (c *confirmer) ReadLine(context.Context, string) (string, error) { return "", io.EOF }
+
+func (c *confirmer) ReadSecret(context.Context, string) (string, error) { return "", io.EOF }
+
+func (c *confirmer) Confirm(_ context.Context, question string) (bool, error) {
+	c.asked = append(c.asked, question)
+	return true, nil
+}
+
+func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	old := t.TempDir()
+	for _, file := range []string{"tool.conf", "skills/alpha/SKILL.md"} {
+		path := filepath.Join(old, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, target := range map[string]string{".tool.conf": "tool.conf", ".claude/skills/alpha": "skills/alpha"} {
+		path = filepath.Join(m.home, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(old, filepath.FromSlash(target)), path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(m.home, ".agents", "skills", "alpha"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, old)
+
+	report := m.apply(apply.Options{DryRun: true})
+	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("claude: in the way, kept: alpha (a link to ") || !m.printed("agents: in the way, kept: alpha (a real folder)") {
+		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
+	}
+	report = m.apply(apply.Options{Unattended: true})
+	if len(report.Failed) > 0 || m.read(".tool.conf") != "old\n" {
+		t.Errorf("unattended: failed %v, tool.conf %q", report.Failed, m.read(".tool.conf"))
+	}
+
+	env := m.env("main")
+	yes := &confirmer{}
+	env.Prompter = yes
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "3 paths are in the way") || !strings.Contains(yes.asked[0], "deletes 1 real file or folder") {
+		t.Errorf("questions: %q", yes.asked)
+	}
+	if m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" || m.read(".agents/skills/alpha/SKILL.md") != "# alpha\n" {
+		t.Error("what was in the way was not replaced")
+	}
+	if after := snapshot(t, old); !reflect.DeepEqual(before, after) {
+		t.Error("replacing the links changed the folder they pointed into")
+	}
+}
+
+func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.write("common/settings.json.template", `{"model": "draft", "theme": "dark"}`)
+	report := m.apply(apply.Options{Unattended: true})
+	if len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	st, _ := state.Open(m.home).Load()
+	if m.read(".tool.conf") != "tool\n" || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
+		t.Errorf("tool.conf %q, records %v", m.read(".tool.conf"), st.Links)
 	}
 }
 

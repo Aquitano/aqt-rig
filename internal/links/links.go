@@ -19,10 +19,10 @@ const (
 	Create Action = iota
 	// InPlace is a link that already points at its source.
 	InPlace
-	// Relink replaces a link that points elsewhere or nowhere.
+	// Relink replaces a link aqt-rig recorded, a dead link, or a link into the repo.
 	Relink
-	// InTheWay is a real file or folder where a link should go. It is replaced only when
-	// someone at a terminal says so.
+	// InTheWay is anything else where a link should go: a link to somewhere else, a real file
+	// or a real folder. It is replaced only when someone at a terminal says so.
 	InTheWay
 	// SourceMissing is a link whose source does not exist in the repo.
 	SourceMissing
@@ -50,6 +50,64 @@ type Entry struct {
 	Path   string
 	// Source is absolute. Removals have none.
 	Source string
+	// Found is what is in the way, for InTheWay.
+	Found Found
+}
+
+// Kind is what Inspect finds at a path.
+type Kind int
+
+const (
+	// Nothing is at the path.
+	Nothing Kind = iota
+	// Replaceable is a link aqt-rig recorded, a dead link, or a link into the repo.
+	Replaceable
+	// OtherLink is a link to somewhere outside the repo.
+	OtherLink
+	RealFile
+	RealFolder
+)
+
+// Found is what is at a path: its kind and, for a link, where it points.
+type Found struct {
+	Kind   Kind
+	Target string
+}
+
+func (f Found) String() string {
+	switch f.Kind {
+	case OtherLink:
+		return "a link to " + f.Target
+	case RealFile:
+		return "a real file"
+	case RealFolder:
+		return "a real folder"
+	case Replaceable:
+		return "a link aqt-rig replaces"
+	case Nothing:
+		return "nothing"
+	}
+	return "unknown"
+}
+
+// Inspect says what is at path. Anything but Nothing and Replaceable is in the way of a link
+// or file aqt-rig puts there.
+func Inspect(path, repo string, recorded map[string]bool) Found {
+	info, err := os.Lstat(path)
+	switch {
+	case err != nil:
+		return Found{Kind: Nothing}
+	case !IsLink(info) && info.IsDir():
+		return Found{Kind: RealFolder}
+	case !IsLink(info):
+		return Found{Kind: RealFile}
+	}
+	target, _ := Target(path)
+	_, statErr := os.Stat(path)
+	if recorded[filepath.Clean(path)] || statErr != nil || Within(target, Canonical(repo)) {
+		return Found{Kind: Replaceable, Target: target}
+	}
+	return Found{Kind: OtherLink, Target: target}
 }
 
 type Input struct {
@@ -60,6 +118,14 @@ type Input struct {
 	Clean []string
 	// Recorded are the links apply made before.
 	Recorded []state.Link
+}
+
+func recordedPaths(links []state.Link) map[string]bool {
+	paths := map[string]bool{}
+	for _, link := range links {
+		paths[filepath.Clean(link.Path)] = true
+	}
+	return paths
 }
 
 // Plan decides what to do at every path. It changes nothing.
@@ -90,36 +156,37 @@ func Plan(in Input) []Entry {
 			add(Entry{Action: RemoveStale, Target: display(path, in.Home), Path: path})
 		}
 	}
+	recorded := recordedPaths(in.Recorded)
 	for _, want := range in.Want {
-		source := filepath.Join(repo, filepath.FromSlash(want.Source))
-		add(Entry{Action: decide(want, source), Target: want.Target, Path: filepath.Clean(want.Path), Source: source})
+		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source))}
+		e.Action, e.Found = decide(want, e.Source, repo, recorded)
+		add(e)
 	}
 	return entries
 }
 
-func decide(want Want, source string) Action {
+func decide(want Want, source, repo string, recorded map[string]bool) (Action, Found) {
 	if !want.Pending && !Exists(source) {
-		return SourceMissing
-	}
-	info, err := os.Lstat(want.Path)
-	if err != nil {
-		return Create
-	}
-	if IsLink(info) {
-		if target, _ := Target(want.Path); SamePath(target, source) || sameFile(want.Path, source) {
-			return InPlace
-		}
-		return Relink
+		return SourceMissing, Found{}
 	}
 	// A real path that is the source itself, because a folder above it links into the repo.
 	// Replacing it would delete the source.
-	if sameFile(want.Path, source) {
-		return InPlace
+	if target, isLink := Target(want.Path); isLink && SamePath(target, source) || sameFile(want.Path, source) {
+		return InPlace, Found{}
 	}
-	if want.Moved {
-		return Create
+	found := Inspect(want.Path, repo, recorded)
+	switch found.Kind {
+	case Nothing:
+		return Create, found
+	case Replaceable:
+		return Relink, found
+	case RealFile, RealFolder:
+		if want.Moved {
+			return Create, found
+		}
+	case OtherLink:
 	}
-	return InTheWay
+	return InTheWay, found
 }
 
 func sameFile(a, b string) bool {
@@ -151,8 +218,8 @@ func display(path, home string) string {
 	return path
 }
 
-// Result is an entry after execution. Replaced is set when someone agreed to replace a
-// real file that was in the way.
+// Result is an entry after execution. Replaced is set when someone agreed to replace what was
+// in the way.
 type Result struct {
 	Entry
 	Replaced bool
@@ -164,21 +231,28 @@ func (r Result) Failed() bool {
 	switch r.Action {
 	case SourceMissing:
 		return true
-	case InTheWay:
-		return !r.Replaced || r.Err != nil
-	case Create, InPlace, Relink, RemoveDead, RemoveStale:
+	case Create, InPlace, Relink, InTheWay, RemoveDead, RemoveStale:
 		return r.Err != nil
 	}
 	return r.Err != nil
 }
 
-// Confirm asks whether to replace a real file that is in the way. It is nil without a terminal.
-type Confirm func(Entry) (bool, error)
-
 var errSourceMissing = errors.New("source missing")
 
-// Execute carries out a plan.
-func Execute(entries []Entry, confirm Confirm) []Result {
+// InTheWayOf lists the entries whose path holds something in the way.
+func InTheWayOf(entries []Entry) []Entry {
+	var found []Entry
+	for _, e := range entries {
+		if e.Action == InTheWay {
+			found = append(found, e)
+		}
+	}
+	return found
+}
+
+// Execute carries out a plan. What is in the way is replaced only when replace is set, which
+// someone at a terminal decides.
+func Execute(entries []Entry, replace bool) []Result {
 	results := make([]Result, 0, len(entries))
 	for _, e := range entries {
 		result := Result{Entry: e}
@@ -191,22 +265,29 @@ func Execute(entries []Entry, confirm Confirm) []Result {
 		case Relink:
 			result.Err = errors.Join(os.Remove(e.Path), link(e))
 		case InTheWay:
-			if confirm == nil {
-				break
+			if replace {
+				result.Replaced = true
+				result.Err = errors.Join(Remove(e.Path, e.Found), link(e))
 			}
-			ok, err := confirm(e)
-			if err != nil || !ok {
-				result.Err = err
-				break
-			}
-			result.Replaced = true
-			result.Err = errors.Join(os.RemoveAll(e.Path), link(e))
 		case RemoveDead, RemoveStale:
 			result.Err = os.Remove(e.Path)
 		}
 		results = append(results, result)
 	}
 	return results
+}
+
+// Remove deletes what was found at path: a link itself, never what it points to, or a real file
+// or folder with everything in it.
+func Remove(path string, found Found) error {
+	switch found.Kind {
+	case RealFile, RealFolder:
+		return os.RemoveAll(path)
+	case Replaceable, OtherLink:
+		return os.Remove(path)
+	case Nothing:
+	}
+	return nil
 }
 
 func link(e Entry) error {

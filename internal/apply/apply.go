@@ -179,14 +179,21 @@ func (r *run) install() error {
 	return nil
 }
 
-// link makes the config's links and the skill links as one phase. The records of links at
-// generated files' targets carry over to the generate phase, which owns them.
+// link makes the config's links and the skill links as one phase, with one question for
+// everything in their way. The records of links at generated files' targets carry over to the
+// generate phase, which owns them. Skill links are never recorded.
 func (r *run) link() error {
 	recorded, carried := r.splitRecorded()
-	results := r.links(r.configWants(), true, recorded)
-	made := append(links.Made(results, recorded), carried...)
+	skillPlan := r.skillPlan()
+	wants := r.configWants()
+	if skillPlan != nil {
+		wants = append(wants, skillPlan.Wants(r.env.Home)...)
+	}
+	files, skillLinks := splitSkills(r.links(wants, true, recorded, true), skillPlan)
+	made := append(links.Made(files, recorded), carried...)
 	r.made = &made
-	r.skills()
+	r.reportLinks(files)
+	r.reportSkills(skillPlan, skillLinks)
 	return nil
 }
 
@@ -209,7 +216,8 @@ func (r *run) generate() error {
 	}
 	outcomes := r.generated()
 	_, recorded := r.splitRecorded()
-	results := r.links(r.generatedWants(outcomes), false, recorded)
+	results := r.links(r.generatedWants(outcomes), false, recorded, false)
+	r.reportLinks(results)
 	targets := r.generatedPaths()
 	made := slices.DeleteFunc(slices.Clone(*r.made), func(link state.Link) bool { return targets[filepath.Clean(link.Path)] })
 	made = append(made, links.Made(results, recorded)...)
@@ -217,8 +225,14 @@ func (r *run) generate() error {
 	return nil
 }
 
+// skillsOnly links skills and nothing else, and leaves the link records alone.
 func (r *run) skillsOnly() error {
-	r.skills()
+	skillPlan := r.skillPlan()
+	if skillPlan == nil {
+		return nil
+	}
+	_, skillLinks := splitSkills(r.links(skillPlan.Wants(r.env.Home), false, nil, true), skillPlan)
+	r.reportSkills(skillPlan, skillLinks)
 	return nil
 }
 

@@ -138,6 +138,8 @@ Each direct subfolder of `common/agents/skills` holding a regular `SKILL.md` is 
 
 Every top-level key except `requires` is an agent name. `exclude` lists glob patterns of skill names to skip. `requires` maps a skill name to a command that must exist on the extended tool path before `apply` links it.
 
+Skill links and the links of `link:` follow one rule. A link `aqt-rig` recorded, a dead link, or a link into this repository is replaced. Anything else at the path is in the way: a link to another folder, such as an old dotfiles checkout, a real file, or a real folder. `apply` reports it and, at a terminal, asks once per run whether to replace everything in the way. Without a terminal it is kept, and it never makes `apply` fail.
+
 ## Templates and secrets
 
 Templates support `{{ name }}`, `{{ name|default }}`, and whole-line `{{ if os == "windows" }}`, `{{ elif os == "mac" }}`, `{{ else }}`, and `{{ end }}`.
