@@ -15,7 +15,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>]
+aqt-rig new [<dir>] [--config yaml|ts] [--runtime-install auto|ask|never] [--secrets sops|none]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
 aqt-rig sync [--dry-run] [--no-push]
@@ -138,6 +138,8 @@ runtime: {use: deno@2.9.8, install: auto}   # auto, ask or never
 ## `aqt-rig new`
 
 Writes the example config repository from `examples/config-repo` into `<dir>`, or into the checkout `init` would use, and runs `git init` there on the `sync.branch` of its `rig.yaml`. It refuses a folder that exists and is not empty. It commits nothing: the first commit and the remote are the owner's, and `init` takes over from there. Until the owner adds a remote, the repo is local only, and `sync` keeps it that way without complaint.
+
+At a terminal it asks, for each of these without a flag, whether to write the profiles in YAML or TypeScript, for TypeScript whether mise may install the runtime (`runtime.install`), and whether shared values come from SOPS or nowhere; without a terminal it takes `yaml`, `auto` and `sops`. TypeScript writes `examples/config-repo-ts`, whose `rig.lock.yaml` is committed, so the new repo applies before any runtime is installed. `none` leaves the `@setValuesBulk` header out of `.env.schema`.
 
 ## `aqt-rig init`
 
