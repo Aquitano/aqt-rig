@@ -402,7 +402,11 @@ func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t 
 	if err := os.Unsetenv(gitDir); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "aqt-rig init with --repo naming this folder") {
+	next := "next     cd " + dir + "\n" +
+		"         aqt-rig apply --dry-run  shows what would change on this machine, and changes nothing\n" +
+		"         aqt-rig init             sets this machine up, remembers this repo, and turns the hourly timer on\n" +
+		"         the first commit is yours to make, and a remote is optional\n"
+	if !strings.HasSuffix(out, next) {
 		t.Errorf("new does not say what comes next:\n%s", out)
 	}
 	written := snapshot(t, dir)

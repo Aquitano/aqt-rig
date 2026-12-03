@@ -82,11 +82,10 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitUsage, err)
 			}
-			repo, _, err := g.destination(sys)
+			dir, _, err := g.destination(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			dir := repo
 			if len(args) == 1 {
 				if dir, err = filepath.Abs(config.ExpandHome(filepath.ToSlash(args[0]), sys.Home)); err != nil {
 					return fail(ExitFailed, err)
@@ -109,11 +108,9 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			}
 			p := g.printer(sys)
 			p.line(apply.OK, "new", "example config repository in "+dir+", branch "+branch)
-			next := "commit it, push it to a private remote, then run aqt-rig init"
-			if g.repo != "" || dir != repo {
-				next += " with --repo naming this folder"
+			for i, line := range nextSteps(sys, dir) {
+				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
-			p.line(apply.Info, "next", next)
 			return nil
 		},
 	}
@@ -188,4 +185,33 @@ func choose[T ~string](choice *T, value string, options ...T) error {
 	}
 	*choice = T(value)
 	return nil
+}
+
+// nextSteps are the commands to type after new. Without AQT_RIG_REPO, the current folder picks
+// the repo.
+func nextSteps(sys *System, dir string) []string {
+	var lines []string
+	if !config.SameFolder(sys.Dir, dir) {
+		lines = append(lines, "cd "+quoteSpaces(dir))
+	}
+	repo := ""
+	if sys.Getenv("AQT_RIG_REPO") != "" {
+		repo = " --repo " + quoteSpaces(dir)
+	}
+	commands := [][2]string{
+		{"aqt-rig apply --dry-run" + repo, "shows what would change on this machine, and changes nothing"},
+		{"aqt-rig init" + repo, "sets this machine up, remembers this repo, and turns the hourly timer on"},
+	}
+	width := len(commands[0][0])
+	for _, c := range commands {
+		lines = append(lines, fmt.Sprintf("%-*s  %s", width, c[0], c[1]))
+	}
+	return append(lines, "the first commit is yours to make, and a remote is optional")
+}
+
+func quoteSpaces(path string) string {
+	if strings.ContainsRune(path, ' ') {
+		return `"` + path + `"`
+	}
+	return path
 }
