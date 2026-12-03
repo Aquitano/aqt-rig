@@ -3,6 +3,7 @@ package rigts
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,5 +58,23 @@ func TestMiseTomlPinsTheNodeAqtRigRuns(t *testing.T) {
 	want := `node = "` + strings.TrimPrefix(config.DefaultRuntime, "node@") + `"`
 	if !strings.Contains(string(data), want) {
 		t.Errorf("mise.toml does not pin %s", want)
+	}
+}
+
+func TestAPathOfThisMachineEndsAtAPathBoundary(t *testing.T) {
+	for value, leaks := range map[string]bool{
+		"/tmp/rig":                    true,
+		"/tmp/rig/base":               true,
+		`\TMP\Rig\base`:               true,
+		"cd /tmp/rig && make":         true,
+		"/tmp/rig-cache and /tmp/rig": true,
+		"/tmp/rig-cache":              false,
+		"/tmp/rig.bak/x":              false,
+		"/tmp/rigs":                   false,
+	} {
+		evaluated, _ := json.Marshal(map[string]string{"LEAK": value})
+		if got := machinePath(evaluated, "/tmp/rig", "") != ""; got != leaks {
+			t.Errorf("%q: a path of this machine = %v, want %v", value, got, leaks)
+		}
 	}
 }

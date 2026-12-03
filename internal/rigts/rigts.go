@@ -21,6 +21,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -301,7 +303,7 @@ func machinePath(evaluated json.RawMessage, repo, home string) string {
 		case string:
 			text := strings.ToLower(strings.ReplaceAll(v, "\\", "/"))
 			for _, p := range paths {
-				if found == "" && strings.Contains(text, p) {
+				if found == "" && holdsPath(text, p) {
 					found = v
 				}
 			}
@@ -318,6 +320,21 @@ func machinePath(evaluated json.RawMessage, repo, home string) string {
 	}
 	walk(value)
 	return found
+}
+
+// holdsPath says whether text holds path as a whole path or as the start of one, so /tmp/rig
+// holds /tmp/rig/base but not /tmp/rig-cache.
+func holdsPath(text, path string) bool {
+	for rest := text; ; {
+		i := strings.Index(rest, path)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(path):]
+		if next, _ := utf8.DecodeRuneInString(rest); rest == "" || !unicode.IsLetter(next) && !unicode.IsDigit(next) && !strings.ContainsRune("-_.", next) {
+			return true
+		}
+	}
 }
 
 // evaluatedFiles decodes the bytes Node evaluated, and fails when a file on disk no longer has
