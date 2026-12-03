@@ -22,7 +22,9 @@ function refuse(what, hint = "") {
 
 // Every file rig.ts loads, which the lock file hashes. Only TypeScript and JavaScript files and
 // JSON inside the repo load; a package, a URL, a built-in module and anything else is refused.
-const loaded = new Set();
+// The bytes of each file as Node evaluated them, so the lock file hashes what ran, not what is
+// on disk after a save during the build.
+const loaded = new Map();
 const allowed = /\.(ts|mts|js|mjs|json)$/;
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -38,8 +40,9 @@ registerHooks({
     return resolved;
   },
   load(url, context, nextLoad) {
-    loaded.add(url);
-    return nextLoad(url, context);
+    const result = nextLoad(url, context);
+    loaded.set(url, result.source == null ? null : Buffer.from(result.source).toString("base64"));
+    return result;
   },
 });
 
@@ -138,7 +141,7 @@ if (!config || !config[RIG]) {
 // A module is named after the file and the export that hold it, such as common/rig.ts#git.
 // One that is not exported is named after its file and its place among that file's modules.
 const names = new Map();
-for (const url of [...loaded].sort()) {
+for (const url of [...loaded.keys()].sort()) {
   if (!/\.(ts|mts|js|mjs)$/.test(url)) continue;
   const exports = await import(url);
   for (const [name, value] of Object.entries(exports)) {
@@ -186,5 +189,5 @@ for (const [name, profile] of Object.entries(config.profiles)) {
   profiles[name] = { ...rest, include: include(use) };
 }
 
-const files = [...loaded].map(relative).sort();
+const files = Object.fromEntries([...loaded].map(([url, source]) => [relative(url), source]).sort());
 stdout.write(JSON.stringify({ files, config: { profiles, default: config.default ?? {}, modules } }));

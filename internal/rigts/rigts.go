@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,8 +89,8 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
 		return nil, err
 	}
 	var result struct {
-		Files  []string        `json:"files"`
-		Config json.RawMessage `json:"config"`
+		Files  map[string]*string `json:"files"`
+		Config json.RawMessage    `json:"config"`
 	}
 	if err := json.Unmarshal(out, &result); err != nil {
 		return nil, fmt.Errorf("read what rig.ts evaluated to: %w", err)
@@ -97,11 +98,9 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
 	if leak := machinePath(result.Config, repo, rt.Home); leak != "" {
 		return nil, fmt.Errorf("rig.ts put %q, a path of this machine, into its result, so the lock file would differ on every machine; write paths relative to the module, or under ~/", leak)
 	}
-	contents := map[string][]byte{}
-	for _, file := range result.Files {
-		if contents[file], err = os.ReadFile(filepath.Join(repo, filepath.FromSlash(file))); err != nil {
-			return nil, err
-		}
+	contents, err := evaluatedFiles(repo, result.Files)
+	if err != nil {
+		return nil, err
 	}
 	return config.RenderLock(rig.Runtime.Use, contents, result.Config)
 }
@@ -316,4 +315,33 @@ func machinePath(evaluated json.RawMessage, repo, home string) string {
 	}
 	walk(value)
 	return found
+}
+
+// evaluatedFiles decodes the bytes Node evaluated, and fails when a file on disk no longer has
+// them, since a lock file must not pair one version's result with another's hash.
+func evaluatedFiles(repo string, files map[string]*string) (map[string][]byte, error) {
+	contents := map[string][]byte{}
+	for file, encoded := range files {
+		disk, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
+		if err != nil {
+			return nil, err
+		}
+		if encoded == nil {
+			contents[file] = disk
+			continue
+		}
+		ran, err := base64.StdEncoding.DecodeString(*encoded)
+		if err != nil {
+			return nil, fmt.Errorf("read what rig.ts loaded: %w", err)
+		}
+		if !bytes.Equal(normalize(ran), normalize(disk)) {
+			return nil, fmt.Errorf("%s changed while rig.ts ran; build again", file)
+		}
+		contents[file] = ran
+	}
+	return contents, nil
+}
+
+func normalize(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 }
