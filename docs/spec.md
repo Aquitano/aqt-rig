@@ -135,7 +135,7 @@ A `rig.lock.yaml` at the repo root with `lock: local` and a `.rig/rig.lock.yaml`
 Switching an existing repo:
 
 - To `local`: set `lock: local`, run `git rm rig.lock.yaml`, remove the `rig.lock.yaml` line from `.gitattributes`, run `aqt-rig build`, and commit. Each other machine's next sync takes the commit, which deletes its `rig.lock.yaml`, and then builds `.rig/rig.lock.yaml` as above, or holds back until it has a runtime. The merge driver that earlier runs wrote into a clone's git config stays there unused.
-- To `committed`: set `lock: committed`, run `aqt-rig build`, add `rig.lock.yaml merge=aqt-rig-lock` to `.gitattributes`, and commit `rig.lock.yaml` with both. `build`, `init` and an `apply` at a terminal delete the `.rig/rig.lock.yaml` local mode left on their machine, since nothing reads it any more, and say so; until one of them runs on a machine, `validate` names it there.
+- To `committed`: set `lock: committed`, run `aqt-rig build`, add `rig.lock.yaml merge=aqt-rig-lock` to `.gitattributes`, and commit `rig.lock.yaml` with both. `build`, `init` and a real `apply` delete the `.rig/rig.lock.yaml` local mode left on their machine, since nothing reads it any more, and say so; until one of them runs on a machine, `validate` names it there.
 
 ### Modules
 

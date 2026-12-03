@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
@@ -591,5 +593,73 @@ func Test_s30_rebuilt_lock_in_the_way(t *testing.T) {
 	predicted = m.mac.syncWith(sync.Options{DryRun: true})
 	if result := m.mac.sync(); result.State != state.SyncBlocked || predicted.State != state.SyncBlocked {
 		t.Errorf("an untracked lock file in the way blocks, and the dry run says so: %s, predicted %s", reason(result), reason(predicted))
+	}
+}
+
+func Test_s31_local_lock(t *testing.T) {
+	w := localTypeScript(t)
+	pc, mac, dev := w.pc, w.mac, w.devbox
+	dev.noRuntime = true
+	system, _ := config.CurrentOS()
+	fresh := func(m *machine) bool {
+		status, err := config.CheckLock(m.repo)
+		return err == nil && status.State == config.LockFresh
+	}
+	linked := func(m *machine) bool {
+		_, err := os.Lstat(m.homeFile("a.conf"))
+		return err == nil
+	}
+	pc.sync()
+	mac.sync()
+	if !fresh(mac) || !mac.exists(config.LocalLockFile) || !linked(mac) || len(mac.state().Apply.HeldBack) > 0 {
+		t.Errorf("a machine with a runtime builds its own lock file and applies: %+v\n%s", mac.state().Apply, strings.Join(mac.lines, "\n"))
+	}
+	if tracked := pc.git("ls-files", "--", config.LocalLockFile, config.LockFile); tracked != "" {
+		t.Errorf("the lock file is never tracked: %s", tracked)
+	}
+
+	pc.write("rig.ts", "// profiles from pc\n\n\n\n// the end\n")
+	pc.commitAll("feat: rig.ts on pc")
+	pc.git("push", "-q", "origin", "main")
+	mac.write("mods/b.ts", "export const b = 2;\n")
+	mac.commitAll("feat: module on mac")
+	result := mac.sync()
+	if result.State != state.SyncOK || !strings.Contains(mac.read("rig.ts"), "from pc") || !strings.Contains(mac.read("mods/b.ts"), "b = 2") {
+		t.Errorf("config edits on two machines merge with plain git: %s", reason(result))
+	}
+	if !fresh(mac) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
+		t.Errorf("the merged sources are built and applied: %+v", result.Apply)
+	}
+	mac.git("push", "-q", "origin", "main")
+	result = pc.sync()
+	if !fresh(pc) || pc.read(config.LocalLockFile) != mac.read(config.LocalLockFile) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
+		t.Errorf("the other machine takes the merge and builds the same lock file: %+v", result.Apply)
+	}
+
+	result = dev.sync()
+	want := ".rig/rig.lock.yaml is missing and could not be built here: node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml"
+	if result.Apply == nil || result.Apply.Stale != want || !slices.Equal(result.Apply.HeldBack, []string{config.LocalLockFile}) || linked(dev) || len(result.Apply.Failed) > 0 {
+		t.Errorf("without a runtime the apply holds back with the reason and applies nothing: %+v", result.Apply)
+	}
+	collected, err := status.Collect(context.Background(), status.Env{Home: dev.home, Repo: dev.repo, OS: system, Profile: "main", Getenv: os.Getenv, Now: time.Now, Brief: true})
+	if line := status.Brief(collected, time.Now()); err != nil || line != "aqt-rig: "+want {
+		t.Errorf("status --brief says why: %q %v", line, err)
+	}
+	if again := dev.sync(); again.Apply == nil || again.Apply.Stale != want {
+		t.Errorf("every sync tries the build again: %+v", again.Apply)
+	}
+	dev.noRuntime = false
+	if result := dev.sync(); !fresh(dev) || !linked(dev) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
+		t.Errorf("once a runtime is there, the next sync builds and applies: %+v", result.Apply)
+	}
+
+	stale := mac.read(config.LocalLockFile)
+	mac.write("mods/b.ts", "export const b = 3; // half edited\n")
+	pc.write("rig.ts", "// profiles from pc again\n\n\n\n// the end\n")
+	pc.commitAll("feat: rig.ts on pc again")
+	pc.git("push", "-q", "origin", "main")
+	result = mac.sync()
+	if mac.read(config.LocalLockFile) != stale || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "mods/b.ts") {
+		t.Errorf("an uncommitted edit of the TypeScript holds back without a build: %+v", result.Apply)
 	}
 }

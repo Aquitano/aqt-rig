@@ -19,6 +19,8 @@ type Rig struct {
 	// rig.lock.yaml it generates.
 	Config  Format
 	Runtime Runtime
+	// Lock says where a TypeScript repo's lock file lives.
+	Lock    LockMode
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
 	// SkillSource is skills.source: the folder whose folders with a SKILL.md are the shared
@@ -54,6 +56,29 @@ const (
 	// InstallNever uses only a runtime that is installed.
 	InstallNever InstallPolicy = "never"
 )
+
+// LockMode says whether a TypeScript repo commits its lock file or each machine builds its own.
+type LockMode string
+
+const (
+	// LockCommitted commits rig.lock.yaml at the repo root, so unattended runs never build.
+	LockCommitted LockMode = "committed"
+	// LockLocal keeps the lock file in the gitignored .rig folder, and unattended runs build it.
+	LockLocal LockMode = "local"
+)
+
+// LocalLockFile is where a repo with lock: local keeps its lock file.
+const LocalLockFile = ".rig/" + LockFile
+
+// LockPath is the slash path of the lock file every command reads, relative to the repo.
+func (r Rig) LockPath() string {
+	switch r.Lock {
+	case LockLocal:
+		return LocalLockFile
+	case LockCommitted:
+	}
+	return LockFile
+}
 
 // DefaultRuntime is the runtime a TypeScript repo that names none uses.
 const DefaultRuntime = "node@26.14.0"
@@ -106,6 +131,7 @@ func DefaultRig() Rig {
 		Config:      YAML,
 		SkillSource: DefaultSkillSource,
 		Runtime:     Runtime{Use: DefaultRuntime, Install: InstallAuto},
+		Lock:        LockCommitted,
 		Sync: SyncSettings{
 			Branch:   "main",
 			Every:    time.Hour,
@@ -121,7 +147,7 @@ const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold. LoadRig leaves profiles, default and modules to
 // LoadProfiles, so a broken profile stops only what needs a profile.
-var rigKeys = []string{"config", "runtime", "sync", "upgrade", "profiles", "default", "modules", "skills"}
+var rigKeys = []string{"config", "runtime", "lock", "sync", "upgrade", "profiles", "default", "modules", "skills"}
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
 // missing key.
@@ -148,6 +174,16 @@ func readRig(repo string, list *Errors) Rig {
 		}
 	}
 	readRuntime(p.in("runtime"), top["runtime"], &rig.Runtime)
+	if mode, ok := p.in("lock").text(top["lock"]); ok {
+		rig.Lock = LockMode(mode)
+		known := []string{string(LockCommitted), string(LockLocal)}
+		switch {
+		case !slices.Contains(known, mode):
+			p.in("lock").add(top["lock"], "%s is neither %s nor %s%s", mode, LockCommitted, LockLocal, Suggest(mode, known))
+		case rig.Config != TypeScript:
+			p.in("lock").add(top["lock"], "says where %s lives, so it needs config: ts", LockFile)
+		}
+	}
 	if rig.Config == TypeScript {
 		for _, key := range []string{"profiles", "default", "modules"} {
 			if top[key] != nil {

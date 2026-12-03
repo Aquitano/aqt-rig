@@ -14,6 +14,8 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
 func buildCommand(sys *System, g *globals) *cobra.Command {
@@ -29,6 +31,10 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 			}
 			p := g.printer(sys)
 			rt := runtimeFor(cmd.Context(), sys, p)
+			rig, _ := config.LoadRig(repo)
+			if check && rig.Lock == config.LockLocal {
+				return checkLocal(cmd.Context(), sys, rt, p, repo)
+			}
 			if check {
 				return checkLock(cmd.Context(), rt, p, repo)
 			}
@@ -37,17 +43,18 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			defer func() { _ = held.Release() }()
-			if rig, err := config.LoadRig(repo); err == nil && rig.Config == config.TypeScript {
-				ensureDriver(cmd.Context(), p, repo)
-			}
+			prepareClone(cmd.Context(), p, repo)
 			changed, err := rt.Build(cmd.Context(), repo)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if changed {
-				p.line(apply.OK, "built", config.LockFile+" from "+config.EntryFile+"; commit it with the TypeScript")
-			} else {
-				p.line(apply.OK, "built", config.LockFile+" is up to date")
+			switch {
+			case !changed:
+				p.line(apply.OK, "built", rig.LockPath()+" is up to date")
+			case rig.Lock == config.LockLocal:
+				p.line(apply.OK, "built", rig.LockPath()+" from "+config.EntryFile)
+			default:
+				p.line(apply.OK, "built", rig.LockPath()+" from "+config.EntryFile+"; commit it with the TypeScript")
 			}
 			return nil
 		},
@@ -71,6 +78,31 @@ func checkLock(ctx context.Context, rt rigts.Runtime, p printer, repo string) er
 		return fail(ExitFailed, fmt.Errorf("%s is not what %s builds here; first difference: %s", config.LockFile, config.EntryFile, differs))
 	}
 	p.line(apply.OK, "checked", config.LockFile+" is what "+config.EntryFile+" builds here")
+	return nil
+}
+
+// checkLocal builds rig.ts in memory and reports what validate would find in the result, since a
+// repo with lock: local commits no lock file to compare with.
+func checkLocal(ctx context.Context, sys *System, rt rigts.Runtime, p printer, repo string) error {
+	built, err := rt.Evaluate(ctx, repo)
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	defer config.UseLock(repo, built)()
+	report, err := validate.Run(ctx, secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	if report.Unchecked != "" {
+		newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
+	}
+	for _, problem := range report.Problems {
+		fmt.Fprintln(sys.Stdout, problem)
+	}
+	if len(report.Problems) > 0 {
+		return fail(ExitFailed, fmt.Errorf("what %s builds here has %d problems", config.EntryFile, len(report.Problems)))
+	}
+	p.line(apply.OK, "checked", config.EntryFile+" builds here without problems; lock: local commits no "+config.LockFile+" to compare with")
 	return nil
 }
 
@@ -121,11 +153,12 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (m 
 
 func rebuild(ctx context.Context, sys *System, p printer, repo string, write bool) (stop func(), err error) {
 	stop = func() {}
-	if rig, err := config.LoadRig(repo); err != nil || rig.Config != config.TypeScript {
+	rig, err := config.LoadRig(repo)
+	if err != nil || rig.Config != config.TypeScript {
 		return stop, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
 	}
 	if write {
-		ensureDriver(ctx, p, repo)
+		prepareClone(ctx, p, repo)
 		if _, err := rigts.WriteHelper(repo); err != nil {
 			return stop, err
 		}
@@ -134,7 +167,7 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	if err != nil || status.State == config.LockFresh || status.State == config.LockNewer {
 		return stop, err
 	}
-	why := config.LockFile + " is " + string(status.State) + " (" + status.Why + ")"
+	why := rig.LockPath() + " is " + string(status.State) + " (" + status.Why + ")"
 	rt := runtimeFor(ctx, sys, p)
 	if !write {
 		built, err := rt.Evaluate(ctx, repo)
@@ -147,14 +180,27 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	if _, err := rt.Build(ctx, repo); err != nil {
 		return stop, errors.Join(errors.New(why+" and could not be built again"), err)
 	}
-	p.line(apply.Warn, "built", config.LockFile+" was "+string(status.State)+" ("+status.Why+"); built it again from "+config.EntryFile+", commit it")
+	built := rig.LockPath() + " was " + string(status.State) + " (" + status.Why + "); built it again from " + config.EntryFile
+	if rig.Lock == config.LockCommitted {
+		built += ", commit it"
+	}
+	p.line(apply.Warn, "built", built)
 	return stop, nil
 }
 
-// ensureDriver makes sure a TypeScript repo's clone has the merge driver for rig.lock.yaml, for
-// the owner's own merges. Sync passes the driver to git itself, so a clone that cannot take it
-// is only a warning.
-func ensureDriver(ctx context.Context, p printer, repo string) {
+// prepareClone sets up what a TypeScript repo's lock mode asks of the clone: with lock: committed
+// the merge driver for the owner's own merges, and no leftover .rig/rig.lock.yaml. Sync passes the
+// driver to git itself, so a clone that cannot take it is only a warning.
+func prepareClone(ctx context.Context, p printer, repo string) {
+	rig, err := config.LoadRig(repo)
+	if err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockCommitted {
+		return
+	}
+	if removed, err := rigts.RemoveLocalLock(repo); err != nil {
+		p.line(apply.Warn, "lock", err.Error())
+	} else if removed {
+		p.line(apply.Info, "lock", "removed "+config.LocalLockFile+", which nothing reads while rig.yaml says lock: committed")
+	}
 	if !isGitRepo(repo) {
 		return
 	}

@@ -44,6 +44,31 @@ func typeScript(t *testing.T) *world {
 // build writes rig.lock.yaml for the machine's sources, as aqt-rig build would.
 func (m *machine) build(system config.OS) {
 	m.w.t.Helper()
+	m.buildAt(system, config.LockFile)
+}
+
+// localTypeScript is typeScript with lock: local: nothing but the TypeScript is committed, and
+// each machine's sync builds its own lock file.
+func localTypeScript(t *testing.T) *world {
+	t.Helper()
+	w := setup(t)
+	pc := w.pc
+	pc.write("rig.yaml", "config: ts\nlock: local\nsync:\n  branch: main\n  quiet: 10m\n")
+	if err := os.Remove(filepath.Join(pc.repo, "common", "config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	pc.write(".gitignore", "out/\n.rig/\n")
+	pc.write("rig.ts", "// profiles\n\n\n\n// the end\n")
+	pc.write("mods/a.ts", "export const a = 1;\n")
+	pc.write("mods/b.ts", "export const b = 1;\n")
+	pc.commitAll("feat: config in TypeScript, built on each machine")
+	pc.git("push", "-q", "origin", "main")
+	return w
+}
+
+// buildAt writes the lock file for the machine's sources at path, as aqt-rig build would.
+func (m *machine) buildAt(system config.OS, path string) {
+	m.w.t.Helper()
 	files := map[string][]byte{}
 	for _, file := range []string{"rig.ts", "mods/a.ts", "mods/b.ts"} {
 		data, err := os.ReadFile(filepath.Join(m.repo, filepath.FromSlash(file)))
@@ -58,7 +83,7 @@ func (m *machine) build(system config.OS) {
 	if err != nil {
 		m.w.t.Fatal(err)
 	}
-	m.write(config.LockFile, string(lock))
+	m.write(path, string(lock))
 }
 
 func TestTwoMachinesThatChangeDifferentModulesMergeWithoutAConflict(t *testing.T) {

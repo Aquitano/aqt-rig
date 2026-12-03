@@ -128,12 +128,22 @@ A profile applies each module once, after the modules it uses, in the order writ
 | `apply`, `init` | builds it again, says so, and goes on; commit it |
 | `apply --dry-run`, `diff` | builds it in memory, plans from that, and writes nothing |
 | `validate` | reports it as stale |
-| `sync`, the timer, `status` | never run Node; an unattended `apply` holds back while the TypeScript has uncommitted changes, and stops when the committed TypeScript and lock file disagree |
+| `sync`, the timer, `status` | never run Node with `lock: committed`; an unattended `apply` holds back while the TypeScript has uncommitted changes, and stops when the committed TypeScript and lock file disagree. With `lock: local` an unattended `apply` builds it |
 | `build --check` | fails when a build here differs from the committed lock file; run it in the config repository's CI |
 
 `rig.ts` is the source of truth and `rig.lock.yaml` is derived; nobody repairs it by hand. `.gitattributes` gives the lock file a merge driver that `init`, `apply`, `build` and `sync` define in the clone's git config: a merge keeps this side's lock file and merges the TypeScript, and git prints `aqt-rig: kept this side of rig.lock.yaml; run aqt-rig build, then commit it`. The kept lock file is then exact or stale, never wrong. After such a merge the timer's sync holds back, links skills, and `status --brief` prints `aqt-rig: rig.lock.yaml is stale after a merge (...); run aqt-rig apply at a terminal, then commit it`. A clone without the driver, or the first merge after `.gitattributes` arrives, can still stop as `conflict` on `rig.lock.yaml` alone; sync says how to settle it: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`. Sync does not push that commit itself, since it changes files outside own skills.
 
 A lock file that `apply` built and nobody committed never blocks an update: when it is all that is in the way, it is not staged and it is fresh, sync puts back HEAD's and goes ahead, and the next `apply` at a terminal builds it again. When HEAD's lock file was built from files that are not committed, `status` and `apply` name them: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
+
+### Keeping the lock file out of git
+
+`lock: local` in `rig.yaml` keeps the lock file out of git: it lives at `.rig/rig.lock.yaml`, which `.gitignore` covers, and each machine builds its own. `rig.ts` and what it imports are then the only source of truth in the repository, and two machines' config edits merge as plain TypeScript. The merge driver, the `.gitattributes` line, the put-back of an uncommitted lock file, the check of HEAD's lock file and the pre-push hook are all for `lock: committed` and do nothing here.
+
+The price is a runtime on every machine. The timer's sync builds the lock file when it is missing or stale, which is the one time an unattended run starts Node; the code it runs came from the remote, as install steps do. It follows `runtime.install` without asking: `auto` lets mise install the pinned Node, `ask` and `never` use only an installed one. It builds only when `rig.yaml`, `rig.ts` and its imports have no uncommitted changes. When it cannot build, the apply holds back, applies nothing from the old lock file, and `status --brief` prints why, for example `aqt-rig: .rig/rig.lock.yaml is missing and could not be built here: node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml`. Every sync tries again.
+
+`aqt-rig build --check` builds in memory and reports what `validate` would report for the result, since there is no committed lock file to compare with. `validate` reports a `rig.lock.yaml` at the root in this mode, and a `.rig/rig.lock.yaml` with `lock: committed`.
+
+To switch to `local`: set `lock: local`, run `git rm rig.lock.yaml`, drop the line from `.gitattributes`, run `aqt-rig build`, and commit. To switch back: set `lock: committed`, run `aqt-rig build`, add `rig.lock.yaml merge=aqt-rig-lock` to `.gitattributes`, and commit them with `rig.lock.yaml`; `build`, `init` and `apply` remove the `.rig/rig.lock.yaml` that is left on each machine.
 
 `.rig/aqt-rig.ts` is not committed; `rig.ts` runs with the helpers built into `aqt-rig`. `new`, `init`, `build` and `apply` write the file for an editor and `tsc`. In the config repository's CI, run `aqt-rig build --check`, then `aqt-rig build` (which writes the file) before `tsc --noEmit`.
 
@@ -146,6 +156,7 @@ A lock file that `apply` built and nobody committed never blocks an update: when
 | `config` | `yaml` | `ts` takes the profiles from `rig.ts` by way of `rig.lock.yaml`. |
 | `runtime.use` | `node@26.14.0` | The Node version `aqt-rig build` runs `rig.ts` with. |
 | `runtime.install` | `auto` | `auto` lets `mise exec` install it, `ask` asks at a terminal, `never` uses only an installed one. |
+| `lock` | `committed` | Where the built config lives: `committed` commits `rig.lock.yaml`; `local` keeps `.rig/rig.lock.yaml` out of git, and each machine builds its own (see [Keeping the lock file out of git](#keeping-the-lock-file-out-of-git)). |
 | `sync.branch` | `main` | Branch sync works on. Any other branch stops sync as `blocked`. |
 | `sync.every` | `1h` | Timer interval for sync. Minimum is `1m`. |
 | `sync.commit` | `[common/agents/skills]` | Folders sync may commit. A direct subfolder with a regular `SKILL.md` is a skill. |

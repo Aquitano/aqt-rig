@@ -465,3 +465,76 @@ func TestAnInputThatIsNowALinkMakesTheLockFileStale(t *testing.T) {
 		t.Errorf("state = %s (%s)", s.State, s.Why)
 	}
 }
+
+func problemsOf(root string) []string {
+	_, list := config.Check(root)
+	var problems []string
+	for _, e := range list {
+		problems = append(problems, e.Error())
+	}
+	return problems
+}
+
+func TestALocalLockFileLivesInTheRigFolderAndNeedsNoMergeAttribute(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, "rig.yaml", "config: ts\nlock: local\n")
+	if err := os.Remove(filepath.Join(root, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	if s := lockState(t, root); s.State != config.LockMissing {
+		t.Errorf("with only a lock file at the root: %s (%s)", s.State, s.Why)
+	}
+	want := filepath.Join(root, config.LockFile) + ": is not read while rig.yaml says lock: local; remove it with git rm rig.lock.yaml, then commit"
+	if problems := problemsOf(root); !slices.Contains(problems, want) {
+		t.Errorf("problems: %q", problems)
+	}
+	write(t, root, config.LocalLockFile, mustReadFile(t, filepath.Join(root, config.LockFile)))
+	if err := os.Remove(filepath.Join(root, config.LockFile)); err != nil {
+		t.Fatal(err)
+	}
+	if s := lockState(t, root); s.State != config.LockFresh {
+		t.Errorf("the local lock file: %s (%s)", s.State, s.Why)
+	}
+	if problems := problemsOf(root); slices.ContainsFunc(problems, func(p string) bool {
+		return strings.Contains(p, "lock") || strings.Contains(p, ".gitattributes")
+	}) {
+		t.Errorf("problems: %q", problems)
+	}
+	write(t, root, "base/rig.ts", baseRig+"// edited\n")
+	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.HasSuffix(err.Error(), "is stale: base/rig.ts changed since it was generated; run aqt-rig build or aqt-rig apply") {
+		t.Errorf("a stale local lock file: %v", err)
+	}
+}
+
+func TestALeftoverLocalLockFileIsAProblemWhenTheLockIsCommitted(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, config.LocalLockFile, mustReadFile(t, filepath.Join(root, config.LockFile)))
+	want := filepath.Join(root, filepath.FromSlash(config.LocalLockFile)) + ": is not read while rig.yaml says lock: committed; delete it"
+	if problems := problemsOf(root); !slices.Contains(problems, want) {
+		t.Errorf("problems: %q", problems)
+	}
+}
+
+func TestTheLockSettingIsCommittedOrLocalAndNeedsTypeScript(t *testing.T) {
+	root := t.TempDir()
+	for text, want := range map[string]string{
+		"config: ts\nlock: locall\n":    "lock: locall is neither committed nor local; did you mean local?",
+		"config: yaml\nlock: local\n":   "lock: says where rig.lock.yaml lives, so it needs config: ts",
+		"config: ts\nlock: committed\n": "",
+	} {
+		write(t, root, "rig.yaml", text)
+		_, err := config.LoadRig(root)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}
+
+func mustReadFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}

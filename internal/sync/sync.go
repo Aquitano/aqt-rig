@@ -144,7 +144,7 @@ func (r *run) steps() error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	if r.rig.Config == config.TypeScript {
+	if r.committedLock() {
 		r.repo = r.repo.WithLockDriver()
 	}
 	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply}
@@ -606,7 +606,7 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 // that a build wrote, nobody staged, and that is fresh for the working tree's TypeScript. Sync
 // puts that one back rather than stop.
 func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
-	if r.rig.Config != config.TypeScript {
+	if !r.committedLock() {
 		return nil, nil
 	}
 	overlap, err := r.inTheWay(head, target)
@@ -636,6 +636,12 @@ func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
 		return nil, nil //nolint:nilerr // A lock file that cannot be checked stays in the way.
 	}
 	return checked, nil
+}
+
+// committedLock says whether the repo commits rig.lock.yaml, which is when sync merges it with
+// the driver and may put it back.
+func (r *run) committedLock() bool {
+	return r.rig.Config == config.TypeScript && r.rig.Lock == config.LockCommitted
 }
 
 // moveTo fast-forwards the checkout from head to target. When git refuses only because of a

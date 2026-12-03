@@ -15,11 +15,11 @@ import (
 
 // HeadLock says when the lock file of HEAD is not fresh for HEAD's TypeScript and HEAD's
 // runtime, while it is fresh for the working tree's files, which a commit of the lock file
-// without the files it was built from causes, and which files to commit. It is "" otherwise, and
-// for a YAML repo.
+// without the files it was built from causes, and which files to commit. It is "" otherwise, for
+// a YAML repo, and for one with lock: local, which commits no lock file.
 func HeadLock(ctx context.Context, repo string) string {
 	rig, err := config.LoadRig(repo)
-	if err != nil || rig.Config != config.TypeScript {
+	if err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockCommitted {
 		return ""
 	}
 	r := git.Repo{Dir: repo}
