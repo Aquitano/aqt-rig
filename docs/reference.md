@@ -42,8 +42,8 @@ Keep `aqt-rig` pinned in mise. The scheduled job invokes the binary by absolute 
    | Install Node with mise (TypeScript) | `--runtime-install auto\|ask\|never` | `auto` |
    | Shared secrets | `--secrets sops\|none` | `sops` |
    | Agent skill folders | `--agents claude,agents,opencode,codex` | `claude,agents` |
-   | Pre-push hook (TypeScript, committed lock) | `--pre-push=true\|false` | `true` |
-   | GitHub Actions workflow that checks the config | `--workflow` | no |
+   | Install pre-push hook? (TypeScript, committed lock) | `--pre-push=true\|false` | `true` |
+   | Add GitHub Actions workflow? | `--workflow` | no |
 
    Without a terminal, or with `--yes`, the flags and defaults decide. The workflow downloads the release of the `aqt-rig` that ran `new`, checked against the release's checksums, and runs `aqt-rig build --check`, `aqt-rig build`, `aqt-rig validate` and `mise exec -- tsc --noEmit`; a development build has no release, so it is not offered.
 2. Preview changes from the repository's folder. A command works on the current folder, or the nearest folder above it, that holds a `rig.yaml`:
