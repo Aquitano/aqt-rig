@@ -122,7 +122,8 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 		{name: "a key that overrides a merged one", file: "shared/config.yaml", text: "x-step: &step {name: one, run: x, when: y}\ninstall:\n  - <<: *step\n    when: z\n", profile: "dev", os: config.Linux, line: 4, message: "install: unknown key when"},
 		{name: "profile for another OS", file: "rig.yaml", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
 		{name: "unknown profile", file: "rig.yaml", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
-		{name: "no default for this OS", file: "rig.yaml", profile: "", os: config.Mac, message: "no profile is the default for mac; the profiles are:\n  dev  linux\n  lin  linux\nrun aqt-rig init --profile <name>, or add mac: <name> under default in rig.yaml"},
+		{name: "no default for this OS", file: "rig.yaml", text: "profiles:\n  dev: {os: linux, include: [shared]}\n  m: {os: mac, include: [shared]}\n", profile: "", os: config.Mac, message: "no profile is the default for mac; the profiles are:\n  dev  linux\n  m    mac\nrun aqt-rig init --profile <name>, or add mac: <name> under default in rig.yaml"},
+		{name: "no profile for this OS", file: "rig.yaml", profile: "", os: config.Mac, message: "no profile is for mac; the profiles are:\n  dev  linux\n  lin  linux\nadd a profile for mac under profiles in rig.yaml"},
 		{name: "no profile at all", file: "rig.yaml", text: "sync: {branch: main}\n", profile: "", os: config.Linux, message: "declares no profile; add one under profiles in rig.yaml"},
 	}
 	for _, test := range tests {

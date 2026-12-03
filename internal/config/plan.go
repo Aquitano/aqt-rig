@@ -399,6 +399,9 @@ func (p Profiles) noDefault(repo string, os OS) error {
 	if len(p.Named) == 0 {
 		return &Error{Path: path, Message: "declares no profile; add one under profiles in " + p.File}
 	}
+	if len(p.For(os)) == 0 {
+		return &Error{Path: path, Message: fmt.Sprintf("no profile is for %s; the profiles are:\n%s\nadd a profile for %s under profiles in %s", os, p.Describe(), os, p.File)}
+	}
 	return &Error{Path: path, Message: fmt.Sprintf("no profile is the default for %s; the profiles are:\n%s\nrun aqt-rig init --profile <name>, or add %s: <name> under default in %s", os, p.Describe(), os, p.File)}
 }
 
