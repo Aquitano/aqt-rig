@@ -156,7 +156,11 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Show what this machine knows about itself, without fetching",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m, err := g.machine(sys)
+			machineOf := g.builtMachine
+			if brief {
+				machineOf = func(context.Context, *System) (machine, error) { return g.machine(sys) }
+			}
+			m, err := machineOf(cmd.Context(), sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

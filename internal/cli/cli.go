@@ -137,7 +137,7 @@ func newRoot(sys *System) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), validateCommand(sys, g),
+		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), validateCommand(sys, g), buildCommand(sys, g),
 	)
 	return root
 }
@@ -194,7 +194,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Make this machine match the checkout as it is",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m, err := g.machine(sys)
+			m, err := g.builtMachine(cmd.Context(), sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
