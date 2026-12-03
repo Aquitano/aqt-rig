@@ -301,6 +301,35 @@ func TestStatusNamesRigYAMLWhenOnlyItsRuntimeIsUncommitted(t *testing.T) {
 
 // An unattended build in local mode takes only committed inputs: a module that exists only as an
 // ignored local file holds the run back once the lock file lists it, and nothing applies.
+// An edit git's status does not show, of a file marked assume-unchanged, still holds a local
+// build back: what decides is whether the bytes it was built from are HEAD's.
+func TestAnEditMarkedAssumeUnchangedHoldsALocalBuildBack(t *testing.T) {
+	w := localTypeScript(t)
+	for _, test := range []struct {
+		m          *machine
+		file, text string
+	}{
+		{w.mac, "rig.ts", "// profiles edited, not committed\n\n\n\n// the end\n"},
+		{w.devbox, "rig.yaml", "config: ts\nlock: local\nsync:\n  branch: main\n  quiet: 11m\n"},
+	} {
+		m := test.m
+		m.sync()
+		m.write(test.file, test.text)
+		m.git("update-index", "--assume-unchanged", test.file)
+		m.remove(config.LocalLockFile)
+		if err := os.Remove(m.homeFile("a.conf")); err != nil {
+			t.Fatal(err)
+		}
+		result := m.sync()
+		if result.Apply == nil || !slices.Contains(result.Apply.HeldBack, test.file) {
+			t.Errorf("a sync after an edit of %s marked assume-unchanged: %+v\n%s", test.file, result.Apply, strings.Join(m.lines, "\n"))
+		}
+		if _, err := os.Lstat(m.homeFile("a.conf")); err == nil {
+			t.Errorf("the run applied a lock file built from an uncommitted %s", test.file)
+		}
+	}
+}
+
 func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
 	w := localTypeScript(t)
 	w.mac.sync()

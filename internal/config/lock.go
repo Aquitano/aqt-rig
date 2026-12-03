@@ -607,3 +607,30 @@ func RelockAgents(lock []byte, read func(file string) ([]byte, error), agents []
 	}
 	return RenderLock(block.runtime, files, evaluated)
 }
+
+// LockDiffers lists the files a lock file records whose bytes in files are not the bytes it was
+// built from, read as its hashes read them, CRLF as LF. A file files does not hold counts, and so
+// do all of them when the lock file has no generated block to compare with.
+func LockDiffers(lock []byte, files map[string][]byte) []string {
+	block, _, broken := splitLock(lock)
+	if broken != "" {
+		return slices.Sorted(maps.Keys(files))
+	}
+	var differ []string
+	for _, file := range block.order {
+		data, ok := files[file]
+		if !ok || shortHash(data) != block.files[file] {
+			differ = append(differ, file)
+		}
+	}
+	return differ
+}
+
+// SameText says whether two files hold the same text, with CRLF read as LF, as the lock file's
+// hashes read them. A missing file, nil, is the same only as another missing one.
+func SameText(a, b []byte) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return bytes.Equal(bytes.ReplaceAll(a, []byte("\r\n"), []byte("\n")), bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")))
+}

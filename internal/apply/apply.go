@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -400,13 +401,17 @@ func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
 	if err != nil || status.State == config.LockNewer {
 		return nil, false, nil //nolint:nilerr // As above, for a lock file that cannot be read.
 	}
-	if phases, held, err := r.holdForInputs(status, slices.Concat([]string{"rig.yaml", config.EntryFile}, status.Files)); err != nil || held {
-		return phases, held, err
+	notCommitted, err := git.Repo{Dir: r.env.Repo}.NotCommitted(r.ctx, slices.Concat([]string{"rig.yaml", config.EntryFile}, status.Files))
+	if err != nil {
+		return nil, false, err
 	}
-	if status.State == config.LockFresh {
-		return nil, false, nil
+	if len(notCommitted) > 0 {
+		return r.holdForInputs(status, notCommitted)
 	}
 	path := rig.LockPath()
+	if status.State == config.LockFresh {
+		return r.holdUnlessHead(path, status)
+	}
 	failure := "this run has no way to build it"
 	if r.env.BuildLock != nil {
 		r.print(Info, "build", fmt.Sprintf("%s is %s (%s); building it from %s", path, status.State, status.Why, config.EntryFile))
@@ -416,7 +421,7 @@ func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
 			if err != nil {
 				return nil, false, err
 			}
-			return r.holdForInputs(built, built.Files)
+			return r.holdUnlessHead(path, built)
 		}
 		if r.ctx.Err() != nil {
 			return nil, false, r.interrupted()
@@ -433,13 +438,36 @@ func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
 	return []func() error{r.skillsOnly}, true, nil
 }
 
-// holdForInputs holds an unattended run back while an input of a local lock file is not a tracked
-// file that equals HEAD's, an ignored one included, since only what is committed may build and
-// apply. Skills still link from a lock file that says which agent gets which.
-func (r *run) holdForInputs(lock config.LockStatus, inputs []string) (phases []func() error, held bool, err error) {
-	differ, err := git.Repo{Dir: r.env.Repo}.NotCommitted(r.ctx, inputs)
-	if err != nil || len(differ) == 0 {
+// holdUnlessHead holds an unattended run back unless the local lock file was built from exactly
+// HEAD's files: each byte string it records equals HEAD's blob for that path, and rig.yaml, which
+// the run reads again, equals HEAD's. Git's status cannot decide this, since a file marked
+// assume-unchanged or one that is ignored does not show in it.
+func (r *run) holdUnlessHead(lockPath string, lock config.LockStatus) (phases []func() error, held bool, err error) {
+	data, err := os.ReadFile(filepath.Join(r.env.Repo, filepath.FromSlash(lockPath)))
+	if err != nil {
 		return nil, false, err
+	}
+	inputs := config.LockInputsOf(data)
+	head := map[string][]byte{}
+	if git.Head(r.ctx, r.env.Repo) != "" {
+		if head, err = (git.Repo{Dir: r.env.Repo}).ReadFilesAt(r.ctx, "HEAD", append(slices.Clone(inputs), "rig.yaml")); err != nil {
+			return nil, false, err
+		}
+	}
+	differ := config.LockDiffers(data, head)
+	rigYAML, err := os.ReadFile(filepath.Join(r.env.Repo, "rig.yaml"))
+	if err != nil || !config.SameText(rigYAML, head["rig.yaml"]) {
+		differ = append(differ, "rig.yaml")
+	}
+	return r.holdForInputs(lock, differ)
+}
+
+// holdForInputs holds an unattended run back on the inputs of a local lock file that are not
+// HEAD's, since only what is committed may build and apply. Skills still link from a lock file
+// that says which agent gets which.
+func (r *run) holdForInputs(lock config.LockStatus, differ []string) (phases []func() error, held bool, err error) {
+	if len(differ) == 0 {
+		return nil, false, nil
 	}
 	r.report.HeldBack = differ
 	if lock.State != config.LockFresh && lock.State != config.LockStale {
