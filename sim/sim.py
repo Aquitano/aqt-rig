@@ -18,6 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent / "work"
 SCOPE = "skills"
 MANIFEST = "manifest.json"
+# The lock file aqt-rig builds from the TypeScript: here a hash of the one source file.
+LOCK = "rig.lock.yaml"
+SOURCE = "rig.ts"
 QUIET = 600
 ENV = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 RESULTS: list[tuple[str, str, bool, str]] = []
@@ -202,6 +205,20 @@ def apply(machine: Machine, unattended: bool = False) -> dict:
 # ---- sync ------------------------------------------------------------------
 
 
+def built_lock(repo: Path) -> str:
+    return "built from " + hashlib.sha1((repo / SOURCE).read_bytes()).hexdigest()[:12] + "\n"
+
+
+def lock_fresh(repo: Path) -> bool:
+    return (repo / SOURCE).exists() and (repo / LOCK).exists() and (repo / LOCK).read_text() == built_lock(repo)
+
+
+def lock_only_rebuilt(repo: Path, overlap: list[str]) -> bool:
+    """The only thing in the way is a lock file that apply rebuilt and nobody staged."""
+    staged = out(repo, "diff", "--cached", "--name-only", "--", LOCK)
+    return overlap == [LOCK] and not staged and lock_fresh(repo)
+
+
 def dirty_paths(machine: Machine) -> set[str]:
     lines = git(machine.repo, "status", "--porcelain", "-uall").stdout.splitlines()
     return {line[3:].split(" -> ")[-1].strip('"') for line in lines}
@@ -286,6 +303,12 @@ def run_sync(machine: Machine) -> dict:
             if test.returncode != 0:
                 files = [line for line in test.stdout.split("\n\n")[0].splitlines()[1:] if line]
                 return stop("conflict", ", ".join(files))
+        if lock_only_rebuilt(repo, overlap):
+            # A rebuilt lock file must not block what comes in: put back HEAD's, and the next
+            # apply at a terminal builds it again.
+            git(repo, "checkout", "-q", "HEAD", "--", LOCK)
+            result["restored"] = LOCK
+            overlap = []
         if overlap:
             return stop("blocked", f"local edit in the way: {', '.join(overlap)}")
         if ahead:
@@ -760,6 +783,63 @@ def s29_local_only():
 
 
 SCENARIOS += [s29_local_only]
+
+
+# ---- a lock file that apply rebuilt and nobody committed ---------------------------
+
+
+def s30_rebuilt_lock_in_the_way():
+    machines = setup("s30")
+    pc, mac = machines["pc"], machines["mac"]
+    pc.write(SOURCE, "profiles v1\n")
+    (pc.repo / LOCK).write_text(built_lock(pc.repo))
+    manual_commit(pc, "feat: rig.ts and its lock file")
+    git(pc.repo, "push", "-q", "origin", "main")
+    sync(mac)
+
+    def rebuilt_on_mac():
+        # The commit left the lock file stale, as a merge that kept one side does, and an apply
+        # at a terminal rebuilt it without a commit.
+        mac.write(SOURCE, mac.read(SOURCE) + "edited\n")
+        manual_commit(mac, "feat: rig.ts without a build")
+        git(mac.repo, "push", "-q", "origin", "main")
+        (mac.repo / LOCK).write_text(built_lock(mac.repo))
+
+    def incoming_lock_change():
+        git(pc.repo, "pull", "-q", "--ff-only")
+        pc.write(SOURCE, pc.read(SOURCE) + "from pc\n")
+        (pc.repo / LOCK).write_text(built_lock(pc.repo))
+        manual_commit(pc, "feat: rig.ts and its lock file from pc")
+        git(pc.repo, "push", "-q", "origin", "main")
+
+    rebuilt_on_mac()
+    incoming_lock_change()
+    result = sync(mac)
+    check("30 rebuilt lock", "a fresh, unstaged lock file in the way is put back and the update goes ahead", result["state"] == "ok" and result.get("restored") == LOCK and mac.read(SOURCE).endswith("from pc\n"), result["why"])
+    check("30 rebuilt lock", "the lock file is HEAD's afterwards", out(mac.repo, "status", "--porcelain", "--", LOCK) == "")
+
+    rebuilt_on_mac()
+    git(mac.repo, "add", LOCK)
+    incoming_lock_change()
+    result = sync(mac)
+    check("30 rebuilt lock", "a staged lock file stays and blocks", result["state"] == "blocked" and LOCK in result["why"], result["why"])
+    git(mac.repo, "reset", "-q", "--", LOCK)
+
+    (mac.repo / LOCK).write_text("built from something else\n")
+    result = sync(mac)
+    check("30 rebuilt lock", "a stale lock file stays and blocks", result["state"] == "blocked" and LOCK in result["why"], result["why"])
+
+    (mac.repo / LOCK).write_text(built_lock(mac.repo))
+    mac.write("zshrc", "alias mac edit\n")
+    git(pc.repo, "pull", "-q", "--ff-only")
+    pc.write("zshrc", "alias pc edit\n")
+    manual_commit(pc, "feat: zshrc from pc")
+    git(pc.repo, "push", "-q", "origin", "main")
+    result = sync(mac)
+    check("30 rebuilt lock", "with another local edit in the way, sync blocks and leaves the lock file alone", result["state"] == "blocked" and (mac.repo / LOCK).read_text() == built_lock(mac.repo), result["why"])
+
+
+SCENARIOS += [s30_rebuilt_lock_in_the_way]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

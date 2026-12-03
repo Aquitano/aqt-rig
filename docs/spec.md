@@ -2,7 +2,7 @@
 
 The project and its command are both `aqt-rig`. The shorter `rig` is taken: Homebrew has a formula and Debian a package of that name.
 
-This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 62 checks across 29 scenarios on three simulated machines). The Go tests port those scenarios.
+This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 67 checks across 30 scenarios on three simulated machines). The Go tests port those scenarios.
 
 ## Scope of version 1
 
