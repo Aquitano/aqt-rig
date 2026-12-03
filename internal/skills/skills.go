@@ -7,7 +7,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -275,18 +274,21 @@ func Retire(before *state.SkillLayout, plan Plan, home, repo string) []error {
 		from := sources
 		if !slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
 			from = []string{before.Source, now.Source}
-			if !safeToClean(home, dir) {
-				errs = append(errs, fmt.Errorf("skills: %s was an agent's folder and is not cleaned: it or the folder above it is a link, or it leads out of the home folder", dir))
-				continue
-			}
+		}
+		if len(from) == 0 {
+			continue
+		}
+		if !safeToClean(home, dir) {
+			errs = append(errs, fmt.Errorf("skills: %s held aqt-rig's skill links and is not cleaned: it or the folder above it is a link, or it leads out of the home folder", dir))
+			continue
 		}
 		errs = append(errs, removeShaped(dir, from)...)
 	}
 	return errs
 }
 
-// safeToClean says whether a folder aqt-rig no longer manages may still be cleaned: it is inside
-// the home folder, and neither it nor the folder above it is a link.
+// safeToClean says whether old skill links may be removed from a folder: it is inside the home
+// folder, and neither it nor the folder above it is a link.
 func safeToClean(home, dir string) bool {
 	_, dirIsLink := links.Target(dir)
 	_, parentIsLink := links.Target(filepath.Dir(dir))
@@ -333,10 +335,18 @@ func sameRealFolder(home string, agents []config.SkillAgent) error {
 	return nil
 }
 
+// inside compares each name the way links.SamePath does, which ignores case where the file
+// system does.
 func inside(parent, child string) bool {
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		parent, child = strings.ToLower(parent), strings.ToLower(child)
+	separator := string(filepath.Separator)
+	p, c := strings.Split(filepath.Clean(parent), separator), strings.Split(filepath.Clean(child), separator)
+	if len(c) <= len(p) {
+		return false
 	}
-	rel, err := filepath.Rel(parent, child)
-	return err == nil && rel != "." && filepath.IsLocal(rel)
+	for i := range p {
+		if !links.SamePath(p[i], c[i]) {
+			return false
+		}
+	}
+	return true
 }

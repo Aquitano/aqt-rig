@@ -317,6 +317,29 @@ func TestARetiredFolderThatIsALinkIsNotCleaned(t *testing.T) {
 	}
 }
 
+func TestAnAgentFolderThatBecameALinkIsNotCleanedOfAnOldSource(t *testing.T) {
+	f := setup(t)
+	oldSource := filepath.Join(t.TempDir(), "skills")
+	mkdir(t, filepath.Join(oldSource, "alpha"))
+	elsewhere := t.TempDir()
+	if err := os.Symlink(filepath.Join(oldSource, "alpha"), filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	mkdir(t, filepath.Join(f.home, ".claude"))
+	agent := filepath.Join(f.home, ".claude", "skills")
+	if err := os.Symlink(elsewhere, agent); err != nil {
+		t.Fatal(err)
+	}
+	before := &state.SkillLayout{Source: links.Canonical(oldSource), Dirs: []string{agent}}
+	errs := skills.Retire(before, f.plan(t), f.home, f.repo)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
+		t.Errorf("Retire = %v", errs)
+	}
+	if _, err := os.Lstat(filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Errorf("a link outside the home folder was removed through an agent folder that became a link: %v", err)
+	}
+}
+
 func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
 	f := setup(t)
 	mkdir(t, filepath.Join(f.home, ".claude"))
