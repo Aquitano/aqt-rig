@@ -59,6 +59,7 @@ func LoadSkills(repo string) (Skills, error) {
 			list = append(list, e)
 		}
 	}
+	list = append(list, profiles.leftover...)
 	if len(list) > 0 {
 		return Skills{}, list
 	}
@@ -69,7 +70,7 @@ var skillKeys = []string{"source", "agents", "requires"}
 
 // readSkills reads the skills block, and reports a leftover skill-profiles.json, whose content
 // belongs in it now.
-func readSkills(repo string, p problems, node *yaml.Node, writtenIn string) (Skills, Errors) {
+func readSkills(repo string, p problems, node *yaml.Node) (Skills, Errors) {
 	var list Errors
 	p.list = &list
 	skills := Skills{Source: DefaultSkillSource, Requires: map[string]string{}, file: p.path}
@@ -111,7 +112,6 @@ func readSkills(repo string, p problems, node *yaml.Node, writtenIn string) (Ski
 		}
 		skills.Requires[e.key] = command
 	}
-	legacy(repo, writtenIn, &list)
 	return skills, list
 }
 

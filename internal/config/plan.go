@@ -60,6 +60,9 @@ type Profiles struct {
 	modules map[string]moduleSource
 	// skillProblems are the problems of the skills block alone.
 	skillProblems Errors
+	// leftover is a skill-profiles.json that is still there; it fails only the skills, not the
+	// profiles.
+	leftover Errors
 }
 
 // moduleSource is a module written inline: what config.yaml would hold, the folder its paths
@@ -114,8 +117,9 @@ func readProfiles(repo string, list *Errors) Profiles {
 	if Format(format) == TypeScript {
 		writtenIn = EntryFile
 	}
-	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"], writtenIn)
+	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"])
 	*list = append(*list, profiles.skillProblems...)
+	legacy(repo, writtenIn, &profiles.leftover)
 	return profiles
 }
 

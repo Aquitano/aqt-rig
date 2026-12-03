@@ -344,3 +344,14 @@ func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
 		t.Errorf("LoadSkills = %v", err)
 	}
 }
+
+func TestALeftoverSkillProfilesFileFailsOnlyTheSkills(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skill-profiles.json", `{"claude": {"exclude": []}}`)
+	if _, err := config.Load(root, "dev", config.Linux); err != nil {
+		t.Errorf("Load = %v", err)
+	}
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "skill-profiles.json: is not read any more") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}
