@@ -39,6 +39,8 @@ type Runtime struct {
 	Stderr io.Writer
 	// Ask asks a yes or no question. It is nil without a terminal.
 	Ask func(question string) (bool, error)
+	// Starting, when set, hears the runtime before it starts.
+	Starting func(use string)
 }
 
 // ErrNotTypeScript is a repo whose rig.yaml does not say config: ts.
@@ -60,6 +62,9 @@ func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 	deno, err := rt.prepare(ctx, rig.Runtime)
 	if err != nil {
 		return false, err
+	}
+	if rt.Starting != nil {
+		rt.Starting(rig.Runtime.Use)
 	}
 	files, err := deno.graph(ctx, repo)
 	if err != nil {
@@ -148,7 +153,7 @@ var passed = []string{
 }
 
 func scrubbed(getenv func(string) string, path string) []string {
-	env := []string{"PATH=" + path, "NO_COLOR=1", "DENO_NO_UPDATE_CHECK=1"}
+	env := []string{"PATH=" + path, "NO_COLOR=1", "DENO_NO_UPDATE_CHECK=1", "MISE_QUIET=1"}
 	for _, name := range passed {
 		if value := getenv(name); value != "" {
 			env = append(env, name+"="+value)
@@ -206,7 +211,7 @@ var common = []string{"--no-config", "--no-npm", "--no-remote", "--no-lock", "--
 // relative to the repo. Anything that is not a TypeScript or JavaScript file inside the repo is
 // refused before rig.ts runs.
 func (d deno) graph(ctx context.Context, repo string) ([]string, error) {
-	out, err := d.run(ctx, nil, d.rt.Stderr, slices.Concat([]string{"info", "--json"}, common, []string{repoURL(repo) + config.EntryFile})...)
+	out, err := d.run(ctx, nil, nil, slices.Concat([]string{"info", "--json"}, common, []string{repoURL(repo) + config.EntryFile})...)
 	if err != nil {
 		return nil, d.explain(repo, "list the files rig.ts imports", err)
 	}

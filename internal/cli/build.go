@@ -21,11 +21,11 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			changed, err := runtimeFor(cmd.Context(), sys).Build(cmd.Context(), repo)
+			p := g.printer(sys)
+			changed, err := runtimeFor(cmd.Context(), sys, p).Build(cmd.Context(), repo)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			p := g.printer(sys)
 			if changed {
 				p.line(apply.OK, "built", config.LockFile+" from "+config.EntryFile+"; commit it with the TypeScript")
 			} else {
@@ -36,8 +36,10 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 	}
 }
 
-func runtimeFor(ctx context.Context, sys *System) rigts.Runtime {
-	rt := rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Stderr: sys.Stderr}
+func runtimeFor(ctx context.Context, sys *System, p printer) rigts.Runtime {
+	rt := rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Stderr: sys.Stderr, Starting: func(use string) {
+		p.line(apply.Info, "build", "running "+config.EntryFile+" with "+use+" through mise exec, which installs it on first use")
+	}}
 	if sys.Terminal && sys.Prompter != nil {
 		rt.Ask = func(question string) (bool, error) { return sys.Prompter.Confirm(ctx, question) }
 	}
@@ -65,7 +67,7 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string) error {
 	if err != nil || status.State == config.LockFresh {
 		return err
 	}
-	if _, err := runtimeFor(ctx, sys).Build(ctx, repo); err != nil {
+	if _, err := runtimeFor(ctx, sys, p).Build(ctx, repo); err != nil {
 		return errors.Join(errors.New(config.LockFile+" is "+string(status.State)+" ("+status.Why+") and could not be built again"), err)
 	}
 	p.line(apply.Warn, "built", config.LockFile+" was "+string(status.State)+" ("+status.Why+"); built it again from "+config.EntryFile+", commit it")

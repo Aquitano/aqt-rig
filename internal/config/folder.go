@@ -160,7 +160,8 @@ func Check(repo string) (map[string]Plan, Errors) {
 	var list Errors
 	readRig(repo, &list)
 	profiles := readProfiles(repo, &list)
-	if len(profiles.Named) == 0 {
+	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, LockFile) })
+	if len(profiles.Named) == 0 && !lockProblem {
 		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Message: "declares no profile"})
 	}
 	folders := map[string]folderConfig{}
