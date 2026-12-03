@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,14 +34,16 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "USER": "tester"}}
-	f.write(f.repo, "base/"+config.DefaultProfile(system)+".yaml", fmt.Sprintf("os: %s\ninclude: [base]\n", system))
-	f.write(f.repo, "base/work.yaml", fmt.Sprintf("os: %s\ninclude: [base, work]\n", system))
+	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}}
+	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
+  main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
+  work: {os: %[1]s, include: [base, work], vars: {REGISTRY: registry.example.test}}
+default: {%[1]s: main}
+`, system))
 	f.write(f.repo, "base/config.yaml", "generate: {~/.npmrc: npmrc.template, ~/.gitconfig: gitconfig.template}\n")
 	f.write(f.repo, "work/config.yaml", "install: [{name: broken, check: 'false', run: 'exit 1'}]\n")
-	f.write(f.repo, "base/npmrc.template", "token={{ npm_auth_token }}\n")
+	f.write(f.repo, "base/npmrc.template", "registry={{ REGISTRY }}\n")
 	f.write(f.repo, "base/gitconfig.template", "[user]\n  name = {{ user }}\n")
-	f.write(f.repo, "secrets.yaml", "npm_auth_token: s3cr3t-value\n")
 	return f
 }
 
@@ -135,8 +138,23 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 	}
 }
 
-func TestDiffOfAFileWithASecretShowsNothingOfIt(t *testing.T) {
+// needVarlock skips a test without varlock, except in CI, where it must be there.
+func needVarlock(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("varlock"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("varlock is not installed")
+		}
+		t.Skip("varlock is not installed")
+	}
+}
+
+func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
 	f := setup(t)
+	needVarlock(t)
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=s3cr3t-value\n")
+	f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
 	f.write(f.home, ".npmrc", "token=an-old-value\n")
 	f.write(f.home, ".gitconfig", "[user]\n  name = someone else\n")
 	f.run("--repo", f.repo, "diff")
@@ -144,7 +162,7 @@ func TestDiffOfAFileWithASecretShowsNothingOfIt(t *testing.T) {
 	if strings.Contains(output, "s3cr3t-value") || strings.Contains(output, "an-old-value") {
 		t.Errorf("the diff showed a secret:\n%s", output)
 	}
-	if !strings.Contains(output, "npmrc differs from its template; it holds secrets, so the diff is hidden") {
+	if !strings.Contains(output, "npmrc differs from its template; it holds sensitive values, so the diff is hidden") {
 		t.Errorf("output:\n%s", output)
 	}
 	if !strings.Contains(output, "-  name = someone else") || !strings.Contains(output, "+  name = tester") {
@@ -154,17 +172,18 @@ func TestDiffOfAFileWithASecretShowsNothingOfIt(t *testing.T) {
 
 func TestNoQuestionWithoutATerminal(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "secrets.yaml", "")
-	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "npmrc: waits for npm_auth_token") {
+	f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
+	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "npmrc: waits for NPM_AUTH_TOKEN") {
 		t.Errorf("dry run: exit %d:\n%s", code, f.out.String())
 	}
-	if code := f.run("--repo", f.repo, "apply"); code != 1 || !strings.Contains(f.out.String(), "npmrc: waits for npm_auth_token") {
+	if code := f.run("--repo", f.repo, "apply"); code != 1 || !strings.Contains(f.out.String(), "npmrc: waits for NPM_AUTH_TOKEN") {
 		t.Errorf("exit %d:\n%s", code, f.out.String())
 	}
 }
 
 func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
 	f := setup(t)
+	needVarlock(t)
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 	if code := f.run("--repo", f.repo, "secret", "set", "NPM_AUTH_TOKEN"); code != 1 || !strings.Contains(f.err.String(), "--stdin") {
 		t.Errorf("without a terminal or --stdin: exit %d\n%s", code, f.err.String())

@@ -148,7 +148,7 @@ func TestAnIgnoredLocalFileBlocksAnIncomingFileOfTheSameName(t *testing.T) {
 
 func TestThePushFollowsTheManifestAnIncomingRigYAMLNames(t *testing.T) {
 	m := setup(t)
-	m.mac.write("rig.yaml", "sync:\n  branch: main\n  quiet: 10m\n  manifest: copied.json\n")
+	m.mac.write("rig.yaml", rigYAML("  quiet: 10m\n  manifest: copied.json\n"))
 	m.mac.write("copied.json", `{"sources": [{"skills": {"own-a": "skills/own-a"}}]}`)
 	m.mac.commitAll("chore: move the manifest; own-a is copied now")
 	m.mac.git("push", "-q", "origin", "main")
@@ -217,7 +217,7 @@ func TestTheQuietPeriodCountsFromTheWorldsClock(t *testing.T) {
 
 func TestAnApplyThatCannotStartIsAnError(t *testing.T) {
 	m := setup(t)
-	m.pc.write("common/main.yaml", "os: [not, an, os]\n")
+	m.pc.write("rig.yaml", "profiles: {main: {os: [not, an, os]}}\n")
 	m.pc.commitAll("break the profile")
 	m.pc.git("push", "-q", "origin", "main")
 	result := m.mac.sync()

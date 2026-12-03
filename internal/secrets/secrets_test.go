@@ -15,7 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
-const schema = `# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json"), format=json)
+const schema = `# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json || echo {}"), format=json)
 # ---
 # @sensitive @required @type=string(startsWith=npm_)
 NPM_AUTH_TOKEN=
@@ -104,10 +104,14 @@ func TestASetValueIsEncryptedAndReadBack(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(names, []string{"DB_PASSWORD", "NPM_AUTH_TOKEN"}) {
 		t.Errorf("names %v: %v", names, err)
 	}
-	shared, err := tools.Read(ctx)
-	want := map[string]string{"NPM_AUTH_TOKEN": "npm_fake", "DB_PASSWORD": `fake "quoted" password, long`}
-	if err != nil || shared.Unread != nil || !reflect.DeepEqual(shared.Values, want) {
-		t.Errorf("read %v %v: %v", shared.Values, shared.Unread, err)
+	loaded, err := tools.Values(ctx, nil, nil)
+	if err != nil || loaded.Unread != nil {
+		t.Fatalf("values: %v %v", loaded.Unread, err)
+	}
+	for name, want := range map[string]string{"NPM_AUTH_TOKEN": "npm_fake", "DB_PASSWORD": `fake "quoted" password, long`} {
+		if got := loaded.Items[name]; got.Value != want || !got.Set || !got.Sensitive || got.Problem != "" {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }
 
@@ -179,15 +183,15 @@ func TestAMachineWithoutAccessReadsNamesButNoValues(t *testing.T) {
 	other := tools
 	other.Home = t.TempDir()
 	mustKey(t, other.Home)
-	shared, err := other.Read(ctx)
-	if err != nil || shared.Unread == nil || shared.Values != nil || !slices.Contains(shared.Unavailable(nil), "NPM_AUTH_TOKEN") {
-		t.Errorf("read %v %v: %v", shared, shared.Unread, err)
+	loaded, err := other.Values(ctx, nil, nil)
+	if err != nil || loaded.Unread != nil || loaded.Items["NPM_AUTH_TOKEN"].Set || !slices.Contains(loaded.Stored, "NPM_AUTH_TOKEN") {
+		t.Errorf("values %+v: %v", loaded, err)
 	}
 	if _, err := tools.Allow(ctx, mustKey(t, other.Home)); err != nil {
 		t.Fatal(err)
 	}
-	if shared, err := other.Read(ctx); err != nil || shared.Values["NPM_AUTH_TOKEN"] != "npm_fake" {
-		t.Errorf("after allow: %v %v", shared.Unread, err)
+	if loaded, err := other.Values(ctx, nil, nil); err != nil || loaded.Items["NPM_AUTH_TOKEN"].Value != "npm_fake" {
+		t.Errorf("after allow: %v %v", loaded.Unread, err)
 	}
 }
 
@@ -201,23 +205,24 @@ func TestCheckFindsUndeclaredUndefinedAndBrokenValues(t *testing.T) {
 	if err := tools.Set(ctx, "DB_PASSWORD", "long enough to pass the type check"); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(tools.Repo, "base", "lin.yaml"), "os: linux\ninclude: [base]\nvars: {editor: vim}\n")
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base], vars: {editor: vim}}}\n")
 	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "generate: {~/.npmrc: npmrc.template}\n")
-	write(t, filepath.Join(tools.Repo, "base", "npmrc.template"), "{{ NPM_AUTH_TOKEN }} {{ editor }} {{ git_email }} {{ typo }} {{ user }}\n")
-	write(t, filepath.Join(tools.Repo, "secrets.yaml.example"), "# Your email\ngit_email:\n")
+	write(t, filepath.Join(tools.Repo, "base", "npmrc.template"), "{{ NPM_AUTH_TOKEN }} {{ editor }} {{ typo }} {{ user }}\n")
+	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "minLength=24", "minLength=99", 1))
 	report, err := tools.Check(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// NPM_AUTH_TOKEN is required and unset, which is no failure: it may be a machine's own value.
 	want := secrets.Report{
 		Undefined: []secrets.Undefined{{Profile: "lin", Names: []string{"typo"}}},
-		Broken:    map[string]string{"NPM_AUTH_TOKEN": report.Broken["NPM_AUTH_TOKEN"]},
+		Broken:    map[string]string{"DB_PASSWORD": report.Broken["DB_PASSWORD"]},
 	}
-	if !reflect.DeepEqual(report, want) || report.Broken["NPM_AUTH_TOKEN"] == "" {
+	if !reflect.DeepEqual(report, want) || report.Broken["DB_PASSWORD"] == "" {
 		t.Errorf("report %+v", report)
 	}
 
-	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "json secrets.sops.json", "json missing.json", 1))
+	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "json secrets.sops.json || echo {}", "json missing.json", 1))
 	if report, err := tools.Check(ctx); err != nil || len(report.Problems) == 0 || !report.Failed() {
 		t.Errorf("a schema that cannot read the values: %+v %v", report, err)
 	}

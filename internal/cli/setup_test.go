@@ -120,7 +120,6 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	f := setup(t)
 	remote := f.withRemote()
 	f.machine = newFakeMachine()
-	system, _ := config.CurrentOS()
 	checkout := filepath.Join(f.home, ".dotfiles")
 
 	out := f.expect(0, "init", remote)
@@ -132,7 +131,7 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true}) {
 		t.Errorf("jobs loaded: %v", f.machine.loaded)
 	}
-	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: checkout, Profile: config.DefaultProfile(system)}) {
+	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: checkout, Profile: "main"}) {
 		t.Errorf("machine.yaml: %+v, %v", got, err)
 	}
 	if info, err := os.Lstat(filepath.Join(f.home, ".gitconfig")); err != nil || !info.Mode().IsRegular() {
@@ -191,7 +190,6 @@ func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t
 	if err := os.Symlink(filepath.Join(f.repo, "base", "mine"), filepath.Join(f.home, ".mine")); err != nil {
 		t.Fatal(err)
 	}
-	system, _ := config.CurrentOS()
 	linked := func(name string) bool {
 		_, err := os.Lstat(filepath.Join(f.home, name))
 		return err == nil
@@ -202,7 +200,7 @@ func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t
 	if got, _ := config.LoadMachine(f.home); got.Profile != "work" || !linked(".workrc") {
 		t.Errorf("an init without --profile did not keep work: %+v", got)
 	}
-	f.expect(0, "--repo", f.repo, "init", "--profile", config.DefaultProfile(system), "--no-timer")
+	f.expect(0, "--repo", f.repo, "init", "--profile", "main", "--no-timer")
 	if linked(".workrc") {
 		t.Error("the link only work made is still there")
 	}

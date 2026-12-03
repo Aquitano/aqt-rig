@@ -1,4 +1,12 @@
-# Every key and its default. A repository without rig.yaml gets these values.
+# Each profile picks an OS and the folders it includes, in order.
+profiles:
+  lin: {os: linux, include: [base]}
+  mac: {os: mac, include: [base]}
+  win: {os: windows, include: [base]}
+# The profile a machine uses until aqt-rig init --profile picks another.
+default: {linux: lin, mac: mac, windows: win}
+
+# Every key below and its default. A repository without them gets these values.
 sync:
   branch: main
   every: 1h

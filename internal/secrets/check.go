@@ -12,7 +12,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
-	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // Report is what check found. Unchecked says why the values were not checked against their
@@ -62,34 +61,36 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 	if report.Undefined, err = undefined(t.Repo, loaded.Names); err != nil {
 		return Report{}, err
 	}
-	if loaded.Names == nil {
+	if loaded.Names == nil || len(stored) == 0 {
 		return report, nil
 	}
-	err = t.checkValues(ctx, &report, loaded.Names, len(stored) > 0)
+	err = t.checkValues(ctx, &report, loaded.Names, stored)
 	return report, err
 }
 
-// checkValues checks the stored values against the schema, or, with none stored, that the
-// schema requires none.
-func (t Tools) checkValues(ctx context.Context, report *Report, names []string, stored bool) error {
-	values := map[string]string{}
-	if stored {
-		var unread error
-		values, unread = t.Decrypt(ctx)
-		if errors.Is(unread, command.ErrNotFound) {
-			return unread
-		}
-		if report.noteUnread(unread) {
-			return nil
-		}
+// checkValues checks the stored values against the schema. A declared name without a stored
+// value is no failure, since .env.schema declares each machine's own values too.
+func (t Tools) checkValues(ctx context.Context, report *Report, names, stored []string) error {
+	values, unread := t.Decrypt(ctx)
+	if errors.Is(unread, command.ErrNotFound) {
+		return unread
+	}
+	if report.noteUnread(unread) {
+		return nil
 	}
 	checked, err := t.Validate(ctx, names, values)
 	if err != nil {
 		return err
 	}
-	report.Broken = checked.Broken
-	// With nothing stored, a loader that reads the encrypted file has nothing to read.
-	if checked.RootFailed && stored {
+	for name, problem := range checked.Broken {
+		if slices.Contains(stored, name) {
+			if report.Broken == nil {
+				report.Broken = map[string]string{}
+			}
+			report.Broken[name] = problem
+		}
+	}
+	if checked.RootFailed {
 		report.Problems = []string{errSchema.Error()}
 	}
 	return nil
@@ -110,22 +111,18 @@ func (r *Report) noteUnread(unread error) bool {
 }
 
 func undefined(repo string, schema []string) ([]Undefined, error) {
-	profiles, err := config.Profiles(repo)
-	if err != nil {
-		return nil, err
-	}
-	example, err := values.ExampleNames(repo)
+	profiles, err := config.LoadProfiles(repo)
 	if err != nil {
 		return nil, err
 	}
 	var found []Undefined
-	for _, profile := range slices.Sorted(maps.Keys(profiles)) {
+	for _, profile := range slices.Sorted(maps.Keys(profiles.Named)) {
 		plan, err := config.Load(repo, profile, "")
 		if err != nil {
 			return nil, err
 		}
 		defined := map[string]string{"os": string(plan.OS), "user": ""}
-		for _, name := range slices.Concat(schema, example, slices.Collect(maps.Keys(plan.Vars))) {
+		for _, name := range slices.Concat(schema, slices.Collect(maps.Keys(plan.Vars))) {
 			defined[name] = ""
 		}
 		if missing := generated.MissingValues(generated.Files(plan), defined); len(missing) > 0 {

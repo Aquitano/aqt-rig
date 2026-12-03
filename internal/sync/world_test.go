@@ -74,6 +74,12 @@ func isolateGit(t *testing.T, dir string) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 }
 
+// rigYAML is the world's rig.yaml with more sync settings: one profile, main, for this OS.
+func rigYAML(sync string) string {
+	system, _ := config.CurrentOS()
+	return fmt.Sprintf("sync:\n  branch: main\n%sprofiles: {main: {os: %s, include: [common]}}\n", sync, system)
+}
+
 func setup(t *testing.T) *world {
 	t.Helper()
 	base := links.Canonical(t.TempDir())
@@ -89,13 +95,11 @@ func setup(t *testing.T) *world {
 	}
 	w.pc, w.mac, w.devbox = newMachine("pc"), newMachine("mac"), newMachine("devbox")
 	gitIn(t, base, "clone", "-q", "remote.git", w.pc.repo)
-	system, err := config.CurrentOS()
-	if err != nil {
+	if _, err := config.CurrentOS(); err != nil {
 		t.Fatal(err)
 	}
 	pc := w.pc
-	pc.write("rig.yaml", "sync:\n  branch: main\n  quiet: 10m\n")
-	pc.write("common/main.yaml", fmt.Sprintf("os: %s\ninclude: [common]\n", system))
+	pc.write("rig.yaml", rigYAML("  quiet: 10m\n"))
 	pc.write("common/config.yaml", `install: [{name: flaky, check: 'test ! -e "$HOME/FAIL_STEP"', run: 'exit 1'}]
 generate: {~/settings.json: settings.template.json, ~/gitconfig: gitconfig.template}
 `)

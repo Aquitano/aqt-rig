@@ -36,11 +36,8 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 					return err
 				}
 			}
-			machine, err := values.Load(m.repo)
-			if err != nil {
-				return fail(ExitFailed, err)
-			}
-			shared, err := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ}.Read(cmd.Context())
+			tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ}
+			machine, err := values.Load(cmd.Context(), tools, plan, values.User(sys.Getenv))
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -49,15 +46,14 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			if shared.Unread != nil {
-				p.line(apply.Warn, "secrets", shared.Unread.Error())
+			for _, problem := range machine.Problems {
+				p.line(apply.Warn, "values", problem)
 			}
-			variables := values.Variables(plan.OS, values.User(sys.Getenv), shared.Values, machine, plan.Vars)
 			env := generated.Env{
-				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: before.LinkPaths(), Variables: variables,
-				Secrets: shared.Names, Unavailable: shared.Unavailable(variables),
+				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: before.LinkPaths(),
+				Variables: machine.Variables, Secrets: machine.Sensitive, Unavailable: machine.Unavailable,
 			}
-			differ := printComparisons(p, sys, generated.Compare(env, files, shared.Hidden(machine)))
+			differ := printComparisons(p, sys, generated.Compare(env, files, machine.Hidden()))
 			if differ && exitCode {
 				return fail(ExitAttention, errQuiet)
 			}
@@ -89,7 +85,7 @@ func printComparisons(p printer, sys *System, comparisons []generated.Comparison
 		switch c.Difference {
 		case generated.Differs:
 			if c.Hidden {
-				p.line(apply.Warn, "file", c.Name+" differs from its template; it holds secrets, so the diff is hidden")
+				p.line(apply.Warn, "file", c.Name+" differs from its template; it holds sensitive values, so the diff is hidden")
 				continue
 			}
 			p.line(apply.Warn, "file", c.Name+" differs from its template:")

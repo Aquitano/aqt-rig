@@ -35,11 +35,11 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			declared, err := secrets.Declared(t.Repo)
+			schema, err := t.Load(cmd.Context())
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if !slices.Contains(declared, args[0]) {
+			if !slices.Contains(schema.Names, args[0]) {
 				return fail(ExitFailed, fmt.Errorf("%s is not declared in %s; declare it there first", args[0], secrets.Schema))
 			}
 			value, err := readValue(cmd, sys, args[0], fromStdin)

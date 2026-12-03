@@ -36,7 +36,7 @@ On a single machine the remote can wait: without one, the repo is local only, an
 
 ---
 
-- **Set up every machine from one git repository.** Profiles pick an OS and an ordered list of folders. `aqt-rig` runs bash install steps, renders templates, links dotfiles into your home folder, and links skills into `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, or any other agent folder you declare.
+- **Set up every machine from one git repository.** Profiles in `rig.yaml` pick an OS and an ordered list of folders. `aqt-rig` runs bash install steps, renders templates with values from a [Varlock](https://varlock.dev) schema, links dotfiles into your home folder, and links skills into `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, or any other agent folder you declare.
 - **Edit a skill once and get it on every machine.** Every hour, `aqt-rig sync` commits own skills untouched for 10 minutes, fetches remote changes, pushes when only own skills changed, and applies updates.
 - **Keep app edits to generated JSON files.** Desktop apps rewrite their own settings files. `aqt-rig apply` merges JSON key by key against the last rendered base so template updates keep what the app changed.
 - **Never wake up to a broken git tree.** `aqt-rig sync` tests merges in memory with `git merge-tree --write-tree`, never stashes, and never resolves conflicts for you. When two machines edit the same skill, sync leaves the tree alone, records the files, and exits 3.
@@ -57,7 +57,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | `aqt-rig apply [--dry-run]` | Runs install steps, links files and skills, runs after-link steps, then renders templates. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills, pulls remote changes, pushes own skills, and applies. |
 | `aqt-rig status [--json \| --brief]` | Prints local state without fetching. |
-| `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with their templates. Files with secrets show no diff. |
+| `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with their templates. Files with sensitive values show no diff. |
 | `aqt-rig upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within the versions their files allow. |
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
 | `aqt-rig secret key\|allow\|set\|check` | Keeps shared secrets encrypted in the repo with SOPS, typed by a Varlock schema. |

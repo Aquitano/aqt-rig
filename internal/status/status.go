@@ -424,21 +424,17 @@ func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time
 }
 
 func collectFiles(ctx context.Context, env Env, store state.Store, st state.State, plan config.Plan) Files {
-	machine, err := values.Load(env.Repo)
+	tools := secrets.Tools{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ}
+	machine, err := values.Load(ctx, tools, plan, values.User(env.Getenv))
 	if err != nil {
 		return Files{Error: err.Error()}
 	}
-	shared, err := secrets.Tools{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ}.Read(ctx)
-	if err != nil {
-		return Files{Error: err.Error()}
-	}
-	variables := values.Variables(plan.OS, values.User(env.Getenv), shared.Values, machine, plan.Vars)
 	genEnv := generated.Env{
-		Repo: env.Repo, Home: env.Home, Store: store, Recorded: st.LinkPaths(), Variables: variables,
-		Secrets: shared.Names, Unavailable: shared.Unavailable(variables),
+		Repo: env.Repo, Home: env.Home, Store: store, Recorded: st.LinkPaths(),
+		Variables: machine.Variables, Secrets: machine.Sensitive, Unavailable: machine.Unavailable,
 	}
 	var files Files
-	for _, c := range generated.Compare(genEnv, generated.Files(plan), shared.Hidden(machine)) {
+	for _, c := range generated.Compare(genEnv, generated.Files(plan), machine.Hidden()) {
 		difference := Differs
 		switch c.Difference {
 		case generated.Same:

@@ -21,7 +21,6 @@ import (
 	"filippo.io/age"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
-	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 const (
@@ -158,6 +157,9 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 		"SOPS_AGE_KEY_FILE":          KeyFile(t.Home),
 		"VARLOCK_TELEMETRY_DISABLED": "true",
 		"DO_NOT_TRACK":               "1",
+		// Varlock colours its text when it sees CI, which breaks reading lines such as Description:.
+		"NO_COLOR":    "1",
+		"FORCE_COLOR": "0",
 	}
 	for name, value := range t.add {
 		if !reserved(name) {
@@ -227,123 +229,4 @@ func (t Tools) Decrypt(ctx context.Context) (map[string]string, error) {
 		values[name] = *value
 	}
 	return values, nil
-}
-
-var declaration = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=`)
-
-// Declared lists the names .env.schema declares, read without Varlock, so apply needs neither
-// Varlock nor a shell. Lines inside a quoted value that spans lines declare nothing.
-func Declared(repo string) ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(repo, Schema))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	var open string
-	for line := range strings.Lines(string(data)) {
-		line = strings.TrimSpace(line)
-		if open != "" {
-			if strings.Contains(line, open) {
-				open = ""
-			}
-			continue
-		}
-		m := declaration.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		if !slices.Contains(names, m[1]) {
-			names = append(names, m[1])
-		}
-		open = unclosedQuote(strings.TrimSpace(line[len(m[0]):]))
-	}
-	return names, nil
-}
-
-// unclosedQuote is the quote a value opens and does not close on its line, such as `"` or `"""`.
-func unclosedQuote(value string) string {
-	for _, quote := range []string{`"""`, `'''`, "```", `"`, `'`, "`"} {
-		if strings.HasPrefix(value, quote) {
-			if strings.Contains(value[len(quote):], quote) {
-				return ""
-			}
-			return quote
-		}
-	}
-	return ""
-}
-
-// Shared is what the repo holds for every machine.
-type Shared struct {
-	// Names are the names .env.schema declares or secrets.sops.json holds. Each is secret, and
-	// none is asked for at a terminal.
-	Names []string
-	// Values are nil when the file could not be decrypted, and Unread says why.
-	Values map[string]string
-	Unread error
-	stored []string
-}
-
-// Read returns the shared names and, when this machine can decrypt the file, its values. Its
-// error is a file that cannot be read at all.
-func (t Tools) Read(ctx context.Context) (Shared, error) {
-	declared, err := Declared(t.Repo)
-	if err != nil {
-		return Shared{}, err
-	}
-	stored, err := Names(t.Repo)
-	if err != nil {
-		return Shared{}, err
-	}
-	names := slices.Concat(declared, stored)
-	slices.Sort(names)
-	shared := Shared{Names: slices.Compact(names), stored: stored}
-	if len(stored) > 0 {
-		shared.Values, shared.Unread = t.Decrypt(ctx)
-	}
-	return shared, nil
-}
-
-// Unavailable are the shared names without a value here: declared but never set, or stored
-// where this machine cannot decrypt them, and set by nothing else. A template waits for them
-// rather than fall back to its default.
-func (s Shared) Unavailable(variables map[string]string) []string {
-	var names []string
-	for _, name := range s.Names {
-		if _, set := variables[name]; !set {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
-// Hidden are the values output must never show: the machine's secret values and every shared
-// value, whatever its name.
-func (s Shared) Hidden(machine map[string]string) []string {
-	hidden := values.Hidden(machine)
-	for _, value := range s.Values {
-		if value != "" {
-			hidden = append(hidden, value)
-		}
-	}
-	return hidden
-}
-
-// Hint says how to get the shared values among missing, or nothing when none is shared.
-func (s Shared) Hint(missing []string) string {
-	in := func(names []string) bool {
-		return slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(names, name) })
-	}
-	switch {
-	case errors.Is(s.Unread, ErrCannotDecrypt) && in(s.stored):
-		return "this machine cannot decrypt " + File + "; on a machine that can, run aqt-rig secret allow with the key aqt-rig secret key prints here"
-	case s.Unread != nil && in(s.stored):
-		return "aqt-rig cannot read " + File + "; see the secrets warning"
-	case in(s.Names):
-		return "store the value with aqt-rig secret set"
-	}
-	return ""
 }
