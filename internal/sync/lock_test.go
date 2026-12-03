@@ -352,6 +352,28 @@ func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
 
 // Sync makes the hook match the rig.yaml its update brought, before it pushes: a commit that turns
 // the hook on installs it, and one that switches to lock: local removes it.
+// An uncommitted flip of hooks.pre-push does not change the hook on sync, in either direction:
+// sync follows the committed rig.yaml.
+func TestSyncIgnoresAnUncommittedHookSetting(t *testing.T) {
+	w := typeScript(t)
+	hookFile := filepath.Join(w.mac.repo, ".git", "hooks", "pre-push")
+	w.mac.write("rig.yaml", "config: ts\nhooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n")
+	w.mac.sync()
+	if _, err := os.Stat(hookFile); err == nil {
+		t.Error("sync installed the hook from an edit of rig.yaml nobody committed")
+	}
+	w.mac.git("checkout", "-q", "--", "rig.yaml")
+	w.pc.write("rig.yaml", "config: ts\nhooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n")
+	w.pc.commitAll("chore: the hook on")
+	w.pc.git("push", "-q", "origin", "main")
+	w.mac.sync()
+	w.mac.write("rig.yaml", "config: ts\nsync:\n  branch: main\n  quiet: 10m\n")
+	w.mac.sync()
+	if _, err := os.Stat(hookFile); err != nil {
+		t.Error("sync removed the hook for an edit of rig.yaml nobody committed")
+	}
+}
+
 func TestSyncMakesTheHookMatchTheRigYAMLItTookIn(t *testing.T) {
 	w := typeScript(t)
 	hookFile := filepath.Join(w.mac.repo, ".git", "hooks", "pre-push")
