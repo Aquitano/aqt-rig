@@ -38,10 +38,10 @@ Keep `aqt-rig` pinned in mise. The scheduled job invokes the binary by absolute 
    | Question | Flag | Default |
    |---|---|---|
    | Config format | `--config ts\|yaml` | `ts` |
-   | Where the built config lives (TypeScript) | `--lock committed\|local` | `committed` |
-   | May mise install Node (TypeScript) | `--runtime-install auto\|ask\|never` | `auto` |
-   | Values every machine shares | `--secrets sops\|none` | `sops` |
-   | Agents that get the shared skills | `--agents claude,agents,opencode,codex` | `claude,agents` |
+   | Lock file (TypeScript) | `--lock committed\|local` | `committed` |
+   | Install Node with mise (TypeScript) | `--runtime-install auto\|ask\|never` | `auto` |
+   | Shared secrets | `--secrets sops\|none` | `sops` |
+   | Agent skill folders | `--agents claude,agents,opencode,codex` | `claude,agents` |
    | Pre-push hook (TypeScript, committed lock) | `--pre-push=true\|false` | `true` |
    | GitHub Actions workflow that checks the config | `--workflow` | no |
 

@@ -30,31 +30,44 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		if folder == "" {
 			folder = "~/." + a.name + "/skills"
 		}
-		agentOptions[i] = huh.NewOption(a.name+"  "+folder, a.name).Selected(slices.Contains(o.agents, a.name))
+		chosen := slices.Contains(o.agents, a.name)
+		if chosen {
+			folder += ", default"
+		}
+		agentOptions[i] = huh.NewOption(a.name+" ("+folder+")", a.name).Selected(chosen)
 	}
 	form := huh.NewForm(
-		huh.NewGroup(huh.NewSelect[config.Format]().Title("Config format").Options(
-			huh.NewOption("TypeScript: rig.ts with types, built into a lock file", config.TypeScript),
-			huh.NewOption("YAML: rig.yaml and folder config.yaml files, no runtime", config.YAML),
+		huh.NewGroup(huh.NewSelect[config.Format]().Title("Config format").
+			Description("How you write profiles, links, and install steps.").Options(
+			huh.NewOption("TypeScript (recommended, type-checked)", config.TypeScript),
+			huh.NewOption("YAML (no Node needed)", config.YAML),
 		).Value(&o.format)).WithHideFunc(skip("config", always)),
-		huh.NewGroup(huh.NewSelect[config.LockMode]().Title("Where the built config lives").Options(
-			huh.NewOption("Committed: rig.lock.yaml in git, so a new machine applies without Node", config.LockCommitted),
-			huh.NewOption("Local: each machine builds .rig/rig.lock.yaml and needs Node", config.LockLocal),
+		huh.NewGroup(huh.NewSelect[config.LockMode]().Title("Lock file").
+			Description("aqt-rig builds rig.ts into a lock file before applying.").Options(
+			huh.NewOption("Committed (recommended, apply without Node)", config.LockCommitted),
+			huh.NewOption("Local (needs Node on every machine)", config.LockLocal),
 		).Value(&o.lock)).WithHideFunc(skip("lock", ts)),
-		huh.NewGroup(huh.NewSelect[config.InstallPolicy]().Title("May mise install Node when aqt-rig needs it").Options(
-			huh.NewOption("auto: yes", config.InstallAuto),
-			huh.NewOption("ask: ask at a terminal, never without one", config.InstallAsk),
-			huh.NewOption("never: only use a Node that is installed", config.InstallNever),
+		huh.NewGroup(huh.NewSelect[config.InstallPolicy]().Title("Install Node with mise").
+			Description("What to do when the pinned Node version is not installed.").Options(
+			huh.NewOption("Auto (default, install without asking)", config.InstallAuto),
+			huh.NewOption("Ask (prompt at a terminal only)", config.InstallAsk),
+			huh.NewOption("Never (use installed Node only)", config.InstallNever),
 		).Value(&o.install)).WithHideFunc(skip("runtime-install", ts)),
-		huh.NewGroup(huh.NewSelect[secretsSource]().Title("Values every machine shares").Options(
-			huh.NewOption("SOPS: encrypted in secrets.sops.json", secretsSOPS),
-			huh.NewOption("none: each machine's own .env.local only", secretsNone),
+		huh.NewGroup(huh.NewSelect[secretsSource]().Title("Shared secrets").
+			Description("How to handle secrets needed by more than one machine.").Options(
+			huh.NewOption("SOPS (default, encrypted in git)", secretsSOPS),
+			huh.NewOption("None (local .env.local per machine)", secretsNone),
 		).Value(&o.secrets)).WithHideFunc(skip("secrets", always)),
-		huh.NewGroup(huh.NewMultiSelect[string]().Title("Agents that get the shared skills").Options(agentOptions...).
+		huh.NewGroup(huh.NewMultiSelect[string]().Title("Agent skill folders").
+			Description("Folders where aqt-rig links your shared skills.").Options(agentOptions...).
 			Value(&o.agents)).WithHideFunc(skip("agents", always)),
-		huh.NewGroup(huh.NewConfirm().Title("Refuse a push whose rig.lock.yaml is stale for its rig.ts?").
+		huh.NewGroup(huh.NewConfirm().Title("Install pre-push hook?").
+			Description("Blocks git push if rig.ts changed without rebuilding rig.lock.yaml.").
+			Affirmative("Yes (recommended)").Negative("No").
 			Value(&o.prePush)).WithHideFunc(skip("pre-push", func() bool { return ts() && o.lock == config.LockCommitted })),
-		huh.NewGroup(huh.NewConfirm().Title("Add a GitHub Actions workflow that checks the config with aqt-rig "+o.release+"?").
+		huh.NewGroup(huh.NewConfirm().Title("Add GitHub Actions workflow?").
+			Description("Validates the config in CI with aqt-rig "+o.release+".").
+			Affirmative("Yes").Negative("No (default)").
 			Value(&o.workflow)).WithHideFunc(skip("workflow", func() bool { return o.release != "" })),
 	).WithInput(sys.Stdin).WithOutput(sys.Stdout)
 	err := form.RunWithContext(ctx)
