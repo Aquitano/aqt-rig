@@ -338,8 +338,12 @@ func sameRealFolder(home string, agents []config.SkillAgent) error {
 // inside compares each name the way links.SamePath does, which ignores case where the file
 // system does.
 func inside(parent, child string) bool {
+	// A root ends in the separator, which would leave an empty last name that nothing matches.
 	separator := string(filepath.Separator)
-	p, c := strings.Split(filepath.Clean(parent), separator), strings.Split(filepath.Clean(child), separator)
+	names := func(path string) []string {
+		return strings.Split(strings.TrimSuffix(filepath.Clean(path), separator), separator)
+	}
+	p, c := names(parent), names(child)
 	if len(c) <= len(p) {
 		return false
 	}

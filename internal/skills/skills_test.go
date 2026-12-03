@@ -340,6 +340,14 @@ func TestAnAgentFolderThatBecameALinkIsNotCleanedOfAnOldSource(t *testing.T) {
 	}
 }
 
+func TestAFolderIsInsideTheRootOfItsDrive(t *testing.T) {
+	folder := t.TempDir()
+	root := filepath.VolumeName(folder) + string(filepath.Separator)
+	if !skills.Inside(root, folder) || skills.Inside(folder, root) || skills.Inside(folder, folder) {
+		t.Errorf("inside(%q, %q) is wrong", root, folder)
+	}
+}
+
 func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
 	f := setup(t)
 	mkdir(t, filepath.Join(f.home, ".claude"))
