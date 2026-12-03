@@ -100,7 +100,7 @@ Makes this machine match the checkout as it is. No git.
 - A failed step is reported and retried on the next run.
 - An interrupt (Ctrl+C, or a stop request such as SIGTERM) stops `apply` before the install steps, between two steps, or before the after-link steps. Generated files, links and skill links share work, such as an app's file that moves into `out/` and gets its link back, so they run as one unit that an interrupt does not split, and an unattended run that holds back checks for an interrupt before it links skills. The run is saved as stopped, never as a success. It saves the links it made once it got through that unit, and otherwise leaves the saved link records alone, so the next run picks up from there. At a terminal the first interrupt also ends a question that waits for an answer, and a second interrupt ends `aqt-rig` at once.
 - `apply` records the commit the checkout was on when it started, so a commit that arrives while it runs counts as not applied yet.
-- Ends with a reminder when own skills are uncommitted: `2 own skills not committed; aqt-rig sync pushes them`.
+- Ends with a reminder when own skills are uncommitted: `2 own skills not committed; aqt-rig sync commits them`.
 
 ## `aqt-rig sync`
 
