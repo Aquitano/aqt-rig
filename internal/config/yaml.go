@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -11,120 +12,161 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Error is a config file that cannot be used. Path names the file.
+// Error is one problem in a config file. Path names the file, and Line is 0 for a problem with
+// the whole file.
 type Error struct {
-	Path string
-	Err  error
+	Path    string
+	Line    int
+	Message string
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("%s: %v", e.Path, e.Err) }
-
-func (e *Error) Unwrap() error { return e.Err }
-
-// UnknownKeysError lists the keys a file has that its kind of file does not allow.
-type UnknownKeysError struct {
-	Keys []string
+func (e *Error) Error() string {
+	if e.Line == 0 {
+		return e.Path + ": " + e.Message
+	}
+	return fmt.Sprintf("%s:%d: %s", e.Path, e.Line, e.Message)
 }
 
-func (e *UnknownKeysError) Error() string {
-	return "unknown keys: " + strings.Join(e.Keys, ", ")
+// Errors are the problems found in the config files, in the order they were found.
+type Errors []*Error
+
+func (e Errors) Error() string {
+	if len(e) == 1 {
+		return e[0].Error()
+	}
+	return fmt.Sprintf("%s (and %d more; aqt-rig validate lists them)", e[0], len(e)-1)
+}
+
+func (e Errors) Unwrap() []error {
+	out := make([]error, len(e))
+	for i, problem := range e {
+		out[i] = problem
+	}
+	return out
+}
+
+// problems adds what is wrong in one file to a list, each message after the keys that lead
+// to it.
+type problems struct {
+	path   string
+	prefix string
+	list   *Errors
+}
+
+func (p problems) in(key string) problems {
+	p.prefix += key + ": "
+	return p
+}
+
+func (p problems) add(node *yaml.Node, format string, args ...any) {
+	line := 0
+	if node != nil {
+		line = node.Line
+	}
+	p.at(line, format, args...)
+}
+
+func (p problems) at(line int, format string, args ...any) {
+	*p.list = append(*p.list, &Error{Path: p.path, Line: line, Message: p.prefix + fmt.Sprintf(format, args...)})
+}
+
+// readFile reads a YAML file with its anchors and merge keys resolved. It is nil for an empty
+// file, or one that cannot be read or parsed, which it adds to the problems.
+func readFile(path string, list *Errors) (*yaml.Node, problems) {
+	p := problems{path: path, list: list}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		p.add(nil, "%v", err)
+		return nil, p
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		var syntax *yaml.LoadError
+		if errors.As(err, &syntax) {
+			p.at(syntax.Mark.Line, "%s", syntax.Message)
+		} else {
+			p.add(nil, "%v", err)
+		}
+		return nil, p
+	}
+	if len(doc.Content) == 0 {
+		return nil, p
+	}
+	top, err := expand(doc.Content[0])
+	if err != nil {
+		p.add(nil, "%v", err)
+		return nil, p
+	}
+	return top, p
 }
 
 type mapping map[string]*yaml.Node
 
 // readMapping reads a YAML file whose top level is a mapping with only the allowed keys and keys
-// that start with x-, which may hold anchors for the others. Aliases and merge keys are resolved.
-// An empty file is an empty mapping.
-func readMapping(path string, allowed ...string) (mapping, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, &Error{path, err}
+// that start with x-, which may hold anchors for the others. An empty file is an empty mapping.
+func readMapping(path string, list *Errors, allowed ...string) (mapping, problems) {
+	top, p := readFile(path, list)
+	if top == nil {
+		return mapping{}, p
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, &Error{path, err}
-	}
-	if len(doc.Content) == 0 {
-		return mapping{}, nil
-	}
-	top, err := expand(doc.Content[0])
-	if err != nil {
-		return nil, &Error{path, err}
-	}
-	if top.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(top.Content); i += 2 {
-			if key := top.Content[i].Value; strings.HasPrefix(key, "x-") {
-				allowed = append(allowed, key)
-			}
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		if key := top.Content[i].Value; strings.HasPrefix(key, "x-") {
+			allowed = append(allowed, key)
 		}
 	}
-	m, err := sub(top, allowed...)
-	if err != nil {
-		return nil, &Error{path, err}
-	}
-	return m, nil
+	return p.mapping(top, allowed...), p
 }
 
-// sub reads a mapping node that may hold only the allowed keys.
-func sub(node *yaml.Node, allowed ...string) (mapping, error) {
-	m, err := asMapping(node)
-	if err != nil {
-		return nil, err
-	}
-	var unknown []string
-	for key := range m {
-		if !slices.Contains(allowed, key) {
-			unknown = append(unknown, key)
-		}
-	}
-	if len(unknown) > 0 {
-		slices.Sort(unknown)
-		return nil, &UnknownKeysError{unknown}
-	}
-	return m, nil
-}
-
-func asMapping(node *yaml.Node) (mapping, error) {
-	if node.Tag == "!!null" {
-		return mapping{}, nil
-	}
-	if node.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("line %d: expected a mapping", node.Line)
-	}
+// mapping reads a mapping node that may hold only the allowed keys. A node that is no mapping
+// reads as an empty one.
+func (p problems) mapping(node *yaml.Node, allowed ...string) mapping {
 	m := mapping{}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		m[node.Content[i].Value] = node.Content[i+1]
+	for _, entry := range p.pairs(node) {
+		if !slices.Contains(allowed, entry.key) {
+			p.add(entry.keyNode, "unknown key %s%s", entry.key, Suggest(entry.key, allowed))
+			continue
+		}
+		m[entry.key] = entry.value
 	}
-	return m, nil
+	return m
 }
 
 type pair struct {
-	key   string
-	value *yaml.Node
+	key     string
+	keyNode *yaml.Node
+	value   *yaml.Node
 }
 
 // pairs returns a mapping's entries in file order.
-func pairs(node *yaml.Node) ([]pair, error) {
-	if node == nil || node.Tag == "!!null" {
-		return nil, nil
+func (p problems) pairs(node *yaml.Node) []pair {
+	if absent(node) {
+		return nil
 	}
 	if node.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("line %d: expected a mapping", node.Line)
+		p.add(node, "expected a mapping")
+		return nil
 	}
 	out := make([]pair, 0, len(node.Content)/2)
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		out = append(out, pair{node.Content[i].Value, node.Content[i+1]})
+		out = append(out, pair{node.Content[i].Value, node.Content[i], node.Content[i+1]})
 	}
-	return out, nil
+	return out
 }
 
-func decode[T any](node *yaml.Node) (T, error) {
-	var value T
-	if node == nil || node.Tag == "!!null" {
-		return value, nil
+func absent(node *yaml.Node) bool {
+	return node == nil || node.ShortTag() == "!!null"
+}
+
+// text reads a single value as text. ok is false when it is absent or not a single value.
+func (p problems) text(node *yaml.Node) (string, bool) {
+	if absent(node) {
+		return "", false
 	}
-	err := node.Decode(&value)
-	return value, err
+	if node.Kind != yaml.ScalarNode {
+		p.add(node, "expected a single value")
+		return "", false
+	}
+	return node.Value, true
 }
 
 // Python's PyYAML reads YAML 1.1, where these plain words are booleans.
@@ -137,7 +179,7 @@ var yaml11Bools = map[string]bool{
 // so templates render the same bytes as the Python installer.
 func Stringify(node *yaml.Node) (string, error) {
 	if node.Kind != yaml.ScalarNode {
-		return "", fmt.Errorf("line %d: expected a single value", node.Line)
+		return "", errors.New("expected a single value")
 	}
 	switch node.ShortTag() {
 	case "!!null":
@@ -193,19 +235,17 @@ func pythonFloat(f float64) string {
 	return s
 }
 
-// StringMap reads a mapping of scalars into text.
-func StringMap(node *yaml.Node) (map[string]string, error) {
-	entries, err := pairs(node)
-	if err != nil {
-		return nil, err
-	}
+// stringMap reads a mapping of scalars into text.
+func (p problems) stringMap(node *yaml.Node) map[string]string {
+	entries := p.pairs(node)
 	values := make(map[string]string, len(entries))
 	for _, entry := range entries {
 		text, err := Stringify(entry.value)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.key, err)
+			p.in(entry.key).add(entry.value, "%v", err)
+			continue
 		}
 		values[entry.key] = text
 	}
-	return values, nil
+	return values
 }
