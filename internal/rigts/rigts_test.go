@@ -100,7 +100,7 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "node:os", body: `import os from "node:os";`, want: "may import only files inside the repo, not node:os"},
 		{name: "node:child_process", body: `import cp from "node:child_process";`, want: "not node:child_process"},
 		{name: "node:fs", body: `import fs from "node:fs";`, want: "not node:fs"},
-		{name: "require in CommonJS", body: `import "./base/plain.ts";`, want: "not fs", extra: []string{"base/plain.ts", "require(\"fs\").writeFileSync(\"x\", \"\");\n"}},
+		{name: "require", body: `import "./base/plain.ts";`, want: "require is not defined", extra: []string{"base/plain.ts", "require(\"fs\").writeFileSync(\"x\", \"\");\n"}},
 		{name: "a file outside the repo", body: `import "../outside.ts";`, want: "may import only .ts, .js and .json files inside the repo"},
 		{name: "a package", body: `import "left-pad";`, want: "not left-pad"},
 		{name: "node_modules", body: `import "./node_modules/x/index.js";`, want: "may import only .ts, .js and .json files inside the repo", extra: []string{"node_modules/x/index.js", "export {};\n"}},
@@ -131,10 +131,12 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 		{"local hours", `new Date(0).getHours()`, "0"},
 		{"a number", `(1234.5).toLocaleString()`, "1,234.5"},
 		{"a comparison", `"a".localeCompare("B")`, "-1"},
+		{"a .js file under a package.json of type commonjs", `(await import("./base/esm.js")).value`, "esm"},
 		{"a computed import", `(await import("./base/" + ["da", "ta"].join("") + ".ts")).value`, "data"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root, _, err := build(t, "", c.leak, "base/data.ts", "export const value = \"data\";\n")
+			root, _, err := build(t, "", c.leak, "base/data.ts", "export const value = \"data\";\n",
+				"package.json", `{"type": "commonjs"}`, "base/esm.js", "export const value = \"esm\";\n")
 			if err != nil {
 				t.Fatal(err)
 			}

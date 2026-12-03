@@ -40,7 +40,11 @@ registerHooks({
     return resolved;
   },
   load(url, context, nextLoad) {
-    const result = nextLoad(url, context);
+    // The format follows the file's extension alone, so a package.json's type, which the lock
+    // file does not hash, cannot change how an unchanged file runs.
+    const path = new URL(url).pathname;
+    const format = /\.(ts|mts)$/.test(path) ? "module-typescript" : /\.(js|mjs)$/.test(path) ? "module" : context.format;
+    const result = nextLoad(url, { ...context, format });
     loaded.set(url, result.source == null ? null : Buffer.from(result.source).toString("base64"));
     return result;
   },
