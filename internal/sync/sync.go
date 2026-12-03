@@ -16,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/hook"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -147,6 +148,7 @@ func (r *run) steps() error {
 	if r.committedLock() {
 		r.repo = r.repo.WithLockDriver()
 	}
+	r.ensureHook()
 	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply}
 	if r.result.LocalOnly {
 		steps = []func() error{r.commit, r.stayLocal, r.apply}
@@ -636,6 +638,23 @@ func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
 		return nil, nil //nolint:nilerr // A lock file that cannot be checked stays in the way.
 	}
 	return checked, nil
+}
+
+// ensureHook makes the clone's pre-push hook match rig.yaml, as init and apply do, so a push the
+// owner makes from a clone only sync ever set up is checked too. A dry run changes nothing.
+func (r *run) ensureHook() {
+	if r.opts.DryRun || r.rig.Config != config.TypeScript {
+		return
+	}
+	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, hook.Wanted(r.rig))
+	switch {
+	case err != nil:
+		r.print(apply.Warn, "hook", err.Error())
+	case result.NeedsOwner():
+		r.print(apply.Warn, "hook", result.Message())
+	case result.Message() != "":
+		r.print(apply.Info, "hook", result.Message())
+	}
 }
 
 // committedLock says whether the repo commits rig.lock.yaml, which is when sync merges it with

@@ -225,10 +225,16 @@ if ! command -v aqt-rig >/dev/null 2>&1; then
   echo "aqt-rig: not on PATH, so this push goes ahead without a check of rig.lock.yaml" >&2
   exit 0
 fi
-exec aqt-rig hook pre-push "$@"
+aqt-rig hook pre-push "$@"
+code=$?
+if [ "$code" -eq 2 ]; then
+  echo "aqt-rig: this aqt-rig cannot check pushes, so this push goes ahead; upgrade aqt-rig" >&2
+  exit 0
+fi
+exit "$code"
 ```
 
-A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push. aqt-rig knows its own hook by the second line.
+A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push, and so does one too old to have the `hook` command, which exits 2 for wrong usage. aqt-rig knows its own hook by the second line, and replaces a hook of its own whose text differs, such as an older version's.
 
 - A `pre-push` aqt-rig did not write stays as it is, and the command says so with the line to add: `.git/hooks/pre-push is not aqt-rig's, so it stays; to check pushes, add this line to it before anything reads standard input: aqt-rig hook pre-push "$@" || exit 1`. With `core.hooksPath` naming a folder outside the git folder, such as a committed `.githooks`, aqt-rig writes nothing there and gives the same line for that folder's `pre-push`.
 - With the setting off, or with `lock: local`, they remove aqt-rig's own hook and nothing else.

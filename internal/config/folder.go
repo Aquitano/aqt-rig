@@ -191,6 +191,9 @@ func Check(repo string) (map[string]Plan, Errors) {
 	if rig.Config == TypeScript {
 		checkLockPlace(repo, rig, &list)
 	}
+	if rig.Hooks.PrePush && (rig.Config != TypeScript || rig.Lock != LockCommitted) {
+		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.prePushLine, Message: "hooks: pre-push: checks a committed " + LockFile + ", so it needs config: ts and lock: committed"})
+	}
 	return plans, list
 }
 

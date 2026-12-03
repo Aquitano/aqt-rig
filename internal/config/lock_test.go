@@ -530,6 +530,21 @@ func TestTheLockSettingIsCommittedOrLocalAndNeedsTypeScript(t *testing.T) {
 	}
 }
 
+func TestThePrePushHookNeedsACommittedLockFile(t *testing.T) {
+	root := tsRepo(t)
+	want := filepath.Join(root, "rig.yaml") + ":2: hooks: pre-push: checks a committed rig.lock.yaml, so it needs config: ts and lock: committed"
+	for text, problem := range map[string]bool{
+		"config: ts\nhooks: {pre-push: true}\n":                 false,
+		"config: ts\nhooks: {pre-push: true}\nlock: local\n":    true,
+		"config: yaml\nhooks: {pre-push: true}\n" + rigProfiles: true,
+	} {
+		write(t, root, "rig.yaml", text)
+		if got := slices.Contains(problemsOf(root), want); got != problem {
+			t.Errorf("%q: problem %v, want %v: %q", text, got, problem, problemsOf(root))
+		}
+	}
+}
+
 func mustReadFile(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

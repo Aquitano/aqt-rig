@@ -576,6 +576,31 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 	return files, nil
 }
 
+// GitPath is the absolute path git uses for name in the clone's git folder, such as hooks, which
+// core.hooksPath moves. The name "." is the git folder that worktrees share.
+func (r Repo) GitPath(ctx context.Context, name string) (string, error) {
+	if name == "." {
+		return r.text(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	}
+	path, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name)
+	return filepath.Clean(path), err
+}
+
+// MergeBase is the best common ancestor of two commits, or "" when either does not exist or they
+// share none.
+func (r Repo) MergeBase(ctx context.Context, a, b string) (string, error) {
+	for _, rev := range []string{a, b} {
+		if _, err := r.Resolve(ctx, rev); err != nil {
+			return "", nil //nolint:nilerr // A missing commit or ref has no common ancestor.
+		}
+	}
+	base, err := r.text(ctx, "merge-base", "--end-of-options", a, b)
+	if ExitCode(err) == 1 {
+		return "", nil
+	}
+	return base, err
+}
+
 // IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.
 func (r Repo) IndexMatchesHead(ctx context.Context, path string) bool {
 	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":"+path)

@@ -496,6 +496,43 @@ func checkLockAttribute(repo string, list *Errors) {
 	*list = append(*list, &Error{Path: path, Message: "has no line " + LockAttribute + ", so two machines that build conflict in " + LockFile})
 }
 
+// CommitLock is a commit's rig.lock.yaml checked against the files and the runtime of the same
+// commit.
+type CommitLock struct {
+	// Rig is what the commit's rig.yaml says, or the default when it does not load.
+	Rig    Rig
+	Status LockStatus
+	// Inputs are the files the lock file lists, and Files every file read as the commit has
+	// them: rig.yaml, the lock file and its inputs. A file the commit does not have is missing.
+	Inputs []string
+	Files  map[string][]byte
+}
+
+// LockAt checks the lock file of a commit for that commit's TypeScript and runtime. readAt reads
+// files, by slash path, as the commit has them, and leaves out those it does not have; it is
+// called twice.
+func LockAt(readAt func(paths []string) (map[string][]byte, error)) (CommitLock, error) {
+	top, err := readAt([]string{rigFile, LockFile})
+	if err != nil {
+		return CommitLock{}, err
+	}
+	rig, _ := ParseRig(top[rigFile])
+	inputs := LockInputsOf(top[LockFile])
+	files, err := readAt(inputs)
+	if err != nil {
+		return CommitLock{}, err
+	}
+	maps.Copy(files, top)
+	lock := CommitLock{Rig: rig, Inputs: inputs, Files: files}
+	lock.Status, err = CheckLockWith(RuntimeIn(top[rigFile]), func(file string) ([]byte, error) {
+		if data, ok := files[file]; ok {
+			return data, nil
+		}
+		return nil, fs.ErrNotExist
+	})
+	return lock, err
+}
+
 // LockInputsOf lists the files a lock file's generated block records, from its bytes.
 func LockInputsOf(data []byte) []string {
 	block, _, broken := splitLock(data)

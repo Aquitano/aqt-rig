@@ -21,6 +21,7 @@ type Rig struct {
 	Runtime Runtime
 	// Lock says where a TypeScript repo's lock file lives.
 	Lock    LockMode
+	Hooks   HookSettings
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
 	// SkillSource is skills.source: the folder whose folders with a SKILL.md are the shared
@@ -28,6 +29,13 @@ type Rig struct {
 	SkillSource string
 
 	skillSourceLine int
+	prePushLine     int
+}
+
+// HookSettings are the git hooks aqt-rig keeps in the clone.
+type HookSettings struct {
+	// PrePush refuses a push whose committed lock file is stale for the TypeScript it carries.
+	PrePush bool
 }
 
 // Format is the language a repo writes its profiles and modules in.
@@ -147,7 +155,7 @@ const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold. LoadRig leaves profiles, default and modules to
 // LoadProfiles, so a broken profile stops only what needs a profile.
-var rigKeys = []string{"config", "runtime", "lock", "sync", "upgrade", "profiles", "default", "modules", "skills"}
+var rigKeys = []string{"config", "runtime", "lock", "hooks", "sync", "upgrade", "profiles", "default", "modules", "skills"}
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
 // missing key.
@@ -161,12 +169,31 @@ func LoadRig(repo string) (Rig, error) {
 }
 
 func readRig(repo string, list *Errors) Rig {
-	rig := DefaultRig()
 	path := filepath.Join(repo, rigFile)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return rig
+		return DefaultRig()
 	}
 	top, p := readMapping(path, list, rigKeys...)
+	return rigFrom(top, p)
+}
+
+// ParseRig reads the settings of a rig.yaml from its bytes, such as a commit has them, filling
+// in the default for each missing key. No bytes are the defaults.
+func ParseRig(data []byte) (Rig, error) {
+	if data == nil {
+		return DefaultRig(), nil
+	}
+	var list Errors
+	top, p := parseMapping(rigFile, data, &list, rigKeys...)
+	rig := rigFrom(top, p)
+	if len(list) > 0 {
+		return rig, list
+	}
+	return rig, nil
+}
+
+func rigFrom(top mapping, p problems) Rig {
+	rig := DefaultRig()
 	if format, ok := p.in("config").text(top["config"]); ok {
 		rig.Config = Format(format)
 		if rig.Config != YAML && rig.Config != TypeScript {
@@ -199,6 +226,12 @@ func readRig(repo string, list *Errors) Rig {
 	if source, ok := p.in("skills").in("source").text(lookupOrNil(top["skills"], "source")); ok {
 		rig.SkillSource = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(filepath.FromSlash(source))), "/")
 		rig.skillSourceLine = lookup(top["skills"], "source").Line
+	}
+	if node := p.in("hooks").mapping(top["hooks"], "pre-push")["pre-push"]; node != nil {
+		if err := node.Decode(&rig.Hooks.PrePush); err != nil {
+			p.in("hooks").in("pre-push").add(node, "%s is neither true nor false", node.Value)
+		}
+		rig.prePushLine = node.Line
 	}
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)

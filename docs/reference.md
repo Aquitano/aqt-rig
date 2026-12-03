@@ -135,6 +135,16 @@ A profile applies each module once, after the modules it uses, in the order writ
 
 A lock file that `apply` built and nobody committed never blocks an update: when it is all that is in the way, it is not staged and it is fresh, sync puts back HEAD's and goes ahead, and the next `apply` at a terminal builds it again. When HEAD's lock file was built from files that are not committed, `status` and `apply` name them: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
 
+### Refusing a push with a stale lock file
+
+With `lock: committed`, `hooks: {pre-push: true}` in `rig.yaml` makes `init`, `apply`, `build` and `sync` install a git `pre-push` hook in the clone, `.git/hooks/pre-push`, or in the folder `core.hooksPath` names when it is inside `.git`. The hook runs `aqt-rig hook pre-push`, which refuses a push that changes `rig.ts`, `rig.lock.yaml`, a file the lock file lists or the runtime, when the lock file of the pushed commit is not fresh for that commit:
+
+```
+aqt-rig: refused the push of refs/heads/main: rig.lock.yaml at 1a2b3c4 is stale (mods/a.ts changed since it was generated), and the push changes mods/a.ts; run aqt-rig build, commit rig.lock.yaml, and push again
+```
+
+The check reads git objects only and runs no Node, so it takes milliseconds. A push of own skills alone, such as sync's, always passes, even over a stale lock file someone else pushed. Without `aqt-rig` on `PATH` the hook lets the push through and says so. A `pre-push` hook of your own stays as it is; `aqt-rig` prints the line to add to it, `aqt-rig hook pre-push "$@" || exit 1`. Turning the setting off removes only the hook `aqt-rig` wrote.
+
 ### Keeping the lock file out of git
 
 `lock: local` in `rig.yaml` keeps the lock file out of git: it lives at `.rig/rig.lock.yaml`, which `.gitignore` covers, and each machine builds its own. `rig.ts` and what it imports are then the only source of truth in the repository, and two machines' config edits merge as plain TypeScript. The merge driver, the `.gitattributes` line, the put-back of an uncommitted lock file, the check of HEAD's lock file and the pre-push hook are all for `lock: committed` and do nothing here.
@@ -156,6 +166,7 @@ To switch to `local`: set `lock: local`, run `git rm rig.lock.yaml`, drop the li
 | `config` | `yaml` | `ts` takes the profiles from `rig.ts` by way of `rig.lock.yaml`. |
 | `runtime.use` | `node@26.14.0` | The Node version `aqt-rig build` runs `rig.ts` with. |
 | `runtime.install` | `auto` | `auto` lets `mise exec` install it, `ask` asks at a terminal, `never` uses only an installed one. |
+| `hooks.pre-push` | `false` | With `lock: committed`, a git `pre-push` hook that refuses a push whose lock file is stale for its TypeScript (see [Refusing a push with a stale lock file](#refusing-a-push-with-a-stale-lock-file)). |
 | `lock` | `committed` | Where the built config lives: `committed` commits `rig.lock.yaml`; `local` keeps `.rig/rig.lock.yaml` out of git, and each machine builds its own (see [Keeping the lock file out of git](#keeping-the-lock-file-out-of-git)). |
 | `sync.branch` | `main` | Branch sync works on. Any other branch stops sync as `blocked`. |
 | `sync.every` | `1h` | Timer interval for sync. Minimum is `1m`. |

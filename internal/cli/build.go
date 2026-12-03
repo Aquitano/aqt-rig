@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/hook"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
@@ -188,12 +189,17 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	return stop, nil
 }
 
-// prepareClone sets up what a TypeScript repo's lock mode asks of the clone: with lock: committed
-// the merge driver for the owner's own merges, and no leftover .rig/rig.lock.yaml. Sync passes the
-// driver to git itself, so a clone that cannot take it is only a warning.
+// prepareClone sets up what a TypeScript repo's lock mode asks of the clone: the pre-push hook as
+// rig.yaml says, and with lock: committed the merge driver for the owner's own merges, and no
+// leftover .rig/rig.lock.yaml. Sync passes the driver to git itself, so a clone that cannot take
+// it is only a warning.
 func prepareClone(ctx context.Context, p printer, repo string) {
 	rig, err := config.LoadRig(repo)
-	if err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockCommitted {
+	if err != nil || rig.Config != config.TypeScript {
+		return
+	}
+	ensureHook(ctx, p.line, repo, rig)
+	if rig.Lock != config.LockCommitted {
 		return
 	}
 	if removed, err := rigts.RemoveLocalLock(repo); err != nil {
@@ -210,6 +216,22 @@ func prepareClone(ctx context.Context, p printer, repo string) {
 		p.line(apply.Warn, "git", err.Error())
 	case wrote:
 		p.line(apply.Info, "git", "merges keep this side of "+config.LockFile+", which aqt-rig build writes again")
+	}
+}
+
+// ensureHook makes the clone's pre-push hook match rig.yaml and says what it did.
+func ensureHook(ctx context.Context, say apply.Printer, repo string, rig config.Rig) {
+	if !isGitRepo(repo) {
+		return
+	}
+	result, err := hook.Ensure(ctx, repo, hook.Wanted(rig))
+	switch {
+	case err != nil:
+		say(apply.Warn, "hook", err.Error())
+	case result.NeedsOwner():
+		say(apply.Warn, "hook", result.Message())
+	case result.Message() != "":
+		say(apply.Info, "hook", result.Message())
 	}
 }
 
