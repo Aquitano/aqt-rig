@@ -29,11 +29,23 @@ Keep `aqt-rig` pinned in mise. The scheduled job invokes the binary by absolute 
 
 ## Quick start
 
-1. Create a config repository from the example, then commit and push it:
+1. Create a config repository from the example, then commit and push it. At a terminal `new` asks a few questions, each with a default, so pressing Enter through them works:
 
    ```sh
    aqt-rig new ~/.dotfiles
    ```
+
+   | Question | Flag | Default |
+   |---|---|---|
+   | Config format | `--config ts\|yaml` | `ts` |
+   | Where the built config lives (TypeScript) | `--lock committed\|local` | `committed` |
+   | May mise install Node (TypeScript) | `--runtime-install auto\|ask\|never` | `auto` |
+   | Values every machine shares | `--secrets sops\|none` | `sops` |
+   | Agents that get the shared skills | `--agents claude,agents,opencode,codex` | `claude,agents` |
+   | Pre-push hook (TypeScript, committed lock) | `--pre-push=true\|false` | `true` |
+   | GitHub Actions workflow that checks the config | `--workflow` | no |
+
+   Without a terminal, or with `--yes`, the flags and defaults decide. The workflow downloads the release of the `aqt-rig` that ran `new`, checked against the release's checksums, and runs `aqt-rig build --check`, `aqt-rig build`, `aqt-rig validate` and `mise exec -- tsc --noEmit`; a development build has no release, so it is not offered.
 2. Preview changes:
 
    ```sh
@@ -321,7 +333,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 
 | Command | What it does | Example |
 |---|---|---|
-| `new [<dir>]` | Writes [examples/config-repo](../examples/config-repo) into `<dir>` or the default repo path and runs `git init` on `sync.branch`. Refuses non-empty folders; commits nothing. | `aqt-rig new ~/.dotfiles` |
+| `new [<dir>]` | Writes [examples/config-repo-ts](../examples/config-repo-ts), or [examples/config-repo](../examples/config-repo) with `--config yaml`, into `<dir>` or the default repo path with the answers to its questions, and runs `git init` on `sync.branch`. Refuses non-empty folders; commits nothing. | `aqt-rig new ~/.dotfiles --yes` |
 | `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Keeps the remembered profile without `--profile`. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, then loads values and renders generated files. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using sensitive values. | `aqt-rig diff gitconfig` |

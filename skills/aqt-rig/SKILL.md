@@ -7,7 +7,7 @@ description: Operate aqt-rig, which keeps this machine and its agent skills in s
 
 `aqt-rig` links this machine's agent skills and dotfiles to a config repository, usually `~/.dotfiles`. A timer runs `aqt-rig sync` every hour: it commits edited own skills, takes in the remote's changes, pushes own skills, and applies. When the last upgrade is older than `upgrade.every`, that sync also runs `aqt-rig upgrade`. Edit skills in place, and sync commits and pushes the edit for every other machine.
 
-A machine without a config repository starts one with `aqt-rig new <dir>`, which writes the example in TypeScript, or with `--config yaml` in YAML, and runs `git init`. The owner commits it, adds a private remote, and runs `aqt-rig --repo <dir> init`. Until a remote exists the repo is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`.
+A machine without a config repository starts one with `aqt-rig new <dir>`, which writes the example in TypeScript, or with `--config yaml` in YAML, and runs `git init`. Run it with `--yes` and the flags for what the owner asked, since at a terminal it otherwise opens a form; `aqt-rig new --help` lists the flags. The owner commits it, adds a private remote, and runs `aqt-rig --repo <dir> init`. Until a remote exists the repo is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`.
 
 ## Read the state first
 

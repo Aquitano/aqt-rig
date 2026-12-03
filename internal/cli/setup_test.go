@@ -593,13 +593,7 @@ func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
 		f.env[name] = os.Getenv(name)
 	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--runtime-install", "never", "--secrets", "none")
-	f.writeIn(dir, "rig.yaml", strings.Replace(mustRead(t, filepath.Join(dir, "rig.yaml")), "config: ts\n", "config: ts\nlock: local\n", 1))
-	for _, file := range []string{config.LockFile, ".gitattributes"} {
-		if err := os.Remove(filepath.Join(dir, file)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f.expect(0, "new", dir, "--config", "ts", "--lock", "local", "--runtime-install", "never", "--secrets", "none")
 	out := f.expect(0, "--repo", dir, "build", "--check")
 	if !strings.Contains(out, "rig.ts builds here without problems; lock: local commits no rig.lock.yaml to compare with") {
 		t.Errorf("build --check:\n%s", out)

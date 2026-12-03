@@ -53,7 +53,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 
 | Command | What it does |
 |---|---|
-| `aqt-rig new [<dir>]` | Writes the example config repo into an empty folder and runs `git init`. TypeScript unless `--config yaml`. |
+| `aqt-rig new [<dir>]` | Asks a few questions, each with a flag and a default, writes the example config repo into an empty folder, and runs `git init`. TypeScript unless `--config yaml`. |
 | `aqt-rig build [--check]` | Runs `rig.ts` with Node and writes `rig.lock.yaml`. `--check` fails when a build here differs from the committed one. |
 | `aqt-rig init [<git-url>]` | Clones the repo if missing, saves the profile, applies it, and turns the timer on. |
 | `aqt-rig apply [--dry-run]` | Runs install steps, links files and skills, runs after-link steps, then renders templates. |

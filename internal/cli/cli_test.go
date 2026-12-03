@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -32,6 +33,9 @@ type fixture struct {
 	// lingerDir stands in for /var/lib/systemd/linger. Without it, nothing says whether
 	// lingering is on.
 	lingerDir string
+	// terminal makes standard input a terminal, and version is the version the run reports.
+	terminal bool
+	version  string
 }
 
 func setup(t *testing.T) *fixture {
@@ -83,7 +87,7 @@ func (f *fixture) run(args ...string) int {
 	f.out.Reset()
 	f.err.Reset()
 	sys := cli.System{
-		Version: "1.2.3", Home: f.home, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
+		Version: cmp.Or(f.version, "1.2.3"), Terminal: f.terminal, Home: f.home, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
 		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir,
 	}

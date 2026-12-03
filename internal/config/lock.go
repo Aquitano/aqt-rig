@@ -554,3 +554,56 @@ func RuntimeIn(data []byte) string {
 	}
 	return rig.Runtime.Use
 }
+
+// AgentDir is a skills agent and its folder, "" for ~/.<name>/skills.
+type AgentDir struct {
+	Name, Dir string
+}
+
+// RelockAgents renders a lock file again with its skills agents replaced and the files it lists
+// read again, for a change to rig.ts whose result is known without running it, such as the
+// agents aqt-rig new writes. The body is read back as what rig.ts evaluated to, so every other
+// part of the lock file stays as it was.
+func RelockAgents(lock []byte, read func(file string) ([]byte, error), agents []AgentDir) ([]byte, error) {
+	block, body, broken := splitLock(lock)
+	if broken != "" {
+		return nil, fmt.Errorf("%s: %s", LockFile, broken)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("read %s: %w", LockFile, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s has no body", LockFile)
+	}
+	top := doc.Content[0]
+	skills := lookup(top, "skills")
+	if skills == nil {
+		skills = &yaml.Node{Kind: yaml.MappingNode}
+		appendPair(top, "skills", skills)
+	}
+	listed := &yaml.Node{Kind: yaml.MappingNode}
+	for _, agent := range agents {
+		settings := &yaml.Node{Kind: yaml.MappingNode}
+		if agent.Dir != "" {
+			appendPair(settings, "dir", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: agent.Dir})
+		}
+		appendPair(listed, agent.Name, settings)
+	}
+	if current := lookup(skills, "agents"); current != nil {
+		*current = *listed
+	} else {
+		appendPair(skills, "agents", listed)
+	}
+	evaluated, err := encode(&doc)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{}
+	for _, file := range block.order {
+		if files[file], err = read(file); err != nil {
+			return nil, err
+		}
+	}
+	return RenderLock(block.runtime, files, evaluated)
+}

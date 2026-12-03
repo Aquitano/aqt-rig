@@ -4,6 +4,12 @@ config: ts
 runtime:
   use: node@26.14.0
   install: auto     # auto, ask or never: may aqt-rig let mise install the runtime?
+# committed: rig.lock.yaml is committed, so a new machine applies without Node.
+# local: each machine builds .rig/rig.lock.yaml, and git holds only the TypeScript.
+lock: committed
+# A git hook that refuses a push whose rig.lock.yaml is stale for its rig.ts.
+hooks:
+  pre-push: true
 
 # Every key below and its default. A repository without them gets these values.
 sync:
