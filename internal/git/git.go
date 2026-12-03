@@ -521,3 +521,9 @@ func EnsureLockDriver(ctx context.Context, repo string) (bool, error) {
 	}
 	return wrote, nil
 }
+
+// Restore puts a tracked file back as HEAD has it, in the index and the working tree.
+func (r Repo) Restore(ctx context.Context, path string) error {
+	_, err := r.run(ctx, "checkout", "-q", "HEAD", "--", path)
+	return err
+}
