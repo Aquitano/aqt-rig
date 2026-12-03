@@ -85,21 +85,13 @@ func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Lev
 	case generated.Unreadable:
 		return Fail, "cannot be read, kept; retried next run"
 	case generated.NeedsValues:
-		return Warn, waits(o, machine)
+		return Warn, "waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
 	case generated.BrokenTemplate:
 		return Fail, "the template cannot render"
 	case generated.InTheWay:
 		return Warn, inTheWay(o, machine)
 	}
 	return Fail, "unknown state"
-}
-
-func waits(o generated.Outcome, machine values.Machine) string {
-	text := "waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
-	if o.Found.Kind == links.OtherLink {
-		text += "; " + o.Found.String() + " stays until then"
-	}
-	return text
 }
 
 func inTheWay(o generated.Outcome, machine values.Machine) string {

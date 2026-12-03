@@ -19,6 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -790,5 +791,55 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 				t.Errorf("the file the link pointed to changed: %q %v", data, err)
 			}
 		})
+	}
+}
+
+func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	m.commitAll()
+	foreign := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(foreign, []byte("[user]\n  name = old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(m.home, ".gitconfig")
+	if err := os.Symlink(foreign, target); err != nil {
+		t.Fatal(err)
+	}
+	yes := m.env("main")
+	yes.Prompter = &confirmer{}
+	unattended := m.env("main")
+	unattended.Prompter = refuse{t}
+	for _, run := range []struct {
+		name string
+		env  apply.Env
+		opts apply.Options
+	}{{"after a yes", yes, apply.Options{}}, {"unattended", unattended, apply.Options{Unattended: true}}} {
+		m.lines = nil
+		report, err := apply.Run(context.Background(), run.env, run.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := state.Open(m.home).Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Waiting) > 0 || st.Apply == nil || len(st.Apply.Waiting) > 0 || len(report.Failed) > 0 {
+			t.Errorf("%s: waiting %v, saved %+v", run.name, report.Waiting, st.Apply)
+		}
+		if !m.printed("gitconfig: a link to ") || !m.printed("is in the way, kept") || !m.printed("waits for git_email") {
+			t.Errorf("%s:\n%s", run.name, strings.Join(m.lines, "\n"))
+		}
+		if _, isLink := links.Target(target); !isLink || m.read(".gitconfig") != "[user]\n  name = old\n" {
+			t.Errorf("%s: the link was replaced", run.name)
+		}
+	}
+	s, err := status.Collect(context.Background(), status.Env{Home: m.home, Repo: m.repo, OS: m.os, Profile: "main", Getenv: unattended.Getenv, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(s.Files.Differ, func(d status.FileDifference) bool { return d.Name == "gitconfig" && d.Difference == status.Obstructed }) {
+		t.Errorf("status files %+v", s.Files)
 	}
 }

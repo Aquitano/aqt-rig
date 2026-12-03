@@ -171,12 +171,17 @@ func approved(env Env, path string, found links.Found) bool {
 
 func plan(env Env, file File) Outcome {
 	path, found, blocked := inspect(env, file)
-	if !blocked {
+	if !inTheWay(found) {
 		return planAt(env, file, path, found)
 	}
 	out := Outcome{File: file, State: InTheWay, Found: found}
-	if found.Kind == links.OtherLink {
+	if !blocked || found.Kind == links.OtherLink {
 		ifReplaced := planAt(env, file, path, found)
+		// A yes is not remembered and what is in the way stays until the file renders, so a
+		// file that waits for values is in the way, with a yes or without.
+		if !blocked && ifReplaced.State != NeedsValues {
+			return ifReplaced
+		}
 		out.IfReplaced = &ifReplaced
 	}
 	return out
