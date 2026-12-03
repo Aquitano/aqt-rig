@@ -60,6 +60,9 @@ type ApplyResult struct {
 	Waiting []string `json:"waiting,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
+	// Stale is why an unattended apply held back on a committed rig.lock.yaml that is stale, as
+	// after a merge, and what to run.
+	Stale string `json:"stale,omitempty"`
 }
 
 // SyncState is how a sync ended. Never is a machine where sync has not run.

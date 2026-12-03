@@ -886,7 +886,7 @@ func (m *machine) typeScript() {
 	m.write(config.LockFile, string(lock))
 }
 
-func TestAnUnattendedRunNeverRunsTypeScriptAndStopsOnAStaleLockFile(t *testing.T) {
+func TestAnUnattendedRunNeverRunsTypeScriptAndHoldsBackOnAStaleLockFile(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
 	m.typeScript()
@@ -899,9 +899,10 @@ func TestAnUnattendedRunNeverRunsTypeScriptAndStopsOnAStaleLockFile(t *testing.T
 	}
 
 	m.git("commit", "-q", "-am", "feat: rig.ts without its lock file")
-	_, err := apply.Run(context.Background(), m.env("main"), apply.Options{Unattended: true})
-	if err == nil || !strings.Contains(err.Error(), "rig.lock.yaml: is stale: common/rig.ts changed since it was generated") {
-		t.Errorf("committed without the lock file: %v", err)
+	report = m.apply(apply.Options{Unattended: true})
+	want := "rig.lock.yaml is stale (common/rig.ts changed since it was generated); run aqt-rig apply at a terminal, then commit it"
+	if report.Stale != want || report.Saved == nil || report.Saved.Stale != want || !reflect.DeepEqual(report.HeldBack, []string{"rig.lock.yaml"}) {
+		t.Errorf("committed and stale, as after a merge: stale %q, held back %v", report.Stale, report.HeldBack)
 	}
 	if m.read(".tool.conf") != "" || m.read("log") != "" {
 		t.Error("a stale lock file changed the machine")

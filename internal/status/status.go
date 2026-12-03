@@ -119,6 +119,8 @@ type Apply struct {
 	Failed     []string   `json:"failed"`
 	HeldBack   []string   `json:"held_back"`
 	Error      string     `json:"error,omitempty"`
+	// Stale is why an unattended apply held back on a committed, stale rig.lock.yaml.
+	Stale string `json:"stale,omitempty"`
 }
 
 // Files lists the generated files that differ from their templates.
@@ -337,7 +339,7 @@ func collectApply(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
-	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), Error: last.Error}
+	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), Error: last.Error, Stale: last.Stale}
 	switch {
 	case last.Error != "":
 		a.State = ApplyError

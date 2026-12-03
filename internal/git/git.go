@@ -490,3 +490,9 @@ func splitZ(out []byte) []string {
 	}
 	return fields
 }
+
+// IsMerge says whether HEAD is a merge commit.
+func IsMerge(ctx context.Context, repo string) bool {
+	_, err := Repo{Dir: repo}.run(ctx, "rev-parse", "-q", "--verify", "HEAD^2")
+	return err == nil
+}
