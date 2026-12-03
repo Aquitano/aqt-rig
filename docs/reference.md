@@ -1,6 +1,6 @@
 # `aqt-rig` reference
 
-This document covers installation, config repository format, commands, sync rules, generated files, timers, status, recovery, and exit codes. See [docs/design.md](design.md) for a diagram overview, [docs/spec.md](spec.md) for the full specification, and [examples/config-repo](../examples/config-repo) for a starter repository.
+This document covers installation, config repository format, commands, sync rules, generated files, timers, status, recovery, and exit codes. See [docs/design.md](design.md) for a diagram overview, [docs/spec.md](spec.md) for the full specification, and [examples/config-repo-ts](../examples/config-repo-ts) for a starter repository. [examples/config-repo](../examples/config-repo) is the same repository in YAML.
 
 ## Install
 
@@ -54,15 +54,19 @@ Run `aqt-rig init <git-url>` on other machines to sync own skills under `~/.dotf
 
 ## Config repository layout
 
-Layout of [examples/config-repo](../examples/config-repo):
+Layout of [examples/config-repo-ts](../examples/config-repo-ts):
 
 ```text
-config-repo/
-├── rig.yaml                     profiles, and settings for sync and upgrade
+config-repo-ts/
+├── rig.yaml                     config: ts, the runtime, and settings for sync and upgrade
+├── rig.ts                       the profiles, built from modules
+├── rig.lock.yaml                what aqt-rig build wrote from rig.ts; committed, never edited
+├── tsconfig.json                for an editor and tsc
+├── .rig/aqt-rig.ts              rig() and module() and their types, written by aqt-rig build
 ├── .gitignore                   keeps .env.local out of git
 ├── .env.schema                  every value the templates use, for Varlock
 ├── base/
-│   ├── config.yaml              install steps, links, and generated files
+│   ├── rig.ts                   a module: install steps, links, and generated files
 │   ├── editorconfig             linked to ~/.editorconfig
 │   └── gitconfig.template       rendered into ~/.gitconfig
 └── common/agents/
@@ -79,12 +83,64 @@ Machine-local files live outside the repository:
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
 
+A repository in YAML, [examples/config-repo](../examples/config-repo), has no `rig.ts`, `rig.lock.yaml`, `tsconfig.json` or `.rig`, and each folder holds a `config.yaml` instead of a `rig.ts` (see [Profiles in YAML](#profiles-in-yaml)).
+
+## Profiles in TypeScript
+
+`rig.ts` exports the profiles, and each profile uses modules. A module is what one folder asks of a machine; `module(import.meta, ...)` makes its paths relative to the folder of its file, and `use` lists modules it builds on. Define a set of links or a block of `vars` once and use it in several places with plain TypeScript:
+
+```ts
+// rig.ts
+import { rig, type Vars } from "./.rig/aqt-rig.ts";
+import { base } from "./base/rig.ts";
+import { linux, devbox } from "./linux/rig.ts";
+
+const sshSigning = { GIT_SIGNING_FORMAT: "ssh" } satisfies Vars;
+
+export default rig({
+  profiles: {
+    win: { os: "windows", use: [base] },
+    lin: { os: "linux", use: [base, linux], vars: sshSigning },
+    devbox: { os: "linux", use: [devbox], vars: { ...sshSigning, BASH_DEFAULT_TIMEOUT_MS: 600000 } },
+  },
+  default: { windows: "win", linux: "lin" },
+});
+
+// base/rig.ts
+import { module } from "../.rig/aqt-rig.ts";
+
+export const base = module(import.meta, {
+  install: [{ name: "git", run: 'echo "install git with your package manager"' }],
+  link: { "~/.editorconfig": "editorconfig" },
+  generate: { "~/.gitconfig": "gitconfig.template" },
+  clean: ["~/.config"],
+  afterLink: [],
+});
+```
+
+A profile applies each module once, after the modules it uses, in the order written. `default` may name only a profile for that OS, `vars` only names `.env.schema` declares, with their types, and an unknown key is a type error; `tsc --noEmit` with the repository's `tsconfig.json`, or an editor, reports them. `aqt-rig build` does not type-check.
+
+`aqt-rig build` runs `rig.ts` with the Node version `runtime.use` names, through `mise exec`, and writes `rig.lock.yaml` and `.rig/aqt-rig.ts`. Commit them with the TypeScript. Every other command reads `rig.lock.yaml`, so a machine needs no runtime to apply. Node removes the types, so only TypeScript that is types alone works: no `enum`, no `namespace` with code. `rig.ts` must give the same result on every machine: it cannot read the clock, the environment, the network, other programs, or files it does not import, and it may import only `.ts`, `.js` and `.json` files in the repository.
+
+| Command | With a stale lock file, one whose TypeScript changed since it was built |
+|---|---|
+| `apply`, `init` | builds it again, says so, and goes on; commit it |
+| `apply --dry-run`, `diff` | builds it in memory, plans from that, and writes nothing |
+| `validate` | reports it as stale |
+| `sync`, the timer, `status` | never run Node; an unattended `apply` holds back while the TypeScript has uncommitted changes, and stops when the committed TypeScript and lock file disagree |
+| `build --check` | fails when a build here differs from the committed lock file; run it in the config repository's CI |
+
+When two machines build the lock file from different changes, sync stops as `conflict` on `rig.lock.yaml` alone and says how to settle it: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml` and `git commit --no-edit`.
+
 ## `rig.yaml`
 
-`rig.yaml` sits at the repository root. It declares the profiles (see [Profiles and folder configs](#profiles-and-folder-configs)). Every other key is optional; missing keys use these defaults.
+`rig.yaml` sits at the repository root. In a TypeScript repository it holds `config: ts` and `runtime`; in a YAML one it declares the profiles (see [Profiles in YAML](#profiles-in-yaml)). Every other key is optional; missing keys use these defaults.
 
 | Key | Default | Meaning |
 |---|---|---|
+| `config` | `yaml` | `ts` takes the profiles from `rig.ts` by way of `rig.lock.yaml`. |
+| `runtime.use` | `node@26.14.0` | The Node version `aqt-rig build` runs `rig.ts` with. |
+| `runtime.install` | `auto` | `auto` lets `mise exec` install it, `ask` asks at a terminal, `never` uses only an installed one. |
 | `sync.branch` | `main` | Branch sync works on. Any other branch stops sync as `blocked`. |
 | `sync.every` | `1h` | Timer interval for sync. Minimum is `1m`. |
 | `sync.commit` | `[common/agents/skills]` | Folders sync may commit. A direct subfolder with a regular `SKILL.md` is a skill. |
@@ -93,9 +149,9 @@ Machine-local files live outside the repository:
 | `upgrade.every` | `weekly` | `daily` is one day and `weekly` is seven days. After a run in which a manager failed, the next try comes after one day at most. The timer's first sync after that runs `upgrade`. |
 | `upgrade.managers` | `[mise, brew-formulae]` | Package managers `upgrade` runs, in order. Uninstalled managers are skipped. |
 
-## Profiles and folder configs
+## Profiles in YAML
 
-`rig.yaml` declares each profile with its OS, the folders it includes in order, and optional `vars`. `default` names the profile a machine uses for its OS until `aqt-rig init --profile` picks another:
+A repository without `rig.ts` needs no runtime: `rig.yaml` declares each profile with its OS, the folders it includes in order, and optional `vars`. `default` names the profile a machine uses for its OS until `aqt-rig init --profile` picks another:
 
 ```yaml
 profiles:
@@ -234,6 +290,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 | `upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within their declared bounds. | `aqt-rig upgrade --dry-run` |
 | `timer on\|off` | Registers or removes the `aqt-rig-sync` job. | `aqt-rig timer off` |
 | `validate [--json]` | Reads the whole config, runs nothing, and lists every problem as `file:line: message`. | `aqt-rig validate` |
+| `build [--check]` | Runs `rig.ts` with Node and writes `rig.lock.yaml`; `--check` writes nothing and fails when the build differs. | `aqt-rig build --check` |
 | `secret key\|allow\|set\|check` | Prints this machine's key, allows a key, stores a value, or checks names and types. See [Shared secrets](#shared-secrets). | `aqt-rig secret set NPM_AUTH_TOKEN` |
 
 To hold a tool during `upgrade`, pin a full version in your mise config, such as `gh = "2.102.0"`, or run `brew pin <formula>`.
