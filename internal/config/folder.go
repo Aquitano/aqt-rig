@@ -161,8 +161,11 @@ func Check(repo string) (map[string]Plan, Errors) {
 	rig := readRig(repo, &list)
 	profiles := readProfiles(repo, &list)
 	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, filepath.FromSlash(rig.LockPath())) })
-	if len(profiles.Named) == 0 && !lockProblem {
-		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Message: "declares no profile"})
+	switch {
+	case !HasRig(repo):
+		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Message: "does not exist, and every config repository has one at its root"})
+	case len(profiles.Named) == 0 && !lockProblem:
+		list = append(list, &Error{Path: filepath.Join(repo, profiles.File), Message: "declares no profile; add one under profiles in " + profiles.File})
 	}
 	folders := map[string]folderConfig{}
 	plans := map[string]Plan{}

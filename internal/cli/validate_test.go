@@ -185,3 +185,17 @@ func TestValidatePassesTheExampleRepo(t *testing.T) {
 		t.Errorf("an extra argument: exit %d, want 2", code)
 	}
 }
+
+func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir)
+	bin := t.TempDir()
+	failingTool(t, bin, "varlock", "", "mise ERROR No version is set for shim: varlock\nmise ERROR Version: 2026.9.18\n")
+	f.env["PATH"] = bin + string(os.PathListSeparator) + f.env["PATH"]
+
+	f.expect(0, "--repo", dir, "validate")
+	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; pin one with") {
+		t.Errorf("stderr:\n%s", f.err.String())
+	}
+}

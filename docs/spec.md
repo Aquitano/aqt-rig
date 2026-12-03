@@ -37,6 +37,24 @@ Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH
 
 No command asks a question when there is no terminal.
 
+### Which repo a command works on
+
+A command that reads a config repo works on the first of these that applies:
+
+1. `--repo`.
+2. `$AQT_RIG_REPO`.
+3. The current folder, or the nearest folder above it, that holds a `rig.yaml`.
+4. The repo `machine.yaml` remembers.
+5. `~/.dotfiles`, when it holds a `rig.yaml`.
+
+`rig.yaml` marks a config repo: a YAML repo writes its profiles in it, and a TypeScript repo says `config: ts` in it. So after `aqt-rig new test` and `cd test`, every command works on `test`. When the current folder wins over a different repo that `machine.yaml` remembers, the command goes on without asking and first prints one line that names both folders. That line always goes to standard error, so `status --brief` stays one line and JSON output stays valid.
+
+The profile `machine.yaml` remembers belongs to the remembered checkout: the repo `machine.yaml` names, else `~/.dotfiles` when it names none. A command that works on any other repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, does not use that profile and takes the `default` for the OS instead. The scheduled job's `--repo` names the remembered checkout once `init` ran, so it keeps its profile. Two paths name the same checkout when they lead to one existing folder, whatever their spelling, so `init <git-url>` decides this after it cloned.
+
+When a folder that `--repo`, `$AQT_RIG_REPO` or `machine.yaml` names has no `rig.yaml`, the command fails and says which of them named it. When nothing applies, it fails, names the folders it looked in, and says that `aqt-rig new <dir>` creates a repo and `--repo <dir>` names one.
+
+Two commands write a repo that need not exist yet and ignore the current folder: `new` without `<dir>` and `init <git-url>`. They use `--repo`, then `$AQT_RIG_REPO`, then the repo `machine.yaml` remembers, then `~/.dotfiles`. `aqt-rig hook pre-push` works on the current folder alone (see The pre-push hook), and the scheduled job passes `--repo`.
+
 ## Files
 
 ```
@@ -313,7 +331,7 @@ The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool 
 
 ## `aqt-rig new`
 
-Writes the example config repository from `examples/config-repo` into `<dir>`, or into the checkout `init` would use, and runs `git init` there on the `sync.branch` of its `rig.yaml`. It refuses a folder that exists and is not empty, before it asks anything. It commits nothing: the first commit and the remote are the owner's, and `init` takes over from there. Until the owner adds a remote, the repo is local only, and `sync` keeps it that way without complaint.
+Writes the example config repository from `examples/config-repo` into `<dir>`, or into the folder `init <git-url>` would clone into, and runs `git init` there on the `sync.branch` of its `rig.yaml`. It refuses a folder that exists and is not empty, before it asks anything. It commits nothing: the first commit and the remote are the owner's, and `init` takes over from there. Until the owner adds a remote, the repo is local only, and `sync` keeps it that way without complaint.
 
 It asks these questions at a terminal, in this order, each one only when its flag is not given and the earlier answers make it matter. Each has a default, and pressing Enter through all of them writes a repo that validates and applies:
 
@@ -339,11 +357,15 @@ What each answer writes:
 - The pre-push hook is `hooks: {pre-push: true}` in `rig.yaml`, which the example has; `false` writes `pre-push: false`.
 - The workflow is `.github/workflows/aqt-rig.yml`, which runs on every push and pull request on `ubuntu-latest`. It downloads the release of the aqt-rig that ran `new`, `aqt-rig_<version>_linux_amd64.tar.gz` from the GitHub release `v<version>`, checks it against the release's `checksums.txt`, and, with `AQT_RIG_REPO` naming the checkout, runs `aqt-rig build --check`, `aqt-rig build`, `aqt-rig validate` and `mise exec -- tsc --noEmit` after `jdx/mise-action` installed the repo's `mise.toml`. Both actions are pinned to full commit SHAs, with the release tag in a comment, as this repo's own workflows pin them. `build` comes before `validate` and `tsc`, since it writes `.rig/aqt-rig.ts` for `tsc`, and with `lock: local` the lock file `validate` reads. A YAML repo's workflow runs `aqt-rig validate` alone. A build that is not a release, such as `dev` or a version with a suffix, has no release to download, so `new` does not offer the workflow and refuses `--workflow`.
 
+It ends with the commands to type next, relying on the current folder to pick the repo: `cd <dir>`, left out when `new` ran in `<dir>`; `aqt-rig apply --dry-run`, which shows what would change on this machine; and `aqt-rig init`, which sets the machine up, remembers the repo and turns the timer on. With `$AQT_RIG_REPO` set, both commands add `--repo <dir>`, since the variable wins over the current folder. A last line says the first commit is the owner's and a remote is optional.
+
 ## `aqt-rig init`
 
-Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, runs `apply`, turns the timer on unless `--no-timer`.
+Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, runs `apply`, turns the timer on unless `--no-timer`. Without a URL the repo comes from the rule in Which repo a command works on, so `init` in a new repo's folder sets the machine up from it and remembers it.
 
-- Without `--profile` it keeps the profile the machine already remembers, and only falls back to the `default` for its OS on a machine that has none. A repo whose `default` names no profile for this OS needs `--profile`.
+- Without `--profile` it keeps the profile the machine already remembers, and only falls back to the `default` for its OS on a machine that has none. When the repo has no `default` for this OS, `init` at a terminal lets the owner pick one of the profiles for this OS from a list. Without a terminal, or when no profile is for this OS, it fails with a message that names the file the profiles are written in (`rig.ts` in a TypeScript repo, `rig.yaml` in a YAML repo), lists every profile with its OS, and names both fixes: `aqt-rig init --profile <name>`, or adding the OS under `default` in that file. When no profile is for this OS, neither fix works, so the message keeps the list and says to add a profile for the OS under `profiles` in that file instead. Cancelling the list stops `init` before it saves a profile, and the message says that nothing was applied. A clone or a build that ran before it stays. `apply` and `sync` fail with the same message when they need the default, and `status` shows it.
+- A repo with no profile at all fails with a message that says to add one under `profiles` in that file.
+- `--profile` without a name is wrong usage: the message says it needs a name and lists the repo's profiles with their OS. When the repo cannot be found or read, its own error is the message. A value that is one of `init`'s own flags, such as `--profile --home ~/x`, is a flag the parser took as the name, so `init` refuses it as wrong usage before it does anything, names the flag, and lists nothing. Any other value is a name, also one that starts with `-`.
 - Changing the profile removes the links the old profile made. `aqt-rig` records every link it creates or replaces, and keeps a recorded link on the record only while it points at its recorded source. `apply` removes a recorded link the profile no longer asks for. A link both profiles make stays, and so does a link `aqt-rig` did not make: a link it finds already in place, such as one the Python installer made, is never recorded.
 - An unknown profile stops `init` before it writes `machine.yaml`.
 - At a terminal, the clone may ask for a passphrase, a host key or a login. Without one, it never waits.
@@ -443,12 +465,12 @@ Files that wait for values are not one of the cases, however long they wait. A m
 
 Reads the whole config and reports every problem it finds, so an owner or an agent can run it after editing the config. It runs no install check, no git and no scheduler; the only program it starts is `varlock`.
 
-- It reads `rig.yaml`, every profile, and once each the folder `config.yaml` of every folder a profile includes. A repo whose `rig.yaml` is missing or declares no profile has that problem.
+- It reads `rig.yaml`, every profile, and once each the folder `config.yaml` of every folder a profile includes. A repo that declares no profile has that problem, on `rig.ts` in a TypeScript repo and on `rig.yaml` otherwise. A folder without `rig.yaml` is no repo, and `validate` fails as every command does (see Which repo a command works on).
 - Each problem is one line, `file:line: message`, with the file as a slash path relative to the repo. A problem about a whole file, such as one that does not parse, has no line. Lines are sorted by file and line.
 - It reports unknown keys; values of the wrong type; a missing profile `os` or step `name` or `run`; a profile `os` that is not an OS; an included folder that does not exist or has no `config.yaml`; a `default` that names a missing profile or a profile for another OS; a link source or a template that does not exist; a template that does not parse; a template variable that nothing defines; the problems of the `skills` block (see Skills); and a leftover `common/agents/skill-profiles.json`.
 - Nothing defines a variable under the rule of `aqt-rig secret check`: for a profile that includes the template, the template needs the name in that profile's OS branch without a default, and the name is not a built-in, not in that profile's `vars` and not declared in `.env.schema`. The problem is on the template's first line that uses the name and lists the profiles that lack it.
 - An unknown key or name close to a known one adds `did you mean <name>?`. Close is an edit distance, counting an insertion, a deletion, a substitution or a swap of two neighbours as one, of at most a quarter of the name's length and at least 1.
-- With a `.env.schema` and `varlock` on the tool path, it runs `varlock load` once in the repo, as `apply` does but without a profile's `vars`, and reports a schema Varlock cannot load and each value that breaks its type, on the line of `.env.local` that sets it, else the line of `.env.schema` that declares it. The message is Varlock's for a public value and only that it is invalid for a sensitive one. A required value that is unset is no problem, as in `secret check`. The names Varlock returns are the declared ones. Without `varlock`, it says on standard error that the values and the template variables went unchecked, and checks the rest. Without `.env.schema`, no name is declared and Varlock does not run.
+- With a `.env.schema` and `varlock` on the tool path, it runs `varlock load` once in the repo, as `apply` does but without a profile's `vars`, and reports a schema Varlock cannot load and each value that breaks its type, on the line of `.env.local` that sets it, else the line of `.env.schema` that declares it. The message is Varlock's for a public value and only that it is invalid for a sensitive one. A required value that is unset is no problem, as in `secret check`. The names Varlock returns are the declared ones. Without `varlock`, or with a mise shim for `varlock` that has no version for the repo's folder, it says on standard error that the values and the template variables went unchecked, and for the shim how to pin a version, and checks the rest. Neither is a problem, so a repo fresh from `new` validates on such a machine. `apply` still warns about the shim. Without `.env.schema`, no name is declared and Varlock does not run.
 - Exit codes: 0 without a problem, 1 with one or more, 2 for wrong usage.
 - `--json` prints a JSON list of problems, each with `file`, `line` (0 for a whole file) and `message`, and `[]` when there is none.
 
@@ -485,7 +507,7 @@ One job: `sync` every `sync.every`. It runs the absolute path of the binary that
 
 The job keeps running the binary it was scheduled with. A new version installed in another folder, which is what mise does, runs only after `aqt-rig timer on`, so a mise install of `aqt-rig` must be pinned to a full version, or `aqt-rig upgrade` would move it away from the job. Nothing schedules the job again on its own. After a new binary path, a moved repo or a changed `sync.every`, `status` says `outdated` until `timer on` runs.
 
-`timer on` always writes the definition and registers it, replacing a job that is loaded, so it leaves one job however often it runs. It never skips a job whose files look current, because files can match while the scheduler runs something else: an earlier `timer on` may have failed after writing one file of two, or after `systemctl daemon-reload` loaded a definition that `systemctl enable` then refused. Each `timer on` restarts the systemd timer, and on macOS loads the agent again, which runs a sync at once. `timer off` unloads the job, removes its files, and is fine when neither exists. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
+`timer on` always writes the definition and registers it, replacing a job that is loaded, so it leaves one job however often it runs. It never skips a job whose files look current, because files can match while the scheduler runs something else: an earlier `timer on` may have failed after writing one file of two, or after `systemctl daemon-reload` loaded a definition that `systemctl enable` then refused. Each `timer on` restarts the systemd timer, and on macOS loads the agent again, which runs a sync at once. `timer off` unloads the job, removes its files, and is fine when neither exists. It needs no config repo, so it also removes a job whose checkout was moved or deleted. Everything that talks to a scheduler or a package manager goes through one command runner, which the tests replace.
 
 ## Values
 

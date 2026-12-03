@@ -1,0 +1,144 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/config"
+)
+
+func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
+	f := setup(t)
+	other := t.TempDir()
+	f.write(other, "rig.yaml", "profiles: {elsewhere: {os: linux}}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\nprofile: elsewhere\n")
+	f.dir = filepath.Join(f.repo, "base")
+	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers\n"
+
+	if out := f.expect(0, "apply", "--dry-run"); strings.Contains(out, "machine.yaml remembers") || f.err.String() != note {
+		t.Errorf("apply --dry-run printed:\n%s\nstderr:\n%s", out, f.err.String())
+	}
+	f.expect(0, "status", "--json")
+	if !json.Valid(f.out.Bytes()) || f.err.String() != note {
+		t.Errorf("status --json printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
+	}
+	f.expect(0, "status", "--brief")
+	if strings.Contains(f.out.String(), "machine.yaml remembers") || f.err.String() != note {
+		t.Errorf("status --brief printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
+	}
+
+	// The remembered profile elsewhere is for the remembered repo, so any other repo takes its default.
+	f.dir = t.TempDir()
+	f.expect(0, "--repo", f.repo, "apply", "--dry-run")
+	f.env["AQT_RIG_REPO"] = f.repo
+	f.expect(0, "apply", "--dry-run")
+}
+
+func TestWithoutARepoACommandSaysWhereItLookedAndHowToGoOn(t *testing.T) {
+	f := setup(t)
+	want := "error    found no config repository: no rig.yaml in " + f.dir + " or a folder above it, and none in " + filepath.Join(f.home, ".dotfiles") + "\n" +
+		"         create one with aqt-rig new <dir>, or name one with --repo <dir>\n"
+	for _, command := range []string{"validate", "apply"} {
+		if f.expect(1, command); f.err.String() != want {
+			t.Errorf("%s printed:\n%s", command, f.err.String())
+		}
+	}
+	f.expect(1, "--repo", f.dir, "validate")
+	if want := "error    --repo names " + f.dir + ", which has no rig.yaml\n"; f.err.String() != want {
+		t.Errorf("--repo without rig.yaml printed:\n%s", f.err.String())
+	}
+}
+
+func TestNewAndInitWithAURLIgnoreTheCurrentFolder(t *testing.T) {
+	f := setup(t)
+	f.dir = f.repo
+	dotfiles := filepath.Join(f.home, ".dotfiles")
+	f.expect(0, "new", "--config", "yaml")
+	if !config.HasRig(dotfiles) {
+		t.Errorf("new wrote no %s", filepath.Join(dotfiles, "rig.yaml"))
+	}
+
+	f = setup(t)
+	remote := f.withRemote()
+	f.dir = f.repo
+	f.expect(0, "init", remote, "--no-timer")
+	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != filepath.Join(f.home, ".dotfiles") {
+		t.Errorf("init <git-url> remembered %+v, %v", got, err)
+	}
+}
+
+func TestInitProfileWithoutANameListsTheProfiles(t *testing.T) {
+	f := setup(t)
+	system, _ := config.CurrentOS()
+	f.dir = f.repo
+	f.expect(2, "init", "--profile")
+	want := fmt.Sprintf("error    --profile needs a name; the profiles in %s are:\n           main  %[2]s\n           work  %[2]s\n", filepath.Join(f.repo, "rig.yaml"), system)
+	if f.err.String() != want {
+		t.Errorf("printed:\n%s\nwant:\n%s", f.err.String(), want)
+	}
+	f.dir = t.TempDir()
+	if f.expect(1, "init", "--profile"); !strings.Contains(f.err.String(), "found no config repository") {
+		t.Errorf("without a repo:\n%s", f.err.String())
+	}
+
+	other := t.TempDir()
+	f.dir = f.repo
+	f.expect(2, "init", "--profile", "--home", other)
+	if want := "error    --profile needs a name, and got --home, which is another flag\n"; f.err.String() != want {
+		t.Errorf("--profile --home printed:\n%s", f.err.String())
+	}
+	if _, err := os.Stat(config.MachineFile(f.home)); err == nil {
+		t.Error("init went on after --profile took another flag as its name")
+	}
+	if f.expect(1, "init", "--profile=-work", "--no-timer"); !strings.Contains(f.err.String(), "unknown profile -work") {
+		t.Errorf("a name given with = that starts with a dash printed:\n%s", f.err.String())
+	}
+}
+
+func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
+	f := setup(t)
+	system, _ := config.CurrentOS()
+	other := map[config.OS]config.OS{config.Linux: config.Mac, config.Mac: config.Windows, config.Windows: config.Linux}[system]
+	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
+  main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
+  work: {os: %[1]s, include: [base, work]}
+  away: {os: %[2]s, include: [base]}
+`, system, other))
+
+	f.expect(1, "--repo", f.repo, "init", "--no-timer")
+	want := fmt.Sprintf("error    %s: no profile is the default for %s; the profiles are:\n           away  %s\n           main  %[2]s\n           work  %[2]s\n"+
+		"         run aqt-rig init --profile <name>, or add %[2]s: <name> under default in rig.yaml\n", filepath.Join(f.repo, "rig.yaml"), system, other)
+	if f.err.String() != want {
+		t.Errorf("without a terminal:\n%s\nwant:\n%s", f.err.String(), want)
+	}
+
+	var offered []string
+	defer cli.AnswerProfileWith("main", &offered)()
+	f.terminal = true
+	f.expect(0, "--repo", f.repo, "init", "--no-timer")
+	if got, err := config.LoadMachine(f.home); err != nil || got.Profile != "main" || !slices.Equal(offered, []string{"main", "work"}) {
+		t.Errorf("at a terminal: offered %v, remembered %+v, %v", offered, got, err)
+	}
+}
+
+// A checkout init clones can be told from the remembered one only once it exists, and a machine
+// set up again from its URL keeps its profile.
+func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
+	f := setup(t)
+	remote := f.withRemote()
+	dotfiles := filepath.Join(f.home, ".dotfiles")
+	if _, err := config.SaveMachine(f.home, config.Machine{Repo: dotfiles, Profile: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture's work profile has a step that fails, which is how its run shows.
+	f.expect(1, "init", remote, "--no-timer")
+	if got, _ := config.LoadMachine(f.home); got.Profile != "work" || !strings.Contains(f.out.String(), "step     broken: failed") {
+		t.Errorf("init <git-url> into the remembered checkout chose %q:\n%s", got.Profile, f.out.String())
+	}
+}

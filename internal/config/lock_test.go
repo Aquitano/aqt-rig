@@ -142,6 +142,15 @@ func TestAFreshLockFileLoadsLikeRigYAML(t *testing.T) {
 	}
 }
 
+func TestATypeScriptRepoWithoutAProfileForThisOSNamesRigTS(t *testing.T) {
+	root := tsRepo(t)
+	_, err := config.Load(root, "", config.Mac)
+	want := filepath.Join(root, "rig.ts") + ": no profile is for mac; the profiles are:\n  lin  linux\n  win  windows\nadd a profile for mac under profiles in rig.ts"
+	if err == nil || err.Error() != want {
+		t.Errorf("error = %v\nwant %s", err, want)
+	}
+}
+
 func TestAStaleLockFileNamesTheChangedFileAndStopsLoad(t *testing.T) {
 	root := tsRepo(t)
 	write(t, root, "base/rig.ts", baseRig+"// changed\n")

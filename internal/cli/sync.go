@@ -32,14 +32,12 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Without a remembered profile, sync's apply step chooses the default, since the
 			// profiles may not load before sync pulls.
-			m, err := g.repoAndOS(sys)
+			p := g.printer(sys)
+			m, remembered, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if remembered, err := config.LoadMachine(sys.Home); err == nil {
-				m.profile = remembered.Profile
-			}
-			p := g.printer(sys)
+			m.profile = remembered.Profile
 			say := p.line
 			if !opts.DryRun {
 				log, err := openLog(status.SyncLog(state.Open(sys.Home)))

@@ -54,6 +54,8 @@ type Profile struct {
 type Profiles struct {
 	Named   map[string]Profile
 	Default map[OS]string
+	// File is where the profiles are written: rig.ts in a TypeScript repo, else rig.yaml.
+	File string
 	// Skills is the skills block, the same for every profile.
 	Skills Skills
 	// modules are the modules rig.yaml or rig.lock.yaml declare inline, by name.
@@ -86,7 +88,7 @@ func LoadProfiles(repo string) (Profiles, error) {
 
 func readProfiles(repo string, list *Errors) Profiles {
 	profiles := Profiles{
-		Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{},
+		Named: map[string]Profile{}, Default: map[OS]string{}, File: rigFile, modules: map[string]moduleSource{},
 		Skills: Skills{Source: DefaultSkillSource, Requires: map[string]string{}},
 	}
 	path := filepath.Join(repo, rigFile)
@@ -117,6 +119,7 @@ func readProfiles(repo string, list *Errors) Profiles {
 	if Format(format) == TypeScript {
 		writtenIn = EntryFile
 	}
+	profiles.File = writtenIn
 	var ignored Errors
 	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"], readRig(repo, &ignored))
 	*list = append(*list, profiles.skillProblems...)
@@ -273,8 +276,11 @@ func Load(repo, profile string, os OS) (Plan, error) {
 		return Plan{}, err
 	}
 	path := filepath.Join(repo, rigFile)
+	if !HasRig(repo) {
+		return Plan{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
+	}
 	if profile == "" {
-		return Plan{}, &Error{Path: path, Message: fmt.Sprintf("default names no profile for %s; choose one with aqt-rig init --profile", os)}
+		return Plan{}, profiles.noDefault(repo, os)
 	}
 	spec, ok := profiles.Named[profile]
 	if !ok {
@@ -384,4 +390,42 @@ func isFile(path string) bool {
 func isDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+// noDefault is the error of a machine that needs the default profile for os when the repo has
+// none, or has no profile at all.
+func (p Profiles) noDefault(repo string, os OS) error {
+	path := filepath.Join(repo, p.File)
+	if len(p.Named) == 0 {
+		return &Error{Path: path, Message: "declares no profile; add one under profiles in " + p.File}
+	}
+	if len(p.For(os)) == 0 {
+		return &Error{Path: path, Message: fmt.Sprintf("no profile is for %s; the profiles are:\n%s\nadd a profile for %s under profiles in %s", os, p.Describe(), os, p.File)}
+	}
+	return &Error{Path: path, Message: fmt.Sprintf("no profile is the default for %s; the profiles are:\n%s\nrun aqt-rig init --profile <name>, or add %s: <name> under default in %s", os, p.Describe(), os, p.File)}
+}
+
+// Describe lists the profiles, one per line with the OS each is for.
+func (p Profiles) Describe() string {
+	names := slices.Sorted(maps.Keys(p.Named))
+	width := 0
+	for _, name := range names {
+		width = max(width, len(name))
+	}
+	lines := make([]string, len(names))
+	for i, name := range names {
+		lines[i] = fmt.Sprintf("  %-*s  %s", width, name, p.Named[name].OS)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// For lists the profiles for os.
+func (p Profiles) For(os OS) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(p.Named)) {
+		if p.Named[name].OS == os {
+			names = append(names, name)
+		}
+	}
+	return names
 }

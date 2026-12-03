@@ -360,7 +360,8 @@ func SaveMachine(home string, machine Machine) (bool, error) {
 	return true, os.WriteFile(path, data, 0o600)
 }
 
-// RepoPath picks the repo: the flag, then the environment, then machine.yaml, then ~/.dotfiles.
+// RepoPath is where new and init <git-url> write a repo that need not exist yet: the flag, then
+// the environment, then machine.yaml, then ~/.dotfiles. Every other command uses FindRepo.
 func RepoPath(flag, env string, machine Machine, home string) string {
 	for _, candidate := range []string{flag, env, machine.Repo} {
 		if candidate != "" {

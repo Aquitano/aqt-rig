@@ -26,11 +26,11 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Run rig.ts and write rig.lock.yaml and .rig/aqt-rig.ts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			p := g.printer(sys)
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			p := g.printer(sys)
 			rt := runtimeFor(cmd.Context(), sys, p)
 			rig, _ := config.LoadRig(repo)
 			if check && rig.Lock == config.LockLocal {
@@ -141,14 +141,15 @@ func runtimeFor(ctx context.Context, sys *System, p printer) rigts.Runtime {
 // called. Only commands someone runs build; sync and the timer never run rig.ts.
 func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (m machine, stop func(), err error) {
 	stop = func() {}
-	repo, _, err := g.repoPath(sys)
+	p := g.printer(sys)
+	repo, remembered, err := g.repoPath(sys)
 	if err != nil {
 		return machine{}, stop, err
 	}
-	if stop, err = rebuild(ctx, sys, g.printer(sys), repo, write); err != nil {
+	if stop, err = rebuild(ctx, sys, p, repo, write); err != nil {
 		return machine{}, stop, err
 	}
-	m, err = g.machine(sys)
+	m, err = machineAt(repo, remembered)
 	return m, stop, err
 }
 

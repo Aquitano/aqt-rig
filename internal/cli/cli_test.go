@@ -22,9 +22,11 @@ type fixture struct {
 	t    *testing.T
 	home string
 	repo string
-	env  map[string]string
-	out  bytes.Buffer
-	err  bytes.Buffer
+	// dir is the folder aqt-rig runs in, an empty one unless a test says otherwise.
+	dir string
+	env map[string]string
+	out bytes.Buffer
+	err bytes.Buffer
 	// machine stands in for the scheduler and the package managers. It is nil unless a test
 	// sets it, so no test reaches the real ones.
 	machine *fakeMachine
@@ -44,7 +46,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, executable: binary}
+	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), dir: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, executable: binary}
 	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
   main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
   work: {os: %[1]s, include: [base, work], vars: {REGISTRY: registry.example.test}}
@@ -87,7 +89,7 @@ func (f *fixture) run(args ...string) int {
 	f.out.Reset()
 	f.err.Reset()
 	sys := cli.System{
-		Version: cmp.Or(f.version, "1.2.3"), Terminal: f.terminal, Home: f.home, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
+		Version: cmp.Or(f.version, "1.2.3"), Terminal: f.terminal, Home: f.home, Dir: f.dir, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
 		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir,
 	}
@@ -139,7 +141,7 @@ func TestExitCodes(t *testing.T) {
 func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T) {
 	f := setup(t)
 	f.env["AQT_RIG_REPO"] = f.repo
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "profile: work\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: work\n")
 	if code := f.run("apply", "--no-color"); code != 1 || !strings.Contains(f.out.String(), "failed   broken") {
 		t.Errorf("exit %d; the remembered profile's failing step did not run:\n%s", code, f.out.String())
 	}

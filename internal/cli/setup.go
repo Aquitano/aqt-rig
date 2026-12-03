@@ -9,9 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -31,15 +33,21 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init [<git-url>]",
 		Short: "Set this machine up from the config repository and turn the timer on",
-		Args:  cobra.MaximumNArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			// pflag takes the flag after a bare --profile as its name, and that flag's value as an argument.
+			if name, _, _ := strings.Cut(profile, "="); strings.HasPrefix(name, "--") && cmd.Flag(name[2:]) != nil {
+				return fmt.Errorf("--profile needs a name, and got %s, which is another flag", name)
+			}
+			return cobra.MaximumNArgs(1)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, err := g.repoAndOS(sys)
+			m, remembered, err := g.initTarget(sys, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			report, err := setUp(ctx, sys, p, &m, profile, args)
+			report, err := setUp(ctx, sys, p, &m, remembered, profile, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -58,7 +66,59 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		var missing *pflag.ValueRequiredError
+		if !errors.As(err, &missing) || missing.GetFlag().Name != "profile" {
+			return err
+		}
+		return g.profileNeedsName(sys)
+	})
 	return cmd
+}
+
+// profileNeedsName is the error of --profile without a name. It lists the profiles of the repo
+// init works on without a URL, unless that repo cannot be found or read.
+func (g *globals) profileNeedsName(sys *System) error {
+	// pflag stops before --home is applied.
+	if err := g.applyHome(sys); err != nil {
+		return fail(ExitFailed, err)
+	}
+	repo, _, err := g.repoPath(sys)
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	profiles, err := config.LoadProfiles(repo)
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	if len(profiles.Named) == 0 {
+		return fail(ExitUsage, fmt.Errorf("--profile needs a name, and %s declares no profile yet", filepath.Join(repo, profiles.File)))
+	}
+	return fail(ExitUsage, fmt.Errorf("--profile needs a name; the profiles in %s are:\n%s", filepath.Join(repo, profiles.File), profiles.Describe()))
+}
+
+// initTarget is the repo init works on. A URL names where to clone, which need not exist yet,
+// so the current folder plays no part then.
+func (g *globals) initTarget(sys *System, args []string) (machine, config.Machine, error) {
+	if len(args) == 0 {
+		return g.repoAndOS(sys)
+	}
+	repo, remembered, err := g.destination(sys)
+	if err != nil {
+		return machine{}, config.Machine{}, err
+	}
+	system, err := config.CurrentOS()
+	return machine{repo: repo, os: system}, remembered, err
+}
+
+// destination is where new and init <git-url> write a repo that need not exist yet.
+func (g *globals) destination(sys *System) (string, config.Machine, error) {
+	remembered, err := config.LoadMachine(sys.Home)
+	if err != nil {
+		return "", config.Machine{}, err
+	}
+	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
+	return repo, remembered, err
 }
 
 // checkout clones the repo when it is missing and a URL is given, and otherwise uses the
@@ -84,16 +144,6 @@ func checkout(ctx context.Context, sys *System, p printer, repo string, args []s
 	return git.Clone(ctx, args[0], repo, terminal, sys.Stderr)
 }
 
-// rememberedProfile is the profile machine.yaml remembers, else the one the old installer
-// remembered in the repo, else the OS default. g.machine chose it before the repo existed.
-func rememberedProfile(sys *System, m machine) (string, error) {
-	remembered, err := config.LoadMachine(sys.Home)
-	if err != nil {
-		return "", err
-	}
-	return config.ChooseProfile(remembered, m.repo, m.os)
-}
-
 var errRunning = errors.New("another aqt-rig run is in progress; run this again when it ends")
 
 // takeRunLock takes the lock sync holds, so a manual apply and the one a sync runs never
@@ -109,7 +159,7 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 // setUp clones the repo if needed, saves the machine's profile and applies it, all under the
 // run lock. The lock is released before the timer is turned on, since launchd starts a sync
 // right away.
-func setUp(ctx context.Context, sys *System, p printer, m *machine, profile string, args []string) (apply.Report, error) {
+func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered config.Machine, profile string, args []string) (apply.Report, error) {
 	held, err := takeRunLock(sys)
 	if err != nil {
 		return apply.Report{}, err
@@ -121,10 +171,17 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, profile stri
 	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
+	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
+	remembered = rememberedFor(remembered, m.repo, sys.Home)
 	if profile != "" {
 		m.profile = profile
-	} else if m.profile, err = rememberedProfile(sys, *m); err != nil {
+	} else if m.profile, err = config.ChooseProfile(remembered, m.repo, m.os); err != nil {
 		return apply.Report{}, err
+	}
+	if m.profile == "" && sys.Terminal {
+		if m.profile, err = pickProfile(ctx, sys, *m); err != nil {
+			return apply.Report{}, err
+		}
 	}
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
 		return apply.Report{}, err
@@ -207,17 +264,21 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, err := g.machine(sys)
-			if err != nil {
-				return fail(ExitFailed, err)
-			}
 			if args[0] == "on" {
+				m, err := g.machine(sys)
+				if err != nil {
+					return fail(ExitFailed, err)
+				}
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
 				}
 				return nil
 			}
-			s, err := scheduler(sys, m)
+			system, err := config.CurrentOS()
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			s, err := scheduler(sys, machine{os: system})
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

@@ -172,6 +172,18 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	}
 }
 
+func TestTimerOffRemovesTheJobAfterTheCheckoutIsGone(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.expect(0, "--repo", f.repo, "init", "--profile", "main")
+	if err := os.RemoveAll(f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.expect(0, "timer", "off"); !strings.Contains(out, "aqt-rig-sync removed") || f.machine.loaded["aqt-rig-sync"] {
+		t.Errorf("timer off printed:\n%s%s\njobs loaded: %v", out, f.err.String(), f.machine.loaded)
+	}
+}
+
 func mapsEqual(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false
@@ -213,7 +225,7 @@ func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t
 
 func TestInitStopsBeforeWritingAnythingWhenItCannot(t *testing.T) {
 	f := setup(t)
-	if out := f.expect(1, "--repo", filepath.Join(f.home, "missing"), "init"); out != "" || !strings.Contains(f.err.String(), "give the URL of the config repository") {
+	if out := f.expect(1, "--repo", filepath.Join(f.home, "missing"), "init"); out != "" || !strings.Contains(f.err.String(), "which has no rig.yaml") {
 		t.Errorf("init without a checkout or URL:\n%s%s", out, f.err.String())
 	}
 	f.expect(1, "--repo", f.repo, "init", "--profile", "nope", "--no-timer")
@@ -402,7 +414,11 @@ func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t 
 	if err := os.Unsetenv(gitDir); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "aqt-rig init with --repo naming this folder") {
+	next := "next     cd " + dir + "\n" +
+		"         aqt-rig apply --dry-run  shows what would change on this machine, and changes nothing\n" +
+		"         aqt-rig init             sets this machine up, remembers this repo, and turns the hourly timer on\n" +
+		"         the first commit is yours to make, and a remote is optional\n"
+	if !strings.HasSuffix(out, next) {
 		t.Errorf("new does not say what comes next:\n%s", out)
 	}
 	written := snapshot(t, dir)
@@ -430,7 +446,12 @@ func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t 
 	if err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "-q", "HEAD").Run(); err == nil {
 		t.Error("new made a commit")
 	}
-	f.expect(0, "--repo", dir, "init", "--no-timer")
+	f.dir = dir
+	f.expect(0, "apply", "--dry-run")
+	f.expect(0, "init", "--no-timer")
+	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != dir {
+		t.Errorf("init in the new folder remembered %+v, %v", got, err)
+	}
 
 	f.expect(1, "new", dir)
 	if !strings.Contains(f.err.String(), dir+" is not empty") {
@@ -625,7 +646,7 @@ func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
 	// status chooses the profile before it reads anything, which a stale lock file would stop
 	// on a machine that remembers none; init remembers one.
 	system, _ := config.CurrentOS()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "profile: "+map[config.OS]string{config.Linux: "lin", config.Mac: "mac", config.Windows: "win"}[system]+"\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nprofile: "+map[config.OS]string{config.Linux: "lin", config.Mac: "mac", config.Windows: "win"}[system]+"\n")
 	f.writeIn(dir, "rig.yaml", strings.Replace(mustRead(t, filepath.Join(dir, "rig.yaml")), "use: node@26.14.0", "use: node@26.0.1", 1))
 	commit("chore: a runtime this machine does not have")
 	f.expect(0, "--repo", dir, "sync")
