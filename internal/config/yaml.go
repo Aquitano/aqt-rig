@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"slices"
@@ -76,7 +77,11 @@ func readFile(path string, list *Errors) (*yaml.Node, problems) {
 	p := problems{path: path, list: list}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		p.add(nil, "%v", err)
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		p.add(nil, "cannot be read: %v", err)
 		return nil, p
 	}
 	var doc yaml.Node
