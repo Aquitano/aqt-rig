@@ -135,6 +135,8 @@ const (
 	WaitsForValues Difference = "waits-for-values"
 	CannotRender   Difference = "cannot-render"
 	Unreadable     Difference = "unreadable"
+	// Obstructed is a link to somewhere else, or a folder, at the file's target.
+	Obstructed Difference = "in-the-way"
 )
 
 type FileDifference struct {
@@ -450,6 +452,8 @@ func collectFiles(ctx context.Context, env Env, store state.Store, st state.Stat
 			difference = CannotRender
 		case generated.CannotRead:
 			difference = Unreadable
+		case generated.Obstructed:
+			difference = Obstructed
 		}
 		files.Differ = append(files.Differ, FileDifference{Name: c.Name, Path: config.ExpandHome(c.Target, env.Home), Difference: difference})
 	}

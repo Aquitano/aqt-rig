@@ -37,10 +37,6 @@ type Want struct {
 	Target string
 	Path   string
 	Source string
-	// Pending means an earlier phase of the same run writes the source.
-	Pending bool
-	// Moved means an earlier phase of the same run moves the real file at Path away.
-	Moved bool
 }
 
 type Entry struct {
@@ -166,7 +162,7 @@ func Plan(in Input) []Entry {
 }
 
 func decide(want Want, source, repo string, recorded map[string]bool) (Action, Found) {
-	if !want.Pending && !Exists(source) {
+	if !Exists(source) {
 		return SourceMissing, Found{}
 	}
 	// A real path that is the source itself, because a folder above it links into the repo.
@@ -180,11 +176,7 @@ func decide(want Want, source, repo string, recorded map[string]bool) (Action, F
 		return Create, found
 	case Replaceable:
 		return Relink, found
-	case RealFile, RealFolder:
-		if want.Moved {
-			return Create, found
-		}
-	case OtherLink:
+	case OtherLink, RealFile, RealFolder:
 	}
 	return InTheWay, found
 }

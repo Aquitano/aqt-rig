@@ -10,6 +10,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
@@ -26,11 +27,12 @@ type machine struct {
 	store     state.Store
 	recorded  map[string]bool
 	overwrite map[string]bool
+	replace   map[string]bool
 }
 
 func newMachine(t *testing.T) *machine {
 	t.Helper()
-	m := &machine{t: t, repo: t.TempDir(), home: t.TempDir(), recorded: map[string]bool{}, overwrite: map[string]bool{}}
+	m := &machine{t: t, repo: t.TempDir(), home: t.TempDir(), recorded: map[string]bool{}, overwrite: map[string]bool{}, replace: map[string]bool{}}
 	m.store = state.Open(m.home)
 	m.template("settings.json.template", settingsTemplate)
 	m.template("gitconfig.template", gitconfig)
@@ -52,14 +54,19 @@ func (m *machine) files() []generated.File {
 }
 
 func (m *machine) env() generated.Env {
-	return generated.Env{Repo: m.repo, Home: m.home, Store: m.store, Variables: map[string]string{"os": "linux"}, Overwrite: m.overwrite, Recorded: m.recorded}
+	return generated.Env{Repo: m.repo, Home: m.home, Store: m.store, Variables: map[string]string{"os": "linux"}, Overwrite: m.overwrite, Recorded: m.recorded, Replace: m.replace}
+}
+
+// target is where a file by its name is written in the home folder.
+func (m *machine) target(name string) string {
+	return map[string]string{"claude-settings.json": filepath.Join(m.home, ".claude", "settings.json"), "gitconfig": filepath.Join(m.home, ".gitconfig")}[name]
 }
 
 // apply plans and executes, and returns each file's state by name.
 func (m *machine) apply() map[string]generated.Outcome {
 	m.t.Helper()
 	got := map[string]generated.Outcome{}
-	for _, o := range generated.Execute(m.repo, m.store, generated.Plan(m.env(), m.files())) {
+	for _, o := range generated.Execute(m.env(), generated.Plan(m.env(), m.files())) {
 		got[o.Name] = o
 	}
 	return got
@@ -67,7 +74,7 @@ func (m *machine) apply() map[string]generated.Outcome {
 
 func (m *machine) live(name string) string {
 	m.t.Helper()
-	data, err := os.ReadFile(filepath.Join(m.repo, generated.OutDir, name))
+	data, err := os.ReadFile(m.target(name))
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -76,7 +83,10 @@ func (m *machine) live(name string) string {
 
 func (m *machine) edit(name, text string) {
 	m.t.Helper()
-	if err := os.WriteFile(filepath.Join(m.repo, generated.OutDir, name), []byte(text), 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Dir(m.target(name)), 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.WriteFile(m.target(name), []byte(text), 0o644); err != nil {
 		m.t.Fatal(err)
 	}
 }
@@ -171,11 +181,15 @@ func TestBrokenLiveJSON(t *testing.T) {
 func TestALiveFileThatCannotBeReadIsKeptAndNotCalledBrokenJSON(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
-	live := filepath.Join(m.repo, generated.OutDir, "claude-settings.json")
+	live := m.target("claude-settings.json")
 	if err := os.Remove(live); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(live, 0o755); err != nil {
+	// A link into the repo holds the live version, and this one points at a folder.
+	if err := os.Mkdir(filepath.Join(m.repo, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(m.repo, "folder"), live); err != nil {
 		t.Fatal(err)
 	}
 	got := m.apply()["claude-settings.json"]
@@ -217,7 +231,7 @@ func TestAnUpdateReplacesTheFileInsteadOfTruncatingIt(t *testing.T) {
 	m.apply()
 	// A second name for the old file shows whether its bytes were ever cut short.
 	second := filepath.Join(t.TempDir(), "old")
-	if err := os.Link(filepath.Join(m.repo, generated.OutDir, "gitconfig"), second); err != nil {
+	if err := os.Link(m.target("gitconfig"), second); err != nil {
 		t.Fatal(err)
 	}
 	m.template("gitconfig.template", "[user]\n  name = updated\n")
@@ -242,12 +256,17 @@ func TestOverwrite(t *testing.T) {
 
 func TestWithoutABaseADifferentFileIsKept(t *testing.T) {
 	m := newMachine(t)
-	if err := os.MkdirAll(filepath.Join(m.repo, generated.OutDir), 0o755); err != nil {
-		t.Fatal(err)
+	m.edit("gitconfig", "written by hand\n")
+	m.edit("claude-settings.json", settingsTemplate)
+	got := m.apply()
+	if got["gitconfig"].State != generated.Waiting || m.live("gitconfig") != "written by hand\n" {
+		t.Errorf("a different file: %v, %q", got["gitconfig"].State, m.live("gitconfig"))
 	}
-	m.edit("gitconfig", "written by the Python installer from an older template\n")
-	if got := m.apply()["gitconfig"]; got.State != generated.Waiting {
-		t.Errorf("state %v", got.State)
+	if got["claude-settings.json"].State != generated.InStep {
+		t.Errorf("a file that matches the rendering: %v", got["claude-settings.json"].State)
+	}
+	if _, ok, _ := m.store.Base("claude-settings.json"); !ok {
+		t.Error("a file that matches the rendering was not adopted as the base")
 	}
 }
 
@@ -266,7 +285,7 @@ func TestTemplatesThatCannotRender(t *testing.T) {
 	if got := m.apply()["gitconfig"]; got.State != generated.BrokenTemplate {
 		t.Errorf("unclosed block: %v", got.State)
 	}
-	if _, err := os.Stat(filepath.Join(m.repo, generated.OutDir)); err == nil {
+	if _, err := os.Lstat(m.target("gitconfig")); err == nil {
 		t.Error("a template that could not render wrote something")
 	}
 	if missing := generated.MissingValues(m.files(), map[string]string{}); !reflect.DeepEqual(missing, []string(nil)) {
@@ -274,34 +293,73 @@ func TestTemplatesThatCannotRender(t *testing.T) {
 	}
 }
 
-func TestARealFileThatReplacedTheLinkIsAdopted(t *testing.T) {
+func TestALinkIntoTheRepoBecomesTheFileWithItsContent(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
-	home := filepath.Join(m.home, ".gitconfig")
-	if err := os.WriteFile(home, []byte("[user]\n  name = me\n[core]\n  editor = vim\n"), 0o644); err != nil {
+	edited := "[user]\n  name = me\n[core]\n  editor = vim\n"
+	old := filepath.Join(m.repo, "out", "gitconfig")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("gitconfig")
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, home); err != nil {
 		t.Fatal(err)
 	}
 	m.recorded[home] = true
-	got := m.apply()["gitconfig"]
-	if got.State != generated.AppEdited || got.Adopt != home {
-		t.Errorf("state %v, adopt %q", got.State, got.Adopt)
+	if got := m.apply()["gitconfig"]; got.State != generated.AppEdited || got.Found.Kind != links.Replaceable {
+		t.Errorf("state %v, found %v", got.State, got.Found)
 	}
-	if _, err := os.Lstat(home); err == nil || m.live("gitconfig") != "[user]\n  name = me\n[core]\n  editor = vim\n" {
-		t.Error("the app's file was not moved into out/")
+	if _, isLink := links.Target(home); isLink || m.live("gitconfig") != edited {
+		t.Errorf("link kept %v, file %q", isLink, m.live("gitconfig"))
+	}
+	if data, _ := os.ReadFile(old); string(data) != edited {
+		t.Error("the file in out/ changed")
 	}
 }
 
-func TestAFileApplyNeverLinkedIsNotAdopted(t *testing.T) {
+func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 	m := newMachine(t)
-	home := filepath.Join(m.home, ".gitconfig")
-	if err := os.WriteFile(home, []byte("mine\n"), 0o644); err != nil {
+	outside := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(outside, []byte(gitconfig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.apply()["gitconfig"]; got.Adopt != "" {
-		t.Error("a file apply never linked was adopted")
+	home := m.target("gitconfig")
+	if err := os.Symlink(outside, home); err != nil {
+		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(home); string(data) != "mine\n" {
-		t.Error("the file was moved")
+	settings := m.target("claude-settings.json")
+	if err := os.MkdirAll(filepath.Join(settings, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := generated.InTheWayOf(m.env(), m.files()); len(got) != 2 {
+		t.Errorf("in the way: %v", got)
+	}
+	got := m.apply()
+	if got["gitconfig"].State != generated.InTheWay || got["claude-settings.json"].State != generated.InTheWay {
+		t.Errorf("states %v, %v", got["gitconfig"].State, got["claude-settings.json"].State)
+	}
+	if _, ok, _ := m.store.Base("gitconfig"); ok {
+		t.Error("a link elsewhere with the same content set a base")
+	}
+	if _, isLink := links.Target(home); !isLink || !links.Exists(filepath.Join(settings, "inside")) {
+		t.Error("what was in the way was replaced without a yes")
+	}
+	m.replace[home], m.replace[settings] = true, true
+	got = m.apply()
+	if got["gitconfig"].State != generated.Created || got["claude-settings.json"].State != generated.Created {
+		t.Errorf("after a yes: %v, %v", got["gitconfig"].State, got["claude-settings.json"].State)
+	}
+	if _, isLink := links.Target(home); isLink || m.live("gitconfig") != gitconfig || m.settings()["model"] != "opus" {
+		t.Error("the files did not replace what was in the way")
+	}
+	if data, _ := os.ReadFile(outside); string(data) != gitconfig {
+		t.Error("the file the link pointed to changed")
 	}
 }
 

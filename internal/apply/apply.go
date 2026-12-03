@@ -90,7 +90,9 @@ type run struct {
 	variables map[string]string
 	shared    secrets.Shared
 	overwrite map[string]bool
-	runner    steps.Runner
+	// replace are generated files' targets where someone agreed to replace what is in the way.
+	replace map[string]bool
+	runner  steps.Runner
 	// made are the links aqt-rig made, nil until the links phase ran. They replace the saved
 	// records only then, so a run that stops earlier keeps the records another run saved
 	// meanwhile.
@@ -102,7 +104,7 @@ type run struct {
 // or was interrupted, and is saved as the last apply's result; failures of single steps, files
 // or links are in the report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
-	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo)}
+	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]bool{}}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
@@ -189,7 +191,13 @@ func (r *run) link() error {
 	if skillPlan != nil {
 		wants = append(wants, skillPlan.Wants(r.env.Home)...)
 	}
-	files, skillLinks := splitSkills(r.links(wants, true, recorded, true), skillPlan)
+	entries := r.planLinks(wants, true, recorded)
+	generatedInTheWay := generated.InTheWayOf(generated.Env{Repo: r.env.Repo, Home: r.env.Home, Recorded: r.before.LinkPaths()}, generated.Files(r.plan))
+	replace := r.replaceInTheWay(append(links.InTheWayOf(entries), generatedInTheWay...))
+	for _, e := range generatedInTheWay {
+		r.replace[e.Path] = replace
+	}
+	files, skillLinks := splitSkills(r.executeLinks(entries, replace), skillPlan)
 	made := append(links.Made(files, recorded), carried...)
 	r.made = &made
 	r.reportLinks(files)
@@ -206,21 +214,19 @@ func (r *run) afterLink() error {
 	return nil
 }
 
-// generate reads the values, then writes generated files and their links as one phase: they
-// share work, such as an app's file that moves into out/ and gets its link back, so an
-// interrupt waits until both are done.
+// generate reads the values and writes the generated files to their targets. A recorded link
+// a file replaced, such as one into the old out/ folder, leaves the records.
 func (r *run) generate() error {
 	var err error
 	if r.variables, err = r.readVariables(); err != nil {
 		return err
 	}
-	outcomes := r.generated()
-	_, recorded := r.splitRecorded()
-	results := r.links(r.generatedWants(outcomes), false, recorded, false)
-	r.reportLinks(results)
+	r.generated()
 	targets := r.generatedPaths()
-	made := slices.DeleteFunc(slices.Clone(*r.made), func(link state.Link) bool { return targets[filepath.Clean(link.Path)] })
-	made = append(made, links.Made(results, recorded)...)
+	made := slices.DeleteFunc(slices.Clone(*r.made), func(link state.Link) bool {
+		_, isLink := links.Target(link.Path)
+		return targets[filepath.Clean(link.Path)] && !isLink
+	})
 	r.made = &made
 	return nil
 }
@@ -231,7 +237,7 @@ func (r *run) skillsOnly() error {
 	if skillPlan == nil {
 		return nil
 	}
-	_, skillLinks := splitSkills(r.links(skillPlan.Wants(r.env.Home), false, nil, true), skillPlan)
+	_, skillLinks := splitSkills(r.executeLinks(r.planLinks(skillPlan.Wants(r.env.Home), false, nil), false), skillPlan)
 	r.reportSkills(skillPlan, skillLinks)
 	return nil
 }

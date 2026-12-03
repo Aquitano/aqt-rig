@@ -84,7 +84,6 @@ func TestPlanClassifiesEveryPath(t *testing.T) {
 		f.want("real", "a"),
 		f.want("folder", "a"),
 		f.want("missing", "nope"),
-		{Target: "~/pending", Path: filepath.Join(f.home, "pending"), Source: "out/later", Pending: true},
 	}
 	before := snapshot(t, f.home)
 	recorded := []state.Link{{Path: filepath.Join(f.home, "recorded"), Source: filepath.Join(f.repo, "a")}}
@@ -92,7 +91,7 @@ func TestPlanClassifiesEveryPath(t *testing.T) {
 	want := map[string]links.Action{
 		"~/new/deep": links.Create, "~/absolute": links.InPlace, "~/elsewhere": links.Relink, "~/dead": links.Relink,
 		"~/dead-outside": links.Relink, "~/outside": links.InTheWay, "~/recorded": links.Relink,
-		"~/real": links.InTheWay, "~/folder": links.InTheWay, "~/missing": links.SourceMissing, "~/pending": links.Create,
+		"~/real": links.InTheWay, "~/folder": links.InTheWay, "~/missing": links.SourceMissing,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("plan = %v, want %v", got, want)

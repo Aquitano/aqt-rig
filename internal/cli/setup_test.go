@@ -135,8 +135,8 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: checkout, Profile: config.DefaultProfile(system)}) {
 		t.Errorf("machine.yaml: %+v, %v", got, err)
 	}
-	if target, err := os.Readlink(filepath.Join(f.home, ".gitconfig")); err != nil || !strings.Contains(target, "gitconfig") {
-		t.Errorf("~/.gitconfig: %q, %v", target, err)
+	if info, err := os.Lstat(filepath.Join(f.home, ".gitconfig")); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("~/.gitconfig is not the generated file: %v", err)
 	}
 	var definitions strings.Builder
 	for path, text := range snapshot(t, f.home) {

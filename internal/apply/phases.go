@@ -7,6 +7,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 )
@@ -28,16 +29,23 @@ func (r *run) steps(results []steps.Result) {
 	}
 }
 
-func (r *run) generated() []generated.Outcome {
-	env := generated.Env{Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Variables: r.variables, Secrets: r.shared.Names, Unavailable: r.shared.Unavailable(r.variables), Overwrite: r.overwrite, Recorded: r.before.LinkPaths()}
+func (r *run) generatedEnv() generated.Env {
+	return generated.Env{
+		Repo: r.env.Repo, Home: r.env.Home, Store: r.store, Variables: r.variables, Secrets: r.shared.Names,
+		Unavailable: r.shared.Unavailable(r.variables), Overwrite: r.overwrite, Recorded: r.before.LinkPaths(), Replace: r.replace,
+	}
+}
+
+func (r *run) generated() {
+	env := r.generatedEnv()
 	outcomes := generated.Plan(env, generated.Files(r.plan))
 	if !r.opts.DryRun {
-		outcomes = generated.Execute(r.env.Repo, r.store, outcomes)
+		outcomes = generated.Execute(env, outcomes)
 	}
 	for _, o := range outcomes {
 		level, text := describeFile(o, r.opts.DryRun, r.shared)
-		if o.Adopt != "" {
-			text += "; an app replaced its link with a real file, which " + would(r.opts.DryRun, "moves", "moved") + " into out/"
+		if o.Found.Kind == links.Replaceable && o.Write {
+			text += "; " + would(r.opts.DryRun, "would replace", "replaced") + " the link to " + o.Found.Target
 		}
 		if o.Err != nil {
 			level, text = Fail, fmt.Sprintf("%s: %v", text, o.Err)
@@ -51,7 +59,6 @@ func (r *run) generated() []generated.Outcome {
 			r.fail(o.Name)
 		}
 	}
-	return outcomes
 }
 
 func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Level, string) {
@@ -85,6 +92,8 @@ func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Leve
 		return Fail, "waits for " + joined(o.Missing) + "; run aqt-rig apply in a terminal or add them to secrets.yaml"
 	case generated.BrokenTemplate:
 		return Fail, "the template cannot render"
+	case generated.InTheWay:
+		return Warn, o.Found.String() + " is in the way, kept; apply in a terminal asks to replace it"
 	}
 	return Fail, "unknown state"
 }

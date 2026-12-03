@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -15,22 +14,6 @@ func (r *run) configWants() []links.Want {
 	var wants []links.Want
 	for _, link := range r.plan.Links {
 		wants = append(wants, links.Want{Target: link.Target, Path: config.ExpandHome(link.Target, r.env.Home), Source: link.Source})
-	}
-	return wants
-}
-
-func (r *run) generatedWants(outcomes []generated.Outcome) []links.Want {
-	var wants []links.Want
-	for _, o := range outcomes {
-		out := filepath.Join(r.env.Repo, generated.OutDir, o.Name)
-		pending := o.Write || o.Adopt != ""
-		if !pending && !links.Exists(out) {
-			continue
-		}
-		wants = append(wants, links.Want{
-			Target: o.Target, Path: config.ExpandHome(o.Target, r.env.Home), Source: generated.OutDir + "/" + o.Name,
-			Pending: pending && r.opts.DryRun, Moved: o.Adopt != "",
-		})
 	}
 	return wants
 }
@@ -53,16 +36,20 @@ func (r *run) skillPlan() *skills.Plan {
 	return &plan
 }
 
-// links plans links and executes them unless this is a dry run. Only a run that cleans removes
-// dead links from the config's clean folders, and only a run that asks asks.
-func (r *run) links(wants []links.Want, clean bool, recorded []state.Link, ask bool) []links.Result {
+// planLinks plans links. Only a run that cleans removes dead links from the config's clean
+// folders.
+func (r *run) planLinks(wants []links.Want, clean bool, recorded []state.Link) []links.Entry {
 	var dirs []string
 	for _, dir := range r.plan.Clean {
 		if clean {
 			dirs = append(dirs, config.ExpandHome(dir, r.env.Home))
 		}
 	}
-	entries := links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: dirs, Recorded: recorded})
+	return links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: dirs, Recorded: recorded})
+}
+
+// executeLinks carries out the plan unless this is a dry run.
+func (r *run) executeLinks(entries []links.Entry, replace bool) []links.Result {
 	if r.opts.DryRun {
 		results := make([]links.Result, 0, len(entries))
 		for _, e := range entries {
@@ -70,12 +57,12 @@ func (r *run) links(wants []links.Want, clean bool, recorded []state.Link, ask b
 		}
 		return results
 	}
-	return links.Execute(entries, ask && r.replaceInTheWay(links.InTheWayOf(entries)))
+	return links.Execute(entries, replace)
 }
 
 // replaceInTheWay asks once, at a terminal, whether to replace everything in the way.
 func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
-	if len(inTheWay) == 0 || r.opts.Unattended || r.env.Prompter == nil {
+	if len(inTheWay) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
 		return false
 	}
 	names := make([]string, 0, len(inTheWay))

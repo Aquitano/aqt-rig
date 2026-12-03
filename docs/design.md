@@ -4,7 +4,7 @@
 
 ## Pieces
 
-A config repository holds `rig.yaml`, OS profiles, folder `config.yaml` files, templates, and shared agent skills. Machine-specific values stay out of git in `secrets.yaml` and `out/` at the repository root. Per-machine configuration lives in `~/.config/aqt-rig/machine.yaml`, which stores the repository path and active profile. Saved run results, template bases, recorded links, locks, and `sync.log` live in `~/.local/state/aqt-rig/`.
+A config repository holds `rig.yaml`, OS profiles, folder `config.yaml` files, templates, and shared agent skills. Machine-specific values stay out of git in `secrets.yaml` at the repository root. Per-machine configuration lives in `~/.config/aqt-rig/machine.yaml`, which stores the repository path and active profile. Saved run results, template bases, recorded links, locks, and `sync.log` live in `~/.local/state/aqt-rig/`.
 
 ```text
 ┌────────────────────────────────────┐   ┌─────────────────────────────────┐
@@ -27,8 +27,8 @@ A config repository holds `rig.yaml`, OS profiles, folder `config.yaml` files, t
           ▼                           ▼                           ▼
 ┌───────────────────┐       ┌───────────────────┐       ┌──────────────────┐
 │ Home folder       │       │ Generated files   │       │ Scheduler job    │
-│  dotfiles links   │       │  rendered to out/ │       │  aqt-rig-sync    │
-│  ~/.<agent>/      │       │  linked from home │       │  systemd,        │
+│  dotfiles links   │       │  written to their │       │  aqt-rig-sync    │
+│  ~/.<agent>/      │       │  home targets     │       │  systemd,        │
 │    skills/* links │       │  bases saved in   │       │  launchd, or     │
 │                   │       │  state folder     │       │  Task Scheduler  │
 └───────────────────┘       └───────────────────┘       └──────────────────┘
@@ -67,7 +67,7 @@ A profile selects an OS and an ordered list of folders. When two folders declare
 │    load variables: built-ins, decrypted  │                │
 │    secrets.sops.json, secrets.yaml,      │                │
 │    profile vars; ask for missing values; │                │
-│    render templates into out/, link them │                │
+│    render templates into home targets    │                │
 └───────────────────┬──────────────────────┘                │
                     ▼                                       │
 ┌──────────────────────────────────────────┐                │
@@ -129,13 +129,13 @@ A repo with no remote at all passes step 0 as local only: sync runs step 1, skip
 
 ## Generated files
 
-Templates render into `out/` in the repository, and home folder paths link to those files. Desktop applications often rewrite their own settings files, so `aqt-rig` stores the last rendered template as a base in `~/.local/state/aqt-rig/bases/` and compares three versions on each run.
+Templates render straight into their targets in the home folder. Desktop applications often rewrite their own settings files, so `aqt-rig` stores the last rendered template as a base in `~/.local/state/aqt-rig/bases/` and compares three versions on each run.
 
 ```text
 ┌────────────────────┐   ┌────────────────────┐   ┌──────────────────────┐
-│ Template in repo   │   │ Stored base        │   │ Live file in out/    │
-│ rendered with vars │   │ last rendering in  │   │ (or adopted file if  │
-│ into new text      │   │ state/bases/<name> │   │ app replaced link)   │
+│ Template in repo   │   │ Stored base        │   │ Live file at target  │
+│ rendered with vars │   │ last rendering in  │   │ (or what a link into │
+│ into new text      │   │ state/bases/<name> │   │ the repo holds)      │
 └─────────┬──────────┘   └─────────┬──────────┘   └──────────┬───────────┘
           │                        │                         │
           └────────────────────────┼─────────────────────────┘
@@ -150,7 +150,7 @@ Templates render into `out/` in the repository, and home folder paths link to th
 │ Only template   │       │ Only live file   │       │ Both changed      │
 │ changed         │       │ changed          │       │                   │
 │                 │       │                  │       │ non-JSON: keep    │
-│ rewrite out/    │       │ keep live file   │       │ live, report wait │
+│ rewrite file    │       │ keep live file   │       │ live, report wait │
 │ update base     │       │ report app edit  │       │                   │
 └─────────────────┘       └──────────────────┘       │ JSON: merge by    │
                                                      │ key against base  │
@@ -166,7 +166,7 @@ Templates render into `out/` in the repository, and home folder paths link to th
                                           └──────────────────────────────┘
 ```
 
-The stored base always holds the template rendering, never the merged file, so future template updates keep earlier application edits. JSON merges recurse on objects, treat arrays and scalars as single values, and compare numbers as written rather than as floating point. If an application replaces a recorded home link with a regular file, `apply` moves that file into `out/`, restores the link, and treats it as the live version.
+The stored base always holds the template rendering, never the merged file, so future template updates keep earlier application edits. JSON merges recurse on objects, treat arrays and scalars as single values, and compare numbers as written rather than as floating point. A link at a target that points into the repository, such as one into the `out/` folder earlier versions rendered into, holds the live version: `apply` replaces it with a real file holding that content. A link to anywhere else, or a folder, is in the way and kept until someone answers yes at a terminal.
 
 ## Timer and upgrades
 

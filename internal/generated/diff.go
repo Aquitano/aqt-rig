@@ -6,6 +6,7 @@ import (
 
 	"github.com/aymanbagabas/go-udiff"
 
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/template"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -20,6 +21,8 @@ const (
 	WaitsForValues
 	CannotRender
 	CannotRead
+	// Obstructed is a link to somewhere else, or a folder, in the way at the target.
+	Obstructed
 )
 
 // Comparison is one file's difference. Diff is empty when the file holds a secret.
@@ -29,7 +32,9 @@ type Comparison struct {
 	Diff       string
 	Hidden     bool
 	Missing    []string
-	Err        error
+	// Found is what is in the way, for Obstructed.
+	Found links.Found
+	Err   error
 }
 
 // Compare shows how each live file differs from its template now. It writes nothing.
@@ -57,8 +62,12 @@ func compare(env Env, file File, hidden []string) Comparison {
 		c.Difference, c.Missing = WaitsForValues, missing
 		return c
 	}
-	path, _ := livePath(env, file)
-	live, hasLive, err := read(path)
+	path, found := inspect(env, file)
+	if inTheWay(found) {
+		c.Difference, c.Found = Obstructed, found
+		return c
+	}
+	live, hasLive, err := readLive(env, path, found)
 	switch {
 	case err != nil:
 		c.Difference, c.Err = CannotRead, err

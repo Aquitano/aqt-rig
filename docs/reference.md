@@ -59,11 +59,11 @@ Layout of [examples/config-repo](../examples/config-repo):
 ```text
 config-repo/
 ├── rig.yaml                     settings for sync and upgrade
-├── .gitignore                   keeps out/ and secrets.yaml out of git
+├── .gitignore                   keeps secrets.yaml out of git
 ├── base/
 │   ├── config.yaml              install steps, links, and generated files
 │   ├── editorconfig             linked to ~/.editorconfig
-│   ├── gitconfig.template       rendered into out/, then linked to ~/.gitconfig
+│   ├── gitconfig.template       rendered into ~/.gitconfig
 │   ├── lin.yaml                 profile for Linux
 │   ├── mac.yaml                 profile for macOS
 │   └── win.yaml                 profile for Windows
@@ -116,7 +116,7 @@ install:                       # runs with bash when the check fails; default ch
     run: echo "install git with your package manager"
 link:                          # links a path in the home folder to a file in the repository
   ~/.editorconfig: editorconfig
-generate:                      # renders the template into out/ and links the target to it
+generate:                      # renders the template into the target
   ~/.gitconfig: gitconfig.template
 clean: [~/.config]             # folders whose dead links into the repository are removed
 after-link: []                 # steps that run after linking finishes
@@ -180,7 +180,7 @@ The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`,
 
 ## Generated files
 
-`apply` renders templates into `out/` in the repository and links home targets to them. Because apps rewrite their settings, `aqt-rig` stores the last template rendering as a base and compares the live file, new rendering, and stored base:
+`apply` renders templates straight into their targets in the home folder. A link at a target that points into the repository, such as one into the `out/` folder earlier versions rendered into, becomes a real file with the content it pointed to; a link elsewhere or a folder is in the way, like any other path in the way. Because apps rewrite their settings, `aqt-rig` stores the last template rendering as a base and compares the live file, new rendering, and stored base:
 
 - When only the template changed, `apply` rewrites the file.
 - When only the live file changed, `apply` keeps the app edit and reports it.
