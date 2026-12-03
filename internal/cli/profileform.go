@@ -12,7 +12,7 @@ import (
 // askProfile is askProfileForm; tests replace it, since they never drive the form.
 var askProfile = askProfileForm
 
-var errProfileCancelled = errors.New("cancelled, so nothing was changed")
+var errProfileCancelled = errors.New("cancelled before a profile was saved, so nothing was applied")
 
 // pickProfile lets init's user pick one of the profiles for this OS when the repo has no default
 // for it. With none for this OS it picks nothing, and config.Load says why.
