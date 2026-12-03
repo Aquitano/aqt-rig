@@ -46,25 +46,34 @@ registerHooks({
   },
 });
 
+// A replaced constructor shares the real one's prototype, and that prototype's constructor points
+// at the replacement, so neither Object.getPrototypeOf nor .constructor leads back to the real one.
+function replaceConstructor(Real, Replacement) {
+  Replacement.prototype = Real.prototype;
+  Object.defineProperty(Real.prototype, "constructor", { value: Replacement, writable: true, configurable: true });
+  return Replacement;
+}
 const RealDate = Date;
-globalThis.Date = class Date extends RealDate {
-  constructor(...args) {
-    if (args.length === 0) refuse("read the clock (new Date())", "; write the date as a literal")();
-    super(...args);
-  }
-  static now = refuse("read the clock (Date.now())");
-};
+globalThis.Date = replaceConstructor(RealDate, function Date(...args) {
+  if (!new.target) refuse("read the clock (Date())")();
+  if (args.length === 0) refuse("read the clock (new Date())", "; write the date as a literal")();
+  return Reflect.construct(RealDate, args, new.target);
+});
+Date.now = refuse("read the clock (Date.now())");
 Date.parse = RealDate.parse;
 Date.UTC = RealDate.UTC;
 const environment = refuse("read the environment or the machine", "; declare a value that differs per machine in .env.schema and use it in a template");
 for (const name of ["process", "navigator"]) {
   Object.defineProperty(globalThis, name, { get: environment, configurable: true });
 }
-performance.now = refuse("read the clock (performance.now())");
-Object.defineProperty(performance, "timeOrigin", { get: refuse("read the clock (performance.timeOrigin)") });
+for (const target of [performance, Object.getPrototypeOf(performance)]) {
+  Object.defineProperty(target, "now", { value: refuse("read the clock (performance.now())"), configurable: true });
+  Object.defineProperty(target, "timeOrigin", { get: refuse("read the clock (performance.timeOrigin)"), configurable: true });
+}
+Atomics.wait = refuse("wait for time to pass (Atomics.wait)");
+Atomics.waitAsync = refuse("wait for time to pass (Atomics.waitAsync)");
 Math.random = refuse("use Math.random()");
-crypto.getRandomValues = refuse("use crypto.getRandomValues()");
-crypto.randomUUID = refuse("use crypto.randomUUID()");
+Object.defineProperty(globalThis, "crypto", { get: refuse("use crypto"), configurable: true });
 for (const name of ["fetch", "WebSocket", "EventSource"]) globalThis[name] = refuse("use the network");
 for (const name of ["setTimeout", "setInterval", "setImmediate"]) {
   globalThis[name] = refuse(`wait for time to pass (${name})`);
@@ -86,7 +95,7 @@ for (const name of ["DateTimeFormat", "NumberFormat", "Collator", "PluralRules",
     const opts = zoned ? { timeZone: ZONE, ...options } : options;
     return new Real(pinned(locales), opts);
   };
-  Pinned.prototype = Real.prototype;
+  replaceConstructor(Real, Pinned);
   Pinned.supportedLocalesOf = Real.supportedLocalesOf;
   Intl[name] = Pinned;
 }
