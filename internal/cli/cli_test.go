@@ -191,29 +191,54 @@ func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
 	}
 }
 
-// failingTool writes a program into dir that prints line to standard error and exits 1.
-func failingTool(t *testing.T, dir, name, line string) {
+// failingTool writes a program into dir that prints stdout and stderr and exits 1.
+func failingTool(t *testing.T, dir, name, stdout, stderr string) {
 	t.Helper()
-	path, text := filepath.Join(dir, name), "#!/bin/sh\necho '"+line+"' >&2\nexit 1\n"
+	out, errOut := filepath.Join(dir, name+".out"), filepath.Join(dir, name+".err")
+	path, text := filepath.Join(dir, name), fmt.Sprintf("#!/bin/sh\n/bin/cat '%s'\n/bin/cat '%s' >&2\nexit 1\n", out, errOut)
 	if runtime.GOOS == "windows" {
-		path, text = path+".cmd", "@echo off\necho "+line+" 1>&2\nexit /b 1\n"
+		path, text = path+".cmd", fmt.Sprintf("@echo off\r\ntype \"%s\"\r\ntype \"%s\" 1>&2\r\nexit /b 1\r\n", out, errOut)
 	}
-	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
-		t.Fatal(err)
+	for file, content := range map[string]string{out: stdout, errOut: stderr, path: text} {
+		if err := os.WriteFile(file, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-func TestAVarlockThatCannotStartSaysWhy(t *testing.T) {
-	f := setup(t)
-	bin := t.TempDir()
-	failingTool(t, bin, "varlock", "mise ERROR No version is set for shim: varlock")
-	f.env["PATH"] = bin
-	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
-	f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
-	for _, args := range [][]string{{"apply"}, {"secret", "check"}} {
-		f.run(append([]string{"--repo", f.repo}, args...)...)
-		if output := f.out.String() + f.err.String(); !strings.Contains(output, "varlock could not load .env.schema: mise ERROR No version is set for shim: varlock") {
-			t.Errorf("aqt-rig %s does not say why:\n%s", strings.Join(args, " "), output)
-		}
+func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
+	const secret = "npm_sentinel_value"
+	tests := []struct {
+		name, stdout, stderr, want string
+	}{
+		{
+			"a mise shim without a version", "", "mise ERROR No version is set for shim: varlock\nmise ERROR Version: 2026.9.18\n",
+			"varlock could not load .env.schema: mise ERROR No version is set for shim: varlock",
+		},
+		{
+			"no output", "", "Invalid item NPM_AUTH_TOKEN: " + secret + "\n",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+		},
+		{
+			"broken JSON", `{"config": {"NPM_AUTH_TOKEN": "` + secret, "\n  └ " + secret + "\n",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := setup(t)
+			bin := t.TempDir()
+			failingTool(t, bin, "varlock", test.stdout, test.stderr)
+			f.env["PATH"] = bin
+			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+			f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
+			for _, args := range [][]string{{"apply"}, {"secret", "check"}} {
+				f.run(append([]string{"--repo", f.repo}, args...)...)
+				output := f.out.String() + f.err.String()
+				if !strings.Contains(output, test.want) || strings.Contains(output, secret) || strings.Contains(output, "Version: 2026") {
+					t.Errorf("aqt-rig %s:\n%s", strings.Join(args, " "), output)
+				}
+			}
+		})
 	}
 }

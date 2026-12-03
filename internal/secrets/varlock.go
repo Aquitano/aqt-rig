@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -50,19 +51,29 @@ type Values struct {
 // quote what the schema's loader printed.
 var ErrNoSchema = errors.New("varlock could not load " + Schema + "; aqt-rig secret check says more")
 
-// noJSON is a Varlock that printed no JSON. It stopped before it read any value, as a mise shim
-// without a version does, so the first line of its standard error quotes none and is shown.
-// With JSON, standard error holds its report, which quotes values.
+// miseShim starts the line a mise shim prints when it has no version of the tool for the folder.
+const miseShim = "mise ERROR No version is set for shim:"
+
+// noJSON is a Varlock that printed no JSON. Its standard error may quote values, so it says why
+// only when Varlock never ran: the program did not start, or a mise shim refused to start it.
 func noJSON(stderr string, runErr error) error {
-	for line := range strings.Lines(stderr) {
-		if line = strings.TrimSpace(line); line != "" {
-			return fmt.Errorf("varlock could not load %s: %s", Schema, line)
-		}
-	}
-	if runErr != nil {
+	var exit *exec.ExitError
+	if runErr != nil && !errors.As(runErr, &exit) {
 		return fmt.Errorf("varlock could not load %s: %w", Schema, runErr)
 	}
-	return fmt.Errorf("varlock printed no schema for %s", Schema)
+	for line := range strings.Lines(stderr) {
+		if line = strings.TrimSpace(line); line != "" {
+			if strings.HasPrefix(line, miseShim) {
+				return fmt.Errorf("varlock could not load %s: %s", Schema, line)
+			}
+			break
+		}
+	}
+	status := "it printed no JSON"
+	if runErr != nil {
+		status = runErr.Error()
+	}
+	return fmt.Errorf("varlock could not load %s (%s); run varlock load in the repo to see why", Schema, status)
 }
 
 // Values runs Varlock once in the repo, which layers .env.local over the schema by itself.

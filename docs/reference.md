@@ -161,7 +161,7 @@ Apart from the built-ins `os` and `user`, every value comes from [Varlock](https
 GIT_EMAIL=
 ```
 
-`apply`, `diff`, and `status` run `varlock load` once and read only its JSON. When Varlock prints no JSON at all, for example because a mise shim has no version set for the repository's folder, they show the first line of its error output; Varlock's other output is never shown, since it quotes values. A value is sensitive unless the schema marks it `@sensitive=false`: sensitive values never appear in output, and `aqt-rig diff` hides the diff of a file whose template or stored base uses one. Variables in your shell named like a template's value are left out, so a terminal and the timer render the same.
+`apply`, `diff`, and `status` run `varlock load` once and read only its JSON. Varlock's other output is never shown, since it quotes values. When Varlock prints no JSON at all, they say why only when it never ran, for example because a mise shim has no version set for the repository's folder; otherwise run `varlock load` in the repository to see why. A value is sensitive unless the schema marks it `@sensitive=false`: sensitive values never appear in output, and `aqt-rig diff` hides the diff of a file whose template or stored base uses one. Variables in your shell named like a template's value are left out, so a terminal and the timer render the same.
 
 At a terminal, `apply` asks for each required value without one, and each value a template needs and lacks, unless `secrets.sops.json` holds it or `.env.local` already has a line for it. It shows the value's description, hides the input of sensitive values, and appends the answers to `.env.local`. Without a terminal, no command asks.
 
