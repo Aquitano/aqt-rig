@@ -282,3 +282,15 @@ func TestAgentsWhoseFoldersMeetThroughALinkAreRefused(t *testing.T) {
 		t.Errorf("MakePlan = %v", err)
 	}
 }
+
+func TestAgentFoldersNestedButForCaseMeetWhereCaseIsIgnored(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("this file system tells the two names apart")
+	}
+	f := setup(t)
+	mkdir(t, filepath.Join(f.home, "Skills", "inner"))
+	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/Skills"}, {Name: "b", Dir: "~/skills/inner"}}
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil {
+		t.Error("MakePlan accepted nested agent folders that differ only in case")
+	}
+}

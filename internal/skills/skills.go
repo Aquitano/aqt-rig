@@ -7,7 +7,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -316,6 +318,9 @@ func sameRealFolder(home string, agents []config.SkillAgent) error {
 }
 
 func inside(parent, child string) bool {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		parent, child = strings.ToLower(parent), strings.ToLower(child)
+	}
 	rel, err := filepath.Rel(parent, child)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }

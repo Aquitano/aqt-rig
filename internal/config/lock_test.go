@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -373,5 +374,15 @@ func TestATypeScriptRepoKeepsOnlyTheSkillSourceInRigYAML(t *testing.T) {
 	write(t, root, "rig.yaml", "config: ts\nskills:\n  source: common/agents/skills\n  agents: {claude: {}}\n")
 	if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), "skills: agents: belongs in rig.ts when config is ts; rig.yaml holds only skills.source") {
 		t.Errorf("LoadRig = %v", err)
+	}
+}
+
+func TestAgentFoldersThatDifferOnlyInCaseOverlapWhereCaseIsIgnored(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/Skills}\n    b: {dir: ~/skills/inner}\n")
+	_, err := config.LoadSkills(root)
+	ignoresCase := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
+		t.Errorf("LoadSkills = %v", err)
 	}
 }
