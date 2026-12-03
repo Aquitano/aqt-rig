@@ -140,6 +140,43 @@ func TestLoadErrorsNameTheFile(t *testing.T) {
 	}
 }
 
+// Two profiles share their signing vars through an anchor that an x- key holds, one of them
+// through a merge key whose own vars win.
+func TestAnchorsAndMergeKeys(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", `x-ssh: &ssh
+  GIT_SIGNING_FORMAT: ssh
+  GIT_SIGNING_KEY: ~/.ssh/signing.pub
+x-folders: &folders [shared, linux]
+profiles:
+  lin: {os: linux, include: *folders, vars: *ssh}
+  devbox:
+    os: linux
+    include: *folders
+    vars:
+      <<: *ssh
+      GIT_SIGNING_KEY: ~/.ssh/devbox.pub
+      TIMEOUT: 600000
+`)
+	want := map[string]map[string]string{
+		"lin":    {"GIT_SIGNING_FORMAT": "ssh", "GIT_SIGNING_KEY": "~/.ssh/signing.pub"},
+		"devbox": {"GIT_SIGNING_FORMAT": "ssh", "GIT_SIGNING_KEY": "~/.ssh/devbox.pub", "TIMEOUT": "600000"},
+	}
+	for profile, vars := range want {
+		plan, err := config.Load(root, profile, config.Linux)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(plan.Vars, vars) || len(plan.Links) != 3 {
+			t.Errorf("%s: vars %v, links %v; want vars %v", profile, plan.Vars, plan.Links, vars)
+		}
+	}
+	write(t, root, "rig.yaml", "profiles:\n  lin: &lin {os: linux, include: [linux], vars: {<<: *lin}}\n")
+	if _, err := config.Load(root, "lin", config.Linux); err == nil {
+		t.Error("an anchor that holds an alias to itself was accepted")
+	}
+}
+
 func TestChooseProfile(t *testing.T) {
 	root := repo(t)
 	profile, _ := config.ChooseProfile(config.Machine{}, root, config.Linux)

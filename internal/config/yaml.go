@@ -32,7 +32,8 @@ func (e *UnknownKeysError) Error() string {
 
 type mapping map[string]*yaml.Node
 
-// readMapping reads a YAML file whose top level is a mapping with only the allowed keys.
+// readMapping reads a YAML file whose top level is a mapping with only the allowed keys and keys
+// that start with x-, which may hold anchors for the others. Aliases and merge keys are resolved.
 // An empty file is an empty mapping.
 func readMapping(path string, allowed ...string) (mapping, error) {
 	data, err := os.ReadFile(path)
@@ -46,7 +47,18 @@ func readMapping(path string, allowed ...string) (mapping, error) {
 	if len(doc.Content) == 0 {
 		return mapping{}, nil
 	}
-	m, err := sub(doc.Content[0], allowed...)
+	top, err := expand(doc.Content[0])
+	if err != nil {
+		return nil, &Error{path, err}
+	}
+	if top.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(top.Content); i += 2 {
+			if key := top.Content[i].Value; strings.HasPrefix(key, "x-") {
+				allowed = append(allowed, key)
+			}
+		}
+	}
+	m, err := sub(top, allowed...)
 	if err != nil {
 		return nil, &Error{path, err}
 	}
