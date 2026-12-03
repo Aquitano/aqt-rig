@@ -118,6 +118,7 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 		{name: "step without run", file: "shared/config.yaml", text: "install:\n  - {name: one}\n", profile: "dev", os: config.Linux, line: 2, message: "install: run is missing"},
 		{name: "step with an unknown key", file: "shared/config.yaml", text: "install: [{name: one, run: x, when: y}]\n", profile: "dev", os: config.Linux, line: 1, message: "install: unknown key when"},
 		{name: "not YAML", file: "shared/config.yaml", text: "link: {a: b\n", profile: "dev", os: config.Linux, line: 2, message: "did not find expected ',' or '}'"},
+		{name: "merge of a single value", file: "rig.yaml", text: "x-a: &a 1\nprofiles:\n  dev: {os: linux, include: [shared], vars: {<<: *a}}\n", profile: "dev", os: config.Linux, line: 3, message: "<< takes a mapping or a list of mappings"},
 		{name: "profile for another OS", file: "rig.yaml", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
 		{name: "unknown profile", file: "rig.yaml", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
 		{name: "no default for this OS", file: "rig.yaml", profile: "", os: config.Mac, message: "default names no profile for mac; choose one with aqt-rig init --profile"},

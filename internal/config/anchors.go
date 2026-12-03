@@ -1,10 +1,14 @@
 package config
 
 import (
-	"fmt"
-
 	"go.yaml.in/yaml/v4"
 )
+
+// unresolved is an alias or merge key that cannot be resolved, on the line that holds it.
+type unresolved struct {
+	line    int
+	message string
+}
 
 // expander replaces aliases with the nodes their anchors name and folds << merge keys into
 // their mapping, so the rest of the package reads a plain tree.
@@ -13,15 +17,15 @@ type expander struct {
 	open map[*yaml.Node]bool
 }
 
-func expand(node *yaml.Node) (*yaml.Node, error) {
+func expand(node *yaml.Node) (*yaml.Node, *unresolved) {
 	x := expander{done: map[*yaml.Node]*yaml.Node{}, open: map[*yaml.Node]bool{}}
 	return x.node(node)
 }
 
-func (x expander) node(n *yaml.Node) (*yaml.Node, error) {
+func (x expander) node(n *yaml.Node) (*yaml.Node, *unresolved) {
 	if n.Kind == yaml.AliasNode {
 		if n.Alias == nil {
-			return nil, fmt.Errorf("line %d: no anchor is called %s", n.Line, n.Value)
+			return nil, &unresolved{n.Line, "no anchor is called " + n.Value}
 		}
 		return x.node(n.Alias)
 	}
@@ -29,12 +33,12 @@ func (x expander) node(n *yaml.Node) (*yaml.Node, error) {
 		return out, nil
 	}
 	if x.open[n] {
-		return nil, fmt.Errorf("line %d: anchor %s holds an alias to itself", n.Line, n.Anchor)
+		return nil, &unresolved{n.Line, "anchor " + n.Anchor + " holds an alias to itself"}
 	}
 	x.open[n] = true
 	defer delete(x.open, n)
 	out := n
-	var err error
+	var err *unresolved
 	switch n.Kind {
 	case yaml.MappingNode:
 		out, err = x.mapping(n)
@@ -49,7 +53,7 @@ func (x expander) node(n *yaml.Node) (*yaml.Node, error) {
 	return out, nil
 }
 
-func (x expander) children(n *yaml.Node) (*yaml.Node, error) {
+func (x expander) children(n *yaml.Node) (*yaml.Node, *unresolved) {
 	out := *n
 	out.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
@@ -65,7 +69,7 @@ func (x expander) children(n *yaml.Node) (*yaml.Node, error) {
 // mapping follows YAML 1.1: a key the mapping writes itself wins over a merged one, and of
 // several merged mappings the first that has a key wins. Merged keys come first, as PyYAML
 // orders them.
-func (x expander) mapping(n *yaml.Node) (*yaml.Node, error) {
+func (x expander) mapping(n *yaml.Node) (*yaml.Node, *unresolved) {
 	var merged, own []*yaml.Node
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key, value := n.Content[i], n.Content[i+1]
@@ -90,7 +94,7 @@ func (x expander) mapping(n *yaml.Node) (*yaml.Node, error) {
 	return &out, nil
 }
 
-func (x expander) mergeSources(value *yaml.Node) ([]*yaml.Node, error) {
+func (x expander) mergeSources(value *yaml.Node) ([]*yaml.Node, *unresolved) {
 	expanded, err := x.node(value)
 	if err != nil {
 		return nil, err
@@ -101,7 +105,7 @@ func (x expander) mergeSources(value *yaml.Node) ([]*yaml.Node, error) {
 	}
 	for _, source := range sources {
 		if source.Kind != yaml.MappingNode {
-			return nil, fmt.Errorf("line %d: << takes a mapping or a list of mappings", value.Line)
+			return nil, &unresolved{value.Line, "<< takes a mapping or a list of mappings"}
 		}
 	}
 	return sources, nil

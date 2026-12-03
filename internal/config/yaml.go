@@ -97,9 +97,9 @@ func readFile(path string, list *Errors) (*yaml.Node, problems) {
 	if len(doc.Content) == 0 {
 		return nil, p
 	}
-	top, err := expand(doc.Content[0])
-	if err != nil {
-		p.add(nil, "%v", err)
+	top, failure := expand(doc.Content[0])
+	if failure != nil {
+		p.at(failure.line, "%s", failure.message)
 		return nil, p
 	}
 	return top, p
