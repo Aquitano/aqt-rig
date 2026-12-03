@@ -101,7 +101,7 @@ rig.lock.yaml      written by aqt-rig build; committed; never edited by hand
 
 ### Finding the config
 
-`rig.yaml` at the repo root says `config: ts`. `rig.ts` beside it is the one entry: it exports the profiles and imports every module, directly or through other files.
+`rig.yaml` at the repo root says `config: ts`. `rig.ts` beside it is the one entry: it exports the profiles and imports every module, directly or through other files. Only `config: ts` selects TypeScript: in a repo whose `rig.yaml` does not say it, a `rig.ts` is a file like any other.
 
 ```yaml
 # rig.yaml

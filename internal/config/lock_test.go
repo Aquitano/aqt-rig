@@ -203,12 +203,11 @@ func TestAProblemInAModuleIsOnTheLineThatExportsIt(t *testing.T) {
 	}
 }
 
-func TestARepoWithRigTSAndProfilesInRigYAMLIsAnError(t *testing.T) {
+func TestOnlyConfigTSInRigYAMLMakesARepoTypeScript(t *testing.T) {
 	root := repo(t)
-	write(t, root, "rig.ts", "")
-	_, err := config.LoadProfiles(root)
-	if err == nil || !strings.Contains(err.Error(), "rig.ts exists, so rig.yaml needs config: ts") {
-		t.Errorf("LoadProfiles = %v", err)
+	write(t, root, "rig.ts", "an unrelated file\n")
+	if _, err := config.Load(root, "dev", config.Linux); err != nil {
+		t.Errorf("a YAML repo with an unrelated rig.ts: %v", err)
 	}
 	write(t, root, "rig.yaml", "config: ts\n"+rigProfiles)
 	if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), "profiles: belongs in rig.ts when config is ts") {

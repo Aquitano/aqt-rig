@@ -81,16 +81,12 @@ func readProfiles(repo string, list *Errors) Profiles {
 	profiles := Profiles{Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{}}
 	path := filepath.Join(repo, rigFile)
 	if !isFile(path) {
-		if isFile(filepath.Join(repo, EntryFile)) {
-			*list = append(*list, &Error{Path: path, Message: "is missing; a repo with " + EntryFile + " needs one that says config: ts"})
-		}
 		return profiles
 	}
 	top, p := readMapping(path, list, rigKeys...)
 	entry := filepath.Join(repo, EntryFile)
 	format, _ := p.text(top["config"])
-	switch {
-	case Format(format) == TypeScript:
+	if Format(format) == TypeScript {
 		top = readLock(repo, list)
 		p = problems{path: entry, list: list}
 		entryText, _ := readIfExists(entry)
@@ -98,8 +94,6 @@ func readProfiles(repo string, list *Errors) Profiles {
 			setLine(e.value, keyLine(entryText, e.key))
 		}
 		setLine(top["default"], keyLine(entryText, "default"))
-	case isFile(entry):
-		p.add(nil, "%s exists, so rig.yaml needs config: ts; a repo writes its profiles in rig.yaml or in %s, not both", EntryFile, EntryFile)
 	}
 	for _, e := range p.in("modules").pairs(top["modules"]) {
 		profiles.modules[e.key] = readModuleSource(repo, p, e)
