@@ -103,6 +103,10 @@ func checkLockData(repo string, rig Rig, data []byte) LockStatus {
 		status.State, status.Why = LockEdited, "it was changed by hand"
 		return status
 	}
+	if key := repeatedKey(body); key != "" {
+		status.State, status.Why = LockEdited, "it repeats the key "+key
+		return status
+	}
 	if block.runtime != rig.Runtime.Use {
 		status.State, status.Why = LockStale, fmt.Sprintf("it was generated with %s, rig.yaml asks for %s", block.runtime, rig.Runtime.Use)
 		return status
@@ -388,4 +392,32 @@ func orderSkills(skills *yaml.Node) {
 	if requires := lookup(skills, "requires"); requires != nil && requires.Kind == yaml.MappingNode {
 		*requires = *sortedMapping(requires)
 	}
+}
+
+// repeatedKey is a key some mapping of the lock file's body holds twice, which no build writes.
+func repeatedKey(body []byte) string {
+	var doc yaml.Node
+	if yaml.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	var walk func(*yaml.Node) string
+	walk = func(node *yaml.Node) string {
+		if node.Kind == yaml.MappingNode {
+			seen := map[string]bool{}
+			for i := 0; i+1 < len(node.Content); i += 2 {
+				key := node.Content[i].Value
+				if seen[key] {
+					return key
+				}
+				seen[key] = true
+			}
+		}
+		for _, child := range node.Content {
+			if key := walk(child); key != "" {
+				return key
+			}
+		}
+		return ""
+	}
+	return walk(&doc)
 }

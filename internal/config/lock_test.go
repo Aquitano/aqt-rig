@@ -1,9 +1,12 @@
 package config_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -403,5 +406,22 @@ func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
 	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n  agents: {claude: {}}\n")
 	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
 		t.Errorf("LoadSkills with an agent = %v", err)
+	}
+}
+
+func TestALockFileThatRepeatsAKeyIsEdited(t *testing.T) {
+	root := tsRepo(t)
+	data, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(data), "      ~/.b: b\n", "      ~/.b: b\n      ~/.b: c\n", 1)
+	head, body, _ := strings.Cut(text, "profiles:")
+	body = "profiles:" + body
+	sum := sha256.Sum256([]byte(body))
+	head = regexp.MustCompile(`output: [0-9a-f]+`).ReplaceAllString(head, "output: "+hex.EncodeToString(sum[:])[:16])
+	write(t, root, config.LockFile, head+body)
+	if s := lockState(t, root); s.State != config.LockEdited || s.Why != "it repeats the key ~/.b" {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
 	}
 }
