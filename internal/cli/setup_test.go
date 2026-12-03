@@ -528,3 +528,48 @@ func (f *fixture) writeIn(dir, path, text string) {
 		f.t.Fatal(err)
 	}
 }
+
+// A TypeScript repo from new is valid and its lock file is what rig.ts builds; init on it with
+// a stale lock file builds it and sets the machine up. They need mise and Node, so they run
+// only with AQT_RIG_TEST_NODE=1.
+func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
+	}
+	f := setup(t)
+	mise, err := exec.LookPath("mise")
+	if err != nil {
+		t.Skip("mise is not on PATH")
+	}
+	f.env["PATH"] = filepath.Dir(mise)
+	// Without LOCALAPPDATA the mise shims are off the tool path, so validate does not reach a
+	// varlock shim that has no version for a temporary folder.
+	for _, name := range []string{"SYSTEMROOT", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+		f.env[name] = os.Getenv(name)
+	}
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
+	f.expect(0, "--repo", dir, "validate")
+	f.expect(0, "--repo", dir, "build", "--check")
+
+	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
+	out := f.expect(0, "--repo", dir, "init", "--no-timer")
+	if !strings.Contains(out, "rig.lock.yaml was stale") || !strings.Contains(out, "this machine is set up") {
+		t.Errorf("init:\n%s", out)
+	}
+	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
+		t.Errorf("lock file after init: %v %v", status, err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".editorconfig")); err != nil {
+		t.Errorf("init made no link: %v", err)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}

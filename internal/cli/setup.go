@@ -119,6 +119,9 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, profile stri
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
 		return apply.Report{}, err
 	}
+	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
+		return apply.Report{}, err
+	}
 	if profile != "" {
 		m.profile = profile
 	} else if m.profile, err = rememberedProfile(sys, *m); err != nil {
