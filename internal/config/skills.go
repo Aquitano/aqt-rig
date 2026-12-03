@@ -189,18 +189,25 @@ func checkSource(repo string, skills Skills, rig Rig, list *Errors) {
 func overlappingAgents(p problems, agents []SkillAgent) {
 	for i, a := range agents {
 		for _, b := range agents[i+1:] {
-			x, y := foldCase(path.Clean(a.Dir)), foldCase(path.Clean(b.Dir))
-			if x == y || strings.HasPrefix(y, x+"/") || strings.HasPrefix(x, y+"/") {
+			if overlap(path.Clean(a.Dir), path.Clean(b.Dir)) {
 				p.at(b.line, "%s: %s overlaps %s of agent %s; give each agent a folder of its own", b.Name, b.Dir, a.Dir, a.Name)
 			}
 		}
 	}
 }
 
-// foldCase is a path as the file system compares it: macOS and Windows ignore case.
-func foldCase(p string) string {
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		return strings.ToLower(p)
+// overlap says whether two clean paths are the same folder or one holds the other, comparing
+// each name as the file system does: macOS and Windows ignore case.
+func overlap(a, b string) bool {
+	x, y := strings.Split(a, "/"), strings.Split(b, "/")
+	for i := range min(len(x), len(y)) {
+		same := x[i] == y[i]
+		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+			same = strings.EqualFold(x[i], y[i])
+		}
+		if !same {
+			return false
+		}
 	}
-	return p
+	return true
 }

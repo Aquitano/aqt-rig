@@ -385,6 +385,12 @@ func TestAgentFoldersThatDifferOnlyInCaseOverlapWhereCaseIsIgnored(t *testing.T)
 	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
 		t.Errorf("LoadSkills = %v", err)
 	}
+	// The two small sigmas and the capital one are one letter to such a file system.
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/Σ}\n    b: {dir: ~/ς/inner}\n")
+	_, err = config.LoadSkills(root)
+	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
+		t.Errorf("LoadSkills with sigmas = %v", err)
+	}
 }
 
 func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
