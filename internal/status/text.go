@@ -17,7 +17,7 @@ func Text(w io.Writer, s Status, home string, now time.Time) {
 	t.line("machine", fmt.Sprintf("%s (profile %s, %s)", s.Machine.Name, s.Machine.Profile, s.Machine.OS))
 	t.line("repo", t.repo(s.Repo))
 	t.syncLines(s.Sync)
-	t.waiting(s.Waiting)
+	t.waiting(s.Waiting, s.Repo.Head == "")
 	t.line("apply", t.apply(s.Apply))
 	t.files(s.Files)
 	t.skills(s.Skills)
@@ -77,10 +77,14 @@ func (t text) repo(r Repo) string {
 	switch {
 	case r.Error != "":
 		return where + ": " + r.Error
+	case r.Head == "" && r.LocalOnly:
+		return where + ": no commit, local only, no remote"
 	case r.Head == "":
 		return where + ": no commit"
 	case r.Branch == "":
 		return where + ", HEAD detached"
+	case r.LocalOnly:
+		return fmt.Sprintf("%s on %s, local only, no remote", where, r.Branch)
 	case r.Upstream == "":
 		return fmt.Sprintf("%s on %s, no upstream", where, r.Branch)
 	}
@@ -120,7 +124,7 @@ func (t text) syncLines(s Sync) {
 	}
 }
 
-func (t text) waiting(w Waiting) {
+func (t text) waiting(w Waiting, noCommit bool) {
 	if w.Error != "" {
 		t.line("waiting", "unknown: "+w.Error)
 		return
@@ -145,6 +149,9 @@ func (t text) waiting(w Waiting) {
 	t.line("waiting", strings.Join(parts, ", "))
 	if w.CopiedSkills+w.OutsideSkills+w.OwnSkillsStaged > 0 {
 		t.more("sync never commits these, commit them yourself")
+	}
+	if noCommit {
+		t.more("sync commits nothing before the first commit, which is yours")
 	}
 }
 

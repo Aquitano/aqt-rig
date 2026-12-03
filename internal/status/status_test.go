@@ -85,7 +85,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
 		"machine", "machine.name", "machine.os", "machine.profile",
-		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
+		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.local_only", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
 		"schema_version",
 		"skills", "skills.agents", "skills.agents.blocked", "skills.agents.dir", "skills.agents.linked", "skills.agents.name",
 		"skills.agents.not_linked", "skills.agents.not_linked.command", "skills.agents.not_linked.skill", "skills.agents.not_linked.why", "skills.error",
