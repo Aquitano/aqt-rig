@@ -382,7 +382,7 @@ after-link: [{name: late, check: 'false', run: 'echo after >> "$HOME/log"'}]
 	}
 }
 
-func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
+func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
@@ -405,8 +405,15 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	}
 	written := snapshot(t, dir)
 	maps.DeleteFunc(written, func(path, _ string) bool { return strings.HasPrefix(path, ".git"+string(filepath.Separator)) })
-	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo")); !mapsEqual(written, example) {
+	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo-ts")); !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
+	}
+	yamlDir := filepath.Join(f.home, "config-yaml")
+	f.expect(0, "new", yamlDir, "--config", "yaml")
+	written = snapshot(t, yamlDir)
+	maps.DeleteFunc(written, func(path, _ string) bool { return strings.HasPrefix(path, ".git"+string(filepath.Separator)) })
+	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo")); !mapsEqual(written, example) {
+		t.Errorf("new --config yaml wrote\n%v\nthe example is\n%v", written, example)
 	}
 	if branch, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(branch)) != "main" {
 		t.Errorf("branch %q, %v", branch, err)

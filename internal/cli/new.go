@@ -65,7 +65,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&c.format, "config", "", "write the profiles in yaml or ts (default: ask at a terminal, else yaml)")
+	cmd.Flags().StringVar(&c.format, "config", "", "write the profiles in ts or yaml (default: ask at a terminal, else ts)")
 	cmd.Flags().StringVar(&c.install, "runtime-install", "", "for ts: may mise install the runtime, auto, ask or never (default: ask at a terminal, else auto)")
 	cmd.Flags().StringVar(&c.secrets, "secrets", "", "where shared secrets come from, sops or none (default: ask at a terminal, else sops)")
 	return cmd
@@ -80,7 +80,7 @@ func (c *choices) ask(cmd *cobra.Command, sys *System) error {
 		options  []string
 		skip     bool
 	}{
-		{&c.format, "Write the profiles in YAML or TypeScript", []string{string(config.YAML), string(config.TypeScript)}, false},
+		{&c.format, "Write the profiles in TypeScript or YAML", []string{string(config.TypeScript), string(config.YAML)}, false},
 		{&c.install, "May mise install the TypeScript runtime when a command needs it", []string{string(config.InstallAuto), string(config.InstallAsk), string(config.InstallNever)}, c.format == string(config.YAML)},
 		{&c.secrets, "Where do values every machine shares come from", []string{secretsSOPS, secretsNone}, false},
 	} {
