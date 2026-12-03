@@ -86,7 +86,7 @@ func mkdir(t *testing.T, dir string) {
 
 func linksTo(path, target string) bool {
 	got, ok := links.Target(path)
-	return ok && links.SamePath(links.Canonical(got), target)
+	return ok && links.SamePath(links.Canonical(got), links.Canonical(target))
 }
 
 func status(plan skills.Plan, agent, skill string) skills.Status {
