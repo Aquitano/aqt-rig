@@ -3,6 +3,7 @@ package cli_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,6 +85,16 @@ func TestInitProfileWithoutANameListsTheProfiles(t *testing.T) {
 	f.dir = t.TempDir()
 	if f.expect(1, "init", "--profile"); !strings.Contains(f.err.String(), "found no config repository") {
 		t.Errorf("without a repo:\n%s", f.err.String())
+	}
+
+	other := t.TempDir()
+	f.dir = f.repo
+	f.expect(2, "init", "--profile", "--home", other)
+	if want := "error    --profile needs a name, and got --home, which is another flag\n"; f.err.String() != want {
+		t.Errorf("--profile --home printed:\n%s", f.err.String())
+	}
+	if _, err := os.Stat(config.MachineFile(f.home)); err == nil {
+		t.Error("init went on after --profile took another flag as its name")
 	}
 }
 
