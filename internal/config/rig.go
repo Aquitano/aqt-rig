@@ -94,7 +94,7 @@ func LoadRig(repo string) (Rig, error) {
 func readRig(repo string, list *Errors) Rig {
 	rig := DefaultRig()
 	path := filepath.Join(repo, rigFile)
-	if !isFile(path) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return rig
 	}
 	top, p := readMapping(path, list, rigKeys...)

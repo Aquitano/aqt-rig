@@ -243,6 +243,13 @@ func TestLoadRig(t *testing.T) {
 			t.Errorf("%q was accepted", text)
 		}
 	}
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "rig.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if rig, err := config.LoadRig(folder); err == nil {
+		t.Errorf("a folder called rig.yaml read as %+v", rig)
+	}
 }
 
 func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
