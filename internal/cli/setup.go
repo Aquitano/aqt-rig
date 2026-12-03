@@ -36,7 +36,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, remembered, err := g.initTarget(sys, p, args)
+			m, remembered, err := g.initTarget(sys, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -76,7 +76,7 @@ func (g *globals) profileNeedsName(sys *System) error {
 	if err := g.applyHome(sys); err != nil {
 		return fail(ExitFailed, err)
 	}
-	repo, _, err := g.repoPath(sys, newPrinter(io.Discard, false))
+	repo, _, err := g.repoPath(sys)
 	if err != nil {
 		return fail(ExitFailed, err)
 	}
@@ -92,9 +92,9 @@ func (g *globals) profileNeedsName(sys *System) error {
 
 // initTarget is the repo init works on. A URL names where to clone, which need not exist yet,
 // so the current folder plays no part then.
-func (g *globals) initTarget(sys *System, p printer, args []string) (machine, config.Machine, error) {
+func (g *globals) initTarget(sys *System, args []string) (machine, config.Machine, error) {
 	if len(args) == 0 {
-		return g.repoAndOS(sys, p)
+		return g.repoAndOS(sys)
 	}
 	repo, remembered, err := g.destination(sys)
 	if err != nil {
@@ -255,7 +255,7 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, err := g.machine(sys, p)
+			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -287,7 +287,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
-			m, err := g.machine(sys, p)
+			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

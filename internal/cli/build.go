@@ -27,7 +27,7 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
-			repo, _, err := g.repoPath(sys, p)
+			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -142,7 +142,7 @@ func runtimeFor(ctx context.Context, sys *System, p printer) rigts.Runtime {
 func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (m machine, stop func(), err error) {
 	stop = func() {}
 	p := g.printer(sys)
-	repo, remembered, err := g.repoPath(sys, p)
+	repo, remembered, err := g.repoPath(sys)
 	if err != nil {
 		return machine{}, stop, err
 	}

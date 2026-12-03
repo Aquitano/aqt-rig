@@ -19,7 +19,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Report every problem in the config, and run nothing",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			repo, _, err := g.repoPath(sys, newPrinter(sys.Stderr, false))
+			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

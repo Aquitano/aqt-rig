@@ -33,7 +33,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			// Without a remembered profile, sync's apply step chooses the default, since the
 			// profiles may not load before sync pulls.
 			p := g.printer(sys)
-			m, remembered, err := g.repoAndOS(sys, p)
+			m, remembered, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -159,11 +159,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Show what this machine knows about itself, without fetching",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			notes := g.printer(sys)
-			if asJSON {
-				notes = newPrinter(sys.Stderr, false)
-			}
-			m, err := g.machine(sys, notes)
+			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

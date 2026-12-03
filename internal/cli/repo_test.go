@@ -20,12 +20,16 @@ func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
 	f.dir = filepath.Join(f.repo, "base")
 	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers\n"
 
-	if out := f.expect(0, "apply", "--dry-run"); !strings.HasPrefix(out, note) {
-		t.Errorf("apply --dry-run printed:\n%s", out)
+	if out := f.expect(0, "apply", "--dry-run"); strings.Contains(out, "machine.yaml remembers") || f.err.String() != note {
+		t.Errorf("apply --dry-run printed:\n%s\nstderr:\n%s", out, f.err.String())
 	}
 	f.expect(0, "status", "--json")
-	if !json.Valid(f.out.Bytes()) || !strings.HasPrefix(f.err.String(), note) {
+	if !json.Valid(f.out.Bytes()) || f.err.String() != note {
 		t.Errorf("status --json printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
+	}
+	f.expect(0, "status", "--brief")
+	if strings.Contains(f.out.String(), "machine.yaml remembers") || f.err.String() != note {
+		t.Errorf("status --brief printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
 	}
 }
 

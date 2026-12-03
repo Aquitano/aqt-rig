@@ -332,7 +332,7 @@ Run `aqt-rig diff [<file>]` to inspect differences, and `aqt-rig apply --overwri
 
 ## Commands
 
-The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every command. Only the root command takes `--version`, which prints the version, commit, and build date. The repository is `--repo`, else `AQT_RIG_REPO`, else the current folder or the nearest folder above it that holds a `rig.yaml`, else the one `machine.yaml` remembers, else `~/.dotfiles` when it holds a `rig.yaml`. When the current folder wins over the repository `machine.yaml` remembers, the command says so in its first line. `new` without `<dir>` and `init <git-url>` write a repository that need not exist yet, so they skip the current folder. The home folder defaults to your own.
+The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every command. Only the root command takes `--version`, which prints the version, commit, and build date. The repository is `--repo`, else `AQT_RIG_REPO`, else the current folder or the nearest folder above it that holds a `rig.yaml`, else the one `machine.yaml` remembers, else `~/.dotfiles` when it holds a `rig.yaml`. When the current folder wins over the repository `machine.yaml` remembers, the command says so in one line on standard error. `new` without `<dir>` and `init <git-url>` write a repository that need not exist yet, so they skip the current folder. The home folder defaults to your own.
 
 | Command | What it does | Example |
 |---|---|---|

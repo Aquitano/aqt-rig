@@ -159,9 +159,9 @@ func (g *globals) applyHome(sys *System) error {
 }
 
 // repoPath is the repo config.FindRepo picks, with machine.yaml. When the current folder wins
-// over another repo machine.yaml remembers, it says so on notes and drops the remembered profile,
-// which belongs to that other repo.
-func (g *globals) repoPath(sys *System, notes printer) (string, config.Machine, error) {
+// over another repo machine.yaml remembers, it says so on standard error, which keeps one-line and
+// JSON output as they are, and drops the remembered profile, which belongs to that other repo.
+func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
 		return "", config.Machine{}, err
@@ -171,7 +171,7 @@ func (g *globals) repoPath(sys *System, notes printer) (string, config.Machine, 
 		return "", config.Machine{}, err
 	}
 	if found.Source == config.FromFolder && remembered.Repo != "" && !config.SameFolder(found.Path, remembered.Repo) {
-		notes.line(apply.Info, "repo", found.Path+" from the current folder, not "+filepath.Clean(remembered.Repo)+" that machine.yaml remembers")
+		newPrinter(sys.Stderr, false).line(apply.Info, "repo", found.Path+" from the current folder, not "+filepath.Clean(remembered.Repo)+" that machine.yaml remembers")
 		remembered.Profile = ""
 	}
 	return found.Path, remembered, nil
@@ -179,8 +179,8 @@ func (g *globals) repoPath(sys *System, notes printer) (string, config.Machine, 
 
 // repoAndOS is the machine without its profile, which init and sync choose later, and
 // machine.yaml as repoPath read it.
-func (g *globals) repoAndOS(sys *System, notes printer) (machine, config.Machine, error) {
-	repo, remembered, err := g.repoPath(sys, notes)
+func (g *globals) repoAndOS(sys *System) (machine, config.Machine, error) {
+	repo, remembered, err := g.repoPath(sys)
 	if err != nil {
 		return machine{}, config.Machine{}, err
 	}
@@ -188,8 +188,8 @@ func (g *globals) repoAndOS(sys *System, notes printer) (machine, config.Machine
 	return machine{repo: repo, os: system}, remembered, err
 }
 
-func (g *globals) machine(sys *System, notes printer) (machine, error) {
-	repo, remembered, err := g.repoPath(sys, notes)
+func (g *globals) machine(sys *System) (machine, error) {
+	repo, remembered, err := g.repoPath(sys)
 	if err != nil {
 		return machine{}, err
 	}

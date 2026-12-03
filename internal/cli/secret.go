@@ -22,7 +22,7 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 	}
 	tools := func() (secrets.Tools, error) {
-		repo, _, err := g.repoPath(sys, g.printer(sys))
+		repo, _, err := g.repoPath(sys)
 		return secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ}, err
 	}
 	var fromStdin bool
