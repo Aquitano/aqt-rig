@@ -539,7 +539,12 @@ func (r *run) apply() error {
 		return nil
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
-	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
+	env := r.env.Apply
+	if env.Profile == "" {
+		// A profile that cannot be chosen leaves it empty, and apply saves why it stopped.
+		env.Profile, _ = config.ChooseProfile(config.Machine{}, env.Repo, env.OS)
+	}
+	report, err := apply.Run(r.ctx, env, apply.Options{Unattended: true})
 	r.result.Apply = report.Saved
 	return err
 }

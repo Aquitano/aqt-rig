@@ -30,9 +30,14 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Commit own skills, take in the remote's changes, push own skills, and apply",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m, err := g.machine(sys)
+			// Without a remembered profile, sync's apply step chooses the default, since the
+			// profiles may not load before sync pulls.
+			m, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
+			}
+			if remembered, err := config.LoadMachine(sys.Home); err == nil {
+				m.profile = remembered.Profile
 			}
 			p := g.printer(sys)
 			say := p.line
