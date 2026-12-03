@@ -30,10 +30,10 @@ type Loaded struct {
 }
 
 // Load runs Varlock on the schema alone, without the .env files beside it or its cache.
-// Varlock's own output is never shown, since it prints the first characters of a value that
-// breaks its type; json-full with --agent redacts them.
+// Of Varlock's other output only what noJSON allows is shown, since its report prints the first
+// characters of a value that breaks its type; json-full with --agent redacts them.
 func (t Tools) Load(ctx context.Context) (Loaded, error) {
-	out, _, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--agent",
+	out, stderr, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--agent",
 		"--include-internal", "--skip-cache", "--path", Schema)
 	var doc struct {
 		Config map[string]json.RawMessage `json:"config"`
@@ -43,10 +43,7 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Config == nil {
-		if runErr != nil {
-			return Loaded{}, fmt.Errorf("varlock cannot load %s; check its decorators, plugins and loader: %w", Schema, runErr)
-		}
-		return Loaded{}, fmt.Errorf("varlock printed no schema for %s", Schema)
+		return Loaded{}, noJSON(stderr, runErr)
 	}
 	return Loaded{
 		Names:      slices.Sorted(maps.Keys(doc.Config)),

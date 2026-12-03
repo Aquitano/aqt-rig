@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -39,6 +40,21 @@ type Values struct {
 // quote what the schema's loader printed.
 var ErrNoSchema = errors.New("varlock could not load " + Schema + "; aqt-rig secret check says more")
 
+// noJSON is a Varlock that printed no JSON. It stopped before it read any value, as a mise shim
+// without a version does, so the first line of its standard error quotes none and is shown.
+// With JSON, standard error holds its report, which quotes values.
+func noJSON(stderr string, runErr error) error {
+	for line := range strings.Lines(stderr) {
+		if line = strings.TrimSpace(line); line != "" {
+			return fmt.Errorf("varlock could not load %s: %s", Schema, line)
+		}
+	}
+	if runErr != nil {
+		return fmt.Errorf("varlock could not load %s: %w", Schema, runErr)
+	}
+	return fmt.Errorf("varlock printed no schema for %s", Schema)
+}
+
 // Values runs Varlock once in the repo, which layers .env.local over the schema by itself.
 // vars go to Varlock in its environment, which wins over both, and hide are left out of it.
 // Without a schema, Varlock does not run and there are no values. Its error is a repo file that
@@ -58,7 +74,7 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 	t.hide, t.add = hide, vars
 	// Never --agent, which redacts the values, and never Varlock's other output, which shows the
 	// first characters of sensitive ones.
-	out, _, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--skip-cache", "--include-internal")
+	out, stderr, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--skip-cache", "--include-internal")
 	var doc struct {
 		Config map[string]struct {
 			Value       json.RawMessage `json:"value"`
@@ -71,12 +87,15 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 	}
 	// Varlock exits 1 while a value is invalid and still prints the JSON, so only the JSON says
 	// whether it loaded.
-	parsed := json.Unmarshal(out, &doc) == nil && doc.Config != nil && len(doc.Errors.Root) == 0
+	parsed := json.Unmarshal(out, &doc) == nil && doc.Config != nil
 	switch {
 	case errors.Is(runErr, command.ErrNotFound):
 		values.Unread = runErr
 		return values, nil
 	case !parsed:
+		values.Unread = noJSON(stderr, runErr)
+		return values, nil
+	case len(doc.Errors.Root) > 0:
 		values.Unread = ErrNoSchema
 		return values, nil
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -187,5 +188,32 @@ func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 	if code := f.run("--repo", f.repo, "secret", "set", "NPM_AUTH_TOKEN"); code != 1 || !strings.Contains(f.err.String(), "--stdin") {
 		t.Errorf("without a terminal or --stdin: exit %d\n%s", code, f.err.String())
+	}
+}
+
+// failingTool writes a program into dir that prints line to standard error and exits 1.
+func failingTool(t *testing.T, dir, name, line string) {
+	t.Helper()
+	path, text := filepath.Join(dir, name), "#!/bin/sh\necho '"+line+"' >&2\nexit 1\n"
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", "@echo off\necho "+line+" 1>&2\nexit /b 1\n"
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAVarlockThatCannotStartSaysWhy(t *testing.T) {
+	f := setup(t)
+	bin := t.TempDir()
+	failingTool(t, bin, "varlock", "mise ERROR No version is set for shim: varlock")
+	f.env["PATH"] = bin
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
+	for _, args := range [][]string{{"apply"}, {"secret", "check"}} {
+		f.run(append([]string{"--repo", f.repo}, args...)...)
+		if output := f.out.String() + f.err.String(); !strings.Contains(output, "varlock could not load .env.schema: mise ERROR No version is set for shim: varlock") {
+			t.Errorf("aqt-rig %s does not say why:\n%s", strings.Join(args, " "), output)
+		}
 	}
 }
