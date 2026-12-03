@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 )
 
 // RepoSource is what named the repo a command works on.
@@ -80,20 +78,12 @@ func HasRig(dir string) bool {
 	return isFile(filepath.Join(dir, rigFile))
 }
 
-// SameFolder says whether a and b are one folder, however each is spelt. A folder that does not
-// exist yet is compared by its path, without regard to case where the file system has none.
+// SameFolder says whether a and b are one folder that exists, however each is spelt.
 func SameFolder(a, b string) bool {
-	if a == "" || b == "" {
+	first, err := os.Stat(a)
+	if err != nil {
 		return false
 	}
-	first, errA := os.Stat(a)
-	second, errB := os.Stat(b)
-	if errA != nil || errB != nil {
-		a, b = filepath.Clean(a), filepath.Clean(b)
-		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-			return strings.EqualFold(a, b)
-		}
-		return a == b
-	}
-	return os.SameFile(first, second)
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }

@@ -126,3 +126,19 @@ func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
 		t.Errorf("at a terminal: offered %v, remembered %+v, %v", offered, got, err)
 	}
 }
+
+// A checkout init clones can be told from the remembered one only once it exists, and a machine
+// set up again from its URL keeps its profile.
+func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
+	f := setup(t)
+	remote := f.withRemote()
+	dotfiles := filepath.Join(f.home, ".dotfiles")
+	if _, err := config.SaveMachine(f.home, config.Machine{Repo: dotfiles, Profile: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture's work profile has a step that fails, which is how its run shows.
+	f.expect(1, "init", remote, "--no-timer")
+	if got, _ := config.LoadMachine(f.home); got.Profile != "work" || !strings.Contains(f.out.String(), "step     broken: failed") {
+		t.Errorf("init <git-url> into the remembered checkout chose %q:\n%s", got.Profile, f.out.String())
+	}
+}

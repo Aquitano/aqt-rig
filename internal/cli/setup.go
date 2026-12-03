@@ -118,7 +118,7 @@ func (g *globals) destination(sys *System) (string, config.Machine, error) {
 		return "", config.Machine{}, err
 	}
 	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
-	return repo, rememberedFor(remembered, repo, sys.Home), err
+	return repo, remembered, err
 }
 
 // checkout clones the repo when it is missing and a URL is given, and otherwise uses the
@@ -171,6 +171,8 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
+	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
+	remembered = rememberedFor(remembered, m.repo, sys.Home)
 	if profile != "" {
 		m.profile = profile
 	} else if m.profile, err = config.ChooseProfile(remembered, m.repo, m.os); err != nil {

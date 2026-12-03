@@ -2,7 +2,6 @@ package config_test
 
 import (
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -67,13 +66,5 @@ func TestFindRepoSaysWhoNamedAFolderWithoutRigYAML(t *testing.T) {
 				t.Errorf("error = %v\nwant %s", err, test.want)
 			}
 		})
-	}
-}
-
-func TestSameFolderComparesAMissingFolderAsTheFileSystemWould(t *testing.T) {
-	base := t.TempDir()
-	folds := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
-	if got := config.SameFolder(filepath.Join(base, "Rig"), filepath.Join(base, "rig")); got != folds {
-		t.Errorf("two spellings of a folder that is not there yet: same = %v, want %v", got, folds)
 	}
 }
