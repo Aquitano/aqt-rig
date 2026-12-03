@@ -54,8 +54,8 @@ type Values struct {
 // quote what the schema's loader printed.
 var ErrNoSchema = errors.New("varlock could not load " + Schema + "; aqt-rig secret check says more")
 
-// miseShim starts the line a mise shim prints when it has no version of the tool for the folder.
-const miseShim = "mise ERROR No version is set for shim:"
+// miseShim is the whole line a mise shim prints when it has no version of varlock for the folder.
+const miseShim = "mise ERROR No version is set for shim: varlock"
 
 // noJSON is a Varlock that printed no JSON. Its standard error may quote values, so it says why
 // only when Varlock never ran: the program did not start, or a mise shim refused to start it.
@@ -66,8 +66,8 @@ func noJSON(stderr string, runErr error) error {
 	}
 	for line := range strings.Lines(stderr) {
 		if line = strings.TrimSpace(line); line != "" {
-			if strings.HasPrefix(line, miseShim) {
-				return fmt.Errorf("varlock could not load %s: %s", Schema, line)
+			if line == miseShim {
+				return fmt.Errorf("varlock could not load %s: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links", Schema)
 			}
 			break
 		}
