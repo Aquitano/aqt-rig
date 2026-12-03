@@ -308,7 +308,7 @@ func TestAConflictOnlyInTheLockFileSaysHowToBuildItAgain(t *testing.T) {
 	if result.State != state.SyncConflict || result.Reason == nil || !strings.HasPrefix(result.Reason.Message, "only rig.lock.yaml conflicts") {
 		t.Errorf("result: %s", reason(result))
 	}
-	if !m.mac.printed("git merge @{upstream}, then aqt-rig build, then git add rig.lock.yaml and git commit --no-edit") {
+	if !m.mac.printed("git merge @{upstream}, then aqt-rig build, then git add rig.lock.yaml and git commit --no-edit, then git push") {
 		t.Error("sync does not say how to settle it")
 	}
 }

@@ -130,7 +130,7 @@ A profile applies each module once, after the modules it uses, in the order writ
 | `sync`, the timer, `status` | never run Node; an unattended `apply` holds back while the TypeScript has uncommitted changes, and stops when the committed TypeScript and lock file disagree |
 | `build --check` | fails when a build here differs from the committed lock file; run it in the config repository's CI |
 
-When two machines build the lock file from different changes, sync stops as `conflict` on `rig.lock.yaml` alone and says how to settle it: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml` and `git commit --no-edit`.
+When two machines build the lock file from different changes, sync stops as `conflict` on `rig.lock.yaml` alone and says how to settle it: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`. Sync does not push that commit itself, since it changes files outside own skills.
 
 ## `rig.yaml`
 

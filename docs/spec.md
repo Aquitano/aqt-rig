@@ -161,7 +161,7 @@ An `aqt-rig` reads every lock format up to its own as fresh. The format changes 
 
 ### Merges and conflict recovery
 
-Two machines that each change a different file and build both change the `output` line, and usually neighbouring `files` lines, so their merge always conflicts in `rig.lock.yaml`. Sync then says `only rig.lock.yaml conflicts: both sides built it from their own rig.ts changes`, and the hint gives the commands: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml` and `git commit --no-edit`. Sync never runs rig.ts and never settles the conflict itself.
+Two machines that each change a different file and build both change the `output` line, and usually neighbouring `files` lines, so their merge always conflicts in `rig.lock.yaml`. Sync then says `only rig.lock.yaml conflicts: both sides built it from their own rig.ts changes`, and the hint gives the commands: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`, since sync holds a push that changes files outside own skills. Sync never runs rig.ts and never settles the conflict itself.
 
 ### Problems
 
