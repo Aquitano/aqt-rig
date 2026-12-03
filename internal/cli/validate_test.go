@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
 // A copy of the example repo with a mistake of each kind in rig.yaml, a folder config.yaml, a
@@ -35,6 +37,7 @@ generate:
   ~/.gitconfig: gitconfig.template
   ~/.npmrc: npmrc.template
 after-lnk: []
+clean: ~/.config
 `)
 	f.write(f.repo, "base/gitconfig.template", "[user]\n\tname = {{ user }}\n\temail = {{ GIT_EMAIL }}\n\tformat = {{ GIT_SIGNING_FORMT }}\n")
 	f.write(f.repo, "common/agents/skill-profiles.json", `{
@@ -56,6 +59,7 @@ func TestValidateListsEveryProblem(t *testing.T) {
 		"base/config.yaml:6: link: ~/.editorconfig: editorconfg does not exist; did you mean editorconfig?",
 		"base/config.yaml:9: generate: ~/.npmrc: npmrc.template does not exist",
 		"base/config.yaml:10: unknown key after-lnk; did you mean after-link?",
+		"base/config.yaml:11: clean: expected a list",
 		"base/gitconfig.template:3: GIT_EMAIL is not in .env.schema, the built-ins or the vars of profile lin",
 		"base/gitconfig.template:4: GIT_SIGNING_FORMT is not in .env.schema, the built-ins or the vars of profile lin; did you mean GIT_SIGNING_FORMAT?",
 		"common/agents/skill-profiles.json:3: agents: unknown key exlude; did you mean exclude?",
@@ -88,10 +92,24 @@ func TestValidateListsEveryProblem(t *testing.T) {
 
 func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 	f := brokenExample(t)
+	getenv := func(name string) string { return f.env[name] }
+	if _, found := command.Find("varlock", strings.Join(command.ToolDirs(f.home, getenv), string(os.PathListSeparator)), getenv); found {
+		t.Skip("varlock is in a folder the tool path always holds")
+	}
 	f.write(f.repo, "base/gitconfig.template", "[user]\n\temail = {{ GIT_EMAIL }}\n")
 	f.run("--repo", f.repo, "validate")
 	if strings.Contains(f.out.String(), "GIT_EMAIL") || !strings.Contains(f.err.String(), "varlock is not on the tool path") {
 		t.Errorf("printed:\n%s\nstderr: %s", f.out.String(), f.err.String())
+	}
+}
+
+func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
+	needVarlock(t)
+	f := brokenExample(t)
+	f.env = map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}
+	f.write(f.repo, ".env.local", "GIT_EMAIL=not-an-email\n")
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.HasPrefix(f.out.String(), ".env.local:1: GIT_EMAIL: ") {
+		t.Errorf("exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
 	}
 }
 

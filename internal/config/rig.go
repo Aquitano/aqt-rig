@@ -134,10 +134,10 @@ func readUpgrade(p problems, node *yaml.Node, upgrade *UpgradeSettings) {
 	}
 	known := []string{string(Mise), string(BrewFormulae)}
 	upgrade.Managers = nil
-	for i, name := range p.in("managers").texts(m["managers"]) {
-		manager := Manager(name)
+	for _, item := range p.in("managers").items(m["managers"]) {
+		manager := Manager(item.text)
 		if manager != Mise && manager != BrewFormulae {
-			p.in("managers").add(m["managers"].Content[i], "unknown manager %s (known: %s, %s)%s", name, Mise, BrewFormulae, Suggest(name, known))
+			p.in("managers").add(item.node, "unknown manager %s (known: %s, %s)%s", item.text, Mise, BrewFormulae, Suggest(item.text, known))
 			continue
 		}
 		upgrade.Managers = append(upgrade.Managers, manager)

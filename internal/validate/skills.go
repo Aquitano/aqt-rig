@@ -65,8 +65,9 @@ func (r *profileReader) object(prefix string, member func(key string)) {
 	}
 	if r.dec.PeekKind() != '{' {
 		line := r.line()
-		r.skip()
-		r.add(line, prefix+"expected an object")
+		if r.skip(); !r.stopped {
+			r.add(line, prefix+"expected an object")
+		}
 		return
 	}
 	if _, err := r.dec.ReadToken(); err != nil {
