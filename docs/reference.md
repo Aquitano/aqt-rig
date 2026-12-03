@@ -62,6 +62,7 @@ config-repo-ts/
 ├── rig.ts                       the profiles, built from modules
 ├── rig.lock.yaml                what aqt-rig build wrote from rig.ts; committed, never edited
 ├── tsconfig.json                for an editor and tsc
+├── mise.toml                    the node and typescript that tsc runs with
 ├── .rig/aqt-rig.ts              rig() and module() and their types, written by aqt-rig build
 ├── .gitignore                   keeps .env.local out of git
 ├── .env.schema                  every value the templates use, for Varlock
@@ -83,7 +84,7 @@ Machine-local files live outside the repository:
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
 
-A repository in YAML, [examples/config-repo](../examples/config-repo), has no `rig.ts`, `rig.lock.yaml`, `tsconfig.json` or `.rig`, and each folder holds a `config.yaml` instead of a `rig.ts` (see [Profiles in YAML](#profiles-in-yaml)).
+A repository in YAML, [examples/config-repo](../examples/config-repo), has no `rig.ts`, `rig.lock.yaml`, `tsconfig.json`, `mise.toml` or `.rig`, and each folder holds a `config.yaml` instead of a `rig.ts` (see [Profiles in YAML](#profiles-in-yaml)).
 
 ## Profiles in TypeScript
 
@@ -118,7 +119,7 @@ export const base = module(import.meta, {
 });
 ```
 
-A profile applies each module once, after the modules it uses, in the order written. `default` may name only a profile for that OS, `vars` only names `.env.schema` declares, with their types, and an unknown key is a type error; `tsc --noEmit` with the repository's `tsconfig.json`, or an editor, reports them. `aqt-rig build` does not type-check.
+A profile applies each module once, after the modules it uses, in the order written. `default` may name only a profile for that OS, `vars` only names `.env.schema` declares, with their types, and an unknown key is a type error; `mise exec -- tsc --noEmit` in the repository, or an editor, reports them. The repository's `mise.toml` pins `node`, the same version as `runtime.use`, and `"npm:typescript"`, so mise installs both on first use and the check runs the same everywhere. A `mise.toml` with only `[tools]` needs no `mise trust`. `aqt-rig build` does not type-check and never reads `mise.toml`: it runs rig.ts with the runtime `rig.yaml` names.
 
 `aqt-rig build` runs `rig.ts` with the Node version `runtime.use` names, through `mise exec`, and writes `rig.lock.yaml` and `.rig/aqt-rig.ts`. Commit them with the TypeScript. Every other command reads `rig.lock.yaml`, so a machine needs no runtime to apply. Node removes the types, so only TypeScript that is types alone works: no `enum`, no `namespace` with code. `rig.ts` must give the same result on every machine: it cannot read the clock, the environment, the network, other programs, or files it does not import, and it may import only `.ts`, `.js` and `.json` files in the repository.
 

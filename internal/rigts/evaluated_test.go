@@ -48,16 +48,18 @@ func TestBuildNeverOverwritesALockFileOfANewerFormat(t *testing.T) {
 	}
 }
 
-// CI installs the Node of mise.toml for the tests that run rig.ts, which must be the one aqt-rig
-// pins.
+// CI installs the Node of mise.toml for the tests that run rig.ts, and a config repo's tsc runs
+// with the Node of its mise.toml; both must be the one aqt-rig pins.
 func TestMiseTomlPinsTheNodeAqtRigRuns(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "mise.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := `node = "` + strings.TrimPrefix(config.DefaultRuntime, "node@") + `"`
-	if !strings.Contains(string(data), want) {
-		t.Errorf("mise.toml does not pin %s", want)
+	for _, file := range []string{"mise.toml", "examples/config-repo-ts/mise.toml"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%s does not pin %s", file, want)
+		}
 	}
 }
 
