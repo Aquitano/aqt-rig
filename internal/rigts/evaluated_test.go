@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
 // A save while rig.ts runs must not give the old result the new file's hash.
@@ -42,5 +44,18 @@ func TestBuildNeverOverwritesALockFileOfANewerFormat(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(repo, "rig.lock.yaml")); !strings.Contains(string(data), "format: 99") {
 		t.Error("the newer lock file was replaced")
+	}
+}
+
+// CI installs the Node of mise.toml for the tests that run rig.ts, which must be the one aqt-rig
+// pins.
+func TestMiseTomlPinsTheNodeAqtRigRuns(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "mise.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `node = "` + strings.TrimPrefix(config.DefaultRuntime, "node@") + `"`
+	if !strings.Contains(string(data), want) {
+		t.Errorf("mise.toml does not pin %s", want)
 	}
 }
