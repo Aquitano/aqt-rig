@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -37,6 +38,8 @@ type Machine struct {
 	Problems []string
 	loaded   secrets.Values
 	profile  map[string]string
+	// local are the names .env.local has a line for, which are never asked for again.
+	local []string
 }
 
 // Load runs Varlock once for the plan. The profile's vars go to Varlock in its environment, so
@@ -48,7 +51,11 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, user strin
 	if err != nil {
 		return Machine{}, err
 	}
-	m := Machine{Variables: map[string]string{"os": string(plan.OS), "user": user}, loaded: loaded, profile: plan.Vars}
+	local, err := localNames(filepath.Join(tools.Repo, Local))
+	if err != nil {
+		return Machine{}, err
+	}
+	m := Machine{Variables: map[string]string{"os": string(plan.OS), "user": user}, loaded: loaded, profile: plan.Vars, local: local}
 	if loaded.Unread != nil {
 		m.Problems = append(m.Problems, loaded.Unread.Error())
 	}
@@ -80,7 +87,7 @@ func (m *Machine) take(name string, item secrets.Value, used []string) {
 	case item.Problem != "":
 		m.Unavailable = append(m.Unavailable, name)
 		// The hint on the waiting file says how to get a shared value this machine cannot read.
-		if slices.Contains(used, name) && (item.Set || !slices.Contains(m.loaded.Stored, name)) {
+		if slices.Contains(used, name) && (item.Invalid() || !slices.Contains(m.loaded.Stored, name)) {
 			m.Problems = append(m.Problems, problem(name, item))
 		}
 	case item.Set:
@@ -90,7 +97,7 @@ func (m *Machine) take(name string, item secrets.Value, used []string) {
 
 func problem(name string, item secrets.Value) string {
 	switch {
-	case !item.Set:
+	case item.Missing():
 		return name + " is required and has no value"
 	case item.Sensitive:
 		return name + " breaks its rule in " + secrets.Schema + "; the value is sensitive, so Varlock's message is not shown"
@@ -112,9 +119,8 @@ func (m Machine) Hidden() []string {
 // Hint says how to get the missing values a template waits for.
 func (m Machine) Hint(missing []string) string {
 	stored := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.loaded.Stored, name) })
-	invalid := slices.ContainsFunc(missing, func(name string) bool {
-		item := m.loaded.Items[name]
-		return item.Set && item.Problem != ""
+	inLocal := slices.ContainsFunc(missing, func(name string) bool {
+		return m.loaded.Items[name].Invalid() || slices.Contains(m.local, name)
 	})
 	switch {
 	case m.loaded.NoSchema:
@@ -123,28 +129,31 @@ func (m Machine) Hint(missing []string) string {
 		return "see the values warning"
 	case stored:
 		return "this machine has no value from " + secrets.File + "; on a machine that can decrypt it, run aqt-rig secret allow with the key aqt-rig secret key prints here"
-	case invalid:
+	case inLocal:
 		return "see the values warning, then fix them in " + Local
 	}
 	return "run aqt-rig apply in a terminal or add them to " + Local
 }
 
 // Missing are the values to ask for: each required one without a value, and each one a template
-// needs and has none of, unless secrets.sops.json holds it or the profile's vars set it. Without
-// a schema that Varlock loaded, an answer would reach no template, so there are none.
+// needs and has none of, unless secrets.sops.json holds it, the profile's vars set it, or
+// .env.local has a line for it. An invalid value is never asked for. Without a schema that
+// Varlock loaded, an answer would reach no template, so there are none.
 func (m Machine) Missing(files []generated.File) []string {
 	if m.loaded.Unread != nil || m.loaded.NoSchema {
 		return nil
 	}
 	var names []string
 	add := func(name string) {
+		item := m.loaded.Items[name]
 		_, inProfile := m.profile[name]
-		if !inProfile && !m.loaded.Items[name].Set && !slices.Contains(m.loaded.Stored, name) && !slices.Contains(names, name) {
+		if !inProfile && !item.Set && !item.Invalid() && !slices.Contains(m.loaded.Stored, name) &&
+			!slices.Contains(m.local, name) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.loaded.Items)) {
-		if m.loaded.Items[name].Problem != "" {
+		if m.loaded.Items[name].Missing() {
 			add(name)
 		}
 	}
@@ -208,6 +217,27 @@ func (m Machine) Ask(ctx context.Context, tools secrets.Tools, names []string, p
 		answers[name] = answer
 	}
 	return save(filepath.Join(tools.Repo, Local), names, answers)
+}
+
+// assignment is a line of an .env file that sets a name, as Varlock reads it.
+var assignment = regexp.MustCompile(`^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=`)
+
+// localNames are the names the file has a line for. A file that does not exist has none.
+func localNames(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for line := range strings.Lines(string(data)) {
+		if match := assignment.FindStringSubmatch(line); match != nil {
+			names = append(names, match[1])
+		}
+	}
+	return names, nil
 }
 
 // save appends the answers in single quotes, where Varlock reads everything as written except

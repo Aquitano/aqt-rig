@@ -182,3 +182,27 @@ func TestUserReadsTheEnvironmentInPythonsOrder(t *testing.T) {
 		t.Errorf("user = %s", got)
 	}
 }
+
+func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
+	tools, plan := repo(t, "TIMEOUT_MS", "PORT", "GIT_EMAIL")
+	write(t, tools.Repo, secrets.Schema, schema+"# @type=number(isInt=true, min=1)\nTIMEOUT_MS=\n# @sensitive=false @type=port\nPORT=\n")
+	write(t, tools.Repo, values.Local, "TIMEOUT_MS='abc'\nPORT='99999999'\nGIT_EMAIL=\n")
+	m, err := values.Load(context.Background(), tools, plan, "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GIT_EMAIL is required and has no value",
+		"PORT: Value must be a valid port number (0-65535)",
+		"TIMEOUT_MS breaks its rule in .env.schema; the value is sensitive, so Varlock's message is not shown",
+	}
+	if !slices.Equal(m.Problems, want) {
+		t.Errorf("problems %q", m.Problems)
+	}
+	if got := m.Missing(nil); !slices.Equal(got, []string{"NPM_AUTH_TOKEN"}) {
+		t.Errorf("asked for %v; an invalid value and a name .env.local sets are never asked for", got)
+	}
+	if hint := m.Hint([]string{"GIT_EMAIL", "TIMEOUT_MS"}); !strings.Contains(hint, "fix them in .env.local") {
+		t.Errorf("hint %q", hint)
+	}
+}

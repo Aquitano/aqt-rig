@@ -24,6 +24,16 @@ type Value struct {
 	Problem string
 }
 
+// required is the message of the one error Varlock raises for a required value without one.
+// Every other error is about a value that is there, or a rule that cannot be applied.
+const required = "Value is required but is currently empty"
+
+// Missing says whether the value is required and has none.
+func (v Value) Missing() bool { return v.Problem == required }
+
+// Invalid says whether Varlock has an error for the value other than that it is missing.
+func (v Value) Invalid() bool { return v.Problem != "" && !v.Missing() }
+
 // Values are what Varlock made of .env.schema, .env.local and the shared values on this machine.
 type Values struct {
 	// Items are the declared names, and the names .env.local adds.
