@@ -32,7 +32,7 @@ func (p printer) line(level apply.Level, label, text string) {
 	if p.color {
 		padded = "\033[" + colors[level] + "m" + padded + "\033[0m"
 	}
-	fmt.Fprintln(p.w, padded, text)
+	fmt.Fprintln(p.w, padded, strings.ReplaceAll(text, "\n", "\n"+strings.Repeat(" ", 9)))
 }
 
 func joinNames(names []string) string {
@@ -42,6 +42,7 @@ func joinNames(names []string) string {
 // Terminal is the System of a real process.
 func Terminal(version string) System {
 	home, _ := os.UserHomeDir()
+	dir, _ := os.Getwd()
 	environ := os.Environ()
 	hostname, _ := os.Hostname()
 	stdin := int(os.Stdin.Fd())
@@ -50,6 +51,7 @@ func Terminal(version string) System {
 	return System{
 		Version:    version,
 		Home:       home,
+		Dir:        dir,
 		Hostname:   hostname,
 		Stdin:      os.Stdin,
 		Stdout:     os.Stdout,

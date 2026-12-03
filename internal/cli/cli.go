@@ -34,6 +34,9 @@ const (
 type System struct {
 	Version string
 	Home    string
+	// Dir is the folder aqt-rig runs in. It, or the nearest folder above it with a rig.yaml, is
+	// the repo unless --repo or AQT_RIG_REPO names one.
+	Dir string
 	// Hostname names this machine in sync's commits and in status.
 	Hostname string
 	Stdin    io.Reader
@@ -123,19 +126,11 @@ func newRoot(sys *System) *cobra.Command {
 	root.SetIn(sys.Stdin)
 	root.SetOut(sys.Stdout)
 	root.SetErr(sys.Stderr)
-	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, machine.yaml, ~/.dotfiles)")
+	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
 	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
-		if g.home == "" {
-			return nil
-		}
-		home, err := filepath.Abs(g.home)
-		if err != nil {
-			return err
-		}
-		sys.Home = home
-		return nil
+		return g.applyHome(sys)
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
@@ -151,32 +146,57 @@ type machine struct {
 	os      config.OS
 }
 
-// repoPath is the checkout --repo, AQT_RIG_REPO or machine.yaml names, else ~/.dotfiles.
-func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
+func (g *globals) applyHome(sys *System) error {
+	if g.home == "" {
+		return nil
+	}
+	home, err := filepath.Abs(g.home)
+	if err != nil {
+		return err
+	}
+	sys.Home = home
+	return nil
+}
+
+// repoPath is the repo config.FindRepo picks, with machine.yaml. When the current folder wins
+// over another repo machine.yaml remembers, it says so on notes and drops the remembered profile,
+// which belongs to that other repo.
+func (g *globals) repoPath(sys *System, notes printer) (string, config.Machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
 		return "", config.Machine{}, err
 	}
-	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
-	return repo, remembered, err
+	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
+	if err != nil {
+		return "", config.Machine{}, err
+	}
+	if found.Source == config.FromFolder && remembered.Repo != "" && !config.SameFolder(found.Path, remembered.Repo) {
+		notes.line(apply.Info, "repo", found.Path+" from the current folder, not "+filepath.Clean(remembered.Repo)+" that machine.yaml remembers")
+		remembered.Profile = ""
+	}
+	return found.Path, remembered, nil
 }
 
-// repoAndOS is the machine without its profile, which init chooses once it holds the run lock
-// and the checkout exists.
-func (g *globals) repoAndOS(sys *System) (machine, error) {
-	repo, _, err := g.repoPath(sys)
+// repoAndOS is the machine without its profile, which init and sync choose later, and
+// machine.yaml as repoPath read it.
+func (g *globals) repoAndOS(sys *System, notes printer) (machine, config.Machine, error) {
+	repo, remembered, err := g.repoPath(sys, notes)
 	if err != nil {
-		return machine{}, err
+		return machine{}, config.Machine{}, err
 	}
 	system, err := config.CurrentOS()
-	return machine{repo: repo, os: system}, err
+	return machine{repo: repo, os: system}, remembered, err
 }
 
-func (g *globals) machine(sys *System) (machine, error) {
-	repo, remembered, err := g.repoPath(sys)
+func (g *globals) machine(sys *System, notes printer) (machine, error) {
+	repo, remembered, err := g.repoPath(sys, notes)
 	if err != nil {
 		return machine{}, err
 	}
+	return machineAt(repo, remembered)
+}
+
+func machineAt(repo string, remembered config.Machine) (machine, error) {
 	system, err := config.CurrentOS()
 	if err != nil {
 		return machine{}, err

@@ -82,7 +82,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitUsage, err)
 			}
-			repo, _, err := g.repoPath(sys)
+			repo, _, err := g.destination(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

@@ -213,7 +213,7 @@ func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t
 
 func TestInitStopsBeforeWritingAnythingWhenItCannot(t *testing.T) {
 	f := setup(t)
-	if out := f.expect(1, "--repo", filepath.Join(f.home, "missing"), "init"); out != "" || !strings.Contains(f.err.String(), "give the URL of the config repository") {
+	if out := f.expect(1, "--repo", filepath.Join(f.home, "missing"), "init"); out != "" || !strings.Contains(f.err.String(), "which has no rig.yaml") {
 		t.Errorf("init without a checkout or URL:\n%s%s", out, f.err.String())
 	}
 	f.expect(1, "--repo", f.repo, "init", "--profile", "nope", "--no-timer")
@@ -430,7 +430,12 @@ func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t 
 	if err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "-q", "HEAD").Run(); err == nil {
 		t.Error("new made a commit")
 	}
-	f.expect(0, "--repo", dir, "init", "--no-timer")
+	f.dir = dir
+	f.expect(0, "apply", "--dry-run")
+	f.expect(0, "init", "--no-timer")
+	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != dir {
+		t.Errorf("init in the new folder remembered %+v, %v", got, err)
+	}
 
 	f.expect(1, "new", dir)
 	if !strings.Contains(f.err.String(), dir+" is not empty") {

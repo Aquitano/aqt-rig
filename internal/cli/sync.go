@@ -32,14 +32,12 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Without a remembered profile, sync's apply step chooses the default, since the
 			// profiles may not load before sync pulls.
-			m, err := g.repoAndOS(sys)
+			p := g.printer(sys)
+			m, remembered, err := g.repoAndOS(sys, p)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if remembered, err := config.LoadMachine(sys.Home); err == nil {
-				m.profile = remembered.Profile
-			}
-			p := g.printer(sys)
+			m.profile = remembered.Profile
 			say := p.line
 			if !opts.DryRun {
 				log, err := openLog(status.SyncLog(state.Open(sys.Home)))
@@ -161,7 +159,11 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Show what this machine knows about itself, without fetching",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m, err := g.machine(sys)
+			notes := g.printer(sys)
+			if asJSON {
+				notes = newPrinter(sys.Stderr, false)
+			}
+			m, err := g.machine(sys, notes)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

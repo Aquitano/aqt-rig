@@ -35,11 +35,11 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, err := g.repoAndOS(sys)
+			m, remembered, err := g.initTarget(sys, p, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			report, err := setUp(ctx, sys, p, &m, profile, args)
+			report, err := setUp(ctx, sys, p, &m, remembered, profile, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -59,6 +59,30 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
 	return cmd
+}
+
+// initTarget is the repo init works on. A URL names where to clone, which need not exist yet,
+// so the current folder plays no part then.
+func (g *globals) initTarget(sys *System, p printer, args []string) (machine, config.Machine, error) {
+	if len(args) == 0 {
+		return g.repoAndOS(sys, p)
+	}
+	repo, remembered, err := g.destination(sys)
+	if err != nil {
+		return machine{}, config.Machine{}, err
+	}
+	system, err := config.CurrentOS()
+	return machine{repo: repo, os: system}, remembered, err
+}
+
+// destination is where new and init <git-url> write a repo that need not exist yet.
+func (g *globals) destination(sys *System) (string, config.Machine, error) {
+	remembered, err := config.LoadMachine(sys.Home)
+	if err != nil {
+		return "", config.Machine{}, err
+	}
+	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
+	return repo, remembered, err
 }
 
 // checkout clones the repo when it is missing and a URL is given, and otherwise uses the
@@ -84,16 +108,6 @@ func checkout(ctx context.Context, sys *System, p printer, repo string, args []s
 	return git.Clone(ctx, args[0], repo, terminal, sys.Stderr)
 }
 
-// rememberedProfile is the profile machine.yaml remembers, else the one the old installer
-// remembered in the repo, else the OS default. g.machine chose it before the repo existed.
-func rememberedProfile(sys *System, m machine) (string, error) {
-	remembered, err := config.LoadMachine(sys.Home)
-	if err != nil {
-		return "", err
-	}
-	return config.ChooseProfile(remembered, m.repo, m.os)
-}
-
 var errRunning = errors.New("another aqt-rig run is in progress; run this again when it ends")
 
 // takeRunLock takes the lock sync holds, so a manual apply and the one a sync runs never
@@ -109,7 +123,7 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 // setUp clones the repo if needed, saves the machine's profile and applies it, all under the
 // run lock. The lock is released before the timer is turned on, since launchd starts a sync
 // right away.
-func setUp(ctx context.Context, sys *System, p printer, m *machine, profile string, args []string) (apply.Report, error) {
+func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered config.Machine, profile string, args []string) (apply.Report, error) {
 	held, err := takeRunLock(sys)
 	if err != nil {
 		return apply.Report{}, err
@@ -123,7 +137,7 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, profile stri
 	}
 	if profile != "" {
 		m.profile = profile
-	} else if m.profile, err = rememberedProfile(sys, *m); err != nil {
+	} else if m.profile, err = config.ChooseProfile(remembered, m.repo, m.os); err != nil {
 		return apply.Report{}, err
 	}
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
@@ -207,7 +221,7 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, err := g.machine(sys)
+			m, err := g.machine(sys, p)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -239,7 +253,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
-			m, err := g.machine(sys)
+			m, err := g.machine(sys, p)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

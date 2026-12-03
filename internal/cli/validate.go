@@ -3,7 +3,6 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -20,12 +19,9 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Report every problem in the config, and run nothing",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, _, err := g.repoPath(sys, newPrinter(sys.Stderr, false))
 			if err != nil {
 				return fail(ExitFailed, err)
-			}
-			if info, err := os.Stat(repo); err != nil || !info.IsDir() {
-				return fail(ExitFailed, fmt.Errorf("%s is not a folder", repo))
 			}
 			report, err := validate.Run(cmd.Context(), secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
 			if err != nil {
