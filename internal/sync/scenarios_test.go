@@ -488,3 +488,34 @@ func Test_s28_draft_config(t *testing.T) {
 		t.Error("once the edit is gone, the next run catches up although nothing new arrived")
 	}
 }
+
+func Test_s29_local_only(t *testing.T) {
+	pc := setup(t).pc
+	pc.git("remote", "remove", "origin")
+	pc.write(ownA, "own-a local only\n")
+	result := pc.sync()
+	if result.State != state.SyncOK || !result.LocalOnly || !reflect.DeepEqual(skillNames(result.Committed), []string{"own-a"}) ||
+		result.Pushed > 0 || result.Held > 0 || result.Apply == nil || !pc.printed("local only") {
+		t.Errorf("without a remote, own skills are committed and applied, and the run is ok: %+v", result)
+	}
+	before := pc.head()
+	if again := pc.sync(); again.State != state.SyncOK || pc.head() != before || again.Apply != nil {
+		t.Errorf("the next run commits and applies nothing: %+v", again)
+	}
+	pc.git("checkout", "-q", "-b", "wip")
+	if result := pc.sync(); result.State != state.SyncBlocked || result.Reason == nil || result.Reason.Code != state.ReasonNotOnBranch {
+		t.Errorf("on another branch it is still blocked: %s", reason(result))
+	}
+	pc.git("checkout", "-q", "main")
+	pc.git("remote", "add", "origin", pc.w.remote)
+	if result := pc.sync(); result.State != state.SyncBlocked || result.Reason == nil || result.Reason.Code != state.ReasonNoUpstream {
+		t.Errorf("a remote without an upstream blocks again: %s", reason(result))
+	}
+	pc.remove(".git")
+	pc.git("init", "-q")
+	result = pc.sync()
+	if result.State != state.SyncOK || len(result.Committed) > 0 || pc.tryGit("rev-parse", "-q", "--verify", "HEAD") == nil ||
+		!pc.printed("not committed before the first commit") {
+		t.Errorf("before the first commit, sync commits nothing and the run is ok: %+v\n%s", result, strings.Join(pc.lines, "\n"))
+	}
+}

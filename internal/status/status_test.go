@@ -85,7 +85,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
 		"machine", "machine.name", "machine.os", "machine.profile",
-		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
+		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.local_only", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
 		"schema_version",
 		"skills", "skills.agents", "skills.agents.blocked", "skills.agents.dir", "skills.agents.linked", "skills.agents.name",
 		"skills.agents.not_linked", "skills.agents.not_linked.command", "skills.agents.not_linked.skill", "skills.agents.not_linked.why", "skills.error",
@@ -138,6 +138,20 @@ logs      ~/.local/state/aqt-rig/sync.log
 `
 	if got := strings.ReplaceAll(out.String(), `\`, "/"); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestBeforeTheFirstCommitNoLineSaysSyncCommits(t *testing.T) {
+	s := status.Status{
+		Repo:    status.Repo{Path: "/home/me/.dotfiles", Branch: "main", LocalOnly: true},
+		Waiting: status.Waiting{OwnSkillsQuiet: 1, OwnSkillsReady: []string{"review"}},
+	}
+	var out bytes.Buffer
+	status.Text(&out, s, "/home/me", now)
+	want := "waiting   1 file in own skills changed within the quiet period, review ready\n" +
+		"          sync commits nothing before the first commit, which is yours\n"
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("got:\n%s\nwant a part:\n%s", out.String(), want)
 	}
 }
 

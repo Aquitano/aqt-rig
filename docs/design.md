@@ -124,7 +124,7 @@ Install steps and after-link steps run in bash on an extended tool path that inc
 └─────────────────────────────────────┘   apply failed or held back
 ```
 
-Step 1 commits only folders directly under `sync.commit` that contain a regular `SKILL.md` file and are not listed in `sync.manifest`. Step 3 never opens a merge in the working tree, never stashes, and never overwrites local or ignored files. When `git merge-tree --write-tree` finds a conflict, `sync` records the conflicting paths, leaves the working tree untouched, and exits 3. Step 4 compares the remote and local trees rather than commit logs, because a commit log lists no files for a merge commit.
+A repo with no remote at all passes step 0 as local only: sync runs step 1, skips steps 2 to 4, runs step 5, and ends `ok`. Before the branch has its first commit, step 1 commits nothing. Step 1 commits only folders directly under `sync.commit` that contain a regular `SKILL.md` file and are not listed in `sync.manifest`. Step 3 never opens a merge in the working tree, never stashes, and never overwrites local or ignored files. When `git merge-tree --write-tree` finds a conflict, `sync` records the conflicting paths, leaves the working tree untouched, and exits 3. Step 4 compares the remote and local trees rather than commit logs, because a commit log lists no files for a merge commit.
 
 ## Generated files
 

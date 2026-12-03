@@ -48,7 +48,9 @@ type Repo struct {
 	Branch string `json:"branch"`
 	// Upstream is the remote-tracking ref, empty when the branch has none.
 	Upstream string `json:"upstream"`
-	Head     string `json:"head"`
+	// LocalOnly says the repo has no remote, so sync neither fetches nor pushes.
+	LocalOnly bool   `json:"local_only"`
+	Head      string `json:"head"`
 	// Unpushed and Behind compare with the remote as of the last fetch.
 	Unpushed int `json:"unpushed"`
 	Behind   int `json:"behind"`
@@ -336,6 +338,12 @@ func collectApply(last *state.ApplyResult, repo string) Apply {
 
 func collectRepo(ctx context.Context, repo git.Repo, rig config.Rig) Repo {
 	r := Repo{Path: repo.Dir, Head: git.Head(ctx, repo.Dir)}
+	hasRemote, err := repo.HasRemote(ctx)
+	if err != nil {
+		r.Error = err.Error()
+		return r
+	}
+	r.LocalOnly = !hasRemote
 	if err := r.compare(ctx, repo, rig); err != nil {
 		r.Error = err.Error()
 	}

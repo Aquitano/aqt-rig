@@ -26,9 +26,10 @@ type Env struct {
 }
 
 type Options struct {
-	// DryRun fetches and prints what a run would do. It changes nothing else and saves nothing:
-	// it takes no lock, plans commits instead of making them, tests the merge in a scratch object
-	// store, predicts git's refusal instead of updating, and neither pushes nor applies.
+	// DryRun fetches, unless the repo is local only, and prints what a run would do. It changes
+	// nothing else and saves nothing: it takes no lock, plans commits instead of making them,
+	// tests the merge in a scratch object store, predicts git's refusal instead of updating, and
+	// neither pushes nor applies.
 	DryRun bool
 	// NoPush does everything except pushing.
 	NoPush bool
@@ -137,7 +138,14 @@ func (r *run) steps() error {
 	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
 		return err
 	}
-	for _, step := range []func() error{r.ready, r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply} {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply}
+	if r.result.LocalOnly {
+		steps = []func() error{r.commit, r.stayLocal, r.apply}
+	}
+	for _, step := range steps {
 		if err := step(); err != nil {
 			return err
 		}
@@ -146,7 +154,7 @@ func (r *run) steps() error {
 }
 
 // ready is step 0: sync touches nothing unless the checkout is on its branch, with an
-// upstream, and no git command is half done.
+// upstream or without any remote, and no git command is half done.
 func (r *run) ready() error {
 	op, err := r.repo.InProgress(r.ctx)
 	if err != nil {
@@ -169,10 +177,26 @@ func (r *run) ready() error {
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if ok {
+		r.upstream = upstream
+		return nil
+	}
+	hasRemote, err := r.repo.HasRemote(r.ctx)
+	switch {
+	case err != nil:
+		return err
+	case hasRemote:
 		return stop(state.SyncBlocked, state.ReasonNoUpstream, branch+" has no upstream on a remote")
 	}
-	r.upstream = upstream
+	r.result.LocalOnly = true
+	return nil
+}
+
+// stayLocal stands in for steps 2 to 4 in a repo without a remote: there is nothing to fetch,
+// take in or push.
+func (r *run) stayLocal() error {
+	r.target = git.Head(r.ctx, r.repo.Dir)
+	r.print(apply.Info, "remote", "none, the repo is local only; sync commits and applies, and fetches and pushes nothing")
 	return nil
 }
 
@@ -183,7 +207,8 @@ func (r *run) commit() error {
 	if err != nil {
 		return err
 	}
-	scope, err := ScopeAt(r.ctx, r.repo, r.rig, git.Head(r.ctx, r.repo.Dir))
+	head := git.Head(r.ctx, r.repo.Dir)
+	scope, err := ScopeAt(r.ctx, r.repo, r.rig, head)
 	if err != nil {
 		return err
 	}
@@ -194,6 +219,14 @@ func (r *run) commit() error {
 	r.result.Waiting = pending.Waiting
 	if n := len(pending.Waiting); n > 0 {
 		r.print(apply.Info, "waiting", countWaiting(pending.Waiting))
+	}
+	if head == "" && len(pending.Ready) > 0 {
+		names := make([]string, 0, len(pending.Ready))
+		for _, skill := range pending.Ready {
+			names = append(names, skill.Name)
+		}
+		r.print(apply.Info, "commit", shortList(names)+": not committed before the first commit, which is yours")
+		return nil
 	}
 	for _, skill := range pending.Ready {
 		if r.opts.DryRun {

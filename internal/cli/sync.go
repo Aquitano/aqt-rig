@@ -92,9 +92,12 @@ func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) erro
 		say(apply.Fail, "failed", "apply failed: "+joinNames(a.Failed))
 		return fail(ExitFailed, errQuiet)
 	}
-	if opts.DryRun {
+	switch {
+	case opts.DryRun && result.LocalOnly:
+		say(apply.OK, "done", "dry run; nothing changed")
+	case opts.DryRun:
 		say(apply.OK, "done", "dry run; fetched, nothing else changed")
-	} else {
+	default:
 		say(apply.OK, "done", "ok")
 	}
 	return nil

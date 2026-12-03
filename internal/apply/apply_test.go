@@ -541,7 +541,7 @@ func TestRemindsOfOwnSkillsNotCommitted(t *testing.T) {
 	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
 	m.write("common/agents/skills/copied/SKILL.md", "# copied, edited\n")
 	m.apply(apply.Options{})
-	if !m.printed("2 own skills not committed; aqt-rig sync pushes them") {
+	if !m.printed("2 own skills not committed; aqt-rig sync commits them") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
 }

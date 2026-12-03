@@ -16,26 +16,32 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
-// withRemote makes the fixture's repo a checkout of a bare remote, with signing required but
-// impossible, and returns the remote.
-func (f *fixture) withRemote() string {
+// committed makes the fixture's repo a git checkout with one commit and no remote, with
+// signing required but impossible.
+func (f *fixture) committed() {
 	f.t.Helper()
 	config := filepath.Join(f.t.TempDir(), "gitconfig")
 	f.write(filepath.Dir(config), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = true\n[gpg]\n program = false\n")
 	f.t.Setenv("GIT_CONFIG_GLOBAL", config)
 	f.t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.write(f.repo, ".gitignore", "out/\n")
-	remote := filepath.Join(f.t.TempDir(), "remote.git")
-	f.git(f.repo, "init", "-q", "--bare", "-b", "main", remote)
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},
 		{"add", "-A"},
 		{"-c", "commit.gpgsign=false", "commit", "-qm", "base"},
-		{"remote", "add", "origin", remote},
-		{"push", "-q", "-u", "origin", "main"},
 	} {
 		f.git(f.repo, args...)
 	}
+}
+
+// withRemote makes the fixture's repo a checkout of a bare remote and returns the remote.
+func (f *fixture) withRemote() string {
+	f.t.Helper()
+	f.committed()
+	remote := filepath.Join(f.t.TempDir(), "remote.git")
+	f.git(f.repo, "init", "-q", "--bare", "-b", "main", remote)
+	f.git(f.repo, "remote", "add", "origin", remote)
+	f.git(f.repo, "push", "-q", "-u", "origin", "main")
 	return remote
 }
 
@@ -123,6 +129,39 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	log, _ := os.ReadFile(filepath.Join(state.Open(f.home).Dir(), "sync.log"))
 	if !strings.Contains(string(log), "another aqt-rig run is in progress") || !strings.Contains(string(log), "blocked") {
 		t.Errorf("sync.log:\n%s", log)
+	}
+}
+
+func TestALocalOnlyRepoSyncsOKAndStatusDoesNotWarn(t *testing.T) {
+	f := setup(t)
+	f.committed()
+	repo := []string{"--repo", f.repo}
+	run := func(want int, args ...string) string {
+		t.Helper()
+		if code := f.run(append(repo, args...)...); code != want {
+			t.Errorf("aqt-rig %s: exit %d, want %d\n%s%s", strings.Join(args, " "), code, want, f.out.String(), f.err.String())
+		}
+		return f.out.String()
+	}
+
+	if out := run(0, "sync", "--dry-run"); !strings.Contains(out, "local only") || !strings.Contains(out, "dry run; nothing changed") {
+		t.Errorf("sync --dry-run in a local-only repo:\n%s", out)
+	}
+	if out := run(0, "sync"); !strings.Contains(out, "local only") {
+		t.Errorf("sync in a local-only repo:\n%s", out)
+	}
+	if out := run(0, "status"); !strings.Contains(out, "on main, local only, no remote\n") || !strings.Contains(out, "sync      ok, just now") {
+		t.Errorf("status of a local-only repo:\n%s", out)
+	}
+	var s status.Status
+	if err := json.Unmarshal([]byte(run(0, "status", "--json")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Repo.LocalOnly || s.Sync.State != state.SyncOK {
+		t.Errorf("status --json of a local-only repo: %+v %+v", s.Repo, s.Sync)
+	}
+	if out := run(0, "status", "--brief"); out != "" {
+		t.Errorf("--brief warns about a local-only repo: %q", out)
 	}
 }
 

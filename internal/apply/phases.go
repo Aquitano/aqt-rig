@@ -256,7 +256,7 @@ func (r *run) reportAgent(agent skills.Agent) {
 	}
 }
 
-// ownSkills reminds the owner of own skills with uncommitted changes, which sync pushes.
+// ownSkills reminds the owner of own skills with uncommitted changes, which sync commits.
 // Without git or rig.yaml there is nothing to remind of.
 func (r *run) ownSkills() {
 	rig, err := config.LoadRig(r.env.Repo)
@@ -284,7 +284,7 @@ func (r *run) ownSkills() {
 		}
 	}
 	if len(own) > 0 {
-		r.print(Info, "skills", fmt.Sprintf("%d own skills not committed; aqt-rig sync pushes them", len(own)))
+		r.print(Info, "skills", fmt.Sprintf("%d own skills not committed; aqt-rig sync commits them", len(own)))
 	}
 }
 
