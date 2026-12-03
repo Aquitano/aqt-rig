@@ -249,6 +249,20 @@ func TestTheExampleRepoHoldsWhatBuildWrites(t *testing.T) {
 	}
 }
 
+func TestHelperKeepsADescriptionInsideItsComment(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, ".env.schema", "# Include src/**/*.ts\nGLOB=\n# The editor\nEDITOR=\n")
+	text, err := rigts.Helper(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"  /** Include src/**\\/*.ts */\n  readonly GLOB?: string;\n", "  /** The editor */\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the helper holds no %q:\n%s", want, text)
+		}
+	}
+}
+
 // testdata/mistakes holds a file of mistakes and what tsc says about each, so a change to the
 // helpers that weakens an error shows in errors.txt.
 func TestTypeScriptReportsEachMistake(t *testing.T) {

@@ -44,7 +44,7 @@ func Helper(repo string) (string, error) {
 	}
 	for _, item := range declared {
 		if item.description != "" {
-			fmt.Fprintf(&vars, "  /** %s */\n", item.description)
+			fmt.Fprintf(&vars, "  /** %s */\n", strings.ReplaceAll(item.description, "*/", `*\/`))
 		}
 		fmt.Fprintf(&vars, "  readonly %s?: %s;\n", item.name, item.tsType)
 	}
