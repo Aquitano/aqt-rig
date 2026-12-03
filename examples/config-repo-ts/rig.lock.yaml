@@ -3,6 +3,7 @@
 generated:
   from: rig.ts
   format: 1
+  helpers: 1
   runtime: node@26.14.0
   files:
     base/rig.ts: 791115533584a097

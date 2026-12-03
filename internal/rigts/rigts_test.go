@@ -48,6 +48,12 @@ func build(t *testing.T, body, leak string, extra ...string) (string, string, er
 	write(t, root, "rig.ts", "import { rig } from \"./.rig/aqt-rig.ts\";\nimport { base } from \"./base/rig.ts\";\n"+body+
 		"\nexport default rig({ profiles: { lin: { os: \"linux\", use: [base], vars: { LEAK: String("+leak+") } } }, default: { linux: \"lin\" } });\n")
 	for i := 0; i+1 < len(extra); i += 2 {
+		if link, ok := strings.CutPrefix(extra[i], "->"); ok {
+			if err := os.Symlink(extra[i+1], filepath.Join(root, filepath.FromSlash(link))); err != nil {
+				t.Skipf("this machine cannot make links: %v", err)
+			}
+			continue
+		}
 		write(t, root, extra[i], extra[i+1])
 	}
 	home, _ := os.UserHomeDir()
@@ -322,3 +328,10 @@ func TestTypeScriptReportsEachMistake(t *testing.T) {
 }
 
 func norm(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
+
+func TestBuildRefusesAnImportThroughALink(t *testing.T) {
+	_, _, err := build(t, `import "./base/linked.ts";`, "", "base/real.ts", "export {};\n", "->base/linked.ts", "real.ts")
+	if err == nil || !strings.Contains(err.Error(), "may not import through a link") {
+		t.Errorf("Build = %v", err)
+	}
+}

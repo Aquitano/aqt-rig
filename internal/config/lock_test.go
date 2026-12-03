@@ -439,3 +439,15 @@ func TestATypeScriptRepoWithoutTheMergeAttributeIsAProblem(t *testing.T) {
 		t.Errorf("problems: %v", []*config.Error(list))
 	}
 }
+
+func TestALockFileBuiltWithOlderHelpersIsStale(t *testing.T) {
+	root := tsRepo(t)
+	data, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, config.LockFile, strings.Replace(string(data), "  helpers: 1\n", "  helpers: 0\n", 1))
+	if s := lockState(t, root); s.State != config.LockStale || !strings.Contains(s.Why, "helpers version 0") {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
+	}
+}

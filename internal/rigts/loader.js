@@ -47,6 +47,9 @@ registerHooks({
     if (!inside(wanted)) throw refused(wanted);
     const resolved = nextResolve(specifier, context);
     if (!inside(resolved.url)) throw refused(resolved.url);
+    // Node names a module by its real path, so a resolved URL other than the one asked for went
+    // through a link, whose target a merge could change without changing any hashed file.
+    if (resolved.url !== wanted) throw new Error(`aqt-rig: rig.ts may not import through a link, as ${wanted} does`);
     return resolved;
   },
   load(url, context, nextLoad) {

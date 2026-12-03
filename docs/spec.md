@@ -132,7 +132,7 @@ runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
 
 ### The lock file
 
-`aqt-rig` turns the JSON into `rig.lock.yaml`: a header that says it is generated, a `generated` block, then `profiles` (sorted by name, each with `os`, the flattened `include` list of module names, and `vars`), `default`, and `modules` (sorted by name, keys in the order `dir`, `install`, `link`, `generate`, `clean`, `after-link`). Indentation is two spaces, lines end in LF, a multi-line command is a literal block, and text that YAML 1.1 reads as a boolean, such as `yes`, is quoted. The `generated` block records the lock format, the runtime, the first 16 hex digits of the SHA-256 of each file rig.ts read, and the same hash of the body after the block. Hashes read CRLF as LF, so a checkout that converts line endings hashes the same on every OS.
+`aqt-rig` turns the JSON into `rig.lock.yaml`: a header that says it is generated, a `generated` block, then `profiles` (sorted by name, each with `os`, the flattened `include` list of module names, and `vars`), `default`, and `modules` (sorted by name, keys in the order `dir`, `install`, `link`, `generate`, `clean`, `after-link`). Indentation is two spaces, lines end in LF, a multi-line command is a literal block, and text that YAML 1.1 reads as a boolean, such as `yes`, is quoted. The `generated` block records the lock format, the version of the helpers aqt-rig serves to rig.ts (`helpers`, since no file of the repo holds them; a lock file built with an older version is stale, one built with a newer version is kept), the runtime, the first 16 hex digits of the SHA-256 of each file rig.ts read, and the same hash of the body after the block. Hashes read CRLF as LF, so a checkout that converts line endings hashes the same on every OS.
 
 ### Lock states
 
@@ -142,7 +142,7 @@ runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
 |---|---|
 | fresh | every recorded hash matches |
 | missing | there is no `rig.lock.yaml` |
-| stale | a recorded file changed or is gone, or the runtime in `rig.yaml` differs |
+| stale | a recorded file changed or is gone, the runtime in `rig.yaml` differs, or the helpers are older than this `aqt-rig`'s |
 | edited | the body's hash differs, or the `generated` block does not parse |
 | newer | the lock format is newer than this `aqt-rig` reads |
 
