@@ -79,6 +79,16 @@ func CheckLock(repo string) (LockStatus, error) {
 	return status, err
 }
 
+// ReadInput reads a file the lock file lists from the working tree. An input that is now a link
+// is one rig.ts may no longer import, so it does not read and the lock file is stale.
+func ReadInput(repo, file string) ([]byte, error) {
+	path := filepath.Join(repo, filepath.FromSlash(file))
+	if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s is a link", file)
+	}
+	return os.ReadFile(path)
+}
+
 // checkLock is CheckLock that also returns the bytes it checked, so a reader parses exactly
 // those.
 func checkLock(repo string) (LockStatus, []byte, error) {
@@ -90,12 +100,7 @@ func checkLock(repo string) (LockStatus, []byte, error) {
 		if file == LockFile {
 			return readSource(filepath.Join(repo, LockFile))
 		}
-		path := filepath.Join(repo, filepath.FromSlash(file))
-		// An input that is now a link is one rig.ts may no longer import, so the lock is stale.
-		if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%s is a link", file)
-		}
-		return os.ReadFile(path)
+		return ReadInput(repo, file)
 	}
 	data, err := read(LockFile)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -630,7 +630,7 @@ func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
 		if file == config.LockFile {
 			return checked, nil
 		}
-		return os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
+		return config.ReadInput(repo, file)
 	})
 	if err != nil || status.State != config.LockFresh {
 		return nil, nil //nolint:nilerr // A lock file that cannot be checked stays in the way.

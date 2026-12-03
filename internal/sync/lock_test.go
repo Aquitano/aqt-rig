@@ -221,6 +221,37 @@ func TestSyncNeverPutsBackALockFileThatIsALink(t *testing.T) {
 	}
 }
 
+// An input that became a link is one the build refuses, so the rebuilt lock file cannot be built
+// again and is not put back, even when the link holds the same bytes.
+func TestSyncKeepsARebuiltLockFileWhenAnInputBecameALink(t *testing.T) {
+	w := typeScript(t)
+	system, _ := config.CurrentOS()
+	w.mac.write("rig.ts", w.mac.read("rig.ts")+"// edited\n")
+	w.mac.commitAll("feat: rig.ts without a build")
+	w.mac.git("push", "-q", "origin", "main")
+	w.mac.build(system)
+	rebuilt := w.mac.read(config.LockFile)
+	input := filepath.Join(w.mac.repo, "mods", "a.ts")
+	elsewhere := filepath.Join(w.base, "a.ts")
+	if err := os.Rename(input, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, input); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	w.pc.git("pull", "-q", "--ff-only")
+	w.pc.write("rig.ts", w.pc.read("rig.ts")+"// from pc\n")
+	w.pc.build(system)
+	w.pc.commitAll("feat: rig.ts and its lock file from pc")
+	w.pc.git("push", "-q", "origin", "main")
+	if result := w.mac.sync(); result.State != state.SyncBlocked {
+		t.Errorf("sync: %s", reason(result))
+	}
+	if w.mac.read(config.LockFile) != rebuilt {
+		t.Error("the rebuilt lock file was put back although it cannot be built again")
+	}
+}
+
 // A runtime changed in rig.yaml and not committed is one of the files HEAD's lock file was built
 // from.
 func TestStatusNamesRigYAMLWhenOnlyItsRuntimeIsUncommitted(t *testing.T) {
