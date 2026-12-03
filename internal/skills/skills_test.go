@@ -270,3 +270,15 @@ func TestCleanupLeavesALinkNamedOtherThanItsSkill(t *testing.T) {
 		t.Errorf("cleanup removed the owner's link: %v", err)
 	}
 }
+
+func TestAgentsWhoseFoldersMeetThroughALinkAreRefused(t *testing.T) {
+	f := setup(t)
+	mkdir(t, filepath.Join(f.home, ".a", "skills"))
+	if err := os.Symlink(filepath.Join(f.home, ".a"), filepath.Join(f.home, ".b")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/.a/skills"}, {Name: "b", Dir: "~/.b/skills"}}
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "agents a and b link into the same folder") {
+		t.Errorf("MakePlan = %v", err)
+	}
+}

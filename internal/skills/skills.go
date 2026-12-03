@@ -106,6 +106,9 @@ func MakePlan(home, repo string, settings config.Skills, found func(command stri
 	if err != nil {
 		return Plan{}, err
 	}
+	if err := sameRealFolder(home, settings.Agents); err != nil {
+		return Plan{}, err
+	}
 	managed := []string{source}
 	for _, agent := range settings.Agents {
 		if !insideHome(home, agent.Path(home)) {
@@ -296,4 +299,23 @@ func removeShaped(dir string, sources []string) []error {
 		}
 	}
 	return errs
+}
+
+// sameRealFolder fails when two agents' folders are the same folder, or one inside the other,
+// once the links on their way are followed, which validate cannot see.
+func sameRealFolder(home string, agents []config.SkillAgent) error {
+	for i, a := range agents {
+		for _, b := range agents[i+1:] {
+			x, y := resolved(a.Path(home)), resolved(b.Path(home))
+			if links.SamePath(x, y) || inside(x, y) || inside(y, x) {
+				return fmt.Errorf("skills: agents %s and %s link into the same folder %s through a link; give each agent a folder of its own", a.Name, b.Name, x)
+			}
+		}
+	}
+	return nil
+}
+
+func inside(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
