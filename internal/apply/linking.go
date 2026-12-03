@@ -78,7 +78,12 @@ func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
 	if deletes > 0 {
 		question += fmt.Sprintf("Replacing deletes %s. ", count(deletes, "real file or folder", "real files and folders"))
 	}
-	replace, err := r.env.Prompter.Confirm(r.ctx, question+"Replace them all? [y/N] ")
+	if len(inTheWay) == 1 {
+		question += "Replace it? [y/N] "
+	} else {
+		question += "Replace them all? [y/N] "
+	}
+	replace, err := r.env.Prompter.Confirm(r.ctx, question)
 	if err != nil {
 		r.print(Warn, "links", "no answer, nothing in the way replaced: "+err.Error())
 	}
