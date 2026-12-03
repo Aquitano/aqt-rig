@@ -632,6 +632,30 @@ func (r Repo) MergeBase(ctx context.Context, a, b string) (string, error) {
 	return base, err
 }
 
+// ReadFilesAt is ReadAt for regular files only: an entry the commit has as a link or a submodule
+// is missing from the result, as a file the commit does not have is.
+func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
+	if len(paths) == 0 {
+		return map[string][]byte{}, nil
+	}
+	args := []string{"ls-tree", "-z", "--full-tree", "--end-of-options", rev, "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var regular []string
+	for _, entry := range splitZ(out) {
+		info, path, ok := strings.Cut(entry, "\t")
+		if mode, _, _ := strings.Cut(info, " "); ok && (mode == "100644" || mode == "100755") {
+			regular = append(regular, path)
+		}
+	}
+	return r.ReadAt(ctx, rev, regular)
+}
+
 // IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.
 func (r Repo) IndexMatchesHead(ctx context.Context, path string) bool {
 	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":"+path)

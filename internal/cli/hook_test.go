@@ -170,6 +170,19 @@ func TestThePrePushHookRefusesAStaleLockFileAndPassesAFreshOne(t *testing.T) {
 	}
 }
 
+// An input the pushed commit has as a link is stale, even when the link's target text is the
+// content the lock file hashed.
+func TestThePrePushHookRefusesAnInputThatBecameALink(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	blob := w.git(w.pc, "hash-object", "-w", "mods/a.ts")
+	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+blob+",mods/a.ts")
+	w.git(w.pc, "commit", "-qm", "chore: mods/a.ts as a link")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "is stale (mods/a.ts changed since it was generated)") {
+		t.Errorf("a push whose input became a link:\n%s", w.lastPush)
+	}
+}
+
 func TestASkillsOnlyPushPassesWithAStaleLockFileInHistory(t *testing.T) {
 	w := newPushWorld(t)
 	w.f.write(w.pc, "mods/a.ts", "export const a = 3;\n")

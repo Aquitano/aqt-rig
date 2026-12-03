@@ -231,7 +231,7 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 }
 
 func lockAt(ctx context.Context, r git.Repo, rev string) (config.CommitLock, error) {
-	return config.LockAt(func(paths []string) (map[string][]byte, error) { return r.ReadAt(ctx, rev, paths) })
+	return config.LockAt(func(paths []string) (map[string][]byte, error) { return r.ReadFilesAt(ctx, rev, paths) })
 }
 
 // rangeStart is the commit the push starts from: the remote's, or for a new branch or one this

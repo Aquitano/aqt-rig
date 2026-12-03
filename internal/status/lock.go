@@ -23,7 +23,7 @@ func HeadLock(ctx context.Context, repo string) string {
 		return ""
 	}
 	head, err := config.LockAt(func(paths []string) (map[string][]byte, error) {
-		return git.Repo{Dir: repo}.ReadAt(ctx, "HEAD", paths)
+		return git.Repo{Dir: repo}.ReadFilesAt(ctx, "HEAD", paths)
 	})
 	if err != nil || head.Files[config.LockFile] == nil || head.Status.State != config.LockStale {
 		return ""
