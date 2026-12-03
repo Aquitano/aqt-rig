@@ -299,8 +299,6 @@ func TestStatusNamesRigYAMLWhenOnlyItsRuntimeIsUncommitted(t *testing.T) {
 	}
 }
 
-// An unattended build in local mode takes only committed inputs: a module that exists only as an
-// ignored local file holds the run back once the lock file lists it, and nothing applies.
 // An edit git's status does not show, of a file marked assume-unchanged, still holds a local
 // build back: what decides is whether the bytes it was built from are HEAD's.
 func TestAnEditMarkedAssumeUnchangedHoldsALocalBuildBack(t *testing.T) {
@@ -330,6 +328,8 @@ func TestAnEditMarkedAssumeUnchangedHoldsALocalBuildBack(t *testing.T) {
 	}
 }
 
+// An unattended build in local mode takes only committed inputs: a module that exists only as an
+// ignored local file holds the run back once the lock file lists it, and nothing applies.
 func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
 	w := localTypeScript(t)
 	w.mac.sync()
@@ -350,8 +350,36 @@ func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
 	}
 }
 
-// Sync makes the hook match the rig.yaml its update brought, before it pushes: a commit that turns
-// the hook on installs it, and one that switches to lock: local removes it.
+// A commit made while the lock file builds is not the commit the run started on and records, so
+// the run holds back and the next one applies it.
+func TestACommitDuringALocalBuildHoldsTheRunBack(t *testing.T) {
+	w := localTypeScript(t)
+	m := w.mac
+	m.sync()
+	m.remove(config.LocalLockFile)
+	if err := os.Remove(m.homeFile("a.conf")); err != nil {
+		t.Fatal(err)
+	}
+	m.duringBuild = func() {
+		m.write("rig.ts", "// profiles committed during the build\n\n\n\n// the end\n")
+		m.commitAll("feat: rig.ts while the lock file builds")
+	}
+	result := m.sync()
+	if result.Apply == nil || !slices.Equal(result.Apply.HeldBack, []string{"rig.ts"}) {
+		t.Errorf("the run whose checkout moved during the build: %+v\n%s", result.Apply, strings.Join(m.lines, "\n"))
+	}
+	if _, err := os.Lstat(m.homeFile("a.conf")); err == nil {
+		t.Error("the run applied a lock file built from another commit than the one it records")
+	}
+	m.duringBuild = nil
+	if result = m.sync(); result.Apply == nil || len(result.Apply.HeldBack) > 0 {
+		t.Errorf("the next run: %+v\n%s", result.Apply, strings.Join(m.lines, "\n"))
+	}
+	if _, err := os.Lstat(m.homeFile("a.conf")); err != nil {
+		t.Error("the next run did not apply the commit made during the build")
+	}
+}
+
 // An uncommitted flip of hooks.pre-push does not change the hook on sync, in either direction:
 // sync follows the committed rig.yaml.
 func TestSyncIgnoresAnUncommittedHookSetting(t *testing.T) {
@@ -374,6 +402,8 @@ func TestSyncIgnoresAnUncommittedHookSetting(t *testing.T) {
 	}
 }
 
+// Sync makes the hook match the rig.yaml its update brought, before it pushes: a commit that turns
+// the hook on installs it, and one that switches to lock: local removes it.
 func TestSyncMakesTheHookMatchTheRigYAMLItTookIn(t *testing.T) {
 	w := typeScript(t)
 	hookFile := filepath.Join(w.mac.repo, ".git", "hooks", "pre-push")

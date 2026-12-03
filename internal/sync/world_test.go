@@ -59,6 +59,8 @@ type machine struct {
 	lines []string
 	// noRuntime makes an unattended build of a local lock file fail as without Node.
 	noRuntime bool
+	// duringBuild runs while an unattended build of a local lock file is under way.
+	duringBuild func()
 }
 
 func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
@@ -274,6 +276,9 @@ func (m *machine) applyEnv() apply.Env {
 		BuildLock: func(context.Context) error {
 			if m.noRuntime {
 				return errors.New("node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml")
+			}
+			if m.duringBuild != nil {
+				m.duringBuild()
 			}
 			m.buildAt(system, config.LocalLockFile)
 			return nil

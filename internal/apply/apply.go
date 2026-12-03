@@ -439,9 +439,10 @@ func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
 }
 
 // holdUnlessHead holds an unattended run back unless the local lock file was built from exactly
-// HEAD's files: each byte string it records equals HEAD's blob for that path, and rig.yaml, which
-// the run reads again, equals HEAD's. Git's status cannot decide this, since a file marked
-// assume-unchanged or one that is ignored does not show in it.
+// the files of the commit the run started on: each byte string it records equals that commit's
+// blob for the path, and rig.yaml, which the run reads again, equals the commit's. Git's status
+// cannot decide this, since a file marked assume-unchanged or one that is ignored does not show
+// in it, and a checkout that moved during the build is held back as well.
 func (r *run) holdUnlessHead(lockPath string, lock config.LockStatus) (phases []func() error, held bool, err error) {
 	data, err := os.ReadFile(filepath.Join(r.env.Repo, filepath.FromSlash(lockPath)))
 	if err != nil {
@@ -449,8 +450,8 @@ func (r *run) holdUnlessHead(lockPath string, lock config.LockStatus) (phases []
 	}
 	inputs := config.LockInputsOf(data)
 	head := map[string][]byte{}
-	if git.Head(r.ctx, r.env.Repo) != "" {
-		if head, err = (git.Repo{Dir: r.env.Repo}).ReadFilesAt(r.ctx, "HEAD", append(slices.Clone(inputs), "rig.yaml")); err != nil {
+	if r.head != "" {
+		if head, err = (git.Repo{Dir: r.env.Repo}).ReadFilesAt(r.ctx, r.head, append(slices.Clone(inputs), "rig.yaml")); err != nil {
 			return nil, false, err
 		}
 	}
