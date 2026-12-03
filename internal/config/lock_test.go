@@ -316,3 +316,22 @@ func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
 		t.Errorf("LoadSkills = %v", err)
 	}
 }
+
+func TestAMalformedExcludePatternIsAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    claude: {exclude: ['review[']}\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "review[ is not a glob pattern") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}
+
+func TestTheLockFileKeepsASkillsBlockTheLoaderMustReject(t *testing.T) {
+	json := `{"profiles": {}, "skills": {"agents": ["claude"], "requires": "pdf"}}`
+	lock, err := config.RenderLock(config.DefaultRuntime, map[string][]byte{}, []byte(json))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lock), "agents:\n    - claude") || !strings.Contains(string(lock), "requires: pdf") {
+		t.Errorf("lock file:\n%s", lock)
+	}
+}

@@ -379,13 +379,13 @@ func readSource(path string) ([]byte, error) {
 // orderSkills sorts the skills block's agents and requires by name, and each agent's keys.
 func orderSkills(skills *yaml.Node) {
 	ordered(skills, skillKeys...)
-	if agents := lookup(skills, "agents"); agents != nil {
+	if agents := lookup(skills, "agents"); agents != nil && agents.Kind == yaml.MappingNode {
 		for _, agent := range sortedPairs(agents) {
 			ordered(agent.value, "dir", "exclude")
 		}
 		*agents = *sortedMapping(agents)
 	}
-	if requires := lookup(skills, "requires"); requires != nil {
+	if requires := lookup(skills, "requires"); requires != nil && requires.Kind == yaml.MappingNode {
 		*requires = *sortedMapping(requires)
 	}
 }

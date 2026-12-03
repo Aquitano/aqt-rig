@@ -89,7 +89,13 @@ func readSkills(repo string, p problems, node *yaml.Node, writtenIn string) (Ski
 				agent.Dir = dir
 			}
 		}
-		agent.Exclude = ap.in("exclude").texts(fields["exclude"])
+		for _, item := range ap.in("exclude").items(fields["exclude"]) {
+			if _, err := path.Match(item.text, ""); err != nil {
+				ap.in("exclude").add(item.node, "%s is not a glob pattern: %v", item.text, err)
+				continue
+			}
+			agent.Exclude = append(agent.Exclude, item.text)
+		}
 		skills.Agents = append(skills.Agents, agent)
 	}
 	slices.SortFunc(skills.Agents, func(a, b SkillAgent) int { return strings.Compare(a.Name, b.Name) })
