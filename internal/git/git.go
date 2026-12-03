@@ -140,6 +140,37 @@ func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
 	return paths, nil
 }
 
+// NotCommitted lists the paths that are not tracked files equal to HEAD's, in the order given:
+// untracked ones, ignored ones included, and those with changes in the index or the working tree.
+func (r Repo) NotCommitted(ctx context.Context, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	args := []string{"ls-files", "-z", "--cached", "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	tracked := map[string]bool{}
+	for _, p := range splitZ(out) {
+		tracked[p] = true
+	}
+	changed, err := Uncommitted(ctx, r.Dir)
+	if err != nil {
+		return nil, err
+	}
+	var differ []string
+	for _, p := range paths {
+		if (!tracked[p] || changed[p]) && !slices.Contains(differ, p) {
+			differ = append(differ, p)
+		}
+	}
+	return differ, nil
+}
+
 // Head is the commit HEAD points at, or "" outside a repository and before the first commit.
 func Head(ctx context.Context, repo string) string {
 	head, err := Repo{Dir: repo}.Resolve(ctx, "HEAD")
@@ -574,6 +605,55 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 		files[p], out = rest[:size], rest[size+1:]
 	}
 	return files, nil
+}
+
+// GitPath is the absolute path git uses for name in the clone's git folder, such as hooks, which
+// core.hooksPath moves. The name "." is the git folder that worktrees share.
+func (r Repo) GitPath(ctx context.Context, name string) (string, error) {
+	if name == "." {
+		return r.text(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	}
+	path, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name)
+	return filepath.Clean(path), err
+}
+
+// MergeBase is the best common ancestor of two commits, or "" when either does not exist or they
+// share none.
+func (r Repo) MergeBase(ctx context.Context, a, b string) (string, error) {
+	for _, rev := range []string{a, b} {
+		if _, err := r.Resolve(ctx, rev); err != nil {
+			return "", nil //nolint:nilerr // A missing commit or ref has no common ancestor.
+		}
+	}
+	base, err := r.text(ctx, "merge-base", "--end-of-options", a, b)
+	if ExitCode(err) == 1 {
+		return "", nil
+	}
+	return base, err
+}
+
+// ReadFilesAt is ReadAt for regular files only: an entry the commit has as a link or a submodule
+// is missing from the result, as a file the commit does not have is.
+func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
+	if len(paths) == 0 {
+		return map[string][]byte{}, nil
+	}
+	args := []string{"ls-tree", "-z", "--full-tree", "--end-of-options", rev, "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var regular []string
+	for _, entry := range splitZ(out) {
+		info, path, ok := strings.Cut(entry, "\t")
+		if mode, _, _ := strings.Cut(info, " "); ok && (mode == "100644" || mode == "100755") {
+			regular = append(regular, path)
+		}
+	}
+	return r.ReadAt(ctx, rev, regular)
 }
 
 // IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.

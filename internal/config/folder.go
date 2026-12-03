@@ -160,7 +160,7 @@ func Check(repo string) (map[string]Plan, Errors) {
 	var list Errors
 	rig := readRig(repo, &list)
 	profiles := readProfiles(repo, &list)
-	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, LockFile) })
+	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, filepath.FromSlash(rig.LockPath())) })
 	if len(profiles.Named) == 0 && !lockProblem {
 		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Message: "declares no profile"})
 	}
@@ -189,7 +189,13 @@ func Check(repo string) (map[string]Plan, Errors) {
 	checkSkills(profiles.Skills, plans, &list)
 	list = append(list, profiles.leftover...)
 	if rig.Config == TypeScript {
-		checkLockAttribute(repo, &list)
+		checkLockPlace(repo, rig, &list)
+	}
+	if rig.lockLine > 0 {
+		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.lockLine, Message: "lock: says where " + LockFile + " lives, and a repo without config: ts has none; remove it"})
+	}
+	if rig.Hooks.PrePush && (rig.Config != TypeScript || rig.Lock != LockCommitted) {
+		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.prePushLine, Message: "hooks: pre-push: checks a committed " + LockFile + ", so it needs config: ts and lock: committed"})
 	}
 	return plans, list
 }

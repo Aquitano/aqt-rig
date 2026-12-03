@@ -15,44 +15,30 @@ import (
 
 // HeadLock says when the lock file of HEAD is not fresh for HEAD's TypeScript and HEAD's
 // runtime, while it is fresh for the working tree's files, which a commit of the lock file
-// without the files it was built from causes, and which files to commit. It is "" otherwise, and
-// for a YAML repo.
+// without the files it was built from causes, and which files to commit. It is "" otherwise, for
+// a YAML repo, and for one with lock: local, which commits no lock file.
 func HeadLock(ctx context.Context, repo string) string {
 	rig, err := config.LoadRig(repo)
-	if err != nil || rig.Config != config.TypeScript {
+	if err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockCommitted {
 		return ""
 	}
-	r := git.Repo{Dir: repo}
-	top, err := r.ReadAt(ctx, "HEAD", []string{"rig.yaml", config.LockFile})
-	if err != nil || top[config.LockFile] == nil {
-		return ""
-	}
-	inputs := config.LockInputsOf(top[config.LockFile])
-	blobs, err := r.ReadAt(ctx, "HEAD", inputs)
-	if err != nil {
-		return ""
-	}
-	blobs[config.LockFile] = top[config.LockFile]
-	head, err := config.CheckLockWith(config.RuntimeIn(top["rig.yaml"]), func(file string) ([]byte, error) {
-		if data, ok := blobs[file]; ok {
-			return data, nil
-		}
-		return nil, fs.ErrNotExist
+	head, err := config.LockAt(func(paths []string) (map[string][]byte, error) {
+		return git.Repo{Dir: repo}.ReadFilesAt(ctx, "HEAD", paths)
 	})
-	if err != nil || head.State != config.LockStale {
+	if err != nil || head.Files[config.LockFile] == nil || head.Status.State != config.LockStale {
 		return ""
 	}
 	work, err := config.CheckLockWith(rig.Runtime.Use, func(file string) ([]byte, error) {
 		if file == config.LockFile {
-			return top[config.LockFile], nil
+			return head.Files[config.LockFile], nil
 		}
 		return os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
 	})
 	if err != nil || work.State != config.LockFresh {
 		return ""
 	}
-	uncommitted := differFromHead(repo, inputs, blobs)
-	if config.RuntimeIn(top["rig.yaml"]) != rig.Runtime.Use {
+	uncommitted := differFromHead(repo, head.Inputs, head.Files)
+	if config.RuntimeIn(head.Files["rig.yaml"]) != rig.Runtime.Use {
 		uncommitted = append(uncommitted, "rig.yaml")
 	}
 	if len(uncommitted) == 0 {

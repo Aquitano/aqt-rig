@@ -581,6 +581,60 @@ func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
 	}
 }
 
+// With lock: local, build --check checks what rig.ts builds, and sync builds the lock file it
+// needs when Node is installed and holds back with the reason when it is not. It needs mise and
+// Node, so it runs only with AQT_RIG_TEST_NODE=1; install: never keeps mise from installing.
+func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
+	}
+	f := setup(t)
+	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+		f.env[name] = os.Getenv(name)
+	}
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts", "--lock", "local", "--runtime-install", "never", "--secrets", "none")
+	out := f.expect(0, "--repo", dir, "build", "--check")
+	if !strings.Contains(out, "rig.ts builds here without problems; lock: local commits no rig.lock.yaml to compare with") {
+		t.Errorf("build --check:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(config.LocalLockFile))); err == nil {
+		t.Error("build --check wrote the lock file")
+	}
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	commit := func(message string) {
+		f.git(dir, "add", "-A")
+		f.git(dir, "commit", "-qm", message)
+	}
+	commit("feat: config in TypeScript, built on each machine")
+
+	out = f.expect(0, "--repo", dir, "sync")
+	if !strings.Contains(out, "built    .rig/rig.lock.yaml from rig.ts") || !strings.Contains(out, "done     ok") {
+		t.Errorf("sync:\n%s", out)
+	}
+	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
+		t.Errorf("the local lock file after sync: %v %v", status, err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".editorconfig")); err != nil {
+		t.Errorf("sync applied nothing: %v", err)
+	}
+
+	// status chooses the profile before it reads anything, which a stale lock file would stop
+	// on a machine that remembers none; init remembers one.
+	system, _ := config.CurrentOS()
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "profile: "+map[config.OS]string{config.Linux: "lin", config.Mac: "mac", config.Windows: "win"}[system]+"\n")
+	f.writeIn(dir, "rig.yaml", strings.Replace(mustRead(t, filepath.Join(dir, "rig.yaml")), "use: node@26.14.0", "use: node@26.0.1", 1))
+	commit("chore: a runtime this machine does not have")
+	f.expect(0, "--repo", dir, "sync")
+	want := "aqt-rig: .rig/rig.lock.yaml is stale and could not be built here: node@26.0.1 is not installed; run mise install node@26.0.1, or set runtime: install: auto in rig.yaml\n"
+	if out := f.expect(0, "--repo", dir, "status", "--brief"); out != want {
+		t.Errorf("status --brief = %q, want %q", out, want)
+	}
+}
+
 func mustRead(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

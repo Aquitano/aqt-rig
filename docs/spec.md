@@ -2,7 +2,7 @@
 
 The project and its command are both `aqt-rig`. The shorter `rig` is taken: Homebrew has a formula and Debian a package of that name.
 
-This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 68 checks across 30 scenarios on three simulated machines). The Go tests port those scenarios.
+This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 78 checks across 31 scenarios on three simulated machines). The Go tests port those scenarios.
 
 ## Scope of version 1
 
@@ -15,7 +15,8 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>] [--config yaml|ts] [--runtime-install auto|ask|never] [--secrets sops|none]
+aqt-rig new [<dir>] [--config ts|yaml] [--lock committed|local] [--runtime-install auto|ask|never]
+            [--secrets sops|none] [--agents claude,agents,opencode,codex] [--pre-push=false] [--workflow] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
 aqt-rig sync [--dry-run] [--no-push]
@@ -41,7 +42,8 @@ No command asks a question when there is no terminal.
 ```
 ~/.dotfiles/rig.yaml             repo-wide settings, and in a YAML repo the profiles
 ~/.dotfiles/rig.ts               in a TypeScript repo: the profiles, and the modules it imports
-~/.dotfiles/rig.lock.yaml        in a TypeScript repo: what aqt-rig build wrote from rig.ts, which every command reads
+~/.dotfiles/rig.lock.yaml        in a TypeScript repo: what aqt-rig build wrote from rig.ts, which every command reads;
+                                 .rig/rig.lock.yaml instead with lock: local
 ~/.dotfiles/<folder>/config.yaml in a YAML repo: folder configs
 ~/.dotfiles/.env.schema          every value templates use, for Varlock (see Values)
 ~/.dotfiles/.env.local           gitignored: this machine's own values
@@ -89,15 +91,16 @@ A problem in a config file names the file and the line, as in `rig.yaml:12: prof
 
 ## The config in TypeScript
 
-TypeScript is the default format, and an authoring layer only: `aqt-rig build` runs it once and writes `rig.lock.yaml`, which is committed, and every other command reads that file with the same loader and rules as YAML. No command but `build`, and the commands below that rebuild a lock file that is not fresh, starts a JavaScript runtime, so a new machine applies without one.
+TypeScript is the default format, and an authoring layer only: `aqt-rig build` runs it once and writes `rig.lock.yaml`, which by default is committed, and every other command reads that file with the same loader and rules as YAML. No command but `build`, and the commands below that rebuild a lock file that is not fresh, starts a JavaScript runtime, so a new machine applies without one. A repo may instead keep the lock file out of git (see Where the lock file lives).
 
 ```
-rig.yaml           config: ts, runtime, sync, upgrade; no profiles, default or modules
+rig.yaml           config: ts, runtime, lock, sync, upgrade; no profiles, default or modules
 rig.ts             export default rig({profiles, default, skills}); imports the modules
 <any>/<file>.ts    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
 .rig/aqt-rig.ts    the helpers' types for an editor and tsc; gitignored, written by new, init, build and apply
-.gitattributes     rig.lock.yaml merge=aqt-rig-lock
-rig.lock.yaml      written by aqt-rig build; committed; never edited by hand
+.gitattributes     rig.lock.yaml merge=aqt-rig-lock, with lock: committed
+rig.lock.yaml      written by aqt-rig build; committed; never edited by hand. With lock: local it is
+                   .rig/rig.lock.yaml, gitignored
 ```
 
 ### Finding the config
@@ -108,9 +111,32 @@ rig.lock.yaml      written by aqt-rig build; committed; never edited by hand
 # rig.yaml
 config: ts
 runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
+lock: committed                                # or local
 ```
 
 `sync` and `upgrade` stay in `rig.yaml`, because sync reads them before and after it pulls, and `status --brief` reads them at every login; neither may depend on rig.ts.
+
+### Where the lock file lives
+
+`lock` in `rig.yaml` says where the built config lives: `committed`, the default, or `local`. A repo without `config: ts` has no lock file, so `lock` there is a problem `validate` reports, and nothing else reads it: sync and every other command go on as without it.
+
+- `committed`: the lock file is `rig.lock.yaml` at the repo root, committed with the TypeScript. A new machine applies without a runtime, and sync and the timer never run rig.ts. Every rule below that names `rig.lock.yaml` and does not say otherwise is about this mode.
+- `local`: the lock file is `.rig/rig.lock.yaml`, which `.gitignore` keeps out of git, with the same content, loader and lock states. `rig.ts` and what it imports are the only source of truth in git, two machines' config edits merge as plain TypeScript, and each machine builds its own lock file. None of the machinery for a committed lock file is active: no merge driver is written or passed to git, `validate` wants no `.gitattributes` line, sync never puts a lock file back, nothing checks HEAD's lock file, and the pre-push hook does not exist.
+
+In local mode an unattended `apply`, such as sync's, builds the lock file when it is missing, stale or edited, before it reads the plan. This is the one place an unattended run starts a runtime. The code it runs, rig.ts and its imports, came from the remote with the last update, as the install steps that run after it did. It builds only when `rig.yaml`, `rig.ts` and the files the lock file there lists are each a tracked file that equals HEAD's; an untracked file, an ignored one included, or one with changes holds the run back for an edit in progress, without building, and names the files. It follows `runtime.install` and never asks: `auto` lets mise install the pinned version, and `ask` and `never` use only a runtime that is installed. That check is cheap and only saves a build; what decides is the content. An unattended run applies a local lock file, one it just built or one that was fresh already, only when every file it records was built from exactly the bytes that the commit the run started on has for that path, compared the way the lock file's hashes compare, CRLF as LF, and `rig.yaml`, read at that moment, equals that commit's. The plan reads the lock file and `rig.yaml` again right after, so a change between those two reads is the one thing this check does not see. A path the commit has no regular file for fails, so does a file marked assume-unchanged or an ignored one whose bytes differ, since git's status shows neither, and so does a checkout that moved to another commit while the lock file was built, which the next run applies. Anything else holds the run back, names the files, and only skills link.
+
+When the build fails, the run holds back: install steps, links, after-link steps and generated files wait, and it never applies the lock file that is there. Skills link from that lock file when it is stale, and wait too when it is missing or edited, since then nothing says which agent gets which skill. The saved reason, which `status` and `status --brief` print, names the state and the failure: `.rig/rig.lock.yaml is missing and could not be built here: node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml`. A held back run makes the next sync apply again, so every sync tries the build until it succeeds.
+
+`init` builds the lock file after it clones, so a new machine in local mode needs the runtime at its first `apply`; with `install: auto` mise installs it then. `build`, `init` and the other commands of the next section write `.rig/rig.lock.yaml` in local mode and never say to commit it.
+
+`aqt-rig build --check` in local mode builds in memory and reports what `validate` would report for the result, since no committed lock file exists to compare with: `rig.ts builds here without problems; lock: local commits no rig.lock.yaml to compare with`.
+
+A `rig.lock.yaml` at the repo root with `lock: local` and a `.rig/rig.lock.yaml` with `lock: committed` are never read, and `validate` names them: `rig.lock.yaml: is not read while rig.yaml says lock: local; remove it with git rm rig.lock.yaml, then commit` and `.rig/rig.lock.yaml: is not read while rig.yaml says lock: committed; delete it`.
+
+Switching an existing repo:
+
+- To `local`: set `lock: local`, run `git rm rig.lock.yaml`, remove the `rig.lock.yaml` line from `.gitattributes`, run `aqt-rig build`, and commit. Each other machine's next sync takes the commit, which deletes its `rig.lock.yaml`, and then builds `.rig/rig.lock.yaml` as above, or holds back until it has a runtime. The merge driver that earlier runs wrote into a clone's git config stays there unused.
+- To `committed`: set `lock: committed`, run `aqt-rig build`, add `rig.lock.yaml merge=aqt-rig-lock` to `.gitattributes`, and commit `rig.lock.yaml` with both. `build`, `init` and a real `apply` delete the `.rig/rig.lock.yaml` local mode left on their machine, since nothing reads it any more, and say so; until one of them runs on a machine, `validate` names it there.
 
 ### Modules
 
@@ -152,7 +178,7 @@ The lock file's YAML may not repeat a key in a mapping. `build` refuses to overw
 
 - `apply` and `init` build the lock file again when it is stale, missing or edited, before they read it, at a terminal or not, and say so: `rig.lock.yaml was stale (rig.ts changed since it was generated); built it again from rig.ts, commit it`. `init` builds it after it clones. `apply --dry-run` and `diff` build it in memory, plan from that, write no file, and say `rig.lock.yaml is stale (...); planned from rig.ts as it is, and the next apply or aqt-rig build writes it`. A build that fails stops the command. A newer lock file is never built again: the command fails with `it was written by a newer aqt-rig (format 2, this one reads up to 1); upgrade aqt-rig`.
 - `aqt-rig build --check` builds in memory and fails, naming the first line that differs, when the result is not the committed `rig.lock.yaml`. A config repo's CI runs it on another OS to find a lock file that depends on the machine that built it.
-- `sync`, the timer and `status` never start a runtime; `status` shows the problem on its `files` line. An unattended `apply` with a lock file that is not fresh holds back under the rule of step 5 when rig.ts, a file it imports, or `rig.lock.yaml` has uncommitted changes, since that is an edit in progress. Otherwise the committed TypeScript and lock file disagree, and it stops before the install steps, saved as an `apply` error that `status --brief` reports, and changes nothing.
+- `sync`, the timer and `status` never start a runtime with `lock: committed`; `status` shows the problem on its `files` line. With `lock: local` an unattended `apply` builds (see Where the lock file lives), and the rest of this bullet does not apply. An unattended `apply` with a lock file that is not fresh holds back under the rule of step 5 when rig.ts, a file it imports, or `rig.lock.yaml` has uncommitted changes, since that is an edit in progress. Otherwise the committed TypeScript and lock file disagree, and it stops before the install steps, saved as an `apply` error that `status --brief` reports, and changes nothing.
 - `validate` never builds. A lock file that is not fresh is a problem on `rig.lock.yaml` with the reason. A missing or edited one gives no profiles to check.
 - `runtime.install`: `auto` lets `mise exec` install the pinned version. `ask` asks once at a terminal when `mise where` finds none, and acts as `never` without a terminal. `never` fails with `node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml`.
 - A real `apply`, `init` and `build` take the run lock that sync holds before they build or choose a profile, so a build never changes the lock file under a running sync.
@@ -164,7 +190,7 @@ An `aqt-rig` reads every lock format up to its own as fresh. The format changes 
 
 ### Merges and conflict recovery
 
-`rig.ts` is the source of truth, and `rig.lock.yaml` is a derived file nobody repairs by hand. Git never has to merge it:
+This section, An uncommitted lock file in the way of an update, and The lock file of HEAD apply with `lock: committed` only. `rig.ts` is the source of truth, and `rig.lock.yaml` is a derived file nobody repairs by hand. Git never has to merge it:
 
 - A TypeScript repo's `.gitattributes` holds `rig.lock.yaml merge=aqt-rig-lock`. `new` writes it, and `validate` reports a TypeScript repo without that line.
 - A real `init`, `apply` and `build` of a TypeScript repo make sure the clone's own git config defines the driver for the owner's merges, and write it only when it is missing; a different definition the owner made stays, with a warning, and a clone that cannot take it is a warning too. Sync passes the driver to its own git commands, the dry run's included, so it never depends on the clone's config:
@@ -187,6 +213,45 @@ A lock file that `apply` built and nobody committed yet must not block what come
 
 `status` and an `apply` at a terminal also check the lock file of HEAD against the sources of HEAD, read in one `git cat-file --batch`. When it is not fresh for HEAD while the working tree's is, they name the uncommitted files it was built from, `rig.yaml` included when its runtime differs from HEAD's: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
 
+### The pre-push hook
+
+With `lock: committed`, `hooks: {pre-push: true}` in `rig.yaml` gives the clone a git `pre-push` hook that refuses a push whose lock file is not fresh for the TypeScript it carries, so a stale lock file never reaches the other machines. Without the key it is off, and nothing changes for a repo that does not ask for it.
+
+A real `init`, `apply` and `build`, and `sync` when it is not a dry run, make the hook match the setting, as they do for the merge driver, though sync writes the hook file only and still no git config. Sync does it after its update and before its push, from `rig.yaml` as the commit the checkout is then on has it, never from the working tree, so a commit that turns the hook on, off or to `lock: local` takes effect for the next push, and an edit nobody committed changes nothing. `init`, `apply` and `build` read the working tree's `rig.yaml`, since there a person acts on what they see. The hook lives in the clone's hooks folder: `.git/hooks`, or the folder `core.hooksPath` names when that folder is inside the clone's git folder. Its text is:
+
+```sh
+#!/bin/sh
+# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file.
+if ! command -v aqt-rig >/dev/null 2>&1; then
+  echo "aqt-rig: not on PATH, so this push goes ahead without a check of rig.lock.yaml" >&2
+  exit 0
+fi
+aqt-rig hook pre-push "$@"
+code=$?
+if [ "$code" -eq 2 ]; then
+  echo "aqt-rig: this aqt-rig cannot check pushes, so this push goes ahead; upgrade aqt-rig" >&2
+  exit 0
+fi
+exit "$code"
+```
+
+A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push, and so does one too old to have the `hook` command, which exits 2 for wrong usage. aqt-rig knows its own hook by the second line, and replaces a hook of its own whose text differs, such as an older version's. It never follows a link: a `pre-push` that is a link, even one that leads nowhere or to aqt-rig's own text, is someone else's, a new hook is created only where nothing is, and the hooks folder counts as inside the git folder only after the links in both paths are resolved.
+
+- A `pre-push` aqt-rig did not write stays as it is, and the command says so with the line to add: `.git/hooks/pre-push is not aqt-rig's, so it stays; to check pushes, add this line to it before anything reads standard input: aqt-rig hook pre-push "$@" || exit 1`. With `core.hooksPath` naming a folder outside the git folder, such as a committed `.githooks`, aqt-rig writes nothing there and gives the same line for that folder's `pre-push`.
+- With the setting off, or with `lock: local`, they remove aqt-rig's own hook and nothing else.
+- `validate` reports `hooks.pre-push` in a repo without `config: ts` or with `lock: local`, where there is no committed lock file to check.
+
+`aqt-rig hook pre-push <remote> <url>`, a hidden command, is what the hook runs. It works on the repo git runs it in, the current folder, never the one `machine.yaml` names, and takes no lock, since sync's own push runs it while sync holds the run lock. It reads git's lines, `<local ref> <local sha> <remote ref> <remote sha>`, and for each ref:
+
+- A deletion, whose local sha is all zeros, passes.
+- The range starts at the remote sha. For a new branch, whose remote sha is all zeros, or a remote sha this clone does not have, it starts at the merge base of the local sha and the remote's default branch, `refs/remotes/<remote>/HEAD`, and when there is none, every file of the pushed commit counts as changed.
+- A pushed commit whose `rig.yaml` does not say `config: ts`, or says `lock: local`, passes.
+- The push is checked only when the range changes `rig.ts`, `rig.lock.yaml`, a file the lock file at either end of the range lists, or the runtime `rig.yaml` names. The trees at both ends are compared, not the log.
+- A checked push is refused when the lock file of the pushed commit is stale, missing or edited for that commit's files and runtime. A file the lock file lists that the commit holds as anything but a regular file, such as a link, whose target text could match the hashed bytes, makes it stale, as in the working tree; the check reads each entry's mode from the tree. A lock file in a newer format passes with a line that this aqt-rig cannot check it.
+- The refusal names the ref, the commit, the reason and the files, and exits 1, which makes git refuse the whole push: `aqt-rig: refused the push of refs/heads/main: rig.lock.yaml at 1a2b3c4 is stale (mods/a.ts changed since it was generated), and the push changes mods/a.ts; run aqt-rig build, commit rig.lock.yaml, and push again`.
+
+The check reads git objects in Go, two `git cat-file --batch` calls per end of the range at most, and runs no JavaScript. A push of own skills alone, as sync makes, changes no input and passes, also when a commit in the history, or the pushed commit itself, holds a lock file someone else pushed stale.
+
 ### Problems
 
 A problem in a module of the lock file is reported on the line of the file that exports it, such as `common/rig.ts:4: module common/rig.ts#common: link: ~/.tmux.conf: tmux.con does not exist`, and a problem in a profile on the line of `rig.ts` that names it. Positions inside a module are not kept, since the lock file would change with every edit above them.
@@ -197,7 +262,7 @@ The lock file is `rig.yaml`'s format with modules inline, so a hand-written `rig
 
 ### Held back
 
-The inputs of a TypeScript repo's plan are `rig.yaml`, `rig.ts`, `rig.lock.yaml`, the files the lock file lists, and the templates.
+The inputs of a TypeScript repo's plan are `rig.yaml`, `rig.ts`, the lock file, the files the lock file lists, and the templates. A `.rig/rig.lock.yaml` is ignored by git, so it never counts as uncommitted.
 
 ## Skills
 
@@ -248,9 +313,31 @@ The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool 
 
 ## `aqt-rig new`
 
-Writes the example config repository from `examples/config-repo` into `<dir>`, or into the checkout `init` would use, and runs `git init` there on the `sync.branch` of its `rig.yaml`. It refuses a folder that exists and is not empty. It commits nothing: the first commit and the remote are the owner's, and `init` takes over from there. Until the owner adds a remote, the repo is local only, and `sync` keeps it that way without complaint.
+Writes the example config repository from `examples/config-repo` into `<dir>`, or into the checkout `init` would use, and runs `git init` there on the `sync.branch` of its `rig.yaml`. It refuses a folder that exists and is not empty, before it asks anything. It commits nothing: the first commit and the remote are the owner's, and `init` takes over from there. Until the owner adds a remote, the repo is local only, and `sync` keeps it that way without complaint.
 
-At a terminal it asks, for each of these without a flag, whether to write the profiles in TypeScript or YAML, for TypeScript whether mise may install the runtime (`runtime.install`), and whether shared values come from SOPS or nowhere; without a terminal it takes `ts`, `auto` and `sops`. TypeScript writes `examples/config-repo-ts`, whose `rig.lock.yaml` is committed, so the new repo applies before any runtime is installed. `none` leaves the `@setValuesBulk` header out of `.env.schema`.
+It asks these questions at a terminal, in this order, each one only when its flag is not given and the earlier answers make it matter. Each has a default, and pressing Enter through all of them writes a repo that validates and applies:
+
+| Question | Flag | Default | Asked when |
+|---|---|---|---|
+| Config format: TypeScript or YAML | `--config ts\|yaml` | `ts` | always |
+| Where the built config lives | `--lock committed\|local` | `committed` | TypeScript |
+| May mise install the runtime | `--runtime-install auto\|ask\|never` | `auto` | TypeScript |
+| Where shared secrets come from: SOPS or nowhere | `--secrets sops\|none` | `sops` | always |
+| Which agents get the shared skills | `--agents claude,agents,opencode,codex` | `claude,agents` | always |
+| A pre-push hook that refuses a stale lock file | `--pre-push=true\|false` | `true` | TypeScript with `lock: committed` |
+| A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
+
+Without a terminal no question is asked and the flags and defaults decide; `--yes` does the same at a terminal. The form is drawn with `huh`, which draws its menu even when standard input is not a terminal, so `new` checks for a terminal itself, as every other question does. A flag that is not for the chosen format, such as `--lock` with `--config yaml`, is wrong usage, also when the form chose that format: `new` checks the flags again after the form and writes nothing.
+
+What each answer writes:
+
+- `ts` writes `examples/config-repo-ts`, `yaml` writes `examples/config-repo`.
+- `local` adds `lock: local` to `rig.yaml`, and writes no `rig.lock.yaml`, no `.gitattributes` and no hook setting; the first `apply` or `init` builds `.rig/rig.lock.yaml`, so that machine needs the runtime then. `committed` ships the example's `rig.lock.yaml`, built for the chosen agents, so the new repo applies before any runtime is installed.
+- `runtime.install` is written into `rig.yaml`.
+- `none` leaves the `@setValuesBulk` header out of `.env.schema`.
+- The agents are the `skills.agents` block of `rig.ts` or `rig.yaml`: `claude` and `agents` in their default folders, `opencode` with `dir: ~/.config/opencode/skills`, and `codex` with `dir: ~/.codex/skills`. No agent leaves the block empty, so no skill is linked. With `lock: committed`, `new` writes the lock file for the agents in Go, since the change to `rig.ts` is one whose result it knows; it runs no JavaScript.
+- The pre-push hook is `hooks: {pre-push: true}` in `rig.yaml`, which the example has; `false` writes `pre-push: false`.
+- The workflow is `.github/workflows/aqt-rig.yml`, which runs on every push and pull request on `ubuntu-latest`. It downloads the release of the aqt-rig that ran `new`, `aqt-rig_<version>_linux_amd64.tar.gz` from the GitHub release `v<version>`, checks it against the release's `checksums.txt`, and, with `AQT_RIG_REPO` naming the checkout, runs `aqt-rig build --check`, `aqt-rig build`, `aqt-rig validate` and `mise exec -- tsc --noEmit` after `jdx/mise-action` installed the repo's `mise.toml`. Both actions are pinned to full commit SHAs, with the release tag in a comment, as this repo's own workflows pin them. `build` comes before `validate` and `tsc`, since it writes `.rig/aqt-rig.ts` for `tsc`, and with `lock: local` the lock file `validate` reads. A YAML repo's workflow runs `aqt-rig validate` alone. A build that is not a release, such as `dev` or a version with a suffix, has no release to download, so `new` does not offer the workflow and refuses `--workflow`.
 
 ## `aqt-rig init`
 
@@ -302,7 +389,7 @@ What the timer runs every hour.
 2. Fetch the upstream's remote, with prompts disabled and a timeout. Any failed fetch is recorded as `offline` with git's message, and the run exits 0, unless an interrupt stopped it.
 3. Behind only: fast-forward. Ahead and behind: test the merge with `git merge-tree --write-tree`, which does not touch the working tree. On a clean test, build the merge commit from that result with `git commit-tree` and fast-forward to it. `sync` never opens a merge in the working tree, so a run cut off half-way cannot leave one behind. A conflict (`merge-tree` exit 1) is recorded as `conflict` with its files. Any refusal from git, for example a local file in the way of an incoming one or `merge-tree` refusing unrelated histories, is recorded as `blocked` with git's message; an ignored local file counts as in the way too (`--no-overwrite-ignore`), so git never overwrites it; a refusal while another git command holds the index is `error`, because the next run gets past it. The fast-forward never stashes (`--no-autostash`). Both leave the tree untouched and exit 3.
 4. Push only when the difference between the remote branch and the local one touches nothing but own skills. Step 4 reads `rig.yaml` again after step 3, so an incoming change to `sync.commit` or `sync.manifest` already decides this push. A skill is copied when the manifest lists it in the working tree or in the commit the checkout is on after step 3. A folder is a skill when it holds `SKILL.md` in the working tree, in the remote branch or in the commit sync would push, so a commit that adds files to a folder without `SKILL.md` holds the push like any other file outside own skills. Trees are compared with renames split into a deletion and an addition, not commit logs, because a log lists no files for a merge commit. The push sends that exact commit to the upstream's branch on the upstream's remote, and no tags, whatever `push.followTags` says. Otherwise report how many commits wait for the owner's own push and which files outside own skills hold them. A push that fails is recorded as `push-failed`, never as `ok`, and the run goes on to step 5.
-5. Run `apply`, with the default profile for the OS when the machine remembers none, chosen only now since the profiles may load only after the update, when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, the last unattended `apply` had to hold back, or files waited for values after the last `apply`, since a value added to `.env.local` or a `varlock` installed since then makes no commit. An unattended `apply` renders no generated file and runs no install step while any file it reads (`rig.yaml`, a folder `config.yaml`, a template) has uncommitted changes, `secrets.sops.json` and `.env.schema` included. It still links skills, reports what it held back, and catches up on a later run.
+5. Run `apply`, with the default profile for the OS when the machine remembers none, chosen only now since the profiles may load only after the update, when the commit the checkout is on differs from the one the last `apply` recorded, the last `apply` failed or stopped, the last unattended `apply` had to hold back, or files waited for values after the last `apply`, since a value added to `.env.local` or a `varlock` installed since then makes no commit, or, with `lock: local`, the lock file is missing, stale or edited, since only `apply` builds it. An unattended `apply` renders no generated file and runs no install step while any file it reads (`rig.yaml`, a folder `config.yaml`, a template) has uncommitted changes, `secrets.sops.json` and `.env.schema` included. It still links skills, reports what it held back, and catches up on a later run. In a TypeScript repo with `lock: local`, it first builds the lock file when it is not fresh, and holds back when it cannot (see Where the lock file lives).
 
 The timer's sync, which passes the hidden flag `--scheduled`, runs `upgrade` afterwards when one is due: none ran on this machine, or the last one started at least `upgrade.every` ago, which is a day for `daily` and seven days for `weekly`. An upgrade run by hand counts. After a run in which a package manager failed, for example offline, the next one is due a day later. The upgrade runs whatever state the sync ended in, but not after a sync that found the lock held, one that could not read or save the state, or one that was interrupted. Any other sync, at a terminal or from an agent, never upgrades. The upgrade keeps its own lock, limits and saved result, and when another upgrade holds its lock, the sync leaves it out without a line. Its lines go to the sync's output and to `sync.log`. A failed upgrade shows there and in `status`, and does not change the sync's exit code.
 

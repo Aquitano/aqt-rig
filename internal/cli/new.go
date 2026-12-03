@@ -1,46 +1,86 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/Aquitano/aqt-rig/examples"
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/git"
-	"github.com/Aquitano/aqt-rig/internal/rigts"
-	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
-// choices are what new asks at a terminal, or takes from flags.
-type choices struct {
-	format  string
-	install string
-	secrets string
+// newOptions are everything new writes differently. The flags and the defaults fill them, and at
+// a terminal the form asks for the rest.
+type newOptions struct {
+	format  config.Format
+	lock    config.LockMode
+	install config.InstallPolicy
+	secrets secretsSource
+	// agents get the shared skills, as names of agentChoices.
+	agents   []string
+	prePush  bool
+	workflow bool
+	// release is the version of this aqt-rig, which the workflow downloads; "" for a build that
+	// is no release.
+	release string
 }
 
+// secretsSource is where the values every machine shares come from.
+type secretsSource string
+
 const (
-	secretsSOPS = "sops"
-	secretsNone = "none"
+	secretsSOPS secretsSource = "sops"
+	secretsNone secretsSource = "none"
 )
 
+// agentChoice is an agent new offers, and its skills folder when it is not ~/.<name>/skills.
+type agentChoice struct {
+	name, dir string
+}
+
+var agentChoices = []agentChoice{
+	{"claude", ""}, {"agents", ""}, {"opencode", "~/.config/opencode/skills"}, {"codex", "~/.codex/skills"},
+}
+
+func defaultNewOptions(release string) newOptions {
+	return newOptions{
+		format: config.TypeScript, lock: config.LockCommitted, install: config.InstallAuto, secrets: secretsSOPS,
+		agents: []string{"claude", "agents"}, prePush: true, release: release,
+	}
+}
+
+// releaseVersion is the version a GitHub release of this aqt-rig has, or "" for a build that is
+// no release, such as dev or a version with a suffix.
+func releaseVersion(described string) string {
+	version, _, _ := strings.Cut(described, " ")
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(version) {
+		return ""
+	}
+	return version
+}
+
+// newFlags are new's flags. Set says which of them were given.
+type newFlags struct {
+	format, lock, install, secrets string
+	agents                         []string
+	prePush, workflow, yes         bool
+}
+
 func newCommand(sys *System, g *globals) *cobra.Command {
-	var c choices
+	var f newFlags
 	cmd := &cobra.Command{
 		Use:   "new [<dir>]",
 		Short: "Start a config repository from the example",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := c.ask(cmd, sys); err != nil {
-				return err
+			o, err := f.options(cmd, releaseVersion(sys.Version))
+			if err != nil {
+				return fail(ExitUsage, err)
 			}
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
@@ -52,7 +92,18 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
-			branch, err := writeExample(cmd.Context(), dir, c)
+			if _, err := emptyFolder(dir); err != nil {
+				return fail(ExitFailed, err)
+			}
+			if sys.Terminal && !f.yes {
+				if err := askForm(cmd.Context(), sys, &o, cmd.Flags().Changed); err != nil {
+					return fail(ExitFailed, err)
+				}
+				if err := o.together(cmd.Flags().Changed); err != nil {
+					return fail(ExitUsage, err)
+				}
+			}
+			branch, err := writeExample(cmd.Context(), dir, o)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -66,173 +117,75 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&c.format, "config", "", "write the profiles in ts or yaml (default: ask at a terminal, else ts)")
-	cmd.Flags().StringVar(&c.install, "runtime-install", "", "for ts: may mise install the runtime, auto, ask or never (default: ask at a terminal, else auto)")
-	cmd.Flags().StringVar(&c.secrets, "secrets", "", "where shared secrets come from, sops or none (default: ask at a terminal, else sops)")
+	flags := cmd.Flags()
+	flags.StringVar(&f.format, "config", "", "write the profiles in ts or yaml (default ts)")
+	flags.StringVar(&f.lock, "lock", "", "for ts: commit rig.lock.yaml, or keep it local and build it on each machine: committed or local (default committed)")
+	flags.StringVar(&f.install, "runtime-install", "", "for ts: may mise install the runtime, auto, ask or never (default auto)")
+	flags.StringVar(&f.secrets, "secrets", "", "where shared secrets come from, sops or none (default sops)")
+	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents, opencode and codex (default claude,agents)")
+	flags.BoolVar(&f.prePush, "pre-push", true, "for ts with lock committed: a git hook that refuses a push whose rig.lock.yaml is stale")
+	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
+	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
 	return cmd
 }
 
-// ask fills in each choice no flag made, asking at a terminal and taking the default without
-// one, and refuses a value that is none of the choices.
-func (c *choices) ask(cmd *cobra.Command, sys *System) error {
-	for _, q := range []struct {
-		value    *string
-		question string
-		options  []string
-		skip     bool
-	}{
-		{&c.format, "Write the profiles in TypeScript or YAML", []string{string(config.TypeScript), string(config.YAML)}, false},
-		{&c.install, "May mise install the TypeScript runtime when a command needs it", []string{string(config.InstallAuto), string(config.InstallAsk), string(config.InstallNever)}, c.format == string(config.YAML)},
-		{&c.secrets, "Where do values every machine shares come from", []string{secretsSOPS, secretsNone}, false},
-	} {
-		if q.skip {
-			continue
-		}
-		if *q.value == "" && sys.Terminal && sys.Prompter != nil {
-			answer, err := sys.Prompter.ReadLine(cmd.Context(), fmt.Sprintf("%s? (%s) [%s] ", q.question, strings.Join(q.options, ", "), q.options[0]))
-			if err != nil {
-				return fail(ExitFailed, err)
+// options checks the flags and turns them into the options, with the defaults for the rest.
+func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error) {
+	o := defaultNewOptions(release)
+	given := cmd.Flags().Changed
+	if err := choose(&o.format, f.format, config.TypeScript, config.YAML); err != nil {
+		return o, fmt.Errorf("--config: %w", err)
+	}
+	if err := choose(&o.lock, f.lock, config.LockCommitted, config.LockLocal); err != nil {
+		return o, fmt.Errorf("--lock: %w", err)
+	}
+	if err := choose(&o.install, f.install, config.InstallAuto, config.InstallAsk, config.InstallNever); err != nil {
+		return o, fmt.Errorf("--runtime-install: %w", err)
+	}
+	if err := choose(&o.secrets, f.secrets, secretsSOPS, secretsNone); err != nil {
+		return o, fmt.Errorf("--secrets: %w", err)
+	}
+	if given("agents") {
+		o.agents = nil
+		for _, name := range f.agents {
+			if !slices.ContainsFunc(agentChoices, func(a agentChoice) bool { return a.name == name }) {
+				return o, fmt.Errorf("--agents: %s is none of claude, agents, opencode, codex", name)
 			}
-			*q.value = strings.TrimSpace(answer)
+			o.agents = append(o.agents, name)
 		}
-		if *q.value == "" {
-			*q.value = q.options[0]
+	}
+	o.prePush, o.workflow = f.prePush, f.workflow
+	return o, o.together(given)
+}
+
+// together refuses flags that do not go with the other choices.
+func (o newOptions) together(given func(flag string) bool) error {
+	for _, flag := range []string{"lock", "runtime-install", "pre-push"} {
+		if given(flag) && o.format != config.TypeScript {
+			return fmt.Errorf("--%s is for --config ts", flag)
 		}
-		if !slices.Contains(q.options, *q.value) {
-			return fmt.Errorf("%s is none of %s", *q.value, strings.Join(q.options, ", "))
-		}
+	}
+	if given("pre-push") && o.prePush && o.lock == config.LockLocal {
+		return errors.New("--pre-push checks a committed rig.lock.yaml, so it does not go with --lock local")
+	}
+	if o.workflow && o.release == "" {
+		return errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")
 	}
 	return nil
 }
 
-// writeExample builds the example repository in a new folder next to dir and moves it into
-// place, so a failure removes only what it built. dir must be missing or an empty folder.
-func writeExample(ctx context.Context, dir string, c choices) (branch string, err error) {
-	empty, err := emptyFolder(dir)
-	if err != nil {
-		return "", err
+// choose sets choice to value when it is one of the options, and leaves the default for "".
+func choose[T ~string](choice *T, value string, options ...T) error {
+	if value == "" {
+		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
-		return "", err
-	}
-	build, err := os.MkdirTemp(filepath.Dir(dir), ".aqt-rig-new-*")
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, os.RemoveAll(build))
+	if !slices.Contains(options, T(value)) {
+		names := make([]string, len(options))
+		for i, option := range options {
+			names[i] = string(option)
 		}
-	}()
-	source := "config-repo"
-	if c.format == string(config.TypeScript) {
-		source = "config-repo-ts"
+		return fmt.Errorf("%s is none of %s", value, strings.Join(names, ", "))
 	}
-	example, err := fs.Sub(examples.ConfigRepo, source)
-	if err != nil {
-		return "", err
-	}
-	if err := os.CopyFS(build, example); err != nil {
-		return "", err
-	}
-	if err := c.adjust(build); err != nil {
-		return "", err
-	}
-	if c.format == string(config.TypeScript) {
-		if _, err := rigts.WriteHelper(build); err != nil {
-			return "", err
-		}
-	}
-	rig, err := config.LoadRig(build)
-	if err != nil {
-		return "", err
-	}
-	if err := git.Init(ctx, build, rig.Sync.Branch); err != nil {
-		return "", err
-	}
-	return rig.Sync.Branch, moveInto(build, dir, empty)
-}
-
-// moveInto renames build to dir, or moves its entries into dir when dir is an existing folder,
-// which Windows cannot remove while it is the working folder. It never replaces an entry that
-// appeared in dir meanwhile, and on failure it takes back the entries it moved. The emptied
-// build folder may stay behind, since the repository is in place by then.
-func moveInto(build, dir string, existing bool) error {
-	if !existing {
-		return os.Rename(build, dir)
-	}
-	entries, err := os.ReadDir(build)
-	if err != nil {
-		return err
-	}
-	var moved []string
-	for _, entry := range entries {
-		target := filepath.Join(dir, entry.Name())
-		_, err := os.Lstat(target)
-		if err == nil {
-			err = fmt.Errorf("%s appeared while the example was written", target)
-		} else if errors.Is(err, fs.ErrNotExist) {
-			err = os.Rename(filepath.Join(build, entry.Name()), target)
-		}
-		if err != nil {
-			var errs []error
-			for _, name := range moved {
-				errs = append(errs, os.Rename(filepath.Join(dir, name), filepath.Join(build, name)))
-			}
-			return errors.Join(append(errs, err)...)
-		}
-		moved = append(moved, entry.Name())
-	}
-	_ = os.Remove(build)
+	*choice = T(value)
 	return nil
-}
-
-// emptyFolder says whether dir is an empty folder, and fails when it is anything else that
-// exists, a link included.
-func emptyFolder(dir string) (bool, error) {
-	info, err := os.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.IsDir() {
-		return false, fmt.Errorf("%s exists; give a new or empty folder", dir)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false, err
-	}
-	if len(entries) > 0 {
-		return false, fmt.Errorf("%s is not empty; give a new or empty folder", dir)
-	}
-	return true, nil
-}
-
-// adjust writes the choices into the example: the install policy into rig.yaml, and without
-// shared secrets a .env.schema that loads no secrets.sops.json.
-func (c choices) adjust(build string) error {
-	if c.format == string(config.TypeScript) {
-		if err := replaceIn(filepath.Join(build, "rig.yaml"), "install: auto", "install: "+c.install); err != nil {
-			return err
-		}
-	}
-	if c.secrets == secretsNone {
-		return replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, "")
-	}
-	return nil
-}
-
-const sopsHeader = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
-
-func replaceIn(path, old, replacement string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(string(data), old) {
-		return fmt.Errorf("%s has no %q to replace", path, old)
-	}
-	return os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o600)
 }

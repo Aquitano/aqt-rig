@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -63,6 +65,9 @@ type Env struct {
 	Prompter values.Prompter
 	Print    Printer
 	Now      func() time.Time
+	// BuildLock builds the lock file of a repo with lock: local without asking anything. An
+	// unattended run calls it when that lock file is not fresh; nil means it cannot build.
+	BuildLock func(ctx context.Context) error
 }
 
 // Report is how a run ended.
@@ -73,7 +78,8 @@ type Report struct {
 	HeldBack []string
 	// Waiting names the generated files that wait for values.
 	Waiting []string
-	// Stale is why an unattended run held back on a committed rig.lock.yaml that is stale.
+	// Stale is why an unattended run held back on a lock file that is not fresh: a committed one
+	// that is stale, or a local one it could not build.
 	Stale string
 	// Saved is what the run saved as the last apply's result; nil when it saved none.
 	Saved *state.ApplyResult
@@ -163,6 +169,14 @@ func (r *run) run() error {
 // prepare reads the plan and returns the phases to run. An unattended run that holds back runs
 // only the skill links.
 func (r *run) prepare() ([]func() error, error) {
+	if phases, held, err := r.buildLocalLock(); err != nil || held {
+		return phases, err
+	}
+	if r.env.Profile == "" {
+		// Sync leaves the profile to apply when the profiles did not load, which is the case
+		// before a local lock file is built. A failure here is the plan's to report.
+		r.env.Profile, _ = config.ChooseProfile(config.Machine{}, r.env.Repo, r.env.OS)
+	}
 	plan, loadErr := config.Load(r.env.Repo, r.env.Profile, r.env.OS)
 	held, err := r.heldBack(plan, loadErr)
 	switch {
@@ -374,9 +388,103 @@ func (r *run) fail(name string) {
 	r.report.Failed = append(r.report.Failed, name)
 }
 
+// buildLocalLock builds the lock file of a repo with lock: local when an unattended run finds it
+// not fresh while rig.yaml, rig.ts and the files it lists are committed. When the build fails, the
+// run holds back: it links skills from a stale lock file, and nothing from a missing or edited
+// one, which says nothing about skills.
+func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
+	rig, err := config.LoadRig(r.env.Repo)
+	if !r.opts.Unattended || err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockLocal {
+		return nil, false, nil //nolint:nilerr // The plan reports a rig.yaml that does not load.
+	}
+	status, err := config.CheckLock(r.env.Repo)
+	if err != nil || status.State == config.LockNewer {
+		return nil, false, nil //nolint:nilerr // As above, for a lock file that cannot be read.
+	}
+	notCommitted, err := git.Repo{Dir: r.env.Repo}.NotCommitted(r.ctx, slices.Concat([]string{"rig.yaml", config.EntryFile}, status.Files))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(notCommitted) > 0 {
+		return r.holdForInputs(status, notCommitted)
+	}
+	path := rig.LockPath()
+	if status.State == config.LockFresh {
+		return r.holdUnlessHead(path, status)
+	}
+	failure := "this run has no way to build it"
+	if r.env.BuildLock != nil {
+		r.print(Info, "build", fmt.Sprintf("%s is %s (%s); building it from %s", path, status.State, status.Why, config.EntryFile))
+		if err = r.env.BuildLock(r.ctx); err == nil {
+			r.print(OK, "built", path+" from "+config.EntryFile)
+			built, err := config.CheckLock(r.env.Repo)
+			if err != nil {
+				return nil, false, err
+			}
+			return r.holdUnlessHead(path, built)
+		}
+		if r.ctx.Err() != nil {
+			return nil, false, r.interrupted()
+		}
+		failure = strings.Join(strings.Fields(err.Error()), " ")
+	}
+	why := fmt.Sprintf("%s is %s and could not be built here: %s", path, status.State, failure)
+	r.report.HeldBack, r.report.Stale = []string{path}, why
+	if status.State != config.LockStale {
+		r.print(Warn, "held", why+"; skills wait too, since the lock file says which agent gets which")
+		return nil, true, nil
+	}
+	r.print(Warn, "held", why+"; skills only")
+	return []func() error{r.skillsOnly}, true, nil
+}
+
+// holdUnlessHead holds an unattended run back unless the local lock file was built from exactly
+// the files of the commit the run started on: each byte string it records equals that commit's
+// blob for the path, and rig.yaml, which the run reads again, equals the commit's. Git's status
+// cannot decide this, since a file marked assume-unchanged or one that is ignored does not show
+// in it, and a checkout that moved during the build is held back as well.
+func (r *run) holdUnlessHead(lockPath string, lock config.LockStatus) (phases []func() error, held bool, err error) {
+	data, err := os.ReadFile(filepath.Join(r.env.Repo, filepath.FromSlash(lockPath)))
+	if err != nil {
+		return nil, false, err
+	}
+	inputs := config.LockInputsOf(data)
+	head := map[string][]byte{}
+	if r.head != "" {
+		if head, err = (git.Repo{Dir: r.env.Repo}).ReadFilesAt(r.ctx, r.head, append(slices.Clone(inputs), "rig.yaml")); err != nil {
+			return nil, false, err
+		}
+	}
+	differ := config.LockDiffers(data, head)
+	rigYAML, err := os.ReadFile(filepath.Join(r.env.Repo, "rig.yaml"))
+	if err != nil || !config.SameText(rigYAML, head["rig.yaml"]) {
+		differ = append(differ, "rig.yaml")
+	}
+	return r.holdForInputs(lock, differ)
+}
+
+// holdForInputs holds an unattended run back on the inputs of a local lock file that are not
+// HEAD's, since only what is committed may build and apply. Skills still link from a lock file
+// that says which agent gets which.
+func (r *run) holdForInputs(lock config.LockStatus, differ []string) (phases []func() error, held bool, err error) {
+	if len(differ) == 0 {
+		return nil, false, nil
+	}
+	r.report.HeldBack = differ
+	if lock.State != config.LockFresh && lock.State != config.LockStale {
+		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills wait too, since the lock file says which agent gets which", names.List(differ)))
+		return nil, true, nil
+	}
+	r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", names.List(differ)))
+	return []func() error{r.skillsOnly}, true, nil
+}
+
 // staleLock says why a committed rig.lock.yaml is stale, which happens after a merge that kept
 // one side's lock file, or is "" when it is not stale. An unattended run never builds it.
 func staleLock(ctx context.Context, repo string) string {
+	if rig, err := config.LoadRig(repo); err != nil || rig.Lock != config.LockCommitted {
+		return ""
+	}
 	status, err := config.CheckLock(repo)
 	if err != nil || status.State != config.LockStale {
 		return ""

@@ -53,9 +53,10 @@ func (a SkillAgent) Path(home string) string { return ExpandHome(a.Dir, home) }
 func LoadSkills(repo string) (Skills, error) {
 	var ignored Errors
 	profiles := readProfiles(repo, &ignored)
+	rig, _ := LoadRig(repo)
 	var list Errors
 	for _, e := range ignored {
-		lockProblem := e.Path == filepath.Join(repo, LockFile) && !strings.HasPrefix(e.Message, "is stale")
+		lockProblem := e.Path == filepath.Join(repo, filepath.FromSlash(rig.LockPath())) && !strings.HasPrefix(e.Message, "is stale")
 		if lockProblem || slices.Contains(profiles.skillProblems, e) {
 			list = append(list, e)
 		}

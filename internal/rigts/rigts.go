@@ -49,10 +49,11 @@ type Runtime struct {
 // ErrNotTypeScript is a repo whose rig.yaml does not say config: ts.
 var ErrNotTypeScript = errors.New("rig.yaml does not say config: ts, so there is no rig.ts to build")
 
-// Build writes rig.lock.yaml, and .rig/aqt-rig.ts for an editor and tsc, and says whether the lock
-// file changed.
+// Build writes the lock file where the repo's lock mode keeps it, and .rig/aqt-rig.ts for an
+// editor and tsc, and says whether the lock file changed.
 func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
-	if _, err := typeScript(repo); err != nil {
+	rig, err := typeScript(repo)
+	if err != nil {
 		return false, err
 	}
 	if status, err := config.CheckLock(repo); err == nil && status.State == config.LockNewer {
@@ -67,7 +68,26 @@ func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return writeIfChanged(filepath.Join(repo, config.LockFile), lock)
+	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(rig.LockPath()))); err != nil {
+		return false, err
+	}
+	return writeIfChanged(filepath.Join(repo, filepath.FromSlash(rig.LockPath())), lock)
+}
+
+// RemoveLocalLock deletes the .rig/rig.lock.yaml that lock: local left behind once rig.yaml says
+// lock: committed, since nothing reads it any more, and says whether there was one.
+func RemoveLocalLock(repo string) (bool, error) {
+	if rig, err := config.LoadRig(repo); err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockCommitted {
+		return false, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
+	}
+	path := filepath.Join(repo, filepath.FromSlash(config.LocalLockFile))
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return false, nil //nolint:nilerr // Nothing to remove, or something aqt-rig did not write.
+	}
+	if err := os.Remove(path); err != nil {
+		return false, fmt.Errorf("remove %s, which lock: committed no longer reads: %w", config.LocalLockFile, err)
+	}
+	return true, nil
 }
 
 // Evaluate runs rig.ts and returns the rig.lock.yaml it gives, and writes nothing.

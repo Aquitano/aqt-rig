@@ -72,8 +72,8 @@ type generatedBlock struct {
 	output  string
 }
 
-// CheckLock says whether a TypeScript repo's rig.lock.yaml is fresh. It reads only files, so it
-// needs no runtime.
+// CheckLock says whether a TypeScript repo's lock file, where its lock mode keeps it, is fresh.
+// It reads only files, so it needs no runtime.
 func CheckLock(repo string) (LockStatus, error) {
 	status, _, err := checkLock(repo)
 	return status, err
@@ -96,20 +96,14 @@ func checkLock(repo string) (LockStatus, []byte, error) {
 	if err != nil {
 		return LockStatus{}, nil, err
 	}
-	read := func(file string) ([]byte, error) {
-		if file == LockFile {
-			return readSource(filepath.Join(repo, LockFile))
-		}
-		return ReadInput(repo, file)
-	}
-	data, err := read(LockFile)
+	data, err := readSource(filepath.Join(repo, filepath.FromSlash(rig.LockPath())))
 	if errors.Is(err, fs.ErrNotExist) {
 		return LockStatus{State: LockMissing, Why: "it does not exist"}, nil, nil
 	}
 	if err != nil {
 		return LockStatus{}, nil, err
 	}
-	return checkLockData(rig.Runtime.Use, data, read), data, nil
+	return checkLockData(rig.Runtime.Use, data, func(file string) ([]byte, error) { return ReadInput(repo, file) }), data, nil
 }
 
 // CheckLockWith checks a lock file for runtime, reading it and the files it lists, by slash
@@ -209,7 +203,12 @@ func splitLock(data []byte) (block generatedBlock, body []byte, broken string) {
 // readLock reads the profiles, the defaults and the modules from rig.lock.yaml. A lock file that
 // is not fresh is a problem, and one that is missing or edited gives nothing to read.
 func readLock(repo string, list *Errors) mapping {
-	path := filepath.Join(repo, LockFile)
+	rig, _ := LoadRig(repo)
+	path := filepath.Join(repo, filepath.FromSlash(rig.LockPath()))
+	commitIt := ", and commit it"
+	if rig.Lock == LockLocal {
+		commitIt = ""
+	}
 	status, data, err := checkLock(repo)
 	switch {
 	case err != nil:
@@ -229,24 +228,25 @@ func readLock(repo string, list *Errors) mapping {
 		*list = append(*list, &Error{Path: path, Message: status.Why})
 		return mapping{}
 	case status.State == LockStale:
-		*list = append(*list, &Error{Path: path, Message: "is stale: " + status.Why + "; run aqt-rig build or aqt-rig apply, and commit it"})
+		*list = append(*list, &Error{Path: path, Message: "is stale: " + status.Why + "; run aqt-rig build or aqt-rig apply" + commitIt})
 	}
 	top, _ := parseMapping(path, data, list, "generated", "profiles", "default", "modules", "skills")
 	return top
 }
 
 // LockInputs are the files a TypeScript repo's plan comes from besides the templates: rig.ts,
-// what it imports, and rig.lock.yaml. They are nil for a YAML repo or a lock file that cannot be
+// what it imports, and the lock file. They are nil for a YAML repo or a lock file that cannot be
 // read.
 func LockInputs(repo string) []string {
-	if rig, err := LoadRig(repo); err != nil || rig.Config != TypeScript {
+	rig, err := LoadRig(repo)
+	if err != nil || rig.Config != TypeScript {
 		return nil
 	}
 	status, err := CheckLock(repo)
 	if err != nil {
 		return nil
 	}
-	return slices.Concat([]string{EntryFile, LockFile}, status.Files)
+	return slices.Concat([]string{EntryFile, rig.LockPath()}, status.Files)
 }
 
 // RenderLock writes rig.lock.yaml from what rig.ts evaluated to, as JSON with profiles, default
@@ -407,10 +407,11 @@ func plain(node *yaml.Node) {
 // overlays are lock files this process reads in place of the ones on disk, by path.
 var overlays sync.Map
 
-// UseLock makes this process read data as the repo's rig.lock.yaml until stop is called, so a
-// dry run plans from a lock file it built without writing it.
+// UseLock makes this process read data as the repo's lock file until stop is called, so a dry
+// run plans from a lock file it built without writing it.
 func UseLock(repo string, data []byte) (stop func()) {
-	path := filepath.Clean(filepath.Join(repo, LockFile))
+	rig, _ := LoadRig(repo)
+	path := filepath.Clean(filepath.Join(repo, filepath.FromSlash(rig.LockPath())))
 	overlays.Store(path, data)
 	return func() { overlays.Delete(path) }
 }
@@ -467,6 +468,23 @@ func repeatedKey(body []byte) string {
 // LockAttribute is the .gitattributes line that merges rig.lock.yaml with aqt-rig's driver.
 const LockAttribute = LockFile + " merge=aqt-rig-lock"
 
+// checkLockPlace reports what a TypeScript repo's lock mode asks of its files: with lock:
+// committed the merge driver's line and no leftover local lock file, with lock: local no lock file
+// at the root.
+func checkLockPlace(repo string, rig Rig, list *Errors) {
+	switch rig.Lock {
+	case LockCommitted:
+		checkLockAttribute(repo, list)
+		if isFile(filepath.Join(repo, filepath.FromSlash(LocalLockFile))) {
+			*list = append(*list, &Error{Path: filepath.Join(repo, filepath.FromSlash(LocalLockFile)), Message: "is not read while rig.yaml says lock: committed; delete it"})
+		}
+	case LockLocal:
+		if isFile(filepath.Join(repo, LockFile)) {
+			*list = append(*list, &Error{Path: filepath.Join(repo, LockFile), Message: "is not read while rig.yaml says lock: local; remove it with git rm " + LockFile + ", then commit"})
+		}
+	}
+}
+
 func checkLockAttribute(repo string, list *Errors) {
 	path := filepath.Join(repo, ".gitattributes")
 	text, _ := readIfExists(path)
@@ -476,6 +494,43 @@ func checkLockAttribute(repo string, list *Errors) {
 		}
 	}
 	*list = append(*list, &Error{Path: path, Message: "has no line " + LockAttribute + ", so two machines that build conflict in " + LockFile})
+}
+
+// CommitLock is a commit's rig.lock.yaml checked against the files and the runtime of the same
+// commit.
+type CommitLock struct {
+	// Rig is what the commit's rig.yaml says, or the default when it does not load.
+	Rig    Rig
+	Status LockStatus
+	// Inputs are the files the lock file lists, and Files every file read as the commit has
+	// them: rig.yaml, the lock file and its inputs. A file the commit does not have is missing.
+	Inputs []string
+	Files  map[string][]byte
+}
+
+// LockAt checks the lock file of a commit for that commit's TypeScript and runtime. readAt reads
+// files, by slash path, as the commit has them, and leaves out those it does not have; it is
+// called twice.
+func LockAt(readAt func(paths []string) (map[string][]byte, error)) (CommitLock, error) {
+	top, err := readAt([]string{rigFile, LockFile})
+	if err != nil {
+		return CommitLock{}, err
+	}
+	rig, _ := ParseRig(top[rigFile])
+	inputs := LockInputsOf(top[LockFile])
+	files, err := readAt(inputs)
+	if err != nil {
+		return CommitLock{}, err
+	}
+	maps.Copy(files, top)
+	lock := CommitLock{Rig: rig, Inputs: inputs, Files: files}
+	lock.Status, err = CheckLockWith(RuntimeIn(top[rigFile]), func(file string) ([]byte, error) {
+		if data, ok := files[file]; ok {
+			return data, nil
+		}
+		return nil, fs.ErrNotExist
+	})
+	return lock, err
 }
 
 // LockInputsOf lists the files a lock file's generated block records, from its bytes.
@@ -498,4 +553,84 @@ func RuntimeIn(data []byte) string {
 		return DefaultRuntime
 	}
 	return rig.Runtime.Use
+}
+
+// AgentDir is a skills agent and its folder, "" for ~/.<name>/skills.
+type AgentDir struct {
+	Name, Dir string
+}
+
+// RelockAgents renders a lock file again with its skills agents replaced and the files it lists
+// read again, for a change to rig.ts whose result is known without running it, such as the
+// agents aqt-rig new writes. The body is read back as what rig.ts evaluated to, so every other
+// part of the lock file stays as it was.
+func RelockAgents(lock []byte, read func(file string) ([]byte, error), agents []AgentDir) ([]byte, error) {
+	block, body, broken := splitLock(lock)
+	if broken != "" {
+		return nil, fmt.Errorf("%s: %s", LockFile, broken)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("read %s: %w", LockFile, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s has no body", LockFile)
+	}
+	top := doc.Content[0]
+	skills := lookup(top, "skills")
+	if skills == nil {
+		skills = &yaml.Node{Kind: yaml.MappingNode}
+		appendPair(top, "skills", skills)
+	}
+	listed := &yaml.Node{Kind: yaml.MappingNode}
+	for _, agent := range agents {
+		settings := &yaml.Node{Kind: yaml.MappingNode}
+		if agent.Dir != "" {
+			appendPair(settings, "dir", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: agent.Dir})
+		}
+		appendPair(listed, agent.Name, settings)
+	}
+	if current := lookup(skills, "agents"); current != nil {
+		*current = *listed
+	} else {
+		appendPair(skills, "agents", listed)
+	}
+	evaluated, err := encode(&doc)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{}
+	for _, file := range block.order {
+		if files[file], err = read(file); err != nil {
+			return nil, err
+		}
+	}
+	return RenderLock(block.runtime, files, evaluated)
+}
+
+// LockDiffers lists the files a lock file records whose bytes in files are not the bytes it was
+// built from, read as its hashes read them, CRLF as LF. A file files does not hold counts, and so
+// do all of them when the lock file has no generated block to compare with.
+func LockDiffers(lock []byte, files map[string][]byte) []string {
+	block, _, broken := splitLock(lock)
+	if broken != "" {
+		return slices.Sorted(maps.Keys(files))
+	}
+	var differ []string
+	for _, file := range block.order {
+		data, ok := files[file]
+		if !ok || shortHash(data) != block.files[file] {
+			differ = append(differ, file)
+		}
+	}
+	return differ
+}
+
+// SameText says whether two files hold the same text, with CRLF read as LF, as the lock file's
+// hashes read them. A missing file, nil, is the same only as another missing one.
+func SameText(a, b []byte) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return bytes.Equal(bytes.ReplaceAll(a, []byte("\r\n"), []byte("\n")), bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")))
 }

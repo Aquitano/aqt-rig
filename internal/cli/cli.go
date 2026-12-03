@@ -16,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -138,7 +139,7 @@ func newRoot(sys *System) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), validateCommand(sys, g), buildCommand(sys, g),
+		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), validateCommand(sys, g), buildCommand(sys, g), hookCommand(sys),
 	)
 	return root
 }
@@ -192,6 +193,10 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 		Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
 		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
 		Print: say, Now: sys.Now,
+		BuildLock: func(ctx context.Context) error {
+			_, err := rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Stderr: sys.Stderr}.Build(ctx, m.repo)
+			return err
+		},
 	}
 }
 

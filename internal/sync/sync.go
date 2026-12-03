@@ -16,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/hook"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -144,12 +145,12 @@ func (r *run) steps() error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	if r.rig.Config == config.TypeScript {
+	if r.committedLock() {
 		r.repo = r.repo.WithLockDriver()
 	}
-	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply}
+	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply}
 	if r.result.LocalOnly {
-		steps = []func() error{r.commit, r.stayLocal, r.apply}
+		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply}
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -507,7 +508,7 @@ func (r *run) apply() error {
 		return err
 	}
 	last := st.Apply
-	why := ""
+	var why string
 	switch {
 	case last == nil:
 		why = "it never ran here"
@@ -519,6 +520,8 @@ func (r *run) apply() error {
 		why = "it held back last time"
 	case len(last.Waiting) > 0:
 		why = "files waited for values last time"
+	default:
+		why = localLockNotFresh(r.env.Apply.Repo)
 	}
 	if why == "" {
 		return nil
@@ -542,6 +545,20 @@ func (r *run) apply() error {
 	report, err := apply.Run(r.ctx, env, apply.Options{Unattended: true})
 	r.result.Apply = report.Saved
 	return err
+}
+
+// localLockNotFresh says why a repo with lock: local needs apply although nothing else changed:
+// its lock file is missing, stale or edited, and only apply builds it. It is "" otherwise.
+func localLockNotFresh(repo string) string {
+	rig, err := config.LoadRig(repo)
+	if err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockLocal {
+		return ""
+	}
+	status, err := config.CheckLock(repo)
+	if err != nil || status.State == config.LockFresh || status.State == config.LockNewer {
+		return ""
+	}
+	return rig.LockPath() + " is " + string(status.State)
 }
 
 func (r *run) print(level apply.Level, label, text string) {
@@ -606,7 +623,7 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 // that a build wrote, nobody staged, and that is fresh for the working tree's TypeScript. Sync
 // puts that one back rather than stop.
 func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
-	if r.rig.Config != config.TypeScript {
+	if !r.committedLock() {
 		return nil, nil
 	}
 	overlap, err := r.inTheWay(head, target)
@@ -636,6 +653,40 @@ func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
 		return nil, nil //nolint:nilerr // A lock file that cannot be checked stays in the way.
 	}
 	return checked, nil
+}
+
+// ensureHook makes the clone's pre-push hook match the rig.yaml of the commit the update left the
+// checkout on, before the push, so a push the owner makes from a clone only sync ever set up is
+// checked too. It reads the committed rig.yaml, never an edit nobody committed. A dry run changes
+// nothing, and a rig.yaml that does not load leaves the hook.
+func (r *run) ensureHook() error {
+	if r.opts.DryRun {
+		return nil
+	}
+	committed, err := r.repo.ReadFilesAt(r.ctx, "HEAD", []string{"rig.yaml"})
+	if err != nil {
+		return nil //nolint:nilerr // Before the first commit no rig.yaml is committed to follow.
+	}
+	rig, err := config.ParseRig(committed["rig.yaml"])
+	if err != nil {
+		return nil //nolint:nilerr // Push and apply report a rig.yaml that does not load.
+	}
+	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, hook.Wanted(rig))
+	switch {
+	case err != nil:
+		r.print(apply.Warn, "hook", err.Error())
+	case result.NeedsOwner():
+		r.print(apply.Warn, "hook", result.Message())
+	case result.Message() != "":
+		r.print(apply.Info, "hook", result.Message())
+	}
+	return nil
+}
+
+// committedLock says whether the repo commits rig.lock.yaml, which is when sync merges it with
+// the driver and may put it back.
+func (r *run) committedLock() bool {
+	return r.rig.Config == config.TypeScript && r.rig.Lock == config.LockCommitted
 }
 
 // moveTo fast-forwards the checkout from head to target. When git refuses only because of a
