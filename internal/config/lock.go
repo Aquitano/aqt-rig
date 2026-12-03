@@ -67,33 +67,44 @@ type generatedBlock struct {
 // CheckLock says whether a TypeScript repo's rig.lock.yaml is fresh. It reads only files, so it
 // needs no runtime.
 func CheckLock(repo string) (LockStatus, error) {
+	status, _, err := checkLock(repo)
+	return status, err
+}
+
+// checkLock is CheckLock that also returns the bytes it checked, so a reader parses exactly
+// those.
+func checkLock(repo string) (LockStatus, []byte, error) {
 	rig, err := LoadRig(repo)
 	if err != nil {
-		return LockStatus{}, err
+		return LockStatus{}, nil, err
 	}
 	data, err := readSource(filepath.Join(repo, LockFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return LockStatus{State: LockMissing, Why: "it does not exist"}, nil
+		return LockStatus{State: LockMissing, Why: "it does not exist"}, nil, nil
 	}
 	if err != nil {
-		return LockStatus{}, err
+		return LockStatus{}, nil, err
 	}
+	return checkLockData(repo, rig, data), data, nil
+}
+
+func checkLockData(repo string, rig Rig, data []byte) LockStatus {
 	block, body, broken := splitLock(data)
 	if broken != "" {
-		return LockStatus{State: LockEdited, Why: broken}, nil
+		return LockStatus{State: LockEdited, Why: broken}
 	}
 	status := LockStatus{Files: block.order}
 	if block.format > LockFormat {
 		status.State, status.Why = LockNewer, fmt.Sprintf("it was written by a newer aqt-rig (format %d, this one reads up to %d); upgrade aqt-rig", block.format, LockFormat)
-		return status, nil
+		return status
 	}
 	if got := shortHash(body); got != block.output {
 		status.State, status.Why = LockEdited, "it was changed by hand"
-		return status, nil
+		return status
 	}
 	if block.runtime != rig.Runtime.Use {
 		status.State, status.Why = LockStale, fmt.Sprintf("it was generated with %s, rig.yaml asks for %s", block.runtime, rig.Runtime.Use)
-		return status, nil
+		return status
 	}
 	var changed []string
 	for _, file := range block.order {
@@ -104,10 +115,10 @@ func CheckLock(repo string) (LockStatus, error) {
 	}
 	if len(changed) > 0 {
 		status.State, status.Why = LockStale, strings.Join(changed, ", ")+" changed since it was generated"
-		return status, nil
+		return status
 	}
 	status.State = LockFresh
-	return status, nil
+	return status
 }
 
 // shortHash is the first 16 hex digits of the SHA-256 of data with CRLF read as LF, so a
@@ -151,9 +162,14 @@ func splitLock(data []byte) (block generatedBlock, body []byte, broken string) {
 // is not fresh is a problem, and one that is missing or edited gives nothing to read.
 func readLock(repo string, list *Errors) mapping {
 	path := filepath.Join(repo, LockFile)
-	status, err := CheckLock(repo)
+	status, data, err := checkLock(repo)
 	switch {
 	case err != nil:
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		*list = append(*list, &Error{Path: path, Message: "cannot be read: " + err.Error()})
 		return mapping{}
 	case status.State == LockMissing:
 		*list = append(*list, &Error{Path: path, Message: "is missing; run aqt-rig build to generate it from " + EntryFile})
@@ -167,7 +183,7 @@ func readLock(repo string, list *Errors) mapping {
 	case status.State == LockStale:
 		*list = append(*list, &Error{Path: path, Message: "is stale: " + status.Why + "; run aqt-rig build or aqt-rig apply, and commit it"})
 	}
-	top, _ := readMapping(path, list, "generated", "profiles", "default", "modules")
+	top, _ := parseMapping(path, data, list, "generated", "profiles", "default", "modules")
 	return top
 }
 

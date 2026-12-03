@@ -257,3 +257,18 @@ func TestALockFileOfAnotherFormat(t *testing.T) {
 		t.Errorf("Load = %v", err)
 	}
 }
+
+func TestALockFileThatCannotBeReadIsReportedOnItsPath(t *testing.T) {
+	root := tsRepo(t)
+	path := filepath.Join(root, config.LockFile)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.Load(root, "win", config.Windows)
+	if err == nil || !strings.Contains(err.Error(), path+": cannot be read") {
+		t.Errorf("Load = %v", err)
+	}
+}
