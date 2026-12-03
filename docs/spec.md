@@ -25,6 +25,7 @@ aqt-rig upgrade [--dry-run]
 aqt-rig timer on|off
 aqt-rig secret key | allow [<public-key>] | set <name> | check
 aqt-rig validate [--json]
+aqt-rig build
 ```
 
 Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH`, `--no-color`.
@@ -81,6 +82,58 @@ profiles:
 ```
 
 A problem in a config file names the file and the line, as in `rig.yaml:12: profile lin: os: bsd is none of linux, mac, windows`. A command that reads the config stops at the first problem it finds and says how many more there are, which `aqt-rig validate` lists.
+
+## Config in TypeScript
+
+A repo writes its profiles and modules either in YAML (`rig.yaml` and folder `config.yaml` files) or in TypeScript. TypeScript is an authoring layer only: `aqt-rig build` runs it once and writes `rig.lock.yaml`, which is committed, and every other command reads that file with the same loader and rules as YAML. No command but `build`, and the commands below that rebuild a lock file that is not fresh, starts a JavaScript runtime, so a new machine applies without one.
+
+```
+rig.yaml           config: ts, runtime, sync, upgrade; no profiles, default or modules
+rig.ts             export default rig({profiles, default}); imports the modules
+<any>/<file>.ts    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
+.rig/aqt-rig.ts    the helpers and their types, written by aqt-rig build; committed
+rig.lock.yaml      written by aqt-rig build; committed; never edited by hand
+```
+
+```yaml
+# rig.yaml
+config: ts
+runtime: {use: deno@2.9.8, install: auto}   # auto, ask or never
+```
+
+`sync` and `upgrade` stay in `rig.yaml`, because sync reads them before and after it pulls, and `status --brief` reads them at every login; neither may depend on rig.ts. A repo whose `rig.yaml` says `config: ts` and also holds `profiles`, `default` or `modules` has that problem, and so has a repo with `rig.ts` whose `rig.yaml` does not say `config: ts`.
+
+**Modules.** `module(import.meta, spec)` declares what a folder's `config.yaml` would hold, with paths relative to the folder of the file that calls it; `afterLink` is `after-link`. `use` lists modules it builds on. A profile's `use` lists modules, never folders. A profile applies its modules depth first, each module once, after the modules it uses, in the order written. A module is named after the file and the export that hold it, such as `common/rig.ts#git`, or after its file and its place among that file's modules when it is not exported.
+
+**Types.** `.rig/aqt-rig.ts` gives `os` and `default` as literal unions (`default` names only a profile of that OS), rejects unknown keys in object literals, allows only targets under `~/`, and types `vars` from `.env.schema`: every declared name, as `number` for `@type=number` or `port`, `boolean` for `boolean`, the options of `enum(...)`, and `string` otherwise. A name the schema does not declare is a type error, unlike in `rig.yaml`.
+
+**Build.** `aqt-rig build` writes `.rig/aqt-rig.ts`, then starts the runtime three times through `mise exec <runtime> -- deno ...`, from the home folder so a `mise.toml` in the repo plays no part, with an environment cut down to what mise and Deno need to find their folders, and a three-minute limit on each start:
+
+1. `deno info --json` lists the files rig.ts imports. Anything other than a TypeScript or JavaScript file inside the repo is refused before rig.ts runs: a file outside the repo, a URL, an `npm:` or bare package, a file under `node_modules`.
+2. `deno check` type-checks them. A type error stops the build.
+3. `deno run` reads a loader embedded in `aqt-rig` from standard input, with `--deny-env --deny-net --deny-run --deny-write --deny-ffi --deny-sys --no-prompt` and read access to the listed files only, so a computed import of any other file fails. The loader makes `new Date()` without arguments, `Date.now`, `performance.now`, `Math.random`, `crypto.getRandomValues`, `crypto.randomUUID`, `Deno.env`, `process`, `fetch`, `WebSocket` and `EventSource` throw `aqt-rig: rig.ts must give the same result on every machine and every run, so it cannot ...`. It sends `console.log` and its kin to standard error, and writes the result to standard output as JSON. Deno's own messages name files relative to the repo.
+
+`aqt-rig` turns the JSON into `rig.lock.yaml`: a header that says it is generated, a `generated` block, then `profiles` (sorted by name, each with `os`, the flattened `include` list of module names, and `vars`), `default`, and `modules` (sorted by name, keys in the order `dir`, `install`, `link`, `generate`, `clean`, `after-link`). Indentation is two spaces, lines end in LF, a multi-line command is a literal block, and text that YAML 1.1 reads as a boolean, such as `yes`, is quoted. The `generated` block records the lock format, the runtime, the first 16 hex digits of the SHA-256 of each file rig.ts read, and the same hash of the body after the block. Hashes read CRLF as LF, so a checkout that converts line endings hashes the same on every OS.
+
+**States.** `aqt-rig` checks the lock file without a runtime:
+
+| State | When |
+|---|---|
+| fresh | every recorded hash matches |
+| missing | there is no `rig.lock.yaml` |
+| stale | a recorded file changed or is gone, the runtime in `rig.yaml` differs, or the lock format differs from this `aqt-rig`'s |
+| edited | the body's hash differs, or the `generated` block does not parse |
+
+- `apply` (dry runs included), `diff`, `status` without `--brief`, and `init` build the lock file again when it is not fresh, before they read it, at a terminal or not, and say so: `rig.lock.yaml was stale (rig.ts changed since it was generated); built it again from rig.ts, commit it`. A build that fails stops the command. A dry run writes the lock file too, since it is a file of the repo, not of the machine.
+- `sync`, the timer and `status --brief` never start a runtime. An unattended `apply` with a lock file that is not fresh holds back under the rule of step 5 when rig.ts, a file it imports, or `rig.lock.yaml` has uncommitted changes, since that is an edit in progress. Otherwise the committed TypeScript and lock file disagree, and it stops before the install steps, saved as an `apply` error that `status --brief` reports, and changes nothing.
+- `validate` never builds. A lock file that is not fresh is a problem on `rig.lock.yaml` with the reason. A missing or edited one gives no profiles to check.
+- `runtime.install`: `auto` lets `mise exec` install the pinned version. `ask` asks once at a terminal when `mise where` finds none, and acts as `never` without a terminal. `never` fails with `deno@2.9.8 is not installed; run mise install deno@2.9.8, or set runtime: install: auto in rig.yaml`.
+
+**Problems.** A problem in a module of the lock file is reported on the line of the file that exports it, such as `common/rig.ts:4: module common/rig.ts#common: link: ~/.tmux.conf: tmux.con does not exist`, and a problem in a profile on the line of `rig.ts` that names it. Positions inside a module are not kept, since the lock file would change with every edit above them.
+
+**One loader.** The lock file is `rig.yaml`'s format with modules inline, so a hand-written `rig.yaml` may declare them too: `modules: {shell: {dir: files, link: {~/.inputrc: inputrc}}}`, and a profile's `include` names a module or a folder. A module's `dir`, by default the repo root, is where its paths start.
+
+**Held back.** The inputs of a TypeScript repo's plan are `rig.yaml`, `rig.ts`, `rig.lock.yaml`, the files the lock file lists, and the templates.
 
 ## `aqt-rig new`
 
