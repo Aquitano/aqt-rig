@@ -52,6 +52,9 @@ func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 	if _, err := typeScript(repo); err != nil {
 		return false, err
 	}
+	if status, err := config.CheckLock(repo); err == nil && status.State == config.LockNewer {
+		return false, fmt.Errorf("%s: %s; this aqt-rig will not overwrite it", config.LockFile, status.Why)
+	}
 	helperChanged, err := WriteHelper(repo)
 	if err != nil {
 		return false, err
