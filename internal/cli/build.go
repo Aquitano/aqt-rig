@@ -128,6 +128,9 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 		if err := ensureDriver(ctx, p, repo); err != nil {
 			return stop, err
 		}
+		if _, err := rigts.WriteHelper(repo); err != nil {
+			return stop, err
+		}
 	}
 	status, err := config.CheckLock(repo)
 	if err != nil || status.State == config.LockFresh || status.State == config.LockNewer {

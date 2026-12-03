@@ -406,8 +406,15 @@ func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t 
 		t.Errorf("new does not say what comes next:\n%s", out)
 	}
 	written := snapshot(t, dir)
-	maps.DeleteFunc(written, func(path, _ string) bool { return strings.HasPrefix(path, ".git"+string(filepath.Separator)) })
-	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo-ts")); !mapsEqual(written, example) {
+	if _, ok := written[filepath.Join(".rig", "aqt-rig.ts")]; !ok {
+		t.Error("new wrote no .rig/aqt-rig.ts for an editor")
+	}
+	maps.DeleteFunc(written, func(path, _ string) bool {
+		return strings.HasPrefix(path, ".git"+string(filepath.Separator)) || strings.HasPrefix(path, ".rig"+string(filepath.Separator))
+	})
+	example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo-ts"))
+	maps.DeleteFunc(example, func(path, _ string) bool { return strings.HasPrefix(path, ".rig"+string(filepath.Separator)) })
+	if !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
 	}
 	yamlDir := filepath.Join(f.home, "config-yaml")

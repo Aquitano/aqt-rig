@@ -21,6 +21,11 @@ function refuse(what, hint = "") {
   };
 }
 
+// The helpers rig.ts imports from .rig/aqt-rig.ts come from aqt-rig itself, in HELPER, which
+// aqt-rig puts before this loader. The file on disk is for an editor and tsc only.
+const helperURL = repo + ".rig/aqt-rig.ts";
+const helperSource = stripTypeScriptTypes(HELPER);
+
 // Every file rig.ts loads, which the lock file hashes. Only TypeScript and JavaScript files and
 // JSON inside the repo load; a package, a URL, a built-in module and anything else is refused.
 // The bytes of each file as Node evaluated them, so the lock file hashes what ran, not what is
@@ -38,12 +43,14 @@ registerHooks({
     if (/[?#]/.test(wanted)) {
       throw new Error(`aqt-rig: rig.ts may import a file only by its path, without a query or fragment, not ${specifier}`);
     }
+    if (wanted === helperURL) return { url: helperURL, format: "module", shortCircuit: true };
     if (!inside(wanted)) throw refused(wanted);
     const resolved = nextResolve(specifier, context);
     if (!inside(resolved.url)) throw refused(resolved.url);
     return resolved;
   },
   load(url, context, nextLoad) {
+    if (url === helperURL) return { format: "module", source: helperSource, shortCircuit: true };
     // The format follows the file's extension alone, so a package.json's type, which the lock
     // file does not hash, cannot change how an unchanged file runs.
     const path = new URL(url).pathname;

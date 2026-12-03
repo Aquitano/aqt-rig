@@ -5,7 +5,6 @@ generated:
   format: 1
   runtime: node@26.14.0
   files:
-    .rig/aqt-rig.ts: 6b2cf6e0743def60
     base/rig.ts: 791115533584a097
     rig.ts: abd743143bf6a02b
   output: 6cb072f4061c78af
