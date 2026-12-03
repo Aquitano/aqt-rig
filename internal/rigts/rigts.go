@@ -120,27 +120,21 @@ func (rt Runtime) prepare(ctx context.Context, want config.Runtime) (deno, error
 		return deno{}, errors.New("aqt-rig runs rig.ts with deno through mise, and mise is not on the tool path; install mise from https://mise.jdx.dev")
 	}
 	d := deno{rt: rt, mise: mise, use: want.Use, env: scrubbed(rt.Getenv, path)}
-	install := want.Install
-	if install == config.InstallAsk {
-		installed, err := d.installed(ctx)
-		if err != nil {
+	if want.Install == config.InstallAuto {
+		return d, nil
+	}
+	installed, err := d.installed(ctx)
+	if err != nil || installed {
+		return d, err
+	}
+	yes := false
+	if want.Install == config.InstallAsk && rt.Ask != nil {
+		if yes, err = rt.Ask(fmt.Sprintf("rig.ts runs with %s, which is not installed. Install it with mise?", want.Use)); err != nil {
 			return deno{}, err
 		}
-		install = config.InstallAuto
-		if !installed {
-			yes := false
-			if rt.Ask != nil {
-				if yes, err = rt.Ask(fmt.Sprintf("rig.ts runs with %s, which is not installed. Install it with mise?", want.Use)); err != nil {
-					return deno{}, err
-				}
-			}
-			if !yes {
-				return deno{}, fmt.Errorf("%s is not installed; run mise install %s, or set runtime: install: auto in rig.yaml", want.Use, want.Use)
-			}
-		}
 	}
-	if install == config.InstallNever {
-		d.env = append(d.env, "MISE_EXEC_AUTO_INSTALL=false")
+	if !yes {
+		return deno{}, fmt.Errorf("%s is not installed; run mise install %s, or set runtime: install: auto in rig.yaml", want.Use, want.Use)
 	}
 	return d, nil
 }
