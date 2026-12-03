@@ -59,11 +59,11 @@ Layout of [examples/config-repo](../examples/config-repo):
 ```text
 config-repo/
 ├── rig.yaml                     settings for sync and upgrade
-├── .gitignore                   keeps out/ and secrets.yaml out of git
+├── .gitignore                   keeps secrets.yaml out of git
 ├── base/
 │   ├── config.yaml              install steps, links, and generated files
 │   ├── editorconfig             linked to ~/.editorconfig
-│   ├── gitconfig.template       rendered into out/, then linked to ~/.gitconfig
+│   ├── gitconfig.template       rendered into ~/.gitconfig
 │   ├── lin.yaml                 profile for Linux
 │   ├── mac.yaml                 profile for macOS
 │   └── win.yaml                 profile for Windows
@@ -116,7 +116,7 @@ install:                       # runs with bash when the check fails; default ch
     run: echo "install git with your package manager"
 link:                          # links a path in the home folder to a file in the repository
   ~/.editorconfig: editorconfig
-generate:                      # renders the template into out/ and links the target to it
+generate:                      # renders the template into the target
   ~/.gitconfig: gitconfig.template
 clean: [~/.config]             # folders whose dead links into the repository are removed
 after-link: []                 # steps that run after linking finishes
@@ -137,6 +137,8 @@ Each direct subfolder of `common/agents/skills` holding a regular `SKILL.md` is 
 ```
 
 Every top-level key except `requires` is an agent name. `exclude` lists glob patterns of skill names to skip. `requires` maps a skill name to a command that must exist on the extended tool path before `apply` links it.
+
+Skill links and the links of `link:` follow one rule. A link `aqt-rig` recorded, a dead link, or a link into this repository is replaced. Anything else at the path is in the way: a link to another folder, such as an old dotfiles checkout, a real file, or a real folder. `apply` reports it and, at a terminal, asks once per run whether to replace everything in the way. Without a terminal it is kept, and it never makes `apply` fail.
 
 ## Templates and secrets
 
@@ -178,7 +180,7 @@ The key is `~/.config/aqt-rig/age.key`, a post-quantum age key. `apply`, `diff`,
 
 ## Generated files
 
-`apply` renders templates into `out/` in the repository and links home targets to them. Because apps rewrite their settings, `aqt-rig` stores the last template rendering as a base and compares the live file, new rendering, and stored base:
+`apply` renders templates straight into their targets in the home folder. A link at a target that points into the repository, such as one into the `out/` folder earlier versions rendered into, becomes a real file with the content it pointed to; a link elsewhere or a folder is in the way, like any other path in the way. Because apps rewrite their settings, `aqt-rig` stores the last template rendering as a base and compares the live file, new rendering, and stored base:
 
 - When only the template changed, `apply` rewrites the file.
 - When only the live file changed, `apply` keeps the app edit and reports it.
@@ -195,7 +197,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 |---|---|---|
 | `new [<dir>]` | Writes [examples/config-repo](../examples/config-repo) into `<dir>` or the default repo path and runs `git init` on `sync.branch`. Refuses non-empty folders; commits nothing. | `aqt-rig new ~/.dotfiles` |
 | `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Keeps the remembered profile without `--profile`. | `aqt-rig init --no-timer` |
-| `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, generated files, links, skill links, and after-link steps. | `aqt-rig apply --dry-run` |
+| `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, and generated files. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using secrets. | `aqt-rig diff gitconfig` |
 | `sync [--dry-run] [--no-push]` | Commits own skills, pulls remote changes, pushes own skills, and applies. Dry runs only fetch. | `aqt-rig sync --dry-run` |
 | `status [--json] [--brief]` | Reports local state without fetching. `--brief` prints one line only when action is needed. | `aqt-rig status --brief` |

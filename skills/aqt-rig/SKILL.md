@@ -59,6 +59,7 @@ aqt-rig sync
 - Merge. Never rebase the config repository, and never force-push it. Other machines already have its commits.
 - Edit an own skill in place and leave the commit to sync. A skill listed in the manifest (`sync.manifest` in `rig.yaml`, by default `common/agents/upstream-skills.json`) is copied from another repository, and sync never commits it. Never edit the copy without its manifest entry: change the skill in its source repository, then copy it here again and update the manifest in the same commit.
 - Run `aqt-rig apply --dry-run` to see what apply would change. Run `aqt-rig apply --overwrite <file>` only when the owner asks for that file. It replaces an app's edits with the template.
+- When apply reports a path as in the way (a link into another folder, a real file or a real folder), leave it. Only the owner can replace it, by answering the question `aqt-rig apply` asks in a terminal.
 - Shared secrets live in `secrets.sops.json`, typed in `.env.schema`. Never read, print or write their values. To add one, declare it in `.env.schema` and ask the owner to run `aqt-rig secret set <name>`. Run `aqt-rig secret check` after changing templates or the schema. When sync stops as `conflict` on `secrets.sops.json`, keep one side with `git checkout --ours` or `--theirs` and ask the owner to set the other side's values again.
 - Run `aqt-rig upgrade` only when the owner asks. `aqt-rig upgrade --dry-run` is always safe. Only the timer's sync upgrades; an `aqt-rig sync` you run does not. `aqt-rig sync --dry-run` says whether an upgrade is due.
 

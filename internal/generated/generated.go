@@ -1,5 +1,5 @@
-// Package generated renders templates into out/ in the repo, which the home folder links to,
-// without losing what an app wrote into the file since the last render.
+// Package generated renders templates into files in the home folder without losing what an app
+// wrote into a file since the last render.
 //
 // Each file has three versions: the base (what the template rendered to last time, kept in the
 // state), the live file, and the template rendered now. The base is always a rendering, never a
@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -20,9 +19,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/template"
 )
-
-// OutDir is the folder in the repo that generated files render into.
-const OutDir = "out"
 
 // State is how a generated file compares to its base and its template.
 type State int
@@ -51,19 +47,22 @@ const (
 	BrokenTemplate
 	// Unreadable: the live file or the base cannot be read. The file is kept, and the run fails.
 	Unreadable
+	// InTheWay: a link to somewhere else or a folder is at the target. It is kept until someone
+	// at a terminal agrees to replace it.
+	InTheWay
 )
 
 // File is one generated file of a plan.
 type File struct {
-	// Target is where the home folder links from, as the config writes it.
+	// Target is the file in the home folder, as the config writes it.
 	Target string
-	// Name is the file's name in out/, derived from Target.
+	// Name names the file's stored base, derived from Target.
 	Name     string
 	Template string
 }
 
-// OutputName names a file after where it links, so ~/.claude/settings.json renders to
-// out/claude-settings.json.
+// OutputName names a file after its target, so the base of ~/.claude/settings.json is stored
+// as claude-settings.json.
 func OutputName(target string) string {
 	parts := strings.Split(path.Clean(strings.TrimPrefix(target, "~/")), "/")
 	for i, part := range parts {
@@ -85,7 +84,7 @@ func Files(plan config.Plan) []File {
 type Outcome struct {
 	File
 	State State
-	// Content is written to out/ when Write is set.
+	// Content is written to the target when Write is set.
 	Content string
 	Write   bool
 	// Base is remembered when SetBase is set. Secret says the template uses a secret value, or
@@ -96,9 +95,8 @@ type Outcome struct {
 	// Conflicts are the JSON keys both the app and the template changed; the app's value stays.
 	Conflicts []string
 	Missing   []string
-	// Adopt is a real file an app put in place of the home folder's link. It is moved into out/
-	// and treated as the live version.
-	Adopt string
+	// Found is what was at the target: a link that the file replaces, or what is in the way.
+	Found links.Found
 	Err   error
 }
 
@@ -117,6 +115,41 @@ type Env struct {
 	Overwrite map[string]bool
 	// Recorded are the home folder paths of links apply made before.
 	Recorded map[string]bool
+	// Replace are the targets where someone agreed to replace what is in the way, with what
+	// they saw there. Anything else found there later stays in the way.
+	Replace map[string]links.Found
+}
+
+// inTheWay says whether what is at a target stays until someone agrees to replace it.
+func inTheWay(found links.Found) bool {
+	switch found.Kind {
+	case links.OtherLink, links.RealFolder:
+		return true
+	case links.Nothing, links.Replaceable, links.RealFile:
+	}
+	return false
+}
+
+// InTheWayOf lists the targets where something is in the way of a file, with what it is.
+func InTheWayOf(env Env, files []File) []links.Entry {
+	var found []links.Entry
+	for _, file := range files {
+		path := config.ExpandHome(file.Target, env.Home)
+		if f := links.Inspect(path, env.Repo, env.Recorded); inTheWay(f) {
+			found = append(found, links.Entry{Action: links.InTheWay, Target: file.Target, Path: path, Found: f})
+		}
+	}
+	return found
+}
+
+// inspect says what is at a file's target. What someone agreed to replace counts as nothing.
+func inspect(env Env, file File) (string, links.Found) {
+	path := config.ExpandHome(file.Target, env.Home)
+	found := links.Inspect(path, env.Repo, env.Recorded)
+	if inTheWay(found) && approved(env, path, found) {
+		return path, links.Found{Kind: links.Nothing}
+	}
+	return path, found
 }
 
 // Plan decides what happens to each file. It writes nothing.
@@ -128,7 +161,16 @@ func Plan(env Env, files []File) []Outcome {
 	return outcomes
 }
 
+func approved(env Env, path string, found links.Found) bool {
+	seen, ok := env.Replace[path]
+	return ok && seen == found
+}
+
 func plan(env Env, file File) Outcome {
+	path, found := inspect(env, file)
+	if inTheWay(found) {
+		return Outcome{File: file, State: InTheWay, Found: found}
+	}
 	text, err := template.ReadFile(file.Template)
 	if err != nil {
 		return Outcome{File: file, State: BrokenTemplate, Err: err}
@@ -140,14 +182,13 @@ func plan(env Env, file File) Outcome {
 	case len(missing) > 0:
 		return Outcome{File: file, State: NeedsValues, Missing: missing}
 	}
-	path, adopt := livePath(env, file)
-	live, hasLive, err := read(path)
+	live, hasLive, err := readLive(env, path, found)
 	if err != nil {
-		return Outcome{File: file, Adopt: adopt, State: Unreadable, Err: err}
+		return Outcome{File: file, Found: found, State: Unreadable, Err: err}
 	}
 	base, hasBase, err := env.Store.Base(file.Name)
 	if err != nil {
-		return Outcome{File: file, Adopt: adopt, State: Unreadable, Err: err}
+		return Outcome{File: file, Found: found, State: Unreadable, Err: err}
 	}
 	out := Decide(Input{
 		JSON:      strings.HasSuffix(file.Target, ".json"),
@@ -158,19 +199,30 @@ func plan(env Env, file File) Outcome {
 		HasBase:   hasBase,
 		Overwrite: env.Overwrite[file.Name],
 	})
-	out.File, out.Adopt = file, adopt
+	out.File, out.Found = file, found
 	out.Secret = usesSecret(env, text) || out.State == Merged && env.Store.BaseHeldSecret(file.Name)
+	// A link the file replaces, such as one into the repo's old out/ folder, holds the live
+	// version: it becomes a real file with that content, whatever the rules decided.
+	if found.Kind == links.Replaceable && hasLive && !out.Write && out.Err == nil {
+		out.Content, out.Write = live, true
+	}
 	return out
 }
 
-// livePath is the file in out/, unless an app replaced a link apply made in the home folder
-// with a real file. Then that file is the live version, and also returned as the one to adopt.
-func livePath(env Env, file File) (string, string) {
-	home := config.ExpandHome(file.Target, env.Home)
-	if info, err := os.Lstat(home); err == nil && !links.IsLink(info) && info.Mode().IsRegular() && env.Recorded[home] {
-		return home, home
+// readLive reads the live version at a target. A link the file replaces holds it only while
+// it points into the repo; one aqt-rig recorded that now points elsewhere holds none, and so
+// does what someone agreed to replace.
+func readLive(env Env, path string, found links.Found) (string, bool, error) {
+	switch found.Kind {
+	case links.Nothing:
+		return "", false, nil
+	case links.Replaceable:
+		if !links.Within(found.Target, links.Canonical(env.Repo)) {
+			return "", false, nil
+		}
+	case links.RealFile, links.OtherLink, links.RealFolder:
 	}
-	return filepath.Join(env.Repo, OutDir, file.Name), ""
+	return read(path)
 }
 
 func read(path string) (string, bool, error) {
@@ -267,37 +319,45 @@ func (in Input) merge() Outcome {
 	return outcome
 }
 
-// Execute carries out the outcomes: it moves adopted files into out/, writes files and
-// remembers bases. A failure is recorded on the outcome.
-func Execute(repo string, store state.Store, outcomes []Outcome) []Outcome {
+// Execute carries out the outcomes: it writes files to their targets, replacing what someone
+// agreed to replace, and remembers bases. A failure is recorded on the outcome.
+func Execute(env Env, outcomes []Outcome) []Outcome {
 	done := make([]Outcome, 0, len(outcomes))
 	for _, o := range outcomes {
 		if o.Err == nil {
-			o.Err = execute(filepath.Join(repo, OutDir, o.Name), store, o)
+			o.Err = execute(env, o)
+		}
+		var blocked *inTheWayError
+		if errors.As(o.Err, &blocked) {
+			o.State, o.Found, o.Write, o.Err = InTheWay, blocked.found, false, nil
 		}
 		done = append(done, o)
 	}
 	return done
 }
 
-func execute(dest string, store state.Store, o Outcome) error {
-	if o.Adopt != "" || o.Write {
-		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
-			return err
-		}
-	}
-	if o.Adopt != "" {
-		if err := os.Rename(o.Adopt, dest); err != nil {
-			return fmt.Errorf("move %s into %s: %w", o.Adopt, OutDir, err)
-		}
-	}
+// inTheWayError is something found in the way at write time that the yes did not cover.
+type inTheWayError struct{ found links.Found }
+
+func (e *inTheWayError) Error() string { return e.found.String() + " is in the way" }
+
+func execute(env Env, o Outcome) error {
 	if o.Write {
+		dest := config.ExpandHome(o.Target, env.Home)
+		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) {
+			if !approved(env, dest, found) {
+				return &inTheWayError{found}
+			}
+			if err := links.Remove(dest, found); err != nil {
+				return err
+			}
+		}
 		if err := state.WriteFile(dest, []byte(o.Content)); err != nil {
 			return err
 		}
 	}
 	if o.SetBase {
-		return store.SetBase(o.Name, o.Base, o.Secret)
+		return env.Store.SetBase(o.Name, o.Base, o.Secret)
 	}
 	return nil
 }

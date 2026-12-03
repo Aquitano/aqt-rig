@@ -12,7 +12,6 @@ import (
 
 func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
-	out := filepath.Join(repo, generated.OutDir)
 	write := func(path, text string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -33,7 +32,7 @@ func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 		template := filepath.Join(repo, f.name+".template")
 		write(template, f.template)
 		if f.live != "" {
-			write(filepath.Join(out, f.name), f.live)
+			write(filepath.Join(home, "."+f.name), f.live)
 		}
 		files = append(files, generated.File{Target: "~/." + f.name, Name: f.name, Template: template})
 	}
@@ -58,7 +57,7 @@ func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 	if npmrc := got["npmrc"]; !npmrc.Hidden || npmrc.Diff != "" {
 		t.Errorf("a file with a secret showed its diff: %+v", npmrc)
 	}
-	if _, err := os.Stat(filepath.Join(out, "bunfig.toml")); err == nil {
+	if _, err := os.Stat(filepath.Join(home, ".bunfig.toml")); err == nil {
 		t.Error("compare wrote a file")
 	}
 }
@@ -71,7 +70,7 @@ func TestASecretRemovedFromTemplateAndValuesStaysHidden(t *testing.T) {
 	}
 	files := []generated.File{{Target: "~/.settings", Name: "settings", Template: template}}
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}}
-	generated.Execute(repo, env.Store, generated.Plan(env, files))
+	generated.Execute(env, generated.Plan(env, files))
 	if err := os.WriteFile(template, []byte("token is no longer needed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +82,7 @@ func TestASecretRemovedFromTemplateAndValuesStaysHidden(t *testing.T) {
 
 func TestAMergeThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
-	template, live := filepath.Join(repo, "settings.template"), filepath.Join(repo, generated.OutDir, "settings.json")
+	template, live := filepath.Join(repo, "settings.template"), filepath.Join(home, ".settings.json")
 	write := func(path, text string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
@@ -93,11 +92,11 @@ func TestAMergeThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
 	files := []generated.File{{Target: "~/.settings.json", Name: "settings.json", Template: template}}
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}}
 	write(template, `{"token": "{{ service_token }}", "theme": "light"}`)
-	generated.Execute(repo, env.Store, generated.Plan(env, files))
+	generated.Execute(env, generated.Plan(env, files))
 	write(live, `{"token": "Bearer fixture-old-token", "theme": "light"}`)
 	write(template, `{"theme": "dark"}`)
 	env.Variables = nil
-	if o := generated.Execute(repo, env.Store, generated.Plan(env, files))[0]; o.State != generated.Merged || o.Err != nil {
+	if o := generated.Execute(env, generated.Plan(env, files))[0]; o.State != generated.Merged || o.Err != nil {
 		t.Fatalf("outcome = %+v", o)
 	}
 	if c := generated.Compare(env, files, nil)[0]; !c.Hidden || strings.Contains(c.Diff, "fixture-old-token") {
@@ -111,10 +110,7 @@ func TestAFileWithAnOldSecretHidesItsDiff(t *testing.T) {
 	if err := os.WriteFile(template, []byte("token={{ npm_auth_token|none }}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(repo, generated.OutDir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, generated.OutDir, "npmrc"), []byte("token=old-token\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte("token=old-token\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home)}

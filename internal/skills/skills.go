@@ -1,5 +1,5 @@
-// Package skills links each shared skill into each agent's skills folder, one link per skill,
-// and leaves the agents' own skills alone.
+// Package skills decides which shared skill is linked into which agent's skills folder, one
+// link per skill, and leaves the agents' own skills alone. Package links makes the links.
 package skills
 
 import (
@@ -20,8 +20,6 @@ const (
 	Source = "common/agents/skills"
 	// ProfilesFile says which skills each agent leaves out and which need a command.
 	ProfilesFile = "common/agents/skill-profiles.json"
-	// synced is the folder Claude's own skill sync writes into the shared folder.
-	synced = "synced"
 )
 
 // Profiles is skill-profiles.json: per agent the skill name patterns it leaves out, and the
@@ -81,17 +79,12 @@ func loadProfiles(repo string) (Profiles, error) {
 type Status int
 
 const (
-	// Link makes a link that is missing.
+	// Link asks package links for a link from the agent's folder to the skill.
 	Link Status = iota
-	// Linked is a link already in place.
-	Linked
 	// Excluded is a skill the agent's profile leaves out.
 	Excluded
 	// CommandMissing is a skill whose required command is not on the tool path.
 	CommandMissing
-	// InTheWay is a real folder, or a link to somewhere else, where the link should go.
-	// It is reported and never replaced.
-	InTheWay
 )
 
 type Skill struct {
@@ -100,7 +93,6 @@ type Skill struct {
 	// Command is the missing command for CommandMissing.
 	Command string
 	Path    string
-	Source  string
 }
 
 // Removal is a link in an agent's folder that is stale (to a skill the agent no longer gets)
@@ -113,25 +105,37 @@ type Removal struct {
 type Agent struct {
 	Name string
 	Dir  string
-	// FolderLink is the old layout, where the agent's whole skills folder linked to the shared
-	// one. Apply turns it into a real folder.
-	FolderLink bool
-	// Blocked is a skills folder that links somewhere else; nothing is linked for this agent.
-	Blocked  bool
-	Skills   []Skill
-	Removals []Removal
-}
-
-// Synced moves the folder Claude's skill sync wrote into the shared folder to Claude's own.
-type Synced struct {
-	From    string
-	To      string
-	Blocked bool
+	// Blocked is a skills folder that is itself a link, to LinkTarget; nothing is linked for
+	// this agent.
+	Blocked    bool
+	LinkTarget string
+	Skills     []Skill
+	Removals   []Removal
 }
 
 type Plan struct {
 	Agents []Agent
-	Synced *Synced
+}
+
+// Wants are the links the plan asks for, as package links takes them.
+func (p Plan) Wants(home string) []links.Want {
+	var wants []links.Want
+	for _, agent := range p.Agents {
+		for _, skill := range agent.Skills {
+			if skill.Status == Link {
+				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(Source, skill.Name)})
+			}
+		}
+	}
+	return wants
+}
+
+// Display is a path as people read it: ~/.claude/skills/alpha.
+func Display(p, home string) string {
+	if rel, err := filepath.Rel(home, p); err == nil && filepath.IsLocal(rel) {
+		return "~/" + filepath.ToSlash(rel)
+	}
+	return p
 }
 
 // Plan decides, for each agent and each skill, whether it is linked and why not. It changes nothing.
@@ -160,10 +164,6 @@ func MakePlan(home, repo string, profiles Profiles, found func(command string) b
 	for _, name := range agents {
 		plan.Agents = append(plan.Agents, planAgent(name, agentDir(home, name), source, names, profiles.Exclude[name], missing, managed))
 	}
-	if from := filepath.Join(source, synced); links.Exists(from) && profiles.Exclude["claude"] != nil {
-		to := filepath.Join(agentDir(home, "claude"), synced)
-		plan.Synced = &Synced{From: from, To: to, Blocked: links.Exists(to)}
-	}
 	return plan, nil
 }
 
@@ -188,11 +188,8 @@ func skillNames(source string) ([]string, error) {
 func planAgent(name, dir, source string, skills, exclude []string, missing map[string]string, managed []string) Agent {
 	agent := Agent{Name: name, Dir: dir}
 	if target, ok := links.Target(dir); ok {
-		if !links.SamePath(links.Canonical(target), source) {
-			agent.Blocked = true
-			return agent
-		}
-		agent.FolderLink = true
+		agent.Blocked, agent.LinkTarget = true, target
+		return agent
 	}
 	selected := map[string]bool{}
 	for _, skill := range skills {
@@ -200,42 +197,20 @@ func planAgent(name, dir, source string, skills, exclude []string, missing map[s
 			selected[skill] = true
 		}
 	}
-	if !agent.FolderLink {
-		agent.Removals = removals(dir, source, selected, managed)
-	}
+	agent.Removals = removals(dir, source, selected, managed)
 	for _, skill := range skills {
-		entry := Skill{Name: skill, Path: filepath.Join(dir, skill), Source: filepath.Join(source, skill)}
-		removed := slices.ContainsFunc(agent.Removals, func(r Removal) bool { return r.Path == entry.Path })
+		entry := Skill{Name: skill, Path: filepath.Join(dir, skill)}
 		switch command, gone := missing[skill]; {
 		case gone:
 			entry.Status, entry.Command = CommandMissing, command
 		case !selected[skill]:
 			entry.Status = Excluded
-		case agent.FolderLink || removed || !links.Exists(entry.Path):
-			entry.Status = Link
 		default:
-			var dead bool
-			entry.Status, dead = existing(entry)
-			if dead {
-				agent.Removals = append(agent.Removals, Removal{Path: entry.Path, Dangling: true})
-			}
+			entry.Status = Link
 		}
 		agent.Skills = append(agent.Skills, entry)
 	}
 	return agent
-}
-
-// existing judges what is already at a skill's path. A dead link is removed and replaced.
-func existing(skill Skill) (Status, bool) {
-	target, isLink := links.Target(skill.Path)
-	_, statErr := os.Stat(skill.Path)
-	switch {
-	case isLink && statErr != nil:
-		return Link, true
-	case isLink && links.SamePath(links.Canonical(target), skill.Source):
-		return Linked, false
-	}
-	return InTheWay, false
 }
 
 func excluded(skill string, patterns []string) bool {
@@ -256,13 +231,13 @@ func removals(dir, source string, selected map[string]bool, managed []string) []
 	for _, entry := range entries {
 		entryPath := filepath.Join(dir, entry.Name())
 		target, isLink := links.Target(entryPath)
-		if !isLink {
+		if !isLink || selected[entry.Name()] {
 			continue
 		}
 		into := filepath.Dir(target)
 		_, statErr := os.Stat(entryPath)
 		dangling := statErr != nil && slices.ContainsFunc(managed, func(m string) bool { return links.SamePath(into, m) })
-		stale := links.SamePath(into, source) && !selected[entry.Name()]
+		stale := links.SamePath(into, source)
 		if stale || dangling {
 			found = append(found, Removal{Path: entryPath, Dangling: dangling})
 		}
@@ -270,33 +245,14 @@ func removals(dir, source string, selected map[string]bool, managed []string) []
 	return found
 }
 
-// Execute carries out a plan and returns what failed. A blocked agent or skill is left alone.
-func Execute(plan Plan) []error {
+// Prune removes the links of skills an agent no longer gets and returns what failed. Package
+// links makes the links the plan wants.
+func Prune(plan Plan) []error {
 	var errs []error
-	fail := func(err error, format string, args ...any) {
-		if err != nil {
-			errs = append(errs, fmt.Errorf(format+": %w", append(args, err)...))
-		}
-	}
-	for _, agent := range plan.Agents {
-		if agent.Blocked {
-			continue
-		}
-		if agent.FolderLink {
-			fail(os.Remove(agent.Dir), "remove the folder link %s", agent.Dir)
-		}
-		fail(os.MkdirAll(agent.Dir, 0o750), "create %s", agent.Dir)
-	}
-	if s := plan.Synced; s != nil && !s.Blocked {
-		fail(os.Rename(s.From, s.To), "move %s to %s", s.From, s.To)
-	}
 	for _, agent := range plan.Agents {
 		for _, r := range agent.Removals {
-			fail(os.Remove(r.Path), "remove %s", r.Path)
-		}
-		for _, skill := range agent.Skills {
-			if skill.Status == Link {
-				fail(links.Make(skill.Path, skill.Source), "link %s", skill.Path)
+			if err := os.Remove(r.Path); err != nil {
+				errs = append(errs, fmt.Errorf("remove %s: %w", r.Path, err))
 			}
 		}
 	}

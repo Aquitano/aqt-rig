@@ -1,5 +1,5 @@
-// Package apply makes a machine match the checkout as it is: install steps, generated files,
-// links, skill links, after-link steps, in that order.
+// Package apply makes a machine match the checkout as it is: install steps, links, skill links,
+// after-link steps, generated files, in that order.
 package apply
 
 import (
@@ -15,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
@@ -90,7 +91,9 @@ type run struct {
 	variables map[string]string
 	shared    secrets.Shared
 	overwrite map[string]bool
-	runner    steps.Runner
+	// replace are generated files' targets where someone agreed to replace what is in the way.
+	replace map[string]links.Found
+	runner  steps.Runner
 	// made are the links aqt-rig made, nil until the links phase ran. They replace the saved
 	// records only then, so a run that stops earlier keeps the records another run saved
 	// meanwhile.
@@ -102,7 +105,7 @@ type run struct {
 // or was interrupted, and is saved as the last apply's result; failures of single steps, files
 // or links are in the report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
-	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo)}
+	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Found{}}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
@@ -140,14 +143,16 @@ func (r *run) run() error {
 		if err := r.interrupted(); err != nil {
 			return err
 		}
-		phase()
+		if err := phase(); err != nil {
+			return err
+		}
 	}
 	return r.interrupted()
 }
 
 // prepare reads the plan and returns the phases to run. An unattended run that holds back runs
 // only the skill links.
-func (r *run) prepare() ([]func(), error) {
+func (r *run) prepare() ([]func() error, error) {
 	plan, loadErr := config.Load(r.env.Repo, r.env.Profile, r.env.OS)
 	held, err := r.heldBack(plan, loadErr)
 	switch {
@@ -155,8 +160,8 @@ func (r *run) prepare() ([]func(), error) {
 		return nil, err
 	case len(held) > 0:
 		r.report.HeldBack = held
-		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", joined(held)))
-		return []func(){r.skills}, nil
+		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", names.List(held)))
+		return []func() error{r.skillsOnly}, nil
 	case loadErr != nil:
 		return nil, loadErr
 	}
@@ -165,37 +170,111 @@ func (r *run) prepare() ([]func(), error) {
 		return nil, err
 	}
 	r.print(Info, "profile", fmt.Sprintf("%s on %s", plan.Profile, plan.OS))
-	if r.variables, err = r.readVariables(); err != nil {
-		return nil, err
-	}
 	r.runner = steps.Runner{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, Stdout: r.env.Stdout, Stderr: r.env.Stderr}
 	if r.opts.Unattended {
 		r.runner.Limits = steps.Unattended
 	}
-	return []func(){r.install, r.link, r.afterLink, r.ownSkills}, nil
+	return []func() error{r.install, r.link, r.afterLink, r.generate, r.ownSkills}, nil
 }
 
-func (r *run) install() {
+func (r *run) install() error {
 	r.steps(r.runner.Run(r.ctx, r.plan.Install, r.opts.DryRun))
+	return nil
 }
 
-// link writes generated files, links and skill links as one phase: they share work, such as an
-// app's file that moves into out/ and gets its link back, so an interrupt waits until all three
-// are done.
-func (r *run) link() {
-	outcomes := r.generated()
-	results := r.links(outcomes)
-	made := links.Made(results, r.before.Links)
+// link makes the config's links and the skill links as one phase, with one question for
+// everything in their way. The records of links at generated files' targets carry over to the
+// generate phase, which owns them. Skill links are never recorded.
+func (r *run) link() error {
+	recorded, carried := r.splitRecorded()
+	skillPlan := r.skillPlan()
+	wants := r.configWants()
+	if skillPlan != nil {
+		wants = append(wants, skillPlan.Wants(r.env.Home)...)
+	}
+	entries := r.planLinks(wants, true, recorded)
+	generatedInTheWay := generated.InTheWayOf(generated.Env{Repo: r.env.Repo, Home: r.env.Home, Recorded: r.before.LinkPaths()}, generated.Files(r.plan))
+	replace := r.replaceInTheWay(append(links.InTheWayOf(entries), generatedInTheWay...))
+	if err := r.interrupted(); err != nil {
+		return err
+	}
+	if replace {
+		for _, e := range generatedInTheWay {
+			r.replace[e.Path] = e.Found
+		}
+	}
+	files, skillLinks := splitSkills(r.executeLinks(entries, replace), skillPlan)
+	made := append(links.Made(files, recorded), carried...)
 	r.made = &made
-	r.skills()
+	r.reportLinks(files)
+	r.reportSkills(skillPlan, skillLinks)
+	return nil
 }
 
-func (r *run) afterLink() {
+func (r *run) afterLink() error {
 	if r.linkFailed {
 		r.print(Warn, "after", "after-link steps skipped, linking failed")
-		return
+		return nil
 	}
 	r.steps(r.runner.Run(r.ctx, r.plan.AfterLink, r.opts.DryRun))
+	return nil
+}
+
+// generate reads the values and writes the generated files to their targets. A recorded link
+// a file replaced, such as one into the old out/ folder, leaves the records.
+func (r *run) generate() error {
+	var err error
+	if r.variables, err = r.readVariables(); err != nil {
+		return err
+	}
+	if err := r.interrupted(); err != nil {
+		return err
+	}
+	r.generated()
+	targets := r.generatedPaths()
+	made := slices.DeleteFunc(slices.Clone(*r.made), func(link state.Link) bool {
+		_, isLink := links.Target(link.Path)
+		return targets[filepath.Clean(link.Path)] && !isLink
+	})
+	r.made = &made
+	return nil
+}
+
+// skillsOnly links skills and nothing else, and leaves the link records alone.
+func (r *run) skillsOnly() error {
+	skillPlan := r.skillPlan()
+	if skillPlan == nil {
+		return nil
+	}
+	_, skillLinks := splitSkills(r.executeLinks(r.planLinks(skillPlan.Wants(r.env.Home), false, nil), false), skillPlan)
+	r.reportSkills(skillPlan, skillLinks)
+	return nil
+}
+
+func (r *run) ownSkills() error {
+	r.remindOwnSkills()
+	return nil
+}
+
+// splitRecorded parts the recorded links into those at generated files' targets and the rest.
+func (r *run) splitRecorded() (rest, generated []state.Link) {
+	targets := r.generatedPaths()
+	for _, link := range r.before.Links {
+		if targets[filepath.Clean(link.Path)] {
+			generated = append(generated, link)
+		} else {
+			rest = append(rest, link)
+		}
+	}
+	return rest, generated
+}
+
+func (r *run) generatedPaths() map[string]bool {
+	paths := map[string]bool{}
+	for _, file := range generated.Files(r.plan) {
+		paths[filepath.Clean(config.ExpandHome(file.Target, r.env.Home))] = true
+	}
+	return paths
 }
 
 // interrupted is the error of a run whose context has ended, so the next phase does not start.
@@ -255,7 +334,7 @@ func (r *run) readVariables() (map[string]string, error) {
 	if len(missing) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
 		return variables, nil
 	}
-	r.print(Info, "values", "this machine needs "+joined(missing))
+	r.print(Info, "values", "this machine needs "+names.List(missing))
 	answers, err := values.Ask(r.ctx, r.env.Repo, missing, r.env.Prompter, r.env.Stdout)
 	if err != nil {
 		return nil, err

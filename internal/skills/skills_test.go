@@ -35,16 +35,42 @@ func (f *fixture) skill(t *testing.T, name string) {
 	}
 }
 
-func (f *fixture) apply(t *testing.T) skills.Plan {
+func (f *fixture) plan(t *testing.T) skills.Plan {
 	t.Helper()
 	plan, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if errs := skills.Execute(plan); len(errs) > 0 {
+	return plan
+}
+
+func (f *fixture) links(plan skills.Plan) []links.Entry {
+	return links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: plan.Wants(f.home)})
+}
+
+// apply prunes and links as apply does, and never replaces what is in the way.
+func (f *fixture) apply(t *testing.T) skills.Plan {
+	t.Helper()
+	plan := f.plan(t)
+	if errs := skills.Prune(plan); len(errs) > 0 {
 		t.Fatal(errs)
 	}
+	for _, r := range links.Execute(f.links(plan), false) {
+		if r.Failed() {
+			t.Fatalf("%s: %v", r.Target, r.Err)
+		}
+	}
 	return plan
+}
+
+func (f *fixture) action(t *testing.T, path string) links.Action {
+	t.Helper()
+	for _, e := range f.links(f.plan(t)) {
+		if e.Path == path {
+			return e.Action
+		}
+	}
+	return -1
 }
 
 func (f *fixture) link(agent, skill string) string {
@@ -60,7 +86,7 @@ func mkdir(t *testing.T, dir string) {
 
 func linksTo(path, target string) bool {
 	got, ok := links.Target(path)
-	return ok && links.SamePath(links.Canonical(got), target)
+	return ok && links.SamePath(links.Canonical(got), links.Canonical(target))
 }
 
 func status(plan skills.Plan, agent, skill string) skills.Status {
@@ -74,13 +100,10 @@ func status(plan skills.Plan, agent, skill string) skills.Status {
 	return -1
 }
 
-func TestLinksEachSkillAndReplacesTheOldFolderLink(t *testing.T) {
+func TestLinksEachSkill(t *testing.T) {
 	f := setup(t)
-	mkdir(t, filepath.Join(f.home, ".agents"))
+	mkdir(t, filepath.Join(f.home, ".agents", "skills"))
 	mkdir(t, filepath.Join(f.home, ".claude", "skills"))
-	if err := os.Symlink(f.source, filepath.Join(f.home, ".agents", "skills")); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Symlink(filepath.Join(f.home, ".agents", "skills", "gone"), f.link("claude", "gone")); err != nil {
 		t.Fatal(err)
 	}
@@ -92,15 +115,11 @@ func TestLinksEachSkillAndReplacesTheOldFolderLink(t *testing.T) {
 			}
 		}
 	}
-	if _, isLink := links.Target(filepath.Join(f.home, ".agents", "skills")); isLink {
-		t.Error("the old folder link is still there")
-	}
 	if links.Exists(f.link("claude", "gone")) {
 		t.Error("a dangling link was kept")
 	}
-	again, _ := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false })
-	if s := status(again, "claude", "alpha"); s != skills.Linked {
-		t.Errorf("second plan says %v, want Linked", s)
+	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
+		t.Errorf("second plan says %v, want InPlace", a)
 	}
 }
 
@@ -116,9 +135,9 @@ func TestAHomeReachedThroughALinkWorksTheSame(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.profiles.Exclude["claude"] = []string{"beta"}
-	plan := f.apply(t)
-	if s := status(plan, "claude", "alpha"); s != skills.Linked {
-		t.Errorf("alpha: %v, want Linked", s)
+	f.apply(t)
+	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
+		t.Errorf("alpha: %v, want InPlace", a)
 	}
 	if links.Exists(f.link("claude", "beta")) || links.Exists(f.link("agents", "gone")) {
 		t.Error("a stale or dangling link stayed")
@@ -162,8 +181,8 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	if s := status(plan, "claude", "gamma"); s != skills.Excluded {
 		t.Errorf("gamma for claude: %v, want Excluded", s)
 	}
-	if s := status(plan, "agents", "gamma"); s != skills.Linked {
-		t.Errorf("gamma for agents: %v, want Linked", s)
+	if s := status(plan, "agents", "gamma"); s != skills.Link {
+		t.Errorf("gamma for agents: %v, want Link", s)
 	}
 	for _, path := range []string{f.link("agents", "alpha"), f.link("claude", "alpha"), f.link("agents", "beta"), f.link("claude", "gamma")} {
 		if links.Exists(path) {
@@ -175,35 +194,29 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	}
 }
 
-func TestARealFolderInTheWayIsReportedNeverReplaced(t *testing.T) {
+func TestWhatIsInTheWayOfASkillLinkIsLeftToPackageLinks(t *testing.T) {
 	f := setup(t)
+	old := t.TempDir()
+	mkdir(t, filepath.Join(old, "alpha"))
 	mkdir(t, f.link("claude", "alpha"))
+	mkdir(t, filepath.Join(f.home, ".agents", "skills"))
+	if err := os.Symlink(filepath.Join(old, "alpha"), f.link("agents", "alpha")); err != nil {
+		t.Fatal(err)
+	}
 	plan := f.apply(t)
-	if s := status(plan, "claude", "alpha"); s != skills.InTheWay {
-		t.Errorf("status %v, want InTheWay", s)
+	for _, agent := range []string{"agents", "claude"} {
+		if s := status(plan, agent, "alpha"); s != skills.Link {
+			t.Errorf("%s/alpha: %v, want Link", agent, s)
+		}
+		if a := f.action(t, f.link(agent, "alpha")); a != links.InTheWay {
+			t.Errorf("%s/alpha: %v, want InTheWay", agent, a)
+		}
 	}
-	if _, isLink := links.Target(f.link("claude", "alpha")); isLink {
-		t.Error("the local folder was replaced")
+	if linksTo(f.link("claude", "alpha"), filepath.Join(f.source, "alpha")) || !linksTo(f.link("agents", "alpha"), filepath.Join(old, "alpha")) {
+		t.Error("something in the way was replaced without a yes")
 	}
-	if !linksTo(f.link("claude", "beta"), filepath.Join(f.source, "beta")) || !linksTo(f.link("agents", "alpha"), filepath.Join(f.source, "alpha")) {
-		t.Error("one folder in the way stopped the other links")
-	}
-}
-
-func TestTheSyncedFolderMovesIntoClaudesSkills(t *testing.T) {
-	f := setup(t)
-	mkdir(t, filepath.Join(f.source, "synced", "note"))
-	plan := f.apply(t)
-	if plan.Synced == nil || plan.Synced.Blocked {
-		t.Fatalf("plan = %+v", plan.Synced)
-	}
-	if !links.Exists(filepath.Join(f.home, ".claude", "skills", "synced", "note")) || links.Exists(filepath.Join(f.source, "synced")) {
-		t.Error("synced did not move")
-	}
-	mkdir(t, filepath.Join(f.source, "synced"))
-	plan = f.apply(t)
-	if plan.Synced == nil || !plan.Synced.Blocked || !links.Exists(filepath.Join(f.source, "synced")) {
-		t.Errorf("a second synced folder was moved over the first: %+v", plan.Synced)
+	if !linksTo(f.link("claude", "beta"), filepath.Join(f.source, "beta")) {
+		t.Error("one path in the way stopped the other links")
 	}
 }
 
@@ -216,9 +229,8 @@ func TestAJunctionToTheSkillCountsAsLinked(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", f.link("claude", "alpha"), filepath.Join(f.source, "alpha")).CombinedOutput(); err != nil {
 		t.Fatalf("mklink: %v %s", err, out)
 	}
-	plan, _ := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false })
-	if s := status(plan, "claude", "alpha"); s != skills.Linked {
-		t.Errorf("status %v, want Linked", s)
+	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
+		t.Errorf("action %v, want InPlace", a)
 	}
 	f.profiles.Exclude["claude"] = []string{"alpha"}
 	f.apply(t)

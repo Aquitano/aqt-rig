@@ -137,8 +137,8 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 
 func TestDiffOfAFileWithASecretShowsNothingOfIt(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "out/npmrc", "token=an-old-value\n")
-	f.write(f.repo, "out/gitconfig", "[user]\n  name = someone else\n")
+	f.write(f.home, ".npmrc", "token=an-old-value\n")
+	f.write(f.home, ".gitconfig", "[user]\n  name = someone else\n")
 	f.run("--repo", f.repo, "diff")
 	output := f.out.String()
 	if strings.Contains(output, "s3cr3t-value") || strings.Contains(output, "an-old-value") {

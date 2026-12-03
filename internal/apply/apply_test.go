@@ -18,7 +18,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // machine is a home folder and a checkout, both temporary.
@@ -45,7 +44,7 @@ func newMachine(t *testing.T) *machine {
 link: {~/.tool.conf: tool.conf}
 generate: {~/.gitconfig: gitconfig.template, ~/.config/app/settings.json: settings.json.template}
 install: [{name: early, check: 'false', run: 'echo install >> "$HOME/log"'}]
-after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.gitconfig" && test -e "$HOME/.agents/skills/alpha" && echo after >> "$HOME/log"'}]
+after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.tool.conf" && test -e "$HOME/.agents/skills/alpha" && echo after >> "$HOME/log"'}]
 `)
 	m.write("extra/config.yaml", "link: {~/.extra.conf: extra.conf}\n")
 	m.write("extra/extra.conf", "extra\n")
@@ -137,13 +136,25 @@ func TestPhasesRunInOrder(t *testing.T) {
 		t.Fatalf("failed: %v\n%s", report.Failed, strings.Join(m.lines, "\n"))
 	}
 	if log := m.read("log"); log != "install\nafter\n" {
-		t.Errorf("log = %q; the after-link step must see the generated link and the skill link", log)
+		t.Errorf("log = %q; the after-link step must see the link and the skill link", log)
 	}
 	if m.read(".gitconfig") != "[user]\n  name = tester\n" || m.read(".tool.conf") != "tool\n" {
 		t.Errorf("gitconfig %q, tool.conf %q", m.read(".gitconfig"), m.read(".tool.conf"))
 	}
 	if !m.printed("link ~/.tool.conf: created") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestGeneratedFilesReadValuesThatAfterLinkStepsProvide(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	m.write("common/config.yaml", `generate: {~/.gitconfig: gitconfig.template}
+after-link: [{name: values, check: 'test -e "$DOTFILES/secrets.yaml"', run: 'echo "git_email: me@example.test" > "$DOTFILES/secrets.yaml"'}]
+`)
+	report := m.apply(apply.Options{})
+	if len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
+		t.Errorf("failed %v, gitconfig %q", report.Failed, m.read(".gitconfig"))
 	}
 }
 
@@ -164,7 +175,7 @@ func TestADryRunWritesNothing(t *testing.T) {
 	if after := snapshot(t, m.home); !reflect.DeepEqual(before, after) {
 		t.Error("an unattended dry run changed files")
 	}
-	for _, want := range []string{"early: would run", "gitconfig: would be created", "~/.gitconfig: would be created", "~/dead: dead link would be removed", "agents: 0 linked, 1 to link"} {
+	for _, want := range []string{"early: would run", "gitconfig: would be created", "~/dead: dead link would be removed", "agents: 0 linked, 1 to link"} {
 		if !m.printed(want) {
 			t.Errorf("the plan does not say %q:\n%s", want, strings.Join(m.lines, "\n"))
 		}
@@ -190,22 +201,75 @@ func TestAFailedStepDoesNotStopTheOthersAndIsRecorded(t *testing.T) {
 	}
 }
 
-func TestAnAppsRealFileIsMovedIntoOutAndTheLinkRestored(t *testing.T) {
+func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	m := newMachine(t)
-	m.apply(apply.Options{})
-	home := filepath.Join(m.home, ".gitconfig")
-	if err := os.Remove(home); err != nil {
+	old := t.TempDir()
+	for file, text := range map[string]string{"tool.conf": "old\n", "out/gitconfig": "[user]\n  name = old\n", "skills/alpha/SKILL.md": "# old alpha\n"} {
+		path := filepath.Join(old, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.write("out/config-app-settings.json", `{"model": "opus", "theme": "light"}`)
+	paths := map[string]string{
+		".tool.conf":                filepath.Join(old, "tool.conf"),
+		".gitconfig":                filepath.Join(old, "out", "gitconfig"),
+		".claude/skills/alpha":      filepath.Join(old, "skills", "alpha"),
+		".config/app/settings.json": filepath.Join(m.repo, "out", "config-app-settings.json"),
+	}
+	for path, target := range paths {
+		path = filepath.Join(m.home, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settingsPath := filepath.Join(m.home, ".config", "app", "settings.json")
+	store := state.Open(m.home)
+	if err := store.SetBase("config-app-settings.json", settings, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(home, []byte("written by an app\n"), 0o644); err != nil {
+	if err := store.Update(func(st *state.State) {
+		st.Links = []state.Link{{Path: settingsPath, Source: paths[".config/app/settings.json"]}}
+	}); err != nil {
 		t.Fatal(err)
 	}
-	report := m.apply(apply.Options{})
-	if _, isLink := links.Target(home); !isLink || m.read(".gitconfig") != "written by an app\n" || len(report.Failed) > 0 {
-		t.Errorf("link restored %v, content %q, failed %v", isLink, m.read(".gitconfig"), report.Failed)
+	before := snapshot(t, old)
+
+	report := m.apply(apply.Options{DryRun: true})
+	if len(report.Failed) > 0 || !m.printed("file gitconfig: a link to ") || !m.printed("would replace the link to ") {
+		t.Errorf("dry run: failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
 	}
-	if !m.printed("gitconfig: changed by an app, kept") {
+
+	env := m.env("main")
+	yes := &confirmer{}
+	env.Prompter = yes
+	report, err := apply.Run(context.Background(), env, apply.Options{})
+	if err != nil || len(report.Failed) > 0 {
+		t.Fatalf("%v, failed %v:\n%s", err, report.Failed, strings.Join(m.lines, "\n"))
+	}
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "3 paths are in the way") {
+		t.Errorf("questions: %q", yes.asked)
+	}
+	if m.read(".gitconfig") != "[user]\n  name = tester\n" || m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" {
+		t.Errorf("gitconfig %q, tool.conf %q", m.read(".gitconfig"), m.read(".tool.conf"))
+	}
+	if _, isLink := links.Target(settingsPath); isLink || m.read(".config/app/settings.json") != `{"model": "opus", "theme": "light"}` {
+		t.Errorf("the link into out/ did not become the app's file: %q", m.read(".config/app/settings.json"))
+	}
+	if !m.printed("config-app-settings.json: changed by an app, kept; replaced the link to ") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+	if st, _ := store.Load(); st.LinkPaths()[settingsPath] || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
+		t.Errorf("records after the cutover: %v", st.Links)
+	}
+	if after := snapshot(t, old); !reflect.DeepEqual(before, after) {
+		t.Error("the cutover changed the old checkout")
 	}
 }
 
@@ -243,11 +307,134 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	if !slices.Contains(report.Failed, "gitconfig") {
 		t.Errorf("a file waiting for a value did not fail: %v", report.Failed)
 	}
-	if m.read(".tool.conf") != "mine\n" || !slices.Contains(report.Failed, "~/.tool.conf") {
+	if m.read(".tool.conf") != "mine\n" || slices.Contains(report.Failed, "~/.tool.conf") {
 		t.Errorf("file %q, failed %v", m.read(".tool.conf"), report.Failed)
 	}
-	if fileExists(filepath.Join(m.home, "log")) && strings.Contains(m.read("log"), "after") {
-		t.Error("after-link steps ran although linking failed")
+	if !m.printed("~/.tool.conf: a real file is in the way, kept") {
+		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// confirmer answers every question with yes and keeps them.
+func TestTheQuestionNamesEveryRealFolderAYesDeletes(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	skillNames := []string{"alpha", "beta", "gamma", "delta", "epsilon"}
+	for _, name := range skillNames {
+		m.write("common/agents/skills/"+name+"/SKILL.md", "# "+name+"\n")
+		if err := os.MkdirAll(filepath.Join(m.home, ".claude", "skills", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.commitAll()
+	env := m.env("main")
+	no := &confirmer{}
+	env.Prompter = no
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(no.asked) != 1 {
+		t.Fatalf("questions: %q", no.asked)
+	}
+	_, deletes, _ := strings.Cut(no.asked[0], "Replacing deletes")
+	for _, name := range skillNames {
+		if !strings.Contains(deletes, "~/.claude/skills/"+name+" (a real folder)") {
+			t.Errorf("%s is not named among what a yes deletes: %q", name, no.asked[0])
+		}
+	}
+}
+
+type confirmer struct{ asked []string }
+
+func (c *confirmer) ReadLine(context.Context, string) (string, error) { return "", io.EOF }
+
+func (c *confirmer) ReadSecret(context.Context, string) (string, error) { return "", io.EOF }
+
+func (c *confirmer) Confirm(_ context.Context, question string) (bool, error) {
+	c.asked = append(c.asked, question)
+	return true, nil
+}
+
+func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	skillNames := []string{"alpha", "beta", "gamma", "delta"}
+	for _, name := range skillNames[1:] {
+		m.write("common/agents/skills/"+name+"/SKILL.md", "# "+name+"\n")
+	}
+	m.commitAll()
+	old := t.TempDir()
+	files := []string{"tool.conf"}
+	paths := map[string]string{".tool.conf": "tool.conf"}
+	for _, name := range skillNames {
+		files = append(files, "skills/"+name+"/SKILL.md")
+		paths[".claude/skills/"+name] = "skills/" + name
+		if name != "delta" {
+			paths[".agents/skills/"+name] = "skills/" + name
+		}
+	}
+	for _, file := range files {
+		path := filepath.Join(old, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, target := range paths {
+		path = filepath.Join(m.home, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(old, filepath.FromSlash(target)), path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(m.home, ".agents", "skills", "delta"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, old)
+
+	report := m.apply(apply.Options{DryRun: true})
+	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("claude: in the way, kept: alpha (a link to ") || !m.printed("agents: in the way, kept: delta (a real folder), alpha (a link to ") {
+		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
+	}
+	report = m.apply(apply.Options{Unattended: true})
+	if len(report.Failed) > 0 || m.read(".tool.conf") != "old\n" {
+		t.Errorf("unattended: failed %v, tool.conf %q", report.Failed, m.read(".tool.conf"))
+	}
+
+	env := m.env("main")
+	yes := &confirmer{}
+	env.Prompter = yes
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(yes.asked) != 1 || !strings.HasPrefix(yes.asked[0], "9 paths are in the way: ~/.agents/skills/delta (a real folder), ") || !strings.Contains(yes.asked[0], "deletes 1 real file or folder: ~/.agents/skills/delta (a real folder).") {
+		t.Errorf("questions: %q", yes.asked)
+	}
+	if m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" || m.read(".agents/skills/delta/SKILL.md") != "# delta\n" {
+		t.Error("what was in the way was not replaced")
+	}
+	if after := snapshot(t, old); !reflect.DeepEqual(before, after) {
+		t.Error("replacing the links changed the folder they pointed into")
+	}
+}
+
+func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.write("common/settings.json.template", `{"model": "draft", "theme": "dark"}`)
+	report := m.apply(apply.Options{Unattended: true})
+	if len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	st, _ := state.Open(m.home).Load()
+	if m.read(".tool.conf") != "tool\n" || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
+		t.Errorf("tool.conf %q, records %v", m.read(".tool.conf"), st.Links)
 	}
 }
 
@@ -375,38 +562,6 @@ func TestAnInterruptedApplyStopsAtTheNextPhaseAndKeepsTheLinksItMade(t *testing.
 	}
 }
 
-func TestAnInterruptWhileAnAppsFileIsAdoptedStillRestoresItsLink(t *testing.T) {
-	m := newMachine(t)
-	m.apply(apply.Options{})
-	target := filepath.Join(m.home, ".config", "app", "settings.json")
-	if err := os.Remove(target); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(target, []byte(`{"theme": "light"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	env := m.env("main")
-	env.Print = func(_ apply.Level, label, _ string) {
-		if label == "file" {
-			cancel()
-		}
-	}
-	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
-		t.Error("an interrupted apply succeeded")
-	}
-	if got := m.read(".config/app/settings.json"); got != `{"theme": "light"}` {
-		t.Errorf("the app's file reads %q after the interrupt", got)
-	}
-	if st, _ := state.Open(m.home).Load(); st.Apply == nil || st.Apply.Error == "" {
-		t.Errorf("the interrupted apply was saved as %+v", st.Apply)
-	}
-	if strings.Count(m.read("log"), "after") != 1 {
-		t.Error("the interrupted apply ran the after-link steps")
-	}
-}
-
 func TestAnUnattendedRunInterruptedBeforeItHoldsBackLinksNoSkill(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
@@ -429,8 +584,10 @@ func TestAnUnattendedRunInterruptedBeforeItHoldsBackLinksNoSkill(t *testing.T) {
 	}
 }
 
-func TestAnApplyThatFailsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testing.T) {
+func TestAnApplyThatStopsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testing.T) {
 	m := newMachine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	env := m.env("main")
 	other := env
 	env.Print = func(_ apply.Level, label, _ string) {
@@ -438,11 +595,11 @@ func TestAnApplyThatFailsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testi
 			if _, err := apply.Run(context.Background(), other, apply.Options{}); err != nil {
 				t.Fatal(err)
 			}
-			m.write(values.File, "[not yaml")
+			cancel()
 		}
 	}
-	if _, err := apply.Run(context.Background(), env, apply.Options{}); err == nil {
-		t.Fatal("an apply with broken values succeeded")
+	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+		t.Fatal("an interrupted apply succeeded")
 	}
 	if st, _ := state.Open(m.home).Load(); len(st.Links) == 0 {
 		t.Error("the failed apply erased the link records the other apply saved")
@@ -453,7 +610,7 @@ func TestMissingValuesWithoutATerminalFailOnlyThatFile(t *testing.T) {
 	m := newMachine(t)
 	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
 	report := m.apply(apply.Options{})
-	if !slices.Contains(report.Failed, "gitconfig") || fileExists(filepath.Join(m.repo, "out", "gitconfig")) {
+	if !slices.Contains(report.Failed, "gitconfig") || fileExists(filepath.Join(m.home, ".gitconfig")) {
 		t.Errorf("failed %v", report.Failed)
 	}
 	if !strings.Contains(m.read(".config/app/settings.json"), "opus") {
@@ -517,12 +674,12 @@ func TestOverwriteNeedsAGeneratedFile(t *testing.T) {
 	if !errors.Is(err, apply.ErrUnknownFile) {
 		t.Errorf("error = %v", err)
 	}
-	if fileExists(filepath.Join(m.repo, "out")) {
+	if fileExists(filepath.Join(m.home, ".gitconfig")) {
 		t.Error("a run with a bad --overwrite changed something")
 	}
 	m.apply(apply.Options{})
 	m.write("common/gitconfig.template", "new\n")
-	if err := os.WriteFile(filepath.Join(m.repo, "out", "gitconfig"), []byte("app\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(m.home, ".gitconfig"), []byte("app\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m.apply(apply.Options{Overwrite: []string{"~/.gitconfig"}})
