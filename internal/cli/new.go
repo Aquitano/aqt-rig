@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -14,14 +16,31 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
+)
+
+// choices are what new asks at a terminal, or takes from flags.
+type choices struct {
+	format  string
+	install string
+	secrets string
+}
+
+const (
+	secretsSOPS = "sops"
+	secretsNone = "none"
 )
 
 func newCommand(sys *System, g *globals) *cobra.Command {
-	return &cobra.Command{
+	var c choices
+	cmd := &cobra.Command{
 		Use:   "new [<dir>]",
 		Short: "Start a config repository from the example",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := c.ask(cmd, sys); err != nil {
+				return err
+			}
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -32,7 +51,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
-			branch, err := writeExample(cmd.Context(), dir)
+			branch, err := writeExample(cmd.Context(), dir, c)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -46,11 +65,48 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&c.format, "config", "", "write the profiles in yaml or ts (default: ask at a terminal, else yaml)")
+	cmd.Flags().StringVar(&c.install, "runtime-install", "", "for ts: may mise install the runtime, auto, ask or never (default: ask at a terminal, else auto)")
+	cmd.Flags().StringVar(&c.secrets, "secrets", "", "where shared secrets come from, sops or none (default: ask at a terminal, else sops)")
+	return cmd
+}
+
+// ask fills in each choice no flag made, asking at a terminal and taking the default without
+// one, and refuses a value that is none of the choices.
+func (c *choices) ask(cmd *cobra.Command, sys *System) error {
+	for _, q := range []struct {
+		value    *string
+		question string
+		options  []string
+		skip     bool
+	}{
+		{&c.format, "Write the profiles in YAML or TypeScript", []string{string(config.YAML), string(config.TypeScript)}, false},
+		{&c.install, "May mise install the TypeScript runtime when a command needs it", []string{string(config.InstallAuto), string(config.InstallAsk), string(config.InstallNever)}, c.format == string(config.YAML)},
+		{&c.secrets, "Where do values every machine shares come from", []string{secretsSOPS, secretsNone}, false},
+	} {
+		if q.skip {
+			continue
+		}
+		if *q.value == "" && sys.Terminal && sys.Prompter != nil {
+			answer, err := sys.Prompter.ReadLine(cmd.Context(), fmt.Sprintf("%s? (%s) [%s] ", q.question, strings.Join(q.options, ", "), q.options[0]))
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			*q.value = strings.TrimSpace(answer)
+		}
+		if *q.value == "" {
+			*q.value = q.options[0]
+		}
+		if !slices.Contains(q.options, *q.value) {
+			return fmt.Errorf("%s is none of %s", *q.value, strings.Join(q.options, ", "))
+		}
+	}
+	return nil
 }
 
 // writeExample builds the example repository in a new folder next to dir and moves it into
 // place, so a failure removes only what it built. dir must be missing or an empty folder.
-func writeExample(ctx context.Context, dir string) (branch string, err error) {
+func writeExample(ctx context.Context, dir string, c choices) (branch string, err error) {
 	empty, err := emptyFolder(dir)
 	if err != nil {
 		return "", err
@@ -67,11 +123,18 @@ func writeExample(ctx context.Context, dir string) (branch string, err error) {
 			err = errors.Join(err, os.RemoveAll(build))
 		}
 	}()
-	example, err := fs.Sub(examples.ConfigRepo, "config-repo")
+	source := "config-repo"
+	if c.format == string(config.TypeScript) {
+		source = "config-repo-ts"
+	}
+	example, err := fs.Sub(examples.ConfigRepo, source)
 	if err != nil {
 		return "", err
 	}
 	if err := os.CopyFS(build, example); err != nil {
+		return "", err
+	}
+	if err := c.adjust(build); err != nil {
 		return "", err
 	}
 	rig, err := config.LoadRig(build)
@@ -139,4 +202,31 @@ func emptyFolder(dir string) (bool, error) {
 		return false, fmt.Errorf("%s is not empty; give a new or empty folder", dir)
 	}
 	return true, nil
+}
+
+// adjust writes the choices into the example: the install policy into rig.yaml, and without
+// shared secrets a .env.schema that loads no secrets.sops.json.
+func (c choices) adjust(build string) error {
+	if c.format == string(config.TypeScript) {
+		if err := replaceIn(filepath.Join(build, "rig.yaml"), "install: auto", "install: "+c.install); err != nil {
+			return err
+		}
+	}
+	if c.secrets == secretsNone {
+		return replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, "")
+	}
+	return nil
+}
+
+const sopsHeader = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
+
+func replaceIn(path, old, replacement string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(data), old) {
+		return fmt.Errorf("%s has no %q to replace", path, old)
+	}
+	return os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o600)
 }

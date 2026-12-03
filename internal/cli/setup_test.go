@@ -454,3 +454,24 @@ func TestNewFillsTheEmptyFolderItRunsIn(t *testing.T) {
 		t.Errorf("new left its build folder behind: %v", left)
 	}
 }
+
+func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts", "--runtime-install", "never", "--secrets", "none")
+	rig, err := os.ReadFile(filepath.Join(dir, "rig.yaml"))
+	if err != nil || !strings.Contains(string(rig), "install: never") {
+		t.Errorf("rig.yaml: %s %v", rig, err)
+	}
+	if schema, err := os.ReadFile(filepath.Join(dir, ".env.schema")); err != nil || strings.Contains(string(schema), "@setValuesBulk") {
+		t.Errorf(".env.schema: %s %v", schema, err)
+	}
+	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
+		t.Errorf("lock file: %v %v", status, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	out := f.expect(0, "--repo", dir, "apply", "--dry-run")
+	if !strings.Contains(out, "~/.editorconfig: would be created") || strings.Contains(out, "build") {
+		t.Errorf("apply --dry-run:\n%s", out)
+	}
+}
