@@ -206,10 +206,10 @@ jobs:
     env:
       AQT_RIG_REPO: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 `, o.release)
 	if o.format == config.TypeScript {
-		b.WriteString("      # Node and TypeScript as mise.toml pins them.\n      - uses: jdx/mise-action@v5.5.0\n")
+		b.WriteString("      # Node and TypeScript as mise.toml pins them.\n      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9\n")
 	}
 	fmt.Fprintf(&b, `      - name: Install aqt-rig %[1]s
         run: |
