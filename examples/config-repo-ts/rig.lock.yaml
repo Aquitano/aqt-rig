@@ -3,7 +3,7 @@
 generated:
   from: rig.ts
   format: 1
-  runtime: deno@2.9.8
+  runtime: node@26.14.0
   files:
     .rig/aqt-rig.ts: eb6163b509094438
     base/rig.ts: 791115533584a097

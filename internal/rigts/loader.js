@@ -1,10 +1,12 @@
-// aqt-rig runs this with Deno, reading it from standard input:
-//   deno run <permissions> - <repo URL> <entry URL> <URL of every file the entry imports>
-// It evaluates rig.ts and writes what its default export describes to standard output as JSON.
-// Anything rig.ts prints goes to standard error, so it never mixes with the result.
+// aqt-rig runs this with Node, reading it from standard input as an ES module:
+//   node --permission --allow-fs-read=<repo> --input-type=module - <repo URL> <entry URL>
+// It evaluates rig.ts and writes what its default export describes, and the files it loaded, to
+// standard output as JSON. Anything rig.ts prints goes to standard error.
 
-const [repo, ...files] = Deno.args;
-const stdout = Deno.stdout;
+import { registerHooks } from "node:module";
+
+const [repo, entryURL] = process.argv.slice(2);
+const stdout = process.stdout;
 const MODULE = Symbol.for("aqt-rig.module");
 const RIG = Symbol.for("aqt-rig.rig");
 
@@ -13,6 +15,29 @@ function refuse(what, hint = "") {
     throw new Error(`aqt-rig: rig.ts must give the same result on every machine and every run, so it cannot ${what}${hint}`);
   };
 }
+
+// Every file rig.ts loads, which the lock file hashes. Only TypeScript and JavaScript files and
+// JSON inside the repo load; a package, a URL, a built-in module and anything else is refused.
+const loaded = new Set();
+const allowed = /\.(ts|mts|js|mjs|json)$/;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith("node:") || !/^(\.{0,2}\/|file:)/.test(specifier)) {
+      throw new Error(`aqt-rig: rig.ts may import only files inside the repo, not ${specifier}`);
+    }
+    const inside = (url) => url.startsWith(repo) && !url.includes("/node_modules/") && allowed.test(new URL(url).pathname);
+    const refused = (url) => new Error(`aqt-rig: rig.ts may import only .ts, .js and .json files inside the repo, not ${url}`);
+    const wanted = new URL(specifier, context.parentURL ?? repo).href;
+    if (!inside(wanted)) throw refused(wanted);
+    const resolved = nextResolve(specifier, context);
+    if (!inside(resolved.url)) throw refused(resolved.url);
+    return resolved;
+  },
+  load(url, context, nextLoad) {
+    loaded.add(url);
+    return nextLoad(url, context);
+  },
+});
 
 const RealDate = Date;
 globalThis.Date = class Date extends RealDate {
@@ -24,32 +49,58 @@ globalThis.Date = class Date extends RealDate {
 };
 Date.parse = RealDate.parse;
 Date.UTC = RealDate.UTC;
+const environment = refuse("read the environment or the machine", "; declare a value that differs per machine in .env.schema and use it in a template");
+for (const name of ["process", "navigator"]) {
+  Object.defineProperty(globalThis, name, { get: environment, configurable: true });
+}
 performance.now = refuse("read the clock (performance.now())");
+Object.defineProperty(performance, "timeOrigin", { get: refuse("read the clock (performance.timeOrigin)") });
 Math.random = refuse("use Math.random()");
 crypto.getRandomValues = refuse("use crypto.getRandomValues()");
 crypto.randomUUID = refuse("use crypto.randomUUID()");
-const environment = refuse("read the environment", "; declare a value that differs per machine in .env.schema and use it in a template");
-Object.defineProperty(Deno, "env", { get: environment });
-Object.defineProperty(globalThis, "process", { get: environment, configurable: true });
-const network = refuse("use the network");
-for (const name of ["fetch", "WebSocket", "EventSource"]) globalThis[name] = network;
-const denied = {
-  "start other programs": ["Command"],
-  "use the network": ["connect", "connectTls", "listen", "listenTls", "resolveDns"],
-  "read or write files": [
-    "readFile", "readFileSync", "readTextFile", "readTextFileSync", "readDir", "readDirSync",
-    "writeFile", "writeFileSync", "writeTextFile", "writeTextFileSync", "open", "openSync", "create", "createSync",
-  ],
-};
-for (const [what, names] of Object.entries(denied)) {
-  const hint = what === "read or write files" ? "; import what it needs from a .ts file instead" : "";
-  for (const name of names) Object.defineProperty(Deno, name, { get: refuse(what, hint) });
+for (const name of ["fetch", "WebSocket", "EventSource"]) globalThis[name] = refuse("use the network");
+for (const name of ["setTimeout", "setInterval", "setImmediate"]) {
+  globalThis[name] = refuse(`wait for time to pass (${name})`);
 }
-Object.defineProperty(Deno, "stdout", { get: refuse("write to standard output", "; console.log prints to standard error") });
+
+// Intl and the toLocale methods default to the machine's locale and time zone, which Node on
+// Windows reads from the system rather than the environment. Every default becomes en-US and UTC.
+const LOCALE = "en-US";
+const ZONE = "UTC";
+const pinned = (locales) => locales ?? LOCALE;
+for (const name of ["DateTimeFormat", "NumberFormat", "Collator", "PluralRules", "RelativeTimeFormat", "ListFormat", "DisplayNames", "Segmenter", "DurationFormat"]) {
+  const Real = Intl[name];
+  if (!Real) continue;
+  const zoned = name === "DateTimeFormat";
+  const Pinned = function (locales, options) {
+    const opts = zoned ? { timeZone: ZONE, ...options } : options;
+    return new Real(pinned(locales), opts);
+  };
+  Pinned.prototype = Real.prototype;
+  Pinned.supportedLocalesOf = Real.supportedLocalesOf;
+  Intl[name] = Pinned;
+}
+const localeMethods = [
+  [Date.prototype, ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"], true],
+  [Number.prototype, ["toLocaleString"], false],
+  [BigInt.prototype, ["toLocaleString"], false],
+  [Array.prototype, ["toLocaleString"], false],
+  [String.prototype, ["localeCompare"], false, 1],
+  [String.prototype, ["toLocaleUpperCase", "toLocaleLowerCase"], false, 0],
+];
+for (const [proto, names, zoned, at = 0] of localeMethods) {
+  for (const name of names) {
+    const real = proto[name];
+    proto[name] = function (...args) {
+      args[at] = pinned(args[at]);
+      if (zoned) args[at + 1] = { timeZone: ZONE, ...args[at + 1] };
+      return real.apply(this, args);
+    };
+  }
+}
 for (const name of ["log", "info", "debug", "dir", "table"]) console[name] = console.error;
 
 function relative(url) {
-  if (!url.startsWith(repo)) throw new Error(`aqt-rig: ${url} is outside the repo`);
   return decodeURIComponent(url.slice(repo.length));
 }
 
@@ -59,7 +110,19 @@ function folder(url) {
   return slash < 0 ? "." : path.slice(0, slash);
 }
 
-const entry = await import(files[0]);
+let entry;
+try {
+  entry = await import(entryURL);
+} catch (error) {
+  if (error?.code === "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") {
+    const where = String(error.stack ?? "").match(/file:\/\/\/[^\s:)]+(?::\d+)?/)?.[0] ?? "";
+    throw new Error(
+      `aqt-rig: Node runs rig.ts by removing its types, so it supports only TypeScript that is types alone; ` +
+        `replace an enum with a union of literals or an object, and a namespace with a module ${where}\n${error.message}`,
+    );
+  }
+  throw error;
+}
 const config = entry.default;
 if (!config || !config[RIG]) {
   throw new Error("aqt-rig: rig.ts must export default rig({ profiles: ... })");
@@ -68,7 +131,8 @@ if (!config || !config[RIG]) {
 // A module is named after the file and the export that hold it, such as common/rig.ts#git.
 // One that is not exported is named after its file and its place among that file's modules.
 const names = new Map();
-for (const url of [...files].sort()) {
+for (const url of [...loaded].sort()) {
+  if (!/\.(ts|mts|js|mjs)$/.test(url)) continue;
   const exports = await import(url);
   for (const [name, value] of Object.entries(exports)) {
     if (value && value[MODULE] && !names.has(value)) names.set(value, `${relative(url)}#${name}`);
@@ -115,5 +179,5 @@ for (const [name, profile] of Object.entries(config.profiles)) {
   profiles[name] = { ...rest, include: include(use) };
 }
 
-const result = { profiles, default: config.default ?? {}, modules };
-await stdout.write(new TextEncoder().encode(JSON.stringify(result)));
+const files = [...loaded].map(relative).sort();
+stdout.write(JSON.stringify({ files, config: { profiles, default: config.default ?? {}, modules } }));

@@ -2,7 +2,7 @@
 # and writes rig.lock.yaml, which every other command reads.
 config: ts
 runtime:
-  use: deno@2.9.8
+  use: node@26.14.0
   install: auto     # auto, ask or never: may aqt-rig let mise install the runtime?
 
 # Every key below and its default. A repository without them gets these values.

@@ -36,6 +36,10 @@ rig({ profiles: { lin: { os: "linux", use: [base], vars: { GIT_EMAIL: 42 } } } }
 // A key rig() does not have.
 rig({ profiles: {}, sync: { every: "1h" } });
 
+// TypeScript that Node cannot run by removing its types, and a type imported as a value.
+enum Shell { Zsh }
+import { Step } from "../../../../examples/config-repo-ts/.rig/aqt-rig.ts";
+
 // What tsc does not see: a key that arrives through a variable. aqt-rig build reports it from
 // the lock file, on the line that exports the module.
 const step = { name: "git", run: "true", when: "linux" };

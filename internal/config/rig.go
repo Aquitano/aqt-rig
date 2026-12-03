@@ -51,7 +51,7 @@ const (
 )
 
 // DefaultRuntime is the runtime a TypeScript repo that names none uses.
-const DefaultRuntime = "deno@2.9.8"
+const DefaultRuntime = "node@26.14.0"
 
 type SyncSettings struct {
 	Branch string

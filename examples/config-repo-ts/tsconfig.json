@@ -7,7 +7,9 @@
     "types": [],
     "strict": true,
     "noEmit": true,
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
   },
   "include": ["**/rig.ts", ".rig/aqt-rig.ts"]
 }

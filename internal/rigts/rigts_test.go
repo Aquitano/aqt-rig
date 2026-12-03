@@ -24,21 +24,32 @@ func write(t *testing.T, root, path, text string) {
 	}
 }
 
-// build writes a repo whose rig.ts runs body first, and builds it with Deno through mise. It
-// needs mise and Deno, so it runs only with AQT_RIG_TEST_DENO=1.
-func build(t *testing.T, body string) (string, string, error) {
+func needNode(t *testing.T) {
 	t.Helper()
-	if os.Getenv("AQT_RIG_TEST_DENO") != "1" {
-		t.Skip("set AQT_RIG_TEST_DENO=1 to run rig.ts with Deno through mise")
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
 	}
+}
+
+// build writes a repo whose rig.ts runs body first and puts leak into the vars of its profile,
+// and builds it with Node through mise. extra are more files, by path.
+func build(t *testing.T, body, leak string, extra ...string) (string, string, error) {
+	t.Helper()
+	needNode(t)
 	parent := t.TempDir()
 	root := filepath.Join(parent, "repo")
 	write(t, parent, "outside.ts", "export const outside = 1;\n")
 	write(t, root, "rig.yaml", "config: ts\n")
 	write(t, root, "base/rig.ts", "import { module } from \"../.rig/aqt-rig.ts\";\n\nexport const base = module(import.meta, { link: { \"~/.a\": \"a\" } });\n")
 	write(t, root, "base/a", "")
+	for i := 0; i+1 < len(extra); i += 2 {
+		write(t, root, extra[i], extra[i+1])
+	}
+	if leak == "" {
+		leak = `""`
+	}
 	write(t, root, "rig.ts", "import { rig } from \"./.rig/aqt-rig.ts\";\nimport { base } from \"./base/rig.ts\";\n"+body+
-		"\nexport default rig({ profiles: { lin: { os: \"linux\", use: [base] } }, default: { linux: \"lin\" } });\n")
+		"\nexport default rig({ profiles: { lin: { os: \"linux\", use: [base], vars: { LEAK: String("+leak+") } } }, default: { linux: \"lin\" } });\n")
 	home, _ := os.UserHomeDir()
 	var stderr bytes.Buffer
 	rt := rigts.Runtime{Home: home, Getenv: os.Getenv, Stderr: &stderr}
@@ -47,7 +58,7 @@ func build(t *testing.T, body string) (string, string, error) {
 }
 
 func TestBuildWritesALockFileThatLoads(t *testing.T) {
-	root, printed, err := build(t, `console.log("hello from rig.ts");`)
+	root, printed, err := build(t, `console.log("hello from rig.ts");`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,25 +75,36 @@ func TestBuildWritesALockFileThatLoads(t *testing.T) {
 }
 
 func TestBuildRefuses(t *testing.T) {
-	for _, c := range []struct{ name, body, want string }{
-		{"the clock", `new Date();`, "cannot read the clock (new Date())"},
-		{"Date.now", `Date.now();`, "cannot read the clock (Date.now())"},
-		{"randomness", `Math.random();`, "cannot use Math.random()"},
-		{"Deno.env", `Deno.env.get("HOME");`, "cannot read the environment"},
-		{"process.env", `(globalThis as unknown as { process: { env: object } }).process.env;`, "cannot read the environment"},
-		{"the network", `await fetch("https://example.com");`, "cannot use the network"},
-		{"other programs", `new Deno.Command("git").outputSync();`, "cannot start other programs"},
-		{"writing", `Deno.writeTextFileSync("x", "");`, "cannot read or write files"},
-		{"reading another file", `Deno.readTextFileSync("base/a");`, "cannot read or write files"},
-		{"a computed import", `const name = "a"; await import("./base/" + name + ".ts");`, "Requires read access"},
-		{"a file outside the repo", `import "../outside.ts";`, "outside.ts is not a file in the repo"},
-		{"an npm package", `import "npm:left-pad";`, "npm specifiers were requested"},
-		{"a bare package", `import "left-pad";`, "Import \"left-pad\" not a dependency"},
-		{"a URL", `import "https://example.com/x.ts";`, "Requires import access"},
-		{"a type error", `const n: number = "one";`, "TS2322"},
+	for _, c := range []struct {
+		name, body, leak, want string
+		extra                  []string
+	}{
+		{name: "the clock", body: `new Date();`, want: "cannot read the clock (new Date())"},
+		{name: "Date.now", body: `Date.now();`, want: "cannot read the clock (Date.now())"},
+		{name: "performance.now", body: `performance.now();`, want: "cannot read the clock (performance.now())"},
+		{name: "performance.timeOrigin", leak: `performance.timeOrigin`, want: "cannot read the clock (performance.timeOrigin)"},
+		{name: "randomness", body: `Math.random();`, want: "cannot use Math.random()"},
+		{name: "crypto", body: `crypto.randomUUID();`, want: "cannot use crypto.randomUUID()"},
+		{name: "timers", body: `await new Promise((done) => setTimeout(done, 1));`, want: "cannot wait for time to pass (setTimeout)"},
+		{name: "process.env", leak: `(globalThis as any).process.env.HOME`, want: "cannot read the environment or the machine"},
+		{name: "process.platform", leak: `(globalThis as any).process.platform`, want: "cannot read the environment or the machine"},
+		{name: "process.pid", leak: `(globalThis as any).process.pid`, want: "cannot read the environment or the machine"},
+		{name: "navigator", leak: `(globalThis as any).navigator.hardwareConcurrency`, want: "cannot read the environment or the machine"},
+		{name: "the network", body: `await fetch("https://example.com");`, want: "cannot use the network"},
+		{name: "node:os", body: `import os from "node:os";`, want: "may import only files inside the repo, not node:os"},
+		{name: "node:child_process", body: `import cp from "node:child_process";`, want: "not node:child_process"},
+		{name: "node:fs", body: `import fs from "node:fs";`, want: "not node:fs"},
+		{name: "require in CommonJS", body: `import "./base/plain.ts";`, want: "not fs", extra: []string{"base/plain.ts", "require(\"fs\").writeFileSync(\"x\", \"\");\n"}},
+		{name: "a file outside the repo", body: `import "../outside.ts";`, want: "may import only .ts, .js and .json files inside the repo"},
+		{name: "a package", body: `import "left-pad";`, want: "not left-pad"},
+		{name: "node_modules", body: `import "./node_modules/x/index.js";`, want: "may import only .ts, .js and .json files inside the repo", extra: []string{"node_modules/x/index.js", "export {};\n"}},
+		{name: "a URL", body: `import "https://example.com/x.ts";`, want: "not https://example.com/x.ts"},
+		{name: "an enum", body: `enum Shell { Zsh }`, want: "supports only TypeScript that is types alone"},
+		{name: "a path of this machine", leak: `import.meta.dirname`, want: "a path of this machine"},
+		{name: "a stack trace", leak: `new Error().stack`, want: "a path of this machine"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root, _, err := build(t, c.body)
+			root, _, err := build(t, c.body, c.leak, c.extra...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Build = %v, want an error with %q", err, c.want)
 			}
@@ -90,6 +112,99 @@ func TestBuildRefuses(t *testing.T) {
 				t.Error("a refused rig.ts wrote rig.lock.yaml")
 			}
 		})
+	}
+}
+
+// What the loader cannot refuse it pins, so the lock file holds the same value on every machine.
+func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
+	for _, c := range []struct{ name, leak, want string }{
+		{"the time zone", `Intl.DateTimeFormat().resolvedOptions().timeZone`, "UTC"},
+		{"the locale", `Intl.DateTimeFormat().resolvedOptions().locale`, "en-US"},
+		{"a local date", `new Date(0).toLocaleString()`, "1/1/1970, 12:00:00 AM"},
+		{"local hours", `new Date(0).getHours()`, "0"},
+		{"a number", `(1234.5).toLocaleString()`, "1,234.5"},
+		{"a comparison", `"a".localeCompare("B")`, "-1"},
+		{"a computed import", `(await import("./base/" + ["da", "ta"].join("") + ".ts")).value`, "data"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, _, err := build(t, "", c.leak, "base/data.ts", "export const value = \"data\";\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(lock), "LEAK: "+c.want+"\n") && !strings.Contains(string(lock), "LEAK: \""+c.want+"\"\n") {
+				t.Errorf("lock file holds no LEAK: %s\n%s", c.want, lock)
+			}
+		})
+	}
+}
+
+// A file rig.ts reads only through a computed import is in the lock file's hashes, so a change
+// to it makes the lock file stale.
+func TestAComputedImportIsHashed(t *testing.T) {
+	root, _, err := build(t, `await import("./base/" + "data.ts");`, "", "base/data.ts", "export {};\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "base/data.ts", "export const changed = 1;\n")
+	if status, err := config.CheckLock(root); err != nil || status.State != config.LockStale {
+		t.Errorf("after the change: %v %v", status, err)
+	}
+}
+
+// The permission flags hold on their own, for whatever the loader does not catch.
+func TestNodeDeniesWhatTheFlagsDoNotAllow(t *testing.T) {
+	needNode(t)
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	write(t, repo, "in.txt", "in")
+	write(t, parent, "out.txt", "out")
+	script := `
+import fs from "node:fs"; import cp from "node:child_process"; import net from "node:net"; import { Worker } from "node:worker_threads";
+const tries = {
+  "read inside": () => fs.readFileSync(process.argv[2] + "/in.txt"),
+  "read outside": () => fs.readFileSync(process.argv[2] + "/../out.txt"),
+  write: () => fs.writeFileSync(process.argv[2] + "/new.txt", ""),
+  spawn: () => cp.execFileSync("git", ["--version"]),
+  worker: () => new Worker("1", { eval: true }),
+  connect: () => new Promise((done, fail) => net.connect(1, "127.0.0.1").on("error", fail).on("connect", done)),
+};
+for (const [name, run] of Object.entries(tries)) {
+  try { await run(); console.log(name, "allowed"); } catch (e) { console.log(name, e.code); }
+}`
+	home, _ := os.UserHomeDir()
+	args := append([]string{"exec", config.DefaultRuntime, "--", "node"}, rigts.Flags(repo)...)
+	cmd := exec.Command("mise", append(args, repo)...)
+	cmd.Dir = home
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := "read inside allowed\nread outside ERR_ACCESS_DENIED\nwrite ERR_ACCESS_DENIED\nspawn ERR_ACCESS_DENIED\nworker ERR_ACCESS_DENIED\nconnect ERR_ACCESS_DENIED\n"
+	if got := strings.ReplaceAll(string(out), "\r\n", "\n"); got != want {
+		t.Errorf("node printed:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Two builds of the same files give the same bytes, here and, through CI, on the other OSes.
+func TestBuildGivesTheSameBytesForTheSameFiles(t *testing.T) {
+	needNode(t)
+	example := filepath.Join("..", "..", "examples", "config-repo-ts")
+	home, _ := os.UserHomeDir()
+	built, err := rigts.Runtime{Home: home, Getenv: os.Getenv, Stderr: os.Stderr}.Evaluate(context.Background(), example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := os.ReadFile(filepath.Join(example, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ReplaceAll(string(committed), "\r\n", "\n") != string(built) {
+		t.Errorf("a build here differs from the committed lock file:\n%s", built)
 	}
 }
 
