@@ -61,11 +61,11 @@ func lockState(t *testing.T, root string) config.LockStatus {
 func TestTheLockFileIsTheSameBytesForTheSameInputs(t *testing.T) {
 	lf := map[string][]byte{"rig.ts": []byte("a\nb\n")}
 	crlf := map[string][]byte{"rig.ts": []byte("a\r\nb\r\n")}
-	one, err := config.RenderLock("deno@2.9.8", lf, []byte(evaluated))
+	one, err := config.RenderLock("node@26.14.0", lf, []byte(evaluated))
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := config.RenderLock("deno@2.9.8", crlf, []byte(evaluated))
+	two, err := config.RenderLock("node@26.14.0", crlf, []byte(evaluated))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,5 +225,35 @@ func TestRigYAMLMayDeclareModulesInline(t *testing.T) {
 	}
 	if !reflect.DeepEqual(plan.Links, []config.Link{{"~/.a", "files/a"}}) {
 		t.Errorf("links = %v", plan.Links)
+	}
+}
+
+func TestALockFileOfAnotherFormat(t *testing.T) {
+	for _, c := range []struct {
+		format string
+		want   config.LockState
+	}{
+		{"0", config.LockFresh},
+		{"2", config.LockNewer},
+	} {
+		root := tsRepo(t)
+		path := filepath.Join(root, config.LockFile)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, config.LockFile, strings.Replace(string(data), "  format: 1\n", "  format: "+c.format+"\n", 1))
+		if s := lockState(t, root); s.State != c.want {
+			t.Errorf("format %s: state = %s (%s), want %s", c.format, s.State, s.Why, c.want)
+		}
+	}
+	_, err := config.Load(func() string {
+		root := tsRepo(t)
+		data, _ := os.ReadFile(filepath.Join(root, config.LockFile))
+		write(t, root, config.LockFile, strings.Replace(string(data), "  format: 1\n", "  format: 2\n", 1))
+		return root
+	}(), "win", config.Windows)
+	if err == nil || !strings.Contains(err.Error(), "written by a newer aqt-rig (format 2, this one reads up to 1); upgrade aqt-rig") {
+		t.Errorf("Load = %v", err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -23,8 +24,9 @@ const (
 	// LockFile is what rig.ts generates: the profiles and modules in the format of rig.yaml,
 	// which every command reads instead of running rig.ts.
 	LockFile = "rig.lock.yaml"
-	// LockFormat changes when the same rig.ts would generate a different lock file, so a lock
-	// file of another format is stale.
+	// LockFormat is the newest format of rig.lock.yaml this aqt-rig reads and the one it writes.
+	// It changes only when an older aqt-rig cannot read the new body; this one reads every older
+	// format as fresh, so a machine with a newer aqt-rig never rebuilds a lock file just for that.
 	LockFormat = 1
 )
 
@@ -41,6 +43,8 @@ const (
 	LockStale LockState = "stale"
 	// LockEdited is a lock file someone changed by hand.
 	LockEdited LockState = "edited"
+	// LockNewer is a lock file in a format this aqt-rig does not know, which a newer one wrote.
+	LockNewer LockState = "newer"
 )
 
 // LockStatus is the state of rig.lock.yaml and why.
@@ -67,7 +71,7 @@ func CheckLock(repo string) (LockStatus, error) {
 	if err != nil {
 		return LockStatus{}, err
 	}
-	data, err := os.ReadFile(filepath.Join(repo, LockFile))
+	data, err := readSource(filepath.Join(repo, LockFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return LockStatus{State: LockMissing, Why: "it does not exist"}, nil
 	}
@@ -79,12 +83,12 @@ func CheckLock(repo string) (LockStatus, error) {
 		return LockStatus{State: LockEdited, Why: broken}, nil
 	}
 	status := LockStatus{Files: block.order}
-	if got := shortHash(body); got != block.output {
-		status.State, status.Why = LockEdited, "it was changed by hand"
+	if block.format > LockFormat {
+		status.State, status.Why = LockNewer, fmt.Sprintf("it was written by a newer aqt-rig (format %d, this one reads up to %d); upgrade aqt-rig", block.format, LockFormat)
 		return status, nil
 	}
-	if block.format != LockFormat {
-		status.State, status.Why = LockStale, fmt.Sprintf("it has format %d, this aqt-rig writes %d", block.format, LockFormat)
+	if got := shortHash(body); got != block.output {
+		status.State, status.Why = LockEdited, "it was changed by hand"
 		return status, nil
 	}
 	if block.runtime != rig.Runtime.Use {
@@ -156,6 +160,9 @@ func readLock(repo string, list *Errors) mapping {
 		return mapping{}
 	case status.State == LockEdited:
 		*list = append(*list, &Error{Path: path, Message: status.Why + "; run aqt-rig build to generate it from " + EntryFile + " again"})
+		return mapping{}
+	case status.State == LockNewer:
+		*list = append(*list, &Error{Path: path, Message: status.Why})
 		return mapping{}
 	case status.State == LockStale:
 		*list = append(*list, &Error{Path: path, Message: "is stale: " + status.Why + "; run aqt-rig build, or any command at a terminal, and commit it"})
@@ -313,4 +320,22 @@ func plain(node *yaml.Node) {
 	for _, child := range node.Content {
 		plain(child)
 	}
+}
+
+// overlays are lock files this process reads in place of the ones on disk, by path.
+var overlays sync.Map
+
+// UseLock makes this process read data as the repo's rig.lock.yaml until stop is called, so a
+// dry run plans from a lock file it built without writing it.
+func UseLock(repo string, data []byte) (stop func()) {
+	path := filepath.Clean(filepath.Join(repo, LockFile))
+	overlays.Store(path, data)
+	return func() { overlays.Delete(path) }
+}
+
+func readSource(path string) ([]byte, error) {
+	if data, ok := overlays.Load(filepath.Clean(path)); ok {
+		return data.([]byte), nil
+	}
+	return os.ReadFile(path)
 }

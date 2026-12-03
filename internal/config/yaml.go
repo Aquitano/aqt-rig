@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,7 +74,7 @@ func (p problems) at(line int, format string, args ...any) {
 // file, or one that cannot be read or parsed, which it adds to the problems.
 func readFile(path string, list *Errors) (*yaml.Node, problems) {
 	p := problems{path: path, list: list}
-	data, err := os.ReadFile(path)
+	data, err := readSource(path)
 	if err != nil {
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
