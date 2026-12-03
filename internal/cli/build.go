@@ -28,9 +28,6 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			if err := ensureDriver(cmd.Context(), p, repo); err != nil {
-				return fail(ExitFailed, err)
-			}
 			rt := runtimeFor(cmd.Context(), sys, p)
 			if check {
 				return checkLock(cmd.Context(), rt, p, repo)
@@ -40,6 +37,9 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			defer func() { _ = held.Release() }()
+			if rig, err := config.LoadRig(repo); err == nil && rig.Config == config.TypeScript {
+				ensureDriver(cmd.Context(), p, repo)
+			}
 			changed, err := rt.Build(cmd.Context(), repo)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -125,9 +125,7 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 		return stop, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
 	}
 	if write {
-		if err := ensureDriver(ctx, p, repo); err != nil {
-			return stop, err
-		}
+		ensureDriver(ctx, p, repo)
 		if _, err := rigts.WriteHelper(repo); err != nil {
 			return stop, err
 		}
@@ -153,16 +151,20 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	return stop, nil
 }
 
-// ensureDriver makes sure a TypeScript repo's clone has the merge driver for rig.lock.yaml.
-func ensureDriver(ctx context.Context, p printer, repo string) error {
+// ensureDriver makes sure a TypeScript repo's clone has the merge driver for rig.lock.yaml, for
+// the owner's own merges. Sync passes the driver to git itself, so a clone that cannot take it
+// is only a warning.
+func ensureDriver(ctx context.Context, p printer, repo string) {
 	if !isGitRepo(repo) {
-		return nil
+		return
 	}
 	wrote, err := git.EnsureLockDriver(ctx, repo)
-	if wrote {
+	switch {
+	case err != nil:
+		p.line(apply.Warn, "git", err.Error())
+	case wrote:
 		p.line(apply.Info, "git", "merges keep this side of "+config.LockFile+", which aqt-rig build writes again")
 	}
-	return err
 }
 
 func isGitRepo(repo string) bool {

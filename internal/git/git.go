@@ -506,13 +506,19 @@ var LockDriver = map[string]string{
 
 // EnsureLockDriver writes the lock file's merge driver into the clone's own git config where
 // it is missing or different, and says whether it wrote anything.
+// A key the clone already defines differently is kept, since the owner set it, and named in
+// the error.
 func EnsureLockDriver(ctx context.Context, repo string) (bool, error) {
 	r := Repo{Dir: repo}
 	wrote := false
 	for _, key := range []string{"merge.aqt-rig-lock.name", "merge.aqt-rig-lock.driver"} {
 		value := LockDriver[key]
-		if current, err := r.run(ctx, "config", "--local", "--get", key); err == nil && strings.TrimRight(string(current), "\r\n") == value {
+		current, err := r.run(ctx, "config", "--local", "--get", key)
+		switch {
+		case err == nil && strings.TrimRight(string(current), "\r\n") == value:
 			continue
+		case err == nil:
+			return wrote, fmt.Errorf("%s is set to something else in this clone, so it stays", key)
 		}
 		if _, err := r.run(ctx, "config", "--local", key, value); err != nil {
 			return wrote, fmt.Errorf("set %s: %w", key, err)
@@ -520,6 +526,18 @@ func EnsureLockDriver(ctx context.Context, repo string) (bool, error) {
 		wrote = true
 	}
 	return wrote, nil
+}
+
+// WithLockDriver is r with the lock file's merge driver set for each command it runs, so a merge
+// sync tests or makes keeps one side whatever the clone's own config says.
+func (r Repo) WithLockDriver() Repo {
+	env := slices.Clone(r.env)
+	keys := []string{"merge.aqt-rig-lock.name", "merge.aqt-rig-lock.driver"}
+	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(keys)))
+	for i, key := range keys {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, LockDriver[key]))
+	}
+	return Repo{Dir: r.Dir, env: env}
 }
 
 // ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A

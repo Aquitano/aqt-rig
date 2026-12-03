@@ -167,7 +167,7 @@ An `aqt-rig` reads every lock format up to its own as fresh. The format changes 
 `rig.ts` is the source of truth, and `rig.lock.yaml` is a derived file nobody repairs by hand. Git never has to merge it:
 
 - A TypeScript repo's `.gitattributes` holds `rig.lock.yaml merge=aqt-rig-lock`. `new` writes it, and `validate` reports a TypeScript repo without that line.
-- `init`, `apply`, `build` and `sync` make sure the clone's own git config defines the driver, and write it only when it is missing or different:
+- A real `init`, `apply` and `build` of a TypeScript repo make sure the clone's own git config defines the driver for the owner's merges, and write it only when it is missing; a different definition the owner made stays, with a warning, and a clone that cannot take it is a warning too. Sync passes the driver to its own git commands, the dry run's included, so it never depends on the clone's config:
   `merge.aqt-rig-lock.name = aqt-rig: keep this side of rig.lock.yaml, rebuilt by aqt-rig build` and
   `merge.aqt-rig-lock.driver = echo "aqt-rig: kept this side of %P; run aqt-rig build, then commit it" >&2`.
   The driver is `echo`, so it needs no `aqt-rig` binary, and its exit 0 keeps this side's file.

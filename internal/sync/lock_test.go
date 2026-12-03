@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 // typeScript turns the world's repo into one written in TypeScript, with two modules in two
@@ -69,9 +71,15 @@ func TestTwoMachinesThatChangeDifferentModulesMergeWithoutAConflict(t *testing.T
 	w.mac.build(system)
 	w.mac.commitAll("feat: b on mac")
 
+	if predicted := w.mac.syncWith(sync.Options{DryRun: true}); predicted.State == state.SyncConflict {
+		t.Errorf("the dry run predicts a conflict the real sync avoids: %s", reason(predicted))
+	}
 	result := w.mac.sync()
 	if result.State != state.SyncOK && result.State != state.SyncPushFailed {
 		t.Fatalf("sync: %s", reason(result))
+	}
+	if _, err := tryGitIn(w.mac.repo, "config", "--local", "--get", "merge.aqt-rig-lock.driver"); err == nil {
+		t.Error("sync wrote the driver into the clone's config")
 	}
 	if !strings.Contains(w.mac.read("mods/a.ts"), "a = 2") || !strings.Contains(w.mac.read("mods/b.ts"), "b = 2") {
 		t.Error("the merge did not take in both sources")
@@ -157,5 +165,16 @@ func TestStatusNamesTheSourcesHEADsLockFileWasBuiltFrom(t *testing.T) {
 	w.pc.commitAll("feat: a")
 	if got := status.HeadLock(context.Background(), w.pc.repo); got != "" {
 		t.Errorf("after the commit: %q", got)
+	}
+}
+
+func TestTheDriverSetupKeepsADriverTheOwnerDefined(t *testing.T) {
+	w := setup(t)
+	w.pc.git("config", "--local", "merge.aqt-rig-lock.driver", "my own")
+	if _, err := git.EnsureLockDriver(context.Background(), w.pc.repo); err == nil || !strings.Contains(err.Error(), "set to something else") {
+		t.Errorf("EnsureLockDriver = %v", err)
+	}
+	if got := strings.TrimSpace(w.pc.git("config", "--local", "--get", "merge.aqt-rig-lock.driver")); got != "my own" {
+		t.Errorf("driver = %q", got)
 	}
 }
