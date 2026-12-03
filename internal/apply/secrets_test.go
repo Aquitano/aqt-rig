@@ -83,8 +83,8 @@ func TestAMachineThatCannotDecryptWaitsAndNeverAsks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report.Failed, "gitconfig") || !m.printed("no value from secrets.sops.json") || !m.printed("aqt-rig secret allow") {
-		t.Errorf("failed %v, printed %v", report.Failed, m.lines)
+	if !slices.Contains(report.Waiting, "gitconfig") || !m.printed("no value from secrets.sops.json") || !m.printed("aqt-rig secret allow") {
+		t.Errorf("waiting %v, printed %v", report.Waiting, m.lines)
 	}
 	if strings.Contains(m.read(".gitconfig"), "token =") {
 		t.Error("gitconfig rendered its default without the token")
@@ -127,7 +127,7 @@ func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(report.Failed, []string{"gitconfig"}) || !m.printed("values varlock is not on the tool path") || m.read(".gitconfig") != "" {
+	if len(report.Failed) > 0 || !slices.Equal(report.Waiting, []string{"gitconfig"}) || !m.printed("values varlock is not on the tool path") || m.read(".gitconfig") != "" {
 		t.Errorf("failed %v, gitconfig %q, printed %v", report.Failed, m.read(".gitconfig"), m.lines)
 	}
 	if m.read(".tool.conf") != "tool\n" || !fileExists(filepath.Join(m.home, ".agents", "skills", "alpha")) {

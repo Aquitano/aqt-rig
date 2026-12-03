@@ -50,9 +50,8 @@ func (r *run) generated() {
 		if o.Err != nil {
 			level, text = Fail, fmt.Sprintf("%s: %v", text, o.Err)
 		}
-		// A dry run does not ask, but the apply after it does at a terminal.
-		if r.opts.DryRun && !r.opts.Unattended && o.State == generated.NeedsValues {
-			level = Warn
+		if o.State == generated.NeedsValues {
+			r.report.Waiting = append(r.report.Waiting, o.Name)
 		}
 		r.print(level, "file", o.Name+": "+text)
 		if level == Fail {
@@ -86,7 +85,7 @@ func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Lev
 	case generated.Unreadable:
 		return Fail, "cannot be read, kept; retried next run"
 	case generated.NeedsValues:
-		return Fail, "waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
+		return Warn, "waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
 	case generated.BrokenTemplate:
 		return Fail, "the template cannot render"
 	case generated.InTheWay:

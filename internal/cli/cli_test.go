@@ -177,7 +177,7 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "npmrc: waits for NPM_AUTH_TOKEN") {
 		t.Errorf("dry run: exit %d:\n%s", code, f.out.String())
 	}
-	if code := f.run("--repo", f.repo, "apply"); code != 1 || !strings.Contains(f.out.String(), "npmrc: waits for NPM_AUTH_TOKEN") {
+	if code := f.run("--repo", f.repo, "apply"); code != 0 || !strings.Contains(f.out.String(), "except what waits for values: npmrc") {
 		t.Errorf("exit %d:\n%s", code, f.out.String())
 	}
 }

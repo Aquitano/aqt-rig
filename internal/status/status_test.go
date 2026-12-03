@@ -268,3 +268,27 @@ func TestALongListOfSkillsStaysShort(t *testing.T) {
 		t.Errorf("got:\n%s", out.String())
 	}
 }
+
+func TestFilesThatWaitForValuesAreNotCalledDifferent(t *testing.T) {
+	files := func(differences ...status.Difference) status.Status {
+		s := status.Status{Sync: status.Sync{State: state.SyncNever}, Apply: status.Apply{State: status.ApplyNever}}
+		for i, d := range differences {
+			s.Files.Differ = append(s.Files.Differ, status.FileDifference{Name: fmt.Sprintf("file%d", i), Difference: d})
+		}
+		return s
+	}
+	tests := []struct {
+		status status.Status
+		want   string
+	}{
+		{files(status.WaitsForValues), "files     1 wait for values: file0\nskills"},
+		{files(status.Differs, status.WaitsForValues), "files     1 differ from their templates: file0 (differs)\n          aqt-rig diff shows how\n          1 wait for values: file1\n"},
+	}
+	for _, test := range tests {
+		var out bytes.Buffer
+		status.Text(&out, test.status, "/home/me", now)
+		if !strings.Contains(out.String(), test.want) {
+			t.Errorf("got:\n%s\nwant it to hold:\n%s", out.String(), test.want)
+		}
+	}
+}

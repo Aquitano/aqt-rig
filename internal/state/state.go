@@ -47,6 +47,8 @@ type ApplyResult struct {
 	Failed []string `json:"failed,omitempty"`
 	// HeldBack lists the uncommitted files that made an unattended apply hold back.
 	HeldBack []string `json:"held_back,omitempty"`
+	// Waiting names the generated files that wait for values, which no commit may bring.
+	Waiting []string `json:"waiting,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
 }

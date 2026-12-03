@@ -306,8 +306,8 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report.Failed, "gitconfig") {
-		t.Errorf("a file waiting for a value did not fail: %v", report.Failed)
+	if !slices.Contains(report.Waiting, "gitconfig") {
+		t.Errorf("a file waiting for a value does not wait: %v", report.Waiting)
 	}
 	if m.read(".tool.conf") != "mine\n" || slices.Contains(report.Failed, "~/.tool.conf") {
 		t.Errorf("file %q, failed %v", m.read(".tool.conf"), report.Failed)
@@ -608,12 +608,15 @@ func TestAnApplyThatStopsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testi
 	}
 }
 
-func TestMissingValuesWithoutATerminalFailOnlyThatFile(t *testing.T) {
+func TestMissingValuesWithoutATerminalMakeOnlyThatFileWaitAndFailNothing(t *testing.T) {
 	m := newMachine(t)
 	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
 	report := m.apply(apply.Options{})
-	if !slices.Contains(report.Failed, "gitconfig") || fileExists(filepath.Join(m.home, ".gitconfig")) {
-		t.Errorf("failed %v", report.Failed)
+	if len(report.Failed) > 0 || fileExists(filepath.Join(m.home, ".gitconfig")) || !m.printed("file gitconfig: waits for git_email") {
+		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
+	}
+	if st, _ := state.Open(m.home).Load(); st.Apply == nil || !slices.Equal(st.Apply.Waiting, []string{"gitconfig"}) || len(st.Apply.Failed) > 0 {
+		t.Errorf("saved %+v", st.Apply)
 	}
 	if !strings.Contains(m.read(".config/app/settings.json"), "opus") {
 		t.Error("one file waiting for values stopped the others")

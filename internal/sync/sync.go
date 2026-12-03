@@ -505,8 +505,8 @@ func PushScope(ctx context.Context, repo git.Repo, rig config.Rig, from, to stri
 	return scope, nil
 }
 
-// apply is step 5: apply when the checkout moved, the last apply failed or stopped, or the
-// last unattended apply held back.
+// apply is step 5: apply when the checkout moved, the last apply failed or stopped, the last
+// unattended apply held back, or files waited for values.
 func (r *run) apply() error {
 	st, err := r.store.Load()
 	if err != nil {
@@ -523,6 +523,8 @@ func (r *run) apply() error {
 		why = "it failed last time"
 	case len(last.HeldBack) > 0:
 		why = "it held back last time"
+	case len(last.Waiting) > 0:
+		why = "files waited for values last time"
 	}
 	if why == "" {
 		return nil
