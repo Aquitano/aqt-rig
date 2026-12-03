@@ -2,12 +2,12 @@ package apply
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 )
@@ -74,7 +74,7 @@ func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Leve
 	case generated.Merged:
 		text := would(dryRun, "would merge the template's changes", "merged the template's changes")
 		if len(o.Conflicts) > 0 {
-			text += "; both changed " + joined(o.Conflicts) + ", the app's value stays"
+			text += "; both changed " + names.List(o.Conflicts) + ", the app's value stays"
 		}
 		return Warn, text
 	case generated.Waiting:
@@ -87,9 +87,9 @@ func describeFile(o generated.Outcome, dryRun bool, shared secrets.Shared) (Leve
 		return Fail, "cannot be read, kept; retried next run"
 	case generated.NeedsValues:
 		if hint := shared.Hint(o.Missing); hint != "" {
-			return Fail, "waits for " + joined(o.Missing) + "; " + hint
+			return Fail, "waits for " + names.List(o.Missing) + "; " + hint
 		}
-		return Fail, "waits for " + joined(o.Missing) + "; run aqt-rig apply in a terminal or add them to secrets.yaml"
+		return Fail, "waits for " + names.List(o.Missing) + "; run aqt-rig apply in a terminal or add them to secrets.yaml"
 	case generated.BrokenTemplate:
 		return Fail, "the template cannot render"
 	case generated.InTheWay:
@@ -135,8 +135,4 @@ func would(dryRun bool, planned, done string) string {
 		return planned
 	}
 	return done
-}
-
-func joined(items []string) string {
-	return strings.Join(items, ", ")
 }

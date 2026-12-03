@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
@@ -112,7 +113,7 @@ func (t text) syncLines(s Sync) {
 	if s.Reason != nil {
 		text += ": " + s.Reason.Message
 		if len(s.Reason.Files) > 0 {
-			text += " (" + strings.Join(inRepo(t.repoPath, s.Reason.Files), ", ") + ")"
+			text += " (" + names.List(inRepo(t.repoPath, s.Reason.Files)) + ")"
 		}
 	}
 	t.line("sync", text)
@@ -144,7 +145,7 @@ func (t text) waiting(w Waiting, noCommit bool) {
 		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period, the next sync after it commits them")
 	}
 	if n := len(w.OwnSkillsReady); n > 0 {
-		ready := strings.Join(w.OwnSkillsReady, ", ") + " ready"
+		ready := names.List(w.OwnSkillsReady) + " ready"
 		if !noCommit {
 			ready += ", the next sync commits " + pick(n == 1, "it", "them")
 		}
@@ -178,9 +179,9 @@ func (t text) apply(a Apply) string {
 	case ApplyOK:
 		return "ok, " + when
 	case ApplyFailed:
-		return fmt.Sprintf("failed, %s: %s", when, strings.Join(a.Failed, ", "))
+		return fmt.Sprintf("failed, %s: %s", when, names.List(a.Failed))
 	case ApplyHeldBack:
-		return fmt.Sprintf("held back, %s: uncommitted changes in %s; the next sync catches up", when, strings.Join(inRepo(t.repoPath, a.HeldBack), ", "))
+		return fmt.Sprintf("held back, %s: uncommitted changes in %s; the next sync catches up", when, names.List(inRepo(t.repoPath, a.HeldBack)))
 	case ApplyError:
 		return fmt.Sprintf("stopped, %s: %s", when, a.Error)
 	}
@@ -194,11 +195,11 @@ func (t text) files(f Files) {
 	case len(f.Differ) == 0:
 		t.line("files", "all generated files match their templates")
 	default:
-		names := make([]string, 0, len(f.Differ))
+		differ := make([]string, 0, len(f.Differ))
 		for _, d := range f.Differ {
-			names = append(names, fmt.Sprintf("%s (%s)", d.Name, d.Difference))
+			differ = append(differ, fmt.Sprintf("%s (%s)", d.Name, d.Difference))
 		}
-		t.line("files", fmt.Sprintf("%d differ from their templates: %s", len(f.Differ), strings.Join(names, ", ")))
+		t.line("files", fmt.Sprintf("%d differ from their templates: %s", len(f.Differ), names.List(differ)))
 		t.more("aqt-rig diff shows how")
 	}
 }
@@ -231,7 +232,7 @@ func (t text) skills(s Skills) {
 	}
 	t.line("skills", strings.Join(counts, ", "))
 	if len(notLinked) > 0 {
-		t.more("not linked: " + strings.Join(notLinked, ", "))
+		t.more("not linked: " + names.List(notLinked))
 	}
 }
 
@@ -309,13 +310,13 @@ func Brief(s Status, now time.Time) string {
 	case s.Sync.State == state.SyncConflict || s.Sync.State == state.SyncBlocked:
 		text := "aqt-rig: sync stopped, " + string(s.Sync.State)
 		if r := s.Sync.Reason; r != nil && len(r.Files) > 0 {
-			text += " in " + strings.Join(inRepo(s.Repo.Path, r.Files), ", ")
+			text += " in " + names.List(inRepo(s.Repo.Path, r.Files))
 		} else if r != nil {
 			text += ": " + r.Message
 		}
 		return text + suffix
 	case s.Apply.State == ApplyFailed:
-		return "aqt-rig: apply failed: " + strings.Join(s.Apply.Failed, ", ") + suffix
+		return "aqt-rig: apply failed: " + names.List(s.Apply.Failed) + suffix
 	case s.Apply.State == ApplyError:
 		return "aqt-rig: apply stopped: " + s.Apply.Error + suffix
 	}

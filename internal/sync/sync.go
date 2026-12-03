@@ -15,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
@@ -221,11 +222,11 @@ func (r *run) commit() error {
 		r.print(apply.Info, "waiting", countWaiting(pending.Waiting))
 	}
 	if head == "" && len(pending.Ready) > 0 {
-		names := make([]string, 0, len(pending.Ready))
+		skills := make([]string, 0, len(pending.Ready))
 		for _, skill := range pending.Ready {
-			names = append(names, skill.Name)
+			skills = append(skills, skill.Name)
 		}
-		r.print(apply.Info, "commit", shortList(names)+": not committed before the first commit, which is yours")
+		r.print(apply.Info, "commit", names.List(skills)+": not committed before the first commit, which is yours")
 		return nil
 	}
 	for _, skill := range pending.Ready {
@@ -431,7 +432,7 @@ func (r *run) push() error {
 	if outside := scope.Outside(touched); len(outside) > 0 {
 		r.result.Held, r.result.HeldBy = ahead, outside
 		r.print(apply.Warn, "held", fmt.Sprintf("%s not pushed: they change files outside own skills (%s); push them yourself",
-			commits(ahead), shortList(outside)))
+			commits(ahead), names.List(outside)))
 		return nil
 	}
 	switch {
@@ -552,14 +553,6 @@ func commits(n int) string {
 		return "1 commit"
 	}
 	return fmt.Sprintf("%d commits", n)
-}
-
-func shortList(items []string) string {
-	const most = 3
-	if len(items) <= most {
-		return strings.Join(items, ", ")
-	}
-	return fmt.Sprintf("%s and %d more", strings.Join(items[:most], ", "), len(items)-most)
 }
 
 // oneLine keeps a message on one line and short enough to show in a status line.

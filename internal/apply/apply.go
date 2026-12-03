@@ -15,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
@@ -159,7 +160,7 @@ func (r *run) prepare() ([]func() error, error) {
 		return nil, err
 	case len(held) > 0:
 		r.report.HeldBack = held
-		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", joined(held)))
+		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", names.List(held)))
 		return []func() error{r.skillsOnly}, nil
 	case loadErr != nil:
 		return nil, loadErr
@@ -325,7 +326,7 @@ func (r *run) readVariables() (map[string]string, error) {
 	if len(missing) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
 		return variables, nil
 	}
-	r.print(Info, "values", "this machine needs "+joined(missing))
+	r.print(Info, "values", "this machine needs "+names.List(missing))
 	answers, err := values.Ask(r.ctx, r.env.Repo, missing, r.env.Prompter, r.env.Stdout)
 	if err != nil {
 		return nil, err

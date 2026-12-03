@@ -6,6 +6,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -65,15 +66,15 @@ func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
 	if len(inTheWay) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
 		return false
 	}
-	names := make([]string, 0, len(inTheWay))
+	paths := make([]string, 0, len(inTheWay))
 	deletes := 0
 	for _, e := range inTheWay {
-		names = append(names, fmt.Sprintf("%s (%s)", e.Target, e.Found))
+		paths = append(paths, fmt.Sprintf("%s (%s)", e.Target, e.Found))
 		if e.Found.Kind == links.RealFile || e.Found.Kind == links.RealFolder {
 			deletes++
 		}
 	}
-	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), joined(names))
+	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), names.List(paths))
 	if deletes > 0 {
 		question += fmt.Sprintf("Replacing deletes %s. ", count(deletes, "real file or folder", "real files and folders"))
 	}
@@ -217,10 +218,10 @@ func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result) {
 	}
 	r.print(OK, "skills", text)
 	if len(c.inTheWay) > 0 {
-		r.print(Warn, "skills", agent.Name+": in the way, kept: "+joined(c.inTheWay)+"; apply in a terminal asks to replace them")
+		r.print(Warn, "skills", agent.Name+": in the way, kept: "+names.List(c.inTheWay)+"; apply in a terminal asks to replace them")
 	}
 	if len(c.notLinked) > 0 {
-		r.print(Info, "skills", agent.Name+": not linked: "+joined(c.notLinked))
+		r.print(Info, "skills", agent.Name+": not linked: "+names.List(c.notLinked))
 	}
 }
 

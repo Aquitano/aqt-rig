@@ -3,6 +3,7 @@ package status_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -251,5 +252,19 @@ func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestALongListOfSkillsStaysShort(t *testing.T) {
+	var notLinked []status.NotLinked
+	for i := range 113 {
+		notLinked = append(notLinked, status.NotLinked{Skill: fmt.Sprintf("skill-%03d", i), Why: status.InTheWay})
+	}
+	s := status.Status{Skills: status.Skills{Agents: []status.Agent{{Name: "claude", NotLinked: notLinked}}}}
+	var out bytes.Buffer
+	status.Text(&out, s, "/home/me", now)
+	want := "          not linked: skill-000 for claude (something else is in the way), skill-001 for claude (something else is in the way), skill-002 for claude (something else is in the way) and 110 more"
+	if !slices.Contains(strings.Split(out.String(), "\n"), want) {
+		t.Errorf("got:\n%s", out.String())
 	}
 }
