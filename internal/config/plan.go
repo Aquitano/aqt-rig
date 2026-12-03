@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -53,10 +54,20 @@ type Profile struct {
 type Profiles struct {
 	Named   map[string]Profile
 	Default map[OS]string
+	// modules are the modules rig.yaml or rig.lock.yaml declare inline, by name.
+	modules map[string]moduleSource
 }
 
-// LoadProfiles reads the profiles and the defaults in rig.yaml. A repo without rig.yaml has
-// none.
+// moduleSource is a module written inline: what config.yaml would hold, the folder its paths
+// are relative to, and the file to name in a problem.
+type moduleSource struct {
+	node *yaml.Node
+	dir  string
+	file string
+}
+
+// LoadProfiles reads the profiles and the defaults in rig.yaml, or in rig.lock.yaml for a repo
+// that writes them in TypeScript. A repo without rig.yaml has none.
 func LoadProfiles(repo string) (Profiles, error) {
 	var list Errors
 	profiles := readProfiles(repo, &list)
@@ -67,21 +78,94 @@ func LoadProfiles(repo string) (Profiles, error) {
 }
 
 func readProfiles(repo string, list *Errors) Profiles {
-	profiles := Profiles{Named: map[string]Profile{}, Default: map[OS]string{}}
+	profiles := Profiles{Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{}}
 	path := filepath.Join(repo, rigFile)
 	if !isFile(path) {
+		if isFile(filepath.Join(repo, EntryFile)) {
+			*list = append(*list, &Error{Path: path, Message: "is missing; a repo with " + EntryFile + " needs one that says config: ts"})
+		}
 		return profiles
 	}
 	top, p := readMapping(path, list, rigKeys...)
-	for _, entry := range p.in("profiles").pairs(top["profiles"]) {
-		profiles.Named[entry.key] = readProfile(repo, p.in("profile "+entry.key), entry.value)
+	entry := filepath.Join(repo, EntryFile)
+	format, _ := p.text(top["config"])
+	switch {
+	case Format(format) == TypeScript:
+		top = readLock(repo, list)
+		p = problems{path: entry, list: list}
+		entryText, _ := readIfExists(entry)
+		for _, e := range p.pairs(top["profiles"]) {
+			setLine(e.value, keyLine(entryText, e.key))
+		}
+		setLine(top["default"], keyLine(entryText, "default"))
+	case isFile(entry):
+		p.add(nil, "%s exists, so rig.yaml needs config: ts; a repo writes its profiles in rig.yaml or in %s, not both", EntryFile, EntryFile)
+	}
+	for _, e := range p.in("modules").pairs(top["modules"]) {
+		profiles.modules[e.key] = readModuleSource(repo, p, e)
+	}
+	for _, e := range p.in("profiles").pairs(top["profiles"]) {
+		profiles.Named[e.key] = readProfile(repo, p.in("profile "+e.key), e.value, profiles.modules)
 	}
 	readDefaults(p.in("default"), top["default"], profiles)
 	return profiles
 }
 
+// readModuleSource reads where a module's paths start. A module rig.ts declared is named
+// file#export, and its problems are on the line of the file that exports it.
+func readModuleSource(repo string, p problems, e pair) moduleSource {
+	m := moduleSource{node: e.value, dir: repo, file: p.path}
+	if dir, ok := p.in("modules").in(e.key).in("dir").text(lookupOrNil(e.value, "dir")); ok {
+		m.dir = filepath.Join(repo, filepath.FromSlash(dir))
+	}
+	if file, export, ok := strings.Cut(e.key, "#"); ok {
+		m.file = filepath.Join(repo, filepath.FromSlash(file))
+		text, _ := readIfExists(m.file)
+		setLine(e.value, exportLine(text, export))
+	}
+	return m
+}
+
+func lookupOrNil(node *yaml.Node, key string) *yaml.Node {
+	if absent(node) {
+		return nil
+	}
+	return lookup(node, key)
+}
+
+// setLine puts every node of a tree on one line, so a problem in a part of rig.lock.yaml is
+// reported on the line of the TypeScript that declared it.
+func setLine(node *yaml.Node, line int) {
+	if node == nil {
+		return
+	}
+	node.Line = line
+	for _, child := range node.Content {
+		setLine(child, line)
+	}
+}
+
+// keyLine is the first line of text that writes key as an object key, or 0.
+func keyLine(text, key string) int {
+	return firstLine(text, regexp.MustCompile(`^\s*["']?`+regexp.QuoteMeta(key)+`["']?\s*:`))
+}
+
+// exportLine is the line of text that exports name, or 0.
+func exportLine(text, name string) int {
+	return firstLine(text, regexp.MustCompile(`^\s*export\s+(const|let|var)\s+`+regexp.QuoteMeta(name)+`\b`))
+}
+
+func firstLine(text string, pattern *regexp.Regexp) int {
+	for i, line := range strings.Split(text, "\n") {
+		if pattern.MatchString(line) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
 // readProfile reads one profile. Its OS is empty when it is missing or none of the OSes.
-func readProfile(repo string, p problems, node *yaml.Node) Profile {
+func readProfile(repo string, p problems, node *yaml.Node, modules map[string]moduleSource) Profile {
 	spec := p.mapping(node, "os", "include", "vars")
 	var profile Profile
 	if absent(spec["os"]) {
@@ -93,7 +177,9 @@ func readProfile(repo string, p problems, node *yaml.Node) Profile {
 	}
 	for _, folder := range p.in("include").items(spec["include"]) {
 		dir := filepath.Join(repo, filepath.FromSlash(folder.text))
+		_, isModule := modules[folder.text]
 		switch {
+		case isModule:
 		case !isDir(dir):
 			p.in("include").add(folder.node, "%s does not exist%s", folder.text, Suggest(folder.text, siblings(repo, folder.text)))
 		case !isFile(filepath.Join(dir, configFile)):
@@ -191,7 +277,7 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	var list Errors
 	b := newBuilder(repo, &list, profile, spec)
 	for _, folder := range spec.Include {
-		b.add(readFolder(repo, folder, &list))
+		b.add(profiles.part(repo, folder, &list))
 	}
 	if len(list) > 0 {
 		return Plan{}, list

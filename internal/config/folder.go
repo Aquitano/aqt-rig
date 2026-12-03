@@ -16,6 +16,8 @@ import (
 // folderConfig is one folder's config.yaml.
 type folderConfig struct {
 	path      string
+	dir       string
+	prefix    string
 	clean     []string
 	links     []entry
 	templates []entry
@@ -32,12 +34,27 @@ type entry struct {
 	line    int
 }
 
+// part reads what a profile includes: a module declared inline, else a folder's config.yaml.
+func (profiles Profiles) part(repo, name string, list *Errors) folderConfig {
+	if m, ok := profiles.modules[name]; ok {
+		p := problems{path: m.file, prefix: "module " + name + ": ", list: list}
+		return readPart(p.mapping(m.node, moduleKeys...), p, m.file, m.dir)
+	}
+	return readFolder(repo, name, list)
+}
+
 func readFolder(repo, folder string, list *Errors) folderConfig {
 	dir := filepath.Join(repo, filepath.FromSlash(folder))
 	file := filepath.Join(dir, configFile)
 	part, p := readMapping(file, list, "clean", "link", "generate", "install", "after-link")
+	return readPart(part, p, file, dir)
+}
+
+func readPart(part mapping, p problems, file, dir string) folderConfig {
 	return folderConfig{
 		path:      file,
+		dir:       dir,
+		prefix:    p.prefix,
 		clean:     p.in("clean").texts(part["clean"]),
 		links:     readEntries(p.in("link"), part["link"], dir),
 		templates: readEntries(p.in("generate"), part["generate"], dir),
@@ -154,10 +171,11 @@ func Check(repo string) (map[string]Plan, Errors) {
 		for _, folder := range profile.Include {
 			f, read := folders[folder]
 			if !read {
-				if !isFile(filepath.Join(repo, filepath.FromSlash(folder), configFile)) {
+				_, isModule := profiles.modules[folder]
+				if !isModule && !isFile(filepath.Join(repo, filepath.FromSlash(folder), configFile)) {
 					continue
 				}
-				f = readFolder(repo, folder, &list)
+				f = profiles.part(repo, folder, &list)
 				checkSources(f, &list)
 				folders[folder] = f
 			}
@@ -171,8 +189,8 @@ func Check(repo string) (map[string]Plan, Errors) {
 }
 
 func checkSources(f folderConfig, list *Errors) {
-	p := problems{path: f.path, list: list}
-	dir := filepath.Dir(f.path)
+	p := problems{path: f.path, prefix: f.prefix, list: list}
+	dir := f.dir
 	for _, link := range f.links {
 		if _, err := os.Stat(link.path); err != nil {
 			p.at(link.line, "link: %s: %s does not exist%s", link.target, link.written, Suggest(link.written, siblings(dir, link.written)))
