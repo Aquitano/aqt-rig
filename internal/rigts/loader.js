@@ -35,6 +35,9 @@ registerHooks({
     const inside = (url) => url.startsWith(repo) && !url.includes("/node_modules/") && allowed.test(new URL(url).pathname);
     const refused = (url) => new Error(`aqt-rig: rig.ts may import only .ts, .js and .json files inside the repo, not ${url}`);
     const wanted = new URL(specifier, context.parentURL ?? repo).href;
+    if (/[?#]/.test(wanted)) {
+      throw new Error(`aqt-rig: rig.ts may import a file only by its path, without a query or fragment, not ${specifier}`);
+    }
     if (!inside(wanted)) throw refused(wanted);
     const resolved = nextResolve(specifier, context);
     if (!inside(resolved.url)) throw refused(resolved.url);
@@ -70,10 +73,15 @@ Date.UTC = RealDate.UTC;
 Math.random = refuse("use Math.random()");
 
 // Intl and the toLocale methods default to the machine's locale and time zone, which Node on
-// Windows reads from the system rather than the environment. Every default becomes en-US and UTC.
+// Windows reads from the system rather than the environment. en-US ends every list of locales, so
+// it is the fallback when rig.ts names none or none that Node supports, and UTC is the time zone.
 const LOCALE = "en-US";
 const ZONE = "UTC";
-const pinned = (locales) => locales ?? LOCALE;
+const Locale = Intl.Locale;
+const pinned = (locales) => [
+  ...(locales === undefined ? [] : typeof locales === "string" || locales instanceof Locale ? [locales] : Array.from(locales)),
+  LOCALE,
+];
 for (const name of ["DateTimeFormat", "NumberFormat", "Collator", "PluralRules", "RelativeTimeFormat", "ListFormat", "DisplayNames", "Segmenter", "DurationFormat"]) {
   const Real = Intl[name];
   if (!Real) continue;
@@ -204,11 +212,15 @@ if (!config || !config[RIG]) {
 // A module is named after the file and the export that hold it, such as common/rig.ts#git.
 // One that is not exported is named after its file and its place among that file's modules.
 const names = new Map();
+const exportNames = new Map();
 for (const url of [...loaded.keys()].sort()) {
   if (!/\.(ts|mts|js|mjs)$/.test(url)) continue;
   const exports = await import(url);
   for (const [name, value] of Object.entries(exports)) {
-    if (value && value[MODULE] && !names.has(value)) names.set(value, `${relative(url)}#${name}`);
+    if (value && value[MODULE] && !names.has(value)) {
+      names.set(value, `${relative(url)}#${name}`);
+      exportNames.set(value, name);
+    }
   }
 }
 function nameOf(module) {
@@ -217,12 +229,22 @@ function nameOf(module) {
   return names.get(module);
 }
 
-const modules = {};
+function what(module) {
+  const { url, index } = module[MODULE];
+  const file = relative(url);
+  return exportNames.has(module) ? `the export ${exportNames.get(module)} of ${file}` : `the unexported module ${index} of ${file}`;
+}
+
+const modules = Object.create(null);
+const owners = new Map();
 function describe(module) {
   const name = nameOf(module);
-  if (name in modules) return name;
+  const owner = owners.get(name);
+  if (owner === module) return name;
+  if (owner) throw new Error(`aqt-rig: ${what(owner)} and ${what(module)} are both named ${name}; rename the export`);
+  owners.set(name, module);
   const { url, spec } = module[MODULE];
-  const out = { dir: folder(url) };
+  const out = Object.assign(Object.create(null), { dir: folder(url) });
   for (const [key, value] of Object.entries(spec)) {
     if (key === "use") continue;
     out[key === "afterLink" ? "after-link" : key] = value;
@@ -233,20 +255,27 @@ function describe(module) {
 
 // A profile includes each module once, after the modules it uses, in the order written.
 function include(use) {
-  const seen = new Set();
+  const done = new Set();
+  const active = [];
   const order = [];
   const visit = (module) => {
     if (!module || !module[MODULE]) throw new Error("aqt-rig: use lists something that is not a module(...)");
-    if (seen.has(module)) return;
-    seen.add(module);
+    if (done.has(module)) return;
+    const at = active.indexOf(module);
+    if (at >= 0) {
+      throw new Error(`aqt-rig: modules use each other in a cycle: ${[...active.slice(at), module].map(nameOf).join(" uses ")}`);
+    }
+    active.push(module);
     for (const used of module[MODULE].spec.use ?? []) visit(used);
+    active.pop();
+    done.add(module);
     order.push(describe(module));
   };
   for (const module of use) visit(module);
   return order;
 }
 
-const profiles = {};
+const profiles = Object.create(null);
 for (const [name, profile] of Object.entries(config.profiles)) {
   const { use = [], ...rest } = profile;
   profiles[name] = { ...rest, include: include(use) };

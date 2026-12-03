@@ -32,7 +32,7 @@ func needNode(t *testing.T) {
 }
 
 // build writes a repo whose rig.ts runs body first and puts leak into the vars of its profile,
-// and builds it with Node through mise. extra are more files, by path.
+// and builds it with Node through mise. extra are more files, by path, which may replace these.
 func build(t *testing.T, body, leak string, extra ...string) (string, string, error) {
 	t.Helper()
 	needNode(t)
@@ -42,14 +42,14 @@ func build(t *testing.T, body, leak string, extra ...string) (string, string, er
 	write(t, root, "rig.yaml", "config: ts\n")
 	write(t, root, "base/rig.ts", "import { module } from \"../.rig/aqt-rig.ts\";\n\nexport const base = module(import.meta, { link: { \"~/.a\": \"a\" } });\n")
 	write(t, root, "base/a", "")
-	for i := 0; i+1 < len(extra); i += 2 {
-		write(t, root, extra[i], extra[i+1])
-	}
 	if leak == "" {
 		leak = `""`
 	}
 	write(t, root, "rig.ts", "import { rig } from \"./.rig/aqt-rig.ts\";\nimport { base } from \"./base/rig.ts\";\n"+body+
 		"\nexport default rig({ profiles: { lin: { os: \"linux\", use: [base], vars: { LEAK: String("+leak+") } } }, default: { linux: \"lin\" } });\n")
+	for i := 0; i+1 < len(extra); i += 2 {
+		write(t, root, extra[i], extra[i+1])
+	}
 	home, _ := os.UserHomeDir()
 	var stderr bytes.Buffer
 	rt := rigts.Runtime{Home: home, Getenv: os.Getenv, Stderr: &stderr}
@@ -114,6 +114,16 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a package", body: `import "left-pad";`, want: "not left-pad"},
 		{name: "node_modules", body: `import "./node_modules/x/index.js";`, want: "may import only .ts, .js and .json files inside the repo", extra: []string{"node_modules/x/index.js", "export {};\n"}},
 		{name: "a URL", body: `import "https://example.com/x.ts";`, want: "not https://example.com/x.ts"},
+		{name: "a query", body: `import "./base/rig.ts?v=1";`, want: "without a query or fragment, not ./base/rig.ts?v=1"},
+		{name: "a fragment", body: `import "./base/rig.ts#v";`, want: "without a query or fragment, not ./base/rig.ts#v"},
+		{name: "two modules of one name", want: "the export 2 of base/rig.ts and the unexported module 2 of base/rig.ts are both named base/rig.ts#2", extra: []string{
+			"base/rig.ts",
+			"import { module } from \"../.rig/aqt-rig.ts\";\nconst one = module(import.meta, {});\nconst two = module(import.meta, {});\nexport { one as \"2\" };\nexport const base = module(import.meta, { use: [one, two] });\n",
+		}},
+		{name: "a cycle", want: "modules use each other in a cycle: base/rig.ts#base uses base/rig.ts#other uses base/rig.ts#base", extra: []string{
+			"base/rig.ts",
+			"import { module, type Module } from \"../.rig/aqt-rig.ts\";\nconst uses: Module[] = [];\nexport const base = module(import.meta, { use: uses });\nexport const other = module(import.meta, { use: [base] });\nuses.push(other);\n",
+		}},
 		{name: "an enum", body: `enum Shell { Zsh }`, want: "supports only TypeScript that is types alone"},
 		{name: "a path of this machine", leak: `import.meta.dirname`, want: "a path of this machine"},
 		{name: "a stack trace", leak: `new Error().stack`, want: "a path of this machine"},
@@ -139,6 +149,9 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 		{"a local date", `new Date(0).toLocaleString()`, "1/1/1970, 12:00:00 AM"},
 		{"local hours", `new Date(0).getHours()`, "0"},
 		{"a number", `(1234.5).toLocaleString()`, "1,234.5"},
+		{"an empty list of locales", `new Intl.NumberFormat([]).resolvedOptions().locale`, "en-US"},
+		{"a list of locales Node does not have", `new Intl.NumberFormat(["zz"]).resolvedOptions().locale`, "en-US"},
+		{"a locale rig.ts names", `new Intl.NumberFormat("fr-FR").resolvedOptions().locale`, "fr-FR"},
 		{"a comparison", `"a".localeCompare("B")`, "-1"},
 		{"a .js file under a package.json of type commonjs", `(await import("./base/esm.js")).value`, "esm"},
 		{"a computed import", `(await import("./base/" + ["da", "ta"].join("") + ".ts")).value`, "data"},
@@ -157,6 +170,21 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 				t.Errorf("lock file holds no LEAK: %s\n%s", c.want, lock)
 			}
 		})
+	}
+}
+
+func TestBuildKeepsAProfileNamedLikeAPrototype(t *testing.T) {
+	root, _, err := build(t, "", "", "rig.ts", "import { rig } from \"./.rig/aqt-rig.ts\";\nimport { base } from \"./base/rig.ts\";\n"+
+		"export default rig({ profiles: { [\"__proto__\"]: { os: \"linux\", use: [base] } } });\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lock), "profiles:\n  __proto__:\n    os: linux\n") {
+		t.Errorf("the lock file lost the profile __proto__:\n%s", lock)
 	}
 }
 
