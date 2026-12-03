@@ -2,6 +2,8 @@ package sync_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,8 +72,11 @@ func localTypeScript(t *testing.T) *world {
 func (m *machine) buildAt(system config.OS, path string) {
 	m.w.t.Helper()
 	files := map[string][]byte{}
-	for _, file := range []string{"rig.ts", "mods/a.ts", "mods/b.ts"} {
+	for _, file := range []string{"rig.ts", "mods/a.ts", "mods/b.ts", "mods/c.ts"} {
 		data, err := os.ReadFile(filepath.Join(m.repo, filepath.FromSlash(file)))
+		if file == "mods/c.ts" && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			m.w.t.Fatal(err)
 		}
@@ -291,5 +296,27 @@ func TestStatusNamesRigYAMLWhenOnlyItsRuntimeIsUncommitted(t *testing.T) {
 	want := "HEAD's rig.lock.yaml was built from uncommitted changes to rig.yaml; commit rig.yaml"
 	if got := status.HeadLock(context.Background(), w.pc.repo); got != want {
 		t.Errorf("HeadLock = %q, want %q", got, want)
+	}
+}
+
+// An unattended build in local mode takes only committed inputs: a module that exists only as an
+// ignored local file holds the run back once the lock file lists it, and nothing applies.
+func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
+	w := localTypeScript(t)
+	w.mac.sync()
+	w.mac.write("mods/c.ts", "export const c = 1;\n")
+	w.mac.write(".git/info/exclude", "mods/c.ts\n")
+	w.pc.write("rig.ts", "// profiles from pc\n\n\n\n// the end\n")
+	w.pc.commitAll("feat: rig.ts on pc")
+	w.pc.git("push", "-q", "origin", "main")
+	if err := os.Remove(w.mac.homeFile("a.conf")); err != nil {
+		t.Fatal(err)
+	}
+	result := w.mac.sync()
+	if result.Apply == nil || !slices.Equal(result.Apply.HeldBack, []string{"mods/c.ts"}) {
+		t.Errorf("the run that built from an ignored module: %+v\n%s", result.Apply, strings.Join(w.mac.lines, "\n"))
+	}
+	if _, err := os.Lstat(w.mac.homeFile("a.conf")); err == nil {
+		t.Error("the held back run applied the lock file it built from an ignored module")
 	}
 }

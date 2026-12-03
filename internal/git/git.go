@@ -140,6 +140,37 @@ func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
 	return paths, nil
 }
 
+// NotCommitted lists the paths that are not tracked files equal to HEAD's, in the order given:
+// untracked ones, ignored ones included, and those with changes in the index or the working tree.
+func (r Repo) NotCommitted(ctx context.Context, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	args := []string{"ls-files", "-z", "--cached", "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	tracked := map[string]bool{}
+	for _, p := range splitZ(out) {
+		tracked[p] = true
+	}
+	changed, err := Uncommitted(ctx, r.Dir)
+	if err != nil {
+		return nil, err
+	}
+	var differ []string
+	for _, p := range paths {
+		if (!tracked[p] || changed[p]) && !slices.Contains(differ, p) {
+			differ = append(differ, p)
+		}
+	}
+	return differ, nil
+}
+
 // Head is the commit HEAD points at, or "" outside a repository and before the first commit.
 func Head(ctx context.Context, repo string) string {
 	head, err := Repo{Dir: repo}.Resolve(ctx, "HEAD")

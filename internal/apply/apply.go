@@ -397,17 +397,14 @@ func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
 		return nil, false, nil //nolint:nilerr // The plan reports a rig.yaml that does not load.
 	}
 	status, err := config.CheckLock(r.env.Repo)
-	if err != nil || status.State == config.LockFresh || status.State == config.LockNewer {
+	if err != nil || status.State == config.LockNewer {
 		return nil, false, nil //nolint:nilerr // As above, for a lock file that cannot be read.
 	}
-	uncommitted, err := git.Uncommitted(r.ctx, r.env.Repo)
-	if err != nil {
-		return nil, false, err
+	if phases, held, err := r.holdForInputs(status, slices.Concat([]string{"rig.yaml", config.EntryFile}, status.Files)); err != nil || held {
+		return phases, held, err
 	}
-	for _, input := range slices.Concat([]string{"rig.yaml", config.EntryFile}, status.Files) {
-		if uncommitted[input] {
-			return nil, false, nil
-		}
+	if status.State == config.LockFresh {
+		return nil, false, nil
 	}
 	path := rig.LockPath()
 	failure := "this run has no way to build it"
@@ -415,7 +412,11 @@ func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
 		r.print(Info, "build", fmt.Sprintf("%s is %s (%s); building it from %s", path, status.State, status.Why, config.EntryFile))
 		if err = r.env.BuildLock(r.ctx); err == nil {
 			r.print(OK, "built", path+" from "+config.EntryFile)
-			return nil, false, nil
+			built, err := config.CheckLock(r.env.Repo)
+			if err != nil {
+				return nil, false, err
+			}
+			return r.holdForInputs(built, built.Files)
 		}
 		if r.ctx.Err() != nil {
 			return nil, false, r.interrupted()
@@ -429,6 +430,23 @@ func (r *run) buildLocalLock() (phases []func() error, held bool, err error) {
 		return nil, true, nil
 	}
 	r.print(Warn, "held", why+"; skills only")
+	return []func() error{r.skillsOnly}, true, nil
+}
+
+// holdForInputs holds an unattended run back while an input of a local lock file is not a tracked
+// file that equals HEAD's, an ignored one included, since only what is committed may build and
+// apply. Skills still link from a lock file that says which agent gets which.
+func (r *run) holdForInputs(lock config.LockStatus, inputs []string) (phases []func() error, held bool, err error) {
+	differ, err := git.Repo{Dir: r.env.Repo}.NotCommitted(r.ctx, inputs)
+	if err != nil || len(differ) == 0 {
+		return nil, false, err
+	}
+	r.report.HeldBack = differ
+	if lock.State != config.LockFresh && lock.State != config.LockStale {
+		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills wait too, since the lock file says which agent gets which", names.List(differ)))
+		return nil, true, nil
+	}
+	r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", names.List(differ)))
 	return []func() error{r.skillsOnly}, true, nil
 }
 
