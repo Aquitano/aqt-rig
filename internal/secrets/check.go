@@ -20,7 +20,7 @@ type Report struct {
 	Undeclared []string
 	Undefined  []Undefined
 	// Rules are Varlock's errors for declared names that no stored value caused, such as an
-	// unknown type or a default that breaks its type.
+	// unknown type or a default that breaks its type, whether or not this machine can decrypt.
 	Rules  map[string]string
 	Broken map[string]string
 	// Problems are what kept Varlock from reading values this machine can decrypt.
@@ -61,22 +61,27 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 			report.Undeclared = append(report.Undeclared, name)
 		}
 	}
-	for name, problem := range loaded.Broken {
-		if problem != required && !slices.Contains(stored, name) {
-			if report.Rules == nil {
-				report.Rules = map[string]string{}
-			}
-			report.Rules[name] = problem
-		}
-	}
 	if report.Undefined, err = undefined(t.Repo, loaded.Names); err != nil {
 		return Report{}, err
 	}
-	if loaded.Names == nil || len(stored) == 0 {
-		return report, nil
+	if loaded.Names != nil && len(stored) > 0 {
+		err = t.checkValues(ctx, &report, loaded.Names, stored)
 	}
-	err = t.checkValues(ctx, &report, loaded.Names, stored)
+	report.rules(loaded.Broken)
 	return report, err
+}
+
+// rules records Varlock's errors other than a missing value, except for names the check of the
+// stored values reported: with a key, the schema's own load reads the stored values too.
+func (r *Report) rules(broken map[string]string) {
+	for name, problem := range broken {
+		if _, reported := r.Broken[name]; problem != required && !reported {
+			if r.Rules == nil {
+				r.Rules = map[string]string{}
+			}
+			r.Rules[name] = problem
+		}
+	}
 }
 
 // checkValues checks the stored values against the schema. A declared name without a stored

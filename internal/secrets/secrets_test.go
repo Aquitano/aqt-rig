@@ -322,3 +322,24 @@ func TestCheckFailsOnARuleVarlockCannotApply(t *testing.T) {
 		t.Errorf("report %+v, %v", report, err)
 	}
 }
+
+func TestCheckWithoutAKeyFailsOnARuleForAStoredName(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	if _, err := tools.Allow(ctx, mustKey(t, tools.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "DB_PASSWORD", "long enough to pass the type check"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base]}}\n")
+	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "{}\n")
+	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "@type=string(minLength=24)", "@type=numbr", 1))
+	keyless := tools
+	keyless.Home = t.TempDir()
+	report, err := keyless.Check(ctx)
+	if err != nil || !report.Failed() || report.Rules["DB_PASSWORD"] == "" || report.Unchecked == "" {
+		t.Errorf("report %+v, %v", report, err)
+	}
+}
