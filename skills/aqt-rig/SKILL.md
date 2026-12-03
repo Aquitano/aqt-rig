@@ -7,7 +7,7 @@ description: Operate aqt-rig, which keeps this machine and its agent skills in s
 
 `aqt-rig` links this machine's agent skills and dotfiles to a config repository, usually `~/.dotfiles`. A timer runs `aqt-rig sync` every hour: it commits edited own skills, takes in the remote's changes, pushes own skills, and applies. When the last upgrade is older than `upgrade.every`, that sync also runs `aqt-rig upgrade`. Edit skills in place, and sync commits and pushes the edit for every other machine.
 
-A machine without a config repository starts one with `aqt-rig new <dir>`, which writes the example and runs `git init`. The owner commits it, adds a private remote, and runs `aqt-rig --repo <dir> init`.
+A machine without a config repository starts one with `aqt-rig new <dir>`, which writes the example and runs `git init`. The owner commits it, adds a private remote, and runs `aqt-rig --repo <dir> init`. Until a remote exists the repo is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`.
 
 ## Read the state first
 
@@ -19,6 +19,7 @@ It never fetches and changes nothing. Read these keys:
 
 - `sync.state` and `sync.reason` (`code`, `message`, `files`): what the last sync did and why it stopped.
 - `repo.unpushed`, `repo.behind`, `repo.unpushed_own_skills_only`: the checkout compared with the remote as of the last fetch.
+- `repo.local_only`: the repo has no remote, so nothing travels to other machines. That is no fault.
 - `waiting.files`: changed files sync leaves alone, each with `why`.
 - `apply.state`, `timer.state`, `upgrade.state`.
 
@@ -33,7 +34,7 @@ It never fetches and changes nothing. Read these keys:
 | `offline` | The remote could not be reached. | Nothing. The next run retries. |
 | `push-failed` | The commits stay local. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
 | `error` | Sync stopped on something it did not expect, such as git being busy, or it was interrupted or cut off (`reason.code` `unfinished`). | Run `aqt-rig sync` once more. If it fails the same way, report `reason.message` to the owner. |
-| `blocked` | Sync touched nothing. `reason.code` says why: `not-on-branch`, `detached-head`, `no-upstream`, `operation-in-progress`, `update-refused`. | Fix the named cause, for example `git switch main` or finish the merge in progress, then run `aqt-rig sync`. Ask the owner before you discard any of their work. |
+| `blocked` | Sync touched nothing. `reason.code` says why: `not-on-branch`, `detached-head`, `no-upstream`, `operation-in-progress`, `update-refused`. | Fix the named cause, for example `git switch main` or finish the merge in progress, then run `aqt-rig sync`. `no-upstream` means a remote exists but the branch does not track it; ask the owner before `git push -u origin main`. Ask the owner before you discard any of their work. |
 | `conflict` | This machine and the remote changed the same files, listed in `reason.files`. | Resolve the conflict as below. |
 
 `waiting.files` with `why` `outside-skills`, `copied-skill` or `staged` are for the owner to commit. Sync commits a file with `why` `quiet` on its own once the quiet period has passed.

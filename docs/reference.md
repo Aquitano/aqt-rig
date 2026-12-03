@@ -211,8 +211,8 @@ Git runs with prompts disabled and a timeout on every call. `sync.lock` allows o
 
 One sync run executes six steps in order:
 
-1. **Ready check.** Sync stops as `blocked` (exit 3) without touching the checkout when it is not on `sync.branch`, has no upstream, has a detached HEAD, or has a merge, rebase, cherry-pick, or revert in progress.
-2. **Commit own skills.** Sync makes one unsigned commit per changed own skill under `sync.commit`, running git hooks. It skips skills in `sync.manifest`, skills with staged changes, skills edited within `sync.quiet` (default 10m), and any file outside `sync.commit`.
+1. **Ready check.** Sync stops as `blocked` (exit 3) without touching the checkout when it is not on `sync.branch`, has no upstream, has a detached HEAD, or has a merge, rebase, cherry-pick, or revert in progress. A repo with no remote at all is local only instead: sync commits own skills, skips fetch, update, and push, applies, and ends `ok`. Adding a remote without `git push -u` makes it `blocked` (`no-upstream`) until the upstream is set.
+2. **Commit own skills.** Sync makes one unsigned commit per changed own skill under `sync.commit`, running git hooks. It skips skills in `sync.manifest`, skills with staged changes, skills edited within `sync.quiet` (default 10m), and any file outside `sync.commit`. Before the branch has its first commit, sync commits nothing; the first commit is yours.
 3. **Fetch.** Sync fetches from the upstream remote. If the remote is unreachable, sync ends as `offline` and exits 0.
 4. **Update.** Sync fast-forwards when only behind. When both sides have new commits, it runs `git merge-tree --write-tree` in memory, creates the commit with `git commit-tree`, and fast-forwards to it. It never opens a working-tree merge, stashes, or overwrites local or ignored files. Conflicts record affected files and exit 3 as `conflict`; git refusals exit 3 as `blocked`. Both leave the tree untouched.
 5. **Push.** Sync pushes only when the remote-to-local diff touches only own skills, without tags. Otherwise it holds the push and `status` reports unpushed commits. A failed push records `push-failed` and continues to step 6.
@@ -243,6 +243,8 @@ Stopping a timed-out command ends its child processes too. `sync` always applies
 ## Status and `--brief`
 
 `aqt-rig status` reads local state without fetching. It prints machine, repository, last sync, waiting files, last apply, generated files, skill links, last upgrade, timer, and log path.
+
+A repo without a remote shows `local only, no remote` on the repo line and `"local_only": true` under `repo` in `--json`. That is healthy, and `--brief` says nothing about it.
 
 `aqt-rig status --brief` prints nothing when healthy. It prints one line when sync stopped as `conflict` or `blocked`, when an apply step failed or stopped, or after three `sync.every` intervals of a failing push, a held push with unpushed commits, or no successful sync.
 
