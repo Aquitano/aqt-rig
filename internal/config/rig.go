@@ -204,15 +204,7 @@ func rigFrom(top mapping, p problems) Rig {
 		}
 	}
 	readRuntime(p.in("runtime"), top["runtime"], &rig.Runtime)
-	if node := top["lock"]; node != nil && rig.Config != TypeScript {
-		rig.lockLine = node.Line
-	} else if mode, ok := p.in("lock").text(node); ok {
-		rig.Lock = LockMode(mode)
-		known := []string{string(LockCommitted), string(LockLocal)}
-		if !slices.Contains(known, mode) {
-			p.in("lock").add(node, "%s is neither %s nor %s%s", mode, LockCommitted, LockLocal, Suggest(mode, known))
-		}
-	}
+	readLockMode(p.in("lock"), top["lock"], &rig)
 	if rig.Config == TypeScript {
 		for _, key := range []string{"profiles", "default", "modules"} {
 			if top[key] != nil {
@@ -238,6 +230,22 @@ func rigFrom(top mapping, p problems) Rig {
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)
 	return rig
+}
+
+// readLockMode reads lock. A repo without config: ts has no lock file, so there only its line is
+// kept, for validate.
+func readLockMode(p problems, node *yaml.Node, rig *Rig) {
+	if node != nil && rig.Config != TypeScript {
+		rig.lockLine = node.Line
+		return
+	}
+	if mode, ok := p.text(node); ok {
+		rig.Lock = LockMode(mode)
+		known := []string{string(LockCommitted), string(LockLocal)}
+		if !slices.Contains(known, mode) {
+			p.add(node, "%s is neither %s nor %s%s", mode, LockCommitted, LockLocal, Suggest(mode, known))
+		}
+	}
 }
 
 func readRuntime(p problems, node *yaml.Node, runtime *Runtime) {

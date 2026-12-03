@@ -508,7 +508,7 @@ func (r *run) apply() error {
 		return err
 	}
 	last := st.Apply
-	why := ""
+	var why string
 	switch {
 	case last == nil:
 		why = "it never ran here"
