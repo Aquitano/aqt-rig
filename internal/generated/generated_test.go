@@ -2,9 +2,11 @@ package generated_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -354,7 +356,7 @@ func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 		m.replace[e.Path] = e.Found
 	}
 	got = m.apply()
-	if got["gitconfig"].State != generated.Created || got["claude-settings.json"].State != generated.Created {
+	if got["gitconfig"].State != generated.InStep || got["claude-settings.json"].State != generated.Created {
 		t.Errorf("after a yes: %v, %v", got["gitconfig"].State, got["claude-settings.json"].State)
 	}
 	if _, isLink := links.Target(home); isLink || m.live("gitconfig") != gitconfig || m.settings()["model"] != "opus" {
@@ -362,6 +364,29 @@ func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(outside); string(data) != gitconfig {
 		t.Error("the file the link pointed to changed")
+	}
+}
+
+func TestAFailedWriteLeavesTheLinkItWouldReplace(t *testing.T) {
+	m := newMachine(t)
+	const edited = "[user]\n  name = tester\n  editor = vim\n"
+	outside := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(outside, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("gitconfig")
+	if err := os.Symlink(outside, home); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
+		m.replace[e.Path] = e.Found
+	}
+	generated.FailWrites(t, errors.New("disk full"))
+	if got := m.apply(); got["gitconfig"].Err == nil {
+		t.Errorf("the write did not fail: %+v", got["gitconfig"])
+	}
+	if _, isLink := links.Target(home); !isLink || m.live("gitconfig") != edited {
+		t.Errorf("the link is gone after a failed write: %v", isLink)
 	}
 }
 
@@ -391,8 +416,8 @@ func TestATargetInTheWayIsReportedBeforeMissingValues(t *testing.T) {
 	if err := os.MkdirAll(m.target("gitconfig"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.apply(); got["gitconfig"].State != generated.InTheWay {
-		t.Errorf("state %v, want in the way", got["gitconfig"].State)
+	if got := m.apply(); got["gitconfig"].State != generated.InTheWay || !slices.Equal(got["gitconfig"].Missing, []string{"GIT_EMAIL"}) {
+		t.Errorf("state %v, missing %v; want in the way, waiting for GIT_EMAIL", got["gitconfig"].State, got["gitconfig"].Missing)
 	}
 }
 

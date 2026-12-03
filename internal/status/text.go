@@ -194,13 +194,24 @@ func (t text) files(f Files) {
 		t.line("files", "unknown: "+f.Error)
 	case len(f.Differ) == 0:
 		t.line("files", "all generated files match their templates")
-	default:
-		differ := make([]string, 0, len(f.Differ))
-		for _, d := range f.Differ {
+		return
+	}
+	var waiting, differ []string
+	for _, d := range f.Differ {
+		if d.Difference == WaitsForValues {
+			waiting = append(waiting, d.Name)
+		} else {
 			differ = append(differ, fmt.Sprintf("%s (%s)", d.Name, d.Difference))
 		}
-		t.line("files", fmt.Sprintf("%d differ from their templates: %s", len(f.Differ), names.List(differ)))
+	}
+	label := "files"
+	if len(differ) > 0 {
+		t.line(label, fmt.Sprintf("%d differ from their templates: %s", len(differ), names.List(differ)))
 		t.more("aqt-rig diff shows how")
+		label = ""
+	}
+	if len(waiting) > 0 {
+		t.line(label, fmt.Sprintf("%d wait for values: %s", len(waiting), names.List(waiting)))
 	}
 }
 

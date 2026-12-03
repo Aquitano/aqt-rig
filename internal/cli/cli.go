@@ -214,6 +214,8 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, errQuiet)
 			case opts.DryRun:
 				p.line(apply.OK, "done", "dry run, nothing changed")
+			case len(report.Waiting) > 0:
+				p.line(apply.Warn, "done", "this machine matches the checkout, except what waits for values: "+joinNames(report.Waiting))
 			default:
 				p.line(apply.OK, "done", "this machine matches the checkout")
 			}

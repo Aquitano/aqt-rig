@@ -69,6 +69,8 @@ type Report struct {
 	Failed []string
 	// HeldBack lists the uncommitted files that made an unattended run hold back.
 	HeldBack []string
+	// Waiting names the generated files that wait for values.
+	Waiting []string
 	// Saved is what the run saved as the last apply's result; nil when it saved none.
 	Saved *state.ApplyResult
 }
@@ -115,7 +117,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	result := &state.ApplyResult{
 		At: env.Now(), Unattended: opts.Unattended, Head: r.head,
-		Failed: r.report.Failed, HeldBack: r.report.HeldBack,
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting,
 	}
 	if err != nil {
 		result.Error = err.Error()

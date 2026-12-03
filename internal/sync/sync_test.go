@@ -284,3 +284,15 @@ func listing(t *testing.T, root string) map[string]string {
 	}
 	return found
 }
+
+func TestFilesThatWaitForValuesBringApplyBack(t *testing.T) {
+	m := setup(t)
+	m.pc.sync()
+	if err := state.Open(m.pc.home).Update(func(st *state.State) { st.Apply.Waiting = []string{"gitconfig"} }); err != nil {
+		t.Fatal(err)
+	}
+	m.pc.syncWith(sync.Options{DryRun: true})
+	if !m.pc.printed("would run, files waited for values last time") {
+		t.Errorf("apply would not run again:\n%s", strings.Join(m.pc.lines, "\n"))
+	}
+}

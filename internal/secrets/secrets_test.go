@@ -310,3 +310,36 @@ func TestSOPSSettingsFromTheShellDoNotChooseTheKeys(t *testing.T) {
 		t.Errorf("encrypted for %d keys", len(doc.SOPS.Age))
 	}
 }
+
+func TestCheckFailsOnARuleVarlockCannotApply(t *testing.T) {
+	needTools(t)
+	tools := newTools(t)
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base]}}\n")
+	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "{}\n")
+	write(t, filepath.Join(tools.Repo, secrets.Schema), schema+"# @type=numbr\nTIMEOUT_MS=\n")
+	report, err := tools.Check(context.Background())
+	if err != nil || !report.Failed() || report.Rules["TIMEOUT_MS"] != secrets.SensitiveProblem || len(report.Rules) != 1 {
+		t.Errorf("report %+v, %v", report, err)
+	}
+}
+
+func TestCheckWithoutAKeyFailsOnARuleForAStoredName(t *testing.T) {
+	needTools(t)
+	ctx := context.Background()
+	tools := newTools(t)
+	if _, err := tools.Allow(ctx, mustKey(t, tools.Home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.Set(ctx, "DB_PASSWORD", "long enough to pass the type check"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base]}}\n")
+	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "{}\n")
+	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "@type=string(minLength=24)", "@type=numbr", 1))
+	keyless := tools
+	keyless.Home = t.TempDir()
+	report, err := keyless.Check(ctx)
+	if err != nil || !report.Failed() || report.Rules["DB_PASSWORD"] == "" || report.Unchecked == "" {
+		t.Errorf("report %+v, %v", report, err)
+	}
+}

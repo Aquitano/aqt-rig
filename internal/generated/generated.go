@@ -95,6 +95,11 @@ type Outcome struct {
 	// Conflicts are the JSON keys both the app and the template changed; the app's value stays.
 	Conflicts []string
 	Missing   []string
+	// Changes says whether the write changes the content at the target, as opposed to making
+	// a link a real file with the content it points to.
+	Changes bool
+	// IfReplaced is, for a link to a file that is in the way, what a yes to replacing it does.
+	IfReplaced *Outcome
 	// Found is what was at the target: a link that the file replaces, or what is in the way.
 	Found links.Found
 	Err   error
@@ -142,14 +147,12 @@ func InTheWayOf(env Env, files []File) []links.Entry {
 	return found
 }
 
-// inspect says what is at a file's target. What someone agreed to replace counts as nothing.
-func inspect(env Env, file File) (string, links.Found) {
-	path := config.ExpandHome(file.Target, env.Home)
-	found := links.Inspect(path, env.Repo, env.Recorded)
-	if inTheWay(found) && approved(env, path, found) {
-		return path, links.Found{Kind: links.Nothing}
-	}
-	return path, found
+// inspect says what is at a file's target, and whether it stays in the way: what someone agreed
+// to replace does not.
+func inspect(env Env, file File) (path string, found links.Found, blocked bool) {
+	path = config.ExpandHome(file.Target, env.Home)
+	found = links.Inspect(path, env.Repo, env.Recorded)
+	return path, found, inTheWay(found) && !approved(env, path, found)
 }
 
 // Plan decides what happens to each file. It writes nothing.
@@ -167,10 +170,38 @@ func approved(env Env, path string, found links.Found) bool {
 }
 
 func plan(env Env, file File) Outcome {
-	path, found := inspect(env, file)
-	if inTheWay(found) {
-		return Outcome{File: file, State: InTheWay, Found: found}
+	path, found, blocked := inspect(env, file)
+	if !inTheWay(found) {
+		return planAt(env, file, path, found)
 	}
+	out := Outcome{File: file, State: InTheWay, Found: found}
+	if !blocked || found.Kind == links.OtherLink {
+		ifReplaced := planAt(env, file, path, found)
+		// A yes is not remembered and what is in the way stays until the file renders, so a
+		// file that waits for values is in the way, with a yes or without.
+		if !blocked && ifReplaced.State != NeedsValues {
+			return ifReplaced
+		}
+		out.IfReplaced = &ifReplaced
+	}
+	if out.IfReplaced == nil {
+		out.Missing = missingValues(env, file)
+	}
+	return out
+}
+
+// missingValues are the values a template waits for, so what is in the way of it still names them.
+func missingValues(env Env, file File) []string {
+	text, err := template.ReadFile(file.Template)
+	if err != nil {
+		return nil
+	}
+	_, missing, _ := template.Render(text, env.Variables, env.Unavailable)
+	return missing
+}
+
+// planAt decides what happens to a file whose target is free, or replaced with consent.
+func planAt(env Env, file File, path string, found links.Found) Outcome {
 	text, err := template.ReadFile(file.Template)
 	if err != nil {
 		return Outcome{File: file, State: BrokenTemplate, Err: err}
@@ -180,7 +211,7 @@ func plan(env Env, file File) Outcome {
 	case err != nil:
 		return Outcome{File: file, State: BrokenTemplate, Err: err}
 	case len(missing) > 0:
-		return Outcome{File: file, State: NeedsValues, Missing: missing}
+		return Outcome{File: file, State: NeedsValues, Missing: missing, Found: found}
 	}
 	live, hasLive, err := readLive(env, path, found)
 	if err != nil {
@@ -201,26 +232,32 @@ func plan(env Env, file File) Outcome {
 	})
 	out.File, out.Found = file, found
 	out.Secret = usesSecret(env, text) || out.State == Merged && env.Store.BaseHeldSecret(file.Name)
-	// A link the file replaces, such as one into the repo's old out/ folder, holds the live
-	// version: it becomes a real file with that content, whatever the rules decided.
-	if found.Kind == links.Replaceable && hasLive && !out.Write && out.Err == nil {
+	out.Changes = out.Write && (!hasLive || out.Content != live)
+	// A link the file replaces holds the live version: it becomes a real file with that content,
+	// whatever the rules decided.
+	if (found.Kind == links.Replaceable || found.Kind == links.OtherLink) && hasLive && !out.Write && out.Err == nil {
 		out.Content, out.Write = live, true
 	}
 	return out
 }
 
 // readLive reads the live version at a target. A link the file replaces holds it only while
-// it points into the repo; one aqt-rig recorded that now points elsewhere holds none, and so
-// does what someone agreed to replace.
+// it points into the repo; one aqt-rig recorded that now points elsewhere holds none. A link
+// to somewhere else, which is in the way, holds it while it points to a file, and a real folder
+// holds none.
 func readLive(env Env, path string, found links.Found) (string, bool, error) {
 	switch found.Kind {
-	case links.Nothing:
+	case links.Nothing, links.RealFolder:
 		return "", false, nil
 	case links.Replaceable:
 		if !links.Within(found.Target, links.Canonical(env.Repo)) {
 			return "", false, nil
 		}
-	case links.RealFile, links.OtherLink, links.RealFolder:
+	case links.OtherLink:
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return "", false, nil
+		}
+	case links.RealFile:
 	}
 	return read(path)
 }
@@ -336,6 +373,9 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 	return done
 }
 
+// writeFile writes through a temporary file renamed into place; tests make it fail.
+var writeFile = state.WriteFile
+
 // inTheWayError is something found in the way at write time that the yes did not cover.
 type inTheWayError struct{ found links.Found }
 
@@ -348,11 +388,15 @@ func execute(env Env, o Outcome) error {
 			if !approved(env, dest, found) {
 				return &inTheWayError{found}
 			}
-			if err := links.Remove(dest, found); err != nil {
-				return err
+			// The rename into place replaces a link to a file, and a failed write leaves it.
+			// Only a folder, or a link to one, has to go first.
+			if info, err := os.Stat(dest); err == nil && info.IsDir() {
+				if err := links.Remove(dest, found); err != nil {
+					return err
+				}
 			}
 		}
-		if err := state.WriteFile(dest, []byte(o.Content)); err != nil {
+		if err := writeFile(dest, []byte(o.Content)); err != nil {
 			return err
 		}
 	}

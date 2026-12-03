@@ -53,17 +53,17 @@ func compare(env Env, file File, hidden []string) Comparison {
 		return c
 	}
 	rendered, missing, err := template.Render(text, env.Variables, env.Unavailable)
-	switch {
-	case err != nil:
+	if err != nil {
 		c.Difference, c.Err = CannotRender, err
+		return c
+	}
+	path, found, blocked := inspect(env, file)
+	switch {
+	case blocked:
+		c.Difference, c.Found, c.Missing = Obstructed, found, missing
 		return c
 	case len(missing) > 0:
 		c.Difference, c.Missing = WaitsForValues, missing
-		return c
-	}
-	path, found := inspect(env, file)
-	if inTheWay(found) {
-		c.Difference, c.Found = Obstructed, found
 		return c
 	}
 	live, hasLive, err := readLive(env, path, found)

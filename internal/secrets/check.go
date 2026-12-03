@@ -19,7 +19,10 @@ import (
 type Report struct {
 	Undeclared []string
 	Undefined  []Undefined
-	Broken     map[string]string
+	// Rules are Varlock's errors for declared names that no stored value caused, such as an
+	// unknown type or a default that breaks its type, whether or not this machine can decrypt.
+	Rules  map[string]string
+	Broken map[string]string
 	// Problems are what kept Varlock from reading values this machine can decrypt.
 	Problems  []string
 	Unchecked string
@@ -33,7 +36,7 @@ type Undefined struct {
 
 // Failed says whether the report holds a problem.
 func (r Report) Failed() bool {
-	return len(r.Undeclared)+len(r.Undefined)+len(r.Broken)+len(r.Problems) > 0
+	return len(r.Undeclared)+len(r.Undefined)+len(r.Rules)+len(r.Broken)+len(r.Problems) > 0
 }
 
 // Check compares the names the repo uses with the names it declares, and the values with their
@@ -61,11 +64,29 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 	if report.Undefined, err = undefined(t.Repo, loaded.Names); err != nil {
 		return Report{}, err
 	}
-	if loaded.Names == nil || len(stored) == 0 {
-		return report, nil
+	if loaded.Names != nil && len(stored) > 0 {
+		err = t.checkValues(ctx, &report, loaded.Names, stored)
 	}
-	err = t.checkValues(ctx, &report, loaded.Names, stored)
+	report.rules(loaded)
 	return report, err
+}
+
+// rules records Varlock's errors other than a missing value, except for names the check of the
+// stored values reported: with a key, the schema's own load reads the stored values too. Only a
+// public name's message is kept, since a message may quote the value.
+func (r *Report) rules(loaded Loaded) {
+	for name, problem := range loaded.Broken {
+		if _, reported := r.Broken[name]; problem == required || reported {
+			continue
+		}
+		if r.Rules == nil {
+			r.Rules = map[string]string{}
+		}
+		if !slices.Contains(loaded.Public, name) {
+			problem = SensitiveProblem
+		}
+		r.Rules[name] = problem
+	}
 }
 
 // checkValues checks the stored values against the schema. A declared name without a stored

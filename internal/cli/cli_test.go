@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -176,7 +177,7 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "npmrc: waits for NPM_AUTH_TOKEN") {
 		t.Errorf("dry run: exit %d:\n%s", code, f.out.String())
 	}
-	if code := f.run("--repo", f.repo, "apply"); code != 1 || !strings.Contains(f.out.String(), "npmrc: waits for NPM_AUTH_TOKEN") {
+	if code := f.run("--repo", f.repo, "apply"); code != 0 || !strings.Contains(f.out.String(), "except what waits for values: npmrc") {
 		t.Errorf("exit %d:\n%s", code, f.out.String())
 	}
 }
@@ -187,5 +188,73 @@ func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 	if code := f.run("--repo", f.repo, "secret", "set", "NPM_AUTH_TOKEN"); code != 1 || !strings.Contains(f.err.String(), "--stdin") {
 		t.Errorf("without a terminal or --stdin: exit %d\n%s", code, f.err.String())
+	}
+}
+
+// failingTool writes a program into dir that prints stdout and stderr and exits 1.
+func failingTool(t *testing.T, dir, name, stdout, stderr string) {
+	t.Helper()
+	out, errOut := filepath.Join(dir, name+".out"), filepath.Join(dir, name+".err")
+	path, text := filepath.Join(dir, name), fmt.Sprintf("#!/bin/sh\n/bin/cat '%s'\n/bin/cat '%s' >&2\nexit 1\n", out, errOut)
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", fmt.Sprintf("@echo off\r\ntype \"%s\"\r\ntype \"%s\" 1>&2\r\nexit /b 1\r\n", out, errOut)
+	}
+	for file, content := range map[string]string{out: stdout, errOut: stderr, path: text} {
+		if err := os.WriteFile(file, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
+	const secret = "npm_sentinel_value"
+	tests := []struct {
+		name, stdout, stderr, want string
+	}{
+		{
+			"a mise shim without a version", "", "mise ERROR No version is set for shim: varlock\nmise ERROR Version: 2026.9.18\n",
+			"varlock could not load .env.schema: mise has no version of varlock for this folder",
+		},
+		{
+			"no output", "", "Invalid item NPM_AUTH_TOKEN: " + secret + "\n",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+		},
+		{
+			"broken JSON", `{"config": {"NPM_AUTH_TOKEN": "` + secret, "\n  └ " + secret + "\n",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := setup(t)
+			bin := t.TempDir()
+			failingTool(t, bin, "varlock", test.stdout, test.stderr)
+			f.env["PATH"] = bin
+			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+			f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
+			for _, args := range [][]string{{"apply"}, {"secret", "check"}} {
+				f.run(append([]string{"--repo", f.repo}, args...)...)
+				output := f.out.String() + f.err.String()
+				if !strings.Contains(output, test.want) || strings.Contains(output, secret) || strings.Contains(output, "Version: 2026") {
+					t.Errorf("aqt-rig %s:\n%s", strings.Join(args, " "), output)
+				}
+			}
+		})
+	}
+}
+
+func TestSecretCheckShowsVarlocksMessageOnlyForAPublicName(t *testing.T) {
+	const secret = "npm_sentinel_value"
+	f := setup(t)
+	bin := t.TempDir()
+	failingTool(t, bin, "varlock", `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}, "OTHER": {}, "PORT": {"isSensitive": false}},
+"errors": {"configItems": {"NPM_AUTH_TOKEN": "must not be `+secret+`", "OTHER": "must not be `+secret+`", "PORT": "Value must be a valid port number"}}}`, "")
+	f.env["PATH"] = bin
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\nOTHER=\nPORT=\n")
+	code := f.run("--repo", f.repo, "secret", "check")
+	output := f.out.String() + f.err.String()
+	if code == 0 || strings.Contains(output, secret) || !strings.Contains(output, "NPM_AUTH_TOKEN: breaks its rule") ||
+		!strings.Contains(output, "OTHER: breaks its rule") || !strings.Contains(output, "PORT: Value must be a valid port number") {
+		t.Errorf("exit %d:\n%s", code, output)
 	}
 }

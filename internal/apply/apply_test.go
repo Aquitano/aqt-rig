@@ -2,6 +2,7 @@ package apply_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -258,8 +260,11 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "3 paths are in the way") {
 		t.Errorf("questions: %q", yes.asked)
 	}
-	if m.read(".gitconfig") != "[user]\n  name = tester\n" || m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" {
+	if m.read(".gitconfig") != "[user]\n  name = old\n" || m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" {
 		t.Errorf("gitconfig %q, tool.conf %q", m.read(".gitconfig"), m.read(".tool.conf"))
+	}
+	if _, isLink := links.Target(filepath.Join(m.home, ".gitconfig")); isLink || !m.printed("gitconfig: changed outside aqt-rig, kept; a template update waits") {
+		t.Errorf("the link into the old checkout did not become a real file with its content:\n%s", strings.Join(m.lines, "\n"))
 	}
 	if _, isLink := links.Target(settingsPath); isLink || m.read(".config/app/settings.json") != `{"model": "opus", "theme": "light"}` {
 		t.Errorf("the link into out/ did not become the app's file: %q", m.read(".config/app/settings.json"))
@@ -306,8 +311,8 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report.Failed, "gitconfig") {
-		t.Errorf("a file waiting for a value did not fail: %v", report.Failed)
+	if !slices.Contains(report.Waiting, "gitconfig") {
+		t.Errorf("a file waiting for a value does not wait: %v", report.Waiting)
 	}
 	if m.read(".tool.conf") != "mine\n" || slices.Contains(report.Failed, "~/.tool.conf") {
 		t.Errorf("file %q, failed %v", m.read(".tool.conf"), report.Failed)
@@ -608,12 +613,15 @@ func TestAnApplyThatStopsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testi
 	}
 }
 
-func TestMissingValuesWithoutATerminalFailOnlyThatFile(t *testing.T) {
+func TestMissingValuesWithoutATerminalMakeOnlyThatFileWaitAndFailNothing(t *testing.T) {
 	m := newMachine(t)
 	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
 	report := m.apply(apply.Options{})
-	if !slices.Contains(report.Failed, "gitconfig") || fileExists(filepath.Join(m.home, ".gitconfig")) {
-		t.Errorf("failed %v", report.Failed)
+	if len(report.Failed) > 0 || fileExists(filepath.Join(m.home, ".gitconfig")) || !m.printed("file gitconfig: waits for git_email") {
+		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
+	}
+	if st, _ := state.Open(m.home).Load(); st.Apply == nil || !slices.Equal(st.Apply.Waiting, []string{"gitconfig"}) || len(st.Apply.Failed) > 0 {
+		t.Errorf("saved %+v", st.Apply)
 	}
 	if !strings.Contains(m.read(".config/app/settings.json"), "opus") {
 		t.Error("one file waiting for values stopped the others")
@@ -717,4 +725,121 @@ func snapshot(t *testing.T, roots ...string) map[string]string {
 		}
 	}
 	return found
+}
+
+func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
+	tests := []struct {
+		name, base, foreign, want, dryRun string
+	}{
+		{
+			name:    "no base, as at a cutover",
+			foreign: `{"model": "opus", "theme": "light", "appKey": 1}`,
+			want:    `{"model": "opus", "theme": "light", "appKey": 1}`,
+			dryRun:  "a yes makes it a real file with the content it points to, unchanged: changed outside aqt-rig",
+		},
+		{
+			name:    "a base from an earlier rendering",
+			base:    `{"model": "opus", "theme": "light"}`,
+			foreign: `{"model": "opus", "theme": "light", "appKey": 1}`,
+			want:    `{"model": "opus", "theme": "dark", "appKey": 1}`,
+			dryRun:  "a yes makes it a real file and changes its content: would merge the template's changes",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			m := newMachine(t)
+			foreign := filepath.Join(t.TempDir(), "out", "config-app-settings.json")
+			if err := os.MkdirAll(filepath.Dir(foreign), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(foreign, []byte(test.foreign), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(m.home, ".config", "app", "settings.json")
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(foreign, target); err != nil {
+				t.Fatal(err)
+			}
+			if test.base != "" {
+				if err := state.Open(m.home).SetBase("config-app-settings.json", test.base, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			m.apply(apply.Options{DryRun: true})
+			if !m.printed("config-app-settings.json: a link to ") || !m.printed(test.dryRun) {
+				t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
+			}
+			env := m.env("main")
+			env.Prompter = &confirmer{}
+			if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+				t.Fatal(err)
+			}
+			var got, want any
+			if err := json.Unmarshal([]byte(m.read(".config/app/settings.json")), &got); err != nil {
+				t.Fatalf("settings %q: %v", m.read(".config/app/settings.json"), err)
+			}
+			if err := json.Unmarshal([]byte(test.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if _, isLink := links.Target(target); isLink || !reflect.DeepEqual(got, want) {
+				t.Errorf("settings %q, still a link: %v", m.read(".config/app/settings.json"), isLink)
+			}
+			if data, err := os.ReadFile(foreign); err != nil || string(data) != test.foreign {
+				t.Errorf("the file the link pointed to changed: %q %v", data, err)
+			}
+		})
+	}
+}
+
+func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("common/gitconfig.template", "[user]\n  email = {{ git_email }}\n")
+	m.commitAll()
+	foreign := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(foreign, []byte("[user]\n  name = old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(m.home, ".gitconfig")
+	if err := os.Symlink(foreign, target); err != nil {
+		t.Fatal(err)
+	}
+	yes := m.env("main")
+	yes.Prompter = &confirmer{}
+	unattended := m.env("main")
+	unattended.Prompter = refuse{t}
+	for _, run := range []struct {
+		name string
+		env  apply.Env
+		opts apply.Options
+	}{{"after a yes", yes, apply.Options{}}, {"unattended", unattended, apply.Options{Unattended: true}}} {
+		m.lines = nil
+		report, err := apply.Run(context.Background(), run.env, run.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := state.Open(m.home).Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Waiting) > 0 || st.Apply == nil || len(st.Apply.Waiting) > 0 || len(report.Failed) > 0 {
+			t.Errorf("%s: waiting %v, saved %+v", run.name, report.Waiting, st.Apply)
+		}
+		if !m.printed("gitconfig: a link to ") || !m.printed("is in the way, kept") || !m.printed("waits for git_email") {
+			t.Errorf("%s:\n%s", run.name, strings.Join(m.lines, "\n"))
+		}
+		if _, isLink := links.Target(target); !isLink || m.read(".gitconfig") != "[user]\n  name = old\n" {
+			t.Errorf("%s: the link was replaced", run.name)
+		}
+	}
+	s, err := status.Collect(context.Background(), status.Env{Home: m.home, Repo: m.repo, OS: m.os, Profile: "main", Getenv: unattended.Getenv, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(s.Files.Differ, func(d status.FileDifference) bool { return d.Name == "gitconfig" && d.Difference == status.Obstructed }) {
+		t.Errorf("status files %+v", s.Files)
+	}
 }
