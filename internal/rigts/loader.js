@@ -33,6 +33,18 @@ Object.defineProperty(Deno, "env", { get: environment });
 Object.defineProperty(globalThis, "process", { get: environment, configurable: true });
 const network = refuse("use the network");
 for (const name of ["fetch", "WebSocket", "EventSource"]) globalThis[name] = network;
+const denied = {
+  "start other programs": ["Command"],
+  "use the network": ["connect", "connectTls", "listen", "listenTls", "resolveDns"],
+  "read or write files": [
+    "readFile", "readFileSync", "readTextFile", "readTextFileSync", "readDir", "readDirSync",
+    "writeFile", "writeFileSync", "writeTextFile", "writeTextFileSync", "open", "openSync", "create", "createSync",
+  ],
+};
+for (const [what, names] of Object.entries(denied)) {
+  const hint = what === "read or write files" ? "; import what it needs from a .ts file instead" : "";
+  for (const name of names) Object.defineProperty(Deno, name, { get: refuse(what, hint) });
+}
 Object.defineProperty(Deno, "stdout", { get: refuse("write to standard output", "; console.log prints to standard error") });
 for (const name of ["log", "info", "debug", "dir", "table"]) console[name] = console.error;
 
