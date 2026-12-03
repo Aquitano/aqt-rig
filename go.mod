@@ -3,6 +3,7 @@ module github.com/Aquitano/aqt-rig
 go 1.27
 
 require (
+	charm.land/huh/v2 v2.0.3
 	filippo.io/age v1.4.0
 	github.com/aymanbagabas/go-udiff v0.4.2
 	github.com/gofrs/flock v0.13.2
@@ -15,7 +16,6 @@ require (
 require (
 	charm.land/bubbles/v2 v2.0.0 // indirect
 	charm.land/bubbletea/v2 v2.0.2 // indirect
-	charm.land/huh/v2 v2.0.3 // indirect
 	charm.land/lipgloss/v2 v2.0.1 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
