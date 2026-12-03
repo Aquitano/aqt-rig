@@ -327,7 +327,7 @@ It asks these questions at a terminal, in this order, each one only when its fla
 | A pre-push hook that refuses a stale lock file | `--pre-push=true\|false` | `true` | TypeScript with `lock: committed` |
 | A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
 
-Without a terminal no question is asked and the flags and defaults decide; `--yes` does the same at a terminal. The form is drawn with `huh`, which draws its menu even when standard input is not a terminal, so `new` checks for a terminal itself, as every other question does. A flag that is not for the chosen format, such as `--lock` with `--config yaml`, is wrong usage.
+Without a terminal no question is asked and the flags and defaults decide; `--yes` does the same at a terminal. The form is drawn with `huh`, which draws its menu even when standard input is not a terminal, so `new` checks for a terminal itself, as every other question does. A flag that is not for the chosen format, such as `--lock` with `--config yaml`, is wrong usage, also when the form chose that format: `new` checks the flags again after the form and writes nothing.
 
 What each answer writes:
 

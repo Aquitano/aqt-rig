@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
@@ -183,6 +184,29 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 		rig := mustRead(t, filepath.Join(dir, "rig.yaml"))
 		if !strings.Contains(rig, "config: ts") || !strings.Contains(rig, "lock: committed") || !strings.Contains(rig, "pre-push: true") || !lockFresh(t, dir) || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
+		}
+	}
+}
+
+// A flag the form's answers no longer fit is wrong usage after the form too, and nothing is
+// written.
+func TestNewRefusesAFlagTheFormsAnswersDoNotFit(t *testing.T) {
+	f := setup(t)
+	f.terminal = true
+	for _, test := range []struct {
+		format config.Format
+		lock   config.LockMode
+		flags  []string
+	}{
+		{config.YAML, config.LockCommitted, []string{"--runtime-install", "never"}},
+		{config.TypeScript, config.LockLocal, []string{"--pre-push=true"}},
+	} {
+		restore := cli.AnswerNewWith(test.format, test.lock)
+		dir := filepath.Join(f.home, "config")
+		f.expect(2, append([]string{"new", dir}, test.flags...)...)
+		restore()
+		if exists(dir, "rig.yaml") {
+			t.Errorf("new %v wrote the repo after the form chose %s and %s", test.flags, test.format, test.lock)
 		}
 	}
 }

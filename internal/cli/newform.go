@@ -10,6 +10,9 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
+// askForm is askNew; tests replace it, since they never drive the form.
+var askForm = askNew
+
 // errNewCancelled is a form someone left; new writes nothing then.
 var errNewCancelled = errors.New("cancelled, so nothing was written")
 

@@ -96,8 +96,11 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			if sys.Terminal && !f.yes {
-				if err := askNew(cmd.Context(), sys, &o, cmd.Flags().Changed); err != nil {
+				if err := askForm(cmd.Context(), sys, &o, cmd.Flags().Changed); err != nil {
 					return fail(ExitFailed, err)
+				}
+				if err := o.together(cmd.Flags().Changed); err != nil {
+					return fail(ExitUsage, err)
 				}
 			}
 			branch, err := writeExample(cmd.Context(), dir, o)
