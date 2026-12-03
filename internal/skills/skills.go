@@ -186,7 +186,9 @@ func removals(dir, source string, selected map[string]bool, managed []string) []
 	for _, entry := range entries {
 		entryPath := filepath.Join(dir, entry.Name())
 		target, isLink := links.Target(entryPath)
-		if !isLink || selected[entry.Name()] {
+		// A link aqt-rig makes is named after the skill folder it points to; any other link,
+		// such as ~/bin/quick-review to a skill, is the owner's.
+		if !isLink || selected[entry.Name()] || filepath.Base(target) != entry.Name() {
 			continue
 		}
 		into := filepath.Dir(target)

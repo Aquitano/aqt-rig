@@ -255,3 +255,18 @@ func TestAnAgentFolderThatLeadsOutOfHomeThroughALinkIsRefused(t *testing.T) {
 		t.Errorf("MakePlan = %v", err)
 	}
 }
+
+func TestCleanupLeavesALinkNamedOtherThanItsSkill(t *testing.T) {
+	f := setup(t)
+	bin := filepath.Join(f.home, "bin")
+	mkdir(t, bin)
+	mine := filepath.Join(bin, "quick-review")
+	if err := os.Symlink(filepath.Join(f.source, "alpha"), mine); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	f.profiles.Agents = []config.SkillAgent{{Name: "tools", Dir: "~/bin", Exclude: []string{"*"}}}
+	f.apply(t)
+	if _, err := os.Lstat(mine); err != nil {
+		t.Errorf("cleanup removed the owner's link: %v", err)
+	}
+}

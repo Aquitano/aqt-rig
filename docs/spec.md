@@ -210,6 +210,7 @@ skills:
 - `common/agents/skill-profiles.json` is not read any more. A repo that still has it gets a problem from `validate` and a failed `skills` line from `apply` and `status` that name the agents and `requires` it holds and say to move them into `skills`.
 - `.rig/aqt-rig.ts` types the keys of `requires` as the skill names found under the `sync.commit` folders and the default source when it is written, so a misspelt skill is a type error. `exclude` stays text, since it holds patterns.
 - The loader checks the same for both formats, and `validate` reports: a key other than `source`, `agents` and `requires`, or other than `dir` and `exclude` in an agent; a `dir` outside the home folder; a skill under `requires` that is not a skill folder under `source`, with `did you mean`; an agent folder that is also the target of a `link` of a module or folder some profile includes; and a `source` that is inside no `sync.commit` folder, since sync would never commit those skills.
+- Cleanup in an agent folder removes only links shaped like the ones aqt-rig makes: a link whose own name is the name of the skill folder it points to. A link such as `~/bin/quick-review` to the `review` skill is the owner's and stays.
 - Skill links follow the one linking rule (see `aqt-rig apply`). An agent folder that is itself a link, for example to a whole skills folder of an old checkout, gets nothing linked into it, and the run fails for that agent until the owner removes the link.
 
 The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool writes it.
