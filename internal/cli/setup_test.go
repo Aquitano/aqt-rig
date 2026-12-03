@@ -172,6 +172,18 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	}
 }
 
+func TestTimerOffRemovesTheJobAfterTheCheckoutIsGone(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.expect(0, "--repo", f.repo, "init", "--profile", "main")
+	if err := os.RemoveAll(f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.expect(0, "timer", "off"); !strings.Contains(out, "aqt-rig-sync removed") || f.machine.loaded["aqt-rig-sync"] {
+		t.Errorf("timer off printed:\n%s%s\njobs loaded: %v", out, f.err.String(), f.machine.loaded)
+	}
+}
+
 func mapsEqual(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false

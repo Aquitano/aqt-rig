@@ -255,17 +255,21 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, err := g.machine(sys)
-			if err != nil {
-				return fail(ExitFailed, err)
-			}
 			if args[0] == "on" {
+				m, err := g.machine(sys)
+				if err != nil {
+					return fail(ExitFailed, err)
+				}
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
 				}
 				return nil
 			}
-			s, err := scheduler(sys, m)
+			system, err := config.CurrentOS()
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			s, err := scheduler(sys, machine{os: system})
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
