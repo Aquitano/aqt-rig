@@ -153,7 +153,7 @@ runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
 - `validate` never builds. A lock file that is not fresh is a problem on `rig.lock.yaml` with the reason. A missing or edited one gives no profiles to check.
 - `runtime.install`: `auto` lets `mise exec` install the pinned version. `ask` asks once at a terminal when `mise where` finds none, and acts as `never` without a terminal. `never` fails with `node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml`.
 - A real `apply`, `init` and `build` take the run lock that sync holds before they build or choose a profile, so a build never changes the lock file under a running sync.
-- Building writes `rig.lock.yaml` through a temporary file that is renamed into place, so a run that reads it while a build writes sees the old file or the new one.
+- Building writes `rig.lock.yaml` through a temporary file that is renamed into place, so a run that reads it while a build writes sees the old file or the new one. The rename replaces a `rig.lock.yaml` that is a link instead of writing through it, and a build fails when `.rig` is a link that leads out of the repo, so a build writes only inside the repo.
 
 ### Formats
 

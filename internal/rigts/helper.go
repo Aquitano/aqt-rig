@@ -2,7 +2,9 @@ package rigts
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,7 +28,29 @@ func WriteHelper(repo string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(HelperFile))); err != nil {
+		return false, err
+	}
 	return writeIfChanged(filepath.Join(repo, filepath.FromSlash(HelperFile)), []byte(text))
+}
+
+// insideRepo fails when dir, a folder of the repo, is a link that leads out of it.
+func insideRepo(repo, dir string) error {
+	root, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(repo, dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(root, resolved); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s leads outside the repo, to %s; aqt-rig build writes %s only inside the repo", filepath.ToSlash(dir), resolved, HelperFile)
+	}
+	return nil
 }
 
 // Helper is the text of .rig/aqt-rig.ts for the repo: the helpers, and Vars, which allows the

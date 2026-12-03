@@ -263,6 +263,25 @@ func TestHelperKeepsADescriptionInsideItsComment(t *testing.T) {
 	}
 }
 
+func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	outside := filepath.Join(parent, "outside")
+	write(t, repo, "rig.yaml", "config: ts\n")
+	if err := os.MkdirAll(outside, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rigts.WriteHelper(repo); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
+		t.Errorf("WriteHelper = %v", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("the helper was written outside the repo: %v", entries)
+	}
+}
+
 // testdata/mistakes holds a file of mistakes and what tsc says about each, so a change to the
 // helpers that weakens an error shows in errors.txt.
 func TestTypeScriptReportsEachMistake(t *testing.T) {
