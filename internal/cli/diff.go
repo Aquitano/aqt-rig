@@ -22,7 +22,8 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Show how generated files differ from their templates",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys)
+			m, stop, err := g.builtMachine(cmd.Context(), sys, false)
+			defer stop()
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

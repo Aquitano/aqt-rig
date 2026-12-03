@@ -194,7 +194,8 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Make this machine match the checkout as it is",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys)
+			m, stop, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
+			defer stop()
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

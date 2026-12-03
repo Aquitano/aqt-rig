@@ -476,11 +476,12 @@ func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
 	}
 }
 
-// An apply someone runs builds a stale lock file again before it reads it. It needs mise and
-// Deno, so it runs only with AQT_RIG_TEST_DENO=1.
-func TestApplyBuildsAStaleLockFileAgain(t *testing.T) {
-	if os.Getenv("AQT_RIG_TEST_DENO") != "1" {
-		t.Skip("set AQT_RIG_TEST_DENO=1 to run rig.ts with Deno through mise")
+// A dry run and diff plan from a stale lock file built in memory and write nothing; a real
+// apply writes it, and build --check then agrees with it. They need mise and Node, so they run
+// only with AQT_RIG_TEST_NODE=1.
+func TestOnlyARealApplyWritesAStaleLockFile(t *testing.T) {
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
 	}
 	f := setup(t)
 	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
@@ -495,18 +496,30 @@ export const base = module(import.meta, {
   link: { "~/.editorconfig": "editorconfig", "~/.inputrc": "inputrc" },
 });
 `)
-	out := f.expect(0, "--repo", dir, "apply", "--dry-run")
-	for _, want := range []string{
-		"rig.lock.yaml was stale (base/rig.ts changed since it was generated); built it again from rig.ts, commit it",
-		"~/.inputrc: would be created",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("apply --dry-run does not say %q:\n%s", want, out)
+	committed, err := os.ReadFile(filepath.Join(dir, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := "rig.lock.yaml is stale (base/rig.ts changed since it was generated); planned from rig.ts as it is, and the next apply or aqt-rig build writes it"
+	for _, args := range [][]string{{"apply", "--dry-run"}, {"diff"}} {
+		out := f.expect(0, append([]string{"--repo", dir}, args...)...)
+		if !strings.Contains(out, stale) {
+			t.Errorf("%s does not say %q:\n%s", args[0], stale, out)
+		}
+		if now, _ := os.ReadFile(filepath.Join(dir, config.LockFile)); string(now) != string(committed) {
+			t.Errorf("%s wrote rig.lock.yaml", args[0])
 		}
 	}
+	if out := f.expect(0, "--repo", dir, "apply", "--dry-run"); !strings.Contains(out, "~/.inputrc: would be created") {
+		t.Errorf("the dry run did not plan from rig.ts:\n%s", out)
+	}
+	f.expect(1, "--repo", dir, "build", "--check")
+	f.expect(0, "--repo", dir, "apply")
 	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
 		t.Errorf("lock file after apply: %v %v", status, err)
 	}
+	f.expect(0, "--repo", dir, "build", "--check")
+	f.expect(0, "--repo", dir, "--home", filepath.Join(f.home, "not-there"), "build")
 }
 
 func (f *fixture) writeIn(dir, path, text string) {
