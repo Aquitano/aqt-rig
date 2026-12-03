@@ -454,3 +454,25 @@ func checkLockAttribute(repo string, list *Errors) {
 	}
 	*list = append(*list, &Error{Path: path, Message: "has no line " + LockAttribute + ", so two machines that build conflict in " + LockFile})
 }
+
+// LockInputsOf lists the files a lock file's generated block records, from its bytes.
+func LockInputsOf(data []byte) []string {
+	block, _, broken := splitLock(data)
+	if broken != "" {
+		return nil
+	}
+	return block.order
+}
+
+// RuntimeIn is the runtime a rig.yaml's bytes ask for, or the default.
+func RuntimeIn(data []byte) string {
+	var rig struct {
+		Runtime struct {
+			Use string `yaml:"use"`
+		} `yaml:"runtime"`
+	}
+	if yaml.Unmarshal(data, &rig) != nil || rig.Runtime.Use == "" {
+		return DefaultRuntime
+	}
+	return rig.Runtime.Use
+}

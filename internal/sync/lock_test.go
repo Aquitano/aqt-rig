@@ -178,3 +178,16 @@ func TestTheDriverSetupKeepsADriverTheOwnerDefined(t *testing.T) {
 		t.Errorf("driver = %q", got)
 	}
 }
+
+// A lock file HEAD built with HEAD's files is no "built from uncommitted files", whatever the
+// working tree holds.
+func TestStatusSaysNothingAboutHEADsLockFileWhenItMatchesHEAD(t *testing.T) {
+	w := typeScript(t)
+	system, _ := config.CurrentOS()
+	w.pc.write("mods/a.ts", "export const a = 6;\n")
+	w.pc.build(system)
+	w.pc.write("rig.yaml", "config: ts\nruntime: {use: node@99.0.0}\nsync:\n  branch: main\n  quiet: 10m\n")
+	if got := status.HeadLock(context.Background(), w.pc.repo); got != "" {
+		t.Errorf("HeadLock = %q", got)
+	}
+}
