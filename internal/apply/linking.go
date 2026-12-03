@@ -66,17 +66,17 @@ func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
 	if len(inTheWay) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
 		return false
 	}
-	paths := make([]string, 0, len(inTheWay))
-	deletes := 0
+	var deleted, others []string
 	for _, e := range inTheWay {
-		paths = append(paths, fmt.Sprintf("%s (%s)", e.Target, e.Found))
-		if e.Found.Kind == links.RealFile || e.Found.Kind == links.RealFolder {
-			deletes++
+		if isReal(e.Found) {
+			deleted = append(deleted, fmt.Sprintf("%s (%s)", e.Target, e.Found))
+		} else {
+			others = append(others, fmt.Sprintf("%s (%s)", e.Target, e.Found))
 		}
 	}
-	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), names.List(paths))
-	if deletes > 0 {
-		question += fmt.Sprintf("Replacing deletes %s. ", count(deletes, "real file or folder", "real files and folders"))
+	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), names.List(append(deleted, others...)))
+	if len(deleted) > 0 {
+		question += fmt.Sprintf("Replacing deletes %s: %s. ", count(len(deleted), "real file or folder", "real files and folders"), names.List(deleted))
 	}
 	if len(inTheWay) == 1 {
 		question += "Replace it? [y/N] "
@@ -198,7 +198,12 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 		case result.Action == links.InPlace:
 			c.linked++
 		case result.Action == links.InTheWay && !result.Replaced:
-			c.inTheWay = append(c.inTheWay, fmt.Sprintf("%s (%s)", s.Name, result.Found))
+			named := fmt.Sprintf("%s (%s)", s.Name, result.Found)
+			if isReal(result.Found) {
+				c.inTheWay = append([]string{named}, c.inTheWay...)
+			} else {
+				c.inTheWay = append(c.inTheWay, named)
+			}
 		case result.Action == links.SourceMissing:
 		default:
 			c.newly++
@@ -228,6 +233,12 @@ func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result) {
 	if len(c.notLinked) > 0 {
 		r.print(Info, "skills", agent.Name+": not linked: "+names.List(c.notLinked))
 	}
+}
+
+// isReal says whether replacing what was found deletes a real file or folder, which lists name
+// first so a short list never hides one.
+func isReal(found links.Found) bool {
+	return found.Kind == links.RealFile || found.Kind == links.RealFolder
 }
 
 func count(n int, one, many string) string {

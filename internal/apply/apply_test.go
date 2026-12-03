@@ -330,9 +330,22 @@ func (c *confirmer) Confirm(_ context.Context, question string) (bool, error) {
 func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
+	skillNames := []string{"alpha", "beta", "gamma", "delta"}
+	for _, name := range skillNames[1:] {
+		m.write("common/agents/skills/"+name+"/SKILL.md", "# "+name+"\n")
+	}
 	m.commitAll()
 	old := t.TempDir()
-	for _, file := range []string{"tool.conf", "skills/alpha/SKILL.md"} {
+	files := []string{"tool.conf"}
+	paths := map[string]string{".tool.conf": "tool.conf"}
+	for _, name := range skillNames {
+		files = append(files, "skills/"+name+"/SKILL.md")
+		paths[".claude/skills/"+name] = "skills/" + name
+		if name != "delta" {
+			paths[".agents/skills/"+name] = "skills/" + name
+		}
+	}
+	for _, file := range files {
 		path := filepath.Join(old, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -341,7 +354,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 			t.Fatal(err)
 		}
 	}
-	for path, target := range map[string]string{".tool.conf": "tool.conf", ".claude/skills/alpha": "skills/alpha"} {
+	for path, target := range paths {
 		path = filepath.Join(m.home, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -350,13 +363,13 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 			t.Fatal(err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(m.home, ".agents", "skills", "alpha"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(m.home, ".agents", "skills", "delta"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	before := snapshot(t, old)
 
 	report := m.apply(apply.Options{DryRun: true})
-	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("claude: in the way, kept: alpha (a link to ") || !m.printed("agents: in the way, kept: alpha (a real folder)") {
+	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("claude: in the way, kept: alpha (a link to ") || !m.printed("agents: in the way, kept: delta (a real folder), alpha (a link to ") {
 		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
 	}
 	report = m.apply(apply.Options{Unattended: true})
@@ -370,10 +383,10 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "3 paths are in the way") || !strings.Contains(yes.asked[0], "deletes 1 real file or folder") {
+	if len(yes.asked) != 1 || !strings.HasPrefix(yes.asked[0], "9 paths are in the way: ~/.agents/skills/delta (a real folder), ") || !strings.Contains(yes.asked[0], "deletes 1 real file or folder: ~/.agents/skills/delta (a real folder).") {
 		t.Errorf("questions: %q", yes.asked)
 	}
-	if m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" || m.read(".agents/skills/alpha/SKILL.md") != "# alpha\n" {
+	if m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" || m.read(".agents/skills/delta/SKILL.md") != "# delta\n" {
 		t.Error("what was in the way was not replaced")
 	}
 	if after := snapshot(t, old); !reflect.DeepEqual(before, after) {
