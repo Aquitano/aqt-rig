@@ -335,3 +335,12 @@ func TestTheLockFileKeepsASkillsBlockTheLoaderMustReject(t *testing.T) {
 		t.Errorf("lock file:\n%s", lock)
 	}
 }
+
+func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/skills}\n    b: {dir: ~/skills/inner}\n    c: {dir: ~/skills/}\n")
+	_, err := config.LoadSkills(root)
+	if err == nil || !strings.Contains(err.Error(), "b: ~/skills/inner overlaps ~/skills of agent a") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}

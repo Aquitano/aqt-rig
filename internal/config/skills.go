@@ -99,6 +99,7 @@ func readSkills(repo string, p problems, node *yaml.Node, writtenIn string) (Ski
 		skills.Agents = append(skills.Agents, agent)
 	}
 	slices.SortFunc(skills.Agents, func(a, b SkillAgent) int { return strings.Compare(a.Name, b.Name) })
+	overlappingAgents(p.in("agents"), skills.Agents)
 	known := SkillNames(filepath.Join(repo, filepath.FromSlash(skills.Source)))
 	for _, e := range p.in("requires").pairs(m["requires"]) {
 		command, ok := p.in("requires").in(e.key).text(e.value)
@@ -175,5 +176,18 @@ func checkSkills(skills Skills, rig Rig, plans map[string]Plan, list *Errors) {
 	})
 	if !inside {
 		p.at(skills.sourceLine, "source: %s is in no sync.commit folder (%s), so sync never commits its skills", skills.Source, strings.Join(rig.Sync.Commit, ", "))
+	}
+}
+
+// overlappingAgents reports two agents whose folders are the same or one inside the other, which
+// would link and remove each other's skills.
+func overlappingAgents(p problems, agents []SkillAgent) {
+	for i, a := range agents {
+		for _, b := range agents[i+1:] {
+			x, y := path.Clean(a.Dir), path.Clean(b.Dir)
+			if x == y || strings.HasPrefix(y, x+"/") || strings.HasPrefix(x, y+"/") {
+				p.at(b.line, "%s: %s overlaps %s of agent %s; give each agent a folder of its own", b.Name, b.Dir, a.Dir, a.Name)
+			}
+		}
 	}
 }
