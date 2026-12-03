@@ -286,3 +286,25 @@ func TestAFileNameThatYAMLWouldMisreadKeepsTheLockFileReadable(t *testing.T) {
 		t.Errorf("state = %s (%s), files %q\n%s", s.State, s.Why, s.Files, lock)
 	}
 }
+
+func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	settings, err := config.LoadSkills(root)
+	if err != nil || len(settings.Agents) != 0 || settings.Source != config.DefaultSkillSource {
+		t.Errorf("without a skills block: %+v %v", settings, err)
+	}
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    opencode: {dir: ~/.config/opencode/skills}\n    claude: {exclude: [pdf-*]}\n  requires: {review: gh}\n")
+	settings, err = config.LoadSkills(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range settings.Agents {
+		got = append(got, a.Name+" "+a.Dir+" "+strings.Join(a.Exclude, ","))
+	}
+	want := []string{"claude ~/.claude/skills pdf-*", "opencode ~/.config/opencode/skills "}
+	if !reflect.DeepEqual(got, want) || settings.Requires["review"] != "gh" {
+		t.Errorf("agents %q, requires %v", got, settings.Requires)
+	}
+}

@@ -1,0 +1,173 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
+)
+
+const (
+	// DefaultSkillSource is where the shared skills live when the skills block names no source.
+	DefaultSkillSource = "common/agents/skills"
+	// LegacySkillProfiles held the skill settings before the skills block; it is not read.
+	LegacySkillProfiles = "common/agents/skill-profiles.json"
+)
+
+// Skills is the config's skills block: where the shared skills are, which agent gets which,
+// and the command each skill needs.
+type Skills struct {
+	// Source is a slash path from the repo root.
+	Source string
+	// Agents are sorted by name.
+	Agents   []SkillAgent
+	Requires map[string]string
+
+	file       string
+	sourceLine int
+}
+
+// SkillAgent is one agent that gets the shared skills.
+type SkillAgent struct {
+	Name string
+	// Dir is the agent's skills folder as written, under ~/.
+	Dir     string
+	Exclude []string
+
+	line int
+}
+
+// Path is the agent's skills folder in the home folder.
+func (a SkillAgent) Path(home string) string { return ExpandHome(a.Dir, home) }
+
+// LoadSkills reads the skills block. Unlike LoadProfiles it does not fail on a stale lock file,
+// so a run that holds back still links skills from the last build.
+func LoadSkills(repo string) (Skills, error) {
+	var ignored Errors
+	profiles := readProfiles(repo, &ignored)
+	var list Errors
+	for _, e := range ignored {
+		lockProblem := e.Path == filepath.Join(repo, LockFile) && !strings.HasPrefix(e.Message, "is stale")
+		if lockProblem || slices.Contains(profiles.skillProblems, e) {
+			list = append(list, e)
+		}
+	}
+	if len(list) > 0 {
+		return Skills{}, list
+	}
+	return profiles.Skills, nil
+}
+
+var skillKeys = []string{"source", "agents", "requires"}
+
+// readSkills reads the skills block, and reports a leftover skill-profiles.json, whose content
+// belongs in it now.
+func readSkills(repo string, p problems, node *yaml.Node, writtenIn string) (Skills, Errors) {
+	var list Errors
+	p.list = &list
+	skills := Skills{Source: DefaultSkillSource, Requires: map[string]string{}, file: p.path}
+	m := p.mapping(node, skillKeys...)
+	if source, ok := p.in("source").text(m["source"]); ok {
+		skills.Source = strings.TrimSuffix(path.Clean(source), "/")
+		skills.sourceLine = m["source"].Line
+	}
+	for _, e := range p.in("agents").pairs(m["agents"]) {
+		ap := p.in("agents").in(e.key)
+		fields := ap.mapping(e.value, "dir", "exclude")
+		agent := SkillAgent{Name: e.key, Dir: "~/." + e.key + "/skills", line: e.keyNode.Line}
+		if dir, ok := ap.in("dir").text(fields["dir"]); ok {
+			if !strings.HasPrefix(dir, "~/") {
+				ap.in("dir").add(fields["dir"], "%s is not in the home folder; write it as ~/...", dir)
+			} else {
+				agent.Dir = dir
+			}
+		}
+		agent.Exclude = ap.in("exclude").texts(fields["exclude"])
+		skills.Agents = append(skills.Agents, agent)
+	}
+	slices.SortFunc(skills.Agents, func(a, b SkillAgent) int { return strings.Compare(a.Name, b.Name) })
+	known := SkillNames(filepath.Join(repo, filepath.FromSlash(skills.Source)))
+	for _, e := range p.in("requires").pairs(m["requires"]) {
+		command, ok := p.in("requires").in(e.key).text(e.value)
+		if !ok {
+			continue
+		}
+		if !slices.Contains(known, e.key) {
+			p.in("requires").add(e.keyNode, "%s is not a skill in %s%s", e.key, skills.Source, Suggest(e.key, known))
+		}
+		skills.Requires[e.key] = command
+	}
+	legacy(repo, writtenIn, &list)
+	return skills, list
+}
+
+// legacy reports a skill-profiles.json with the keys it holds, which belong in skills now.
+func legacy(repo, writtenIn string, list *Errors) {
+	file := filepath.Join(repo, filepath.FromSlash(LegacySkillProfiles))
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(data, &keys)
+	var agents []string
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		if key != "requires" {
+			agents = append(agents, key)
+		}
+	}
+	if _, ok := keys["requires"]; ok {
+		agents = append(agents, "requires")
+	}
+	what := "its content"
+	if len(agents) > 0 {
+		what = "agents and requires (" + strings.Join(agents, ", ") + ")"
+	}
+	*list = append(*list, &Error{Path: file, Message: fmt.Sprintf("is not read any more; move %s into skills in %s and remove the file", what, writtenIn)})
+}
+
+// SkillNames lists the skills in a folder: the folders in it that hold a regular SKILL.md.
+func SkillNames(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if info, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md")); err == nil && info.Mode().IsRegular() {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+// checkSkills reports what only the whole config shows: an agent folder that a profile also
+// links, and a source that sync would never commit.
+func checkSkills(skills Skills, rig Rig, plans map[string]Plan, list *Errors) {
+	p := problems{path: skills.file, prefix: "skills: ", list: list}
+	for _, agent := range skills.Agents {
+		for _, name := range slices.Sorted(maps.Keys(plans)) {
+			if slices.ContainsFunc(plans[name].Links, func(l Link) bool { return path.Clean(l.Target) == path.Clean(agent.Dir) }) {
+				p.at(agent.line, "agents: %s: %s is also linked by profile %s; drop one of them", agent.Name, agent.Dir, name)
+				break
+			}
+		}
+	}
+	if len(skills.Agents) == 0 {
+		return
+	}
+	inside := slices.ContainsFunc(rig.Sync.Commit, func(c string) bool {
+		c = strings.TrimSuffix(path.Clean(c), "/")
+		return skills.Source == c || strings.HasPrefix(skills.Source, c+"/")
+	})
+	if !inside {
+		p.at(skills.sourceLine, "source: %s is in no sync.commit folder (%s), so sync never commits its skills", skills.Source, strings.Join(rig.Sync.Commit, ", "))
+	}
+}

@@ -3,8 +3,6 @@
 package skills
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -12,67 +10,25 @@ import (
 	"slices"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 )
 
-const (
-	// Source is where the shared skills live in the repo.
-	Source = "common/agents/skills"
-	// ProfilesFile says which skills each agent leaves out and which need a command.
-	ProfilesFile = "common/agents/skill-profiles.json"
-)
-
-// Profiles is skill-profiles.json: per agent the skill name patterns it leaves out, and the
-// command a skill needs on the tool path.
-type Profiles struct {
-	Exclude  map[string][]string
-	Requires map[string]string
-}
-
-// Load plans the skill links that skill-profiles.json asks for, with the commands skills need
-// looked up on the tool path. A repo without the file has nothing to link.
+// Load plans the skill links the config's skills block asks for, with the commands skills need
+// looked up on the tool path. Without agents in the block nothing is linked.
 func Load(home, repo string, getenv func(string) string) (Plan, error) {
-	profiles, err := loadProfiles(repo)
-	if errors.Is(err, os.ErrNotExist) {
-		return Plan{}, nil
-	}
+	settings, err := config.LoadSkills(repo)
 	if err != nil {
 		return Plan{}, err
 	}
+	if len(settings.Agents) == 0 {
+		return Plan{}, nil
+	}
 	path := command.ToolPath(home, getenv)
-	return MakePlan(home, repo, profiles, func(program string) bool {
+	return MakePlan(home, repo, settings, func(program string) bool {
 		_, found := command.Find(program, path, getenv)
 		return found
 	})
-}
-
-// loadProfiles reads skill-profiles.json. Every top-level key except requires is an agent.
-func loadProfiles(repo string) (Profiles, error) {
-	file := filepath.Join(repo, filepath.FromSlash(ProfilesFile))
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return Profiles{}, err
-	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return Profiles{}, fmt.Errorf("%s: %w", file, err)
-	}
-	profiles := Profiles{Exclude: map[string][]string{}, Requires: map[string]string{}}
-	for key, value := range raw {
-		if key == "requires" {
-			err = json.Unmarshal(value, &profiles.Requires)
-		} else {
-			var agent struct {
-				Exclude []string `json:"exclude"`
-			}
-			err = json.Unmarshal(value, &agent)
-			profiles.Exclude[key] = agent.Exclude
-		}
-		if err != nil {
-			return Profiles{}, fmt.Errorf("%s: %s: %w", file, key, err)
-		}
-	}
-	return profiles, nil
 }
 
 // Status is what happens to one skill for one agent.
@@ -114,6 +70,8 @@ type Agent struct {
 }
 
 type Plan struct {
+	// Source is where the shared skills live, as a slash path from the repo root.
+	Source string
 	Agents []Agent
 }
 
@@ -124,7 +82,7 @@ func (p Plan) Wants(home string) []links.Want {
 		for _, skill := range agent.Skills {
 			if skill.Status == Link {
 				backup := filepath.Join(agent.Dir+".pre-aqt-rig", skill.Name)
-				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(Source, skill.Name), Backup: backup})
+				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(p.Source, skill.Name), Backup: backup})
 			}
 		}
 	}
@@ -139,37 +97,29 @@ func Display(p, home string) string {
 	return p
 }
 
-// Plan decides, for each agent and each skill, whether it is linked and why not. It changes nothing.
-func MakePlan(home, repo string, profiles Profiles, found func(command string) bool) (Plan, error) {
-	source := links.Canonical(filepath.Join(repo, filepath.FromSlash(Source)))
+// MakePlan decides, for each agent and each skill, whether it is linked and why not. It changes
+// nothing.
+func MakePlan(home, repo string, settings config.Skills, found func(command string) bool) (Plan, error) {
+	source := links.Canonical(filepath.Join(repo, filepath.FromSlash(settings.Source)))
 	names, err := Names(source)
 	if err != nil {
 		return Plan{}, err
 	}
-	agents := make([]string, 0, len(profiles.Exclude))
-	for agent := range profiles.Exclude {
-		agents = append(agents, agent)
-	}
-	slices.Sort(agents)
 	managed := []string{source}
-	for _, agent := range agents {
-		managed = append(managed, links.Canonical(agentDir(home, agent)))
+	for _, agent := range settings.Agents {
+		managed = append(managed, links.Canonical(agent.Path(home)))
 	}
 	missing := map[string]string{}
-	for skill, command := range profiles.Requires {
+	for skill, command := range settings.Requires {
 		if !found(command) {
 			missing[skill] = command
 		}
 	}
-	var plan Plan
-	for _, name := range agents {
-		plan.Agents = append(plan.Agents, planAgent(name, agentDir(home, name), source, names, profiles.Exclude[name], missing, managed))
+	plan := Plan{Source: settings.Source}
+	for _, agent := range settings.Agents {
+		plan.Agents = append(plan.Agents, planAgent(agent.Name, agent.Path(home), source, names, agent.Exclude, missing, managed))
 	}
 	return plan, nil
-}
-
-func agentDir(home, agent string) string {
-	return filepath.Join(home, "."+agent, "skills")
 }
 
 // Names lists the skills in a skills folder: the folders in it that hold a regular SKILL.md.

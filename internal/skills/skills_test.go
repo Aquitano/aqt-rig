@@ -7,20 +7,24 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
 type fixture struct {
 	home, repo, source string
-	profiles           skills.Profiles
+	profiles           config.Skills
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{home: t.TempDir(), repo: links.Canonical(t.TempDir())}
-	f.source = filepath.Join(f.repo, filepath.FromSlash(skills.Source))
-	f.profiles = skills.Profiles{Exclude: map[string][]string{"agents": {"synced"}, "claude": {"synced"}}, Requires: map[string]string{}}
+	f.source = filepath.Join(f.repo, filepath.FromSlash(config.DefaultSkillSource))
+	f.profiles = config.Skills{Source: config.DefaultSkillSource, Requires: map[string]string{}, Agents: []config.SkillAgent{
+		{Name: "agents", Dir: "~/.agents/skills", Exclude: []string{"synced"}},
+		{Name: "claude", Dir: "~/.claude/skills", Exclude: []string{"synced"}},
+	}}
 	for _, name := range []string{"alpha", "beta"} {
 		f.skill(t, name)
 	}
@@ -134,7 +138,7 @@ func TestAHomeReachedThroughALinkWorksTheSame(t *testing.T) {
 	if err := os.Symlink(filepath.Join(f.home, ".claude", "skills", "gone"), f.link("agents", "gone")); err != nil {
 		t.Fatal(err)
 	}
-	f.profiles.Exclude["claude"] = []string{"beta"}
+	f.profiles.Agents[1].Exclude = []string{"beta"}
 	f.apply(t)
 	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
 		t.Errorf("alpha: %v, want InPlace", a)
@@ -173,7 +177,7 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.profiles.Requires["alpha"] = "no-such-command"
-	f.profiles.Exclude["claude"] = []string{"synced", "gam*"}
+	f.profiles.Agents[1].Exclude = []string{"synced", "gam*"}
 	plan := f.apply(t)
 	if s := status(plan, "claude", "alpha"); s != skills.CommandMissing {
 		t.Errorf("alpha: %v, want CommandMissing", s)
@@ -232,7 +236,7 @@ func TestAJunctionToTheSkillCountsAsLinked(t *testing.T) {
 	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
 		t.Errorf("action %v, want InPlace", a)
 	}
-	f.profiles.Exclude["claude"] = []string{"alpha"}
+	f.profiles.Agents[1].Exclude = []string{"alpha"}
 	f.apply(t)
 	if links.Exists(f.link("claude", "alpha")) || !links.Exists(filepath.Join(f.source, "alpha", "SKILL.md")) {
 		t.Error("the stale junction was not removed, or its target went with it")

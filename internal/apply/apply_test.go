@@ -41,7 +41,7 @@ func newMachine(t *testing.T) *machine {
 		t.Fatal(err)
 	}
 	m := &machine{t: t, home: t.TempDir(), repo: links.Canonical(t.TempDir()), os: system}
-	m.write("rig.yaml", fmt.Sprintf("profiles:\n  main: {os: %[1]s, include: [common]}\n  other: {os: %[1]s, include: [common, extra]}\n", system))
+	m.write("rig.yaml", fmt.Sprintf("profiles:\n  main: {os: %[1]s, include: [common]}\n  other: {os: %[1]s, include: [common, extra]}\nskills: {agents: {agents: {}, claude: {}}}\n", system))
 	m.write("common/config.yaml", `clean: ['~']
 link: {~/.tool.conf: tool.conf}
 generate: {~/.gitconfig: gitconfig.template, ~/.config/app/settings.json: settings.json.template}
@@ -54,7 +54,6 @@ after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.tool.conf" && te
 	m.write("common/gitconfig.template", "[user]\n  name = {{ user }}\n")
 	m.write("common/settings.json.template", settings)
 	m.write("common/agents/skills/alpha/SKILL.md", "# alpha\n")
-	m.write("common/agents/skill-profiles.json", `{"agents": {"exclude": []}, "claude": {"exclude": []}}`)
 	m.write(".gitignore", "out/\n")
 	return m
 }

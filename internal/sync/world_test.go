@@ -77,7 +77,7 @@ func isolateGit(t *testing.T, dir string) {
 // rigYAML is the world's rig.yaml with more sync settings: one profile, main, for this OS.
 func rigYAML(sync string) string {
 	system, _ := config.CurrentOS()
-	return fmt.Sprintf("sync:\n  branch: main\n%sprofiles: {main: {os: %s, include: [common]}}\n", sync, system)
+	return fmt.Sprintf("sync:\n  branch: main\n%sprofiles: {main: {os: %s, include: [common]}}\nskills: {agents: {agents: {}}}\n", sync, system)
 }
 
 func setup(t *testing.T) *world {
@@ -107,7 +107,6 @@ generate: {~/settings.json: settings.template.json, ~/gitconfig: gitconfig.templ
 	pc.write("common/gitconfig.template", "[user]\n  name = me\n")
 	pc.write("zshrc", "alias v1\n")
 	pc.write(".gitignore", "out/\n")
-	pc.write("common/agents/skill-profiles.json", `{"agents": {"exclude": []}}`)
 	pc.write(manifest, `{"sources": [{"skills": {"copied": "skills/copied"}}]}`)
 	for _, skill := range []string{"own-a", "own-b", "copied"} {
 		pc.write(skills+"/"+skill+"/SKILL.md", fmt.Sprintf("line1\nline2 %s v1\nline3\n", skill))

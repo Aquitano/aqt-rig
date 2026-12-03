@@ -115,7 +115,7 @@ const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold. LoadRig leaves profiles, default and modules to
 // LoadProfiles, so a broken profile stops only what needs a profile.
-var rigKeys = []string{"config", "runtime", "sync", "upgrade", "profiles", "default", "modules"}
+var rigKeys = []string{"config", "runtime", "sync", "upgrade", "profiles", "default", "modules", "skills"}
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
 // missing key.
@@ -143,7 +143,7 @@ func readRig(repo string, list *Errors) Rig {
 	}
 	readRuntime(p.in("runtime"), top["runtime"], &rig.Runtime)
 	if rig.Config == TypeScript {
-		for _, key := range []string{"profiles", "default", "modules"} {
+		for _, key := range []string{"profiles", "default", "modules", "skills"} {
 			if top[key] != nil {
 				p.in(key).add(top[key], "belongs in %s when config is ts", EntryFile)
 			}

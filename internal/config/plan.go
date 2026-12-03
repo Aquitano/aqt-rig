@@ -54,8 +54,12 @@ type Profile struct {
 type Profiles struct {
 	Named   map[string]Profile
 	Default map[OS]string
+	// Skills is the skills block, the same for every profile.
+	Skills Skills
 	// modules are the modules rig.yaml or rig.lock.yaml declare inline, by name.
 	modules map[string]moduleSource
+	// skillProblems are the problems of the skills block alone.
+	skillProblems Errors
 }
 
 // moduleSource is a module written inline: what config.yaml would hold, the folder its paths
@@ -78,7 +82,10 @@ func LoadProfiles(repo string) (Profiles, error) {
 }
 
 func readProfiles(repo string, list *Errors) Profiles {
-	profiles := Profiles{Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{}}
+	profiles := Profiles{
+		Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{},
+		Skills: Skills{Source: DefaultSkillSource, Requires: map[string]string{}},
+	}
 	path := filepath.Join(repo, rigFile)
 	if !isFile(path) {
 		return profiles
@@ -94,6 +101,7 @@ func readProfiles(repo string, list *Errors) Profiles {
 			setLine(e.value, keyLine(entryText, e.key))
 		}
 		setLine(top["default"], keyLine(entryText, "default"))
+		setLine(top["skills"], keyLine(entryText, "skills"))
 	}
 	for _, e := range p.in("modules").pairs(top["modules"]) {
 		profiles.modules[e.key] = readModuleSource(repo, p, e)
@@ -102,6 +110,12 @@ func readProfiles(repo string, list *Errors) Profiles {
 		profiles.Named[e.key] = readProfile(repo, p.in("profile "+e.key), e.value, profiles.modules)
 	}
 	readDefaults(p.in("default"), top["default"], profiles)
+	writtenIn := rigFile
+	if Format(format) == TypeScript {
+		writtenIn = EntryFile
+	}
+	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"], writtenIn)
+	*list = append(*list, profiles.skillProblems...)
 	return profiles
 }
 
