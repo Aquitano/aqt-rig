@@ -70,15 +70,15 @@ var skillKeys = []string{"source", "agents", "requires"}
 
 // readSkills reads the skills block, and reports a leftover skill-profiles.json, whose content
 // belongs in it now.
-func readSkills(repo string, p problems, node *yaml.Node) (Skills, Errors) {
+func readSkills(repo string, p problems, node *yaml.Node, rig Rig) (Skills, Errors) {
 	var list Errors
 	p.list = &list
-	skills := Skills{Source: DefaultSkillSource, Requires: map[string]string{}, file: p.path}
-	m := p.mapping(node, skillKeys...)
-	if source, ok := p.in("source").text(m["source"]); ok {
-		skills.Source = strings.TrimSuffix(path.Clean(source), "/")
-		skills.sourceLine = m["source"].Line
+	skills := Skills{Source: rig.SkillSource, Requires: map[string]string{}, file: p.path, sourceLine: rig.skillSourceLine}
+	keys := skillKeys
+	if rig.Config == TypeScript {
+		keys = []string{"agents", "requires"}
 	}
+	m := p.mapping(node, keys...)
 	for _, e := range p.in("agents").pairs(m["agents"]) {
 		ap := p.in("agents").in(e.key)
 		fields := ap.mapping(e.value, "dir", "exclude")
@@ -156,8 +156,8 @@ func SkillNames(dir string) []string {
 }
 
 // checkSkills reports what only the whole config shows: an agent folder that a profile also
-// links, and a source that sync would never commit.
-func checkSkills(skills Skills, rig Rig, plans map[string]Plan, list *Errors) {
+// links, and a source that is not one of the folders sync commits skills in.
+func checkSkills(repo string, skills Skills, rig Rig, plans map[string]Plan, list *Errors) {
 	p := problems{path: skills.file, prefix: "skills: ", list: list}
 	for _, agent := range skills.Agents {
 		for _, name := range slices.Sorted(maps.Keys(plans)) {
@@ -170,12 +170,10 @@ func checkSkills(skills Skills, rig Rig, plans map[string]Plan, list *Errors) {
 	if len(skills.Agents) == 0 {
 		return
 	}
-	inside := slices.ContainsFunc(rig.Sync.Commit, func(c string) bool {
-		c = strings.TrimSuffix(path.Clean(c), "/")
-		return skills.Source == c || strings.HasPrefix(skills.Source, c+"/")
-	})
-	if !inside {
-		p.at(skills.sourceLine, "source: %s is in no sync.commit folder (%s), so sync never commits its skills", skills.Source, strings.Join(rig.Sync.Commit, ", "))
+	isCommitFolder := slices.ContainsFunc(rig.Sync.Commit, func(c string) bool { return skills.Source == strings.TrimSuffix(path.Clean(c), "/") })
+	if !isCommitFolder {
+		at := problems{path: filepath.Join(repo, rigFile), prefix: "skills: ", list: list}
+		at.at(rig.skillSourceLine, "source: %s is not one of the sync.commit folders (%s), where sync looks for skills", skills.Source, strings.Join(rig.Sync.Commit, ", "))
 	}
 }
 

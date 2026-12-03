@@ -150,7 +150,7 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	f.write(f.repo, "common/agents/skill-profiles.json", `{"claude": {"exclude": []}, "agents": {"exclude": ["pdf-*"]}, "requires": {}}`)
 	want := []string{
 		"common/agents/skill-profiles.json: is not read any more; move agents and requires (agents, claude, requires) into skills in rig.yaml and remove the file",
-		"rig.yaml:11: skills: source: shared/skills is in no sync.commit folder (common/agents/skills), so sync never commits its skills",
+		"rig.yaml:11: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 		"rig.yaml:13: skills: agents: claude: exclude: expected a list",
 		"rig.yaml:14: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
 		"rig.yaml:15: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",

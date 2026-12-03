@@ -80,3 +80,27 @@ func TestAPathOfThisMachineEndsAtAPathBoundary(t *testing.T) {
 		}
 	}
 }
+
+// The skill names the types allow are those of skills.source in rig.yaml, where the linker
+// looks, and no other folder's.
+func TestSkillNameComesFromTheSkillSource(t *testing.T) {
+	repo := t.TempDir()
+	for name, text := range map[string]string{
+		"rig.yaml":                          "config: ts\nsync: {commit: [shared, other]}\nskills: {source: shared}\n",
+		"shared/review/SKILL.md":            "# review\n",
+		"other/elsewhere/SKILL.md":          "# elsewhere\n",
+		"common/agents/skills/old/SKILL.md": "# old\n",
+	} {
+		path := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, err := Helper(repo)
+	if err != nil || !strings.Contains(text, `export type SkillName = "review";`) {
+		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillName"):])
+	}
+}

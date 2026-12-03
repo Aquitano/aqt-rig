@@ -183,7 +183,6 @@ The config's `skills` block says where the shared skills are and which agent get
 export default rig({
   profiles: { ... },
   skills: {
-    source: "common/agents/skills",               // the default
     agents: {
       claude: {},                                  // links into ~/.claude/skills
       agents: { exclude: ["pdf-*"] },              // glob patterns of skill names it leaves out
@@ -195,20 +194,27 @@ export default rig({
 ```
 
 ```yaml
+# rig.yaml of a TypeScript repo, only when the source is not the default
+skills:
+  source: common/agents/skills
+```
+
+```yaml
 # rig.yaml of a YAML repo
 skills:
+  source: common/agents/skills                     # the default
   agents:
     claude: {}
     agents: {exclude: [pdf-*]}
   requires: {pdf-tools: pdftotext}
 ```
 
-- A skill is a folder directly under `source` that holds a regular `SKILL.md`. `source` is a slash path from the repo root and defaults to `common/agents/skills`.
+- A skill is a folder directly under `source` that holds a regular `SKILL.md`. `source` is a slash path from the repo root, defaults to `common/agents/skills`, and must be one of the `sync.commit` folders, where sync looks for skills; `validate` reports any other value and names those folders. `source` is set in `rig.yaml` in both formats, even in a TypeScript repo whose `rig.yaml` holds nothing else of the block, because the types rig.ts imports are written from it before rig.ts runs.
 - Each agent under `agents` gets a link per skill in its folder. The folder is `dir`, a path under `~/` that does not climb out with `..`, and defaults to `~/.<name>/skills`. An agent whose folder leads out of the home folder through a link fails the skills phase before anything is linked or removed. `exclude` lists glob patterns of skill names the agent leaves out; a malformed one is a problem. Two agents whose folders are the same or one inside the other are a problem.
 - `requires` maps a skill to a command that must be on the extended tool path before any agent gets it.
 - Without a `skills` block, or with one that names no agent, no skill is linked, as before with no `skill-profiles.json`.
 - `common/agents/skill-profiles.json` is not read any more. A repo that still has it gets a problem from `validate` and a failed `skills` line from `apply` and `status` that name the agents and `requires` it holds and say to move them into `skills`.
-- `.rig/aqt-rig.ts` types the keys of `requires` as the skill names found under the `sync.commit` folders and the default source when it is written, so a misspelt skill is a type error. `exclude` stays text, since it holds patterns.
+- `.rig/aqt-rig.ts` types the keys of `requires` as the skill names under `source` when it is written, so a misspelt skill is a type error, and the types, the linker and sync agree on where skills are. `exclude` stays text, since it holds patterns.
 - The loader checks the same for both formats, and `validate` reports: a key other than `source`, `agents` and `requires`, or other than `dir` and `exclude` in an agent; a `dir` outside the home folder; a skill under `requires` that is not a skill folder under `source`, with `did you mean`; an agent folder that is also the target of a `link` of a module or folder some profile includes; and a `source` that is inside no `sync.commit` folder, since sync would never commit those skills.
 - Cleanup in an agent folder removes only links shaped like the ones aqt-rig makes: a link whose own name is the name of the skill folder it points to. A link such as `~/bin/quick-review` to the `review` skill is the owner's and stays.
 - Skill links follow the one linking rule (see `aqt-rig apply`). An agent folder that is itself a link, for example to a whole skills folder of an old checkout, gets nothing linked into it, and the run fails for that agent until the owner removes the link.

@@ -355,3 +355,23 @@ func TestALeftoverSkillProfilesFileFailsOnlyTheSkills(t *testing.T) {
 		t.Errorf("LoadSkills = %v", err)
 	}
 }
+
+func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
+	root := repo(t)
+	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
+	write(t, root, "rig.yaml", rigProfiles+"sync: {commit: [shared]}\nskills:\n  source: shared/skills\n  agents: {claude: {}}\n")
+	_, list := config.Check(root)
+	if !slices.ContainsFunc(list, func(e *config.Error) bool {
+		return strings.HasSuffix(e.Error(), "skills: source: shared/skills is not one of the sync.commit folders (shared), where sync looks for skills")
+	}) {
+		t.Errorf("problems: %v", []*config.Error(list))
+	}
+}
+
+func TestATypeScriptRepoKeepsOnlyTheSkillSourceInRigYAML(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, "rig.yaml", "config: ts\nskills:\n  source: common/agents/skills\n  agents: {claude: {}}\n")
+	if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), "skills: agents: belongs in rig.ts when config is ts; rig.yaml holds only skills.source") {
+		t.Errorf("LoadRig = %v", err)
+	}
+}

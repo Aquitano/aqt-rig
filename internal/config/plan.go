@@ -117,7 +117,8 @@ func readProfiles(repo string, list *Errors) Profiles {
 	if Format(format) == TypeScript {
 		writtenIn = EntryFile
 	}
-	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"])
+	var ignored Errors
+	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"], readRig(repo, &ignored))
 	*list = append(*list, profiles.skillProblems...)
 	legacy(repo, writtenIn, &profiles.leftover)
 	return profiles

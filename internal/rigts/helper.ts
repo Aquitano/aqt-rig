@@ -49,10 +49,8 @@ export interface SkillAgent {
   readonly exclude?: readonly string[];
 }
 
-/** Where the shared skills are, which agent gets which, and the command a skill needs. */
+/** Which agent gets which shared skill, and the command a skill needs. Where the skills are is skills.source in rig.yaml. */
 export interface Skills {
-  /** A folder of the repo whose folders with a SKILL.md are the skills; common/agents/skills when left out. */
-  readonly source?: string;
   readonly agents?: { readonly [name: string]: SkillAgent };
   /** A skill, and the command that must be on the tool path before any agent gets it. */
   readonly requires?: { readonly [skill in SkillName]?: string };

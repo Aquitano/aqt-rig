@@ -21,6 +21,11 @@ type Rig struct {
 	Runtime Runtime
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
+	// SkillSource is skills.source: the folder whose folders with a SKILL.md are the shared
+	// skills. It is in rig.yaml in both formats, so the types rig.ts imports can name them.
+	SkillSource string
+
+	skillSourceLine int
 }
 
 // Format is the language a repo writes its profiles and modules in.
@@ -98,8 +103,9 @@ const (
 // DefaultRig is what a repo without rig.yaml gets.
 func DefaultRig() Rig {
 	return Rig{
-		Config:  YAML,
-		Runtime: Runtime{Use: DefaultRuntime, Install: InstallAuto},
+		Config:      YAML,
+		SkillSource: DefaultSkillSource,
+		Runtime:     Runtime{Use: DefaultRuntime, Install: InstallAuto},
 		Sync: SyncSettings{
 			Branch:   "main",
 			Every:    time.Hour,
@@ -143,11 +149,20 @@ func readRig(repo string, list *Errors) Rig {
 	}
 	readRuntime(p.in("runtime"), top["runtime"], &rig.Runtime)
 	if rig.Config == TypeScript {
-		for _, key := range []string{"profiles", "default", "modules", "skills"} {
+		for _, key := range []string{"profiles", "default", "modules"} {
 			if top[key] != nil {
 				p.in(key).add(top[key], "belongs in %s when config is ts", EntryFile)
 			}
 		}
+		for _, e := range p.in("skills").pairs(top["skills"]) {
+			if e.key != "source" {
+				p.in("skills").in(e.key).add(e.keyNode, "belongs in %s when config is ts; rig.yaml holds only skills.source", EntryFile)
+			}
+		}
+	}
+	if source, ok := p.in("skills").in("source").text(lookupOrNil(top["skills"], "source")); ok {
+		rig.SkillSource = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(filepath.FromSlash(source))), "/")
+		rig.skillSourceLine = lookup(top["skills"], "source").Line
 	}
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)

@@ -206,7 +206,6 @@ The `skills` block says which agent gets which shared skill. It sits in `rig.ts`
 
 ```ts
 skills: {
-  source: "common/agents/skills",                   // the default
   agents: {
     claude: {},                                      // links into ~/.claude/skills
     agents: { exclude: ["pdf-*"] },                  // glob patterns of skill names to leave out
@@ -224,7 +223,7 @@ skills:
   requires: {pdf-tools: pdftotext}
 ```
 
-Each direct subfolder of `source` holding a regular `SKILL.md` is a skill. `apply` links each skill an agent gets into the agent's folder, `~/.<agent>/skills` unless `dir` names another one under `~/`. `requires` maps a skill name to a command that must exist on the extended tool path before `apply` links it; in `rig.ts` a skill name that does not exist is a type error. Without a `skills` block, or without agents in it, no skill is linked.
+`skills.source`, the folder of the shared skills, is set in `rig.yaml` in both formats and defaults to `common/agents/skills`; it must be one of the `sync.commit` folders. Each direct subfolder of it holding a regular `SKILL.md` is a skill. `apply` links each skill an agent gets into the agent's folder, `~/.<agent>/skills` unless `dir` names another one under `~/`. `requires` maps a skill name to a command that must exist on the extended tool path before `apply` links it; in `rig.ts` a skill name that does not exist is a type error. Without a `skills` block, or without agents in it, no skill is linked.
 
 `common/agents/skill-profiles.json` is no longer read. `validate`, `apply` and `status` report a repository that still has it and say which of its keys to move into `skills`. `validate` also reports an agent folder that a profile links with `link`, and a `source` outside every `sync.commit` folder, whose skills sync would never commit.
 
