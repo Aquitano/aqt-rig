@@ -100,7 +100,7 @@ func problem(name string, item secrets.Value) string {
 	case item.Missing():
 		return name + " is required and has no value"
 	case item.Sensitive:
-		return name + " breaks its rule in " + secrets.Schema + "; the value is sensitive, so Varlock's message is not shown"
+		return name + " " + secrets.SensitiveProblem
 	}
 	return name + ": " + item.Problem
 }

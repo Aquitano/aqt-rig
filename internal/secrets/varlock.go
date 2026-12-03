@@ -29,6 +29,9 @@ type Value struct {
 // Every other error is about a value that is there, or a rule that cannot be applied.
 const required = "Value is required but is currently empty"
 
+// SensitiveProblem stands in for Varlock's message about a value that is not public.
+const SensitiveProblem = "breaks its rule in " + Schema + "; the value is sensitive, so Varlock's message is not shown"
+
 // Missing says whether the value is required and has none.
 func (v Value) Missing() bool { return v.Problem == required }
 

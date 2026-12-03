@@ -242,3 +242,19 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 		})
 	}
 }
+
+func TestSecretCheckShowsVarlocksMessageOnlyForAPublicName(t *testing.T) {
+	const secret = "npm_sentinel_value"
+	f := setup(t)
+	bin := t.TempDir()
+	failingTool(t, bin, "varlock", `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}, "OTHER": {}, "PORT": {"isSensitive": false}},
+"errors": {"configItems": {"NPM_AUTH_TOKEN": "must not be `+secret+`", "OTHER": "must not be `+secret+`", "PORT": "Value must be a valid port number"}}}`, "")
+	f.env["PATH"] = bin
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\nOTHER=\nPORT=\n")
+	code := f.run("--repo", f.repo, "secret", "check")
+	output := f.out.String() + f.err.String()
+	if code == 0 || strings.Contains(output, secret) || !strings.Contains(output, "NPM_AUTH_TOKEN: breaks its rule") ||
+		!strings.Contains(output, "OTHER: breaks its rule") || !strings.Contains(output, "PORT: Value must be a valid port number") {
+		t.Errorf("exit %d:\n%s", code, output)
+	}
+}

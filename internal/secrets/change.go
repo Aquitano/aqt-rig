@@ -24,8 +24,10 @@ import (
 // Loaded is what Varlock made of .env.schema: every declared name, each value's broken rule,
 // and whether it had a problem that is not about one value, such as a loader that failed.
 type Loaded struct {
-	Names      []string
-	Broken     map[string]string
+	Names  []string
+	Broken map[string]string
+	// Public are the names Varlock reports as not sensitive, whose messages may be shown.
+	Public     []string
 	RootFailed bool
 }
 
@@ -36,7 +38,9 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 	out, stderr, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--agent",
 		"--include-internal", "--skip-cache", "--path", Schema)
 	var doc struct {
-		Config map[string]json.RawMessage `json:"config"`
+		Config map[string]struct {
+			IsSensitive *bool `json:"isSensitive"`
+		} `json:"config"`
 		Errors struct {
 			Root        []string          `json:"root"`
 			ConfigItems map[string]string `json:"configItems"`
@@ -45,11 +49,17 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Config == nil {
 		return Loaded{}, noJSON(stderr, runErr)
 	}
-	return Loaded{
+	loaded := Loaded{
 		Names:      slices.Sorted(maps.Keys(doc.Config)),
 		Broken:     doc.Errors.ConfigItems,
 		RootFailed: len(doc.Errors.Root) > 0,
-	}, nil
+	}
+	for _, name := range loaded.Names {
+		if sensitive := doc.Config[name].IsSensitive; sensitive != nil && !*sensitive {
+			loaded.Public = append(loaded.Public, name)
+		}
+	}
+	return loaded, nil
 }
 
 // errSchema is a schema Varlock could not load with the values. Its own message is not shown,

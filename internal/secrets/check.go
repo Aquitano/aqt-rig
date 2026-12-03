@@ -67,20 +67,25 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 	if loaded.Names != nil && len(stored) > 0 {
 		err = t.checkValues(ctx, &report, loaded.Names, stored)
 	}
-	report.rules(loaded.Broken)
+	report.rules(loaded)
 	return report, err
 }
 
 // rules records Varlock's errors other than a missing value, except for names the check of the
-// stored values reported: with a key, the schema's own load reads the stored values too.
-func (r *Report) rules(broken map[string]string) {
-	for name, problem := range broken {
-		if _, reported := r.Broken[name]; problem != required && !reported {
-			if r.Rules == nil {
-				r.Rules = map[string]string{}
-			}
-			r.Rules[name] = problem
+// stored values reported: with a key, the schema's own load reads the stored values too. Only a
+// public name's message is kept, since a message may quote the value.
+func (r *Report) rules(loaded Loaded) {
+	for name, problem := range loaded.Broken {
+		if _, reported := r.Broken[name]; problem == required || reported {
+			continue
 		}
+		if r.Rules == nil {
+			r.Rules = map[string]string{}
+		}
+		if !slices.Contains(loaded.Public, name) {
+			problem = SensitiveProblem
+		}
+		r.Rules[name] = problem
 	}
 }
 

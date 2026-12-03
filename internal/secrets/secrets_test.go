@@ -318,7 +318,7 @@ func TestCheckFailsOnARuleVarlockCannotApply(t *testing.T) {
 	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "{}\n")
 	write(t, filepath.Join(tools.Repo, secrets.Schema), schema+"# @type=numbr\nTIMEOUT_MS=\n")
 	report, err := tools.Check(context.Background())
-	if err != nil || !report.Failed() || report.Rules["TIMEOUT_MS"] != "unknown data type: numbr" || len(report.Rules) != 1 {
+	if err != nil || !report.Failed() || report.Rules["TIMEOUT_MS"] != secrets.SensitiveProblem || len(report.Rules) != 1 {
 		t.Errorf("report %+v, %v", report, err)
 	}
 }
