@@ -189,7 +189,7 @@ Files that wait for values are not one of the cases, however long they wait. A m
 
 Reads the whole config and reports every problem it finds, so an owner or an agent can run it after editing the config. It runs no install check, no git and no scheduler; the only program it starts is `varlock`.
 
-- It reads `rig.yaml`, every profile, and once each the folder `config.yaml` of every folder a profile includes.
+- It reads `rig.yaml`, every profile, and once each the folder `config.yaml` of every folder a profile includes. A repo whose `rig.yaml` is missing or declares no profile has that problem.
 - Each problem is one line, `file:line: message`, with the file as a slash path relative to the repo. A problem about a whole file, such as one that does not parse, has no line. Lines are sorted by file and line.
 - It reports unknown keys; values of the wrong type; a missing profile `os` or step `name` or `run`; a profile `os` that is not an OS; an included folder that does not exist or has no `config.yaml`; a `default` that names a missing profile or a profile for another OS; a link source or a template that does not exist; a template that does not parse; a template variable that nothing defines; and in `skill-profiles.json`, an agent key other than `exclude` and a skill under `requires` that is not a skill folder under `common/agents/skills`.
 - Nothing defines a variable under the rule of `aqt-rig secret check`: for a profile that includes the template, the template needs the name in that profile's OS branch without a default, and the name is not a built-in, not in that profile's `vars` and not declared in `.env.schema`. The problem is on the template's first line that uses the name and lists the profiles that lack it.
