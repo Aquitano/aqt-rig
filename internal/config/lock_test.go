@@ -386,3 +386,16 @@ func TestAgentFoldersThatDifferOnlyInCaseOverlapWhereCaseIsIgnored(t *testing.T)
 		t.Errorf("LoadSkills = %v", err)
 	}
 }
+
+func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
+	root := repo(t)
+	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "source: shared/skills is not one of the sync.commit folders") {
+		t.Errorf("LoadSkills without agents = %v", err)
+	}
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n  agents: {claude: {}}\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
+		t.Errorf("LoadSkills with an agent = %v", err)
+	}
+}

@@ -158,7 +158,7 @@ func siblings(base, written string) []string {
 // link sources and templates that do not exist and templates that do not parse included.
 func Check(repo string) (map[string]Plan, Errors) {
 	var list Errors
-	rig := readRig(repo, &list)
+	readRig(repo, &list)
 	profiles := readProfiles(repo, &list)
 	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, LockFile) })
 	if len(profiles.Named) == 0 && !lockProblem {
@@ -186,7 +186,7 @@ func Check(repo string) (map[string]Plan, Errors) {
 			plans[name] = b.plan
 		}
 	}
-	checkSkills(repo, profiles.Skills, rig, plans, &list)
+	checkSkills(profiles.Skills, plans, &list)
 	list = append(list, profiles.leftover...)
 	return plans, list
 }

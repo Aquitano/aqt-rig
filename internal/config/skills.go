@@ -102,6 +102,7 @@ func readSkills(repo string, p problems, node *yaml.Node, rig Rig) (Skills, Erro
 	}
 	slices.SortFunc(skills.Agents, func(a, b SkillAgent) int { return strings.Compare(a.Name, b.Name) })
 	overlappingAgents(p.in("agents"), skills.Agents)
+	checkSource(repo, skills, rig, &list)
 	known := SkillNames(filepath.Join(repo, filepath.FromSlash(skills.Source)))
 	for _, e := range p.in("requires").pairs(m["requires"]) {
 		command, ok := p.in("requires").in(e.key).text(e.value)
@@ -158,7 +159,7 @@ func SkillNames(dir string) []string {
 
 // checkSkills reports what only the whole config shows: an agent folder that a profile also
 // links, and a source that is not one of the folders sync commits skills in.
-func checkSkills(repo string, skills Skills, rig Rig, plans map[string]Plan, list *Errors) {
+func checkSkills(skills Skills, plans map[string]Plan, list *Errors) {
 	p := problems{path: skills.file, prefix: "skills: ", list: list}
 	for _, agent := range skills.Agents {
 		for _, name := range slices.Sorted(maps.Keys(plans)) {
@@ -168,7 +169,12 @@ func checkSkills(repo string, skills Skills, rig Rig, plans map[string]Plan, lis
 			}
 		}
 	}
-	if len(skills.Agents) == 0 {
+}
+
+// checkSource reports a source that is not one of the sync.commit folders, where sync looks for
+// skills, when agents link from it or rig.yaml sets it.
+func checkSource(repo string, skills Skills, rig Rig, list *Errors) {
+	if len(skills.Agents) == 0 && rig.skillSourceLine == 0 {
 		return
 	}
 	isCommitFolder := slices.ContainsFunc(rig.Sync.Commit, func(c string) bool { return skills.Source == strings.TrimSuffix(path.Clean(c), "/") })
