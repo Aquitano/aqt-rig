@@ -519,7 +519,6 @@ func TestTheLockSettingIsCommittedOrLocalAndNeedsTypeScript(t *testing.T) {
 	root := t.TempDir()
 	for text, want := range map[string]string{
 		"config: ts\nlock: locall\n":    "lock: locall is neither committed nor local; did you mean local?",
-		"config: yaml\nlock: local\n":   "lock: says where rig.lock.yaml lives, so it needs config: ts",
 		"config: ts\nlock: committed\n": "",
 	} {
 		write(t, root, "rig.yaml", text)
@@ -527,6 +526,20 @@ func TestTheLockSettingIsCommittedOrLocalAndNeedsTypeScript(t *testing.T) {
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%q: %v", text, err)
 		}
+	}
+}
+
+// A YAML repo has no lock file, so lock there is a problem validate reports, and one that never
+// stops what reads rig.yaml, such as sync.
+func TestLockInAYAMLRepoIsAProblemOnlyValidateReports(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "lock: local\n"+rigProfiles)
+	if _, err := config.LoadRig(root); err != nil {
+		t.Errorf("LoadRig = %v", err)
+	}
+	want := filepath.Join(root, "rig.yaml") + ":1: lock: says where rig.lock.yaml lives, and a repo without config: ts has none; remove it"
+	if problems := problemsOf(root); !slices.Contains(problems, want) {
+		t.Errorf("problems: %q", problems)
 	}
 }
 

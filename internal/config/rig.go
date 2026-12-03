@@ -30,6 +30,9 @@ type Rig struct {
 
 	skillSourceLine int
 	prePushLine     int
+	// lockLine is where a repo without config: ts sets lock, which only validate reports, so a
+	// key that means nothing there never stops sync.
+	lockLine int
 }
 
 // HookSettings are the git hooks aqt-rig keeps in the clone.
@@ -201,14 +204,13 @@ func rigFrom(top mapping, p problems) Rig {
 		}
 	}
 	readRuntime(p.in("runtime"), top["runtime"], &rig.Runtime)
-	if mode, ok := p.in("lock").text(top["lock"]); ok {
+	if node := top["lock"]; node != nil && rig.Config != TypeScript {
+		rig.lockLine = node.Line
+	} else if mode, ok := p.in("lock").text(node); ok {
 		rig.Lock = LockMode(mode)
 		known := []string{string(LockCommitted), string(LockLocal)}
-		switch {
-		case !slices.Contains(known, mode):
-			p.in("lock").add(top["lock"], "%s is neither %s nor %s%s", mode, LockCommitted, LockLocal, Suggest(mode, known))
-		case rig.Config != TypeScript:
-			p.in("lock").add(top["lock"], "says where %s lives, so it needs config: ts", LockFile)
+		if !slices.Contains(known, mode) {
+			p.in("lock").add(node, "%s is neither %s nor %s%s", mode, LockCommitted, LockLocal, Suggest(mode, known))
 		}
 	}
 	if rig.Config == TypeScript {

@@ -118,7 +118,7 @@ lock: committed                                # or local
 
 ### Where the lock file lives
 
-`lock` in `rig.yaml` says where the built config lives: `committed`, the default, or `local`. It is a problem in a repo without `config: ts`.
+`lock` in `rig.yaml` says where the built config lives: `committed`, the default, or `local`. A repo without `config: ts` has no lock file, so `lock` there is a problem `validate` reports, and nothing else reads it: sync and every other command go on as without it.
 
 - `committed`: the lock file is `rig.lock.yaml` at the repo root, committed with the TypeScript. A new machine applies without a runtime, and sync and the timer never run rig.ts. Every rule below that names `rig.lock.yaml` and does not say otherwise is about this mode.
 - `local`: the lock file is `.rig/rig.lock.yaml`, which `.gitignore` keeps out of git, with the same content, loader and lock states. `rig.ts` and what it imports are the only source of truth in git, two machines' config edits merge as plain TypeScript, and each machine builds its own lock file. None of the machinery for a committed lock file is active: no merge driver is written or passed to git, `validate` wants no `.gitattributes` line, sync never puts a lock file back, nothing checks HEAD's lock file, and the pre-push hook does not exist.
