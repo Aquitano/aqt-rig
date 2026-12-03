@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
@@ -332,6 +333,10 @@ func (r *run) update() error {
 			return err
 		case len(conflicts) > 0:
 			r.print(apply.Fail, "conflict", strings.Join(conflicts, ", "))
+			if slices.Equal(conflicts, []string{config.LockFile}) {
+				r.print(apply.Info, "next", state.LockConflictHint)
+				return stop(state.SyncConflict, state.ReasonConflict, "only rig.lock.yaml conflicts: both sides built it from their own rig.ts changes", conflicts...)
+			}
 			return stop(state.SyncConflict, state.ReasonConflict, "this machine and the remote changed the same files", conflicts...)
 		}
 		message := fmt.Sprintf("chore(sync): merge %s on %s", strings.TrimPrefix(r.upstream.Tracking, "refs/remotes/"), r.env.Machine)

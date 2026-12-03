@@ -5,6 +5,7 @@ package status
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -312,6 +313,9 @@ func collectSync(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 func syncHint(last state.SyncResult) string {
 	switch last.State {
 	case state.SyncConflict:
+		if last.Reason != nil && slices.Equal(last.Reason.Files, []string{config.LockFile}) {
+			return state.LockConflictHint
+		}
 		return "this machine and the remote changed the same files; merge them with git, then the next sync continues"
 	case state.SyncBlocked:
 		return "sync changed nothing; fix what the reason names, then the next sync continues"
