@@ -212,6 +212,39 @@ A lock file that `apply` built and nobody committed yet must not block what come
 
 `status` and an `apply` at a terminal also check the lock file of HEAD against the sources of HEAD, read in one `git cat-file --batch`. When it is not fresh for HEAD while the working tree's is, they name the uncommitted files it was built from, `rig.yaml` included when its runtime differs from HEAD's: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
 
+### The pre-push hook
+
+With `lock: committed`, `hooks: {pre-push: true}` in `rig.yaml` gives the clone a git `pre-push` hook that refuses a push whose lock file is not fresh for the TypeScript it carries, so a stale lock file never reaches the other machines. Without the key it is off, and nothing changes for a repo that does not ask for it.
+
+A real `init`, `apply` and `build`, and `sync` when it is not a dry run, make the hook match the setting, as they do for the merge driver, though sync writes the hook file only and still no git config. The hook lives in the clone's hooks folder: `.git/hooks`, or the folder `core.hooksPath` names when that folder is inside the clone's git folder. Its text is:
+
+```sh
+#!/bin/sh
+# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file.
+if ! command -v aqt-rig >/dev/null 2>&1; then
+  echo "aqt-rig: not on PATH, so this push goes ahead without a check of rig.lock.yaml" >&2
+  exit 0
+fi
+exec aqt-rig hook pre-push "$@"
+```
+
+A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push. aqt-rig knows its own hook by the second line.
+
+- A `pre-push` aqt-rig did not write stays as it is, and the command says so with the line to add: `.git/hooks/pre-push is not aqt-rig's, so it stays; to check pushes, add this line to it before anything reads standard input: aqt-rig hook pre-push "$@" || exit 1`. With `core.hooksPath` naming a folder outside the git folder, such as a committed `.githooks`, aqt-rig writes nothing there and gives the same line for that folder's `pre-push`.
+- With the setting off, or with `lock: local`, they remove aqt-rig's own hook and nothing else.
+- `validate` reports `hooks.pre-push` in a repo without `config: ts` or with `lock: local`, where there is no committed lock file to check.
+
+`aqt-rig hook pre-push <remote> <url>`, a hidden command, is what the hook runs. It works on the repo git runs it in, the current folder, never the one `machine.yaml` names, and takes no lock, since sync's own push runs it while sync holds the run lock. It reads git's lines, `<local ref> <local sha> <remote ref> <remote sha>`, and for each ref:
+
+- A deletion, whose local sha is all zeros, passes.
+- The range starts at the remote sha. For a new branch, whose remote sha is all zeros, or a remote sha this clone does not have, it starts at the merge base of the local sha and the remote's default branch, `refs/remotes/<remote>/HEAD`, and when there is none, every file of the pushed commit counts as changed.
+- A pushed commit whose `rig.yaml` does not say `config: ts`, or says `lock: local`, passes.
+- The push is checked only when the range changes `rig.ts`, `rig.lock.yaml`, a file the lock file at either end of the range lists, or the runtime `rig.yaml` names. The trees at both ends are compared, not the log.
+- A checked push is refused when the lock file of the pushed commit is stale, missing or edited for that commit's files and runtime. A file the lock file lists that is a link in that commit makes it stale, as in the working tree. A lock file in a newer format passes with a line that this aqt-rig cannot check it.
+- The refusal names the ref, the commit, the reason and the files, and exits 1, which makes git refuse the whole push: `aqt-rig: refused the push of refs/heads/main: rig.lock.yaml at 1a2b3c4 is stale (mods/a.ts changed since it was generated), and the push changes mods/a.ts; run aqt-rig build, commit rig.lock.yaml, and push again`.
+
+The check reads git objects in Go, two `git cat-file --batch` calls per end of the range at most, and runs no JavaScript. A push of own skills alone, as sync makes, changes no input and passes, also when a commit in the history, or the pushed commit itself, holds a lock file someone else pushed stale.
+
 ### Problems
 
 A problem in a module of the lock file is reported on the line of the file that exports it, such as `common/rig.ts:4: module common/rig.ts#common: link: ~/.tmux.conf: tmux.con does not exist`, and a problem in a profile on the line of `rig.ts` that names it. Positions inside a module are not kept, since the lock file would change with every edit above them.
