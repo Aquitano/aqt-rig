@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
 // A copy of the example repo with a mistake of each kind in rig.yaml, a folder config.yaml, a
@@ -121,6 +122,34 @@ func TestValidateChecksTheSyntaxOfEveryTemplate(t *testing.T) {
 	} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("printed:\n%s\nwant it to hold %q", f.out.String(), want)
+		}
+	}
+}
+
+func TestValidateRejectsSkillProfilesTheLoaderRejects(t *testing.T) {
+	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": t.TempDir(), "USER": "tester"}}
+	if err := os.CopyFS(f.repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "common/agents/skill-profiles.json", `{
+  "claude": {"exclude": "review"},
+  "agents": {"exclude": ["review",
+    7, null]},
+  "requires": {"pdf-tools": 42, "review": null}
+}
+`)
+	want := []string{
+		"common/agents/skill-profiles.json:2: claude: exclude: expected a list of strings",
+		"common/agents/skill-profiles.json:4: agents: exclude: expected a string",
+		"common/agents/skill-profiles.json:5: requires: pdf-tools: expected a string",
+	}
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
+		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())
+	}
+	for _, profiles := range []string{`{"claude": {"exclude": "review"}}`, `{"agents": {"exclude": [7]}}`, `{"requires": {"pdf-tools": 42}}`} {
+		f.write(f.repo, "common/agents/skill-profiles.json", profiles)
+		if _, err := skills.Load(f.home, f.repo, func(string) string { return "" }); err == nil {
+			t.Errorf("the loader accepts %s", profiles)
 		}
 	}
 }
