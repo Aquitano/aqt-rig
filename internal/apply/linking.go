@@ -64,21 +64,27 @@ func (r *run) executeLinks(entries []links.Entry, replace bool) []links.Result {
 
 // replaceInTheWay asks once, at a terminal, whether to replace everything in the way.
 func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
-	if len(inTheWay) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
+	if len(inTheWay) == 0 || r.opts.DryRun {
 		return false
 	}
-	var deleted, others []string
+	if r.opts.ReplaceInTheWay {
+		return true
+	}
+	if r.opts.Unattended || r.env.Prompter == nil {
+		return false
+	}
+	var moved, others []string
 	for _, e := range inTheWay {
 		if isReal(e.Found) {
-			deleted = append(deleted, fmt.Sprintf("%s (%s)", e.Target, e.Found))
+			moved = append(moved, fmt.Sprintf("%s (%s)", e.Target, e.Found))
 		} else {
 			others = append(others, fmt.Sprintf("%s (%s)", e.Target, e.Found))
 		}
 	}
-	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), names.List(append(deleted, others...)))
-	if len(deleted) > 0 {
-		// Every real file and folder a yes deletes is named, however many there are.
-		question += fmt.Sprintf("Replacing deletes %s: %s. ", count(len(deleted), "real file or folder", "real files and folders"), strings.Join(deleted, ", "))
+	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), names.List(append(moved, others...)))
+	if len(moved) > 0 {
+		// Every real file and folder a yes moves is named, however many there are.
+		question += fmt.Sprintf("Replacing moves %s aside to a .pre-aqt-rig path: %s. ", count(len(moved), "real file or folder", "real files and folders"), strings.Join(moved, ", "))
 	}
 	if len(inTheWay) == 1 {
 		question += "Replace it? [y/N] "
@@ -126,6 +132,9 @@ func (r *run) reportLinks(results []links.Result) {
 			continue
 		}
 		level, text := describeLink(result, r.opts.DryRun)
+		if result.Moved != "" {
+			text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
+		}
 		if result.Err != nil {
 			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
 		}
@@ -177,8 +186,8 @@ func (r *run) reportSkills(plan *skills.Plan, results map[string]links.Result) {
 
 // agentLinks is what happened to one agent's skill links.
 type agentLinks struct {
-	linked, newly       int
-	inTheWay, notLinked []string
+	linked, newly, moved int
+	inTheWay, notLinked  []string
 }
 
 func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) agentLinks {
@@ -210,6 +219,9 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 		default:
 			c.newly++
 		}
+		if result.Moved != "" {
+			c.moved++
+		}
 	}
 	return c
 }
@@ -232,13 +244,16 @@ func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result) {
 	if len(c.inTheWay) > 0 {
 		r.print(Warn, "skills", agent.Name+": in the way, kept: "+names.List(c.inTheWay)+"; apply in a terminal asks to replace them")
 	}
+	if c.moved > 0 {
+		r.print(Info, "skills", fmt.Sprintf("%s: %d in the way moved to %s", agent.Name, c.moved, skills.Display(agent.Dir+".pre-aqt-rig", r.env.Home)))
+	}
 	if len(c.notLinked) > 0 {
 		r.print(Info, "skills", agent.Name+": not linked: "+names.List(c.notLinked))
 	}
 }
 
-// isReal says whether replacing what was found deletes a real file or folder, which lists name
-// first so a short list never hides one.
+// isReal says whether what was found is a real file or folder, which a yes moves aside. Lists name
+// those first, so a short list never hides one.
 func isReal(found links.Found) bool {
 	return found.Kind == links.RealFile || found.Kind == links.RealFolder
 }

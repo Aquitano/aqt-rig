@@ -421,6 +421,26 @@ func TestATargetInTheWayIsReportedBeforeMissingValues(t *testing.T) {
 	}
 }
 
+func TestAnApprovedFolderAtATargetMovesAside(t *testing.T) {
+	m := newMachine(t)
+	m.template("gitconfig.template", "[user]\n\tname = me\n")
+	home := m.target("gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "mine"), []byte("kept\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
+		m.replace[e.Path] = e.Found
+	}
+	got := m.apply()["gitconfig"]
+	kept, err := os.ReadFile(filepath.Join(home+".pre-aqt-rig", "mine"))
+	if got.Moved != home+".pre-aqt-rig" || err != nil || string(kept) != "kept\n" || m.live("gitconfig") != "[user]\n\tname = me\n" {
+		t.Errorf("moved to %q, kept %q (%v), gitconfig %q", got.Moved, kept, err, m.live("gitconfig"))
+	}
+}
+
 func TestFilesComeFromThePlan(t *testing.T) {
 	plan := config.Plan{Templates: []config.Template{{Target: "~/.npmrc", Path: "/repo/npmrc.template"}}}
 	want := []generated.File{{Target: "~/.npmrc", Name: "npmrc", Template: "/repo/npmrc.template"}}

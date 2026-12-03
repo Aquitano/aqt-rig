@@ -123,7 +123,8 @@ func (p Plan) Wants(home string) []links.Want {
 	for _, agent := range p.Agents {
 		for _, skill := range agent.Skills {
 			if skill.Status == Link {
-				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(Source, skill.Name)})
+				backup := filepath.Join(agent.Dir+".pre-aqt-rig", skill.Name)
+				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(Source, skill.Name), Backup: backup})
 			}
 		}
 	}

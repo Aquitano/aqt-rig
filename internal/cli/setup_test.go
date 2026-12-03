@@ -358,6 +358,30 @@ func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
 	}
 }
 
+func TestInitWithoutATerminalMovesARealFileAsideAndLinks(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.write(f.repo, "base/config.yaml", `link: {~/.editorconfig: editorconfig}
+after-link: [{name: late, check: 'false', run: 'echo after >> "$HOME/log"'}]
+`)
+	f.write(f.repo, "base/editorconfig", "root = true\n")
+	f.write(f.home, ".editorconfig", "mine\n")
+	out := f.expect(0, "--repo", f.repo, "init")
+	read := func(name string) string {
+		data, _ := os.ReadFile(filepath.Join(f.home, name))
+		return string(data)
+	}
+	if _, err := os.Readlink(filepath.Join(f.home, ".editorconfig")); err != nil || read(".editorconfig") != "root = true\n" {
+		t.Errorf("~/.editorconfig is not the repo's link: %q, %v", read(".editorconfig"), err)
+	}
+	if read(".editorconfig.pre-aqt-rig") != "mine\n" || !strings.Contains(out, "moved to ~/.editorconfig.pre-aqt-rig") {
+		t.Errorf("~/.editorconfig.pre-aqt-rig reads %q; output:\n%s", read(".editorconfig.pre-aqt-rig"), out)
+	}
+	if read("log") != "after\n" {
+		t.Errorf("the after-link step did not run once: %q", read("log"))
+	}
+}
+
 func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
