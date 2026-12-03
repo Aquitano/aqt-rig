@@ -907,3 +907,29 @@ func TestAnUnattendedRunNeverRunsTypeScriptAndStopsOnAStaleLockFile(t *testing.T
 		t.Error("a stale lock file changed the machine")
 	}
 }
+
+func TestAnAgentTheConfigNoLongerNamesLosesItsSkillLinksAndNothingElse(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
+		t.Fatalf("the first apply linked no skill for agents: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(m.home, ".agents", "skills", "notes.md"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rig, err := os.ReadFile(filepath.Join(m.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.write("rig.yaml", strings.Replace(string(rig), "skills: {agents: {agents: {}, claude: {}}}", "skills: {agents: {claude: {}}}", 1))
+	m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err == nil {
+		t.Error("the link of an agent the config no longer names stayed")
+	}
+	if m.read(".agents/skills/notes.md") != "mine\n" {
+		t.Error("the retired folder lost a file aqt-rig did not make")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("claude lost its link: %v", err)
+	}
+}

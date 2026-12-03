@@ -20,6 +20,15 @@ type State struct {
 	Sync  *SyncRecord  `json:"sync,omitempty"`
 	// Upgrade is the last upgrade run that was not a dry run.
 	Upgrade *UpgradeResult `json:"upgrade,omitempty"`
+	// Skills is where the last apply linked skills from and into.
+	Skills *SkillLayout `json:"skills,omitempty"`
+}
+
+// SkillLayout is the source and the agent folders the skill links of an apply used, as absolute
+// paths, so the next apply can clean up folders and a source the config no longer names.
+type SkillLayout struct {
+	Source string   `json:"source"`
+	Dirs   []string `json:"dirs"`
 }
 
 // Link is a link in the home folder that aqt-rig made. Both paths are absolute.

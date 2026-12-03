@@ -12,6 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // Load plans the skill links the config's skills block asks for, with the commands skills need
@@ -22,7 +23,7 @@ func Load(home, repo string, getenv func(string) string) (Plan, error) {
 		return Plan{}, err
 	}
 	if len(settings.Agents) == 0 {
-		return Plan{}, nil
+		return Plan{Source: settings.Source}, nil
 	}
 	path := command.ToolPath(home, getenv)
 	return MakePlan(home, repo, settings, func(program string) bool {
@@ -236,4 +237,63 @@ func resolved(path string) string {
 		}
 		rest = filepath.Join(filepath.Base(dir), rest)
 	}
+}
+
+// Layout is where the plan links skills from and into.
+func (p Plan) Layout(repo string) state.SkillLayout {
+	layout := state.SkillLayout{Source: links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source)))}
+	for _, agent := range p.Agents {
+		layout.Dirs = append(layout.Dirs, agent.Dir)
+	}
+	return layout
+}
+
+// Retire removes the skill links an earlier layout made that this plan no longer wants: in a
+// folder that is no agent's any more, every link shaped like aqt-rig's into the old or the new
+// source, and in an agent's folder, those into an old source. Nothing else in such a folder is
+// touched. Without an earlier layout nothing is removed.
+func Retire(before *state.SkillLayout, plan Plan, repo string) []error {
+	if before == nil {
+		return nil
+	}
+	now := plan.Layout(repo)
+	var sources []string
+	if !links.SamePath(before.Source, now.Source) {
+		sources = append(sources, before.Source)
+	}
+	var errs []error
+	for _, dir := range before.Dirs {
+		from := sources
+		if !slices.ContainsFunc(now.Dirs, func(d string) bool { return links.SamePath(d, dir) }) {
+			from = []string{before.Source, now.Source}
+		}
+		errs = append(errs, removeShaped(dir, from)...)
+	}
+	return errs
+}
+
+// removeShaped removes the links in dir that are named after the skill folder they point to in
+// one of sources.
+func removeShaped(dir string, sources []string) []error {
+	if len(sources) == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var errs []error
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		target, isLink := links.Target(path)
+		if !isLink || filepath.Base(target) != entry.Name() {
+			continue
+		}
+		if slices.ContainsFunc(sources, func(s string) bool { return links.SamePath(filepath.Dir(target), s) }) {
+			if err := os.Remove(path); err != nil {
+				errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
+			}
+		}
+	}
+	return errs
 }
