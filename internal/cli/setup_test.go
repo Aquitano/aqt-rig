@@ -634,7 +634,7 @@ func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
 	// status chooses the profile before it reads anything, which a stale lock file would stop
 	// on a machine that remembers none; init remembers one.
 	system, _ := config.CurrentOS()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "profile: "+map[config.OS]string{config.Linux: "lin", config.Mac: "mac", config.Windows: "win"}[system]+"\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nprofile: "+map[config.OS]string{config.Linux: "lin", config.Mac: "mac", config.Windows: "win"}[system]+"\n")
 	f.writeIn(dir, "rig.yaml", strings.Replace(mustRead(t, filepath.Join(dir, "rig.yaml")), "use: node@26.14.0", "use: node@26.0.1", 1))
 	commit("chore: a runtime this machine does not have")
 	f.expect(0, "--repo", dir, "sync")

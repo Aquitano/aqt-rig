@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -158,9 +159,9 @@ func (g *globals) applyHome(sys *System) error {
 	return nil
 }
 
-// repoPath is the repo config.FindRepo picks, with machine.yaml. When the current folder wins
-// over another repo machine.yaml remembers, it says so on standard error, which keeps one-line and
-// JSON output as they are, and drops the remembered profile, which belongs to that other repo.
+// repoPath is the repo config.FindRepo picks, with machine.yaml as rememberedFor reads it for that
+// repo. When the current folder wins over another repo machine.yaml remembers, it says so on
+// standard error, which keeps one-line and JSON output as they are.
 func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
@@ -172,9 +173,17 @@ func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 	}
 	if found.Source == config.FromFolder && remembered.Repo != "" && !config.SameFolder(found.Path, remembered.Repo) {
 		newPrinter(sys.Stderr, false).line(apply.Info, "repo", found.Path+" from the current folder, not "+filepath.Clean(remembered.Repo)+" that machine.yaml remembers")
+	}
+	return found.Path, rememberedFor(remembered, found.Path, sys.Home), nil
+}
+
+// rememberedFor is machine.yaml without its profile unless repo is the remembered checkout:
+// machine.yaml's repo, else ~/.dotfiles. The profile belongs to that checkout.
+func rememberedFor(remembered config.Machine, repo, home string) config.Machine {
+	if !config.SameFolder(repo, cmp.Or(remembered.Repo, filepath.Join(home, ".dotfiles"))) {
 		remembered.Profile = ""
 	}
-	return found.Path, remembered, nil
+	return remembered
 }
 
 // repoAndOS is the machine without its profile, which init and sync choose later, and

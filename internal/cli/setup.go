@@ -111,7 +111,7 @@ func (g *globals) destination(sys *System) (string, config.Machine, error) {
 		return "", config.Machine{}, err
 	}
 	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
-	return repo, remembered, err
+	return repo, rememberedFor(remembered, repo, sys.Home), err
 }
 
 // checkout clones the repo when it is missing and a URL is given, and otherwise uses the

@@ -141,7 +141,7 @@ func TestExitCodes(t *testing.T) {
 func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T) {
 	f := setup(t)
 	f.env["AQT_RIG_REPO"] = f.repo
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "profile: work\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: work\n")
 	if code := f.run("apply", "--no-color"); code != 1 || !strings.Contains(f.out.String(), "failed   broken") {
 		t.Errorf("exit %d; the remembered profile's failing step did not run:\n%s", code, f.out.String())
 	}

@@ -31,6 +31,12 @@ func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
 	if strings.Contains(f.out.String(), "machine.yaml remembers") || f.err.String() != note {
 		t.Errorf("status --brief printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
 	}
+
+	// The remembered profile elsewhere is for the remembered repo, so any other repo takes its default.
+	f.dir = t.TempDir()
+	f.expect(0, "--repo", f.repo, "apply", "--dry-run")
+	f.env["AQT_RIG_REPO"] = f.repo
+	f.expect(0, "apply", "--dry-run")
 }
 
 func TestWithoutARepoACommandSaysWhereItLookedAndHowToGoOn(t *testing.T) {

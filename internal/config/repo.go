@@ -78,15 +78,16 @@ func HasRig(dir string) bool {
 	return isFile(filepath.Join(dir, rigFile))
 }
 
-// SameFolder says whether a and b are one folder, however each is spelt.
+// SameFolder says whether a and b are one folder, however each is spelt. A folder that does not
+// exist yet is compared by its path.
 func SameFolder(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	first, err := os.Stat(a)
-	if err != nil {
-		return false
+	first, errA := os.Stat(a)
+	second, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
 	}
-	second, err := os.Stat(b)
-	return err == nil && os.SameFile(first, second)
+	return os.SameFile(first, second)
 }
