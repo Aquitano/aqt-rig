@@ -52,6 +52,9 @@ func HeadLock(ctx context.Context, repo string) string {
 		return ""
 	}
 	uncommitted := differFromHead(repo, inputs, blobs)
+	if config.RuntimeIn(top["rig.yaml"]) != rig.Runtime.Use {
+		uncommitted = append(uncommitted, "rig.yaml")
+	}
 	if len(uncommitted) == 0 {
 		return ""
 	}

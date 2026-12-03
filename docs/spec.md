@@ -185,7 +185,7 @@ A lock file that `apply` built and nobody committed yet must not block what come
 
 ### The lock file of HEAD
 
-`status` and an `apply` at a terminal also check the lock file of HEAD against the sources of HEAD, read in one `git cat-file --batch`. When it is not fresh for HEAD while the working tree's is, they name the uncommitted files it was built from: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
+`status` and an `apply` at a terminal also check the lock file of HEAD against the sources of HEAD, read in one `git cat-file --batch`. When it is not fresh for HEAD while the working tree's is, they name the uncommitted files it was built from, `rig.yaml` included when its runtime differs from HEAD's: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
 
 ### Problems
 
