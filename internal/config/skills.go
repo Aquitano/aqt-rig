@@ -83,7 +83,7 @@ func readSkills(repo string, p problems, node *yaml.Node, writtenIn string) (Ski
 		fields := ap.mapping(e.value, "dir", "exclude")
 		agent := SkillAgent{Name: e.key, Dir: "~/." + e.key + "/skills", line: e.keyNode.Line}
 		if dir, ok := ap.in("dir").text(fields["dir"]); ok {
-			if !strings.HasPrefix(dir, "~/") {
+			if cleaned := path.Clean(dir); !strings.HasPrefix(dir, "~/") || !strings.HasPrefix(cleaned, "~/") || strings.Contains(cleaned, "..") {
 				ap.in("dir").add(fields["dir"], "%s is not in the home folder; write it as ~/...", dir)
 			} else {
 				agent.Dir = dir

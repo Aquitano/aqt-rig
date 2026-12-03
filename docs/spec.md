@@ -204,7 +204,7 @@ skills:
 ```
 
 - A skill is a folder directly under `source` that holds a regular `SKILL.md`. `source` is a slash path from the repo root and defaults to `common/agents/skills`.
-- Each agent under `agents` gets a link per skill in its folder. The folder is `dir`, a path under `~/`, and defaults to `~/.<name>/skills`. `exclude` lists glob patterns of skill names the agent leaves out.
+- Each agent under `agents` gets a link per skill in its folder. The folder is `dir`, a path under `~/` that does not climb out with `..`, and defaults to `~/.<name>/skills`. An agent whose folder leads out of the home folder through a link fails the skills phase before anything is linked or removed. `exclude` lists glob patterns of skill names the agent leaves out.
 - `requires` maps a skill to a command that must be on the extended tool path before any agent gets it.
 - Without a `skills` block, or with one that names no agent, no skill is linked, as before with no `skill-profiles.json`.
 - `common/agents/skill-profiles.json` is not read any more. A repo that still has it gets a problem from `validate` and a failed `skills` line from `apply` and `status` that name the agents and `requires` it holds and say to move them into `skills`.

@@ -308,3 +308,11 @@ func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 		t.Errorf("agents %q, requires %v", got, settings.Requires)
 	}
 }
+
+func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    shared: {dir: ~/../shared}\n")
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "~/../shared is not in the home folder") {
+		t.Errorf("LoadSkills = %v", err)
+	}
+}

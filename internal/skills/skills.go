@@ -107,6 +107,9 @@ func MakePlan(home, repo string, settings config.Skills, found func(command stri
 	}
 	managed := []string{source}
 	for _, agent := range settings.Agents {
+		if !insideHome(home, agent.Path(home)) {
+			return Plan{}, fmt.Errorf("skills: agent %s: %s leads out of the home folder through a link", agent.Name, agent.Dir)
+		}
 		managed = append(managed, links.Canonical(agent.Path(home)))
 	}
 	missing := map[string]string{}
@@ -209,4 +212,26 @@ func Prune(plan Plan) []error {
 		}
 	}
 	return errs
+}
+
+// insideHome says whether the folder that holds dir, with the links in the part of it that exists
+// followed, is inside the home folder, so no link on the way sends linking or cleanup elsewhere.
+// dir itself being a link is the blocked case the plan reports.
+func insideHome(home, dir string) bool {
+	rel, err := filepath.Rel(resolved(home), resolved(filepath.Dir(dir)))
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
+}
+
+// resolved follows the links in the longest part of path that exists.
+func resolved(path string) string {
+	rest := ""
+	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
+		if target, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(target, rest)
+		}
+		if filepath.Dir(dir) == dir {
+			return filepath.Clean(path)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -240,5 +241,17 @@ func TestAJunctionToTheSkillCountsAsLinked(t *testing.T) {
 	f.apply(t)
 	if links.Exists(f.link("claude", "alpha")) || !links.Exists(filepath.Join(f.source, "alpha", "SKILL.md")) {
 		t.Error("the stale junction was not removed, or its target went with it")
+	}
+}
+
+func TestAnAgentFolderThatLeadsOutOfHomeThroughALinkIsRefused(t *testing.T) {
+	f := setup(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(f.home, ".shared")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	f.profiles.Agents[0].Dir = "~/.shared/skills"
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "leads out of the home folder") {
+		t.Errorf("MakePlan = %v", err)
 	}
 }
