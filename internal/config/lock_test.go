@@ -451,3 +451,17 @@ func TestALockFileBuiltWithOlderHelpersIsStale(t *testing.T) {
 		t.Errorf("state = %s (%s)", s.State, s.Why)
 	}
 }
+
+func TestAnInputThatIsNowALinkMakesTheLockFileStale(t *testing.T) {
+	root := tsRepo(t)
+	moved := filepath.Join(t.TempDir(), "rig.ts")
+	if err := os.Rename(filepath.Join(root, "base", "rig.ts"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Join(root, "base", "rig.ts")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	if s := lockState(t, root); s.State != config.LockStale {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
+	}
+}

@@ -146,7 +146,7 @@ runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
 | edited | the body's hash differs, or the `generated` block does not parse |
 | newer | the lock format is newer than this `aqt-rig` reads |
 
-The lock file's YAML may not repeat a key in a mapping. `build` refuses to overwrite a lock file in a newer format.
+The lock file's YAML may not repeat a key in a mapping. `build` refuses to overwrite a lock file in a newer format or built with newer helpers, and says to upgrade aqt-rig. A file the lock file lists that is now a link makes it stale, so a build at a terminal reports the import through a link.
 
 ### What each command does with a lock file that is not fresh
 

@@ -57,6 +57,8 @@ func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 	}
 	if status, err := config.CheckLock(repo); err == nil && status.State == config.LockNewer {
 		return false, fmt.Errorf("%s: %s; this aqt-rig will not overwrite it", config.LockFile, status.Why)
+	} else if err == nil && status.Helpers > config.LockHelpers {
+		return false, fmt.Errorf("%s: it was built by a newer aqt-rig (helpers version %d, this one has %d); upgrade aqt-rig; this aqt-rig will not overwrite it", config.LockFile, status.Helpers, config.LockHelpers)
 	}
 	if _, err := WriteHelper(repo); err != nil {
 		return false, err

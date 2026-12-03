@@ -58,6 +58,8 @@ type LockStatus struct {
 	Why   string
 	// Files are the files rig.ts read when the lock file was generated, as slash paths.
 	Files []string
+	// Helpers is the version of the helpers the lock file was built with.
+	Helpers int
 }
 
 // generatedBlock is the first key of rig.lock.yaml.
@@ -88,7 +90,12 @@ func checkLock(repo string) (LockStatus, []byte, error) {
 		if file == LockFile {
 			return readSource(filepath.Join(repo, LockFile))
 		}
-		return os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
+		path := filepath.Join(repo, filepath.FromSlash(file))
+		// An input that is now a link is one rig.ts may no longer import, so the lock is stale.
+		if info, err := os.Lstat(path); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s is a link", file)
+		}
+		return os.ReadFile(path)
 	}
 	data, err := read(LockFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -118,7 +125,7 @@ func checkLockData(runtime string, data []byte, read func(file string) ([]byte, 
 	if broken != "" {
 		return LockStatus{State: LockEdited, Why: broken}
 	}
-	status := LockStatus{Files: block.order}
+	status := LockStatus{Files: block.order, Helpers: block.helpers}
 	if block.format > LockFormat {
 		status.State, status.Why = LockNewer, fmt.Sprintf("it was written by a newer aqt-rig (format %d, this one reads up to %d); upgrade aqt-rig", block.format, LockFormat)
 		return status
