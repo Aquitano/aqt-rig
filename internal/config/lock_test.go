@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -270,5 +271,19 @@ func TestALockFileThatCannotBeReadIsReportedOnItsPath(t *testing.T) {
 	_, err := config.Load(root, "win", config.Windows)
 	if err == nil || !strings.Contains(err.Error(), path+": cannot be read") {
 		t.Errorf("Load = %v", err)
+	}
+}
+
+func TestAFileNameThatYAMLWouldMisreadKeepsTheLockFileReadable(t *testing.T) {
+	root := tsRepo(t)
+	write(t, root, "base/part #old.ts", "export {};\n")
+	files := map[string][]byte{"rig.ts": []byte("export default rig({});\n"), "base/rig.ts": []byte(baseRig), "base/part #old.ts": []byte("export {};\n")}
+	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(evaluated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, config.LockFile, string(lock))
+	if s := lockState(t, root); s.State != config.LockFresh || !slices.Contains(s.Files, "base/part #old.ts") {
+		t.Errorf("state = %s (%s), files %q\n%s", s.State, s.Why, s.Files, lock)
 	}
 }

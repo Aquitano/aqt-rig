@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -149,7 +150,9 @@ func splitLock(data []byte) (block generatedBlock, body []byte, broken string) {
 		return generatedBlock{}, nil, "its generated block does not parse: " + err.Error()
 	}
 	g := doc.Generated
-	block = generatedBlock{format: g.Format, runtime: g.Runtime, output: g.Output, files: map[string]string{}}
+	// The output hash is read as written, since YAML would read a hash of digits as a number.
+	output := string(data[at[2]:at[3]])
+	block = generatedBlock{format: g.Format, runtime: g.Runtime, output: output, files: map[string]string{}}
 	for i := 0; i+1 < len(g.Files.Content); i += 2 {
 		file := g.Files.Content[i].Value
 		block.files[file] = g.Files.Content[i+1].Value
@@ -235,12 +238,25 @@ func RenderLock(runtime string, files map[string][]byte, evaluated []byte) ([]by
 	if err != nil {
 		return nil, err
 	}
+	text := func(value string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value} }
+	fileHashes := &yaml.Node{Kind: yaml.MappingNode}
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		fileHashes.Content = append(fileHashes.Content, text(file), text(shortHash(files[file])))
+	}
+	block := &yaml.Node{Kind: yaml.MappingNode}
+	appendPair(block, "from", text(EntryFile))
+	appendPair(block, "format", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(LockFormat)})
+	appendPair(block, "runtime", text(runtime))
+	appendPair(block, "files", fileHashes)
+	header := &yaml.Node{Kind: yaml.MappingNode}
+	appendPair(header, "generated", block)
+	headerText, err := encode(header)
+	if err != nil {
+		return nil, err
+	}
 	var out strings.Builder
 	out.WriteString(lockHeader)
-	fmt.Fprintf(&out, "generated:\n  from: %s\n  format: %d\n  runtime: %s\n  files:\n", EntryFile, LockFormat, runtime)
-	for _, file := range slices.Sorted(maps.Keys(files)) {
-		fmt.Fprintf(&out, "    %s: %s\n", file, shortHash(files[file]))
-	}
+	out.Write(headerText)
 	fmt.Fprintf(&out, "  output: %s\n", shortHash(bodyText))
 	out.Write(bodyText)
 	return []byte(out.String()), nil
