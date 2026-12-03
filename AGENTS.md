@@ -22,7 +22,7 @@ A change is ready when `mise run check` passes.
 cmd/aqt-rig        main: parses nothing, calls internal/cli, exits with its code
 internal/cli       commands, flags, output for people and for --json
 internal/config    profiles, folder config.yaml files, rig.yaml, machine.yaml, which skills are own
-internal/rigts     runs rig.ts with Deno through mise and writes rig.lock.yaml
+internal/rigts     runs rig.ts with Node through mise and writes rig.lock.yaml
 internal/template  the template syntax of the config repo
 internal/values    per-machine values and which of them are secret
 internal/steps     install steps: a check, and a command that runs when the check fails
