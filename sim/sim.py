@@ -383,7 +383,8 @@ def run_sync(machine: Machine) -> dict:
             result["held"] = unpushed
 
     # 5. apply when the checkout moved or a step failed last time
-    if machine.state.get("applied_head") != machine.head() or machine.state.get("apply_failed") or machine.state.get("apply_pending"):
+    local_lock_wanted = local_mode(repo) and machine.read(LOCAL_LOCK) != built_lock(repo)
+    if machine.state.get("applied_head") != machine.head() or machine.state.get("apply_failed") or machine.state.get("apply_pending") or local_lock_wanted:
         result["applied"] = apply(machine, unattended=True)
     machine.save(sync=result)
     return result
@@ -937,6 +938,10 @@ def s31_local_lock():
     check("31 local lock", "once a runtime is there, the next sync builds and applies", dev.read(LOCAL_LOCK) == built_lock(dev.repo) and not dev.state.get("apply_pending"))
 
     sync(mac)
+    (mac.repo / LOCAL_LOCK).unlink()
+    result = sync(mac)
+    check("31 local lock", "a local lock file that is gone makes the next sync apply and build it", result["applied"] is not None and mac.read(LOCAL_LOCK) == built_lock(mac.repo))
+
     stale = mac.read(LOCAL_LOCK)
     mac.write(MODULE, "module v3 half edited\n")
     pc.write(SOURCE, "profile line 1 from pc again\n\n\n\nprofile line 5\n")

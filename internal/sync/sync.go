@@ -521,6 +521,8 @@ func (r *run) apply() error {
 		why = "it held back last time"
 	case len(last.Waiting) > 0:
 		why = "files waited for values last time"
+	default:
+		why = localLockNotFresh(r.env.Apply.Repo)
 	}
 	if why == "" {
 		return nil
@@ -544,6 +546,20 @@ func (r *run) apply() error {
 	report, err := apply.Run(r.ctx, env, apply.Options{Unattended: true})
 	r.result.Apply = report.Saved
 	return err
+}
+
+// localLockNotFresh says why a repo with lock: local needs apply although nothing else changed:
+// its lock file is missing, stale or edited, and only apply builds it. It is "" otherwise.
+func localLockNotFresh(repo string) string {
+	rig, err := config.LoadRig(repo)
+	if err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockLocal {
+		return ""
+	}
+	status, err := config.CheckLock(repo)
+	if err != nil || status.State == config.LockFresh || status.State == config.LockNewer {
+		return ""
+	}
+	return rig.LockPath() + " is " + string(status.State)
 }
 
 func (r *run) print(level apply.Level, label, text string) {

@@ -653,6 +653,12 @@ func Test_s31_local_lock(t *testing.T) {
 		t.Errorf("once a runtime is there, the next sync builds and applies: %+v", result.Apply)
 	}
 
+	mac.sync()
+	mac.remove(config.LocalLockFile)
+	if result := mac.sync(); result.Apply == nil || !fresh(mac) {
+		t.Errorf("a local lock file that is gone makes the next sync apply and build it: %+v", result.Apply)
+	}
+
 	stale := mac.read(config.LocalLockFile)
 	mac.write("mods/b.ts", "export const b = 3; // half edited\n")
 	pc.write("rig.ts", "// profiles from pc again\n\n\n\n// the end\n")
