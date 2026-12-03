@@ -140,6 +140,8 @@ type SyncResult struct {
 	Held int `json:"held,omitempty"`
 	// HeldBy lists the files outside own skills those commits change.
 	HeldBy []string `json:"held_by,omitempty"`
+	// LocalOnly is a run in a repo without a remote, which neither fetches nor pushes.
+	LocalOnly bool `json:"local_only,omitempty"`
 	// Apply is what apply reported, when it ran.
 	Apply *ApplyResult `json:"apply,omitempty"`
 }

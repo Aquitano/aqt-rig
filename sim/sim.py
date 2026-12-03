@@ -73,7 +73,8 @@ class Machine:
         return file.read_text(encoding="utf-8") if file.exists() else None
 
     def head(self) -> str:
-        return out(self.repo, "rev-parse", "HEAD")
+        """Empty before the first commit."""
+        return git(self.repo, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.strip()
 
     def snapshot(self) -> str:
         digest = hashlib.sha1(out(self.repo, "rev-parse", "HEAD").encode())
@@ -218,7 +219,7 @@ def sync(machine: Machine) -> dict:
 
 def run_sync(machine: Machine) -> dict:
     repo = machine.repo
-    result: dict = {"state": "ok", "committed": [], "waiting": [], "pushed": False, "held": 0, "applied": None, "why": ""}
+    result: dict = {"state": "ok", "committed": [], "waiting": [], "pushed": False, "held": 0, "applied": None, "why": "", "local_only": False}
 
     def stop(state: str, why: str) -> dict:
         result.update(state=state, why=why)
@@ -230,7 +231,10 @@ def run_sync(machine: Machine) -> dict:
     if branch != "main":
         return stop("blocked", f"not on main ({branch or 'detached HEAD'})")
     if git(repo, "rev-parse", "-q", "--verify", "@{u}", check=False).returncode != 0:
-        return stop("blocked", "main has no upstream")
+        # A repo with no remote at all is local only: there is nothing to fetch or push.
+        if out(repo, "remote"):
+            return stop("blocked", "main has no upstream")
+        result["local_only"] = True
     git_dir = repo / ".git"
     if (git_dir / "MERGE_HEAD").exists() or (git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists():
         return stop("blocked", "a merge or rebase is in progress")
@@ -260,19 +264,20 @@ def run_sync(machine: Machine) -> dict:
             result["waiting"] += paths
         else:
             ready.append(skill)
-    if ready:
+    # The first commit is the owner's.
+    if ready and machine.head():
         specs = [f"{SCOPE}/{skill}" for skill in ready]
         git(repo, "add", "-A", "--", *specs)
         git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", f"sync: skills from {machine.name}", "--", *specs)
         result["committed"] = ready
 
     # 2. fetch
-    if git(repo, "fetch", "-q", check=False).returncode != 0:
+    if not result["local_only"] and git(repo, "fetch", "-q", check=False).returncode != 0:
         return stop("offline", "fetch failed")
 
     # 3. fast-forward or merge, never over local work
-    ahead = int(out(repo, "rev-list", "--count", "@{u}..HEAD"))
-    behind = int(out(repo, "rev-list", "--count", "HEAD..@{u}"))
+    ahead = 0 if result["local_only"] else int(out(repo, "rev-list", "--count", "@{u}..HEAD"))
+    behind = 0 if result["local_only"] else int(out(repo, "rev-list", "--count", "HEAD..@{u}"))
     if behind:
         incoming = set(out(repo, "diff", "--name-only", "HEAD...@{u}").splitlines())
         overlap = sorted(incoming & dirty_paths(machine))
@@ -295,7 +300,7 @@ def run_sync(machine: Machine) -> dict:
             return stop("blocked", "git refused the update: " + " ".join(moved.stderr.split())[:300])
 
     # 4. push only commits that stay inside the scope
-    unpushed = int(out(repo, "rev-list", "--count", "@{u}..HEAD"))
+    unpushed = 0 if result["local_only"] else int(out(repo, "rev-list", "--count", "@{u}..HEAD"))
     if unpushed:
         # Compare trees: a log of file names lists nothing for a merge commit, so a hand-made merge could carry other files.
         touched = [p for p in out(repo, "diff", "--name-only", "@{u}", "HEAD").splitlines() if p]
@@ -726,6 +731,35 @@ def s28_draft_config():
 
 
 SCENARIOS += [s27_busy_index, s28_draft_config]
+
+
+# ---- a repo that `aqt-rig new` made and nobody pushed --------------------------
+
+
+def s29_local_only():
+    pc = setup("s29")["pc"]
+    git(pc.repo, "remote", "remove", "origin")
+    pc.write("skills/own-a/SKILL.md", "own-a local only\n")
+    result = sync(pc)
+    check("29 local only", "without a remote, own skills are committed and applied, and the run is ok", result["state"] == "ok" and result["local_only"] and result["committed"] == ["own-a"] and not result["pushed"] and result["held"] == 0 and result["applied"] is not None)
+    before = pc.head()
+    again = sync(pc)
+    check("29 local only", "the next run commits and applies nothing", again["state"] == "ok" and pc.head() == before and again["applied"] is None)
+    git(pc.repo, "checkout", "-q", "-b", "wip")
+    result = sync(pc)
+    check("29 local only", "on another branch it is still blocked", result["state"] == "blocked", result["why"])
+    git(pc.repo, "checkout", "-q", "main")
+    git(pc.repo, "remote", "add", "origin", str(ROOT / "s29" / "remote.git"))
+    result = sync(pc)
+    check("29 local only", "a remote without an upstream blocks again", result["state"] == "blocked", result["why"])
+    shutil.rmtree(pc.repo / ".git", onexc=lambda _f, path, _e: (os.chmod(path, 0o700), os.unlink(path)))
+    git(pc.repo, "init", "-q")
+    pc.settle()
+    result = sync(pc)
+    check("29 local only", "before the first commit, sync commits nothing and the run is ok", result["state"] == "ok" and result["committed"] == [] and pc.head() == "")
+
+
+SCENARIOS += [s29_local_only]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

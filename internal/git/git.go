@@ -187,6 +187,12 @@ func (r Repo) Upstream(ctx context.Context, branch string) (Upstream, bool, erro
 	return Upstream{Remote: remote, Merge: merge, Tracking: tracking}, true, nil
 }
 
+// HasRemote says whether the repo has any remote configured.
+func (r Repo) HasRemote(ctx context.Context) (bool, error) {
+	remotes, err := r.text(ctx, "remote")
+	return remotes != "", err
+}
+
 func (r Repo) config(ctx context.Context, key string) (string, error) {
 	value, err := r.text(ctx, "config", "--get", key)
 	if ExitCode(err) == 1 {
