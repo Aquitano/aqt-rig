@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 // Each test is the scenario of sim/sim.py with the same name, and each check is one of its
@@ -517,5 +519,77 @@ func Test_s29_local_only(t *testing.T) {
 	if result.State != state.SyncOK || len(result.Committed) > 0 || pc.tryGit("rev-parse", "-q", "--verify", "HEAD") == nil ||
 		!pc.printed("not committed before the first commit") {
 		t.Errorf("before the first commit, sync commits nothing and the run is ok: %+v\n%s", result, strings.Join(pc.lines, "\n"))
+	}
+}
+
+func Test_s30_rebuilt_lock_in_the_way(t *testing.T) {
+	m := typeScript(t)
+	system, _ := config.CurrentOS()
+	rebuiltOnMac := func() {
+		m.mac.write("rig.ts", m.mac.read("rig.ts")+"// edited\n")
+		m.mac.commitAll("feat: rig.ts without a build")
+		m.mac.git("push", "-q", "origin", "main")
+		m.mac.build(system)
+	}
+	incomingLockChange := func() {
+		m.pc.git("pull", "-q", "--ff-only")
+		m.pc.write("rig.ts", m.pc.read("rig.ts")+"// from pc\n")
+		m.pc.build(system)
+		m.pc.commitAll("feat: rig.ts and its lock file from pc")
+		m.pc.git("push", "-q", "origin", "main")
+	}
+
+	rebuiltOnMac()
+	incomingLockChange()
+	predicted := m.mac.syncWith(sync.Options{DryRun: true})
+	if predicted.State == state.SyncBlocked || !m.mac.printed("would put back rig.lock.yaml from HEAD") {
+		t.Errorf("a dry run predicts the lock file is put back: %s", reason(predicted))
+	}
+	result := m.mac.sync()
+	if result.State != state.SyncOK || !strings.HasSuffix(m.mac.read("rig.ts"), "// from pc\n") || !m.mac.printed("put back rig.lock.yaml from HEAD, since a build nobody committed was in the way") {
+		t.Errorf("a fresh, unstaged lock file in the way is put back and the update goes ahead: %s", reason(result))
+	}
+	if m.mac.git("status", "--porcelain", "--", "rig.lock.yaml") != "" {
+		t.Error("the lock file is HEAD's afterwards")
+	}
+
+	rebuiltOnMac()
+	m.mac.git("add", "rig.lock.yaml")
+	incomingLockChange()
+	if result := m.mac.sync(); result.State != state.SyncBlocked {
+		t.Errorf("a staged lock file stays and blocks: %s", reason(result))
+	}
+	m.mac.git("reset", "-q", "--", "rig.lock.yaml")
+
+	m.mac.write("rig.lock.yaml", "built from something else\n")
+	if result := m.mac.sync(); result.State != state.SyncBlocked {
+		t.Errorf("a stale lock file stays and blocks: %s", reason(result))
+	}
+
+	m.mac.build(system)
+	m.mac.write("zshrc", "alias mac edit\n")
+	m.pc.git("pull", "-q", "--ff-only")
+	m.pc.write("zshrc", "alias pc edit\n")
+	m.pc.commitAll("feat: zshrc from pc")
+	m.pc.git("push", "-q", "origin", "main")
+	if result := m.mac.sync(); result.State != state.SyncBlocked || m.mac.git("status", "--porcelain", "--", "rig.lock.yaml") == "" {
+		t.Errorf("with another local edit in the way, sync blocks and leaves the lock file alone: %s", reason(result))
+	}
+
+	m.mac.git("checkout", "-q", "--", "zshrc", "rig.lock.yaml")
+	m.mac.git("pull", "-q", "--ff-only")
+	m.mac.git("rm", "-q", "--cached", "rig.lock.yaml")
+	m.mac.git("commit", "-q", "-m", "chore: stop tracking the lock file")
+	m.mac.git("push", "-q", "origin", "main")
+	m.mac.build(system)
+	m.pc.git("pull", "-q", "--ff-only")
+	m.pc.write("rig.ts", m.pc.read("rig.ts")+"// tracked again\n")
+	m.pc.build(system)
+	m.pc.git("add", "-f", "rig.ts", "rig.lock.yaml")
+	m.pc.commitAll("chore: track the lock file again")
+	m.pc.git("push", "-q", "origin", "main")
+	predicted = m.mac.syncWith(sync.Options{DryRun: true})
+	if result := m.mac.sync(); result.State != state.SyncBlocked || predicted.State != state.SyncBlocked {
+		t.Errorf("an untracked lock file in the way blocks, and the dry run says so: %s, predicted %s", reason(result), reason(predicted))
 	}
 }

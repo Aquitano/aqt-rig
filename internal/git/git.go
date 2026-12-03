@@ -490,3 +490,98 @@ func splitZ(out []byte) []string {
 	}
 	return fields
 }
+
+// IsMerge says whether HEAD is a merge commit.
+func IsMerge(ctx context.Context, repo string) bool {
+	_, err := Repo{Dir: repo}.run(ctx, "rev-parse", "-q", "--verify", "HEAD^2")
+	return err == nil
+}
+
+// LockDriver is the merge driver that keeps this side of rig.lock.yaml, which aqt-rig build
+// writes again. It is echo, so a merge needs no aqt-rig binary, and its exit 0 keeps the file.
+var LockDriver = map[string]string{
+	"merge.aqt-rig-lock.name":   "aqt-rig: keep this side of rig.lock.yaml, rebuilt by aqt-rig build",
+	"merge.aqt-rig-lock.driver": `echo "aqt-rig: kept this side of %P; run aqt-rig build, then commit it" >&2`,
+}
+
+// EnsureLockDriver writes the lock file's merge driver into the clone's own git config where
+// it is missing or different, and says whether it wrote anything.
+// A key the clone already defines differently is kept, since the owner set it, and named in
+// the error.
+func EnsureLockDriver(ctx context.Context, repo string) (bool, error) {
+	r := Repo{Dir: repo}
+	wrote := false
+	for _, key := range []string{"merge.aqt-rig-lock.name", "merge.aqt-rig-lock.driver"} {
+		value := LockDriver[key]
+		current, err := r.run(ctx, "config", "--local", "--get", key)
+		switch {
+		case err == nil && strings.TrimRight(string(current), "\r\n") == value:
+			continue
+		case err == nil:
+			return wrote, fmt.Errorf("%s is set to something else in this clone, so it stays", key)
+		}
+		if _, err := r.run(ctx, "config", "--local", key, value); err != nil {
+			return wrote, fmt.Errorf("set %s: %w", key, err)
+		}
+		wrote = true
+	}
+	return wrote, nil
+}
+
+// WithLockDriver is r with the lock file's merge driver set for each command it runs, so a merge
+// sync tests or makes keeps one side whatever the clone's own config says.
+func (r Repo) WithLockDriver() Repo {
+	env := slices.Clone(r.env)
+	keys := []string{"merge.aqt-rig-lock.name", "merge.aqt-rig-lock.driver"}
+	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(keys)))
+	for i, key := range keys {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, LockDriver[key]))
+	}
+	return Repo{Dir: r.Dir, env: env}
+}
+
+// ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
+// file the commit does not have is missing from the result.
+func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
+	var input strings.Builder
+	for _, p := range paths {
+		input.WriteString(rev + ":" + p + "\n")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", r.Dir, "--no-optional-locks", "cat-file", "--batch")
+	cmd.Env = append(append(os.Environ(), quietEnv...), r.env...)
+	cmd.Stdin = strings.NewReader(input.String())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %w", err)
+	}
+	files := map[string][]byte{}
+	for _, p := range paths {
+		header, rest, ok := bytes.Cut(out, []byte("\n"))
+		if !ok {
+			break
+		}
+		fields := strings.Fields(string(header))
+		if len(fields) != 3 {
+			out = rest
+			continue
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size+1 > len(rest) {
+			return nil, fmt.Errorf("git cat-file --batch: unexpected output for %s", p)
+		}
+		files[p], out = rest[:size], rest[size+1:]
+	}
+	return files, nil
+}
+
+// IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.
+func (r Repo) IndexMatchesHead(ctx context.Context, path string) bool {
+	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":"+path)
+	if err != nil || index == "" {
+		return false
+	}
+	head, err := r.text(ctx, "rev-parse", "-q", "--verify", "HEAD:"+path)
+	return err == nil && head == index
+}

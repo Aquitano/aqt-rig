@@ -73,6 +73,8 @@ type Report struct {
 	HeldBack []string
 	// Waiting names the generated files that wait for values.
 	Waiting []string
+	// Stale is why an unattended run held back on a committed rig.lock.yaml that is stale.
+	Stale string
 	// Saved is what the run saved as the last apply's result; nil when it saved none.
 	Saved *state.ApplyResult
 }
@@ -121,7 +123,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	result := &state.ApplyResult{
 		At: env.Now(), Unattended: opts.Unattended, Head: r.head,
-		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting,
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, Stale: r.report.Stale,
 	}
 	if err != nil {
 		result.Error = err.Error()
@@ -170,6 +172,13 @@ func (r *run) prepare() ([]func() error, error) {
 		r.report.HeldBack = held
 		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", names.List(held)))
 		return []func() error{r.skillsOnly}, nil
+	case loadErr != nil && r.opts.Unattended:
+		if why := staleLock(r.ctx, r.env.Repo); why != "" {
+			r.report.HeldBack, r.report.Stale = []string{config.LockFile}, why
+			r.print(Warn, "held", why+"; skills only")
+			return []func() error{r.skillsOnly}, nil
+		}
+		return nil, loadErr
 	case loadErr != nil:
 		return nil, loadErr
 	}
@@ -363,4 +372,18 @@ func (r *run) print(level Level, label, text string) {
 
 func (r *run) fail(name string) {
 	r.report.Failed = append(r.report.Failed, name)
+}
+
+// staleLock says why a committed rig.lock.yaml is stale, which happens after a merge that kept
+// one side's lock file, or is "" when it is not stale. An unattended run never builds it.
+func staleLock(ctx context.Context, repo string) string {
+	status, err := config.CheckLock(repo)
+	if err != nil || status.State != config.LockStale {
+		return ""
+	}
+	after := ""
+	if git.IsMerge(ctx, repo) {
+		after = " after a merge"
+	}
+	return fmt.Sprintf("%s is stale%s (%s); run aqt-rig apply at a terminal, then commit it", config.LockFile, after, status.Why)
 }

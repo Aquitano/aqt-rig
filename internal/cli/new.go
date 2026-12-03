@@ -16,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -136,6 +137,11 @@ func writeExample(ctx context.Context, dir string, c choices) (branch string, er
 	}
 	if err := c.adjust(build); err != nil {
 		return "", err
+	}
+	if c.format == string(config.TypeScript) {
+		if _, err := rigts.WriteHelper(build); err != nil {
+			return "", err
+		}
 	}
 	rig, err := config.LoadRig(build)
 	if err != nil {

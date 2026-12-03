@@ -214,8 +214,8 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	f.expect(0, "new", f.repo, "--config", "ts")
 	f.writeIn(f.repo, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(f.repo, "base", "rig.ts")))
 	f.committed()
-	out := f.expect(1, "--repo", f.repo, "sync")
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "rig.lock.yaml: is stale") {
+	out := f.expect(0, "--repo", f.repo, "sync")
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "rig.lock.yaml is stale") {
 		t.Errorf("sync:\n%s%s", out, f.err.String())
 	}
 }

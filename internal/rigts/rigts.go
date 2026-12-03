@@ -49,24 +49,25 @@ type Runtime struct {
 // ErrNotTypeScript is a repo whose rig.yaml does not say config: ts.
 var ErrNotTypeScript = errors.New("rig.yaml does not say config: ts, so there is no rig.ts to build")
 
-// Build writes .rig/aqt-rig.ts and rig.lock.yaml for the repo, and says whether either changed.
+// Build writes rig.lock.yaml, and .rig/aqt-rig.ts for an editor and tsc, and says whether the lock
+// file changed.
 func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 	if _, err := typeScript(repo); err != nil {
 		return false, err
 	}
 	if status, err := config.CheckLock(repo); err == nil && status.State == config.LockNewer {
 		return false, fmt.Errorf("%s: %s; this aqt-rig will not overwrite it", config.LockFile, status.Why)
+	} else if err == nil && status.Helpers > config.LockHelpers {
+		return false, fmt.Errorf("%s: it was built by a newer aqt-rig (helpers version %d, this one has %d); upgrade aqt-rig; this aqt-rig will not overwrite it", config.LockFile, status.Helpers, config.LockHelpers)
 	}
-	helperChanged, err := WriteHelper(repo)
-	if err != nil {
+	if _, err := WriteHelper(repo); err != nil {
 		return false, err
 	}
 	lock, err := rt.Evaluate(ctx, repo)
 	if err != nil {
 		return false, err
 	}
-	lockChanged, err := writeIfChanged(filepath.Join(repo, config.LockFile), lock)
-	return helperChanged || lockChanged, err
+	return writeIfChanged(filepath.Join(repo, config.LockFile), lock)
 }
 
 // Evaluate runs rig.ts and returns the rig.lock.yaml it gives, and writes nothing.
@@ -253,8 +254,17 @@ func Flags(repo string) []string {
 func (n node) evaluate(ctx context.Context, repo string) ([]byte, error) {
 	root := repoURL(repo)
 	args := slices.Concat([]string{"exec", n.use, "--", "node"}, Flags(repo), []string{root, root + config.EntryFile})
+	helperText, err := Helper(repo)
+	if err != nil {
+		return nil, err
+	}
+	quoted, err := json.Marshal(helperText)
+	if err != nil {
+		return nil, err
+	}
+	script := slices.Concat([]byte("const HELPER = "), quoted, []byte(";\n"), loader)
 	var printed bytes.Buffer
-	out, err := n.call(ctx, loader, &printed, args...)
+	out, err := n.call(ctx, script, &printed, args...)
 	if text := strings.TrimSpace(relative(repo, printed.String())); text != "" && err == nil {
 		fmt.Fprintln(n.rt.Stderr, text)
 	}

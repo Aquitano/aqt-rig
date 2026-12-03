@@ -1,9 +1,12 @@
 package config_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,6 +29,7 @@ func tsRepo(t *testing.T) string {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "config: ts\n")
 	write(t, root, "rig.ts", "export default rig({});\n")
+	write(t, root, ".gitattributes", config.LockAttribute+"\n")
 	write(t, root, "base/rig.ts", baseRig)
 	write(t, root, "base/a", "")
 	write(t, root, "base/z", "")
@@ -403,5 +407,61 @@ func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
 	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n  agents: {claude: {}}\n")
 	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
 		t.Errorf("LoadSkills with an agent = %v", err)
+	}
+}
+
+func TestALockFileThatRepeatsAKeyIsEdited(t *testing.T) {
+	root := tsRepo(t)
+	data, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(data), "      ~/.b: b\n", "      ~/.b: b\n      ~/.b: c\n", 1)
+	head, body, _ := strings.Cut(text, "profiles:")
+	body = "profiles:" + body
+	sum := sha256.Sum256([]byte(body))
+	head = regexp.MustCompile(`output: [0-9a-f]+`).ReplaceAllString(head, "output: "+hex.EncodeToString(sum[:])[:16])
+	write(t, root, config.LockFile, head+body)
+	if s := lockState(t, root); s.State != config.LockEdited || s.Why != "it repeats the key ~/.b" {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
+	}
+}
+
+func TestATypeScriptRepoWithoutTheMergeAttributeIsAProblem(t *testing.T) {
+	root := tsRepo(t)
+	if err := os.Remove(filepath.Join(root, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	_, list := config.Check(root)
+	if !slices.ContainsFunc(list, func(e *config.Error) bool {
+		return strings.HasSuffix(e.Error(), ".gitattributes: has no line rig.lock.yaml merge=aqt-rig-lock, so two machines that build conflict in rig.lock.yaml")
+	}) {
+		t.Errorf("problems: %v", []*config.Error(list))
+	}
+}
+
+func TestALockFileBuiltWithOlderHelpersIsStale(t *testing.T) {
+	root := tsRepo(t)
+	data, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, config.LockFile, strings.Replace(string(data), "  helpers: 1\n", "  helpers: 0\n", 1))
+	if s := lockState(t, root); s.State != config.LockStale || !strings.Contains(s.Why, "helpers version 0") {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
+	}
+}
+
+func TestAnInputThatIsNowALinkMakesTheLockFileStale(t *testing.T) {
+	root := tsRepo(t)
+	moved := filepath.Join(t.TempDir(), "rig.ts")
+	if err := os.Rename(filepath.Join(root, "base", "rig.ts"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Join(root, "base", "rig.ts")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	if s := lockState(t, root); s.State != config.LockStale {
+		t.Errorf("state = %s (%s)", s.State, s.Why)
 	}
 }

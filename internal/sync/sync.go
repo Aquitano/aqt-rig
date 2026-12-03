@@ -4,6 +4,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -142,6 +143,9 @@ func (r *run) steps() error {
 	}
 	if err := r.ready(); err != nil {
 		return err
+	}
+	if r.rig.Config == config.TypeScript {
+		r.repo = r.repo.WithLockDriver()
 	}
 	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.push, r.apply}
 	if r.result.LocalOnly {
@@ -344,13 +348,7 @@ func (r *run) update() error {
 			return err
 		}
 	}
-	if r.opts.DryRun {
-		if err := r.predictRefusal(head, target); err != nil {
-			return err
-		}
-	} else if err := r.repo.FastForward(r.ctx, target); refused(err) {
-		return r.stopRefused("git refused the update: ", err)
-	} else if err != nil {
+	if err := r.moveTo(head, target); err != nil {
 		return err
 	}
 	r.target, r.result.Update, r.result.Incoming = target, update, behind
@@ -376,34 +374,25 @@ func (r *run) stopRefused(prefix string, err error) error {
 
 // predictRefusal is a dry run's stand-in for git's refusal: an incoming file with a local
 // change, or an ignored file in its place.
-func (r *run) predictRefusal(head, target string) error {
-	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
+func (r *run) predictRefusal(head, target string, putBack bool) error {
+	overlap, err := r.inTheWay(head, target)
 	if err != nil {
 		return err
 	}
-	changes, err := r.repo.Status(r.ctx)
-	if err != nil {
-		return err
-	}
-	ignored, err := r.repo.Ignored(r.ctx)
-	if err != nil {
-		return err
-	}
-	for _, path := range ignored {
-		changes = append(changes, git.Change{Path: path})
-	}
-	var overlap []string
-	for _, c := range changes {
-		for _, in := range incoming {
-			if c.Path == in || strings.HasPrefix(in, c.Path+"/") || strings.HasPrefix(c.Path, in+"/") {
-				overlap = append(overlap, c.Path)
-				break
-			}
-		}
+	if putBack {
+		overlap = slices.DeleteFunc(overlap, func(c git.Change) bool { return c.Path == config.LockFile })
 	}
 	if len(overlap) == 0 {
 		return nil
 	}
+	paths := make([]string, len(overlap))
+	for i, c := range overlap {
+		paths[i] = c.Path
+	}
+	return r.blockedBy(paths)
+}
+
+func (r *run) blockedBy(overlap []string) error {
 	r.print(apply.Fail, "blocked", "an incoming update would meet local changes in "+strings.Join(overlap, ", "))
 	return stop(state.SyncBlocked, state.ReasonRefused, "local changes are in the way of the update", overlap...)
 }
@@ -581,4 +570,149 @@ func oneLine(text string) string {
 		text = text[:most] + "..."
 	}
 	return text
+}
+
+// inTheWay lists the local changes, ignored files included, that meet a path the update from
+// head to target changes.
+func (r *run) inTheWay(head, target string) ([]git.Change, error) {
+	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := r.repo.Status(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	ignored, err := r.repo.Ignored(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range ignored {
+		changes = append(changes, git.Change{Path: path})
+	}
+	var overlap []git.Change
+	for _, c := range changes {
+		for _, in := range incoming {
+			if c.Path == in || strings.HasPrefix(in, c.Path+"/") || strings.HasPrefix(c.Path, in+"/") {
+				overlap = append(overlap, c)
+				break
+			}
+		}
+	}
+	return overlap, nil
+}
+
+// lockOnlyInTheWay says whether the one local change in the way of the update is a rig.lock.yaml
+// that a build wrote, nobody staged, and that is fresh for the working tree's TypeScript. Sync
+// puts that one back rather than stop.
+func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
+	if r.rig.Config != config.TypeScript {
+		return nil, nil
+	}
+	overlap, err := r.inTheWay(head, target)
+	if err != nil || len(overlap) != 1 || overlap[0].Path != config.LockFile || overlap[0].Staged {
+		return nil, err
+	}
+	if !r.repo.IndexMatchesHead(r.ctx, config.LockFile) {
+		return nil, nil
+	}
+	repo := r.env.Apply.Repo
+	path := filepath.Join(repo, config.LockFile)
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, nil //nolint:nilerr // A lock file that is gone or a link is in the way as git says.
+	}
+	// One read: the bytes checked are the bytes kept, and compared again before any write.
+	checked, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil //nolint:nilerr // As above.
+	}
+	status, err := config.CheckLockWith(r.rig.Runtime.Use, func(file string) ([]byte, error) {
+		if file == config.LockFile {
+			return checked, nil
+		}
+		return config.ReadInput(repo, file)
+	})
+	if err != nil || status.State != config.LockFresh {
+		return nil, nil //nolint:nilerr // A lock file that cannot be checked stays in the way.
+	}
+	return checked, nil
+}
+
+// moveTo fast-forwards the checkout from head to target. When git refuses only because of a
+// rig.lock.yaml a build wrote and nobody staged, it puts back HEAD's and tries once more, and puts
+// the rebuilt bytes back when that fails too. A dry run predicts the same.
+func (r *run) moveTo(head, target string) error {
+	if r.opts.DryRun {
+		checked, err := r.lockOnlyInTheWay(head, target)
+		if err != nil {
+			return err
+		}
+		putBack := checked != nil
+		if putBack {
+			r.print(apply.Info, "lock", "would put back "+config.LockFile+" from HEAD, since a build nobody committed is in the way; the next apply at a terminal builds it again")
+		}
+		return r.predictRefusal(head, target, putBack)
+	}
+	err := r.repo.FastForward(r.ctx, target)
+	if !refused(err) {
+		return err
+	}
+	checked, checkErr := r.lockOnlyInTheWay(head, target)
+	if checkErr != nil {
+		return checkErr
+	}
+	if checked == nil {
+		return r.stopRefused("git refused the update: ", err)
+	}
+	if err := r.putBackLock(checked); err != nil {
+		return err
+	}
+	if err := r.repo.FastForward(r.ctx, target); err != nil {
+		path := filepath.Join(r.env.Apply.Repo, config.LockFile)
+		if writeErr := writeThroughRename(path, checked); writeErr != nil {
+			return fmt.Errorf("git refused the update after %s was put back from HEAD, and the build could not be written back to %s: %w", config.LockFile, path, writeErr)
+		}
+		return r.stopRefused("git refused the update: ", err)
+	}
+	r.print(apply.Info, "lock", "put back "+config.LockFile+" from HEAD, since a build nobody committed was in the way; the next apply at a terminal builds it again")
+	return nil
+}
+
+// putBackLock writes HEAD's rig.lock.yaml over the working tree's and returns the bytes it
+// replaced. It touches only the file, and only when the index entry still equals HEAD's and the
+// file still holds what was checked.
+func (r *run) putBackLock(checked []byte) error {
+	path := filepath.Join(r.env.Apply.Repo, config.LockFile)
+	head, err := r.repo.ReadAt(r.ctx, "HEAD", []string{config.LockFile})
+	if err != nil {
+		return err
+	}
+	if !r.repo.IndexMatchesHead(r.ctx, config.LockFile) {
+		return errors.New(config.LockFile + " was staged meanwhile; it stays")
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return errors.Join(errors.New(config.LockFile+" is no plain file any more; it stays"), err)
+	}
+	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, checked) {
+		return errors.Join(errors.New(config.LockFile+" changed meanwhile; it stays"), err)
+	}
+	return writeThroughRename(path, head[config.LockFile])
+}
+
+// writeThroughRename writes data to path through a temporary file beside it, so a write that
+// fails leaves the old file whole.
+func writeThroughRename(path string, data []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	_, err = temp.Write(data)
+	err = errors.Join(err, temp.Close())
+	if err == nil {
+		err = os.Rename(temp.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(temp.Name()))
+	}
+	return nil
 }

@@ -22,6 +22,9 @@ func Text(w io.Writer, s Status, home, user string, now time.Time) {
 	t.waiting(s.Waiting, s.Repo.Head == "")
 	t.line("apply", t.apply(s.Apply))
 	t.files(s.Files)
+	if s.Lock != "" {
+		t.line("lock", s.Lock)
+	}
 	t.skills(s.Skills)
 	t.line("upgrade", t.upgrade(s.Upgrade))
 	t.line("timer", t.timer(s.Timer))
@@ -183,6 +186,9 @@ func (t text) apply(a Apply) string {
 	case ApplyFailed:
 		return fmt.Sprintf("failed, %s: %s", when, names.List(a.Failed))
 	case ApplyHeldBack:
+		if a.Stale != "" {
+			return fmt.Sprintf("held back, %s: %s", when, a.Stale)
+		}
 		return fmt.Sprintf("held back, %s: uncommitted changes in %s; the next sync catches up", when, names.List(inRepo(t.repoPath, a.HeldBack)))
 	case ApplyError:
 		return fmt.Sprintf("stopped, %s: %s", when, a.Error)
@@ -343,6 +349,8 @@ func Brief(s Status, now time.Time) string {
 		return "aqt-rig: apply failed: " + names.List(s.Apply.Failed) + suffix
 	case s.Apply.State == ApplyError:
 		return "aqt-rig: apply stopped: " + s.Apply.Error + suffix
+	case s.Apply.State == ApplyHeldBack && s.Apply.Stale != "":
+		return "aqt-rig: " + s.Apply.Stale
 	}
 	if text := overdue(s, now); text != "" {
 		return text + suffix

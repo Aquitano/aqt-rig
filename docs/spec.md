@@ -2,7 +2,7 @@
 
 The project and its command are both `aqt-rig`. The shorter `rig` is taken: Homebrew has a formula and Debian a package of that name.
 
-This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 62 checks across 29 scenarios on three simulated machines). The Go tests port those scenarios.
+This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were run as a Python model first (`sim/sim.py`, 68 checks across 30 scenarios on three simulated machines). The Go tests port those scenarios.
 
 ## Scope of version 1
 
@@ -95,7 +95,8 @@ TypeScript is the default format, and an authoring layer only: `aqt-rig build` r
 rig.yaml           config: ts, runtime, sync, upgrade; no profiles, default or modules
 rig.ts             export default rig({profiles, default, skills}); imports the modules
 <any>/<file>.ts    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
-.rig/aqt-rig.ts    the helpers and their types, written by aqt-rig build; committed
+.rig/aqt-rig.ts    the helpers' types for an editor and tsc; gitignored, written by new, init, build and apply
+.gitattributes     rig.lock.yaml merge=aqt-rig-lock
 rig.lock.yaml      written by aqt-rig build; committed; never edited by hand
 ```
 
@@ -131,7 +132,7 @@ runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
 
 ### The lock file
 
-`aqt-rig` turns the JSON into `rig.lock.yaml`: a header that says it is generated, a `generated` block, then `profiles` (sorted by name, each with `os`, the flattened `include` list of module names, and `vars`), `default`, and `modules` (sorted by name, keys in the order `dir`, `install`, `link`, `generate`, `clean`, `after-link`). Indentation is two spaces, lines end in LF, a multi-line command is a literal block, and text that YAML 1.1 reads as a boolean, such as `yes`, is quoted. The `generated` block records the lock format, the runtime, the first 16 hex digits of the SHA-256 of each file rig.ts read, and the same hash of the body after the block. Hashes read CRLF as LF, so a checkout that converts line endings hashes the same on every OS.
+`aqt-rig` turns the JSON into `rig.lock.yaml`: a header that says it is generated, a `generated` block, then `profiles` (sorted by name, each with `os`, the flattened `include` list of module names, and `vars`), `default`, and `modules` (sorted by name, keys in the order `dir`, `install`, `link`, `generate`, `clean`, `after-link`). Indentation is two spaces, lines end in LF, a multi-line command is a literal block, and text that YAML 1.1 reads as a boolean, such as `yes`, is quoted. The `generated` block records the lock format, the version of the helpers aqt-rig serves to rig.ts (`helpers`, since no file of the repo holds them; a lock file built with an older version is stale, one built with a newer version is kept), the runtime, the first 16 hex digits of the SHA-256 of each file rig.ts read, and the same hash of the body after the block. Hashes read CRLF as LF, so a checkout that converts line endings hashes the same on every OS.
 
 ### Lock states
 
@@ -141,9 +142,11 @@ runtime: {use: node@26.14.0, install: auto}   # auto, ask or never
 |---|---|
 | fresh | every recorded hash matches |
 | missing | there is no `rig.lock.yaml` |
-| stale | a recorded file changed or is gone, or the runtime in `rig.yaml` differs |
+| stale | a recorded file changed or is gone, the runtime in `rig.yaml` differs, or the helpers are older than this `aqt-rig`'s |
 | edited | the body's hash differs, or the `generated` block does not parse |
 | newer | the lock format is newer than this `aqt-rig` reads |
+
+The lock file's YAML may not repeat a key in a mapping. `build` refuses to overwrite a lock file in a newer format or built with newer helpers, and says to upgrade aqt-rig. A file the lock file lists that is now a link makes it stale, so a build at a terminal reports the import through a link.
 
 ### What each command does with a lock file that is not fresh
 
@@ -161,7 +164,28 @@ An `aqt-rig` reads every lock format up to its own as fresh. The format changes 
 
 ### Merges and conflict recovery
 
-Two machines that each change a different file and build both change the `output` line, and usually neighbouring `files` lines, so their merge always conflicts in `rig.lock.yaml`. Sync then says `only rig.lock.yaml conflicts: both sides built it from their own rig.ts changes`, and the hint gives the commands: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`, since sync holds a push that changes files outside own skills. Sync never runs rig.ts and never settles the conflict itself.
+`rig.ts` is the source of truth, and `rig.lock.yaml` is a derived file nobody repairs by hand. Git never has to merge it:
+
+- A TypeScript repo's `.gitattributes` holds `rig.lock.yaml merge=aqt-rig-lock`. `new` writes it, and `validate` reports a TypeScript repo without that line.
+- A real `init`, `apply` and `build` of a TypeScript repo make sure the clone's own git config defines the driver for the owner's merges, and write it only when it is missing; a different definition the owner made stays, with a warning, and a clone that cannot take it is a warning too. Sync passes the driver to its own git commands, the dry run's included, so it never depends on the clone's config:
+  `merge.aqt-rig-lock.name = aqt-rig: keep this side of rig.lock.yaml, rebuilt by aqt-rig build` and
+  `merge.aqt-rig-lock.driver = echo "aqt-rig: kept this side of %P; run aqt-rig build, then commit it" >&2`.
+  The driver is `echo`, so it needs no `aqt-rig` binary, and its exit 0 keeps this side's file.
+- A merge then keeps one side's lock file and merges the TypeScript. A rebase keeps the upstream's, and a revert leaves the lock file as it is. In every case the kept lock file is either exactly right or its `files` hashes no longer match the merged sources, so it is stale, never silently wrong.
+- `git merge-tree` reads attributes from the working tree, so the first merge after `.gitattributes` arrives, or a clone without the driver, can still conflict in `rig.lock.yaml` alone. Sync then says `only rig.lock.yaml conflicts: both sides built it from their own rig.ts changes`, and the hint gives the commands: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`, since sync holds a push that changes files outside own skills. Sync never runs rig.ts and never settles a conflict itself.
+- After such a merge an unattended `apply` finds the lock file stale with no uncommitted input. It holds back as for an edit in progress: skills link, install steps and generated files wait, and the saved reason reads `rig.lock.yaml is stale after merging <upstream> (<files> changed); run aqt-rig apply at a terminal, then commit it`, which `status --brief` prints as its one line. A terminal `apply` builds it and says to commit it.
+
+### An uncommitted lock file in the way of an update
+
+A lock file that `apply` built and nobody committed yet must not block what comes in. Sync first tries the fast-forward as before. When git refuses it only because of `rig.lock.yaml`, the lock file is tracked and its index entry equals HEAD's, and it is fresh for the working tree's TypeScript, sync keeps its bytes, writes HEAD's `rig.lock.yaml` over the working tree file alone, after checking once more that the index entry and the file are as checked, and tries the fast-forward again. Sync reads the lock file once, checks those bytes, keeps them, and compares the file with them again right before it writes; a lock file that is a link is never put back. When the second try fails too, it writes the kept bytes back through a temporary file and a rename and is `blocked`; when that write fails, the run is an `error` that names the file. The next `apply` at a terminal builds the lock file again. A staged, untracked, stale or edited lock file, or anything else in the way, leaves sync `blocked` as before. A dry run predicts the same. This is the one tracked file sync changes in the working tree other than by the fast-forward, and only while it holds its lock.
+
+### The helper file
+
+`.rig/aqt-rig.ts` is not committed: `.rig/` is in `.gitignore`. The loader serves the helper that is built into `aqt-rig` for `.rig/aqt-rig.ts`, so its bytes never reach `files`. The file on disk is there for an editor and `tsc` only; `new`, `init`, `build` and an `apply` at a terminal write it, in Go and only when its bytes differ. `build --check` needs no helper file and writes nothing. A config repo's CI runs `aqt-rig build` before `tsc --noEmit`.
+
+### The lock file of HEAD
+
+`status` and an `apply` at a terminal also check the lock file of HEAD against the sources of HEAD, read in one `git cat-file --batch`. When it is not fresh for HEAD while the working tree's is, they name the uncommitted files it was built from, `rig.yaml` included when its runtime differs from HEAD's: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
 
 ### Problems
 

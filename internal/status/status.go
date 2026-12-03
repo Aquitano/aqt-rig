@@ -32,10 +32,12 @@ type Status struct {
 	Waiting       Waiting `json:"waiting"`
 	Apply         Apply   `json:"apply"`
 	Files         Files   `json:"files"`
-	Skills        Skills  `json:"skills"`
-	Upgrade       Upgrade `json:"upgrade"`
-	Timer         Timer   `json:"timer"`
-	Logs          Logs    `json:"logs"`
+	// Lock says when HEAD's rig.lock.yaml was built from uncommitted files.
+	Lock    string  `json:"lock,omitempty"`
+	Skills  Skills  `json:"skills"`
+	Upgrade Upgrade `json:"upgrade"`
+	Timer   Timer   `json:"timer"`
+	Logs    Logs    `json:"logs"`
 }
 
 type Machine struct {
@@ -119,6 +121,8 @@ type Apply struct {
 	Failed     []string   `json:"failed"`
 	HeldBack   []string   `json:"held_back"`
 	Error      string     `json:"error,omitempty"`
+	// Stale is why an unattended apply held back on a committed, stale rig.lock.yaml.
+	Stale string `json:"stale,omitempty"`
 }
 
 // Files lists the generated files that differ from their templates.
@@ -279,6 +283,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		s.Repo.Error = rigErr.Error()
 	}
 	if !env.Brief {
+		s.Lock = HeadLock(ctx, env.Repo)
 		plan, err := config.Load(env.Repo, env.Profile, env.OS)
 		if err != nil {
 			s.Files.Error = err.Error()
@@ -337,7 +342,7 @@ func collectApply(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
-	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), Error: last.Error}
+	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), Error: last.Error, Stale: last.Stale}
 	switch {
 	case last.Error != "":
 		a.State = ApplyError

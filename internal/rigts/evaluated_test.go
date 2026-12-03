@@ -104,3 +104,21 @@ func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillName"):])
 	}
 }
+
+func TestBuildNeverOverwritesALockFileBuiltWithNewerHelpers(t *testing.T) {
+	repo := t.TempDir()
+	files := map[string][]byte{"rig.ts": []byte("export default rig({});\n")}
+	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(`{"profiles": {}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.Replace(string(lock), "  helpers: 1\n", "  helpers: 99\n", 1)
+	for name, text := range map[string]string{"rig.yaml": "config: ts\n", "rig.ts": "export default rig({});\n", "rig.lock.yaml": newer} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (Runtime{}).Build(context.Background(), repo); err == nil || !strings.Contains(err.Error(), "helpers version 99") {
+		t.Errorf("Build = %v", err)
+	}
+}

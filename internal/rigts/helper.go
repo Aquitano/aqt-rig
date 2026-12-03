@@ -21,7 +21,8 @@ var helper string
 // HelperFile is the module rig.ts and its modules import rig() and module() from.
 const HelperFile = ".rig/aqt-rig.ts"
 
-const helperHeader = "// Written by aqt-rig build from aqt-rig's own types and .env.schema. Do not edit.\n\n"
+const helperHeader = "// Written by aqt-rig for an editor and tsc from aqt-rig's own helpers and .env.schema. Do not\n" +
+	"// edit or commit it: rig.ts runs with the helpers built into aqt-rig.\n\n"
 
 // WriteHelper writes .rig/aqt-rig.ts and says whether it changed.
 func WriteHelper(repo string) (bool, error) {
