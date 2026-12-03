@@ -44,7 +44,7 @@ func (r *run) generated() {
 	}
 	for _, o := range outcomes {
 		level, text := describeFile(o, r.opts.DryRun, r.values)
-		if o.Found.Kind == links.Replaceable && o.Write {
+		if (o.Found.Kind == links.Replaceable || o.Found.Kind == links.OtherLink) && o.Write {
 			text += "; " + would(r.opts.DryRun, "would replace", "replaced") + " the link to " + o.Found.Target
 		}
 		if o.Err != nil {
@@ -85,13 +85,41 @@ func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Lev
 	case generated.Unreadable:
 		return Fail, "cannot be read, kept; retried next run"
 	case generated.NeedsValues:
-		return Warn, "waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
+		return Warn, waits(o, machine)
 	case generated.BrokenTemplate:
 		return Fail, "the template cannot render"
 	case generated.InTheWay:
-		return Warn, o.Found.String() + " is in the way, kept; apply in a terminal asks to replace it"
+		return Warn, inTheWay(o, machine)
 	}
 	return Fail, "unknown state"
+}
+
+func waits(o generated.Outcome, machine values.Machine) string {
+	text := "waits for " + names.List(o.Missing) + "; " + machine.Hint(o.Missing)
+	if o.Found.Kind == links.OtherLink {
+		text += "; " + o.Found.String() + " stays until then"
+	}
+	return text
+}
+
+func inTheWay(o generated.Outcome, machine values.Machine) string {
+	text := o.Found.String() + " is in the way, kept; apply in a terminal asks to replace it"
+	if o.IfReplaced != nil {
+		text += "; " + ifReplaced(*o.IfReplaced, machine)
+	}
+	return text
+}
+
+// ifReplaced says what a yes to replacing a link in the way would do with what it points to.
+func ifReplaced(o generated.Outcome, machine values.Machine) string {
+	_, then := describeFile(o, true, machine)
+	switch {
+	case !o.Write:
+		return "a yes leaves it for now: " + then
+	case o.Changes:
+		return "a yes makes it a real file and changes its content: " + then
+	}
+	return "a yes makes it a real file with the content it points to, unchanged: " + then
 }
 
 // remindOwnSkills reminds the owner of own skills with uncommitted changes, which sync commits.

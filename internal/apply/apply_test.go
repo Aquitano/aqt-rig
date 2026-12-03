@@ -2,6 +2,7 @@ package apply_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -258,8 +259,11 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "3 paths are in the way") {
 		t.Errorf("questions: %q", yes.asked)
 	}
-	if m.read(".gitconfig") != "[user]\n  name = tester\n" || m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" {
+	if m.read(".gitconfig") != "[user]\n  name = old\n" || m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" {
 		t.Errorf("gitconfig %q, tool.conf %q", m.read(".gitconfig"), m.read(".tool.conf"))
+	}
+	if _, isLink := links.Target(filepath.Join(m.home, ".gitconfig")); isLink || !m.printed("gitconfig: changed outside aqt-rig, kept; a template update waits") {
+		t.Errorf("the link into the old checkout did not become a real file with its content:\n%s", strings.Join(m.lines, "\n"))
 	}
 	if _, isLink := links.Target(settingsPath); isLink || m.read(".config/app/settings.json") != `{"model": "opus", "theme": "light"}` {
 		t.Errorf("the link into out/ did not become the app's file: %q", m.read(".config/app/settings.json"))
@@ -720,4 +724,71 @@ func snapshot(t *testing.T, roots ...string) map[string]string {
 		}
 	}
 	return found
+}
+
+func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
+	tests := []struct {
+		name, base, foreign, want, dryRun string
+	}{
+		{
+			name:    "no base, as at a cutover",
+			foreign: `{"model": "opus", "theme": "light", "appKey": 1}`,
+			want:    `{"model": "opus", "theme": "light", "appKey": 1}`,
+			dryRun:  "a yes makes it a real file with the content it points to, unchanged: changed outside aqt-rig",
+		},
+		{
+			name:    "a base from an earlier rendering",
+			base:    `{"model": "opus", "theme": "light"}`,
+			foreign: `{"model": "opus", "theme": "light", "appKey": 1}`,
+			want:    `{"model": "opus", "theme": "dark", "appKey": 1}`,
+			dryRun:  "a yes makes it a real file and changes its content: would merge the template's changes",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			m := newMachine(t)
+			foreign := filepath.Join(t.TempDir(), "out", "config-app-settings.json")
+			if err := os.MkdirAll(filepath.Dir(foreign), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(foreign, []byte(test.foreign), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(m.home, ".config", "app", "settings.json")
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(foreign, target); err != nil {
+				t.Fatal(err)
+			}
+			if test.base != "" {
+				if err := state.Open(m.home).SetBase("config-app-settings.json", test.base, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			m.apply(apply.Options{DryRun: true})
+			if !m.printed("config-app-settings.json: a link to ") || !m.printed(test.dryRun) {
+				t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
+			}
+			env := m.env("main")
+			env.Prompter = &confirmer{}
+			if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+				t.Fatal(err)
+			}
+			var got, want any
+			if err := json.Unmarshal([]byte(m.read(".config/app/settings.json")), &got); err != nil {
+				t.Fatalf("settings %q: %v", m.read(".config/app/settings.json"), err)
+			}
+			if err := json.Unmarshal([]byte(test.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if _, isLink := links.Target(target); isLink || !reflect.DeepEqual(got, want) {
+				t.Errorf("settings %q, still a link: %v", m.read(".config/app/settings.json"), isLink)
+			}
+			if data, err := os.ReadFile(foreign); err != nil || string(data) != test.foreign {
+				t.Errorf("the file the link pointed to changed: %q %v", data, err)
+			}
+		})
+	}
 }

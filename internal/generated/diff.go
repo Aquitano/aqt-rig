@@ -61,8 +61,8 @@ func compare(env Env, file File, hidden []string) Comparison {
 		c.Difference, c.Missing = WaitsForValues, missing
 		return c
 	}
-	path, found := inspect(env, file)
-	if inTheWay(found) {
+	path, found, blocked := inspect(env, file)
+	if blocked {
 		c.Difference, c.Found = Obstructed, found
 		return c
 	}

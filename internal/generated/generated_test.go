@@ -354,7 +354,7 @@ func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 		m.replace[e.Path] = e.Found
 	}
 	got = m.apply()
-	if got["gitconfig"].State != generated.Created || got["claude-settings.json"].State != generated.Created {
+	if got["gitconfig"].State != generated.InStep || got["claude-settings.json"].State != generated.Created {
 		t.Errorf("after a yes: %v, %v", got["gitconfig"].State, got["claude-settings.json"].State)
 	}
 	if _, isLink := links.Target(home); isLink || m.live("gitconfig") != gitconfig || m.settings()["model"] != "opus" {
