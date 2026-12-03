@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
 // typeScript turns the world's repo into one written in TypeScript, with two modules in two
@@ -139,4 +141,21 @@ func TestARebaseOrARevertLeavesTheLockFileStaleNeverWrong(t *testing.T) {
 func (m *machine) ensureDriver() {
 	m.w.t.Helper()
 	m.git("config", "merge.aqt-rig-lock.driver", `echo "aqt-rig: kept this side of %P; run aqt-rig build, then commit it" >&2`)
+}
+
+func TestStatusNamesTheSourcesHEADsLockFileWasBuiltFrom(t *testing.T) {
+	w := typeScript(t)
+	system, _ := config.CurrentOS()
+	w.pc.write("mods/a.ts", "export const a = 5;\n")
+	w.pc.build(system)
+	w.pc.git("add", config.LockFile)
+	w.pc.git("commit", "-q", "-m", "chore: the lock file alone")
+	want := "HEAD's rig.lock.yaml was built from uncommitted changes to mods/a.ts; commit mods/a.ts"
+	if got := status.HeadLock(context.Background(), w.pc.repo); got != want {
+		t.Errorf("HeadLock = %q, want %q", got, want)
+	}
+	w.pc.commitAll("feat: a")
+	if got := status.HeadLock(context.Background(), w.pc.repo); got != "" {
+		t.Errorf("after the commit: %q", got)
+	}
 }

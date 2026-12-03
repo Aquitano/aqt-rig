@@ -79,17 +79,36 @@ func checkLock(repo string) (LockStatus, []byte, error) {
 	if err != nil {
 		return LockStatus{}, nil, err
 	}
-	data, err := readSource(filepath.Join(repo, LockFile))
+	read := func(file string) ([]byte, error) {
+		if file == LockFile {
+			return readSource(filepath.Join(repo, LockFile))
+		}
+		return os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
+	}
+	data, err := read(LockFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return LockStatus{State: LockMissing, Why: "it does not exist"}, nil, nil
 	}
 	if err != nil {
 		return LockStatus{}, nil, err
 	}
-	return checkLockData(repo, rig, data), data, nil
+	return checkLockData(rig.Runtime.Use, data, read), data, nil
 }
 
-func checkLockData(repo string, rig Rig, data []byte) LockStatus {
+// CheckLockWith checks a lock file for runtime, reading it and the files it lists, by slash
+// path, with read, so a commit's files can be checked as well as the working tree's.
+func CheckLockWith(runtime string, read func(file string) ([]byte, error)) (LockStatus, error) {
+	data, err := read(LockFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return LockStatus{State: LockMissing, Why: "it does not exist"}, nil
+	}
+	if err != nil {
+		return LockStatus{}, err
+	}
+	return checkLockData(runtime, data, read), nil
+}
+
+func checkLockData(runtime string, data []byte, read func(file string) ([]byte, error)) LockStatus {
 	block, body, broken := splitLock(data)
 	if broken != "" {
 		return LockStatus{State: LockEdited, Why: broken}
@@ -107,13 +126,13 @@ func checkLockData(repo string, rig Rig, data []byte) LockStatus {
 		status.State, status.Why = LockEdited, "it repeats the key "+key
 		return status
 	}
-	if block.runtime != rig.Runtime.Use {
-		status.State, status.Why = LockStale, fmt.Sprintf("it was generated with %s, rig.yaml asks for %s", block.runtime, rig.Runtime.Use)
+	if block.runtime != runtime {
+		status.State, status.Why = LockStale, fmt.Sprintf("it was generated with %s, rig.yaml asks for %s", block.runtime, runtime)
 		return status
 	}
 	var changed []string
 	for _, file := range block.order {
-		content, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
+		content, err := read(file)
 		if err != nil || shortHash(content) != block.files[file] {
 			changed = append(changed, file)
 		}

@@ -32,10 +32,12 @@ type Status struct {
 	Waiting       Waiting `json:"waiting"`
 	Apply         Apply   `json:"apply"`
 	Files         Files   `json:"files"`
-	Skills        Skills  `json:"skills"`
-	Upgrade       Upgrade `json:"upgrade"`
-	Timer         Timer   `json:"timer"`
-	Logs          Logs    `json:"logs"`
+	// Lock says when HEAD's rig.lock.yaml was built from uncommitted files.
+	Lock    string  `json:"lock,omitempty"`
+	Skills  Skills  `json:"skills"`
+	Upgrade Upgrade `json:"upgrade"`
+	Timer   Timer   `json:"timer"`
+	Logs    Logs    `json:"logs"`
 }
 
 type Machine struct {
@@ -281,6 +283,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		s.Repo.Error = rigErr.Error()
 	}
 	if !env.Brief {
+		s.Lock = HeadLock(ctx, env.Repo)
 		plan, err := config.Load(env.Repo, env.Profile, env.OS)
 		if err != nil {
 			s.Files.Error = err.Error()

@@ -16,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -218,6 +219,11 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
+			if sys.Terminal {
+				if note := status.HeadLock(cmd.Context(), m.repo); note != "" {
+					p.line(apply.Warn, "lock", note)
+				}
+			}
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):

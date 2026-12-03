@@ -527,3 +527,39 @@ func (r Repo) Restore(ctx context.Context, path string) error {
 	_, err := r.run(ctx, "checkout", "-q", "HEAD", "--", path)
 	return err
 }
+
+// ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
+// file the commit does not have is missing from the result.
+func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
+	var input strings.Builder
+	for _, p := range paths {
+		input.WriteString(rev + ":" + p + "\n")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", r.Dir, "--no-optional-locks", "cat-file", "--batch")
+	cmd.Env = append(append(os.Environ(), quietEnv...), r.env...)
+	cmd.Stdin = strings.NewReader(input.String())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %w", err)
+	}
+	files := map[string][]byte{}
+	for _, p := range paths {
+		header, rest, ok := bytes.Cut(out, []byte("\n"))
+		if !ok {
+			break
+		}
+		fields := strings.Fields(string(header))
+		if len(fields) != 3 {
+			out = rest
+			continue
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size+1 > len(rest) {
+			return nil, fmt.Errorf("git cat-file --batch: unexpected output for %s", p)
+		}
+		files[p], out = rest[:size], rest[size+1:]
+	}
+	return files, nil
+}
