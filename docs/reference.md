@@ -63,7 +63,8 @@ config-repo-ts/
 ├── rig.lock.yaml                what aqt-rig build wrote from rig.ts; committed, never edited
 ├── tsconfig.json                for an editor and tsc
 ├── mise.toml                    the node and typescript that tsc runs with
-├── .rig/aqt-rig.ts              rig() and module() and their types, written by aqt-rig build
+├── .rig/aqt-rig.ts              types of rig() and module() for an editor and tsc; gitignored
+├── .gitattributes               rig.lock.yaml merge=aqt-rig-lock
 ├── .gitignore                   keeps .env.local out of git
 ├── .env.schema                  every value the templates use, for Varlock
 ├── base/
@@ -130,7 +131,11 @@ A profile applies each module once, after the modules it uses, in the order writ
 | `sync`, the timer, `status` | never run Node; an unattended `apply` holds back while the TypeScript has uncommitted changes, and stops when the committed TypeScript and lock file disagree |
 | `build --check` | fails when a build here differs from the committed lock file; run it in the config repository's CI |
 
-When two machines build the lock file from different changes, sync stops as `conflict` on `rig.lock.yaml` alone and says how to settle it: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`. Sync does not push that commit itself, since it changes files outside own skills.
+`rig.ts` is the source of truth and `rig.lock.yaml` is derived; nobody repairs it by hand. `.gitattributes` gives the lock file a merge driver that `init`, `apply`, `build` and `sync` define in the clone's git config: a merge keeps this side's lock file and merges the TypeScript, and git prints `aqt-rig: kept this side of rig.lock.yaml; run aqt-rig build, then commit it`. The kept lock file is then exact or stale, never wrong. After such a merge the timer's sync holds back, links skills, and `status --brief` prints `aqt-rig: rig.lock.yaml is stale after a merge (...); run aqt-rig apply at a terminal, then commit it`. A clone without the driver, or the first merge after `.gitattributes` arrives, can still stop as `conflict` on `rig.lock.yaml` alone; sync says how to settle it: `git merge @{upstream}`, then `aqt-rig build`, then `git add rig.lock.yaml`, `git commit --no-edit` and `git push`. Sync does not push that commit itself, since it changes files outside own skills.
+
+A lock file that `apply` built and nobody committed never blocks an update: when it is all that is in the way, it is not staged and it is fresh, sync puts back HEAD's and goes ahead, and the next `apply` at a terminal builds it again. When HEAD's lock file was built from files that are not committed, `status` and `apply` name them: `HEAD's rig.lock.yaml was built from uncommitted changes to base/rig.ts; commit base/rig.ts`.
+
+`.rig/aqt-rig.ts` is not committed; `rig.ts` runs with the helpers built into `aqt-rig`. `new`, `init`, `build` and `apply` write the file for an editor and `tsc`. In the config repository's CI, run `aqt-rig build --check`, then `aqt-rig build` (which writes the file) before `tsc --noEmit`.
 
 ## `rig.yaml`
 
