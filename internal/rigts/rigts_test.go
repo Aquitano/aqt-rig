@@ -86,6 +86,7 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "randomness", body: `Math.random();`, want: "cannot use Math.random()"},
 		{name: "crypto", body: `crypto.randomUUID();`, want: "cannot use crypto.randomUUID()"},
 		{name: "timers", body: `await new Promise((done) => setTimeout(done, 1));`, want: "cannot wait for time to pass (setTimeout)"},
+		{name: "garbage collection", body: `new WeakRef({});`, want: "cannot depend on when memory is collected (WeakRef)"},
 		{name: "process.env", leak: `(globalThis as any).process.env.HOME`, want: "cannot read the environment or the machine"},
 		{name: "process.platform", leak: `(globalThis as any).process.platform`, want: "cannot read the environment or the machine"},
 		{name: "process.pid", leak: `(globalThis as any).process.pid`, want: "cannot read the environment or the machine"},

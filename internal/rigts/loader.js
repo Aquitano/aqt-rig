@@ -3,7 +3,11 @@
 // It evaluates rig.ts and writes what its default export describes, and the files it loaded, to
 // standard output as JSON. Anything rig.ts prints goes to standard error.
 
-import { registerHooks } from "node:module";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
+
+// Node loads its type stripper on first use, and the stripper needs the globals the loader
+// takes away below, so it runs once first.
+stripTypeScriptTypes("const loaded: boolean = true;");
 
 const [repo, entryURL] = process.argv.slice(2);
 const stdout = process.stdout;
@@ -11,7 +15,7 @@ const MODULE = Symbol.for("aqt-rig.module");
 const RIG = Symbol.for("aqt-rig.rig");
 
 function refuse(what, hint = "") {
-  return () => {
+  return function refused() {
     throw new Error(`aqt-rig: rig.ts must give the same result on every machine and every run, so it cannot ${what}${hint}`);
   };
 }
@@ -61,6 +65,9 @@ crypto.randomUUID = refuse("use crypto.randomUUID()");
 for (const name of ["fetch", "WebSocket", "EventSource"]) globalThis[name] = refuse("use the network");
 for (const name of ["setTimeout", "setInterval", "setImmediate"]) {
   globalThis[name] = refuse(`wait for time to pass (${name})`);
+}
+for (const name of ["WeakRef", "FinalizationRegistry"]) {
+  globalThis[name] = refuse(`depend on when memory is collected (${name})`);
 }
 
 // Intl and the toLocale methods default to the machine's locale and time zone, which Node on
