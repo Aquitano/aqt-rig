@@ -94,6 +94,7 @@ Clones the repo when a URL is given and the folder is missing, otherwise uses th
 - Changing the profile removes the links the old profile made. `aqt-rig` records every link it creates or replaces, and keeps a recorded link on the record only while it points at its recorded source. `apply` removes a recorded link the profile no longer asks for. A link both profiles make stays, and so does a link `aqt-rig` did not make: a link it finds already in place, such as one the Python installer made, is never recorded.
 - An unknown profile stops `init` before it writes `machine.yaml`.
 - At a terminal, the clone may ask for a passphrase, a host key or a login. Without one, it never waits.
+- `init` replaces everything in the way without asking, at a terminal and without one, as a yes to `apply`'s question would: real files and folders move aside, and links are removed. A machine that a script sets up then gets every link.
 - A failed install step does not stop `init` from turning the timer on, since the hourly sync retries it. `init` then exits 1.
 - A second `init` changes no file: `machine.yaml` is rewritten only when it differs, and the timer is registered again with the same definition.
 

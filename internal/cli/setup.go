@@ -131,7 +131,7 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, profile stri
 		return apply.Report{}, err
 	}
 	p.line(apply.OK, "machine", fmt.Sprintf("profile %s, repo %s%s", m.profile, m.repo, pick(changed, "", ", unchanged")))
-	return runApply(ctx, sys, *m, p, apply.Options{})
+	return runApply(ctx, sys, *m, p, apply.Options{ReplaceInTheWay: true})
 }
 
 // runApply runs apply; the caller holds the run lock unless this is a dry run.

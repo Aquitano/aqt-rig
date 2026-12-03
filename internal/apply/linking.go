@@ -64,7 +64,13 @@ func (r *run) executeLinks(entries []links.Entry, replace bool) []links.Result {
 
 // replaceInTheWay asks once, at a terminal, whether to replace everything in the way.
 func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
-	if len(inTheWay) == 0 || r.opts.DryRun || r.opts.Unattended || r.env.Prompter == nil {
+	if len(inTheWay) == 0 || r.opts.DryRun {
+		return false
+	}
+	if r.opts.ReplaceInTheWay {
+		return true
+	}
+	if r.opts.Unattended || r.env.Prompter == nil {
 		return false
 	}
 	var moved, others []string

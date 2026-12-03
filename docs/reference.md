@@ -226,7 +226,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 | Command | What it does | Example |
 |---|---|---|
 | `new [<dir>]` | Writes [examples/config-repo](../examples/config-repo) into `<dir>` or the default repo path and runs `git init` on `sync.branch`. Refuses non-empty folders; commits nothing. | `aqt-rig new ~/.dotfiles` |
-| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Keeps the remembered profile without `--profile`. | `aqt-rig init --no-timer` |
+| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Keeps the remembered profile without `--profile`. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, then loads values and renders generated files. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using sensitive values. | `aqt-rig diff gitconfig` |
 | `sync [--dry-run] [--no-push]` | Commits own skills, pulls remote changes, pushes own skills, and applies. Dry runs only fetch. | `aqt-rig sync --dry-run` |
