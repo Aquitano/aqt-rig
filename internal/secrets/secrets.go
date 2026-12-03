@@ -157,6 +157,9 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 		"SOPS_AGE_KEY_FILE":          KeyFile(t.Home),
 		"VARLOCK_TELEMETRY_DISABLED": "true",
 		"DO_NOT_TRACK":               "1",
+		// Varlock colours its text when it sees CI, which breaks reading lines such as Description:.
+		"NO_COLOR":    "1",
+		"FORCE_COLOR": "0",
 	}
 	for name, value := range t.add {
 		if !reserved(name) {
