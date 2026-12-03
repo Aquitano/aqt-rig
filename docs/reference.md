@@ -46,16 +46,19 @@ Keep `aqt-rig` pinned in mise. The scheduled job invokes the binary by absolute 
    | GitHub Actions workflow that checks the config | `--workflow` | no |
 
    Without a terminal, or with `--yes`, the flags and defaults decide. The workflow downloads the release of the `aqt-rig` that ran `new`, checked against the release's checksums, and runs `aqt-rig build --check`, `aqt-rig build`, `aqt-rig validate` and `mise exec -- tsc --noEmit`; a development build has no release, so it is not offered.
-2. Preview changes:
+2. Preview changes from the repository's folder. A command works on the current folder, or the nearest folder above it, that holds a `rig.yaml`:
 
    ```sh
-   aqt-rig --repo <path-to-repo> apply --dry-run
+   cd ~/.dotfiles
+   aqt-rig apply --dry-run
    ```
-3. Set up the machine. `init` uses the checkout at the repository path (`--repo`, `AQT_RIG_REPO`, `machine.yaml`, else `~/.dotfiles`), or clones from the URL when the folder is missing. It saves the OS profile in `~/.config/aqt-rig/machine.yaml`, applies it, and registers the hourly sync job:
+3. Set up the machine. In the repository's folder, `init` uses that checkout. It saves the repository and the OS profile in `~/.config/aqt-rig/machine.yaml`, applies it, and registers the hourly sync job. When the repository has no default profile for this OS, `init` at a terminal lets you pick one:
 
    ```sh
-   aqt-rig init <git-url>
+   aqt-rig init
    ```
+
+   On another machine, `aqt-rig init <git-url>` clones into `--repo`, `AQT_RIG_REPO`, the repository `machine.yaml` remembers, or else `~/.dotfiles`.
 4. Check local state:
 
    ```sh
@@ -237,7 +240,7 @@ base/config.yaml:6: link: ~/.editorconfig: editorconfg does not exist; did you m
 rig.yaml:8: sync: unknown key brnch; did you mean branch?
 ```
 
-`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, the problems of the `skills` block, and a leftover `skill-profiles.json`. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, it says so and leaves the values and template variables unchecked. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
+`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, the problems of the `skills` block, and a leftover `skill-profiles.json`. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, or with a mise shim that has no version of `varlock` for the repository, it says so and leaves the values and template variables unchecked, which is no problem. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
 
 ## Skills
 
@@ -329,12 +332,12 @@ Run `aqt-rig diff [<file>]` to inspect differences, and `aqt-rig apply --overwri
 
 ## Commands
 
-The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every command. Only the root command takes `--version`, which prints the version, commit, and build date. The repository defaults to `AQT_RIG_REPO`, then `machine.yaml`, then `~/.dotfiles`. The home folder defaults to your own.
+The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every command. Only the root command takes `--version`, which prints the version, commit, and build date. The repository is `--repo`, else `AQT_RIG_REPO`, else the current folder or the nearest folder above it that holds a `rig.yaml`, else the one `machine.yaml` remembers, else `~/.dotfiles` when it holds a `rig.yaml`. When the current folder wins over the repository `machine.yaml` remembers, the command says so in its first line. `new` without `<dir>` and `init <git-url>` write a repository that need not exist yet, so they skip the current folder. The home folder defaults to your own.
 
 | Command | What it does | Example |
 |---|---|---|
-| `new [<dir>]` | Writes [examples/config-repo-ts](../examples/config-repo-ts), or [examples/config-repo](../examples/config-repo) with `--config yaml`, into `<dir>` or the default repo path with the answers to its questions, and runs `git init` on `sync.branch`. Refuses non-empty folders; commits nothing. | `aqt-rig new ~/.dotfiles --yes` |
-| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Keeps the remembered profile without `--profile`. | `aqt-rig init --no-timer` |
+| `new [<dir>]` | Writes [examples/config-repo-ts](../examples/config-repo-ts), or [examples/config-repo](../examples/config-repo) with `--config yaml`, into `<dir>` or the folder `init <git-url>` clones into, with the answers to its questions, and runs `git init` on `sync.branch`. Refuses non-empty folders, commits nothing, and ends with the commands to run next. | `aqt-rig new ~/.dotfiles --yes` |
+| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Keeps the remembered profile without `--profile`. Without a default profile for the OS it asks at a terminal and otherwise lists the profiles. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, then loads values and renders generated files. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using sensitive values. | `aqt-rig diff gitconfig` |
 | `sync [--dry-run] [--no-push]` | Commits own skills, pulls remote changes, pushes own skills, and applies. Dry runs only fetch. | `aqt-rig sync --dry-run` |

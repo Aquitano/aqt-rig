@@ -28,7 +28,7 @@ git remote add origin <git-url> && git push -u origin main
 aqt-rig init
 ```
 
-On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, renders templates, links dotfiles and agent skills, and registers an hourly timer.
+Inside the repo's folder, or any folder below it, every command works on that repo. `--repo` or `AQT_RIG_REPO` names another. On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, renders templates, links dotfiles and agent skills, and registers an hourly timer.
 
 <p align="center">
   <img src="docs/assets/commands.svg" alt="The main aqt-rig commands: new starts a config repo from the example, init clones the repo and sets the machine up, apply installs tools, renders templates and links dotfiles and skills, sync pulls, pushes your skills and applies every hour, status shows what the machine is missing or stuck on, diff compares generated files with their templates, upgrade updates mise and Homebrew tools within their pins, and secret keeps shared secrets encrypted and typed." width="100%">
