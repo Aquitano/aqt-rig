@@ -2,6 +2,7 @@ package generated_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -362,6 +363,29 @@ func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(outside); string(data) != gitconfig {
 		t.Error("the file the link pointed to changed")
+	}
+}
+
+func TestAFailedWriteLeavesTheLinkItWouldReplace(t *testing.T) {
+	m := newMachine(t)
+	const edited = "[user]\n  name = tester\n  editor = vim\n"
+	outside := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(outside, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("gitconfig")
+	if err := os.Symlink(outside, home); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
+		m.replace[e.Path] = e.Found
+	}
+	generated.FailWrites(t, errors.New("disk full"))
+	if got := m.apply(); got["gitconfig"].Err == nil {
+		t.Errorf("the write did not fail: %+v", got["gitconfig"])
+	}
+	if _, isLink := links.Target(home); !isLink || m.live("gitconfig") != edited {
+		t.Errorf("the link is gone after a failed write: %v", isLink)
 	}
 }
 

@@ -355,6 +355,9 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 	return done
 }
 
+// writeFile writes through a temporary file renamed into place; tests make it fail.
+var writeFile = state.WriteFile
+
 // inTheWayError is something found in the way at write time that the yes did not cover.
 type inTheWayError struct{ found links.Found }
 
@@ -367,11 +370,15 @@ func execute(env Env, o Outcome) error {
 			if !approved(env, dest, found) {
 				return &inTheWayError{found}
 			}
-			if err := links.Remove(dest, found); err != nil {
-				return err
+			// The rename into place replaces a link to a file, and a failed write leaves it.
+			// Only a folder, or a link to one, has to go first.
+			if info, err := os.Stat(dest); err == nil && info.IsDir() {
+				if err := links.Remove(dest, found); err != nil {
+					return err
+				}
 			}
 		}
-		if err := state.WriteFile(dest, []byte(o.Content)); err != nil {
+		if err := writeFile(dest, []byte(o.Content)); err != nil {
 			return err
 		}
 	}
