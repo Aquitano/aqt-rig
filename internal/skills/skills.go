@@ -141,7 +141,7 @@ func Display(p, home string) string {
 // Plan decides, for each agent and each skill, whether it is linked and why not. It changes nothing.
 func MakePlan(home, repo string, profiles Profiles, found func(command string) bool) (Plan, error) {
 	source := links.Canonical(filepath.Join(repo, filepath.FromSlash(Source)))
-	names, err := skillNames(source)
+	names, err := Names(source)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -171,7 +171,8 @@ func agentDir(home, agent string) string {
 	return filepath.Join(home, "."+agent, "skills")
 }
 
-func skillNames(source string) ([]string, error) {
+// Names lists the skills in a skills folder: the folders in it that hold a regular SKILL.md.
+func Names(source string) ([]string, error) {
 	entries, err := os.ReadDir(source)
 	if err != nil {
 		return nil, err

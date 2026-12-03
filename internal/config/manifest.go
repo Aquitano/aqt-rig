@@ -150,7 +150,7 @@ func ParseCopiedSkills(path string, data []byte) (map[string]bool, error) {
 		} `json:"sources"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return nil, &Error{path, err}
+		return nil, &Error{Path: path, Message: err.Error()}
 	}
 	names := map[string]bool{}
 	for _, source := range manifest.Sources {

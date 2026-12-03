@@ -3,7 +3,6 @@ package config
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -84,101 +83,78 @@ var rigKeys = []string{"sync", "upgrade", "profiles", "default"}
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
 // missing key.
 func LoadRig(repo string) (Rig, error) {
-	rig := DefaultRig()
-	path := filepath.Join(repo, rigFile)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return rig, nil
-	}
-	top, err := readMapping(path, rigKeys...)
-	if err != nil {
-		return Rig{}, err
-	}
-	if err := readSync(top["sync"], &rig.Sync); err != nil {
-		return Rig{}, &Error{path, fmt.Errorf("sync: %w", err)}
-	}
-	if err := readUpgrade(top["upgrade"], &rig.Upgrade); err != nil {
-		return Rig{}, &Error{path, fmt.Errorf("upgrade: %w", err)}
+	var list Errors
+	rig := readRig(repo, &list)
+	if len(list) > 0 {
+		return Rig{}, list
 	}
 	return rig, nil
 }
 
-func readSync(node *yaml.Node, sync *SyncSettings) error {
-	if node == nil {
-		return nil
+func readRig(repo string, list *Errors) Rig {
+	rig := DefaultRig()
+	path := filepath.Join(repo, rigFile)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return rig
 	}
-	m, err := sub(node, "branch", "every", "commit", "manifest", "quiet")
-	if err != nil {
-		return err
-	}
-	if err := set(m["branch"], &sync.Branch); err != nil {
-		return err
-	}
-	if err := set(m["commit"], &sync.Commit); err != nil {
-		return err
-	}
-	if err := set(m["manifest"], &sync.Manifest); err != nil {
-		return err
-	}
-	if err := setDuration(m["every"], &sync.Every); err != nil {
-		return fmt.Errorf("every: %w", err)
-	}
-	if sync.Every < time.Minute {
-		return fmt.Errorf("every: %s is shorter than a minute", sync.Every)
-	}
-	if err := setDuration(m["quiet"], &sync.Quiet); err != nil {
-		return fmt.Errorf("quiet: %w", err)
-	}
-	return nil
+	top, p := readMapping(path, list, rigKeys...)
+	readSync(p.in("sync"), top["sync"], &rig.Sync)
+	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)
+	return rig
 }
 
-func readUpgrade(node *yaml.Node, upgrade *UpgradeSettings) error {
-	if node == nil {
-		return nil
+func readSync(p problems, node *yaml.Node, sync *SyncSettings) {
+	m := p.mapping(node, "branch", "every", "commit", "manifest", "quiet")
+	if branch, ok := p.in("branch").text(m["branch"]); ok {
+		sync.Branch = branch
 	}
-	m, err := sub(node, "every", "managers")
-	if err != nil {
-		return err
+	if m["commit"] != nil {
+		sync.Commit = p.in("commit").texts(m["commit"])
 	}
-	if err := set(m["every"], &upgrade.Every); err != nil {
-		return err
+	if manifest, ok := p.in("manifest").text(m["manifest"]); ok {
+		sync.Manifest = manifest
 	}
-	if upgrade.Every != Daily && upgrade.Every != Weekly {
-		return fmt.Errorf("every: %s is neither %s nor %s", upgrade.Every, Daily, Weekly)
+	readDuration(p.in("every"), m["every"], &sync.Every)
+	if sync.Every < time.Minute {
+		p.in("every").add(m["every"], "%s is shorter than a minute", sync.Every)
 	}
-	if err := set(m["managers"], &upgrade.Managers); err != nil {
-		return err
-	}
-	for _, manager := range upgrade.Managers {
-		if manager != Mise && manager != BrewFormulae {
-			return fmt.Errorf("unknown manager %s (known: %s, %s)", manager, Mise, BrewFormulae)
+	readDuration(p.in("quiet"), m["quiet"], &sync.Quiet)
+}
+
+func readUpgrade(p problems, node *yaml.Node, upgrade *UpgradeSettings) {
+	m := p.mapping(node, "every", "managers")
+	if every, ok := p.in("every").text(m["every"]); ok {
+		upgrade.Every = Period(every)
+		if upgrade.Every != Daily && upgrade.Every != Weekly {
+			p.in("every").add(m["every"], "%s is neither %s nor %s%s", every, Daily, Weekly, Suggest(every, []string{string(Daily), string(Weekly)}))
 		}
 	}
-	return nil
+	if m["managers"] == nil {
+		return
+	}
+	known := []string{string(Mise), string(BrewFormulae)}
+	upgrade.Managers = nil
+	for _, item := range p.in("managers").items(m["managers"]) {
+		manager := Manager(item.text)
+		if manager != Mise && manager != BrewFormulae {
+			p.in("managers").add(item.node, "unknown manager %s (known: %s, %s)%s", item.text, Mise, BrewFormulae, Suggest(item.text, known))
+			continue
+		}
+		upgrade.Managers = append(upgrade.Managers, manager)
+	}
 }
 
-func set[T any](node *yaml.Node, target *T) error {
-	if node == nil {
-		return nil
-	}
-	value, err := decode[T](node)
-	if err != nil {
-		return err
-	}
-	*target = value
-	return nil
-}
-
-func setDuration(node *yaml.Node, target *time.Duration) error {
-	var text string
-	if err := set(node, &text); err != nil || text == "" {
-		return err
+func readDuration(p problems, node *yaml.Node, target *time.Duration) {
+	text, ok := p.text(node)
+	if !ok || text == "" {
+		return
 	}
 	d, err := time.ParseDuration(text)
 	if err != nil {
-		return err
+		p.add(node, "%s is not a duration such as 10m or 1h", text)
+		return
 	}
 	*target = d
-	return nil
 }
 
 // Machine is this machine's machine.yaml: where its repo is and which profile it uses.
@@ -198,19 +174,14 @@ func LoadMachine(home string) (Machine, error) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return Machine{}, nil
 	}
-	m, err := readMapping(path, "repo", "profile")
-	if err != nil {
-		return Machine{}, err
+	var list Errors
+	m, p := readMapping(path, &list, "repo", "profile")
+	repo, _ := p.in("repo").text(m["repo"])
+	profile, _ := p.in("profile").text(m["profile"])
+	if len(list) > 0 {
+		return Machine{}, list
 	}
-	var machine Machine
-	if err := set(m["repo"], &machine.Repo); err != nil {
-		return Machine{}, &Error{path, fmt.Errorf("repo: %w", err)}
-	}
-	if err := set(m["profile"], &machine.Profile); err != nil {
-		return Machine{}, &Error{path, fmt.Errorf("profile: %w", err)}
-	}
-	machine.Repo = ExpandHome(machine.Repo, home)
-	return machine, nil
+	return Machine{Repo: ExpandHome(repo, home), Profile: profile}, nil
 }
 
 // SaveMachine writes machine.yaml and reports whether it changed. An unchanged file is not

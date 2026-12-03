@@ -107,6 +107,15 @@ profiles:
 default: {windows: win, linux: lin}
 ```
 
+`rig.yaml` and `config.yaml` files may use YAML anchors, aliases, and `<<` merge keys. Keys a mapping writes itself win over merged ones. A top-level key that starts with `x-` is ignored, so it can hold an anchor for the others:
+
+```yaml
+x-ssh: &ssh {GIT_SIGNING_FORMAT: ssh}
+profiles:
+  lin: {os: linux, include: [base, linux], vars: *ssh}
+  devbox: {os: linux, include: [base, linux/devbox], vars: {<<: *ssh, BASH_DEFAULT_TIMEOUT_MS: 600000}}
+```
+
 Every included folder needs a `config.yaml`. Loading a profile fails with an error naming `rig.yaml` when a profile includes a folder without one, or when `default` names a missing profile or a profile for another OS. `sync` still commits, pulls and pushes with such a `rig.yaml`; only its `apply` fails.
 
 `config.yaml` supports five optional keys with folder-relative paths. Later folders in `include` override earlier targets.
@@ -124,6 +133,16 @@ after-link: []                 # steps that run after linking finishes
 ```
 
 Install checks run during `--dry-run` too, so checks must not modify the machine.
+
+A command that reads a broken config stops at the first problem and names its file and line. Run `aqt-rig validate` after editing the config to list every problem at once:
+
+```text
+$ aqt-rig validate
+base/config.yaml:6: link: ~/.editorconfig: editorconfg does not exist; did you mean editorconfig?
+rig.yaml:8: sync: unknown key brnch; did you mean branch?
+```
+
+`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, and skills under `requires` in `skill-profiles.json` that do not exist. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, it says so and leaves the values and template variables unchecked. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
 
 ## Skills and `skill-profiles.json`
 
@@ -214,6 +233,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 | `status [--json] [--brief]` | Reports local state without fetching. `--brief` prints one line only when action is needed. | `aqt-rig status --brief` |
 | `upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within their declared bounds. | `aqt-rig upgrade --dry-run` |
 | `timer on\|off` | Registers or removes the `aqt-rig-sync` job. | `aqt-rig timer off` |
+| `validate [--json]` | Reads the whole config, runs nothing, and lists every problem as `file:line: message`. | `aqt-rig validate` |
 | `secret key\|allow\|set\|check` | Prints this machine's key, allows a key, stores a value, or checks names and types. See [Shared secrets](#shared-secrets). | `aqt-rig secret set NPM_AUTH_TOKEN` |
 
 To hold a tool during `upgrade`, pin a full version in your mise config, such as `gh = "2.102.0"`, or run `brew pin <formula>`.

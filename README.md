@@ -60,6 +60,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with their templates. Files with sensitive values show no diff. |
 | `aqt-rig upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within the versions their files allow. |
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
+| `aqt-rig validate [--json]` | Lists every problem in the config as `file:line: message`, and runs nothing. |
 | `aqt-rig secret key\|allow\|set\|check` | Keeps shared secrets encrypted in the repo with SOPS, typed by a Varlock schema. |
 
 Add `aqt-rig status --brief` to your shell profile. It prints nothing while the machine is healthy and prints one line when a sync stops, an apply fails, or a problem lasts three sync intervals.

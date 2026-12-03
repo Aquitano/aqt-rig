@@ -3,7 +3,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -41,6 +40,8 @@ func validOS(os OS) bool {
 	return os == Linux || os == Mac || os == Windows
 }
 
+var osNames = []string{string(Linux), string(Mac), string(Windows)}
+
 // Profile is one entry of rig.yaml's profiles: an OS and the folders it includes, in order.
 type Profile struct {
 	OS      OS
@@ -57,76 +58,75 @@ type Profiles struct {
 // LoadProfiles reads the profiles and the defaults in rig.yaml. A repo without rig.yaml has
 // none.
 func LoadProfiles(repo string) (Profiles, error) {
-	profiles := Profiles{Named: map[string]Profile{}, Default: map[OS]string{}}
-	path := filepath.Join(repo, rigFile)
-	if !isFile(path) {
-		return profiles, nil
-	}
-	top, err := readMapping(path, rigKeys...)
-	if err != nil {
-		return Profiles{}, err
-	}
-	named, err := pairs(top["profiles"])
-	if err != nil {
-		return Profiles{}, &Error{path, fmt.Errorf("profiles: %w", err)}
-	}
-	for _, entry := range named {
-		profile, err := readProfile(repo, entry.value)
-		if err != nil {
-			return Profiles{}, &Error{path, fmt.Errorf("profile %s: %w", entry.key, err)}
-		}
-		profiles.Named[entry.key] = profile
-	}
-	defaults, err := pairs(top["default"])
-	if err != nil {
-		return Profiles{}, &Error{path, fmt.Errorf("default: %w", err)}
-	}
-	for _, entry := range defaults {
-		name, err := decode[string](entry.value)
-		if err != nil {
-			return Profiles{}, &Error{path, fmt.Errorf("default %s: %w", entry.key, err)}
-		}
-		os := OS(entry.key)
-		profile, ok := profiles.Named[name]
-		switch {
-		case !validOS(os):
-			return Profiles{}, &Error{path, fmt.Errorf("default: %s is not an OS (linux, mac, windows)", entry.key)}
-		case !ok:
-			return Profiles{}, &Error{path, fmt.Errorf("default %s: no profile is called %s", os, name)}
-		case profile.OS != os:
-			return Profiles{}, &Error{path, fmt.Errorf("default %s: profile %s is for %s", os, name, profile.OS)}
-		}
-		profiles.Default[os] = name
+	var list Errors
+	profiles := readProfiles(repo, &list)
+	if len(list) > 0 {
+		return Profiles{}, list
 	}
 	return profiles, nil
 }
 
-func readProfile(repo string, node *yaml.Node) (Profile, error) {
-	spec, err := sub(node, "os", "include", "vars")
-	if err != nil {
-		return Profile{}, err
+func readProfiles(repo string, list *Errors) Profiles {
+	profiles := Profiles{Named: map[string]Profile{}, Default: map[OS]string{}}
+	path := filepath.Join(repo, rigFile)
+	if !isFile(path) {
+		return profiles
 	}
-	os, err := decode[OS](spec["os"])
-	if err != nil {
-		return Profile{}, fmt.Errorf("os: %w", err)
+	top, p := readMapping(path, list, rigKeys...)
+	for _, entry := range p.in("profiles").pairs(top["profiles"]) {
+		profiles.Named[entry.key] = readProfile(repo, p.in("profile "+entry.key), entry.value)
 	}
-	if !validOS(os) {
-		return Profile{}, fmt.Errorf("os: %q is none of linux, mac, windows", os)
+	readDefaults(p.in("default"), top["default"], profiles)
+	return profiles
+}
+
+// readProfile reads one profile. Its OS is empty when it is missing or none of the OSes.
+func readProfile(repo string, p problems, node *yaml.Node) Profile {
+	spec := p.mapping(node, "os", "include", "vars")
+	var profile Profile
+	if absent(spec["os"]) {
+		p.add(node, "os is missing")
+	} else if os, ok := p.in("os").text(spec["os"]); ok && validOS(OS(os)) {
+		profile.OS = OS(os)
+	} else if ok {
+		p.in("os").add(spec["os"], "%s is none of linux, mac, windows%s", os, Suggest(os, osNames))
 	}
-	includes, err := decode[[]string](spec["include"])
-	if err != nil {
-		return Profile{}, fmt.Errorf("include: %w", err)
+	for _, folder := range p.in("include").items(spec["include"]) {
+		dir := filepath.Join(repo, filepath.FromSlash(folder.text))
+		switch {
+		case !isDir(dir):
+			p.in("include").add(folder.node, "%s does not exist%s", folder.text, Suggest(folder.text, siblings(repo, folder.text)))
+		case !isFile(filepath.Join(dir, configFile)):
+			p.in("include").add(folder.node, "%s has no %s", folder.text, configFile)
+		}
+		profile.Include = append(profile.Include, folder.text)
 	}
-	for _, folder := range includes {
-		if !isFile(filepath.Join(repo, filepath.FromSlash(folder), configFile)) {
-			return Profile{}, fmt.Errorf("include: %s has no %s", folder, configFile)
+	profile.Vars = p.in("vars").stringMap(spec["vars"])
+	return profile
+}
+
+func readDefaults(p problems, node *yaml.Node, profiles Profiles) {
+	names := slices.Sorted(maps.Keys(profiles.Named))
+	for _, entry := range p.pairs(node) {
+		os := OS(entry.key)
+		if !validOS(os) {
+			p.add(entry.keyNode, "%s is not an OS (linux, mac, windows)%s", entry.key, Suggest(entry.key, osNames))
+			continue
+		}
+		name, ok := p.in(entry.key).text(entry.value)
+		if !ok {
+			continue
+		}
+		profile, found := profiles.Named[name]
+		switch {
+		case !found:
+			p.in(entry.key).add(entry.value, "no profile is called %s%s", name, Suggest(name, names))
+		case profile.OS != "" && profile.OS != os:
+			p.in(entry.key).add(entry.value, "profile %s is for %s", name, profile.OS)
+		default:
+			profiles.Default[os] = name
 		}
 	}
-	vars, err := StringMap(spec["vars"])
-	if err != nil {
-		return Profile{}, fmt.Errorf("vars: %w", err)
-	}
-	return Profile{OS: os, Include: includes, Vars: vars}, nil
 }
 
 // Link asks for Target in the home folder to link to Source, a slash path relative to the repo.
@@ -175,32 +175,40 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	}
 	path := filepath.Join(repo, rigFile)
 	if profile == "" {
-		return Plan{}, &Error{path, fmt.Errorf("default names no profile for %s; choose one with aqt-rig init --profile", os)}
+		return Plan{}, &Error{Path: path, Message: fmt.Sprintf("default names no profile for %s; choose one with aqt-rig init --profile", os)}
 	}
 	spec, ok := profiles.Named[profile]
 	if !ok {
 		names := slices.Sorted(maps.Keys(profiles.Named))
-		return Plan{}, &Error{path, fmt.Errorf("unknown profile %s (available: %s)", profile, strings.Join(names, ", "))}
+		return Plan{}, &Error{Path: path, Message: fmt.Sprintf("unknown profile %s (available: %s)%s", profile, strings.Join(names, ", "), Suggest(profile, names))}
 	}
 	if os == "" {
 		os = spec.OS
 	}
 	if spec.OS != os {
-		return Plan{}, &Error{path, fmt.Errorf("profile %s is for %s, not %s", profile, spec.OS, os)}
+		return Plan{}, &Error{Path: path, Message: fmt.Sprintf("profile %s is for %s, not %s", profile, spec.OS, os)}
 	}
-	b := builder{repo: repo, plan: Plan{Profile: profile, OS: os, Vars: spec.Vars}}
-	b.input(path)
+	var list Errors
+	b := newBuilder(repo, &list, profile, spec)
 	for _, folder := range spec.Include {
-		if err := b.include(filepath.Join(repo, filepath.FromSlash(folder))); err != nil {
-			return Plan{}, err
-		}
+		b.add(readFolder(repo, folder, &list))
+	}
+	if len(list) > 0 {
+		return Plan{}, list
 	}
 	return b.plan, nil
 }
 
 type builder struct {
 	repo string
+	list *Errors
 	plan Plan
+}
+
+func newBuilder(repo string, list *Errors, name string, profile Profile) *builder {
+	b := &builder{repo: repo, list: list, plan: Plan{Profile: name, OS: profile.OS, Vars: profile.Vars}}
+	b.input(filepath.Join(repo, rigFile))
+	return b
 }
 
 func (b *builder) input(path string) {
@@ -209,98 +217,25 @@ func (b *builder) input(path string) {
 	}
 }
 
-// include adds a folder's config.yaml. Its paths are relative to that folder, and a
-// target a later folder declares again keeps its place with the later source.
-func (b *builder) include(folder string) error {
-	path := filepath.Join(folder, configFile)
-	b.input(path)
-	part, err := readMapping(path, "clean", "link", "generate", "install", "after-link")
-	if err != nil {
-		return err
-	}
-	clean, err := decode[[]string](part["clean"])
-	if err != nil {
-		return &Error{path, fmt.Errorf("clean: %w", err)}
-	}
-	b.plan.Clean = append(b.plan.Clean, clean...)
-
-	links, err := pairs(part["link"])
-	if err != nil {
-		return &Error{path, fmt.Errorf("link: %w", err)}
-	}
-	for _, entry := range links {
-		source, err := decode[string](entry.value)
+// add merges a folder's config.yaml into the plan. A target a later folder declares again
+// keeps its place with the later source.
+func (b *builder) add(f folderConfig) {
+	b.input(f.path)
+	b.plan.Clean = append(b.plan.Clean, f.clean...)
+	for _, link := range f.links {
+		rel, err := b.fromRepo(link.path)
 		if err != nil {
-			return &Error{path, fmt.Errorf("link %s: %w", entry.key, err)}
+			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %v", link.target, err)
+			continue
 		}
-		rel, err := b.fromRepo(filepath.Join(folder, filepath.FromSlash(source)))
-		if err != nil {
-			return &Error{path, fmt.Errorf("link %s: %w", entry.key, err)}
-		}
-		b.plan.Links = upsert(b.plan.Links, Link{entry.key, rel}, func(l Link) string { return l.Target })
+		b.plan.Links = upsert(b.plan.Links, Link{link.target, rel}, func(l Link) string { return l.Target })
 	}
-
-	templates, err := pairs(part["generate"])
-	if err != nil {
-		return &Error{path, fmt.Errorf("generate: %w", err)}
+	for _, t := range f.templates {
+		b.input(t.path)
+		b.plan.Templates = upsert(b.plan.Templates, Template{t.target, t.path}, func(t Template) string { return t.Target })
 	}
-	for _, entry := range templates {
-		source, err := decode[string](entry.value)
-		if err != nil {
-			return &Error{path, fmt.Errorf("generate %s: %w", entry.key, err)}
-		}
-		file := filepath.Join(folder, filepath.FromSlash(source))
-		b.input(file)
-		b.plan.Templates = upsert(b.plan.Templates, Template{entry.key, file}, func(t Template) string { return t.Target })
-	}
-
-	install, err := readSteps(part["install"], folder)
-	if err != nil {
-		return &Error{path, err}
-	}
-	afterLink, err := readSteps(part["after-link"], folder)
-	if err != nil {
-		return &Error{path, err}
-	}
-	b.plan.Install = append(b.plan.Install, install...)
-	b.plan.AfterLink = append(b.plan.AfterLink, afterLink...)
-	return nil
-}
-
-var errStep = errors.New("a step needs name and run, and may have check")
-
-func readSteps(node *yaml.Node, folder string) ([]Step, error) {
-	if node == nil || node.Tag == "!!null" {
-		return nil, nil
-	}
-	if node.Kind != yaml.SequenceNode {
-		return nil, fmt.Errorf("line %d: expected a list of steps", node.Line)
-	}
-	steps := make([]Step, 0, len(node.Content))
-	for _, itemNode := range node.Content {
-		item, err := asMapping(itemNode)
-		if err != nil {
-			return nil, errStep
-		}
-		fields := map[string]string{}
-		for key, value := range item {
-			if key != "name" && key != "run" && key != "check" {
-				return nil, errStep
-			}
-			text, err := decode[string](value)
-			if err != nil {
-				return nil, errStep
-			}
-			fields[key] = text
-		}
-		_, hasName := fields["name"]
-		_, hasRun := fields["run"]
-		if !hasName || !hasRun {
-			return nil, errStep
-		}
-		steps = append(steps, Step{Name: fields["name"], Run: fields["run"], Check: fields["check"], Dir: folder})
-	}
-	return steps, nil
+	b.plan.Install = append(b.plan.Install, f.install...)
+	b.plan.AfterLink = append(b.plan.AfterLink, f.afterLink...)
 }
 
 // fromRepo turns a path into a slash path relative to the repo, following links as
@@ -345,4 +280,9 @@ func upsert[T any](list []T, item T, key func(T) string) []T {
 func isFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }

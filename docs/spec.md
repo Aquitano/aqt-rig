@@ -24,6 +24,7 @@ aqt-rig diff [<file>] [--exit-code]
 aqt-rig upgrade [--dry-run]
 aqt-rig timer on|off
 aqt-rig secret key | allow [<public-key>] | set <name> | check
+aqt-rig validate [--json]
 ```
 
 Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH`, `--no-color`.
@@ -69,6 +70,17 @@ default: {windows: win, linux: lin}                    # the profile a machine w
 A profile has an `os` (`linux`, `mac` or `windows`), an ordered `include` list of folders, and optional `vars`. An included folder is a slash path from the repo root, nested folders too, that holds a `config.yaml`. Its paths are relative to that folder, and a target a later folder declares again takes the later folder's source. `default` maps an OS to a profile for that OS. Reading the profiles fails when a profile's `os` is none of these, when it includes a folder without `config.yaml`, or when `default` names a profile that does not exist or one for another OS. Sync's steps 0 to 4 read only `sync`, so a broken profile list stops only the `apply` of step 5.
 
 Folder `config.yaml` files hold `install`, `link`, `generate`, `clean` and `after-link`. Install steps install the mise, Brewfile, winget and apt lists.
+
+`rig.yaml` and the folder `config.yaml` files may use YAML anchors, aliases and `<<` merge keys, which `aqt-rig` resolves before it reads a key. A merge follows YAML 1.1: a key the mapping writes itself wins over a merged one, and of several merged mappings the first that has a key wins. A top-level key that starts with `x-` is ignored, so it can hold an anchor that only other keys use:
+
+```yaml
+x-ssh: &ssh {GIT_SIGNING_FORMAT: ssh, GIT_SIGNING_KEY: ~/.ssh/id_ed25519_signing.pub}
+profiles:
+  lin: {os: linux, include: [common, linux], vars: *ssh}
+  devbox: {os: linux, include: [common, linux/devbox], vars: {<<: *ssh, BASH_DEFAULT_TIMEOUT_MS: 600000}}
+```
+
+A problem in a config file names the file and the line, as in `rig.yaml:12: profile lin: os: bsd is none of linux, mac, windows`. A command that reads the config stops at the first problem it finds and says how many more there are, which `aqt-rig validate` lists.
 
 ## `aqt-rig new`
 
@@ -172,6 +184,19 @@ A list of names in the text of `status` and `apply`, such as skills that are not
 Files that wait for values are not one of the cases, however long they wait. A machine that is not meant to decrypt `secrets.sops.json` waits for the shared values for good, so a login line would repeat on every login and teach the owner to ignore `--brief`. The cost is that a `varlock` that stopped working on a machine that only the timer applies shows in the full `status`, in `apply`'s output and in `sync.log`, not in `--brief`.
 
 `--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), apply and upgrade results, skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
+
+## `aqt-rig validate`
+
+Reads the whole config and reports every problem it finds, so an owner or an agent can run it after editing the config. It runs no install check, no git and no scheduler; the only program it starts is `varlock`.
+
+- It reads `rig.yaml`, every profile, and once each the folder `config.yaml` of every folder a profile includes. A repo whose `rig.yaml` is missing or declares no profile has that problem.
+- Each problem is one line, `file:line: message`, with the file as a slash path relative to the repo. A problem about a whole file, such as one that does not parse, has no line. Lines are sorted by file and line.
+- It reports unknown keys; values of the wrong type; a missing profile `os` or step `name` or `run`; a profile `os` that is not an OS; an included folder that does not exist or has no `config.yaml`; a `default` that names a missing profile or a profile for another OS; a link source or a template that does not exist; a template that does not parse; a template variable that nothing defines; and in `skill-profiles.json`, an agent key other than `exclude` and a skill under `requires` that is not a skill folder under `common/agents/skills`.
+- Nothing defines a variable under the rule of `aqt-rig secret check`: for a profile that includes the template, the template needs the name in that profile's OS branch without a default, and the name is not a built-in, not in that profile's `vars` and not declared in `.env.schema`. The problem is on the template's first line that uses the name and lists the profiles that lack it.
+- An unknown key or name close to a known one adds `did you mean <name>?`. Close is an edit distance, counting an insertion, a deletion, a substitution or a swap of two neighbours as one, of at most a quarter of the name's length and at least 1.
+- With a `.env.schema` and `varlock` on the tool path, it runs `varlock load` once in the repo, as `apply` does but without a profile's `vars`, and reports a schema Varlock cannot load and each value that breaks its type, on the line of `.env.local` that sets it, else the line of `.env.schema` that declares it. The message is Varlock's for a public value and only that it is invalid for a sensitive one. A required value that is unset is no problem, as in `secret check`. The names Varlock returns are the declared ones. Without `varlock`, it says on standard error that the values and the template variables went unchecked, and checks the rest. Without `.env.schema`, no name is declared and Varlock does not run.
+- Exit codes: 0 without a problem, 1 with one or more, 2 for wrong usage.
+- `--json` prints a JSON list of problems, each with `file`, `line` (0 for a whole file) and `message`, and `[]` when there is none.
 
 ## `aqt-rig diff`
 

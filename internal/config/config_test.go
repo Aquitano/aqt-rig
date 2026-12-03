@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,26 +98,31 @@ func TestVarsReadAsPythonPrintsThem(t *testing.T) {
 	}
 }
 
-func TestLoadErrorsNameTheFile(t *testing.T) {
+func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 	tests := []struct {
 		name    string
 		file    string
 		text    string
 		profile string
 		os      config.OS
-		keys    []string
+		line    int
+		message string
+		more    bool
 	}{
-		{name: "unknown folder keys", file: "shared/config.yaml", text: "links: {}\nsteps: []\n", profile: "dev", os: config.Linux, keys: []string{"links", "steps"}},
-		{name: "unknown profile keys", file: "rig.yaml", text: "profiles: {dev: {os: linux, includes: [shared]}}\n", profile: "dev", os: config.Linux, keys: []string{"includes"}},
-		{name: "unknown OS", file: "rig.yaml", text: "profiles: {dev: {os: bsd, include: [shared]}}\n", profile: "dev", os: config.Linux},
-		{name: "include without config.yaml", file: "rig.yaml", text: "profiles: {dev: {os: linux, include: [shared, nothing]}}\n", profile: "dev", os: config.Linux},
-		{name: "default names a missing profile", file: "rig.yaml", text: rigProfiles + "  mac: work\n", profile: "dev", os: config.Linux},
-		{name: "default names a profile for another OS", file: "rig.yaml", text: rigProfiles + "  windows: lin\n", profile: "dev", os: config.Linux},
-		{name: "step without run", file: "shared/config.yaml", text: "install: [{name: one}]\n", profile: "dev", os: config.Linux},
-		{name: "step with an unknown key", file: "shared/config.yaml", text: "install: [{name: one, run: x, when: y}]\n", profile: "dev", os: config.Linux},
-		{name: "profile for another OS", file: "rig.yaml", profile: "dev", os: config.Mac},
-		{name: "unknown profile", file: "rig.yaml", profile: "nope", os: config.Linux},
-		{name: "no default for this OS", file: "rig.yaml", profile: "", os: config.Mac},
+		{name: "unknown folder keys", file: "shared/config.yaml", text: "links: {}\nsteps: []\n", profile: "dev", os: config.Linux, line: 1, message: "unknown key links; did you mean link?", more: true},
+		{name: "unknown profile keys", file: "rig.yaml", text: "profiles: {dev: {os: linux, includes: [shared]}}\n", profile: "dev", os: config.Linux, line: 1, message: "profile dev: unknown key includes; did you mean include?"},
+		{name: "unknown OS", file: "rig.yaml", text: "profiles:\n  dev: {os: bsd, include: [shared]}\n", profile: "dev", os: config.Linux, line: 2, message: "profile dev: os: bsd is none of linux, mac, windows"},
+		{name: "include without folder", file: "rig.yaml", text: "profiles: {dev: {os: linux, include: [shared, linx]}}\n", profile: "dev", os: config.Linux, line: 1, message: "profile dev: include: linx does not exist; did you mean linux?"},
+		{name: "default names a missing profile", file: "rig.yaml", text: rigProfiles + "  mac: work\n", profile: "dev", os: config.Linux, line: 6, message: "default: mac: no profile is called work"},
+		{name: "default names a profile for another OS", file: "rig.yaml", text: rigProfiles + "  windows: lin\n", profile: "dev", os: config.Linux, line: 6, message: "default: windows: profile lin is for linux"},
+		{name: "step without run", file: "shared/config.yaml", text: "install:\n  - {name: one}\n", profile: "dev", os: config.Linux, line: 2, message: "install: run is missing"},
+		{name: "step with an unknown key", file: "shared/config.yaml", text: "install: [{name: one, run: x, when: y}]\n", profile: "dev", os: config.Linux, line: 1, message: "install: unknown key when"},
+		{name: "not YAML", file: "shared/config.yaml", text: "link: {a: b\n", profile: "dev", os: config.Linux, line: 2, message: "did not find expected ',' or '}'"},
+		{name: "merge of a single value", file: "rig.yaml", text: "x-a: &a 1\nprofiles:\n  dev: {os: linux, include: [shared], vars: {<<: *a}}\n", profile: "dev", os: config.Linux, line: 3, message: "<< takes a mapping or a list of mappings"},
+		{name: "a key that overrides a merged one", file: "shared/config.yaml", text: "x-step: &step {name: one, run: x, when: y}\ninstall:\n  - <<: *step\n    when: z\n", profile: "dev", os: config.Linux, line: 4, message: "install: unknown key when"},
+		{name: "profile for another OS", file: "rig.yaml", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
+		{name: "unknown profile", file: "rig.yaml", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
+		{name: "no default for this OS", file: "rig.yaml", profile: "", os: config.Mac, message: "default names no profile for mac; choose one with aqt-rig init --profile"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -129,14 +135,51 @@ func TestLoadErrorsNameTheFile(t *testing.T) {
 			if !errors.As(err, &configErr) {
 				t.Fatalf("error = %v, want a *config.Error", err)
 			}
-			if wantPath := filepath.Join(root, filepath.FromSlash(test.file)); configErr.Path != wantPath {
-				t.Errorf("path = %s, want %s", configErr.Path, wantPath)
+			want := config.Error{Path: filepath.Join(root, filepath.FromSlash(test.file)), Line: test.line, Message: test.message}
+			if *configErr != want {
+				t.Errorf("error = %+v, want %+v", *configErr, want)
 			}
-			var unknown *config.UnknownKeysError
-			if test.keys != nil && (!errors.As(err, &unknown) || !reflect.DeepEqual(unknown.Keys, test.keys)) {
-				t.Errorf("error = %v, want unknown keys %v", err, test.keys)
+			if more := strings.Contains(err.Error(), "aqt-rig validate lists them"); more != test.more {
+				t.Errorf("error = %v, more problems: %v, want %v", err, more, test.more)
 			}
 		})
+	}
+}
+
+// Two profiles share their signing vars through an anchor that an x- key holds, one of them
+// through a merge key whose own vars win.
+func TestAnchorsAndMergeKeys(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", `x-ssh: &ssh
+  GIT_SIGNING_FORMAT: ssh
+  GIT_SIGNING_KEY: ~/.ssh/signing.pub
+x-folders: &folders [shared, linux]
+profiles:
+  lin: {os: linux, include: *folders, vars: *ssh}
+  devbox:
+    os: linux
+    include: *folders
+    vars:
+      <<: *ssh
+      GIT_SIGNING_KEY: ~/.ssh/devbox.pub
+      TIMEOUT: 600000
+`)
+	want := map[string]map[string]string{
+		"lin":    {"GIT_SIGNING_FORMAT": "ssh", "GIT_SIGNING_KEY": "~/.ssh/signing.pub"},
+		"devbox": {"GIT_SIGNING_FORMAT": "ssh", "GIT_SIGNING_KEY": "~/.ssh/devbox.pub", "TIMEOUT": "600000"},
+	}
+	for profile, vars := range want {
+		plan, err := config.Load(root, profile, config.Linux)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(plan.Vars, vars) || len(plan.Links) != 3 {
+			t.Errorf("%s: vars %v, links %v; want vars %v", profile, plan.Vars, plan.Links, vars)
+		}
+	}
+	write(t, root, "rig.yaml", "profiles:\n  lin: &lin {os: linux, include: [linux], vars: {<<: *lin}}\n")
+	if _, err := config.Load(root, "lin", config.Linux); err == nil {
+		t.Error("an anchor that holds an alias to itself was accepted")
 	}
 }
 
@@ -199,6 +242,13 @@ func TestLoadRig(t *testing.T) {
 		if _, err := config.LoadRig(root); err == nil {
 			t.Errorf("%q was accepted", text)
 		}
+	}
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "rig.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if rig, err := config.LoadRig(folder); err == nil {
+		t.Errorf("a folder called rig.yaml read as %+v", rig)
 	}
 }
 
