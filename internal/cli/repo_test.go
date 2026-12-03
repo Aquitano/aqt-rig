@@ -96,6 +96,9 @@ func TestInitProfileWithoutANameListsTheProfiles(t *testing.T) {
 	if _, err := os.Stat(config.MachineFile(f.home)); err == nil {
 		t.Error("init went on after --profile took another flag as its name")
 	}
+	if f.expect(1, "init", "--profile=-work", "--no-timer"); !strings.Contains(f.err.String(), "unknown profile -work") {
+		t.Errorf("a name given with = that starts with a dash printed:\n%s", f.err.String())
+	}
 }
 
 func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {

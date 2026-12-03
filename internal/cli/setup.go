@@ -35,8 +35,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Set this machine up from the config repository and turn the timer on",
 		Args: func(cmd *cobra.Command, args []string) error {
 			// pflag takes the flag after a bare --profile as its name, and that flag's value as an argument.
-			if strings.HasPrefix(profile, "-") {
-				return fmt.Errorf("--profile needs a name, and got %s, which is another flag", profile)
+			if name, _, _ := strings.Cut(profile, "="); strings.HasPrefix(name, "--") && cmd.Flag(name[2:]) != nil {
+				return fmt.Errorf("--profile needs a name, and got %s, which is another flag", name)
 			}
 			return cobra.MaximumNArgs(1)(cmd, args)
 		},
