@@ -335,7 +335,10 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 func execute(env Env, o Outcome) error {
 	if o.Write {
 		dest := config.ExpandHome(o.Target, env.Home)
-		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) && approved(env, dest, found) {
+		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) {
+			if !approved(env, dest, found) {
+				return fmt.Errorf("%s is in the way and was not part of the yes", found)
+			}
 			if err := links.Remove(dest, found); err != nil {
 				return err
 			}

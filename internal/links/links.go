@@ -266,7 +266,7 @@ func Execute(entries []Entry, replace bool) []Result {
 				break
 			}
 			result.Replaced = true
-			result.Err = errors.Join(Remove(e.Path, e.Found), link(e))
+			result.Err = replaceWithLink(e)
 		case RemoveDead, RemoveStale:
 			result.Err = os.Remove(e.Path)
 		}
@@ -286,6 +286,20 @@ func Remove(path string, found Found) error {
 	case Nothing:
 	}
 	return nil
+}
+
+// replaceWithLink makes the link beside what is in the way before removing it, so a link that
+// cannot be made leaves what was there in place.
+func replaceWithLink(e Entry) error {
+	staged := filepath.Join(filepath.Dir(e.Path), "."+filepath.Base(e.Path)+".aqt-rig-new")
+	_ = os.Remove(staged)
+	if err := Make(staged, e.Source); err != nil {
+		return err
+	}
+	if err := Remove(e.Path, e.Found); err != nil {
+		return errors.Join(err, os.Remove(staged))
+	}
+	return os.Rename(staged, e.Path)
 }
 
 func link(e Entry) error {
