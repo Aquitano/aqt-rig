@@ -161,7 +161,6 @@ func undefined(plans map[string]config.Plan, declared []string) config.Errors {
 			}
 			_, missing, err := template.Render(text, defined, nil)
 			if err != nil {
-				list = append(list, &config.Error{Path: t.Path, Message: err.Error()})
 				continue
 			}
 			for _, name := range missing {

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/Aquitano/aqt-rig/internal/template"
 )
 
 // folderConfig is one folder's config.yaml.
@@ -136,7 +138,7 @@ func siblings(base, written string) []string {
 
 // Check reads rig.yaml, every profile, and once each the config.yaml of every folder a profile
 // includes. It returns the plan of each profile whose OS is known, and every problem it found,
-// link sources and templates that do not exist included.
+// link sources and templates that do not exist and templates that do not parse included.
 func Check(repo string) (map[string]Plan, Errors) {
 	var list Errors
 	readRig(repo, &list)
@@ -179,6 +181,12 @@ func checkSources(f folderConfig, list *Errors) {
 	for _, t := range f.templates {
 		if !isFile(t.path) {
 			p.at(t.line, "generate: %s: %s does not exist%s", t.target, t.written, Suggest(t.written, siblings(dir, t.written)))
+			continue
+		}
+		if text, err := template.ReadFile(t.path); err == nil {
+			if _, _, err := template.Render(text, nil, nil); err != nil {
+				*list = append(*list, &Error{Path: t.path, Message: err.Error()})
+			}
 		}
 	}
 }

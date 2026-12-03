@@ -103,6 +103,28 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 	}
 }
 
+// The base template is broken but extra overrides its target, and Varlock may be missing.
+func TestValidateChecksTheSyntaxOfEveryTemplate(t *testing.T) {
+	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), env: map[string]string{"PATH": t.TempDir(), "USER": "tester"}}
+	if err := os.CopyFS(f.repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "rig.yaml", "profiles: {lin: {os: linux, include: [base, extra]}}\ndefault: {linux: lin}\n")
+	f.write(f.repo, "base/gitconfig.template", "{{ if os == \"mac\" }}\n[user]\n")
+	f.write(f.repo, "extra/config.yaml", "generate: {~/.gitconfig: gitconfig.template, ~/.other: other.template}\n")
+	f.write(f.repo, "extra/gitconfig.template", "[user]\n")
+	f.write(f.repo, "extra/other.template", "{{ end }}\n")
+	f.run("--repo", f.repo, "validate")
+	for _, want := range []string{
+		"base/gitconfig.template: template syntax: unclosed if block\n",
+		"extra/other.template: template syntax: line 1: end without if\n",
+	} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("printed:\n%s\nwant it to hold %q", f.out.String(), want)
+		}
+	}
+}
+
 func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 	needVarlock(t)
 	f := brokenExample(t)
