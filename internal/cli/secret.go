@@ -174,6 +174,9 @@ func printCheck(p printer, r secrets.Report) {
 	for _, u := range r.Undefined {
 		p.line(apply.Fail, "profile", u.Profile+": templates use "+joinNames(u.Names)+", which nothing defines")
 	}
+	for _, name := range slices.Sorted(maps.Keys(r.Rules)) {
+		p.line(apply.Fail, "schema", name+": "+r.Rules[name])
+	}
 	for _, name := range slices.Sorted(maps.Keys(r.Broken)) {
 		p.line(apply.Fail, "value", name+": "+r.Broken[name])
 	}

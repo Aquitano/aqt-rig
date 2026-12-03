@@ -310,3 +310,15 @@ func TestSOPSSettingsFromTheShellDoNotChooseTheKeys(t *testing.T) {
 		t.Errorf("encrypted for %d keys", len(doc.SOPS.Age))
 	}
 }
+
+func TestCheckFailsOnARuleVarlockCannotApply(t *testing.T) {
+	needTools(t)
+	tools := newTools(t)
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base]}}\n")
+	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "{}\n")
+	write(t, filepath.Join(tools.Repo, secrets.Schema), schema+"# @type=numbr\nTIMEOUT_MS=\n")
+	report, err := tools.Check(context.Background())
+	if err != nil || !report.Failed() || report.Rules["TIMEOUT_MS"] != "unknown data type: numbr" || len(report.Rules) != 1 {
+		t.Errorf("report %+v, %v", report, err)
+	}
+}

@@ -19,7 +19,10 @@ import (
 type Report struct {
 	Undeclared []string
 	Undefined  []Undefined
-	Broken     map[string]string
+	// Rules are Varlock's errors for declared names that no stored value caused, such as an
+	// unknown type or a default that breaks its type.
+	Rules  map[string]string
+	Broken map[string]string
 	// Problems are what kept Varlock from reading values this machine can decrypt.
 	Problems  []string
 	Unchecked string
@@ -33,7 +36,7 @@ type Undefined struct {
 
 // Failed says whether the report holds a problem.
 func (r Report) Failed() bool {
-	return len(r.Undeclared)+len(r.Undefined)+len(r.Broken)+len(r.Problems) > 0
+	return len(r.Undeclared)+len(r.Undefined)+len(r.Rules)+len(r.Broken)+len(r.Problems) > 0
 }
 
 // Check compares the names the repo uses with the names it declares, and the values with their
@@ -56,6 +59,14 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 	for _, name := range stored {
 		if !slices.Contains(loaded.Names, name) {
 			report.Undeclared = append(report.Undeclared, name)
+		}
+	}
+	for name, problem := range loaded.Broken {
+		if problem != required && !slices.Contains(stored, name) {
+			if report.Rules == nil {
+				report.Rules = map[string]string{}
+			}
+			report.Rules[name] = problem
 		}
 	}
 	if report.Undefined, err = undefined(t.Repo, loaded.Names); err != nil {
