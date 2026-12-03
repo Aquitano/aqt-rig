@@ -15,7 +15,8 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>] [--config yaml|ts] [--runtime-install auto|ask|never] [--secrets sops|none]
+aqt-rig new [<dir>] [--config ts|yaml] [--lock committed|local] [--runtime-install auto|ask|never]
+            [--secrets sops|none] [--agents claude,agents,opencode,codex] [--pre-push=false] [--workflow] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
 aqt-rig sync [--dry-run] [--no-push]
@@ -314,7 +315,29 @@ The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool 
 
 Writes the example config repository from `examples/config-repo` into `<dir>`, or into the checkout `init` would use, and runs `git init` there on the `sync.branch` of its `rig.yaml`. It refuses a folder that exists and is not empty. It commits nothing: the first commit and the remote are the owner's, and `init` takes over from there. Until the owner adds a remote, the repo is local only, and `sync` keeps it that way without complaint.
 
-At a terminal it asks, for each of these without a flag, whether to write the profiles in TypeScript or YAML, for TypeScript whether mise may install the runtime (`runtime.install`), and whether shared values come from SOPS or nowhere; without a terminal it takes `ts`, `auto` and `sops`. TypeScript writes `examples/config-repo-ts`, whose `rig.lock.yaml` is committed, so the new repo applies before any runtime is installed. `none` leaves the `@setValuesBulk` header out of `.env.schema`.
+It asks these questions at a terminal, in this order, each one only when its flag is not given and the earlier answers make it matter. Each has a default, and pressing Enter through all of them writes a repo that validates and applies:
+
+| Question | Flag | Default | Asked when |
+|---|---|---|---|
+| Config format: TypeScript or YAML | `--config ts\|yaml` | `ts` | always |
+| Where the built config lives | `--lock committed\|local` | `committed` | TypeScript |
+| May mise install the runtime | `--runtime-install auto\|ask\|never` | `auto` | TypeScript |
+| Where shared secrets come from: SOPS or nowhere | `--secrets sops\|none` | `sops` | always |
+| Which agents get the shared skills | `--agents claude,agents,opencode,codex` | `claude,agents` | always |
+| A pre-push hook that refuses a stale lock file | `--pre-push=true\|false` | `true` | TypeScript with `lock: committed` |
+| A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
+
+Without a terminal no question is asked and the flags and defaults decide; `--yes` does the same at a terminal. The form is drawn with `huh`, which draws its menu even when standard input is not a terminal, so `new` checks for a terminal itself, as every other question does. A flag that is not for the chosen format, such as `--lock` with `--config yaml`, is wrong usage.
+
+What each answer writes:
+
+- `ts` writes `examples/config-repo-ts`, `yaml` writes `examples/config-repo`.
+- `local` adds `lock: local` to `rig.yaml`, and writes no `rig.lock.yaml`, no `.gitattributes` and no hook setting; the first `apply` or `init` builds `.rig/rig.lock.yaml`, so that machine needs the runtime then. `committed` ships the example's `rig.lock.yaml`, built for the chosen agents, so the new repo applies before any runtime is installed.
+- `runtime.install` is written into `rig.yaml`.
+- `none` leaves the `@setValuesBulk` header out of `.env.schema`.
+- The agents are the `skills.agents` block of `rig.ts` or `rig.yaml`: `claude` and `agents` in their default folders, `opencode` with `dir: ~/.config/opencode/skills`, and `codex` with `dir: ~/.codex/skills`. No agent leaves the block empty, so no skill is linked. With `lock: committed`, `new` writes the lock file for the agents in Go, since the change to `rig.ts` is one whose result it knows; it runs no JavaScript.
+- The pre-push hook is `hooks: {pre-push: true}` in `rig.yaml`, which the example has; `false` writes `pre-push: false`.
+- The workflow is `.github/workflows/aqt-rig.yml`, which runs on every push and pull request on `ubuntu-latest`. It downloads the release of the aqt-rig that ran `new`, `aqt-rig_<version>_linux_amd64.tar.gz` from the GitHub release `v<version>`, checks it against the release's `checksums.txt`, and runs `aqt-rig build --check`, `aqt-rig build`, `aqt-rig validate` and `mise exec -- tsc --noEmit` after `jdx/mise-action` installed the repo's `mise.toml`. `build` comes before `validate` and `tsc`, since it writes `.rig/aqt-rig.ts` for `tsc`, and with `lock: local` the lock file `validate` reads. A YAML repo's workflow runs `aqt-rig validate` alone. A build that is not a release, such as `dev` or a version with a suffix, has no release to download, so `new` does not offer the workflow and refuses `--workflow`.
 
 ## `aqt-rig init`
 
