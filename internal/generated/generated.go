@@ -102,6 +102,8 @@ type Outcome struct {
 	IfReplaced *Outcome
 	// Found is what was at the target: a link that the file replaces, or what is in the way.
 	Found links.Found
+	// Moved is where a folder that was in the way went.
+	Moved string
 	Err   error
 }
 
@@ -362,7 +364,7 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 	done := make([]Outcome, 0, len(outcomes))
 	for _, o := range outcomes {
 		if o.Err == nil {
-			o.Err = execute(env, o)
+			o.Moved, o.Err = execute(env, o)
 		}
 		var blocked *inTheWayError
 		if errors.As(o.Err, &blocked) {
@@ -381,29 +383,29 @@ type inTheWayError struct{ found links.Found }
 
 func (e *inTheWayError) Error() string { return e.found.String() + " is in the way" }
 
-func execute(env Env, o Outcome) error {
+func execute(env Env, o Outcome) (moved string, err error) {
 	if o.Write {
 		dest := config.ExpandHome(o.Target, env.Home)
 		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) {
 			if !approved(env, dest, found) {
-				return &inTheWayError{found}
+				return "", &inTheWayError{found}
 			}
 			// The rename into place replaces a link to a file, and a failed write leaves it.
 			// Only a folder, or a link to one, has to go first.
 			if info, err := os.Stat(dest); err == nil && info.IsDir() {
-				if err := links.Remove(dest, found); err != nil {
-					return err
+				if moved, err = links.SetAside(dest, found, dest+".pre-aqt-rig"); err != nil {
+					return "", err
 				}
 			}
 		}
 		if err := writeFile(dest, []byte(o.Content)); err != nil {
-			return err
+			return moved, err
 		}
 	}
 	if o.SetBase {
-		return env.Store.SetBase(o.Name, o.Base, o.Secret)
+		return moved, env.Store.SetBase(o.Name, o.Base, o.Secret)
 	}
-	return nil
+	return moved, nil
 }
 
 // Names lists the values the files' templates use, in any branch. A template that cannot be

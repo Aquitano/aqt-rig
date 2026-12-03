@@ -322,35 +322,50 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	}
 }
 
-// confirmer answers every question with yes and keeps them.
-func TestTheQuestionNamesEveryRealFolderAYesDeletes(t *testing.T) {
+func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
-	skillNames := []string{"alpha", "beta", "gamma", "delta", "epsilon"}
-	for _, name := range skillNames {
-		m.write("common/agents/skills/"+name+"/SKILL.md", "# "+name+"\n")
-		if err := os.MkdirAll(filepath.Join(m.home, ".claude", "skills", name), 0o755); err != nil {
+	m.write("common/agents/skills/alpha/SKILL.md", "# alpha\n")
+	m.commitAll()
+	for path, text := range map[string]string{
+		".tool.conf":                    "mine\n",
+		".tool.conf.pre-aqt-rig":        "older\n",
+		".claude/skills/alpha/notes.md": "my notes\n",
+	} {
+		path = filepath.Join(m.home, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	m.commitAll()
 	env := m.env("main")
-	no := &confirmer{}
-	env.Prompter = no
+	yes := &confirmer{}
+	env.Prompter = yes
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(no.asked) != 1 {
-		t.Fatalf("questions: %q", no.asked)
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "Replacing moves 2 real files and folders aside to a .pre-aqt-rig path: ~/.tool.conf (a real file), ~/.claude/skills/alpha (a real folder).") {
+		t.Errorf("questions: %q", yes.asked)
 	}
-	_, deletes, _ := strings.Cut(no.asked[0], "Replacing deletes")
-	for _, name := range skillNames {
-		if !strings.Contains(deletes, "~/.claude/skills/"+name+" (a real folder)") {
-			t.Errorf("%s is not named among what a yes deletes: %q", name, no.asked[0])
+	for path, want := range map[string]string{
+		".tool.conf":                                "tool\n",
+		".tool.conf.pre-aqt-rig":                    "older\n",
+		".tool.conf.pre-aqt-rig-2":                  "mine\n",
+		".claude/skills/alpha/SKILL.md":             "# alpha\n",
+		".claude/skills.pre-aqt-rig/alpha/notes.md": "my notes\n",
+	} {
+		if got := m.read(path); got != want {
+			t.Errorf("~/%s reads %q, want %q", path, got, want)
 		}
+	}
+	if !m.printed("~/.tool.conf: a real file was in the way, replaced with a link; it moved to ~/.tool.conf.pre-aqt-rig-2") || !m.printed("claude: 1 in the way moved to ~/.claude/skills.pre-aqt-rig") {
+		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
 }
 
+// confirmer answers every question with yes and keeps them.
 type confirmer struct{ asked []string }
 
 func (c *confirmer) ReadLine(context.Context, string) (string, error) { return "", io.EOF }
@@ -418,11 +433,14 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(yes.asked) != 1 || !strings.HasPrefix(yes.asked[0], "9 paths are in the way: ~/.agents/skills/delta (a real folder), ") || !strings.Contains(yes.asked[0], "deletes 1 real file or folder: ~/.agents/skills/delta (a real folder).") {
+	if len(yes.asked) != 1 || !strings.HasPrefix(yes.asked[0], "9 paths are in the way: ~/.agents/skills/delta (a real folder), ") || !strings.Contains(yes.asked[0], "Replacing moves 1 real file or folder aside to a .pre-aqt-rig path: ~/.agents/skills/delta (a real folder).") {
 		t.Errorf("questions: %q", yes.asked)
 	}
 	if m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" || m.read(".agents/skills/delta/SKILL.md") != "# delta\n" {
 		t.Error("what was in the way was not replaced")
+	}
+	if info, err := os.Stat(filepath.Join(m.home, ".agents", "skills.pre-aqt-rig", "delta")); err != nil || !info.IsDir() {
+		t.Errorf("the real folder delta did not move aside: %v", err)
 	}
 	if after := snapshot(t, old); !reflect.DeepEqual(before, after) {
 		t.Error("replacing the links changed the folder they pointed into")

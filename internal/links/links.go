@@ -24,7 +24,8 @@ const (
 	// Relink replaces a link aqt-rig recorded, a dead link, or a link into the repo.
 	Relink
 	// InTheWay is anything else where a link should go: a link to somewhere else, a real file
-	// or a real folder. It is replaced only when someone at a terminal says so.
+	// or a real folder. It is replaced only when someone says so, and a real file or folder
+	// moves aside to Backup.
 	InTheWay
 	// SourceMissing is a link whose source does not exist in the repo.
 	SourceMissing
@@ -35,10 +36,12 @@ const (
 )
 
 // Want asks for a link at Path, shown to people as Target, to Source, a slash path in the repo.
+// Backup is where a real file or folder in the way moves; empty means Path with .pre-aqt-rig added.
 type Want struct {
 	Target string
 	Path   string
 	Source string
+	Backup string
 }
 
 type Entry struct {
@@ -49,7 +52,8 @@ type Entry struct {
 	// Source is absolute. Removals have none.
 	Source string
 	// Found is what is in the way, for InTheWay.
-	Found Found
+	Found  Found
+	Backup string
 }
 
 // Kind is what Inspect finds at a path.
@@ -156,7 +160,10 @@ func Plan(in Input) []Entry {
 	}
 	recorded := recordedPaths(in.Recorded)
 	for _, want := range in.Want {
-		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source))}
+		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source)), Backup: want.Backup}
+		if e.Backup == "" {
+			e.Backup = e.Path + ".pre-aqt-rig"
+		}
 		e.Action, e.Found = decide(want, e.Source, repo, recorded)
 		add(e)
 	}
@@ -213,10 +220,11 @@ func display(path, home string) string {
 }
 
 // Result is an entry after execution. Replaced is set when someone agreed to replace what was
-// in the way.
+// in the way, and Moved to where a real file or folder that was in the way went.
 type Result struct {
 	Entry
 	Replaced bool
+	Moved    string
 	Err      error
 }
 
@@ -267,7 +275,7 @@ func Execute(entries []Entry, replace bool) []Result {
 				break
 			}
 			result.Replaced = true
-			result.Err = replaceWithLink(e)
+			result.Moved, result.Err = replaceWithLink(e)
 		case RemoveDead, RemoveStale:
 			result.Err = os.Remove(e.Path)
 		}
@@ -276,30 +284,48 @@ func Execute(entries []Entry, replace bool) []Result {
 	return results
 }
 
-// Remove deletes what was found at path: a link itself, never what it points to, or a real file
-// or folder with everything in it.
-func Remove(path string, found Found) error {
+// SetAside clears path of what was found there. A link is removed, never what it points to. A
+// real file or folder moves to backup, or to backup with -2, -3 and so on added when that is
+// taken, and SetAside returns where it went.
+func SetAside(path string, found Found, backup string) (string, error) {
 	switch found.Kind {
 	case RealFile, RealFolder:
-		return os.RemoveAll(path)
+		moved := backup
+		for n := 2; Exists(moved); n++ {
+			moved = fmt.Sprintf("%s-%d", backup, n)
+		}
+		if err := os.MkdirAll(filepath.Dir(moved), 0o750); err != nil {
+			return "", err
+		}
+		if err := os.Rename(path, moved); err != nil {
+			return "", err
+		}
+		return moved, nil
 	case Replaceable, OtherLink:
-		return os.Remove(path)
+		return "", os.Remove(path)
 	case Nothing:
 	}
-	return nil
+	return "", nil
 }
 
-// replaceWithLink makes the link beside what is in the way before removing it, so a link that
-// cannot be made leaves what was there in place.
-func replaceWithLink(e Entry) error {
+// replaceWithLink makes the link beside what is in the way before setting that aside, so a link
+// that cannot be made leaves what was there in place.
+func replaceWithLink(e Entry) (string, error) {
 	staged := filepath.Join(filepath.Dir(e.Path), fmt.Sprintf(".%s.aqt-rig-%d", filepath.Base(e.Path), time.Now().UnixNano()))
 	if err := Make(staged, e.Source); err != nil {
-		return err
+		return "", err
 	}
-	if err := Remove(e.Path, e.Found); err != nil {
-		return errors.Join(err, os.Remove(staged))
+	moved, err := SetAside(e.Path, e.Found, e.Backup)
+	if err != nil {
+		return "", errors.Join(err, os.Remove(staged))
 	}
-	return os.Rename(staged, e.Path)
+	if err := os.Rename(staged, e.Path); err != nil {
+		if moved != "" {
+			err = errors.Join(err, os.Rename(moved, e.Path))
+		}
+		return "", errors.Join(err, os.Remove(staged))
+	}
+	return moved, nil
 }
 
 func link(e Entry) error {
