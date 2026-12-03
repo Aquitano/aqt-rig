@@ -933,3 +933,17 @@ func TestAnAgentTheConfigNoLongerNamesLosesItsSkillLinksAndNothingElse(t *testin
 		t.Errorf("claude lost its link: %v", err)
 	}
 }
+
+func TestNothingIsRetiredWhenTheSkillsAreRefused(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	rig, err := os.ReadFile(filepath.Join(m.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.write("rig.yaml", strings.Replace(string(rig), "skills: {agents: {agents: {}, claude: {}}}", "skills: {source: elsewhere, agents: {claude: {}}}", 1))
+	_, _ = apply.Run(context.Background(), m.env("main"), apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
+		t.Errorf("a refused skills phase retired a folder: %v", err)
+	}
+}

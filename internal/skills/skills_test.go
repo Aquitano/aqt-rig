@@ -5,12 +5,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/skills"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 type fixture struct {
@@ -292,5 +294,38 @@ func TestAgentFoldersNestedButForCaseMeetWhereCaseIsIgnored(t *testing.T) {
 	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/Skills"}, {Name: "b", Dir: "~/skills/inner"}}
 	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil {
 		t.Error("MakePlan accepted nested agent folders that differ only in case")
+	}
+}
+
+func TestARetiredFolderThatIsALinkIsNotCleaned(t *testing.T) {
+	f := setup(t)
+	elsewhere := t.TempDir()
+	if err := os.Symlink(filepath.Join(f.source, "alpha"), filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	retired := filepath.Join(f.home, ".old")
+	if err := os.Symlink(elsewhere, retired); err != nil {
+		t.Fatal(err)
+	}
+	before := &state.SkillLayout{Source: links.Canonical(f.source), Dirs: []string{retired}}
+	errs := skills.Retire(before, f.plan(t), f.home, f.repo)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
+		t.Errorf("Retire = %v", errs)
+	}
+	if _, err := os.Lstat(filepath.Join(elsewhere, "alpha")); err != nil {
+		t.Errorf("a link behind a retired folder that is a link was removed: %v", err)
+	}
+}
+
+func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
+	f := setup(t)
+	mkdir(t, filepath.Join(f.home, ".claude"))
+	blocked := filepath.Join(f.home, ".claude", "skills")
+	if err := os.Symlink(t.TempDir(), blocked); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	layout := f.plan(t).Layout(f.repo)
+	if slices.ContainsFunc(layout.Dirs, func(d string) bool { return links.SamePath(d, blocked) }) {
+		t.Errorf("layout %v holds the blocked agent's folder", layout.Dirs)
 	}
 }

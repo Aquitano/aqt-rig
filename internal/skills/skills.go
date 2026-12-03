@@ -245,10 +245,14 @@ func resolved(path string) string {
 }
 
 // Layout is where the plan links skills from and into.
+// Layout is where the plan links skills from and into. An agent whose folder is blocked gets no
+// link, so it is not part of it.
 func (p Plan) Layout(repo string) state.SkillLayout {
 	layout := state.SkillLayout{Source: links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source)))}
 	for _, agent := range p.Agents {
-		layout.Dirs = append(layout.Dirs, agent.Dir)
+		if !agent.Blocked {
+			layout.Dirs = append(layout.Dirs, agent.Dir)
+		}
 	}
 	return layout
 }
@@ -257,7 +261,7 @@ func (p Plan) Layout(repo string) state.SkillLayout {
 // folder that is no agent's any more, every link shaped like aqt-rig's into the old or the new
 // source, and in an agent's folder, those into an old source. Nothing else in such a folder is
 // touched. Without an earlier layout nothing is removed.
-func Retire(before *state.SkillLayout, plan Plan, repo string) []error {
+func Retire(before *state.SkillLayout, plan Plan, home, repo string) []error {
 	if before == nil {
 		return nil
 	}
@@ -269,12 +273,24 @@ func Retire(before *state.SkillLayout, plan Plan, repo string) []error {
 	var errs []error
 	for _, dir := range before.Dirs {
 		from := sources
-		if !slices.ContainsFunc(now.Dirs, func(d string) bool { return links.SamePath(d, dir) }) {
+		if !slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
 			from = []string{before.Source, now.Source}
+			if !safeToClean(home, dir) {
+				errs = append(errs, fmt.Errorf("skills: %s was an agent's folder and is not cleaned: it or the folder above it is a link, or it leads out of the home folder", dir))
+				continue
+			}
 		}
 		errs = append(errs, removeShaped(dir, from)...)
 	}
 	return errs
+}
+
+// safeToClean says whether a folder aqt-rig no longer manages may still be cleaned: it is inside
+// the home folder, and neither it nor the folder above it is a link.
+func safeToClean(home, dir string) bool {
+	_, dirIsLink := links.Target(dir)
+	_, parentIsLink := links.Target(filepath.Dir(dir))
+	return !dirIsLink && !parentIsLink && insideHome(home, dir)
 }
 
 // removeShaped removes the links in dir that are named after the skill folder they point to in
