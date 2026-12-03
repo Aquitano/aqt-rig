@@ -235,7 +235,7 @@ fi
 exit "$code"
 ```
 
-A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push, and so does one too old to have the `hook` command, which exits 2 for wrong usage. aqt-rig knows its own hook by the second line, and replaces a hook of its own whose text differs, such as an older version's.
+A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push, and so does one too old to have the `hook` command, which exits 2 for wrong usage. aqt-rig knows its own hook by the second line, and replaces a hook of its own whose text differs, such as an older version's. It never follows a link: a `pre-push` that is a link, even one that leads nowhere or to aqt-rig's own text, is someone else's, a new hook is created only where nothing is, and the hooks folder counts as inside the git folder only after the links in both paths are resolved.
 
 - A `pre-push` aqt-rig did not write stays as it is, and the command says so with the line to add: `.git/hooks/pre-push is not aqt-rig's, so it stays; to check pushes, add this line to it before anything reads standard input: aqt-rig hook pre-push "$@" || exit 1`. With `core.hooksPath` naming a folder outside the git folder, such as a committed `.githooks`, aqt-rig writes nothing there and gives the same line for that folder's `pre-push`.
 - With the setting off, or with `lock: local`, they remove aqt-rig's own hook and nothing else.

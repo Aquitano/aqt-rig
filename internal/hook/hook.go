@@ -119,11 +119,26 @@ func Ensure(ctx context.Context, repo string, want bool) (Result, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Result{}, fmt.Errorf("create %s: %w", dir, err)
 	}
-	//nolint:gosec // git runs a hook only when it is executable.
-	if err := os.WriteFile(path, []byte(Script), 0o755); err != nil {
+	if err := write(path, found == none); err != nil {
 		return Result{}, fmt.Errorf("write %s: %w", path, err)
 	}
 	return Result{Installed, path}, nil
+}
+
+// write writes the hook. A new one is created only where nothing is, so it never follows a link
+// that appeared meanwhile; an older hook of aqt-rig's is a regular file it replaces.
+func write(path string, create bool) error {
+	flags := os.O_WRONLY | os.O_TRUNC
+	if create {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	}
+	//nolint:gosec // git runs a hook only when it is executable.
+	file, err := os.OpenFile(path, flags, 0o755)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(Script)
+	return errors.Join(err, file.Close())
 }
 
 // existing is what is at the hook's path.
@@ -137,7 +152,13 @@ const (
 	foreign
 )
 
+// inspect never follows a link: a pre-push that is a link, even to aqt-rig's own text or to
+// nothing, is someone else's.
 func inspect(path string) (existing, error) {
+	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return foreign, nil
+	}
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -169,9 +190,31 @@ func hooksDir(ctx context.Context, repo string) (dir string, inside bool, err er
 	if err != nil {
 		return "", false, err
 	}
-	rel, err := filepath.Rel(gitDir, dir)
+	realDir, err := resolve(dir)
+	if err != nil {
+		return "", false, err
+	}
+	realGitDir, err := resolve(gitDir)
+	if err != nil {
+		return "", false, err
+	}
+	rel, err := filepath.Rel(realGitDir, realDir)
 	inside = err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	return dir, inside, nil
+}
+
+// resolve follows the links in path, also when its last parts do not exist yet.
+func resolve(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return resolved, err
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path, nil
+	}
+	realParent, err := resolve(parent)
+	return filepath.Join(realParent, filepath.Base(path)), err
 }
 
 // zero is the object name git gives a ref that does not exist on one side of a push, in either
