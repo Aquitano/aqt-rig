@@ -138,9 +138,17 @@ func (t text) waiting(w Waiting, noCommit bool) {
 	add(w.CopiedSkills, "in skills copied from other repos")
 	add(w.OutsideSkills, "outside skills")
 	add(w.OwnSkillsStaged, "in own skills with staged changes")
-	add(w.OwnSkillsQuiet, "in own skills changed within the quiet period, the next sync after it commits them")
+	if noCommit {
+		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period")
+	} else {
+		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period, the next sync after it commits them")
+	}
 	if n := len(w.OwnSkillsReady); n > 0 {
-		parts = append(parts, fmt.Sprintf("%s ready, the next sync commits %s", strings.Join(w.OwnSkillsReady, ", "), pick(n == 1, "it", "them")))
+		ready := strings.Join(w.OwnSkillsReady, ", ") + " ready"
+		if !noCommit {
+			ready += ", the next sync commits " + pick(n == 1, "it", "them")
+		}
+		parts = append(parts, ready)
 	}
 	if len(parts) == 0 {
 		t.line("waiting", "nothing")
