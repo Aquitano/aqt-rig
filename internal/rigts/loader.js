@@ -11,6 +11,7 @@ stripTypeScriptTypes("const loaded: boolean = true;");
 
 const [repo, entryURL] = process.argv.slice(2);
 const stdout = process.stdout;
+const RealBuffer = Buffer;
 const MODULE = Symbol.for("aqt-rig.module");
 const RIG = Symbol.for("aqt-rig.rig");
 
@@ -45,7 +46,7 @@ registerHooks({
     const path = new URL(url).pathname;
     const format = /\.(ts|mts)$/.test(path) ? "module-typescript" : /\.(js|mjs)$/.test(path) ? "module" : context.format;
     const result = nextLoad(url, { ...context, format });
-    loaded.set(url, result.source == null ? null : Buffer.from(result.source).toString("base64"));
+    loaded.set(url, result.source == null ? null : RealBuffer.from(result.source).toString("base64"));
     return result;
   },
 });
@@ -66,25 +67,7 @@ globalThis.Date = replaceConstructor(RealDate, function Date(...args) {
 Date.now = refuse("read the clock (Date.now())");
 Date.parse = RealDate.parse;
 Date.UTC = RealDate.UTC;
-const environment = refuse("read the environment or the machine", "; declare a value that differs per machine in .env.schema and use it in a template");
-for (const name of ["process", "navigator"]) {
-  Object.defineProperty(globalThis, name, { get: environment, configurable: true });
-}
-for (const target of [performance, Object.getPrototypeOf(performance)]) {
-  Object.defineProperty(target, "now", { value: refuse("read the clock (performance.now())"), configurable: true });
-  Object.defineProperty(target, "timeOrigin", { get: refuse("read the clock (performance.timeOrigin)"), configurable: true });
-}
-Atomics.wait = refuse("wait for time to pass (Atomics.wait)");
-Atomics.waitAsync = refuse("wait for time to pass (Atomics.waitAsync)");
 Math.random = refuse("use Math.random()");
-Object.defineProperty(globalThis, "crypto", { get: refuse("use crypto"), configurable: true });
-for (const name of ["fetch", "WebSocket", "EventSource"]) globalThis[name] = refuse("use the network");
-for (const name of ["setTimeout", "setInterval", "setImmediate"]) {
-  globalThis[name] = refuse(`wait for time to pass (${name})`);
-}
-for (const name of ["WeakRef", "FinalizationRegistry"]) {
-  globalThis[name] = refuse(`depend on when memory is collected (${name})`);
-}
 
 // Intl and the toLocale methods default to the machine's locale and time zone, which Node on
 // Windows reads from the system rather than the environment. Every default becomes en-US and UTC.
@@ -122,6 +105,50 @@ for (const [proto, names, zoned, at = 0] of localeMethods) {
   }
 }
 for (const name of ["log", "info", "debug", "dir", "table"]) console[name] = console.error;
+
+// A list of what to refuse is never complete: an Event carries a timestamp, a Buffer can hold
+// memory nobody wrote, and Node adds globals with every release. So everything on the global
+// object that is not plain JavaScript from this list is taken away, the known ones with the
+// reason.
+const PLAIN = new Set([
+  "globalThis", "Infinity", "NaN", "undefined", "eval", "isFinite", "isNaN", "parseFloat", "parseInt",
+  "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "unescape",
+  "Object", "Function", "Boolean", "Symbol", "Number", "BigInt", "Math", "Date", "String", "RegExp", "JSON",
+  "Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError",
+  "SuppressedError", "DisposableStack", "AsyncDisposableStack",
+  "Array", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
+  "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView",
+  "Map", "Set", "WeakMap", "WeakSet", "Promise", "Proxy", "Reflect", "Iterator", "Intl",
+  "console", "structuredClone", "queueMicrotask", "TextEncoder", "TextDecoder", "URL", "URLSearchParams", "atob", "btoa",
+]);
+const machine = ["read the environment or the machine", "; declare a value that differs per machine in .env.schema and use it in a template"];
+const KNOWN = {
+  process: machine,
+  navigator: machine,
+  performance: ["read the clock (performance)"],
+  Atomics: ["wait for time to pass (Atomics)"],
+  crypto: ["use crypto"],
+  fetch: ["use the network"],
+  WebSocket: ["use the network"],
+  EventSource: ["use the network"],
+  setTimeout: ["wait for time to pass (setTimeout)"],
+  setInterval: ["wait for time to pass (setInterval)"],
+  setImmediate: ["wait for time to pass (setImmediate)"],
+  WeakRef: ["depend on when memory is collected (WeakRef)"],
+  FinalizationRegistry: ["depend on when memory is collected (FinalizationRegistry)"],
+};
+const others = Object.getOwnPropertyNames(globalThis).filter((name) => !PLAIN.has(name));
+// Node loads some globals when they are first touched, and they need other globals while they
+// load, so each is touched once before any is taken away.
+for (const name of others) {
+  try {
+    void globalThis[name];
+  } catch {}
+}
+for (const name of others) {
+  const [what, hint] = KNOWN[name] ?? [`use ${name}`, ", which is not part of the plain JavaScript a config needs"];
+  Object.defineProperty(globalThis, name, { get: refuse(what, hint), configurable: true });
+}
 
 function relative(url) {
   return decodeURIComponent(url.slice(repo.length));
