@@ -475,3 +475,43 @@ func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
 		t.Errorf("apply --dry-run:\n%s", out)
 	}
 }
+
+// An apply someone runs builds a stale lock file again before it reads it. It needs mise and
+// Deno, so it runs only with AQT_RIG_TEST_DENO=1.
+func TestApplyBuildsAStaleLockFileAgain(t *testing.T) {
+	if os.Getenv("AQT_RIG_TEST_DENO") != "1" {
+		t.Skip("set AQT_RIG_TEST_DENO=1 to run rig.ts with Deno through mise")
+	}
+	f := setup(t)
+	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+		f.env[name] = os.Getenv(name)
+	}
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts")
+	f.writeIn(dir, "base/inputrc", "set editing-mode vi\n")
+	f.writeIn(dir, "base/rig.ts", `import { module } from "../.rig/aqt-rig.ts";
+
+export const base = module(import.meta, {
+  link: { "~/.editorconfig": "editorconfig", "~/.inputrc": "inputrc" },
+});
+`)
+	out := f.expect(0, "--repo", dir, "apply", "--dry-run")
+	for _, want := range []string{
+		"rig.lock.yaml was stale (base/rig.ts changed since it was generated); built it again from rig.ts, commit it",
+		"~/.inputrc: would be created",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("apply --dry-run does not say %q:\n%s", want, out)
+		}
+	}
+	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
+		t.Errorf("lock file after apply: %v %v", status, err)
+	}
+}
+
+func (f *fixture) writeIn(dir, path, text string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(path)), []byte(text), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
