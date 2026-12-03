@@ -541,8 +541,14 @@ func (r *run) apply() error {
 	r.print(apply.Info, "apply", "runs, "+why)
 	env := r.env.Apply
 	if env.Profile == "" {
-		// A profile that cannot be chosen leaves it empty, and apply saves why it stopped.
-		env.Profile, _ = config.ChooseProfile(config.Machine{}, env.Repo, env.OS)
+		// A config that does not load leaves the profile empty, and apply saves why it stopped.
+		// Anything else, such as a profile.local that cannot be read, stops the apply here.
+		profile, err := config.ChooseProfile(config.Machine{}, env.Repo, env.OS)
+		var broken *config.Error
+		if err != nil && !errors.As(err, &broken) {
+			return err
+		}
+		env.Profile = profile
 	}
 	report, err := apply.Run(r.ctx, env, apply.Options{Unattended: true})
 	r.result.Apply = report.Saved
