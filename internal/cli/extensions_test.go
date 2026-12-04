@@ -220,4 +220,7 @@ func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
 	if got := f.events(); got != "" {
 		t.Errorf("an extension ran while another run holds them: %q", got)
 	}
+	if s := f.extensionsStatus(dir); s.Extensions.Commit != "" {
+		t.Errorf("extensions were installed while another run holds them: %+v", s.Extensions)
+	}
 }

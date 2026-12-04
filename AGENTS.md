@@ -36,7 +36,7 @@ internal/sync      the sync rules
 internal/status    collecting the status and rendering it
 internal/upgrade   package upgrades
 internal/report    sending the status to the URL fleet.yaml names, after init, sync, apply and upgrade
-internal/extensions installing a TypeScript repo's extensions from HEAD and running them after the report
+internal/extensions installing a TypeScript repo's extensions from HEAD and running them before the report
 internal/timer     systemd, launchd and Task Scheduler
 internal/command   starting programs: the tool path, a deadline that ends the whole process tree, one error type; the Runner tests replace
 internal/lock      one run at a time

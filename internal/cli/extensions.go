@@ -21,37 +21,46 @@ import (
 func (g *globals) afterRun(ctx context.Context, sys *System, events []report.Event, source report.Source, say apply.Printer) {
 	if sys.Getenv(extensions.EventVariable) == "" {
 		// Like the report, extensions observe how an interrupted run ended; their own limit bounds them.
-		g.runExtensions(context.WithoutCancel(ctx), sys, events, say)
+		if held := g.runExtensions(context.WithoutCancel(ctx), sys, events, say); held != nil {
+			// Held until the report is sent, so no other run's extensions land in it.
+			defer func() { _ = held.Release() }()
+		}
 	}
 	g.sendReport(ctx, sys, events[0], source, say)
 }
 
-// runExtensions installs the extensions of the commit the remembered checkout is on, when they
-// are not installed yet, and runs what is installed with the status as status collects it, so they
-// run whatever state the config and the working tree are in. A command on another repo neither
-// installs nor runs any, since this machine has one install, and fleet.yaml can turn them off.
-// While another run installs or runs extensions, this one skips them.
-func (g *globals) runExtensions(ctx context.Context, sys *System, events []report.Event, say apply.Printer) {
-	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
+// runExtensions installs and runs the extensions of the remembered checkout under the extensions
+// lock, and returns the lock still held, or nil when it ran none. A command on another repo
+// neither installs nor runs any, since this machine has one install, and fleet.yaml can turn them
+// off. While another run installs or runs extensions, this one skips them.
+func (g *globals) runExtensions(ctx context.Context, sys *System, events []report.Event, say apply.Printer) *lock.Lock {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
-		return
+		return nil
 	}
 	repo, ok := g.reportedCheckout(sys, remembered)
 	if fleet, _ := config.LoadFleet(sys.Home); !ok || fleet.ExtensionsOff {
-		return
+		return nil
 	}
 	store := state.Open(sys.Home)
 	held, err := lock.Take(extensions.LockFile(store))
-	if errors.Is(err, lock.ErrHeld) {
+	switch {
+	case errors.Is(err, lock.ErrHeld):
 		say(apply.Info, "extension", "another aqt-rig run is running the extensions; this run skips them")
-		return
+		return nil
+	case err != nil:
+		say(apply.Fail, "extension", err.Error())
+		return nil
 	}
-	if err != nil {
-		failed(err)
-		return
-	}
-	defer func() { _ = held.Release() }()
+	g.installAndRun(ctx, sys, store, repo, remembered, events, say)
+	return held
+}
+
+// installAndRun installs the extensions of the commit repo is on, when they are not installed
+// yet, and runs what is installed with the status as status collects it, so they run whatever
+// state the config and the working tree are in.
+func (g *globals) installAndRun(ctx context.Context, sys *System, store state.Store, repo string, remembered config.Machine, events []report.Event, say apply.Printer) {
+	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
 	if config.HasRig(repo) {
 		if err := extensions.Install(ctx, store, repo); err != nil {
 			failed(err)
