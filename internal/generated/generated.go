@@ -81,8 +81,9 @@ func Files(plan config.Plan) []File {
 	for _, t := range plan.Templates {
 		files = append(files, File{Target: t.Target, Name: OutputName(t.Target), Template: t.Path})
 	}
-	// Again until no name is shared, since a suffixed name may be another target's plain name.
-	for {
+	// Again until no name is shared, since a suffixed name may be another target's plain name,
+	// with the round in the hash, since two targets may share a suffix.
+	for round := 0; ; round++ {
 		shared := map[string]int{}
 		for _, file := range files {
 			shared[file.Name]++
@@ -92,7 +93,7 @@ func Files(plan config.Plan) []File {
 		}
 		for i, file := range files {
 			if shared[file.Name] > 1 {
-				sum := sha256.Sum256([]byte(file.Target))
+				sum := sha256.Sum256(fmt.Appendf(nil, "%d:%s", round, file.Target))
 				files[i].Name += "-" + hex.EncodeToString(sum[:4])
 			}
 		}
@@ -395,7 +396,7 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 }
 
 // writeFile writes through a temporary file renamed into place; tests make it fail.
-var writeFile = state.WriteFile
+var writeFile = state.ReplaceFile
 
 // inTheWayError is something found in the way at write time that the yes did not cover.
 type inTheWayError struct{ found links.Found }

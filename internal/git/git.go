@@ -660,6 +660,12 @@ func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[
 	return r.ReadAt(ctx, rev, regular)
 }
 
+// InIndex says whether the index holds path.
+func (r Repo) InIndex(ctx context.Context, path string) bool {
+	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":"+path)
+	return err == nil && index != ""
+}
+
 // IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.
 func (r Repo) IndexMatchesHead(ctx context.Context, path string) bool {
 	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":"+path)

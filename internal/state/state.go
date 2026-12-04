@@ -343,9 +343,19 @@ func (s Store) secretPath(name string) string {
 }
 
 // WriteFile replaces a file atomically: it writes a temporary file beside it and renames that
-// into place, so the file is never cut short. Missing folders are created with mode 0700. A file
-// that is replaced keeps its mode, and a new one gets 0600.
+// into place, so the file is never cut short. Missing folders are created with mode 0700, and
+// the file has mode 0600.
 func WriteFile(path string, data []byte) error {
+	return write(path, data, false)
+}
+
+// ReplaceFile is WriteFile for a file that is the owner's: one that is replaced keeps its mode,
+// so a script stays executable, and a new one gets 0600.
+func ReplaceFile(path string, data []byte) error {
+	return write(path, data, true)
+}
+
+func write(path string, data []byte, keepMode bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -354,7 +364,7 @@ func WriteFile(path string, data []byte) error {
 		return err
 	}
 	_, writeErr := temp.Write(data)
-	if info, err := os.Stat(path); writeErr == nil && err == nil && info.Mode().IsRegular() {
+	if info, err := os.Stat(path); keepMode && writeErr == nil && err == nil && info.Mode().IsRegular() {
 		writeErr = temp.Chmod(info.Mode().Perm())
 	}
 	closeErr := temp.Close()
