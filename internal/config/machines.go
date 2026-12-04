@@ -65,11 +65,10 @@ func readAssignments(repo string, list *Errors) []assignment {
 		if err := CheckID(e.key); err != nil {
 			own.add(e.keyNode, "%v", err)
 		}
-		profile, ok := own.in(e.key).text(e.value)
-		if !ok && len(a.problems) == 0 {
-			continue
+		a.profile, _ = own.in(e.key).text(e.value)
+		if a.profile == "" && len(a.problems) == 0 {
+			own.in(e.key).add(e.keyNode, "names no profile")
 		}
-		a.profile = profile
 		seen[e.key] = len(found)
 		found = append(found, a)
 	}

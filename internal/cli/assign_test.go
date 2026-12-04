@@ -212,3 +212,23 @@ func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
 		t.Errorf("apply on the machine whose id is repeated:\n%s", f.err.String())
 	}
 }
+
+// An entry of machines.yaml without a profile stops the machine it names, rather than letting it
+// fall back to the profile it remembers, and validate lists it.
+func TestAnEntryWithoutAProfileStopsItsMachine(t *testing.T) {
+	f := setup(t)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.repo, "machines.yaml", "m-7f3a:\nm-91bc: main\n")
+
+	f.expect(1, "--repo", f.repo, "apply")
+	if !strings.Contains(f.err.String(), "machines.yaml:1: m-7f3a: names no profile") {
+		t.Errorf("apply with an empty entry:\n%s", f.err.String())
+	}
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "machines.yaml:1: m-7f3a: names no profile") {
+		t.Errorf("validate with an empty entry:\n%s", out)
+	}
+
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-91bc\n")
+	f.expect(0, "--repo", f.repo, "apply")
+}
