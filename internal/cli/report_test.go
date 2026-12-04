@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -136,6 +137,21 @@ func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
 
 	f.expect(1, "--repo", f.repo, "apply", "--dry-run")
 	h.last(t, 2)
+}
+
+// A machine whose checkout lost its rig.yaml still reports, and the status says so.
+func TestASyncThatFindsNoRepoStillReports(t *testing.T) {
+	f := setup(t)
+	h := newHub(t)
+	f.reportingTo(h)
+	if err := os.Remove(filepath.Join(f.repo, "rig.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
+	f.expect(1, "sync")
+	if body := reportOf(t, h.last(t, 1).body); !strings.Contains(body.Files.Error, "has no rig.yaml") {
+		t.Errorf("report after a sync that found no repo: %+v", body)
+	}
 }
 
 // A report that fails is one line and a status line, and changes no exit code.

@@ -49,11 +49,11 @@ func (g *globals) postStatus(ctx context.Context, sys *System, remembered config
 	if sys.HTTP == nil {
 		return errNoHTTP
 	}
-	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
-	if err != nil {
-		return err
+	repo := config.RepoPath("", "", remembered, sys.Home)
+	if found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home); err == nil {
+		repo = found.Path
 	}
-	env, err := statusEnv(sys, found.Path, rememberedFor(remembered, found.Path, sys.Home), false)
+	env, err := statusEnv(sys, repo, rememberedFor(remembered, repo, sys.Home), false)
 	if err != nil {
 		return err
 	}
