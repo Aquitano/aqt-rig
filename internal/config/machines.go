@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is part
@@ -55,6 +57,12 @@ func readAssignments(repo string, list *Errors) []assignment {
 	seen := map[string]int{}
 	var found []assignment
 	for _, e := range p.pairs(top) {
+		if e.keyNode.Kind != yaml.ScalarNode || e.keyNode.Anchor != "" || e.value.Anchor != "" {
+			a := assignment{line: e.keyNode.Line}
+			problems{path: path, list: &a.problems}.add(e.keyNode, "%s: an entry is a machine id and a profile, with no anchor or alias", e.key)
+			found = append(found, a)
+			continue
+		}
 		if i, ok := seen[e.key]; ok {
 			first := &found[i]
 			problems{path: path, list: &first.problems}.add(e.keyNode, "%s is assigned again; line %d assigns it too", e.key, first.line)

@@ -213,6 +213,24 @@ func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
 	}
 }
 
+// An alias used as a key names no machine, so it neither assigns that machine a profile nor
+// repeats its id; validate lists it.
+func TestAnAliasInMachinesYAMLAssignsNoMachine(t *testing.T) {
+	f := setup(t)
+	withLabProfile(f)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.repo, "machines.yaml", "other: &m-7f3a main\n*m-7f3a: lab\n")
+
+	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.Contains(out, "profile  main on") {
+		t.Errorf("apply took the alias for an assignment:\n%s", out)
+	}
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "machines.yaml:1: other: an entry is a machine id and a profile, with no anchor or alias") ||
+		!strings.Contains(out, "machines.yaml:2: m-7f3a: an entry is a machine id and a profile, with no anchor or alias") {
+		t.Errorf("validate does not list the anchor and the alias:\n%s", out)
+	}
+}
+
 // An entry of machines.yaml without a profile stops the machine it names, rather than letting it
 // fall back to the profile it remembers, and validate lists it.
 func TestAnEntryWithoutAProfileStopsItsMachine(t *testing.T) {
