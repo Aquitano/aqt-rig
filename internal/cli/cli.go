@@ -269,7 +269,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				defer g.afterRun(cmd.Context(), sys, report.Apply, report.Manual, p.line)
+				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
 			}
 			m, stop, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)

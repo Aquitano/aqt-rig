@@ -404,7 +404,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			busy := false
 			defer func() {
 				if !dryRun && !busy {
-					g.afterRun(cmd.Context(), sys, report.Upgrade, report.Manual, p.line)
+					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
 				}
 			}()
 			m, err := g.machine(sys)

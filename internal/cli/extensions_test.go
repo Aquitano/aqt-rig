@@ -113,7 +113,7 @@ func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
 func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 	f, dir := tsRepo(t, "fail", "throw Object.assign(new Error(\"boom\"), { code: \"E_BOOM\" });\n", "record", recorder)
 	out := f.expect(0, "--repo", dir, "apply")
-	if !strings.Contains(out, "extension fail failed: exit status 1: Error: boom") {
+	if !strings.Contains(out, "extension fail failed after apply: exit status 1: Error: boom") {
 		t.Errorf("apply with a failing extension:\n%s", out)
 	}
 	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension fail failed after apply, just now: exit status 1: Error: boom") {
@@ -150,5 +150,36 @@ func TestAMissingRuntimeFailsTheExtensionsWithoutRunningNode(t *testing.T) {
 	s := f.extensionsStatus(dir)
 	if len(s.Extensions.Failed) != 1 || !strings.Contains(s.Extensions.Failed[0].Error, "node@26.14.0 is not installed") {
 		t.Errorf("status --json: %+v", s.Extensions)
+	}
+}
+
+// A sync the timer started that also upgraded runs the extensions for sync, then for upgrade.
+func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	rig, err := os.ReadFile(filepath.Join(dir, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(dir, "rig.yaml", strings.Replace(string(rig), "managers: [mise, brew-formulae]", "managers: []", 1))
+	f.git(dir, "commit", "-qam", "upgrade no package manager")
+	f.machine = newFakeMachine()
+	f.expect(0, "--repo", dir, "sync", "--scheduled")
+	if got, want := f.events(), "sync ok\nupgrade ok\n"; got != want {
+		t.Errorf("events.log = %q, want %q", got, want)
+	}
+}
+
+// The report goes out after the extensions, so it carries the failures of the run it follows.
+func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
+	f, dir := tsRepo(t, "fail", "process.exit(2);\n")
+	h := newHub(t)
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "report: {url: '"+h.endpoint+"'}\n")
+	f.expect(0, "--repo", dir, "apply")
+	var body extensionsJSON
+	if err := json.Unmarshal(h.last(t, 1).body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Extensions.Failed) != 1 || body.Extensions.Failed[0].Name != "fail" {
+		t.Errorf("the report after a failing extension: %+v", body.Extensions)
 	}
 }

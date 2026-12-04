@@ -196,7 +196,8 @@ type Env struct {
 	Environ []string
 	Stdout  io.Writer
 	Stderr  io.Writer
-	Event   report.Event
+	// Events are the commands the run was, in order: a sync that also upgraded was two.
+	Events []report.Event
 	// Status is what status --json prints, which an extension reads on standard input.
 	Status []byte
 	Now    func() time.Time
@@ -204,8 +205,8 @@ type Env struct {
 	Node func(context.Context, config.Runtime) (string, error)
 }
 
-// Run runs each installed extension in name order, saves the ones that failed in the state in
-// place of the last run's, and returns them. Its error is a state or an install it could not read.
+// Run runs each installed extension in name order, once for each event, saves the ones that
+// failed in the state in place of the last run's, and returns them. Its error is a state or an install it could not read.
 func Run(ctx context.Context, env Env) ([]state.ExtensionFailure, error) {
 	st, err := env.Store.Load()
 	if err != nil || st.Extensions == nil {
@@ -220,13 +221,15 @@ func Run(ctx context.Context, env Env) ([]state.ExtensionFailure, error) {
 	var failed []state.ExtensionFailure
 	if len(names) > 0 {
 		node, nodeErr := env.Node(ctx, installed.Runtime)
-		for _, name := range names {
-			err := nodeErr
-			if err == nil {
-				err = env.run(ctx, node, filepath.Join(dir, config.ExtensionsDir, name))
-			}
-			if err != nil {
-				failed = append(failed, state.ExtensionFailure{Name: name, Event: env.Event, Error: oneLine(err.Error()), At: env.Now()})
+		for _, event := range env.Events {
+			for _, name := range names {
+				err := nodeErr
+				if err == nil {
+					err = env.run(ctx, node, event, filepath.Join(dir, config.ExtensionsDir, name))
+				}
+				if err != nil {
+					failed = append(failed, state.ExtensionFailure{Name: name, Event: event, Error: oneLine(err.Error()), At: env.Now()})
+				}
 			}
 		}
 	}
@@ -254,7 +257,7 @@ func extensionNames(dir string) ([]string, error) {
 	return names, nil
 }
 
-func (env Env) run(ctx context.Context, node, dir string) error {
+func (env Env) run(ctx context.Context, node string, event report.Event, dir string) error {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "--disable-warning=ExperimentalWarning", Entry)
@@ -267,7 +270,7 @@ func (env Env) run(ctx context.Context, node, dir string) error {
 		"PATH":        command.ToolPath(env.Home, env.Getenv),
 		"HOME":        env.Home,
 		"DOTFILES":    env.Repo,
-		EventVariable: string(env.Event),
+		EventVariable: string(event),
 	})
 	err := command.Exec(ctx, cmd)
 	switch {

@@ -33,10 +33,11 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			p := g.printer(sys)
 			say := p.line
 			busy := false
+			events := []report.Event{report.Sync}
 			var log io.WriteCloser
 			defer func() {
 				if !opts.DryRun && !busy {
-					g.afterRun(cmd.Context(), sys, report.Sync, reportSource(scheduled), say)
+					g.afterRun(cmd.Context(), sys, events, reportSource(scheduled), say)
 				}
 				if log != nil {
 					_ = log.Close()
@@ -71,7 +72,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			}
 			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
-				upgradeWhenDue(cmd.Context(), sys, m, say, opts.DryRun)
+				if upgradeWhenDue(cmd.Context(), sys, m, say, opts.DryRun) {
+					events = append(events, report.Upgrade)
+				}
 			}
 			return end
 		},
@@ -118,34 +121,39 @@ func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) erro
 }
 
 // upgradeWhenDue runs the upgrade an unattended sync owes when none ran here or the last one is
-// at least `upgrade.every` old. What goes wrong is said in lines and never changes sync's exit
-// code; another upgrade holding the lock is no failure.
-func upgradeWhenDue(ctx context.Context, sys *System, m machine, say apply.Printer, dryRun bool) {
+// at least `upgrade.every` old, and says whether one ran. What goes wrong is said in lines and
+// never changes sync's exit code; another upgrade holding the lock is no failure.
+func upgradeWhenDue(ctx context.Context, sys *System, m machine, say apply.Printer, dryRun bool) bool {
 	failed := func(err error) { say(apply.Fail, "upgrade", "failed: "+err.Error()) }
 	rig, err := config.LoadRig(m.repo)
 	if err != nil {
 		failed(err)
-		return
+		return false
 	}
 	due, err := upgrade.History{Store: state.Open(sys.Home)}.Due(rig.Upgrade.Every, sys.Now())
 	switch {
 	case err != nil:
 		failed(err)
-		return
+		return false
 	case dryRun:
 		say(apply.Info, "upgrade", pick(due, "due, the timer's next sync runs it", "not due"))
-		return
+		return false
 	case !due:
-		return
+		return false
 	}
 	env, err := upgradeEnv(sys, rig, say)
 	if err != nil {
 		failed(err)
-		return
+		return false
 	}
-	if _, err := upgrade.Run(ctx, env, false); err != nil && !errors.Is(err, upgrade.ErrBusy) {
+	_, err = upgrade.Run(ctx, env, false)
+	switch {
+	case errors.Is(err, upgrade.ErrBusy):
+		return false
+	case err != nil:
 		failed(err)
 	}
+	return true
 }
 
 // openLog opens the sync log for appending. A log over a megabyte becomes sync.log.1 first.

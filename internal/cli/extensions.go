@@ -12,25 +12,26 @@ import (
 )
 
 // afterRun follows every sync, apply and upgrade that is not a dry run and did not find its lock
-// held: the report, then the extensions. What goes wrong is said in lines and changes no exit
-// code. An aqt-rig that an extension started runs no extensions.
-func (g *globals) afterRun(ctx context.Context, sys *System, event report.Event, source report.Source, say apply.Printer) {
-	g.sendReport(ctx, sys, event, source, say)
+// held: the extensions, once for each of events, then one report for the first, so the report
+// says how the extensions went. A sync that also upgraded is the events sync and upgrade. What
+// goes wrong is said in lines and changes no exit code. An aqt-rig that an extension started runs
+// no extensions.
+func (g *globals) afterRun(ctx context.Context, sys *System, events []report.Event, source report.Source, say apply.Printer) {
 	if sys.Getenv(extensions.EventVariable) == "" {
 		// Like the report, extensions observe how an interrupted run ended; their own limit bounds them.
-		g.runExtensions(context.WithoutCancel(ctx), sys, event, say)
+		g.runExtensions(context.WithoutCancel(ctx), sys, events, say)
 	}
+	g.sendReport(ctx, sys, events[0], source, say)
 }
 
 // runExtensions installs the extensions of the commit the remembered checkout is on, when they
 // are not installed yet, and runs what is installed with the status as status collects it, so they
 // run whatever state the config and the working tree are in. A command on another repo neither
 // installs nor runs any, since this machine has one install.
-func (g *globals) runExtensions(ctx context.Context, sys *System, event report.Event, say apply.Printer) {
+func (g *globals) runExtensions(ctx context.Context, sys *System, events []report.Event, say apply.Printer) {
 	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
-		failed(err)
 		return
 	}
 	repo, ok := g.reportedCheckout(sys, remembered)
@@ -60,13 +61,13 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, event report.E
 	}
 	failures, err := extensions.Run(ctx, extensions.Env{
 		Store: store, Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ,
-		Stdout: sys.Stdout, Stderr: sys.Stderr, Event: event, Status: body, Now: sys.Now,
+		Stdout: sys.Stdout, Stderr: sys.Stderr, Events: events, Status: body, Now: sys.Now,
 		Node: func(ctx context.Context, want config.Runtime) (string, error) {
 			return runtimeFor(ctx, sys, g.printer(sys)).NodeBinary(ctx, want)
 		},
 	})
 	for _, f := range failures {
-		say(apply.Fail, "extension", f.Name+" failed: "+f.Error)
+		say(apply.Fail, "extension", f.Name+" failed after "+string(f.Event)+": "+f.Error)
 	}
 	if err != nil {
 		failed(err)
