@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -258,14 +259,10 @@ func LockInputs(repo string) []string {
 // and modules, and the files it read with their content. Profiles and modules are sorted by
 // name, and the same input gives the same bytes on every OS.
 func RenderLock(runtime string, files map[string][]byte, evaluated []byte) ([]byte, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(evaluated, &doc); err != nil {
-		return nil, fmt.Errorf("read what %s evaluated to: %w", EntryFile, err)
+	top, err := evaluatedMapping(evaluated)
+	if err != nil {
+		return nil, err
 	}
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s evaluated to no mapping", EntryFile)
-	}
-	top := doc.Content[0]
 	body := &yaml.Node{Kind: yaml.MappingNode}
 	if profiles := lookup(top, "profiles"); profiles != nil {
 		for _, profile := range sortedPairs(profiles) {
@@ -315,6 +312,25 @@ func RenderLock(runtime string, files map[string][]byte, evaluated []byte) ([]by
 	fmt.Fprintf(&out, "  output: %s\n", shortHash(bodyText))
 	out.Write(bodyText)
 	return []byte(out.String()), nil
+}
+
+// evaluatedMapping reads the JSON the runner printed, or the YAML RelockAgents passes.
+func evaluatedMapping(evaluated []byte) (*yaml.Node, error) {
+	// JSON.stringify leaves U+2028 and U+2029 raw, which YAML reads as line breaks; escaped, they
+	// are the same characters in JSON and YAML alike. In YAML outside double quotes the escape
+	// would be literal text.
+	if json.Valid(evaluated) {
+		evaluated = bytes.ReplaceAll(evaluated, []byte("\u2028"), []byte(`\u2028`))
+		evaluated = bytes.ReplaceAll(evaluated, []byte("\u2029"), []byte(`\u2029`))
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(evaluated, &doc); err != nil {
+		return nil, fmt.Errorf("read what %s evaluated to: %w", EntryFile, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s evaluated to no mapping", EntryFile)
+	}
+	return doc.Content[0], nil
 }
 
 // moduleKeys are the keys of a module, in the order the lock file writes them.
