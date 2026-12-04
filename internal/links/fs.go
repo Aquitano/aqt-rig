@@ -49,23 +49,65 @@ func SamePath(a, b string) bool {
 	return a == b
 }
 
-// ErrInRepo is a path that a link in a folder above it leads into the repo, so whatever aqt-rig
-// makes there would change the repo. The config check misses it when the targets are written
-// differently, such as one with ~ and one as an absolute path.
-var ErrInRepo = errors.New("a link in a folder above it leads into the repo, so it would be made in the repo; link the folder or the files in it, not both")
+// ErrInRepo is a path in the repo, most often one a link in a folder above it leads there, which
+// the config check misses when targets are written differently, such as one with ~ and one as an
+// absolute path. aqt-rig makes nothing there, since it would change the repo.
+var ErrInRepo = errors.New("it lies in the repo, which aqt-rig never writes to; link the folder or the files in it, not both")
 
-// InRepo says whether the nearest folder of path that exists resolves into repo.
+// InRepo says whether the folder path is made in lies in repo, compared as files rather than as
+// spellings, so case and the links on the way to either do not matter.
 func InRepo(path, repo string) bool {
-	repo = Canonical(repo)
-	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			rel, err := filepath.Rel(repo, resolved)
-			return err == nil && (rel == "." || filepath.IsLocal(rel))
+	repoInfo, err := os.Stat(repo)
+	if err != nil {
+		return false
+	}
+	for dir := physicalFolder(path); ; dir = filepath.Dir(dir) {
+		if info, err := os.Stat(dir); err == nil && os.SameFile(info, repoInfo) {
+			return true
 		}
 		if filepath.Dir(dir) == dir {
 			return false
 		}
 	}
+}
+
+// physicalFolder is the folder that opening path reaches for its last name, up to the first name
+// that does not exist yet. It follows each link and junction name by name and applies .. after
+// it, as the system does, where cleaning path first would apply .. to the link's own name.
+func physicalFolder(path string) string {
+	if !filepath.IsAbs(path) {
+		if wd, err := os.Getwd(); err == nil {
+			path = wd + string(filepath.Separator) + path
+		}
+	}
+	split := func(p string) (string, []string) {
+		volume := filepath.VolumeName(p)
+		return volume + string(filepath.Separator), strings.FieldsFunc(p[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator })
+	}
+	at, names := split(path)
+	if len(names) > 0 {
+		names = names[:len(names)-1]
+	}
+	for hops := 0; len(names) > 0 && hops <= 64; {
+		name := names[0]
+		names = names[1:]
+		next := filepath.Join(at, name)
+		switch target, isLink := Target(next); {
+		case name == ".":
+		case name == "..":
+			at = filepath.Dir(at)
+		case isLink:
+			hops++
+			root, rest := split(target)
+			at, names = root, append(rest, names...)
+		default:
+			if _, err := os.Lstat(next); err != nil {
+				return at
+			}
+			at = next
+		}
+	}
+	return at
 }
 
 // Canonical resolves the links in a path that exists, as Python's realpath does.

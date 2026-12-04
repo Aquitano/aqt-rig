@@ -340,3 +340,26 @@ func TestAYesDoesNotCoverWhatAppearedAfterThePlan(t *testing.T) {
 		t.Errorf("result = %+v, want a real file in the way, kept", r)
 	}
 }
+
+// InRepo follows links as the system does: through a folder link, with .. after the link, for a
+// relative path, and below folders that do not exist yet.
+func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "init")
+	symlink(t, filepath.Join(f.repo, "nvim"), filepath.Join(f.home, "nvim"))
+	sep := string(filepath.Separator)
+	t.Chdir(f.home)
+	for path, want := range map[string]bool{
+		filepath.Join(f.home, "nvim", "local.lua"):          true,
+		filepath.Join(f.home, "nvim", "new", "deep", "x"):   true,
+		f.home + sep + "nvim" + sep + ".." + sep + "x.conf": true,
+		"nvim" + sep + "local.lua":                          true,
+		filepath.Join(f.home, "x.conf"):                     false,
+		filepath.Join(f.home, "other", "x.conf"):            false,
+		"x.conf":                                            false,
+	} {
+		if got := links.InRepo(path, f.repo); got != want {
+			t.Errorf("InRepo(%s) = %v, want %v", path, got, want)
+		}
+	}
+}
