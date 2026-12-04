@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"go.yaml.in/yaml/v4"
 )
 
 // MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is part
@@ -45,54 +43,37 @@ type assignment struct {
 	problems    Errors
 }
 
-// readAssignments reads machines.yaml entry by entry. A file that cannot be read or parsed is a
-// problem in list, which stops every machine; an entry keeps its own problems.
+// readAssignments reads machines.yaml entry by entry, as written: it takes no anchors or merge
+// keys, so an alias or a << is a problem of the entry that holds it. A file that cannot be read
+// or parsed is a problem in list, which stops every machine; an entry keeps its own problems.
 func readAssignments(repo string, list *Errors) []assignment {
 	path := filepath.Join(repo, MachinesFile)
 	if !isFile(path) {
 		return nil
 	}
-	top, p := readFile(path, list)
-	repeated := repeatedKeys(path)
+	top, p := readPlain(path, list)
+	seen := map[string]int{}
 	var found []assignment
 	for _, e := range p.pairs(top) {
+		if i, ok := seen[e.key]; ok {
+			first := &found[i]
+			problems{path: path, list: &first.problems}.add(e.keyNode, "%s is assigned again; line %d assigns it too", e.key, first.line)
+			continue
+		}
 		a := assignment{id: e.key, line: e.keyNode.Line}
 		own := problems{path: path, list: &a.problems}
 		if err := CheckID(e.key); err != nil {
 			own.add(e.keyNode, "%v", err)
-		}
-		if first, ok := repeated[e.key]; ok {
-			own.add(e.keyNode, "%s is assigned again; line %d assigns it too", e.key, first)
 		}
 		profile, ok := own.in(e.key).text(e.value)
 		if !ok && len(a.problems) == 0 {
 			continue
 		}
 		a.profile = profile
+		seen[e.key] = len(found)
 		found = append(found, a)
 	}
 	return found
-}
-
-// repeatedKeys maps each key the top of a YAML file writes more than once to the line that writes
-// it first. readFile keeps only the last of them.
-func repeatedKeys(path string) map[string]int {
-	data, err := readSource(path)
-	var doc yaml.Node
-	if err != nil || yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil
-	}
-	first, repeated := map[string]int{}, map[string]int{}
-	top := doc.Content[0]
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		key := top.Content[i]
-		if line, ok := first[key.Value]; ok {
-			repeated[key.Value] = line
-		} else {
-			first[key.Value] = key.Line
-		}
-	}
-	return repeated
 }
 
 // checkMachinesFile adds the problems of machines.yaml, and its entries that name a profile the

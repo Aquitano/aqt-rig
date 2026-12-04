@@ -183,13 +183,14 @@ func TestInitEnrollsAMachineAndKeepsItsCheckout(t *testing.T) {
 }
 
 // An entry of machines.yaml that is not valid stops only the machine it names: another machine
-// still applies its own assignment, and validate lists every bad entry, a repeated id included.
+// still applies its own assignment, and validate lists every bad entry, a repeated id and a merge
+// key included.
 func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
 	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
-	f.write(f.repo, "machines.yaml", "m-7f3a: lab\nother laptop: main\nm-91bc: main\nm-91bc: lab\n")
+	f.write(f.repo, "machines.yaml", "m-7f3a: lab\nother laptop: main\nm-91bc: main\nm-91bc: lab\nbad: {<<: nope}\n")
 
 	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.Contains(out, "profile  lab on") {
 		t.Errorf("apply beside bad entries for other machines:\n%s", out)
@@ -198,6 +199,7 @@ func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
 	for _, want := range []string{
 		"machines.yaml:2: other laptop is not a machine id",
 		"machines.yaml:4: m-91bc is assigned again; line 3 assigns it too",
+		"machines.yaml:5: bad: expected a single value",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("validate lacks %q:\n%s", want, out)

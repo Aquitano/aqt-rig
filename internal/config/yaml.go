@@ -76,6 +76,11 @@ func (p problems) at(line int, format string, args ...any) {
 // readFile reads a YAML file with its anchors and merge keys resolved. It is nil for an empty
 // file, or one that cannot be read or parsed, which it adds to the problems.
 func readFile(path string, list *Errors) (*yaml.Node, problems) {
+	return resolveAnchors(readPlain(path, list))
+}
+
+// readPlain reads a YAML file as it is written, with its anchors and merge keys left alone.
+func readPlain(path string, list *Errors) (*yaml.Node, problems) {
 	p := problems{path: path, list: list}
 	data, err := readSource(path)
 	if err != nil {
@@ -86,11 +91,15 @@ func readFile(path string, list *Errors) (*yaml.Node, problems) {
 		p.add(nil, "cannot be read: %v", err)
 		return nil, p
 	}
-	return parseFile(path, data, list)
+	return parsePlain(path, data, list)
 }
 
 // parseFile parses data, read from path, with its anchors and merge keys resolved.
 func parseFile(path string, data []byte, list *Errors) (*yaml.Node, problems) {
+	return resolveAnchors(parsePlain(path, data, list))
+}
+
+func parsePlain(path string, data []byte, list *Errors) (*yaml.Node, problems) {
 	p := problems{path: path, list: list}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -105,7 +114,14 @@ func parseFile(path string, data []byte, list *Errors) (*yaml.Node, problems) {
 	if len(doc.Content) == 0 {
 		return nil, p
 	}
-	top, failure := expand(doc.Content[0])
+	return doc.Content[0], p
+}
+
+func resolveAnchors(node *yaml.Node, p problems) (*yaml.Node, problems) {
+	if node == nil {
+		return nil, p
+	}
+	top, failure := expand(node)
 	if failure != nil {
 		p.at(failure.line, "%s", failure.message)
 		return nil, p

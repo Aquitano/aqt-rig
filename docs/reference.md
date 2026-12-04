@@ -189,7 +189,7 @@ m-7f3a: lin
 m-91bc: devbox
 ```
 
-A machine uses the profile `init --profile` names, else the one `machines.yaml` assigns its id, else the one `machine.yaml` remembers, else `profile.local`, else the `default` for its OS. The next `sync` after a pushed assignment applies it unattended, so a real file in the way stays until you run `aqt-rig apply` at a terminal. An assignment does not change `machine.yaml`. A profile `machines.yaml` names that does not exist stops the apply with `profile-unknown` instead of falling back, and `aqt-rig validate` reports it first. A machine reads only its own entry, so a bad entry for another machine, or an id written twice, stops only the machine it names.
+A machine uses the profile `init --profile` names, else the one `machines.yaml` assigns its id, else the one `machine.yaml` remembers, else `profile.local`, else the `default` for its OS. The next `sync` after a pushed assignment applies it unattended, so a real file in the way stays until you run `aqt-rig apply` at a terminal. An assignment does not change `machine.yaml`. A profile `machines.yaml` names that does not exist stops the apply with `profile-unknown` instead of falling back, and `aqt-rig validate` reports it first. A machine reads only its own entry, so a bad entry for another machine, or an id written twice, stops only the machine it names. `machines.yaml` takes no anchors or merge keys.
 
 ## `rig.yaml`
 
