@@ -44,6 +44,12 @@ func Dir(store state.Store) string {
 	return filepath.Join(store.Dir(), "extensions")
 }
 
+// LockFile is held while one run installs and runs extensions, so no run removes an install
+// another run's extension is running from. It is beside Dir, which an install empties.
+func LockFile(store state.Store) string {
+	return filepath.Join(store.Dir(), "extensions.lock")
+}
+
 // Install makes the install match the commit HEAD of repo is on, read from git objects and never
 // from the working tree, and records the commit and the runtime its rig.yaml names. A commit whose
 // rig.yaml does not say config: ts, or without extensions, removes the install. A failed install

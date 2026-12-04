@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/extensions"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
@@ -28,6 +30,7 @@ func (g *globals) afterRun(ctx context.Context, sys *System, events []report.Eve
 // are not installed yet, and runs what is installed with the status as status collects it, so they
 // run whatever state the config and the working tree are in. A command on another repo neither
 // installs nor runs any, since this machine has one install.
+// While another run installs or runs extensions, this one skips them.
 func (g *globals) runExtensions(ctx context.Context, sys *System, events []report.Event, say apply.Printer) {
 	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
 	remembered, err := config.LoadMachine(sys.Home)
@@ -39,6 +42,16 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 		return
 	}
 	store := state.Open(sys.Home)
+	held, err := lock.Take(extensions.LockFile(store))
+	if errors.Is(err, lock.ErrHeld) {
+		say(apply.Info, "extension", "another aqt-rig run is running the extensions; this run skips them")
+		return
+	}
+	if err != nil {
+		failed(err)
+		return
+	}
+	defer func() { _ = held.Release() }()
 	if config.HasRig(repo) {
 		if err := extensions.Install(ctx, store, repo); err != nil {
 			failed(err)

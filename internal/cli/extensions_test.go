@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/extensions"
+	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // recorder appends the event, and the sync state and reason it reads, to events.log in the home
@@ -181,5 +185,22 @@ func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
 	}
 	if len(body.Extensions.Failed) != 1 || body.Extensions.Failed[0].Name != "fail" {
 		t.Errorf("the report after a failing extension: %+v", body.Extensions)
+	}
+}
+
+// While another run installs or runs the extensions, a run skips them, so it never removes an
+// install an extension is running from.
+func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	held, err := lock.Take(extensions.LockFile(state.Open(f.home)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	if out := f.expect(0, "--repo", dir, "apply"); !strings.Contains(out, "this run skips them") {
+		t.Errorf("apply while another run holds the extensions:\n%s", out)
+	}
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran while another run holds them: %q", got)
 	}
 }

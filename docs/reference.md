@@ -462,6 +462,7 @@ An empty list in the status is `null`, so the types make you write `?? []`. The 
 - Commit an extension to run it. aqt-rig installs the extensions of the commit the checkout is on into `~/.local/state/aqt-rig/extensions/`, never from the working tree, so an edit you have not committed does not run.
 - It runs with the Node that `runtime.use` in `rig.yaml` names, found with `mise where`; `runtime.install` decides whether aqt-rig may install it. Node runs it directly, without the permission model rig.ts has, so it may read files, run programs and use the network. `AQT_RIG_EVENT`, `DOTFILES` and `HOME` are set, and it has 2 minutes.
 - It runs whatever state the run ended in: after a blocked sync and when the config does not load too. It runs before the report, so the hub sees its failures from the same run. A sync the timer started that also upgraded runs it for `sync` and then for `upgrade`.
+- One run at a time runs extensions; a run that finds another one running them skips them.
 - It only observes: its exit code changes nothing. A failure prints `extension <name> failed after <event>: <reason>`, shows on an `extension` line in `aqt-rig status` and under `extensions.failed` in `--json`, and clears when it next runs without failing.
 - An `aqt-rig` that an extension starts runs no extensions.
 
