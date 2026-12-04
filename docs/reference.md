@@ -95,7 +95,8 @@ config-repo-ts/
 
 Machine-local files live outside the repository:
 
-- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine, and optionally an `id` that `machines.yaml` assigns a profile to (see [Assigning profiles by machine](#assigning-profiles-by-machine)).
+- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine.
+- `~/.config/aqt-rig/fleet.yaml` optionally stores an `id` that `machines.yaml` assigns a profile to and a `report` URL (see [Assigning profiles by machine](#assigning-profiles-by-machine) and [Reporting to a hub](#reporting-to-a-hub)). They are not in `machine.yaml` because aqt-rig v0.2.0 refuses keys it does not know there.
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
 - `~/.config/aqt-rig/report.token` is the token a report sends, if it needs one (see [Reporting to a hub](#reporting-to-a-hub)).
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
@@ -175,12 +176,10 @@ To switch to `local`: set `lock: local`, run `git rm rig.lock.yaml`, drop the li
 
 ### Assigning profiles by machine
 
-Give a machine an `id` in its `machine.yaml`, and commit `machines.yaml` at the repository root to say which profile each id uses. A fleet hub writes this file; you can too.
+Give a machine an `id` in its `~/.config/aqt-rig/fleet.yaml`, and commit `machines.yaml` at the repository root to say which profile each id uses. A fleet hub writes this file; you can too.
 
 ```yaml
-# ~/.config/aqt-rig/machine.yaml
-repo: /home/me/.dotfiles
-profile: lin
+# ~/.config/aqt-rig/fleet.yaml
 id: m-7f3a          # letters, digits, dots, dashes and underscores, at most 64
 ```
 
@@ -357,7 +356,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 | Command | What it does | Example |
 |---|---|---|
 | `new [<dir>]` | Writes [examples/config-repo-ts](../examples/config-repo-ts), or [examples/config-repo](../examples/config-repo) with `--config yaml`, into `<dir>` or the folder `init <git-url>` clones into, with the answers to its questions, and runs `git init` on `sync.branch`. Refuses non-empty folders, commits nothing, and ends with the commands to run next. | `aqt-rig new ~/.dotfiles --yes` |
-| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Without `--profile` it takes the profile `machines.yaml` assigns, else the remembered one. Changes only `repo` and `profile` in `machine.yaml`. Without a default profile for the OS it asks at a terminal and otherwise lists the profiles. | `aqt-rig init --no-timer` |
+| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Without `--profile` it takes the profile `machines.yaml` assigns, else the remembered one. Writes only `repo` and `profile` in `machine.yaml`. Without a default profile for the OS it asks at a terminal and otherwise lists the profiles. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, then loads values and renders generated files. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using sensitive values. | `aqt-rig diff gitconfig` |
 | `sync [--dry-run] [--no-push]` | Commits own skills, pulls remote changes, pushes own skills, and applies. Dry runs only fetch. | `aqt-rig sync --dry-run` |
@@ -429,12 +428,10 @@ Add `aqt-rig status --brief` to your shell login profile or run it at agent sess
 
 ## Reporting to a hub
 
-A fleet hub learns each machine's state from reports. Add a `report` URL to `machine.yaml`, and the token, if the hub wants one, to `~/.config/aqt-rig/report.token` with mode 600:
+A fleet hub learns each machine's state from reports. Add a `report` URL to `~/.config/aqt-rig/fleet.yaml`, and the token, if the hub wants one, to `~/.config/aqt-rig/report.token` with mode 600:
 
 ```yaml
-# ~/.config/aqt-rig/machine.yaml
-repo: /home/me/.dotfiles
-profile: lin
+# ~/.config/aqt-rig/fleet.yaml
 id: m-7f3a
 report:
   url: https://hub.tailnet.example/api/report   # https, or http only to localhost

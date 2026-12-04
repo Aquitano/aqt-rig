@@ -149,7 +149,7 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (m 
 	if stop, err = rebuild(ctx, sys, p, repo, write); err != nil {
 		return machine{}, stop, err
 	}
-	m, err = machineAt(repo, remembered)
+	m, err = machineAt(sys.Home, repo, remembered)
 	return m, stop, err
 }
 

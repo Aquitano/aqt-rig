@@ -173,9 +173,13 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
+	id, err := machineID(sys.Home)
+	if err != nil {
+		return apply.Report{}, err
+	}
 	var assigned bool
 	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
-	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), *m, profile); err != nil {
+	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), id, *m, profile); err != nil {
 		return apply.Report{}, err
 	}
 	if m.profile == "" && sys.Terminal {
@@ -202,13 +206,13 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 // initProfile is the profile init applies: the flag, else the one Profile assignment picks.
 // assigned says machines.yaml picked it, so machine.yaml keeps the profile it remembers. A flag
 // that differs from an assignment gets a line, since the assignment wins at the next sync.
-func initProfile(p printer, remembered config.Machine, m machine, flag string) (profile string, assigned bool, err error) {
-	choice, err := config.ChooseProfile(remembered, m.repo, m.os)
+func initProfile(p printer, remembered config.Machine, id string, m machine, flag string) (profile string, assigned bool, err error) {
+	choice, err := config.ChooseProfile(remembered, id, m.repo, m.os)
 	if flag == "" {
 		return choice.Profile, choice.Source == config.ProfileAssigned, err
 	}
 	if err == nil && choice.Source == config.ProfileAssigned && choice.Profile != flag {
-		p.line(apply.Warn, "profile", fmt.Sprintf("%s assigns this machine (%s) the profile %s, which the next sync applies instead of %s", config.MachinesFile, remembered.ID, choice.Profile, flag))
+		p.line(apply.Warn, "profile", fmt.Sprintf("%s assigns this machine (%s) the profile %s, which the next sync applies instead of %s", config.MachinesFile, id, choice.Profile, flag))
 	}
 	return flag, false, nil
 }

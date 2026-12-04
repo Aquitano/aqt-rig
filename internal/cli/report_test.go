@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"go.yaml.in/yaml/v4"
+
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
@@ -93,7 +95,8 @@ func reportOf(t *testing.T, data []byte) reportBody {
 
 func (f *fixture) reportingTo(h *hub) {
 	f.t.Helper()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\nreport: {url: '"+h.endpoint+"'}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\nreport: {url: '"+h.endpoint+"'}\n")
 	f.write(f.home, ".config/aqt-rig/report.token", "s3cret\n")
 }
 
@@ -221,5 +224,28 @@ func TestAFailedReportChangesNoExitCode(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "apply")
 	if out := f.expect(0, "--repo", f.repo, "status"); strings.Contains(out, "report ") {
 		t.Errorf("status after a report that arrived:\n%s", out)
+	}
+}
+
+// An enrolled machine keeps its id and report URL in fleet.yaml, so machine.yaml holds only the
+// keys every aqt-rig version reads, also after init rewrites it.
+func TestAnEnrolledMachineYAMLHoldsOnlyRepoAndProfile(t *testing.T) {
+	f := setup(t)
+	f.committed()
+	h := newHub(t)
+	f.reportingTo(h)
+
+	f.expect(0, "init", "--no-timer")
+	f.expect(0, "apply")
+	if body := reportOf(t, h.last(t, 1).body); body.Machine.ID != "m-7f3a" {
+		t.Errorf("report from an enrolled machine: %+v", body)
+	}
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "aqt-rig", "machine.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys map[string]any
+	if err := yaml.Unmarshal(data, &keys); err != nil || len(keys) != 2 || keys["repo"] == nil || keys["profile"] != "main" {
+		t.Errorf("machine.yaml after init on an enrolled machine:\n%s", data)
 	}
 }

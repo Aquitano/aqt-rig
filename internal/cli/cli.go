@@ -67,7 +67,7 @@ type System struct {
 	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
 	// Without it, nothing says whether the timer runs without a login.
 	LingerDir string
-	// HTTP sends the report machine.yaml asks for. Without it, a report fails.
+	// HTTP sends the report fleet.yaml asks for. Without it, a report fails.
 	HTTP *http.Client
 }
 
@@ -218,19 +218,29 @@ func (g *globals) machine(sys *System) (machine, error) {
 	if err != nil {
 		return machine{}, err
 	}
-	return machineAt(repo, remembered)
+	return machineAt(sys.Home, repo, remembered)
 }
 
-func machineAt(repo string, remembered config.Machine) (machine, error) {
+func machineAt(home, repo string, remembered config.Machine) (machine, error) {
 	system, err := config.CurrentOS()
 	if err != nil {
 		return machine{}, err
 	}
-	choice, err := config.ChooseProfile(remembered, repo, system)
+	id, err := machineID(home)
+	if err != nil {
+		return machine{}, err
+	}
+	choice, err := config.ChooseProfile(remembered, id, repo, system)
 	if err != nil {
 		return machine{}, err
 	}
 	return machine{repo: repo, profile: choice.Profile, source: choice.Source, os: system}, nil
+}
+
+// machineID is the id fleet.yaml gives this machine.
+func machineID(home string) (string, error) {
+	fleet, err := config.LoadFleet(home)
+	return fleet.ID, err
 }
 
 func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {

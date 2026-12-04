@@ -23,13 +23,17 @@ func statusJSON(s status.Status) ([]byte, error) {
 	return append(data, '\n'), err
 }
 
-// sendReport posts what status --json prints to the URL machine.yaml names, collected as status
+// sendReport posts what status --json prints to the URL fleet.yaml names, collected as status
 // collects it, so a config in any state reports. The caller has saved its result and released
 // its locks. The outcome is saved in the state and a failure is one line; neither changes the
 // command's exit code.
 func (g *globals) sendReport(ctx context.Context, sys *System, event report.Event, source report.Source, say apply.Printer) {
+	fleet, err := config.LoadFleet(sys.Home)
+	if err != nil || fleet.Report == nil {
+		return
+	}
 	remembered, err := config.LoadMachine(sys.Home)
-	if err != nil || remembered.Report == nil {
+	if err != nil {
 		return
 	}
 	repo, ok := g.reportedCheckout(sys, remembered)
@@ -39,7 +43,7 @@ func (g *globals) sendReport(ctx context.Context, sys *System, event report.Even
 	version, _, _ := strings.Cut(sys.Version, " ")
 	// An interrupted run still reports how it ended; the report's own timeout bounds the wait.
 	err = postStatus(context.WithoutCancel(ctx), sys, repo, remembered, report.Report{
-		URL: remembered.Report.URL, Event: event, Source: source, Version: version,
+		URL: fleet.Report.URL, Event: event, Source: source, Version: version,
 	})
 	result := &state.ReportResult{At: sys.Now()}
 	if err != nil {

@@ -36,7 +36,8 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
 	remote := f.withRemote()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
 	f.write(f.home, ".toolrc", "mine\n")
 	f.expect(0, "--repo", f.repo, "sync")
 	if _, err := os.Lstat(filepath.Join(f.home, ".labrc")); err == nil {
@@ -103,20 +104,22 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	}
 }
 
-// init writes only the repo and the profile of machine.yaml. A profile given to init is applied
-// now, with a line that the assignment wins at the next sync; without one, the assignment wins.
-func TestInitKeepsTheMachineIDAndReportAndNamesAnAssignment(t *testing.T) {
+// init keeps the remembered profile in machine.yaml when machines.yaml assigns one. A profile
+// given to init is applied now, with a line that the assignment wins at the next sync; without
+// one, the assignment wins.
+func TestInitKeepsTheRememberedProfileAndNamesAnAssignment(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
 	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\nreport: {url: 'https://hub.example/api/report'}\n")
-	want := config.Machine{Repo: f.repo, Profile: "main", ID: "m-7f3a", Report: &config.Report{URL: "https://hub.example/api/report"}}
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	want := config.Machine{Repo: f.repo, Profile: "main"}
 
 	out := f.expect(0, "init", "--profile", "main", "--no-timer")
 	if !strings.Contains(out, "machines.yaml assigns this machine (m-7f3a) the profile lab, which the next sync applies instead of main") {
 		t.Errorf("init --profile main:\n%s", out)
 	}
-	if got, err := config.LoadMachine(f.home); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := config.LoadMachine(f.home); err != nil || got != want {
 		t.Errorf("machine.yaml after init --profile: %+v, %v", got, err)
 	}
 
@@ -124,7 +127,7 @@ func TestInitKeepsTheMachineIDAndReportAndNamesAnAssignment(t *testing.T) {
 	if !strings.Contains(out, "machine  profile lab as machines.yaml assigns") {
 		t.Errorf("init:\n%s", out)
 	}
-	if got, err := config.LoadMachine(f.home); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := config.LoadMachine(f.home); err != nil || got != want {
 		t.Errorf("machine.yaml after init: %+v, %v", got, err)
 	}
 }
@@ -136,7 +139,8 @@ func TestInitOnAnotherCheckoutKeepsTheProfileWhenAssigned(t *testing.T) {
 	withLabProfile(f)
 	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
 	old := t.TempDir()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(old)+"\nprofile: desk\nid: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(old)+"\nprofile: desk\n")
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
 
 	f.expect(0, "--repo", f.repo, "init", "--no-timer")
 	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != f.repo || got.Profile != "desk" {

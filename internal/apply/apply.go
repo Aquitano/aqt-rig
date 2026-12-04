@@ -58,6 +58,8 @@ type Env struct {
 	// Profile is the profile to apply. When it is empty, apply chooses one from Machine.
 	Profile string
 	Machine config.Machine
+	// ID is the id fleet.yaml gives the machine, which machines.yaml may assign a profile.
+	ID      string
 	Getenv  func(string) string
 	Environ []string
 	// Stdout and Stderr receive the output of install steps.
@@ -181,7 +183,7 @@ func (r *run) prepare() ([]func() error, error) {
 	if r.env.Profile == "" {
 		// Sync leaves the profile to apply, which chooses it only after a local lock file is built.
 		var choice config.Choice
-		choice, loadErr = config.ChooseProfile(r.env.Machine, r.env.Repo, r.env.OS)
+		choice, loadErr = config.ChooseProfile(r.env.Machine, r.env.ID, r.env.Repo, r.env.OS)
 		r.env.Profile = choice.Profile
 	}
 	if loadErr == nil {

@@ -1,4 +1,4 @@
-// Package report sends this machine's status to the URL machine.yaml names, once after every
+// Package report sends this machine's status to the URL fleet.yaml names, once after every
 // sync, apply and upgrade.
 package report
 

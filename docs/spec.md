@@ -57,14 +57,14 @@ Two commands write a repo that need not exist yet and ignore the current folder:
 
 ### Profile assignment
 
-`machine.yaml` may name the machine with an `id`: 1 to 64 letters, digits, dots, dashes or underscores, and anything else is a problem on `machine.yaml`. `machines.yaml` at the repo root maps ids to profiles. It is committed; a hub writes it, and a person may too. Go reads it in both formats, and it is part of neither `rig.ts` nor the lock file.
+`fleet.yaml` may name the machine with an `id`: 1 to 64 letters, digits, dots, dashes or underscores, and anything else is a problem on `fleet.yaml`. `machines.yaml` at the repo root maps ids to profiles. It is committed; a hub writes it, and a person may too. Go reads it in both formats, and it is part of neither `rig.ts` nor the lock file.
 
 ```yaml
-# ~/.config/aqt-rig/machine.yaml
-repo: /home/me/.dotfiles
-profile: lin
+# ~/.config/aqt-rig/fleet.yaml
 id: m-7f3a
 ```
+
+The id and the report URL live in `fleet.yaml`, never in `machine.yaml`: v0.2.0 refuses a key it does not know in `machine.yaml`, so an older binary on the machine (a rollback, a second copy on the tool path, a timer that still runs the old one) would fail every command. No earlier version opens `fleet.yaml`.
 
 ```yaml
 # machines.yaml
@@ -93,7 +93,8 @@ A machine without an `id` has no assignment. The id belongs to the machine and n
 ~/.dotfiles/.env.schema          every value templates use, for Varlock (see Values)
 ~/.dotfiles/.env.local           gitignored: this machine's own values
 ~/.dotfiles/machines.yaml        the profile of each machine by id (see Profile assignment)
-~/.config/aqt-rig/machine.yaml      repo path and profile of this machine, and its optional id and report URL
+~/.config/aqt-rig/machine.yaml      repo path and profile of this machine, the only keys v0.2.0 reads
+~/.config/aqt-rig/fleet.yaml        optional: this machine's id and report URL (see Profile assignment and Report)
 ~/.config/aqt-rig/age.key           mode 600: this machine's age key for the repo's secrets
 ~/.config/aqt-rig/report.token      mode 600, one line: the token a report sends, never printed (see Report)
 ~/.local/state/aqt-rig/         mode 700: last results, the last rendering of each generated file and whether it used a secret, links rig made, logs,
@@ -392,7 +393,7 @@ It ends with the commands to type next, relying on the current folder to pick th
 
 Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, runs `apply`, turns the timer on unless `--no-timer`. Without a URL the repo comes from the rule in Which repo a command works on, so `init` in a new repo's folder sets the machine up from it and remembers it.
 
-- `init` changes only `repo` and `profile` in `machine.yaml`; `id` and `report` stay as they are. An assigned profile is applied without being saved, so `profile` keeps what it held.
+- `init` writes only `repo` and `profile` in `machine.yaml`. An assigned profile is applied without being saved, so `profile` keeps what it held.
 - Without `--profile` it takes the profile Profile assignment picks: an assigned one, else the one the machine already remembers, and only falls back to the `default` for its OS on a machine that has neither. When the repo has no `default` for this OS, `init` at a terminal lets the owner pick one of the profiles for this OS from a list. Without a terminal, or when no profile is for this OS, it fails with a message that names the file the profiles are written in (`rig.ts` in a TypeScript repo, `rig.yaml` in a YAML repo), lists every profile with its OS, and names both fixes: `aqt-rig init --profile <name>`, or adding the OS under `default` in that file. When no profile is for this OS, neither fix works, so the message keeps the list and says to add a profile for the OS under `profiles` in that file instead. Cancelling the list stops `init` before it saves a profile, and the message says that nothing was applied. A clone or a build that ran before it stays. `apply` and `sync` fail with the same message when they need the default, and `status` shows it.
 - A repo with no profile at all fails with a message that says to add one under `profiles` in that file.
 - `--profile` without a name is wrong usage: the message says it needs a name and lists the repo's profiles with their OS. When the repo cannot be found or read, its own error is the message. A value that is one of `init`'s own flags, such as `--profile --home ~/x`, is a flag the parser took as the name, so `init` refuses it as wrong usage before it does anything, names the flag, and lists nothing. Any other value is a name, also one that starts with `-`.
@@ -491,23 +492,21 @@ A `report` line shows only when the last report failed: when, and why.
 
 Files that wait for values are not one of the cases, however long they wait. A machine that is not meant to decrypt `secrets.sops.json` waits for the shared values for good, so a login line would repeat on every login and teach the owner to ignore `--brief`. The cost is that a `varlock` that stopped working on a machine that only the timer applies shows in the full `status`, in `apply`'s output and in `sync.log`, not in `--brief`.
 
-`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
+`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `fleet.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
 
 ## Report
 
-A machine whose `machine.yaml` has `report.url` sends its status there after every `sync`, `apply` and `upgrade`, so a hub sees every machine's real state, whatever state its config is in.
+A machine whose `fleet.yaml` has `report.url` sends its status there after every `sync`, `apply` and `upgrade`, so a hub sees every machine's real state, whatever state its config is in.
 
 ```yaml
-# ~/.config/aqt-rig/machine.yaml
-repo: /home/me/.dotfiles
-profile: lin
+# ~/.config/aqt-rig/fleet.yaml
 id: m-7f3a
 report:
   url: https://hub.tailnet.example/api/report
 ```
 
 - A report describes the checkout `machine.yaml` remembers, else `~/.dotfiles`. A command that works on another repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, sends none, since its result says nothing about this machine's own config. A remembered checkout that lost its `rig.yaml` still reports, with that error.
-- The URL is `https`, or `http` to `localhost` or a loopback address, since the report carries a token and the machine's state. Anything else is a problem on `machine.yaml`, found where it is read.
+- The URL is `https`, or `http` to `localhost` or a loopback address, since the report carries a token and the machine's state. Anything else is a problem on `fleet.yaml`, found where it is read.
 - The body is what `status --json` prints, exactly those bytes, newline included, collected the way `aqt-rig status` collects it: a config that does not load is an error in the part it concerns, and the profile is the one the run used, or the one `machine.yaml` remembers when none could be chosen.
 - `POST`, with `Content-Type: application/json`, `Authorization: Bearer <token>` when `report.token` exists, `X-Aqt-Rig-Event: sync`, `apply` or `upgrade`, `X-Aqt-Rig-Source: scheduled` for the timer's sync (`--scheduled`) and `manual` otherwise, and `User-Agent: aqt-rig/<version>`.
 - It is sent last, after the run saved its result and released its locks. A sync that also upgraded sends one report, for `sync`, after the upgrade. A dry run sends none, and neither does a run that stopped because another run held its lock.
