@@ -73,7 +73,7 @@ func LoadFleet(home string) (Fleet, error) {
 
 // CheckID allows 1 to 64 letters, digits, dots, dashes and underscores.
 func CheckID(id string) error {
-	if !validID(id) {
+	if !machineID.MatchString(id) {
 		return fmt.Errorf("%s is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores", id)
 	}
 	return nil
