@@ -48,7 +48,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err := fleet.check(); err != nil {
 				return fail(ExitUsage, err)
 			}
-			m, remembered, err := g.initTarget(sys, args)
+			m, err := g.initTarget(sys, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -56,7 +56,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if remembered, err = fleet.save(sys, p, remembered); err != nil {
+			remembered, err := fleet.save(sys, p)
+			if err != nil {
 				_ = held.Release()
 				return fail(ExitFailed, err)
 			}
@@ -121,16 +122,19 @@ func (f fleetFlags) check() error {
 	return nil
 }
 
-// save writes the settings the flags give over those of machine, machine.yaml as init read it,
-// and returns what it wrote.
-func (f fleetFlags) save(sys *System, p printer, machine config.Machine) (config.Machine, error) {
+// save writes the settings the flags give over those of machine.yaml, read here under the run lock
+// so that another init's settings are not lost, and returns machine.yaml as it is then.
+func (f fleetFlags) save(sys *System, p printer) (config.Machine, error) {
+	machine, err := config.LoadMachine(sys.Home)
+	if err != nil {
+		return machine, err
+	}
 	var token []byte
 	if f.tokenFile != "" {
 		path := f.tokenFile
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(sys.Dir, path)
 		}
-		var err error
 		if token, err = os.ReadFile(path); err != nil {
 			return machine, fmt.Errorf("read the report token: %w", err)
 		}
@@ -174,19 +178,19 @@ func (g *globals) profileNeedsName(sys *System) error {
 	return fail(ExitUsage, fmt.Errorf("--profile needs a name; the profiles in %s are:\n%s", filepath.Join(repo, profiles.File), profiles.Describe()))
 }
 
-// initTarget is the repo init works on, and machine.yaml as it is, since init saves it. A URL
-// names where to clone, which need not exist yet, so the current folder plays no part then.
-func (g *globals) initTarget(sys *System, args []string) (machine, config.Machine, error) {
+// initTarget is the repo init works on. A URL names where to clone, which need not exist yet, so
+// the current folder plays no part then.
+func (g *globals) initTarget(sys *System, args []string) (machine, error) {
 	find := g.foundRepo
 	if len(args) == 1 {
 		find = g.destination
 	}
-	repo, remembered, err := find(sys)
+	repo, _, err := find(sys)
 	if err != nil {
-		return machine{}, config.Machine{}, err
+		return machine{}, err
 	}
 	system, err := config.CurrentOS()
-	return machine{repo: repo, os: system}, remembered, err
+	return machine{repo: repo, os: system}, err
 }
 
 // destination is where new and init <git-url> write a repo that need not exist yet.

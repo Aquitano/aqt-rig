@@ -95,7 +95,7 @@ config-repo-ts/
 
 Machine-local files live outside the repository:
 
-- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine, and optionally an `id` that `machines.yaml` assigns a profile to and a `report` URL (see [Assigning profiles by machine](#assigning-profiles-by-machine) and [Reporting to a hub](#reporting-to-a-hub)). A problem in it stops every command until you fix it.
+- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine, and optionally an `id` that `machines.yaml` assigns a profile to and a `report` URL (see [Assigning profiles by machine](#assigning-profiles-by-machine) and [Reporting to a hub](#reporting-to-a-hub)). A problem in it stops every command that reads it until you fix it.
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
 - `~/.config/aqt-rig/report.token` is the token a report sends, if it needs one (see [Reporting to a hub](#reporting-to-a-hub)).
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
@@ -442,7 +442,7 @@ report:
 
 `aqt-rig init --id m-7f3a --report-url <url> --report-token-file <path>` writes both files for you, with the token in mode 600, and keeps the checkout a machine already has. A hub's install script should enroll a machine this way rather than write aqt-rig's files.
 
-A problem in `machine.yaml`, such as an `http` URL to another machine or an `id` that is not valid, stops every command, so a machine never falls back to another profile because aqt-rig could not read its id. No report goes out until you fix it, since the URL is in the file that has the problem.
+A problem in `machine.yaml`, such as an `http` URL to another machine or an `id` that is not valid, stops every command that reads it, so a machine never falls back to another profile because aqt-rig could not read its id. No report goes out until you fix it, since the URL is in the file that has the problem.
 
 After every `init`, and every `sync`, `apply` and `upgrade` that is not a dry run, aqt-rig posts what `aqt-rig status --json` prints to that URL, with `Authorization: Bearer <token>`, `X-Aqt-Rig-Event` (`init`, `sync`, `apply` or `upgrade`) and `X-Aqt-Rig-Source` (`scheduled` for the timer, else `manual`). It reports a blocked sync and a config that does not load too. When the status cannot be collected at all, such as with a saved state that does not parse, the body is only `schema_version`, `machine.id`, `machine.aqt_rig_version` and `error`. A report that fails, after 10 seconds or on an answer other than 2xx, prints `report   failed: <reason>`, shows on a `report` line in `aqt-rig status`, and changes no exit code; the next run reports again.
 

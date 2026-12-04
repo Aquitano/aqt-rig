@@ -233,6 +233,7 @@ func TestLoadMachine(t *testing.T) {
 	for text, problem := range map[string]string{
 		"repository: x\n": "unknown key repository",
 		"id: m 1\n":       "id: m 1 is not a machine id",
+		"id:\n":           "id: has no value",
 		"id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n": "is http to another machine",
 		"report: {url: 'ftp://hub.example/report'}\n":              "is neither https nor http",
 		"report: {}\n": "report: url is missing",

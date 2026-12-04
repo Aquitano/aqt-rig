@@ -46,9 +46,15 @@ func LoadMachine(home string) (Machine, error) {
 	repo, _ := p.in("repo").text(m["repo"])
 	profile, _ := p.in("profile").text(m["profile"])
 	machine := Machine{Repo: ExpandHome(repo, home), Profile: profile}
-	if id, ok := p.in("id").text(m["id"]); ok {
-		if err := CheckID(id); err != nil {
-			p.in("id").add(m["id"], "%v", err)
+	if node, written := m["id"]; written {
+		id, ok := p.in("id").text(node)
+		switch {
+		case absent(node):
+			p.in("id").add(node, "has no value; write this machine's id or remove the line")
+		case ok:
+			if err := CheckID(id); err != nil {
+				p.in("id").add(node, "%v", err)
+			}
 		}
 		machine.ID = id
 	}
