@@ -29,6 +29,8 @@ const (
 	ProfileRemembered ProfileSource = "remembered"
 	ProfileLegacy     ProfileSource = "legacy"
 	ProfileDefault    ProfileSource = "default"
+	// ProfileNone is no profile, since none could be chosen.
+	ProfileNone ProfileSource = ""
 )
 
 // Choice is the profile a machine uses and where it came from. It is empty when the repo has no
