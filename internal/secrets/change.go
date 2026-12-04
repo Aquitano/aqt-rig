@@ -455,6 +455,11 @@ func creationRule(root *yaml.Node) (*yaml.Node, error) {
 		return nil, errors.New("creation_rules is not a list")
 	}
 	for _, rule := range rules.Content {
+		// An alias or a merge key holds keys and a path_regex this code does not see, so adding
+		// an age list beside them would replace the keys SOPS reads.
+		if rule.Kind != yaml.MappingNode || value(rule, "<<") != nil {
+			return nil, errors.New("a creation rule is an alias, is empty or uses a << merge key, which aqt-rig does not edit; write the rule for " + File + " out, or add the key there yourself")
+		}
 		pattern := value(rule, "path_regex")
 		if pattern == nil {
 			return rule, nil
@@ -482,6 +487,9 @@ func addKey(rule *yaml.Node, recipient string) (bool, error) {
 	switch {
 	case keys == nil:
 		rule.Content = append(rule.Content, scalar("age"), &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{scalar(recipient)}})
+		return true, nil
+	case keys.Kind == yaml.ScalarNode && keys.Tag == "!!null":
+		*keys = yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{scalar(recipient)}}
 		return true, nil
 	case keys.Kind == yaml.SequenceNode:
 		if slices.ContainsFunc(keys.Content, func(key *yaml.Node) bool { return key.Value == recipient }) {
