@@ -367,7 +367,7 @@ func write(path string, data []byte, keepMode bool) error {
 		return err
 	}
 	_, writeErr := temp.Write(data)
-	if info, err := os.Stat(path); keepMode && writeErr == nil && err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(path); keepMode && writeErr == nil && err == nil && info.Mode().IsRegular() {
 		writeErr = temp.Chmod(info.Mode().Perm())
 	}
 	closeErr := temp.Close()
