@@ -33,7 +33,10 @@ type State struct {
 // Extensions is the commit whose extensions are installed, the runtime its rig.yaml names, and
 // the extensions that failed in their last run.
 type Extensions struct {
-	Commit  string             `json:"commit"`
+	Commit string `json:"commit"`
+	// Folder is the install's folder under the extensions folder. Each install gets a new one, so
+	// the live install is never removed before the next one is in place.
+	Folder  string             `json:"folder"`
 	Runtime config.Runtime     `json:"runtime"`
 	Failed  []ExtensionFailure `json:"failed,omitempty"`
 }
