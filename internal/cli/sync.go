@@ -33,9 +33,13 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			p := g.printer(sys)
 			say := p.line
 			busy := false
+			var log io.WriteCloser
 			defer func() {
 				if !opts.DryRun && !busy {
 					g.sendReport(cmd.Context(), sys, report.Sync, reportSource(scheduled), say)
+				}
+				if log != nil {
+					_ = log.Close()
 				}
 			}()
 			m, remembered, err := g.repoAndOS(sys)
@@ -43,11 +47,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			if !opts.DryRun {
-				log, err := openLog(status.SyncLog(state.Open(sys.Home)))
-				if err != nil {
+				if log, err = openLog(status.SyncLog(state.Open(sys.Home))); err != nil {
 					return fail(ExitFailed, err)
 				}
-				defer func() { _ = log.Close() }()
 				say = func(level apply.Level, label, text string) {
 					p.line(level, label, text)
 					fmt.Fprintf(log, "%s %-8s %s\n", sys.Now().UTC().Format(time.RFC3339), label, text)

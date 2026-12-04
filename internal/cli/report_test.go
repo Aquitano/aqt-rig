@@ -13,6 +13,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	rigsync "github.com/Aquitano/aqt-rig/internal/sync"
 )
 
@@ -154,7 +155,8 @@ func TestASyncThatFindsNoRepoStillReports(t *testing.T) {
 	}
 }
 
-// A report that fails is one line and a status line, and changes no exit code.
+// A report that fails is one line, in sync.log too for sync, and a status line, and changes no
+// exit code.
 func TestAFailedReportChangesNoExitCode(t *testing.T) {
 	f := setup(t)
 	f.committed()
@@ -174,6 +176,11 @@ func TestAFailedReportChangesNoExitCode(t *testing.T) {
 	}
 	if body := reportOf(t, []byte(f.expect(0, "--repo", f.repo, "status", "--json"))); !strings.Contains(body.Report.Error, "answered 500") {
 		t.Errorf("status --json after a failed report: %+v", body.Report)
+	}
+
+	f.expect(0, "--repo", f.repo, "sync")
+	if log, _ := os.ReadFile(status.SyncLog(state.Open(f.home))); !strings.Contains(string(log), "report   failed: "+h.endpoint+" answered 500") {
+		t.Errorf("sync.log after a failed report:\n%s", log)
 	}
 
 	h.code = http.StatusOK
