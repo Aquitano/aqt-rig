@@ -1,8 +1,10 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/url"
@@ -49,6 +51,7 @@ func LoadFleet(home string) (Fleet, error) {
 	var list Errors
 	top, p := readPlain(path, &list)
 	p.writtenOnce(top)
+	p.oneDocument(path)
 	m, p := topMapping(top, p, []string{"id", "report", "extensions"})
 	var fleet Fleet
 	if id, ok := p.in("id").text(m["id"]); ok {
@@ -97,12 +100,32 @@ func (p problems) writtenOnce(node *yaml.Node) {
 	seen := map[string]bool{}
 	for i, child := range node.Content {
 		if node.Kind == yaml.MappingNode && i%2 == 0 {
-			if seen[child.Value] {
+			switch {
+			case child.ShortTag() == "!!merge":
+				p.add(child, "a merge key, which fleet.yaml does not take")
+			case seen[child.Value]:
 				p.add(child, "%s is written twice", child.Value)
 			}
 			seen[child.Value] = true
 		}
 		p.writtenOnce(child)
+	}
+}
+
+// oneDocument adds a second YAML document in the file at path, since reading takes settings only
+// from the first. A first document that does not parse is readPlain's problem.
+func (p problems) oneDocument(path string) {
+	data, err := readSource(path)
+	if err != nil {
+		return
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if decoder.Decode(&doc) != nil {
+		return
+	}
+	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
+		p.at(doc.Line, "a second YAML document, which fleet.yaml does not take; write every setting in one")
 	}
 }
 

@@ -259,6 +259,8 @@ func TestLoadFleet(t *testing.T) {
 		"extensions: off\nextensions: on\n":      "extensions is written twice",
 		"x-a: &a {extensions: on}\n<<: *a\n":     "an anchor or alias",
 		"id: &extensions m-1\n*extensions: on\n": "an anchor or alias",
+		"id: m-1\n---\nextensions: off\n":        "a second YAML document",
+		"x-a: {<<: {extensions: on}}\n":          "a merge key",
 		"report: {url: 'https://a.example/r', url: 'https://b.example/r'}\n": "url is written twice",
 	} {
 		write(t, home, ".config/aqt-rig/fleet.yaml", text)
