@@ -33,8 +33,6 @@ const (
 	maxSources = 1000
 )
 
-var skipped = []string{".git", ".rig", "node_modules"}
-
 // writeFolderHelpers writes a FolderHelper for each folder that holds TypeScript and removes the
 // ones whose folder no longer does.
 func writeFolderHelpers(ctx context.Context, repo string) (bool, error) {
@@ -99,7 +97,7 @@ func repoFiles(ctx context.Context, repo string) ([]string, error) {
 	if git.InWorkTree(ctx, repo) {
 		files, err := git.Repo{Dir: repo}.Files(ctx)
 		return slices.DeleteFunc(files, func(file string) bool {
-			return slices.ContainsFunc(strings.Split(file, "/"), func(part string) bool { return slices.Contains(skipped, part) })
+			return slices.ContainsFunc(strings.Split(file, "/"), func(part string) bool { return slices.Contains(config.SkippedFolders, part) })
 		}), err
 	}
 	var files []string
@@ -107,7 +105,7 @@ func repoFiles(ctx context.Context, repo string) ([]string, error) {
 		switch {
 		case err != nil:
 			return err
-		case d.IsDir() && slices.Contains(skipped, d.Name()):
+		case d.IsDir() && slices.Contains(config.SkippedFolders, d.Name()):
 			return filepath.SkipDir
 		case d.IsDir():
 			return nil
