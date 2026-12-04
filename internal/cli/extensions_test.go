@@ -201,7 +201,7 @@ func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) 
 func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
 	f, dir := tsRepo(t, "fail", "process.exit(2);\n")
 	h := newHub(t)
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "report: {url: '"+h.endpoint+"'}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nreport: {url: '"+h.endpoint+"'}\n")
 	f.expect(0, "--repo", dir, "apply")
 	var body extensionsJSON
 	if err := json.Unmarshal(h.last(t, 1).body, &body); err != nil {
@@ -212,18 +212,18 @@ func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
 	}
 }
 
-// extensions: off in fleet.yaml installs and runs none, and status says so.
-func TestExtensionsOffInFleetYAMLInstallAndRunNone(t *testing.T) {
+// extensions: off in machine.yaml installs and runs none, and status says so.
+func TestExtensionsOffInMachineYAMLInstallAndRunNone(t *testing.T) {
 	f, dir := tsRepo(t, "record", recorder)
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "extensions: off\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nextensions: off\n")
 	f.expect(0, "--repo", dir, "apply")
 	if got := f.events(); got != "" {
-		t.Errorf("an extension ran while fleet.yaml turns them off: %q", got)
+		t.Errorf("an extension ran while machine.yaml turns them off: %q", got)
 	}
 	if s := f.extensionsStatus(dir); !s.Extensions.Off || s.Extensions.Commit != "" {
 		t.Errorf("status --json with extensions off: %+v", s.Extensions)
 	}
-	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension off in fleet.yaml") {
+	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension off in machine.yaml") {
 		t.Errorf("status with extensions off:\n%s", out)
 	}
 }
@@ -256,7 +256,7 @@ func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
 	defer started.Close()
 	f, dir := tsRepo(t, "hang", "await fetch(\""+started.URL+"\");\nsetInterval(() => {}, 60_000);\n", "record", recorder)
 	h := newHub(t)
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "report: {url: '"+h.endpoint+"'}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nreport: {url: '"+h.endpoint+"'}\n")
 	f.terminal, f.ctx = true, ctx
 	f.expect(0, "--repo", dir, "sync")
 	f.ctx = nil

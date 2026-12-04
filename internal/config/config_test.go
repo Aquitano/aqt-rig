@@ -189,23 +189,23 @@ profiles:
 
 func TestChooseProfile(t *testing.T) {
 	root := repo(t)
-	choose := func(machine config.Machine, id string, want config.Choice) {
+	choose := func(machine config.Machine, want config.Choice) {
 		t.Helper()
-		if got, err := config.ChooseProfile(machine, id, root, config.Linux); err != nil || got != want {
-			t.Errorf("%+v %q chose %+v, %v; want %+v", machine, id, got, err, want)
+		if got, err := config.ChooseProfile(machine, root, config.Linux); err != nil || got != want {
+			t.Errorf("%+v chose %+v, %v; want %+v", machine, got, err, want)
 		}
 	}
-	choose(config.Machine{}, "", config.Choice{Profile: "lin", Source: config.ProfileDefault})
+	choose(config.Machine{}, config.Choice{Profile: "lin", Source: config.ProfileDefault})
 	write(t, root, "profile.local", "dev\n")
-	choose(config.Machine{}, "", config.Choice{Profile: "dev", Source: config.ProfileLegacy})
-	choose(config.Machine{Profile: "work"}, "", config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{}, config.Choice{Profile: "dev", Source: config.ProfileLegacy})
+	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
 	write(t, root, "machines.yaml", "m-1: dev\nm-2: lin\n")
-	choose(config.Machine{Profile: "work"}, "m-2", config.Choice{Profile: "lin", Source: config.ProfileAssigned})
-	choose(config.Machine{Profile: "work"}, "m-3", config.Choice{Profile: "work", Source: config.ProfileRemembered})
-	choose(config.Machine{Profile: "work"}, "", config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "work", ID: "m-2"}, config.Choice{Profile: "lin", Source: config.ProfileAssigned})
+	choose(config.Machine{Profile: "work", ID: "m-3"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
 
 	write(t, root, "machines.yaml", "m-1: dve\n")
-	_, err := config.ChooseProfile(config.Machine{Profile: "dev"}, "m-1", root, config.Linux)
+	_, err := config.ChooseProfile(config.Machine{Profile: "dev", ID: "m-1"}, root, config.Linux)
 	want := filepath.Join(root, "machines.yaml") + ":1: m-1: no profile is called dve; did you mean dev?"
 	if !errors.Is(err, config.ErrUnknownProfile) || err.Error() != want {
 		t.Errorf("an unknown assigned profile: %v; want %s", err, want)
@@ -224,35 +224,22 @@ func TestLoadMachine(t *testing.T) {
 	if err != nil || machine != want {
 		t.Errorf("machine = %v, %v, want %v", machine, err, want)
 	}
-	// An older aqt-rig refuses a key it does not know in machine.yaml, so the id and the report
-	// live in fleet.yaml, and machine.yaml stays as every version reads it.
+	write(t, home, ".config/aqt-rig/machine.yaml", "id: m-7f3a\nreport: {url: 'http://127.0.0.1:8080/api/report'}\n")
+	want = config.Machine{ID: "m-7f3a", ReportURL: "http://127.0.0.1:8080/api/report"}
+	if machine, err := config.LoadMachine(home); err != nil || machine != want {
+		t.Errorf("machine = %+v, %v; want %+v", machine, err, want)
+	}
+	write(t, home, ".config/aqt-rig/machine.yaml", "extensions: off\n")
+	if machine, err := config.LoadMachine(home); err != nil || machine != (config.Machine{ExtensionsOff: true}) {
+		t.Errorf("extensions: off: %+v, %v", machine, err)
+	}
+	// Any problem leaves the whole machine unread, so a good id beside a bad URL is no id either,
+	// and nothing a reader could miss turns extensions back on.
 	for text, problem := range map[string]string{
 		"repository: x\n": "unknown key repository",
-		"id: m-7f3a\n":    "unknown key id",
-		"report: {url: 'https://hub.example/report'}\n": "unknown key report",
-	} {
-		write(t, home, ".config/aqt-rig/machine.yaml", text)
-		if _, err := config.LoadMachine(home); err == nil || !strings.Contains(err.Error(), problem) {
-			t.Errorf("%q: %v; want %s", text, err, problem)
-		}
-	}
-}
-
-func TestLoadFleet(t *testing.T) {
-	home := t.TempDir()
-	if fleet, err := config.LoadFleet(home); err != nil || !reflect.DeepEqual(fleet, config.Fleet{}) {
-		t.Fatalf("missing file: %+v, %v", fleet, err)
-	}
-	write(t, home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\nreport: {url: 'http://127.0.0.1:8080/api/report'}\n")
-	want := config.Fleet{ID: "m-7f3a", Report: &config.Report{URL: "http://127.0.0.1:8080/api/report"}}
-	if fleet, err := config.LoadFleet(home); err != nil || !reflect.DeepEqual(fleet, want) {
-		t.Errorf("fleet = %+v, %v; want %+v", fleet, err, want)
-	}
-	for text, problem := range map[string]string{
-		"repo: x\n": "unknown key repo",
-		"id: m 1\n": "id: m 1 is not a machine id",
-		"report: {url: 'http://hub.example/report'}\n": "is http to another machine",
-		"report: {url: 'ftp://hub.example/report'}\n":  "is neither https nor http",
+		"id: m 1\n":       "id: m 1 is not a machine id",
+		"id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n": "is http to another machine",
+		"report: {url: 'ftp://hub.example/report'}\n":              "is neither https nor http",
 		"report: {}\n":                           "report: url is missing",
 		"extensions: of\n":                       `extensions: "of" is neither on nor off`,
 		"extensions:\n":                          `extensions: "" is neither on nor off`,
@@ -263,18 +250,10 @@ func TestLoadFleet(t *testing.T) {
 		"x-a: {<<: {extensions: on}}\n":          "a merge key",
 		"report: {url: 'https://a.example/r', url: 'https://b.example/r'}\n": "url is written twice",
 	} {
-		write(t, home, ".config/aqt-rig/fleet.yaml", text)
-		if _, err := config.LoadFleet(home); err == nil || !strings.Contains(err.Error(), problem) {
-			t.Errorf("%q: %v; want %s", text, err, problem)
+		write(t, home, ".config/aqt-rig/machine.yaml", text)
+		if machine, err := config.LoadMachine(home); err == nil || !strings.Contains(err.Error(), problem) || machine != (config.Machine{}) {
+			t.Errorf("%q: %+v, %v; want no machine and %s", text, machine, err, problem)
 		}
-	}
-	write(t, home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n")
-	if fleet, err := config.LoadFleet(home); err == nil || !reflect.DeepEqual(fleet, config.Fleet{ID: "m-7f3a", ExtensionsOff: true}) {
-		t.Errorf("a bad URL beside a good id: %+v, %v; want the id alone, extensions off and the problem", fleet, err)
-	}
-	write(t, home, ".config/aqt-rig/fleet.yaml", "extensions: off\n")
-	if fleet, err := config.LoadFleet(home); err != nil || !reflect.DeepEqual(fleet, config.Fleet{ExtensionsOff: true}) {
-		t.Errorf("extensions: off: %+v, %v", fleet, err)
 	}
 }
 
@@ -314,7 +293,7 @@ func TestLoadRig(t *testing.T) {
 
 func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 	home := t.TempDir()
-	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work"}
+	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work", ID: "m-7f3a", ReportURL: "https://hub.example/api/report", ExtensionsOff: true}
 	for i, want := range []bool{true, false} {
 		changed, err := config.SaveMachine(home, machine)
 		if err != nil || changed != want {
@@ -331,7 +310,7 @@ func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 func TestTheExampleConfigRepoLoads(t *testing.T) {
 	repo := filepath.Join("..", "..", "examples", "config-repo")
 	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
-		choice, err := config.ChooseProfile(config.Machine{}, "", repo, system)
+		choice, err := config.ChooseProfile(config.Machine{}, repo, system)
 		if err != nil {
 			t.Fatal(err)
 		}

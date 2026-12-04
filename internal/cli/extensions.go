@@ -37,15 +37,15 @@ func (g *globals) afterRun(ctx context.Context, sys *System, events []report.Eve
 
 // runExtensions installs and runs the extensions of the remembered checkout under the extensions
 // lock, and returns the lock still held, or nil when it ran none. A command on another repo
-// neither installs nor runs any, since this machine has one install, and fleet.yaml can turn them
-// off. While another run installs or runs extensions, this one skips them.
+// neither installs nor runs any, since this machine has one install, and machine.yaml can turn
+// them off. While another run installs or runs extensions, this one skips them.
 func (g *globals) runExtensions(ctx context.Context, sys *System, events []report.Event, say apply.Printer) *lock.Lock {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
 		return nil
 	}
 	repo, ok := g.reportedCheckout(sys, remembered)
-	if fleet, _ := config.LoadFleet(sys.Home); !ok || fleet.ExtensionsOff {
+	if !ok || remembered.ExtensionsOff {
 		return nil
 	}
 	store := state.Open(sys.Home)

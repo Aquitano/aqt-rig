@@ -23,18 +23,18 @@ func statusJSON(s status.Status) ([]byte, error) {
 	return append(data, '\n'), err
 }
 
-// sendReport posts what status --json prints to the URL fleet.yaml names, collected as status
-// collects it, so a config in any state reports. A problem in fleet.yaml sends nothing and is the
-// report's failure. The caller has saved its result and released its locks. The outcome is saved
-// in the state and a failure is one line; neither changes the command's exit code.
+// sendReport posts what status --json prints to the URL machine.yaml names, collected as status
+// collects it, so a config in any state reports. A machine.yaml with a problem names no URL, and
+// the command already stopped on it. The caller has saved its result and released its locks. The
+// outcome is saved in the state and a failure is one line; neither changes the command's exit
+// code.
 func (g *globals) sendReport(ctx context.Context, sys *System, event report.Event, source report.Source, say apply.Printer) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
-		reportOn(ctx, sys, event, source, say, func(context.Context) ([]byte, error) { return nil, err })
 		return
 	}
 	if repo, ok := g.reportedCheckout(sys, remembered); ok {
-		reportOn(ctx, sys, event, source, say, statusOf(sys, repo, remembered))
+		reportOn(ctx, sys, remembered, event, source, say, statusOf(sys, repo, remembered))
 	}
 }
 
@@ -53,19 +53,17 @@ func statusOf(sys *System, repo string, remembered config.Machine) func(context.
 	}
 }
 
-// reportOn sends the status collect returns, which the caller knows to be this machine's.
-func reportOn(ctx context.Context, sys *System, event report.Event, source report.Source, say apply.Printer, collect func(context.Context) ([]byte, error)) {
-	fleet, err := config.LoadFleet(sys.Home)
-	if err == nil && fleet.Report == nil {
+// reportOn sends the status collect returns, which the caller knows to be this machine's, to the
+// URL machine names.
+func reportOn(ctx context.Context, sys *System, machine config.Machine, event report.Event, source report.Source, say apply.Printer, collect func(context.Context) ([]byte, error)) {
+	if machine.ReportURL == "" {
 		return
 	}
-	if err == nil {
-		version, _, _ := strings.Cut(sys.Version, " ")
-		// An interrupted run still reports how it ended; the report's own timeout bounds the wait.
-		err = postStatus(context.WithoutCancel(ctx), sys, fleet.ID, collect, report.Report{
-			URL: fleet.Report.URL, Event: event, Source: source, Version: version,
-		})
-	}
+	version, _, _ := strings.Cut(sys.Version, " ")
+	// An interrupted run still reports how it ended; the report's own timeout bounds the wait.
+	err := postStatus(context.WithoutCancel(ctx), sys, machine.ID, collect, report.Report{
+		URL: machine.ReportURL, Event: event, Source: source, Version: version,
+	})
 	result := &state.ReportResult{At: sys.Now()}
 	if err != nil {
 		result.Error = strings.Join(strings.Fields(err.Error()), " ")

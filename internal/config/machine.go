@@ -14,26 +14,22 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Fleet is this machine's fleet.yaml: the id that names it in machines.yaml and in reports, and
-// where it reports to. It is not part of machine.yaml because v0.2.0 refuses keys it does not
-// know there, so any older aqt-rig on the machine would stop working.
-type Fleet struct {
-	ID     string
-	Report *Report
-	// ExtensionsOff stops this machine from installing and running the repo's extensions. A
-	// fleet.yaml with any problem turns them off too, so a typo never turns them back on.
+// Machine is this machine's machine.yaml: where its repo is, which profile it uses, the id that
+// names it in machines.yaml and in reports, where it reports to, and whether extensions run.
+type Machine struct {
+	Repo    string
+	Profile string
+	ID      string
+	// ReportURL is where every init, sync, apply and upgrade sends this machine's status: an
+	// https URL, or an http URL on this machine. Empty sends none.
+	ReportURL string
+	// ExtensionsOff stops this machine from installing and running the repo's extensions.
 	ExtensionsOff bool
 }
 
-// Report is where every sync, apply and upgrade sends this machine's status: an https URL, or an
-// http URL on this machine.
-type Report struct {
-	URL string
-}
-
-// FleetFile is where a home folder keeps its fleet.yaml.
-func FleetFile(home string) string {
-	return filepath.Join(home, ".config", "aqt-rig", "fleet.yaml")
+// MachineFile is where a home folder keeps its machine.yaml.
+func MachineFile(home string) string {
+	return filepath.Join(home, ".config", "aqt-rig", "machine.yaml")
 }
 
 // ReportTokenFile holds the token a report sends, one line, never printed.
@@ -41,50 +37,73 @@ func ReportTokenFile(home string) string {
 	return filepath.Join(home, ".config", "aqt-rig", "report.token")
 }
 
-// LoadFleet reads fleet.yaml. A missing file is an empty Fleet. A setting with a problem is left
-// out of the Fleet, any problem turns extensions off, and the error lists every problem.
-func LoadFleet(home string) (Fleet, error) {
-	path := FleetFile(home)
+// LoadMachine reads machine.yaml. A missing file is an empty Machine. Any problem is an empty
+// Machine and the error, so no command runs on a machine whose id it could not read.
+func LoadMachine(home string) (Machine, error) {
+	path := MachineFile(home)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return Fleet{}, nil
+		return Machine{}, nil
 	}
 	var list Errors
 	top, p := readPlain(path, &list)
 	p.writtenOnce(top)
 	p.oneDocument(path)
-	m, p := topMapping(top, p, []string{"id", "report", "extensions"})
-	var fleet Fleet
+	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions"})
+	repo, _ := p.in("repo").text(m["repo"])
+	profile, _ := p.in("profile").text(m["profile"])
+	machine := Machine{Repo: ExpandHome(repo, home), Profile: profile}
 	if id, ok := p.in("id").text(m["id"]); ok {
 		if err := CheckID(id); err != nil {
 			p.in("id").add(m["id"], "%v", err)
-		} else {
-			fleet.ID = id
 		}
+		machine.ID = id
 	}
 	if !absent(m["report"]) {
 		report := p.in("report").mapping(m["report"], "url")
 		if url, ok := p.in("report").in("url").text(report["url"]); ok {
 			if err := CheckReportURL(url); err != nil {
 				p.in("report").in("url").add(report["url"], "%v", err)
-			} else {
-				fleet.Report = &Report{URL: url}
 			}
+			machine.ReportURL = url
 		} else {
 			p.in("report").add(m["report"], "url is missing")
 		}
 	}
 	if node, written := m["extensions"]; written {
 		value, ok := p.in("extensions").text(node)
-		fleet.ExtensionsOff = value == "off"
 		if (ok || absent(node)) && value != "on" && value != "off" {
 			p.in("extensions").add(node, "%q is neither on nor off", value)
 		}
+		machine.ExtensionsOff = value == "off"
 	}
 	if len(list) > 0 {
-		fleet.ExtensionsOff = true
-		return fleet, list
+		return Machine{}, list
 	}
-	return fleet, nil
+	return machine, nil
+}
+
+// SaveMachine writes machine.yaml and reports whether it changed. An unchanged file is not
+// rewritten.
+func SaveMachine(home string, machine Machine) (bool, error) {
+	fields := map[string]any{"repo": machine.Repo, "profile": machine.Profile}
+	if machine.ID != "" {
+		fields["id"] = machine.ID
+	}
+	if machine.ReportURL != "" {
+		fields["report"] = map[string]string{"url": machine.ReportURL}
+	}
+	if machine.ExtensionsOff {
+		fields["extensions"] = "off"
+	}
+	data, err := yaml.Marshal(fields)
+	if err != nil {
+		return false, err
+	}
+	path := MachineFile(home)
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return false, nil
+	}
+	return true, writePrivate(path, data)
 }
 
 // writtenOnce adds every anchor, alias and key written twice in node, so each setting is read as
@@ -95,14 +114,14 @@ func (p problems) writtenOnce(node *yaml.Node) {
 		return
 	}
 	if node.Anchor != "" || node.Kind == yaml.AliasNode {
-		p.add(node, "an anchor or alias, which fleet.yaml does not take")
+		p.add(node, "an anchor or alias, which machine.yaml does not take")
 	}
 	seen := map[string]bool{}
 	for i, child := range node.Content {
 		if node.Kind == yaml.MappingNode && i%2 == 0 {
 			switch {
 			case child.ShortTag() == "!!merge":
-				p.add(child, "a merge key, which fleet.yaml does not take")
+				p.add(child, "a merge key, which machine.yaml does not take")
 			case seen[child.Value]:
 				p.add(child, "%s is written twice", child.Value)
 			}
@@ -125,7 +144,7 @@ func (p problems) oneDocument(path string) {
 		return
 	}
 	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
-		p.at(doc.Line, "a second YAML document, which fleet.yaml does not take; write every setting in one")
+		p.at(doc.Line, "a second YAML document, which machine.yaml does not take; write every setting in one")
 	}
 }
 
@@ -155,25 +174,6 @@ func CheckReportURL(raw string) error {
 		return fmt.Errorf("%s is http to another machine; use https, or http only to localhost", raw)
 	}
 	return fmt.Errorf("%s is neither https nor http", raw)
-}
-
-// SaveFleet writes fleet.yaml.
-func SaveFleet(home string, fleet Fleet) error {
-	fields := map[string]any{}
-	if fleet.ID != "" {
-		fields["id"] = fleet.ID
-	}
-	if fleet.Report != nil {
-		fields["report"] = map[string]string{"url": fleet.Report.URL}
-	}
-	if fleet.ExtensionsOff {
-		fields["extensions"] = "off"
-	}
-	data, err := yaml.Marshal(fields)
-	if err != nil {
-		return err
-	}
-	return writePrivate(FleetFile(home), data)
 }
 
 // SaveReportToken writes the token a report sends.

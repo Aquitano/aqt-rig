@@ -48,7 +48,7 @@ type Extensions struct {
 	// Commit is the commit whose extensions are installed, empty when none are.
 	Commit string             `json:"commit"`
 	Failed []ExtensionFailure `json:"failed"`
-	// Off is true when fleet.yaml turns extensions off on this machine.
+	// Off is true when machine.yaml turns extensions off on this machine.
 	Off bool `json:"off"`
 }
 
@@ -59,7 +59,7 @@ type ExtensionFailure struct {
 	At    time.Time    `json:"at"`
 }
 
-// Report is the last attempt to send the status to the URL fleet.yaml names. Error is empty
+// Report is the last attempt to send the status to the URL machine.yaml names. Error is empty
 // when it arrived.
 type Report struct {
 	At    *time.Time `json:"at"`
@@ -68,7 +68,7 @@ type Report struct {
 
 type Machine struct {
 	Name string `json:"name"`
-	// ID names the machine in machines.yaml and in reports; it is empty when fleet.yaml sets none.
+	// ID names the machine in machines.yaml and in reports; it is empty when machine.yaml sets none.
 	ID      string `json:"id"`
 	Profile string `json:"profile"`
 	// ProfileSource is where the profile came from, empty when none could be chosen.

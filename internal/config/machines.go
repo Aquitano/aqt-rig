@@ -114,13 +114,13 @@ func checkAssignments(repo string, assignments []assignment, profiles Profiles, 
 	}
 }
 
-// ChooseProfile picks, first match wins: the profile machines.yaml assigns id, the one
-// machine.yaml remembers, the one the Python installer remembered in profile.local, and
-// rig.yaml's default for os. Only a machines.yaml that does not parse and the entry for id can
+// ChooseProfile picks, first match wins: the profile machines.yaml assigns the machine's id, the
+// one machine.yaml remembers, the one the Python installer remembered in profile.local, and
+// rig.yaml's default for os. Only a machines.yaml that does not parse and the entry for the id can
 // stop it, since a bad entry for another machine is not this machine's. An assigned profile the
 // repo does not declare is an error that wraps ErrUnknownProfile, never a reason to fall back.
-func ChooseProfile(machine Machine, id, repo string, os OS) (Choice, error) {
-	if id != "" {
+func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
+	if id := machine.ID; id != "" {
 		var list Errors
 		assignments := readAssignments(repo, &list)
 		if len(list) > 0 {

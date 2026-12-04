@@ -56,12 +56,12 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if err := fleet.save(sys, p); err != nil {
+			if remembered, err = fleet.save(sys, p, remembered); err != nil {
 				_ = held.Release()
 				return fail(ExitFailed, err)
 			}
 			// init makes m.repo this machine's checkout, so it reports on it even when it failed.
-			defer reportOn(ctx, sys, report.Init, report.Manual, p.line, func(ctx context.Context) ([]byte, error) {
+			defer reportOn(ctx, sys, remembered, report.Init, report.Manual, p.line, func(ctx context.Context) ([]byte, error) {
 				saved, err := config.LoadMachine(sys.Home)
 				if err != nil {
 					return nil, err
@@ -87,8 +87,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
-	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in fleet.yaml (default: the one fleet.yaml has)")
-	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in fleet.yaml (default: the one fleet.yaml has)")
+	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in machine.yaml (default: the one machine.yaml has)")
+	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.tokenFile, "report-token-file", "", "a file whose token the report sends, copied to report.token (default: the token there)")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		var missing *pflag.ValueRequiredError
@@ -100,13 +100,13 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	return cmd
 }
 
-// fleetFlags are the settings init writes to fleet.yaml and report.token. A flag left out keeps
+// fleetFlags are the settings init writes to machine.yaml and report.token. A flag left out keeps
 // what the machine has.
 type fleetFlags struct {
 	id, reportURL, tokenFile string
 }
 
-// check refuses a value fleet.yaml would refuse, before init changes anything.
+// check refuses a value machine.yaml would refuse, before init changes anything.
 func (f fleetFlags) check() error {
 	if f.id != "" {
 		if err := config.CheckID(f.id); err != nil {
@@ -121,9 +121,9 @@ func (f fleetFlags) check() error {
 	return nil
 }
 
-// save writes the settings the flags give over those of fleet.yaml, which must have no problem,
-// so that init never drops a setting it was not given.
-func (f fleetFlags) save(sys *System, p printer) error {
+// save writes the settings the flags give over those of machine, machine.yaml as init read it,
+// and returns what it wrote.
+func (f fleetFlags) save(sys *System, p printer, machine config.Machine) (config.Machine, error) {
 	var token []byte
 	if f.tokenFile != "" {
 		path := f.tokenFile
@@ -132,33 +132,25 @@ func (f fleetFlags) save(sys *System, p printer) error {
 		}
 		var err error
 		if token, err = os.ReadFile(path); err != nil {
-			return fmt.Errorf("read the report token: %w", err)
+			return machine, fmt.Errorf("read the report token: %w", err)
 		}
 	}
 	if f.id != "" || f.reportURL != "" {
-		fleet, err := config.LoadFleet(sys.Home)
-		if err != nil {
-			return err
+		machine.ID = cmp.Or(f.id, machine.ID)
+		machine.ReportURL = cmp.Or(f.reportURL, machine.ReportURL)
+		if _, err := config.SaveMachine(sys.Home, machine); err != nil {
+			return machine, err
 		}
-		if f.id != "" {
-			fleet.ID = f.id
-		}
-		if f.reportURL != "" {
-			fleet.Report = &config.Report{URL: f.reportURL}
-		}
-		if err := config.SaveFleet(sys.Home, fleet); err != nil {
-			return err
-		}
-		p.line(apply.OK, "fleet", "saved in "+config.FleetFile(sys.Home))
+		p.line(apply.OK, "fleet", "saved in "+config.MachineFile(sys.Home))
 	}
 	if token == nil {
-		return nil
+		return machine, nil
 	}
 	if err := config.SaveReportToken(sys.Home, token); err != nil {
-		return err
+		return machine, err
 	}
 	p.line(apply.OK, "token", "saved in "+config.ReportTokenFile(sys.Home))
-	return nil
+	return machine, nil
 }
 
 // profileNeedsName is the error of --profile without a name. It lists the profiles of the repo
@@ -253,11 +245,10 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
-	id := machineID(sys.Home)
 	var assigned bool
 	var err error
 	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
-	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), id, *m, profile); err != nil {
+	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), *m, profile); err != nil {
 		return apply.Report{}, err
 	}
 	if m.profile == "" && sys.Terminal {
@@ -284,13 +275,13 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 // initProfile is the profile init applies: the flag, else the one Profile assignment picks.
 // assigned says machines.yaml picked it, so machine.yaml keeps the profile it remembers. A flag
 // that differs from an assignment gets a line, since the assignment wins at the next sync.
-func initProfile(p printer, remembered config.Machine, id string, m machine, flag string) (profile string, assigned bool, err error) {
-	choice, err := config.ChooseProfile(remembered, id, m.repo, m.os)
+func initProfile(p printer, remembered config.Machine, m machine, flag string) (profile string, assigned bool, err error) {
+	choice, err := config.ChooseProfile(remembered, m.repo, m.os)
 	if flag == "" {
 		return choice.Profile, choice.Source == config.ProfileAssigned, err
 	}
 	if err == nil && choice.Source == config.ProfileAssigned && choice.Profile != flag {
-		p.line(apply.Warn, "profile", fmt.Sprintf("%s assigns this machine (%s) the profile %s, which the next sync applies instead of %s", config.MachinesFile, id, choice.Profile, flag))
+		p.line(apply.Warn, "profile", fmt.Sprintf("%s assigns this machine (%s) the profile %s, which the next sync applies instead of %s", config.MachinesFile, remembered.ID, choice.Profile, flag))
 	}
 	return flag, false, nil
 }
