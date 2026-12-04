@@ -282,10 +282,19 @@ func (env Env) run(ctx context.Context, node, dir string) error {
 	return err
 }
 
-// lastMessage is the last line of what Node printed that is not a stack frame or its version,
-// which for an uncaught error is the error's message.
+// lastMessage is why Node stopped: for an uncaught error the line above its first stack frame,
+// which holds the error's message, since Node prints the error's properties after the stack.
+// Otherwise it is the last line that is not indented or Node's version, such as what an
+// extension printed before it exited.
 func lastMessage(stderr string) string {
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	for i, line := range lines {
+		if i > 0 && strings.HasPrefix(strings.TrimSpace(line), "at ") && strings.HasPrefix(line, " ") {
+			if message := strings.TrimSpace(lines[i-1]); message != "" {
+				return message
+			}
+		}
+	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimRight(lines[i], "\r")
 		if line != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "Node.js v") {

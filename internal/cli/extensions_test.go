@@ -108,9 +108,10 @@ func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
 }
 
 // A failing extension changes no exit code, shows in status until it runs without failing, and an
-// aqt-rig an extension starts runs no extensions.
+// aqt-rig an extension starts runs no extensions. The reason is the error's message, also when
+// Node prints the error's properties after its stack.
 func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
-	f, dir := tsRepo(t, "fail", "throw new Error(\"boom\");\n", "record", recorder)
+	f, dir := tsRepo(t, "fail", "throw Object.assign(new Error(\"boom\"), { code: \"E_BOOM\" });\n", "record", recorder)
 	out := f.expect(0, "--repo", dir, "apply")
 	if !strings.Contains(out, "extension fail failed: exit status 1: Error: boom") {
 		t.Errorf("apply with a failing extension:\n%s", out)
