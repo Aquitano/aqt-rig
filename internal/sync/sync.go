@@ -639,7 +639,11 @@ func (r *run) underIncoming(head, target string) ([]string, error) {
 		if !c.Staged || !slices.ContainsFunc(incoming, func(in string) bool { return strings.HasPrefix(c.Path, in+"/") }) {
 			continue
 		}
-		if r.repo.InIndex(r.ctx, c.Path) {
+		in, err := r.repo.InIndex(r.ctx, c.Path)
+		if err != nil {
+			return nil, err
+		}
+		if in {
 			under = append(under, c.Path)
 		}
 	}

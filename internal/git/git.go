@@ -661,10 +661,13 @@ func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[
 }
 
 // InIndex says whether the index holds path.
-func (r Repo) InIndex(ctx context.Context, path string) bool {
+func (r Repo) InIndex(ctx context.Context, path string) (bool, error) {
 	// The stage is written out, since a path such as 0:foo would be read as a stage and a path.
 	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":0:"+path)
-	return err == nil && index != ""
+	if ExitCode(err) == 1 {
+		return false, nil
+	}
+	return index != "", err
 }
 
 // IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.

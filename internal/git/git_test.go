@@ -160,3 +160,16 @@ func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
 		t.Errorf("ReadAt = %q, %v; want rig.ts alone", files, err)
 	}
 }
+
+func TestInIndexReportsAnIndexItCannotRead(t *testing.T) {
+	repo := newRepo(t, "unused")
+	if in, err := repo.InIndex(context.Background(), "a"); in || err != nil {
+		t.Errorf("InIndex of a path the index lacks = %v, %v; want false, nil", in, err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, ".git", "index"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := repo.InIndex(context.Background(), "a"); err == nil {
+		t.Errorf("InIndex of a broken index = %v, nil; want an error", in)
+	}
+}
