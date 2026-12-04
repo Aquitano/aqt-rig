@@ -123,15 +123,9 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 }
 
 // The lock file new writes in Go for the chosen agents is what rig.ts builds, for every set of
-// agents. It needs mise and Node, so it runs only with AQT_RIG_TEST_NODE=1.
+// agents.
 func TestTheLockFileNewWritesIsWhatRigTSBuildsForEveryChoiceOfAgents(t *testing.T) {
-	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
-		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
-	}
 	f := setup(t)
-	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
-		f.env[name] = os.Getenv(name)
-	}
 	names := []string{"claude", "agents", "opencode", "codex"}
 	for set := range 1 << len(names) {
 		var agents []string
@@ -141,7 +135,7 @@ func TestTheLockFileNewWritesIsWhatRigTSBuildsForEveryChoiceOfAgents(t *testing.
 			}
 		}
 		dir := filepath.Join(f.home, "config", strings.Join(append(agents, "none"), "-"))
-		f.expect(0, "new", dir, "--runtime-install", "never", "--agents="+strings.Join(agents, ","))
+		f.expect(0, "new", dir, "--agents="+strings.Join(agents, ","))
 		f.expect(0, "--repo", dir, "build", "--check")
 	}
 }

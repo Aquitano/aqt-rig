@@ -57,8 +57,8 @@ type machine struct {
 	repo  string
 	home  string
 	lines []string
-	// noRuntime makes an unattended build of a local lock file fail as without Node.
-	noRuntime bool
+	// buildFails makes an unattended build of a local lock file fail, as one that runs out of time.
+	buildFails bool
 	// duringBuild runs while an unattended build of a local lock file is under way.
 	duringBuild func()
 }
@@ -284,8 +284,8 @@ func (m *machine) applyEnv() apply.Env {
 		Print: func(_ apply.Level, label, text string) { m.lines = append(m.lines, label+" "+text) },
 		Now:   func() time.Time { return m.w.clock },
 		BuildLock: func(context.Context) error {
-			if m.noRuntime {
-				return errors.New("node@26.14.0 is not installed; run mise install node@26.14.0, or set runtime: install: auto in rig.yaml")
+			if m.buildFails {
+				return errors.New("could not run rig.ts: stopped after 3m0s")
 			}
 			if m.duringBuild != nil {
 				m.duringBuild()

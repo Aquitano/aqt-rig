@@ -48,7 +48,7 @@ const (
 	TypeScript Format = "ts"
 )
 
-// Runtime is the JavaScript runtime that runs rig.ts, which aqt-rig starts through mise exec.
+// Runtime is the Node that runs the repo's extensions, which aqt-rig starts through mise exec.
 type Runtime struct {
 	// Use is the tool and its version, as mise names them.
 	Use     string        `json:"use"`

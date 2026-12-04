@@ -31,7 +31,7 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			rt := runtimeFor(cmd.Context(), sys, p)
+			rt := runtimeFor(cmd.Context(), sys)
 			rig, _ := config.LoadRig(repo)
 			if check && rig.Lock == config.LockLocal {
 				return checkLocal(cmd.Context(), sys, rt, p, repo)
@@ -126,10 +126,8 @@ func differingLine(committed, built []byte) string {
 	return ""
 }
 
-func runtimeFor(ctx context.Context, sys *System, p printer) rigts.Runtime {
-	rt := rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Stderr: sys.Stderr, Starting: func(use string) {
-		p.line(apply.Info, "build", "running "+config.EntryFile+" with "+use+" through mise exec, which installs it on first use")
-	}}
+func runtimeFor(ctx context.Context, sys *System) rigts.Runtime {
+	rt := rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 	if sys.Terminal && sys.Prompter != nil {
 		rt.Ask = func(question string) (bool, error) { return sys.Prompter.Confirm(ctx, question) }
 	}
@@ -170,7 +168,7 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 		return stop, err
 	}
 	why := rig.LockPath() + " is " + string(status.State) + " (" + status.Why + ")"
-	rt := runtimeFor(ctx, sys, p)
+	rt := runtimeFor(ctx, sys)
 	if !write {
 		built, err := rt.Evaluate(ctx, repo)
 		if err != nil {

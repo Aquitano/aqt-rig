@@ -84,7 +84,7 @@ func (m *machine) buildAt(system config.OS, path string) {
 	}
 	evaluated := fmt.Sprintf(`{"profiles": {"main": {"os": %q, "include": ["mods/a.ts#a", "mods/b.ts#b"]}},
 		"modules": {"mods/a.ts#a": {"dir": "mods", "link": {"~/a.conf": "a.ts"}}, "mods/b.ts#b": {"dir": "mods", "link": {"~/b.conf": "b.ts"}}}}`, system)
-	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(evaluated))
+	lock, err := config.RenderLock(files, []byte(evaluated))
 	if err != nil {
 		m.w.t.Fatal(err)
 	}
@@ -279,23 +279,6 @@ func TestSyncKeepsARebuiltLockFileWhenAnInputBecameALink(t *testing.T) {
 	}
 	if w.mac.read(config.LockFile) != rebuilt {
 		t.Error("the rebuilt lock file was put back although it cannot be built again")
-	}
-}
-
-// A runtime changed in rig.yaml and not committed is one of the files HEAD's lock file was built
-// from.
-func TestStatusNamesRigYAMLWhenOnlyItsRuntimeIsUncommitted(t *testing.T) {
-	w := typeScript(t)
-	system, _ := config.CurrentOS()
-	w.pc.write("rig.yaml", "config: ts\nruntime: {use: node@99.0.0}\nsync:\n  branch: main\n  quiet: 10m\n")
-	w.pc.build(system)
-	lock := w.pc.read(config.LockFile)
-	w.pc.write(config.LockFile, strings.Replace(lock, "runtime: "+config.DefaultRuntime, "runtime: node@99.0.0", 1))
-	w.pc.git("add", config.LockFile)
-	w.pc.git("commit", "-q", "-m", "chore: the lock file alone")
-	want := "HEAD's rig.lock.yaml was built from uncommitted changes to rig.yaml; commit rig.yaml"
-	if got := status.HeadLock(context.Background(), w.pc.repo); got != want {
-		t.Errorf("HeadLock = %q, want %q", got, want)
 	}
 }
 

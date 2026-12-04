@@ -170,7 +170,7 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 // no Node runs.
 func TestAMissingRuntimeFailsTheExtensionsWithoutRunningNode(t *testing.T) {
 	f, dir := tsRepo(t, "record", recorder)
-	f.env["MISE_DATA_DIR"] = t.TempDir()
+	t.Setenv("MISE_DATA_DIR", t.TempDir())
 	f.expect(0, "--repo", dir, "apply")
 	if got := f.events(); got != "" {
 		t.Errorf("an extension ran without its runtime: %q", got)

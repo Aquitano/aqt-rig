@@ -676,7 +676,7 @@ func (r *run) lockOnlyInTheWay(head, target string) ([]byte, error) {
 	if err != nil {
 		return nil, nil //nolint:nilerr // As above.
 	}
-	status, err := config.CheckLockWith(r.rig.Runtime.Use, func(file string) ([]byte, error) {
+	status, err := config.CheckLockWith(func(file string) ([]byte, error) {
 		if file == config.LockFile {
 			return checked, nil
 		}

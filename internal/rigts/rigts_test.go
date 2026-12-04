@@ -3,11 +3,13 @@ package rigts_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
@@ -24,19 +26,26 @@ func write(t *testing.T, root, path, text string) {
 	}
 }
 
-func needNode(t *testing.T) {
-	t.Helper()
-	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
-		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
+// TestMain is also the child that evaluates rig.ts, since Evaluate starts this test binary again.
+func TestMain(m *testing.M) {
+	code, child := rigts.Child(os.Stdout, os.Stderr)
+	if !child {
+		code = m.Run()
 	}
+	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
 // build writes a repo whose rig.ts runs body first and puts leak into the vars of its profile,
-// and builds it with Node through mise. extra are more files, by path, which may replace these.
+// and builds it, with the repo's parent folder, whose name holds a space, as the home folder. extra are more files, by path,
+// which may replace these.
 func build(t *testing.T, body, leak string, extra ...string) (string, string, error) {
 	t.Helper()
-	needNode(t)
-	parent := t.TempDir()
+	return buildWithin(context.Background(), t, body, leak, extra...)
+}
+
+func buildWithin(ctx context.Context, t *testing.T, body, leak string, extra ...string) (string, string, error) {
+	t.Helper()
+	parent := filepath.Join(t.TempDir(), "home folder")
 	root := filepath.Join(parent, "repo")
 	write(t, parent, "outside.ts", "export const outside = 1;\n")
 	write(t, root, "rig.yaml", "config: ts\n")
@@ -56,10 +65,8 @@ func build(t *testing.T, body, leak string, extra ...string) (string, string, er
 		}
 		write(t, root, extra[i], extra[i+1])
 	}
-	home, _ := os.UserHomeDir()
 	var stderr bytes.Buffer
-	rt := rigts.Runtime{Home: home, Getenv: os.Getenv, Stderr: &stderr}
-	_, err := rt.Build(context.Background(), root)
+	_, err := rigts.Runtime{Home: parent, Stderr: &stderr}.Build(ctx, root)
 	return root, stderr.String(), err
 }
 
@@ -87,38 +94,27 @@ func TestBuildRefuses(t *testing.T) {
 	}{
 		{name: "the clock", body: `new Date();`, want: "cannot read the clock (new Date())"},
 		{name: "Date.now", body: `Date.now();`, want: "cannot read the clock (Date.now())"},
-		{name: "performance.now", body: `performance.now();`, want: "cannot read the clock (performance)"},
-		{name: "performance.timeOrigin", leak: `performance.timeOrigin`, want: "cannot read the clock (performance)"},
-		{name: "the clock through a performance mark", leak: `performance.mark("x").startTime`, want: "cannot read the clock (performance)"},
-		{name: "the clock through an event", leak: `new Event("x").timeStamp`, want: "cannot use Event, which is not part of the plain JavaScript a config needs"},
-		{name: "memory nobody wrote", leak: `(globalThis as any).Buffer.allocUnsafe(8).toString("hex")`, want: "cannot use Buffer"},
-		{name: "a timer through AbortSignal", body: `AbortSignal.timeout(1);`, want: "cannot use AbortSignal"},
-		{name: "the clock through a date format", leak: `new Intl.DateTimeFormat("en-US", {dateStyle: "full", timeStyle: "long"}).format()`, want: "cannot read the clock (Intl.DateTimeFormat without a date)"},
-		{name: "the clock through date format parts", leak: `new Intl.DateTimeFormat("en-US").formatToParts().length`, want: "cannot read the clock (Intl.DateTimeFormat without a date)"},
-		{name: "the clock through console.time", body: `(console as any).time("x");`, want: "console.time is not a function"},
+		{name: "the clock through console.time", body: `(console as any).time("x");`, want: "has no member 'time'"},
 		{name: "a replaced console.log", body: `(console as any).log = () => {};`, want: "read only property"},
-		{name: "what loading the globals left under symbols", leak: `(globalThis as any)[Symbol.for("undici.globalDispatcher.1")].constructor.name`, want: "Cannot read properties of undefined"},
 		{name: "randomness", body: `Math.random();`, want: "cannot use Math.random()"},
-		{name: "crypto", body: `crypto.randomUUID();`, want: "cannot use crypto"},
 		{name: "the clock through an instance", body: `new (new Date(0).constructor)();`, want: "cannot read the clock (new Date())"},
 		{name: "the clock through the prototype", body: `(Date.prototype.constructor as DateConstructor).now();`, want: "cannot read the clock (Date.now())"},
 		{name: "the clock as a function", body: `(Date as unknown as () => string)();`, want: "cannot read the clock (Date())"},
-		{name: "the clock through Performance", body: `Object.getPrototypeOf(performance).now.call(performance);`, want: "cannot read the clock (performance)"},
-		{name: "Atomics.waitAsync", body: `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`, want: "cannot wait for time to pass (Atomics)"},
-		{name: "timers", body: `await new Promise((done) => setTimeout(done, 1));`, want: "cannot wait for time to pass (setTimeout)"},
-		{name: "garbage collection", body: `new WeakRef({});`, want: "cannot depend on when memory is collected (WeakRef)"},
-		{name: "process.env", leak: `(globalThis as any).process.env.HOME`, want: "cannot read the environment or the machine"},
-		{name: "process.platform", leak: `(globalThis as any).process.platform`, want: "cannot read the environment or the machine"},
-		{name: "process.pid", leak: `(globalThis as any).process.pid`, want: "cannot read the environment or the machine"},
-		{name: "navigator", leak: `(globalThis as any).navigator.hardwareConcurrency`, want: "cannot read the environment or the machine"},
-		{name: "the network", body: `await fetch("https://example.com");`, want: "cannot use the network"},
+		{name: "the clock through a date format", leak: `new Intl.DateTimeFormat("en-US").format()`, want: "Intl is not defined"},
+		{name: "timers", body: `await new Promise((done) => setTimeout(done, 1));`, want: "setTimeout is not defined"},
+		{name: "the environment", leak: `(globalThis as any).process.env.HOME`, want: "Cannot read property 'env' of undefined"},
+		{name: "the network", body: `await fetch("https://example.com");`, want: "fetch is not defined"},
+		{name: "a recursion without end", body: `function deeper(): number { return deeper() + 1; } deeper();`, want: "RangeError: Maximum call stack size exceeded"},
 		{name: "node:os", body: `import os from "node:os";`, want: "may import only files inside the repo, not node:os"},
 		{name: "node:child_process", body: `import cp from "node:child_process";`, want: "not node:child_process"},
 		{name: "node:fs", body: `import fs from "node:fs";`, want: "not node:fs"},
 		{name: "require", body: `import "./base/plain.ts";`, want: "require is not defined", extra: []string{"base/plain.ts", "require(\"fs\").writeFileSync(\"x\", \"\");\n"}},
-		{name: "a file outside the repo", body: `import "../outside.ts";`, want: "may import only .ts, .js and .json files inside the repo"},
+		{name: "a file outside the repo", body: `import "../outside.ts";`, want: "may import only .ts, .mts, .js and .mjs files inside the repo"},
 		{name: "a package", body: `import "left-pad";`, want: "not left-pad"},
-		{name: "node_modules", body: `import "./node_modules/x/index.js";`, want: "may import only .ts, .js and .json files inside the repo", extra: []string{"node_modules/x/index.js", "export {};\n"}},
+		{name: "node_modules", body: `import "./node_modules/x/index.js";`, want: "may import only .ts, .mts, .js and .mjs files inside the repo", extra: []string{"node_modules/x/index.js", "export {};\n"}},
+		{name: "JSON", body: `import "./base/data.json";`, want: "cannot import JSON, as rig.ts does with ./base/data.json; export the data from a .ts file instead", extra: []string{"base/data.json", "{}\n"}},
+		{name: "JSON with import attributes", body: `import data from "./base/data.json" with { type: "json" };`, want: "cannot import JSON", extra: []string{"base/data.json", "{}\n"}},
+		{name: "an import computed to JSON", body: `await import("./base/" + "data.json");`, want: "cannot import JSON", extra: []string{"base/data.json", "{}\n"}},
 		{name: "a URL", body: `import "https://example.com/x.ts";`, want: "not https://example.com/x.ts"},
 		{name: "a query", body: `import "./base/rig.ts?v=1";`, want: "without a query or fragment, not ./base/rig.ts?v=1"},
 		{name: "a fragment", body: `import "./base/rig.ts#v";`, want: "without a query or fragment, not ./base/rig.ts#v"},
@@ -133,9 +129,11 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a file named $rig.ts", body: `import "./$rig.ts";`, want: "$rig.ts is a file of the repo, but $rig.ts is aqt-rig's name for the helpers of a folder; rename the file", extra: []string{"$rig.ts", "export {};\n"}},
 		{name: "a declaration file named $rig.d.ts", body: `import "./$rig.ts";`, want: "$rig.d.ts is a file of the repo, but $rig.d.ts is aqt-rig's name for the helpers of a folder; rename the file", extra: []string{"$rig.d.ts", "export {};\n"}},
 		{name: "the helpers of another folder", body: `import "./base/$rig.ts";`, want: "import $rig.ts only from the folder it is in, as ./$rig.ts, not ./base/$rig.ts from rig.ts"},
-		{name: "an enum", body: `enum Shell { Zsh }`, want: "supports only TypeScript that is types alone"},
+		{name: "TypeScript that does not parse", body: `const broken: = 1;`, want: "rig.ts:3:15: Unexpected \"=\""},
+		{name: "import = require", body: `import plain = require("./base/plain.ts");`, want: "require is not defined", extra: []string{"base/plain.ts", "export {};\n"}},
+		{name: "a type imported as a value", body: `import { Step } from "./.rig/aqt-rig.ts";`, want: "does not provide an export named \"Step\""},
 		{name: "a path of this machine", leak: `import.meta.dirname`, want: "a path of this machine"},
-		{name: "a stack trace", leak: `new Error().stack`, want: "a path of this machine"},
+		{name: "a file URL of this machine", leak: `import.meta.url`, want: "a path of this machine"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root, _, err := build(t, c.body, c.leak, c.extra...)
@@ -149,19 +147,19 @@ func TestBuildRefuses(t *testing.T) {
 	}
 }
 
-// What the loader cannot refuse it pins, so the lock file holds the same value on every machine.
+// The engine has one locale and reads local time as UTC, so the lock file holds the same value on
+// every machine.
 func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 	for _, c := range []struct{ name, leak, want string }{
-		{"the time zone", `Intl.DateTimeFormat().resolvedOptions().timeZone`, "UTC"},
-		{"the locale", `Intl.DateTimeFormat().resolvedOptions().locale`, "en-US"},
-		{"the time zone through the prototype", `new (Intl.DateTimeFormat.prototype.constructor as typeof Intl.DateTimeFormat)().resolvedOptions().timeZone`, "UTC"},
-		{"a local date", `new Date(0).toLocaleString()`, "1/1/1970, 12:00:00 AM"},
+		{"the time zone", `new Date(0).getTimezoneOffset()`, "0"},
+		{"a date as text", `new Date(0).toString()`, "Thu Jan 01 1970 00:00:00 GMT+0000 (UTC)"},
+		{"a local date", `new Date(0).toLocaleString()`, "01/01/1970, 00:00:00"},
 		{"local hours", `new Date(0).getHours()`, "0"},
-		{"a number", `(1234.5).toLocaleString()`, "1,234.5"},
-		{"an empty list of locales", `new Intl.NumberFormat([]).resolvedOptions().locale`, "en-US"},
-		{"a list of locales Node does not have", `new Intl.NumberFormat(["zz"]).resolvedOptions().locale`, "en-US"},
-		{"a locale rig.ts names", `new Intl.NumberFormat("fr-FR").resolvedOptions().locale`, "fr-FR"},
+		{"a parsed local time", `Date.parse("2026-01-02T03:04:05")`, "1767323045000"},
+		{"a number", `(1234.5).toLocaleString()`, "1234.5"},
+		{"a locale rig.ts names", `(1234.5).toLocaleString("de-DE")`, "1234.5"},
 		{"a comparison", `"a".localeCompare("B")`, "-1"},
+		{"upper case", `"straße".toLocaleUpperCase()`, "STRASSE"},
 		{"a .js file under a package.json of type commonjs", `(await import("./base/esm.js")).value`, "esm"},
 		{"a computed import", `(await import("./base/" + ["da", "ta"].join("") + ".ts")).value`, "data"},
 	} {
@@ -177,6 +175,123 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 			}
 			if !strings.Contains(string(lock), "LEAK: "+c.want+"\n") && !strings.Contains(string(lock), "LEAK: \""+c.want+"\"\n") {
 				t.Errorf("lock file holds no LEAK: %s\n%s", c.want, lock)
+			}
+		})
+	}
+}
+
+// rig.ts has the globals of the language and console, and nothing of Node or the web.
+func TestRigTSHasOnlyTheGlobalsOfTheLanguage(t *testing.T) {
+	root, _, err := build(t, "", `[...Object.getOwnPropertyNames(globalThis), ...Object.getOwnPropertySymbols(globalThis).map(String)].sort().join(",")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "LEAK: AggregateError,Array,ArrayBuffer,BigInt,BigInt64Array,BigUint64Array,Boolean,DataView,Date,Error,EvalError," +
+		"Float16Array,Float32Array,Float64Array,Function,Infinity,Int16Array,Int32Array,Int8Array,Iterator,JSON,Map,Math,NaN,Number," +
+		"Object,Promise,Proxy,RangeError,ReferenceError,Reflect,RegExp,Set,String,Symbol,Symbol(Symbol.toStringTag),SyntaxError," +
+		"TypeError,URIError,Uint16Array,Uint32Array,Uint8Array,Uint8ClampedArray,WeakMap,WeakSet,console,decodeURI,decodeURIComponent," +
+		"encodeURI,encodeURIComponent,escape,eval,globalThis,isFinite,isNaN,parseFloat,parseInt,undefined,unescape\n"
+	if !strings.Contains(string(lock), want) {
+		t.Errorf("the globals differ from the spec's list:\n%s", lock)
+	}
+}
+
+// A deadline shorter than Timeout stops rig.ts, and the message names that deadline.
+func TestBuildSaysWhenTheCallersDeadlineStoppedIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _, err := buildWithin(ctx, t, `while (true) {}`, "")
+	if err == nil || !strings.Contains(err.Error(), "could not run rig.ts: stopped after 1s") {
+		t.Errorf("Build = %v", err)
+	}
+}
+
+// A rig.ts may catch the failed import of a file that does not parse, throws, or imports a file
+// that is missing or throws, and then build.
+func TestBuildKeepsAnImportRigTSCaught(t *testing.T) {
+	for _, broken := range []string{
+		"export const = ;\n",
+		"throw new Error(\"no\");\nexport const value = 1;\n",
+		"import \"./missing.ts\";\nexport const value = 1;\n",
+		"import \"./throws.ts\";\nexport { value } from \"./value.ts\";\n",
+		"import \"./throws.ts\";\nexport * from \"./value.ts\";\n",
+	} {
+		if _, _, err := build(t, `try { await import("./base/broken.ts"); } catch {}`, "", "base/broken.ts", broken,
+			"base/throws.ts", "throw new Error(\"no\");\n", "base/value.ts", "export const value = 1;\n"); err != nil {
+			t.Errorf("with %q: %v", broken, err)
+		}
+	}
+}
+
+// eval and Function read no source map, which a comment could name anywhere on the machine.
+func TestEvalReadsNoSourceMap(t *testing.T) {
+	leak := `(() => { try { eval("throw new Error('x')\n//# sourceMappingURL=" + import.meta.url.replace(/[^/]*$/, "../outside.map")); } ` +
+		`catch (e) { return String((e as Error).stack).includes("mapped.ts"); } })()`
+	root, _, err := build(t, "", leak, "../outside.map", `{"version":3,"sources":["mapped.ts"],"names":[],"mappings":"AAAA"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lock), "LEAK: \"false\"\n") {
+		t.Errorf("the stack of an eval read a source map outside the repo:\n%s", lock)
+	}
+}
+
+// No message names the home folder, which a report would send to the hub; it reads as ~/.
+func TestNoMessageNamesTheHomeFolder(t *testing.T) {
+	root, _, err := build(t, `import "../outside.ts";`, "")
+	home := filepath.Dir(root)
+	if err == nil || !strings.Contains(err.Error(), "not ~/outside.ts") || strings.Contains(err.Error(), home) {
+		t.Errorf("Build = %v", err)
+	}
+}
+
+// A rig.ts that allocates without end ends its own process at MemoryLimit, also inside one
+// builtin, and aqt-rig reports it.
+func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
+	for name, body := range map[string]string{
+		"a loop":           `const kept: string[] = []; while (true) kept.push("x".repeat(4096) + kept.length);`,
+		"inside a builtin": `new Array(2 ** 30).fill(0);`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := build(t, body, "")
+			if err == nil || !strings.Contains(err.Error(), "rig.ts used more than 512 MiB of memory") {
+				t.Errorf("Build = %v", err)
+			}
+		})
+	}
+}
+
+func TestBuildShowsTheReasonAfterTooMuchOutput(t *testing.T) {
+	_, _, err := build(t, `for (let i = 0; i < 2048; i++) console.log("x".repeat(1023)); throw new Error("after the output");`, "")
+	if err == nil {
+		t.Fatal("Build succeeded")
+	}
+	text := err.Error()
+	if len(text) > rigts.PrintLimit+4096 || !strings.Contains(text, "bytes more than the 1024 KiB shown") || !strings.Contains(text, "Error: after the output") {
+		t.Errorf("Build failed with %d bytes, ending %q", len(text), text[max(0, len(text)-300):])
+	}
+}
+
+// What rig.ts evaluates to and why it failed are bounded, so a rig.ts that runs away cannot
+// fill aqt-rig's memory.
+func TestBuildBoundsWhatRigTSSendsBack(t *testing.T) {
+	for name, c := range map[string]struct{ body, leak, want string }{
+		"a result": {leak: fmt.Sprintf(`"x".repeat(%d)`, rigts.ResultLimit+1), want: "rig.ts evaluated to more than 16 MiB"},
+		"an error": {body: `throw new Error("x".repeat(3 << 20));`, want: "bytes more than the 2048 KiB shown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := build(t, c.body, c.leak)
+			if err == nil || !strings.Contains(err.Error(), c.want) || len(err.Error()) > 2*rigts.PrintLimit+4096 {
+				text := fmt.Sprint(err)
+				t.Errorf("Build failed with %d bytes, ending %q", len(text), text[max(0, len(text)-300):])
 			}
 		})
 	}
@@ -210,47 +325,11 @@ func TestAComputedImportIsHashed(t *testing.T) {
 	}
 }
 
-// The permission flags hold on their own, for whatever the loader does not catch.
-func TestNodeDeniesWhatTheFlagsDoNotAllow(t *testing.T) {
-	needNode(t)
-	parent := t.TempDir()
-	repo := filepath.Join(parent, "repo")
-	write(t, repo, "in.txt", "in")
-	write(t, parent, "out.txt", "out")
-	script := `
-import fs from "node:fs"; import cp from "node:child_process"; import net from "node:net"; import { Worker } from "node:worker_threads";
-const tries = {
-  "read inside": () => fs.readFileSync(process.argv[2] + "/in.txt"),
-  "read outside": () => fs.readFileSync(process.argv[2] + "/../out.txt"),
-  write: () => fs.writeFileSync(process.argv[2] + "/new.txt", ""),
-  spawn: () => cp.execFileSync("git", ["--version"]),
-  worker: () => new Worker("1", { eval: true }),
-  connect: () => new Promise((done, fail) => net.connect(1, "127.0.0.1").on("error", fail).on("connect", done)),
-};
-for (const [name, run] of Object.entries(tries)) {
-  try { await run(); console.log(name, "allowed"); } catch (e) { console.log(name, e.code); }
-}`
-	home, _ := os.UserHomeDir()
-	args := append([]string{"exec", config.DefaultRuntime, "--", "node"}, rigts.Flags(repo)...)
-	cmd := exec.Command("mise", append(args, repo)...)
-	cmd.Dir = home
-	cmd.Stdin = strings.NewReader(script)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	want := "read inside allowed\nread outside ERR_ACCESS_DENIED\nwrite ERR_ACCESS_DENIED\nspawn ERR_ACCESS_DENIED\nworker ERR_ACCESS_DENIED\nconnect ERR_ACCESS_DENIED\n"
-	if got := strings.ReplaceAll(string(out), "\r\n", "\n"); got != want {
-		t.Errorf("node printed:\n%s\nwant:\n%s", got, want)
-	}
-}
-
 // Two builds of the same files give the same bytes, here and, through CI, on the other OSes.
 func TestBuildGivesTheSameBytesForTheSameFiles(t *testing.T) {
-	needNode(t)
 	example := filepath.Join("..", "..", "examples", "config-repo-ts")
 	home, _ := os.UserHomeDir()
-	built, err := rigts.Runtime{Home: home, Getenv: os.Getenv, Stderr: os.Stderr}.Evaluate(context.Background(), example)
+	built, err := rigts.Runtime{Home: home, Stderr: os.Stderr}.Evaluate(context.Background(), example)
 	if err != nil {
 		t.Fatal(err)
 	}
