@@ -166,10 +166,19 @@ func (g *globals) applyHome(sys *System) error {
 	return nil
 }
 
-// repoPath is the repo config.FindRepo picks, with machine.yaml as rememberedFor reads it for that
-// repo. When the current folder wins over another repo machine.yaml remembers, it says so on
-// standard error, which keeps one-line and JSON output as they are.
+// repoPath is the repo foundRepo picks, with machine.yaml as rememberedFor reads it for that repo.
 func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
+	repo, remembered, err := g.foundRepo(sys)
+	if err != nil {
+		return "", config.Machine{}, err
+	}
+	return repo, rememberedFor(remembered, repo, sys.Home), nil
+}
+
+// foundRepo is the repo config.FindRepo picks, and machine.yaml as it is. When the current folder
+// wins over another repo machine.yaml remembers, it says so on standard error, which keeps
+// one-line and JSON output as they are.
+func (g *globals) foundRepo(sys *System) (string, config.Machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
 		return "", config.Machine{}, err
@@ -181,7 +190,7 @@ func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 	if found.Source == config.FromFolder && remembered.Repo != "" && !config.SameFolder(found.Path, remembered.Repo) {
 		newPrinter(sys.Stderr, false).line(apply.Info, "repo", found.Path+" from the current folder, not "+filepath.Clean(remembered.Repo)+" that machine.yaml remembers")
 	}
-	return found.Path, rememberedFor(remembered, found.Path, sys.Home), nil
+	return found.Path, remembered, nil
 }
 
 // rememberedFor is machine.yaml without its profile unless repo is the remembered checkout:

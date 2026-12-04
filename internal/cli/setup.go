@@ -98,13 +98,14 @@ func (g *globals) profileNeedsName(sys *System) error {
 	return fail(ExitUsage, fmt.Errorf("--profile needs a name; the profiles in %s are:\n%s", filepath.Join(repo, profiles.File), profiles.Describe()))
 }
 
-// initTarget is the repo init works on. A URL names where to clone, which need not exist yet,
-// so the current folder plays no part then.
+// initTarget is the repo init works on, and machine.yaml as it is, since init saves it. A URL
+// names where to clone, which need not exist yet, so the current folder plays no part then.
 func (g *globals) initTarget(sys *System, args []string) (machine, config.Machine, error) {
-	if len(args) == 0 {
-		return g.repoAndOS(sys)
+	find := g.foundRepo
+	if len(args) == 1 {
+		find = g.destination
 	}
-	repo, remembered, err := g.destination(sys)
+	repo, remembered, err := find(sys)
 	if err != nil {
 		return machine{}, config.Machine{}, err
 	}
@@ -172,10 +173,9 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
-	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
-	remembered = rememberedFor(remembered, m.repo, sys.Home)
 	var assigned bool
-	if m.profile, assigned, err = initProfile(p, remembered, *m, profile); err != nil {
+	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
+	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), *m, profile); err != nil {
 		return apply.Report{}, err
 	}
 	if m.profile == "" && sys.Terminal {
