@@ -337,6 +337,8 @@ func TestASkillThatHoldsAGitRepositoryWaitsUntilItsGitFolderIsGone(t *testing.T)
 	pc.write(skills+"/cloned/SKILL.md", "# cloned\n")
 	inner := filepath.Join(pc.repo, filepath.FromSlash(skills), "cloned")
 	gitIn(t, inner, "init", "-q")
+	gitIn(t, inner, "add", "-A")
+	gitIn(t, inner, "commit", "-q", "-m", "upstream")
 	pc.settle(skills + "/cloned")
 	result := pc.sync()
 	if len(result.Committed) != 0 || !slices.ContainsFunc(result.Waiting, func(f state.Waiting) bool { return f.Why == state.WaitNestedRepo }) {

@@ -318,8 +318,8 @@ func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "profiles: {lin: {os: linux, include: [base, pc]}, mac: {os: mac, include: [base, pc]}}\n")
 	write(t, root, "base/config.yaml", "link: {~/.config/nvim: nvim}\n")
-	write(t, root, "base/nvim/init.lua", "-- init\n")
-	write(t, root, "pc/config.yaml", "link:\n  ~/.config/nvim/local.lua: local.lua\n  ~/.config/nvim/init.lua: ../base/nvim/init.lua\ngenerate:\n  ~/.config/NVIM/gen.lua: gen.lua\n")
+	write(t, root, "base/nvim/Init.lua", "-- init\n")
+	write(t, root, "pc/config.yaml", "link:\n  ~/.config/nvim/local.lua: local.lua\n  ~/.config/nvim/Init.lua: ../base/nvim/Init.lua\ngenerate:\n  ~/.config/NVIM/gen.lua: gen.lua\n")
 	write(t, root, "pc/local.lua", "-- local\n")
 	write(t, root, "pc/gen.lua", "-- gen\n")
 	_, problems := config.Check(root)
@@ -336,7 +336,7 @@ func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 			t.Errorf("want one %q, got:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "init.lua") {
+	if strings.Contains(text, "Init.lua") {
 		t.Errorf("a link to the file the folder link already reaches changes nothing, got:\n%s", text)
 	}
 	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "is inside ~/.config/nvim") {

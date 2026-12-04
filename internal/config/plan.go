@@ -349,7 +349,7 @@ func (b *builder) add(f folderConfig) {
 			continue
 		}
 		b.plan.Links = upsert(b.plan.Links, Link{link.target, rel}, func(l Link) string { return l.Target })
-		b.declared[link.target] = declared{p.in("link"), link.line}
+		b.declared["link "+link.target] = declared{p.in("link"), link.line}
 	}
 	for _, t := range f.templates {
 		if holdsHome(t.target) {
@@ -358,7 +358,7 @@ func (b *builder) add(f folderConfig) {
 		}
 		b.input(t.path)
 		b.plan.Templates = upsert(b.plan.Templates, Template{t.target, t.path}, func(t Template) string { return t.Target })
-		b.declared[t.target] = declared{p.in("generate"), t.line}
+		b.declared["generate "+t.target] = declared{p.in("generate"), t.line}
 	}
 	b.plan.Install = append(b.plan.Install, f.install...)
 	b.plan.AfterLink = append(b.plan.AfterLink, f.afterLink...)
@@ -397,23 +397,24 @@ func (b *builder) checkNesting() {
 		}
 		return k
 	}
+	// rest keeps the case the target is written in, since it names a file under the outer source.
 	inside := func(target string) (Link, string, bool) {
 		for _, outer := range b.plan.Links {
-			if rest, ok := strings.CutPrefix(key(target), key(outer.Target)+"/"); ok {
-				return outer, rest, true
+			if outerKey := key(outer.Target) + "/"; strings.HasPrefix(key(target), outerKey) {
+				return outer, path.Clean(strings.ReplaceAll(target, `\`, "/"))[len(outerKey):], true
 			}
 		}
 		return Link{}, "", false
 	}
 	for _, link := range b.plan.Links {
-		if outer, rest, ok := inside(link.Target); ok && link.Source != path.Join(outer.Source, rest) {
-			d := b.declared[link.Target]
+		if outer, rest, ok := inside(link.Target); ok && key(link.Source) != key(path.Join(outer.Source, rest)) {
+			d := b.declared["link "+link.Target]
 			b.once(d.problems, d.line, "%s: is inside %s, which links into the repo, so this link would be made in the repo; link the folder or the files in it, not both", link.Target, outer.Target)
 		}
 	}
 	for _, t := range b.plan.Templates {
 		if outer, _, ok := inside(t.Target); ok {
-			d := b.declared[t.Target]
+			d := b.declared["generate "+t.Target]
 			b.once(d.problems, d.line, "%s: is inside %s, which links into the repo, so this file would be written into the repo", t.Target, outer.Target)
 		}
 	}
