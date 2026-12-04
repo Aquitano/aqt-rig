@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -298,6 +299,7 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	for _, folder := range spec.Include {
 		b.add(profiles.part(repo, folder, &list))
 	}
+	b.checkNesting()
 	if len(list) > 0 {
 		return Plan{}, list
 	}
@@ -308,10 +310,18 @@ type builder struct {
 	repo string
 	list *Errors
 	plan Plan
+	// declared is where each target of the plan is written, for a problem found once every
+	// folder is merged.
+	declared map[string]declared
+}
+
+type declared struct {
+	problems problems
+	line     int
 }
 
 func newBuilder(repo string, list *Errors, name string, profile Profile) *builder {
-	b := &builder{repo: repo, list: list, plan: Plan{Profile: name, OS: profile.OS, Vars: profile.Vars}}
+	b := &builder{repo: repo, list: list, plan: Plan{Profile: name, OS: profile.OS, Vars: profile.Vars}, declared: map[string]declared{}}
 	b.input(filepath.Join(repo, rigFile))
 	return b
 }
@@ -327,20 +337,86 @@ func (b *builder) input(path string) {
 func (b *builder) add(f folderConfig) {
 	b.input(f.path)
 	b.plan.Clean = append(b.plan.Clean, f.clean...)
+	p := problems{path: f.path, prefix: f.prefix, list: b.list}
 	for _, link := range f.links {
+		if holdsHome(link.target) {
+			b.once(p, link.line, "link: %s: is the home folder or a folder above it, and a link there would move the home folder aside", link.target)
+			continue
+		}
 		rel, err := b.fromRepo(link.path)
 		if err != nil {
 			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %v", link.target, err)
 			continue
 		}
 		b.plan.Links = upsert(b.plan.Links, Link{link.target, rel}, func(l Link) string { return l.Target })
+		b.declared[link.target] = declared{p.in("link"), link.line}
 	}
 	for _, t := range f.templates {
+		if holdsHome(t.target) {
+			b.once(p, t.line, "generate: %s: is the home folder or a folder above it, which a file cannot replace", t.target)
+			continue
+		}
 		b.input(t.path)
 		b.plan.Templates = upsert(b.plan.Templates, Template{t.target, t.path}, func(t Template) string { return t.Target })
+		b.declared[t.target] = declared{p.in("generate"), t.line}
 	}
 	b.plan.Install = append(b.plan.Install, f.install...)
 	b.plan.AfterLink = append(b.plan.AfterLink, f.afterLink...)
+}
+
+// once adds a problem unless the list holds it already, since every profile that includes a
+// folder reads it again.
+func (b *builder) once(p problems, line int, format string, args ...any) {
+	problem := &Error{Path: p.path, Line: line, Message: p.prefix + fmt.Sprintf(format, args...)}
+	if !slices.ContainsFunc(*b.list, func(e *Error) bool { return *e == *problem }) {
+		*b.list = append(*b.list, problem)
+	}
+}
+
+// holdsHome says whether a target is the home folder or a folder above it: ~, ~/.., / or a
+// drive's root.
+func holdsHome(target string) bool {
+	slash := strings.ReplaceAll(target, `\`, "/")
+	if rest, ok := strings.CutPrefix(slash+"/", "~/"); ok {
+		rest = path.Clean(rest)
+		return rest == "." || strings.Trim(strings.ReplaceAll(rest, "..", ""), "/") == ""
+	}
+	clean := path.Clean(slash)
+	return clean == "/" || len(clean) <= 3 && len(clean) >= 2 && clean[1] == ':'
+}
+
+// checkNesting reports a target inside the folder of a link target: the link makes that folder
+// lead into the repo, so the target would write into the repo. A link inside it to the very
+// file the outer link already reaches changes nothing and stays allowed.
+func (b *builder) checkNesting() {
+	fold := b.plan.OS == Mac || b.plan.OS == Windows
+	key := func(target string) string {
+		k := path.Clean(strings.ReplaceAll(target, `\`, "/"))
+		if fold {
+			k = strings.ToLower(k)
+		}
+		return k
+	}
+	inside := func(target string) (Link, string, bool) {
+		for _, outer := range b.plan.Links {
+			if rest, ok := strings.CutPrefix(key(target), key(outer.Target)+"/"); ok {
+				return outer, rest, true
+			}
+		}
+		return Link{}, "", false
+	}
+	for _, link := range b.plan.Links {
+		if outer, rest, ok := inside(link.Target); ok && link.Source != path.Join(outer.Source, rest) {
+			d := b.declared[link.Target]
+			b.once(d.problems, d.line, "%s: is inside %s, which links into the repo, so this link would be made in the repo; link the folder or the files in it, not both", link.Target, outer.Target)
+		}
+	}
+	for _, t := range b.plan.Templates {
+		if outer, _, ok := inside(t.Target); ok {
+			d := b.declared[t.Target]
+			b.once(d.problems, d.line, "%s: is inside %s, which links into the repo, so this file would be written into the repo", t.Target, outer.Target)
+		}
+	}
 }
 
 // fromRepo turns a path into a slash path relative to the repo, following links as
