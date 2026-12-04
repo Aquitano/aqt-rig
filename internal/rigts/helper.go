@@ -1,6 +1,7 @@
 package rigts
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -29,8 +30,8 @@ const HelperFile = ".rig/aqt-rig.ts"
 const helperHeader = "// Written by aqt-rig for an editor and tsc from aqt-rig's own helpers and .env.schema. Do not\n" +
 	"// edit or commit it: rig.ts runs with the helpers built into aqt-rig.\n\n"
 
-// WriteHelper writes .rig/aqt-rig.ts and says whether it changed.
-func WriteHelper(repo string) (bool, error) {
+// WriteHelper writes .rig/aqt-rig.ts and the folder helpers, and says whether one changed.
+func WriteHelper(ctx context.Context, repo string) (bool, error) {
 	text, err := Helper(repo)
 	if err != nil {
 		return false, err
@@ -38,7 +39,12 @@ func WriteHelper(repo string) (bool, error) {
 	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(HelperFile))); err != nil {
 		return false, err
 	}
-	return writeIfChanged(filepath.Join(repo, filepath.FromSlash(HelperFile)), []byte(text))
+	changed, err := writeIfChanged(filepath.Join(repo, filepath.FromSlash(HelperFile)), []byte(text))
+	if err != nil {
+		return changed, err
+	}
+	folders, err := writeFolderHelpers(ctx, repo)
+	return changed || folders, err
 }
 
 // insideRepo fails when dir, a folder of the repo, is a link that leads out of it.

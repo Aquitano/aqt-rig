@@ -161,7 +161,7 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	}
 	if write {
 		prepareClone(ctx, p, repo)
-		if _, err := rigts.WriteHelper(repo); err != nil {
+		if _, err := rigts.WriteHelper(ctx, repo); err != nil {
 			return stop, err
 		}
 	}

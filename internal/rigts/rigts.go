@@ -61,7 +61,7 @@ func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 	} else if err == nil && status.Helpers > config.LockHelpers {
 		return false, fmt.Errorf("%s: it was built by a newer aqt-rig (helpers version %d, this one has %d); upgrade aqt-rig; this aqt-rig will not overwrite it", config.LockFile, status.Helpers, config.LockHelpers)
 	}
-	if _, err := WriteHelper(repo); err != nil {
+	if _, err := WriteHelper(ctx, repo); err != nil {
 		return false, err
 	}
 	lock, err := rt.Evaluate(ctx, repo)

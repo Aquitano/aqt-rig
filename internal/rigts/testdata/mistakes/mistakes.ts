@@ -1,6 +1,7 @@
 // Each block holds one mistake. errors.txt is what `tsc -p . --pretty false` prints for this
 // file, against the helpers of examples/config-repo-ts.
 import { module, rig } from "../../../../examples/config-repo-ts/.rig/aqt-rig.ts";
+import { module as baseModule, type Source } from "../../../../examples/config-repo-ts/.rig/types/base/$rig.ts";
 
 const base = module(import.meta, {});
 
@@ -14,6 +15,15 @@ module(import.meta, { afterLink: [{ name: "git", run: "true", when: "linux" }] }
 // A link whose source is not text, and a target outside the home folder.
 module(import.meta, { link: { "~/.editorconfig": ["editorconfig"] } });
 module(import.meta, { link: { "/etc/hosts": "hosts" } });
+
+// A link and a template that are not in the module's folder, as base/$rig.ts types them.
+baseModule(import.meta, { link: { "~/.editorconfig": "editorconfg" } });
+baseModule(import.meta, { generate: { "~/.gitconfig": "gitconfig" } });
+
+// A computed source, which tsc cannot check, and the same source as Source, which it takes.
+const name = "gitconfig";
+baseModule(import.meta, { generate: { "~/.gitconfig": name + ".template" } });
+baseModule(import.meta, { generate: { "~/.gitconfig": (name + ".template") as Source } });
 
 // A module without import.meta.
 module({ link: {} });

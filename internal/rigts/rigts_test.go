@@ -130,6 +130,9 @@ func TestBuildRefuses(t *testing.T) {
 			"base/rig.ts",
 			"import { module, type Module } from \"../.rig/aqt-rig.ts\";\nconst uses: Module[] = [];\nexport const base = module(import.meta, { use: uses });\nexport const other = module(import.meta, { use: [base] });\nuses.push(other);\n",
 		}},
+		{name: "a file named $rig.ts", body: `import "./$rig.ts";`, want: "$rig.ts is a file of the repo, but $rig.ts is aqt-rig's name for the helpers of a folder; rename the file", extra: []string{"$rig.ts", "export {};\n"}},
+		{name: "a declaration file named $rig.d.ts", body: `import "./$rig.ts";`, want: "$rig.d.ts is a file of the repo, but $rig.d.ts is aqt-rig's name for the helpers of a folder; rename the file", extra: []string{"$rig.d.ts", "export {};\n"}},
+		{name: "the helpers of another folder", body: `import "./base/$rig.ts";`, want: "import $rig.ts only from the folder it is in, as ./$rig.ts, not ./base/$rig.ts from rig.ts"},
 		{name: "an enum", body: `enum Shell { Zsh }`, want: "supports only TypeScript that is types alone"},
 		{name: "a path of this machine", leak: `import.meta.dirname`, want: "a path of this machine"},
 		{name: "a stack trace", leak: `new Error().stack`, want: "a path of this machine"},
@@ -297,7 +300,7 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.WriteHelper(repo); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
+	if _, err := rigts.WriteHelper(t.Context(), repo); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
 		t.Errorf("WriteHelper = %v", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
@@ -311,7 +314,7 @@ func TestTypeScriptReportsEachMistake(t *testing.T) {
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
 		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc on testdata/mistakes")
 	}
-	if _, err := rigts.WriteHelper(filepath.Join("..", "..", "examples", "config-repo-ts")); err != nil {
+	if _, err := rigts.WriteHelper(t.Context(), filepath.Join("..", "..", "examples", "config-repo-ts")); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join("testdata", "mistakes")

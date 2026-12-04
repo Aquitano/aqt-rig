@@ -126,6 +126,29 @@ func (r Repo) Ignored(ctx context.Context) ([]string, error) {
 	return splitZ(out), err
 }
 
+// InWorkTree says whether dir is inside a git working tree.
+func InWorkTree(ctx context.Context, dir string) bool {
+	inside, err := Repo{Dir: dir}.text(ctx, "rev-parse", "--is-inside-work-tree")
+	return err == nil && inside == "true"
+}
+
+// Files lists the files below Dir that git tracks or would track, as slash paths relative to
+// Dir: tracked ones that are still in the working tree, and untracked ones the ignore rules do
+// not hide.
+func (r Repo) Files(ctx context.Context) ([]string, error) {
+	out, err := r.run(ctx, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, file := range splitZ(out) {
+		if _, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(file))); err == nil {
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
 // Uncommitted lists the files with uncommitted changes, untracked ones included, as slash
 // paths relative to the repo. It does not touch the index.
 func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {

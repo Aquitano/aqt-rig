@@ -146,8 +146,11 @@ TypeScript is the default format, and an authoring layer only: `aqt-rig build` r
 ```
 rig.yaml           config: ts, runtime, lock, sync, upgrade; no profiles, default or modules
 rig.ts             export default rig({profiles, default, skills}); imports the modules
-<any>/<file>.ts    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
+<any>/<file>.ts    import { module } from "./$rig.ts";
+                   export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
 .rig/aqt-rig.ts    the helpers' types for an editor and tsc; gitignored, written by new, init, build and apply
+.rig/types/        <folder>/$rig.ts: the helpers typed with the files of that folder, which tsc finds for
+                   ./$rig.ts through rootDirs in tsconfig.json; gitignored, written with .rig/aqt-rig.ts
 extensions/<name>/index.ts  an extension, which runs on machines after sync, apply and upgrade (see Extensions)
 .gitattributes     rig.lock.yaml merge=aqt-rig-lock, with lock: committed
 rig.lock.yaml      written by aqt-rig build; committed; never edited by hand. With lock: local it is
@@ -191,11 +194,24 @@ Switching an existing repo:
 
 ### Modules
 
-`module(import.meta, spec)` declares what a folder's `config.yaml` would hold, with paths relative to the folder of the file that calls it; `afterLink` is `after-link`. `use` lists modules it builds on. A profile's `use` lists modules, never folders. A profile applies its modules depth first, each module once, after the modules it uses, in the order written. A module is named after the file and the export that hold it, such as `common/rig.ts#git`, or after its file and its place among that file's modules when it is not exported. Two modules with one name, such as an export named `2` and the second module of the same file that is not exported, stop the build with a message that names both. A `use` that leads back to a module it came from, which only a change to a `use` list after `module()` can make, stops the build and names the modules of the cycle; a module that two others use is not a cycle. A profile or module may have any name, `__proto__` included.
+`module(import.meta, spec)` declares what a folder's `config.yaml` would hold, with paths relative to the folder of the file that calls it; `afterLink` is `after-link`. A file imports `module` and `rig` from `./$rig.ts`, which the loader serves as the helpers to a file in the same folder only, and refuses to any other, so the types tsc gives a file always describe that file's folder. The name is aqt-rig's: a file named `$rig.ts`, `$rig.tsx` or `$rig.d.ts` where a module imports `./$rig.ts` stops the build with a message that names it, since tsc would check against that file while Node runs the helpers. Importing them from `.rig/aqt-rig.ts` works too, with sources typed as any text. `use` lists modules it builds on. A profile's `use` lists modules, never folders. A profile applies its modules depth first, each module once, after the modules it uses, in the order written. A module is named after the file and the export that hold it, such as `common/rig.ts#git`, or after its file and its place among that file's modules when it is not exported. Two modules with one name, such as an export named `2` and the second module of the same file that is not exported, stop the build with a message that names both. A `use` that leads back to a module it came from, which only a change to a `use` list after `module()` can make, stops the build and names the modules of the cycle; a module that two others use is not a cycle. A profile or module may have any name, `__proto__` included.
 
 ### Types
 
 `.rig/aqt-rig.ts` gives `os` and `default` as literal unions (`default` names only a profile of that OS), rejects unknown keys in object literals, allows only targets under `~/`, and types `vars` from `.env.schema`: every declared name, as `number` for `@type=number` or `port`, `boolean` for `boolean`, the options of `enum(...)`, and `string` otherwise. A name the schema does not declare is a type error, unlike in `rig.yaml`.
+
+### Typed sources
+
+For each folder that holds a `.ts` or `.mts` file, outside `.git`, `.rig` and `node_modules`, the commands that write `.rig/aqt-rig.ts` also write `.rig/types/<folder>/$rig.ts`. It re-exports the helpers, exports `Source`, the union of the files and folders below that folder, and declares a `module()` whose `link` and `generate` sources are `Source`, so a misspelt source is a type error with tsc's `did you mean` for a close one. They remove the one of a folder that no longer holds TypeScript.
+
+- Which files: in a git checkout, the ones `git ls-files --cached --others --exclude-standard` lists and the working tree still holds, so a file git ignores, such as `.env.local`, is no source, since a link to it works on one machine only. Outside a git checkout, every file below the folder. `new` writes them after `git init`, so a new repo's `.gitignore` applies from the start. A folder is a source when it holds a listed file; an empty folder is none.
+- Size: the union lists three levels, or fewer when three would be more than 1000 paths, and for each folder at the last level it lists, any path inside it, so a large tree costs tsc a bounded union and a deeper path is any text.
+- Import: `./$rig.ts` resolves through `"rootDirs": [".", ".rig/types"]` in the repo's `tsconfig.json`, which makes `./$rig.ts` in `base/rig.ts` resolve to `.rig/types/base/$rig.ts`. Without that line, tsc and the editor report `Cannot find module './$rig.ts'`; the build does not need it, since the loader serves `./$rig.ts` itself.
+- A computed source, such as `name + ".conf"`, is text and so a type error. `import { type Source } from "./$rig.ts"` and `(name + ".conf") as Source` take it unchecked.
+- The types are as old as the last time aqt-rig wrote them: a new folder has no `./$rig.ts`, and a new file is not yet a source, until the next `aqt-rig build`.
+- `helpers` in the lock file stays 1, since the helpers rig.ts runs with did not change. An aqt-rig without typed sources reads a lock file built with them as fresh, and fails to build a rig.ts that imports `./$rig.ts` with Node's `Cannot find module '$rig.ts' imported from rig.ts`. With `lock: committed` it never builds unattended, so nothing changes for it until it builds at a terminal; with `lock: local` its unattended run holds back as for any failed build, and only skills link, until it is upgraded.
+
+What the types cannot see stays with `validate` and `apply`, which read the lock file. They report a source that does not exist: one cast with `as Source`, a path past the listed levels, a source of a module that imports `.rig/aqt-rig.ts`, or one the types were too old to check. The content of a template, such as a variable nothing defines, is theirs alone.
 
 ### Building and keeping it deterministic
 
@@ -258,7 +274,7 @@ A lock file that `apply` built and nobody committed yet must not block what come
 
 ### The helper file
 
-`.rig/aqt-rig.ts` is not committed: `.rig/` is in `.gitignore`. Besides `rig()` and `module()`, it holds what extensions use: `Event`, `Status` and `readEvent()` (see Extensions). The loader serves the helper that is built into `aqt-rig` for `.rig/aqt-rig.ts`, so its bytes never reach `files`. The file on disk is there for an editor and `tsc` only; `new`, `init`, `build` and an `apply` at a terminal write it, in Go and only when its bytes differ. `build --check` needs no helper file and writes nothing. A config repo's CI runs `aqt-rig build` before `tsc --noEmit`.
+`.rig/aqt-rig.ts` is not committed: `.rig/` is in `.gitignore`. Besides `rig()` and `module()`, it holds what extensions use: `Event`, `Status` and `readEvent()` (see Extensions). The loader serves the helper that is built into `aqt-rig` for `.rig/aqt-rig.ts` and for every `./$rig.ts`, so their bytes never reach `files`. The file on disk is there for an editor and `tsc` only; `new`, `init`, `build` and an `apply` at a terminal write it, in Go and only when its bytes differ. `build --check` needs no helper file and writes nothing. A config repo's CI runs `aqt-rig build` before `tsc --noEmit`.
 
 ### The lock file of HEAD
 
