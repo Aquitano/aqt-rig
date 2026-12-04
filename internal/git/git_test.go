@@ -144,3 +144,27 @@ func TestSSHRunsInBatchModeWithTheOwnersCommand(t *testing.T) {
 		}
 	}
 }
+
+// InProgress names each operation by the file git leaves in its folder while it is under way.
+func TestInProgressNamesEachOperationByItsMarker(t *testing.T) {
+	r := newRepo(t, "https://example.test/repo.git")
+	ctx := context.Background()
+	if op, err := r.InProgress(ctx); err != nil || op != git.NoOperation {
+		t.Fatalf("a clean repo: %q, %v", op, err)
+	}
+	for marker, want := range map[string]git.Operation{
+		"MERGE_HEAD": git.Merge, "rebase-merge": git.Rebase, "rebase-apply": git.Rebase,
+		"CHERRY_PICK_HEAD": git.CherryPick, "REVERT_HEAD": git.Revert,
+	} {
+		path := filepath.Join(r.Dir, ".git", marker)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if op, err := r.InProgress(ctx); err != nil || op != want {
+			t.Errorf("with %s: %q, %v; want %q", marker, op, err, want)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
