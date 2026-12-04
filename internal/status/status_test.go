@@ -49,8 +49,9 @@ func full() status.Status {
 			State: status.UpgradeFailed, At: ago(time.Hour), Failed: []string{"brew-formulae"}, Error: "e",
 			Managers: []state.ManagerUpgrade{{Manager: "mise", Outcome: state.UpgradeRan, Message: "m", Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}}}},
 		},
-		Timer: status.Timer{State: status.TimerOn, Linger: new(false), Error: "e"},
-		Logs:  status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
+		Timer:  status.Timer{State: status.TimerOn, Linger: new(false), Error: "e"},
+		Report: status.Report{At: ago(time.Hour), Error: "e"},
+		Logs:   status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
 	}
 }
 
@@ -87,6 +88,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
 		"machine", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",
+		"report", "report.at", "report.error",
 		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.local_only", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
 		"schema_version",
 		"skills", "skills.agents", "skills.agents.blocked", "skills.agents.dir", "skills.agents.linked", "skills.agents.name",

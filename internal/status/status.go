@@ -37,7 +37,15 @@ type Status struct {
 	Skills  Skills  `json:"skills"`
 	Upgrade Upgrade `json:"upgrade"`
 	Timer   Timer   `json:"timer"`
+	Report  Report  `json:"report"`
 	Logs    Logs    `json:"logs"`
+}
+
+// Report is the last attempt to send the status to the URL machine.yaml names. Error is empty
+// when it arrived.
+type Report struct {
+	At    *time.Time `json:"at"`
+	Error string     `json:"error"`
 }
 
 type Machine struct {
@@ -289,6 +297,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Apply:         collectApply(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
 		Timer:         collectTimer(ctx, env.Scheduler),
+		Report:        collectReport(st.Report),
 		Logs:          Logs{Sync: SyncLog(store)},
 	}
 	repo := git.Repo{Dir: env.Repo}
@@ -556,6 +565,13 @@ func collectUpgrade(upgrades Upgrades) Upgrade {
 		}
 	}
 	return u
+}
+
+func collectReport(last *state.ReportResult) Report {
+	if last == nil {
+		return Report{}
+	}
+	return Report{At: timeOrNil(last.At), Error: last.Error}
 }
 
 func collectTimer(ctx context.Context, scheduler Scheduler) Timer {

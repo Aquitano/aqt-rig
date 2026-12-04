@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -63,6 +65,8 @@ type System struct {
 	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
 	// Without it, nothing says whether the timer runs without a login.
 	LingerDir string
+	// HTTP sends the report machine.yaml asks for. Without it, a report fails.
+	HTTP *http.Client
 }
 
 // exitError ends a command with a code other than 0 or 2.
@@ -241,11 +245,13 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Make this machine match the checkout as it is",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			p := g.printer(sys)
 			if !opts.DryRun {
 				held, err := takeRunLock(sys)
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
+				defer g.sendReport(cmd.Context(), sys, report.Apply, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
 			}
 			m, stop, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
@@ -253,7 +259,6 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			p := g.printer(sys)
 			if sys.Terminal {
 				if note := status.HeadLock(cmd.Context(), m.repo); note != "" {
 					p.line(apply.Warn, "lock", note)

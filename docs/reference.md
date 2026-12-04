@@ -97,6 +97,7 @@ Machine-local files live outside the repository:
 
 - `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine, and optionally an `id` that `machines.yaml` assigns a profile to (see [Assigning profiles by machine](#assigning-profiles-by-machine)).
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
+- `~/.config/aqt-rig/report.token` is the token a report sends, if it needs one (see [Reporting to a hub](#reporting-to-a-hub)).
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
 
 A repository in YAML, [examples/config-repo](../examples/config-repo), has no `rig.ts`, `rig.lock.yaml`, `tsconfig.json`, `mise.toml` or `.rig`, and each folder holds a `config.yaml` instead of a `rig.ts` (see [Profiles in YAML](#profiles-in-yaml)).
@@ -425,6 +426,21 @@ aqt-rig: sync stopped, conflict in common/agents/skills/review/SKILL.md; run aqt
 ```
 
 Add `aqt-rig status --brief` to your shell login profile or run it at agent session start. `aqt-rig status --json` prints full state as JSON with `schema_version` and `snake_case` keys. Among them, `machine.id` and `machine.profile_source` (`assigned`, `remembered`, `legacy` or `default`) say which profile the machine uses and why, `machine.aqt_rig_version` is the running version, and `apply.in_the_way` lists the paths the last apply left in the way, such as a real file where an assigned profile links.
+
+## Reporting to a hub
+
+A fleet hub learns each machine's state from reports. Add a `report` URL to `machine.yaml`, and the token, if the hub wants one, to `~/.config/aqt-rig/report.token` with mode 600:
+
+```yaml
+# ~/.config/aqt-rig/machine.yaml
+repo: /home/me/.dotfiles
+profile: lin
+id: m-7f3a
+report:
+  url: https://hub.tailnet.example/api/report   # https, or http only to localhost
+```
+
+After every `sync`, `apply` and `upgrade` that is not a dry run, aqt-rig posts what `aqt-rig status --json` prints to that URL, with `Authorization: Bearer <token>`, `X-Aqt-Rig-Event` (`sync`, `apply` or `upgrade`) and `X-Aqt-Rig-Source` (`scheduled` for the timer, else `manual`). It reports a blocked sync and a config that does not load too. A report that fails, after 10 seconds or on an answer other than 2xx, prints `report   failed: <reason>`, shows on a `report` line in `aqt-rig status`, and changes no exit code; the next run reports again.
 
 ## Recovery
 

@@ -1,0 +1,168 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
+	rigsync "github.com/Aquitano/aqt-rig/internal/sync"
+)
+
+type received struct {
+	header http.Header
+	body   []byte
+}
+
+// hub is a report URL on this machine that keeps what it receives and answers with code.
+type hub struct {
+	mu      sync.Mutex
+	reports []received
+	code    int
+	// during runs while a report arrives.
+	during   func()
+	server   *httptest.Server
+	endpoint string
+}
+
+func newHub(t *testing.T) *hub {
+	t.Helper()
+	h := &hub{code: http.StatusNoContent}
+	h.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if h.during != nil {
+			h.during()
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.reports = append(h.reports, received{r.Header.Clone(), body})
+		w.WriteHeader(h.code)
+	}))
+	t.Cleanup(h.server.Close)
+	h.endpoint = h.server.URL + "/api/report"
+	return h
+}
+
+func (h *hub) last(t *testing.T, want int) received {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.reports) != want {
+		t.Fatalf("%d reports arrived, want %d", len(h.reports), want)
+	}
+	return h.reports[want-1]
+}
+
+type reportBody struct {
+	Machine struct {
+		ID string `json:"id"`
+	} `json:"machine"`
+	Sync struct {
+		State  string `json:"state"`
+		Reason struct {
+			Code string `json:"code"`
+		} `json:"reason"`
+	} `json:"sync"`
+	Files struct {
+		Error string `json:"error"`
+	} `json:"files"`
+	Report struct {
+		Error string `json:"error"`
+	} `json:"report"`
+}
+
+func reportOf(t *testing.T, data []byte) reportBody {
+	t.Helper()
+	var body reportBody
+	if err := json.Unmarshal(data, &body); err != nil || !strings.HasSuffix(string(data), "}\n") {
+		t.Fatalf("the report is not what status --json prints: %v\n%s", err, data)
+	}
+	return body
+}
+
+func (f *fixture) reportingTo(h *hub) {
+	f.t.Helper()
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\nreport: {url: '"+h.endpoint+"'}\n")
+	f.write(f.home, ".config/aqt-rig/report.token", "s3cret\n")
+}
+
+// A sync that stops blocked and one whose config does not load both report, with the status as
+// the body; a dry run and a run that finds the lock held do not.
+func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
+	f := setup(t)
+	f.withRemote()
+	h := newHub(t)
+	h.during = func() {
+		held, err := lock.Take(rigsync.LockFile(state.Open(f.home)))
+		if err != nil {
+			t.Errorf("the run lock is held while the report is sent: %v", err)
+			return
+		}
+		_ = held.Release()
+	}
+	f.reportingTo(h)
+
+	f.expect(0, "--repo", f.repo, "sync", "--dry-run")
+	f.git(f.repo, "checkout", "-q", "-b", "wip")
+	f.expect(3, "--repo", f.repo, "sync", "--scheduled")
+	got := h.last(t, 1)
+	for name, want := range map[string]string{
+		"Content-Type": "application/json", "Authorization": "Bearer s3cret", "User-Agent": "aqt-rig/1.2.3",
+		"X-Aqt-Rig-Event": "sync", "X-Aqt-Rig-Source": "scheduled",
+	} {
+		if got.header.Get(name) != want {
+			t.Errorf("%s: %q, want %q", name, got.header.Get(name), want)
+		}
+	}
+	if body := reportOf(t, got.body); body.Sync.State != "blocked" || body.Machine.ID != "m-7f3a" {
+		t.Errorf("report after a blocked sync: %+v", body)
+	}
+
+	f.git(f.repo, "checkout", "-q", "main")
+	f.write(f.repo, "rig.yaml", "profiles:\n  main: {os: bsd, include: [base]}\n")
+	f.git(f.repo, "-c", "commit.gpgsign=false", "commit", "-qam", "break the profiles")
+	f.expect(1, "--repo", f.repo, "sync")
+	got = h.last(t, 2)
+	body := reportOf(t, got.body)
+	if got.header.Get("X-Aqt-Rig-Source") != "manual" || body.Sync.Reason.Code != "config-invalid" || !strings.Contains(body.Files.Error, "bsd is none of") {
+		t.Errorf("report after a sync whose config does not load: %s %+v", got.header.Get("X-Aqt-Rig-Source"), body)
+	}
+
+	f.expect(1, "--repo", f.repo, "apply", "--dry-run")
+	h.last(t, 2)
+}
+
+// A report that fails is one line and a status line, and changes no exit code.
+func TestAFailedReportChangesNoExitCode(t *testing.T) {
+	f := setup(t)
+	f.committed()
+	h := newHub(t)
+	h.code = http.StatusInternalServerError
+	f.reportingTo(h)
+
+	out := f.expect(0, "--repo", f.repo, "apply")
+	if !strings.Contains(out, "report   failed: "+h.endpoint+" answered 500 Internal Server Error") {
+		t.Errorf("apply with a failing report:\n%s", out)
+	}
+	if got := h.last(t, 1); got.header.Get("X-Aqt-Rig-Event") != "apply" {
+		t.Errorf("event: %q", got.header.Get("X-Aqt-Rig-Event"))
+	}
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "report    failed, just now: "+h.endpoint+" answered 500") {
+		t.Errorf("status after a failed report:\n%s", out)
+	}
+	if body := reportOf(t, []byte(f.expect(0, "--repo", f.repo, "status", "--json"))); !strings.Contains(body.Report.Error, "answered 500") {
+		t.Errorf("status --json after a failed report: %+v", body.Report)
+	}
+
+	h.code = http.StatusOK
+	f.expect(0, "--repo", f.repo, "apply")
+	if out := f.expect(0, "--repo", f.repo, "status"); strings.Contains(out, "report ") {
+		t.Errorf("status after a report that arrived:\n%s", out)
+	}
+}

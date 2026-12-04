@@ -19,6 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -318,6 +319,12 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
+			busy := false
+			defer func() {
+				if !dryRun && !busy {
+					g.sendReport(cmd.Context(), sys, report.Upgrade, report.Manual, p.line)
+				}
+			}()
 			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -333,6 +340,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			result, err := upgrade.Run(cmd.Context(), env, dryRun)
 			switch {
 			case errors.Is(err, upgrade.ErrBusy):
+				busy = true
 				p.line(apply.Info, "upgrade", "another upgrade is running; this one stops")
 				return nil
 			case err != nil:

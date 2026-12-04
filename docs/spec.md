@@ -95,6 +95,7 @@ A machine without an `id` has no assignment. The id belongs to the machine and n
 ~/.dotfiles/machines.yaml        the profile of each machine by id (see Profile assignment)
 ~/.config/aqt-rig/machine.yaml      repo path and profile of this machine, and its optional id and report URL
 ~/.config/aqt-rig/age.key           mode 600: this machine's age key for the repo's secrets
+~/.config/aqt-rig/report.token      mode 600, one line: the token a report sends, never printed (see Report)
 ~/.local/state/aqt-rig/         mode 700: last results, the last rendering of each generated file and whether it used a secret, links rig made, logs,
                                 the locks, and on Windows the Task Scheduler definitions (timer/)
 ```
@@ -484,11 +485,33 @@ logs      ~/.local/state/aqt-rig/sync.log
 
 A list of names in the text of `status` and `apply`, such as skills that are not linked, and the files that hold `sync`'s push show three names and then how many more, so one line never grows with the repo. `--json` lists every name.
 
+A `report` line shows only when the last report failed: when, and why.
+
 `--brief` prints one line, and only for five cases: sync stopped (`conflict` or `blocked`), an apply step failed or stopped, a push has failed for three intervals, sync has held the push for three intervals while commits are still unpushed, or no successful sync for three intervals. Intervals are `sync.every`, and they are measured in time, from the first failed push, from the first held push and from the last `ok` (or the first run, when none was ok), so a timer that stopped running counts too. A held push stops this machine from sharing its skills until the owner pushes, so the line says how many commits wait and since when. The held push counts from the first run of a series whose push was held. A run that ends `ok` or `push-failed` with nothing held ends the series. A run that ends in any other state with nothing held leaves the series as it is, even when it got past the push step. It is for a shell login message and for the line in the shared `AGENTS.md` that tells an agent to run it at session start.
 
 Files that wait for values are not one of the cases, however long they wait. A machine that is not meant to decrypt `secrets.sops.json` waits for the shared values for good, so a login line would repeat on every login and teach the owner to ignore `--brief`. The cost is that a `varlock` that stopped working on a machine that only the timer applies shows in the full `status`, in `apply`'s output and in `sync.log`, not in `--brief`.
 
-`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
+`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
+
+## Report
+
+A machine whose `machine.yaml` has `report.url` sends its status there after every `sync`, `apply` and `upgrade`, so a hub sees every machine's real state, whatever state its config is in.
+
+```yaml
+# ~/.config/aqt-rig/machine.yaml
+repo: /home/me/.dotfiles
+profile: lin
+id: m-7f3a
+report:
+  url: https://hub.tailnet.example/api/report
+```
+
+- The URL is `https`, or `http` to `localhost` or a loopback address, since the report carries a token and the machine's state. Anything else is a problem on `machine.yaml`, found where it is read.
+- The body is what `status --json` prints, exactly those bytes, newline included, collected the way `aqt-rig status` collects it: a config that does not load is an error in the part it concerns, and the profile is the one the run used, or the one `machine.yaml` remembers when none could be chosen.
+- `POST`, with `Content-Type: application/json`, `Authorization: Bearer <token>` when `report.token` exists, `X-Aqt-Rig-Event: sync`, `apply` or `upgrade`, `X-Aqt-Rig-Source: scheduled` for the timer's sync (`--scheduled`) and `manual` otherwise, and `User-Agent: aqt-rig/<version>`.
+- It is sent last, after the run saved its result and released its locks. A sync that also upgraded sends one report, for `sync`, after the upgrade. A dry run sends none, and neither does a run that stopped because another run held its lock.
+- 10 seconds, no retries and no redirects: the next run reports again. Any answer other than 2xx fails.
+- The time and the error, or none, are saved in the state under `report` and never change the command's exit code. A failure prints one line, `report   failed: <reason>`, which sync also writes to `sync.log`.
 
 ## `aqt-rig validate`
 

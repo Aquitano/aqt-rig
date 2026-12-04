@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -31,11 +31,17 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
+			say := p.line
+			busy := false
+			defer func() {
+				if !opts.DryRun && !busy {
+					g.sendReport(cmd.Context(), sys, report.Sync, reportSource(scheduled), say)
+				}
+			}()
 			m, remembered, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			say := p.line
 			if !opts.DryRun {
 				log, err := openLog(status.SyncLog(state.Open(sys.Home)))
 				if err != nil {
@@ -54,6 +60,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
+				busy = true
 				say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
 				return nil
 			case err != nil:
@@ -173,11 +180,11 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			}
 			switch {
 			case asJSON:
-				data, err := json.MarshalIndent(s, "", "  ")
+				data, err := statusJSON(s)
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				fmt.Fprintln(sys.Stdout, string(data))
+				_, _ = sys.Stdout.Write(data)
 			case brief:
 				if line := status.Brief(s, sys.Now()); line != "" {
 					fmt.Fprintln(sys.Stdout, line)

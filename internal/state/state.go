@@ -22,6 +22,14 @@ type State struct {
 	Upgrade *UpgradeResult `json:"upgrade,omitempty"`
 	// Skills is where the last apply linked skills from and into.
 	Skills *SkillLayout `json:"skills,omitempty"`
+	// Report is the last attempt to send the status to the URL machine.yaml names.
+	Report *ReportResult `json:"report,omitempty"`
+}
+
+// ReportResult is when a report was sent, and why it failed; Error is empty when it arrived.
+type ReportResult struct {
+	At    time.Time `json:"at"`
+	Error string    `json:"error,omitempty"`
 }
 
 // SkillLayout is the source and the agent folders the skill links of an apply used, as absolute
