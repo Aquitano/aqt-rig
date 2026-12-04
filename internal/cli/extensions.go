@@ -71,7 +71,9 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 		failed(err)
 		return
 	}
-	s, err := status.Collect(ctx, env)
+	collecting, cancel := context.WithTimeout(ctx, report.CollectTimeout)
+	s, err := status.Collect(collecting, env)
+	cancel()
 	if err != nil {
 		failed(err)
 		return
