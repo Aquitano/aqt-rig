@@ -294,3 +294,38 @@ func snapshot(t *testing.T, root string) map[string]string {
 	}
 	return found
 }
+
+func TestALinkInsideAFolderThatBecomesALinkLeavesTheRepoFile(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "source")
+	symlink(t, filepath.Join(f.repo, "old-init.lua"), filepath.Join(f.home, "nvim", "init.lua"))
+	entries := f.plan([]links.Want{f.want("nvim", "nvim"), f.want("nvim/init.lua", "nvim/init.lua")}, nil, nil)
+	for _, r := range links.Execute(entries, true) {
+		if r.Failed() {
+			t.Errorf("%s: %v", r.Target, r.Err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(f.repo, "nvim", "init.lua")); err != nil || string(data) != "source" {
+		t.Errorf("the repo's nvim/init.lua = %q, %v; replacing the folder above the link must not reach it", data, err)
+	}
+}
+
+func TestAYesDoesNotCoverWhatAppearedAfterThePlan(t *testing.T) {
+	f := setup(t)
+	elsewhere := filepath.Join(t.TempDir(), "old")
+	f.file(t, elsewhere, "old")
+	path := filepath.Join(f.home, "x")
+	symlink(t, elsewhere, path)
+	entries := f.plan([]links.Want{f.want("x", "a")}, nil, nil)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.file(t, path, "saved while the question waited")
+	results := links.Execute(entries, true)
+	if data, _ := os.ReadFile(path); string(data) != "saved while the question waited" {
+		t.Errorf("~/x = %q; a file that appeared after the question stays in the way", data)
+	}
+	if r := results[0]; r.Action != links.InTheWay || r.Replaced || r.Found.Kind != links.RealFile {
+		t.Errorf("result = %+v, want a real file in the way, kept", r)
+	}
+}
