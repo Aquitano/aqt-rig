@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -138,7 +139,10 @@ func (r *run) reportLinks(results []links.Result) {
 		if result.Moved != "" {
 			text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
 		}
-		if result.Err != nil {
+		switch {
+		case errors.Is(result.Err, links.ErrInRepo):
+			level, text = Fail, links.ErrInRepo.Error()
+		case result.Err != nil:
 			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
 		}
 		if result.Failed() {

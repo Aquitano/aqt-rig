@@ -291,7 +291,7 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 	}
 
 	out = f.expect(1, "apply", "--dry-run")
-	if strings.Count(out+f.err.String(), "its folder lies in the repo, so aqt-rig skips it") != 2 {
-		t.Errorf("a dry run does not say both are skipped:\n%s%s", out, f.err.String())
+	if strings.Count(out, "its folder lies in the repo, so aqt-rig skips it") != 2 || strings.Contains(out, "created") {
+		t.Errorf("a dry run does not say only that both are skipped:\n%s", out)
 	}
 }

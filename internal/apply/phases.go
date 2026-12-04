@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -51,7 +52,10 @@ func (r *run) generated() {
 		if o.Moved != "" {
 			text += "; the folder in the way moved to " + skills.Display(o.Moved, r.env.Home)
 		}
-		if o.Err != nil {
+		switch {
+		case errors.Is(o.Err, links.ErrInRepo):
+			level, text = Fail, links.ErrInRepo.Error()
+		case o.Err != nil:
 			level, text = Fail, fmt.Sprintf("%s: %v", text, o.Err)
 		}
 		if o.State == generated.NeedsValues {
