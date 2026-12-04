@@ -47,9 +47,8 @@ func LoadFleet(home string) (Fleet, error) {
 		return Fleet{}, nil
 	}
 	var list Errors
-	// Read as written, without anchors or merge keys, so no setting hides behind an alias.
 	top, p := readPlain(path, &list)
-	p.repeatedKeys(top)
+	p.writtenOnce(top)
 	m, p := topMapping(top, p, []string{"id", "report", "extensions"})
 	var fleet Fleet
 	if id, ok := p.in("id").text(m["id"]); ok {
@@ -85,19 +84,25 @@ func LoadFleet(home string) (Fleet, error) {
 	return fleet, nil
 }
 
-// repeatedKeys adds a key written twice in the mapping node, which reading as a mapping would
-// otherwise settle silently by taking the last.
-func (p problems) repeatedKeys(node *yaml.Node) {
-	if node == nil || node.Kind != yaml.MappingNode {
+// writtenOnce adds every anchor, alias and key written twice in node, so each setting is read as
+// it is written and no setting hides behind another; reading as a mapping would settle them
+// silently.
+func (p problems) writtenOnce(node *yaml.Node) {
+	if node == nil {
 		return
 	}
+	if node.Anchor != "" || node.Kind == yaml.AliasNode {
+		p.add(node, "an anchor or alias, which fleet.yaml does not take")
+	}
 	seen := map[string]bool{}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if key := node.Content[i]; seen[key.Value] {
-			p.add(key, "%s is written twice", key.Value)
-		} else {
-			seen[key.Value] = true
+	for i, child := range node.Content {
+		if node.Kind == yaml.MappingNode && i%2 == 0 {
+			if seen[child.Value] {
+				p.add(child, "%s is written twice", child.Value)
+			}
+			seen[child.Value] = true
 		}
+		p.writtenOnce(child)
 	}
 }
 
