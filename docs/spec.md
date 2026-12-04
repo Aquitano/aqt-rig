@@ -187,7 +187,7 @@ Switching an existing repo:
 | fresh | every recorded hash matches |
 | missing | there is no `rig.lock.yaml` |
 | stale | a recorded file changed or is gone, the runtime in `rig.yaml` differs, or the helpers are older than this `aqt-rig`'s |
-| edited | the body's hash differs, or the `generated` block does not parse |
+| edited | the body's hash differs, the `generated` block does not parse, or a key stands above it, where the hash does not reach |
 | newer | the lock format is newer than this `aqt-rig` reads |
 
 The lock file's YAML may not repeat a key in a mapping. `build` refuses to overwrite a lock file in a newer format or built with newer helpers, and says to upgrade aqt-rig. A file the lock file lists that is now a link makes it stale, so a build at a terminal reports the import through a link.
