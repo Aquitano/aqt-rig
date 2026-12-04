@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,7 +92,7 @@ func (f *fixture) run(args ...string) int {
 	sys := cli.System{
 		Version: cmp.Or(f.version, "1.2.3"), Terminal: f.terminal, Home: f.home, Dir: f.dir, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
-		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir,
+		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir, HTTP: &http.Client{},
 	}
 	if f.machine != nil {
 		sys.Runner = func(home string) command.Runner {

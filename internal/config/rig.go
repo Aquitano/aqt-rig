@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -316,50 +315,6 @@ func readDuration(p problems, node *yaml.Node, target *time.Duration) {
 	*target = d
 }
 
-// Machine is this machine's machine.yaml: where its repo is and which profile it uses.
-type Machine struct {
-	Repo    string
-	Profile string
-}
-
-// MachineFile is where a home folder keeps its machine.yaml.
-func MachineFile(home string) string {
-	return filepath.Join(home, ".config", "aqt-rig", "machine.yaml")
-}
-
-// LoadMachine reads machine.yaml. A missing file is an empty Machine.
-func LoadMachine(home string) (Machine, error) {
-	path := MachineFile(home)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return Machine{}, nil
-	}
-	var list Errors
-	m, p := readMapping(path, &list, "repo", "profile")
-	repo, _ := p.in("repo").text(m["repo"])
-	profile, _ := p.in("profile").text(m["profile"])
-	if len(list) > 0 {
-		return Machine{}, list
-	}
-	return Machine{Repo: ExpandHome(repo, home), Profile: profile}, nil
-}
-
-// SaveMachine writes machine.yaml and reports whether it changed. An unchanged file is not
-// rewritten.
-func SaveMachine(home string, machine Machine) (bool, error) {
-	data, err := yaml.Marshal(map[string]string{"repo": machine.Repo, "profile": machine.Profile})
-	if err != nil {
-		return false, err
-	}
-	path := MachineFile(home)
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return false, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return false, err
-	}
-	return true, os.WriteFile(path, data, 0o600)
-}
-
 // RepoPath is where new and init <git-url> write a repo that need not exist yet: the flag, then
 // the environment, then machine.yaml, then ~/.dotfiles. Every other command uses FindRepo.
 func RepoPath(flag, env string, machine Machine, home string) string {
@@ -369,27 +324,6 @@ func RepoPath(flag, env string, machine Machine, home string) string {
 		}
 	}
 	return filepath.Join(home, ".dotfiles")
-}
-
-// ChooseProfile picks the profile machine.yaml remembers, else the one the Python
-// installer remembered in profile.local, else rig.yaml's default for os. It is empty when
-// rig.yaml names none, and Load then says so.
-func ChooseProfile(machine Machine, repo string, os OS) (string, error) {
-	if machine.Profile != "" {
-		return machine.Profile, nil
-	}
-	data, err := readIfExists(filepath.Join(repo, "profile.local"))
-	if err != nil {
-		return "", err
-	}
-	if remembered := strings.TrimSpace(data); remembered != "" {
-		return remembered, nil
-	}
-	profiles, err := LoadProfiles(repo)
-	if err != nil {
-		return "", err
-	}
-	return profiles.Default[os], nil
 }
 
 // ExpandHome turns a leading ~ into the home folder.

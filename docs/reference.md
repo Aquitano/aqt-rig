@@ -95,8 +95,9 @@ config-repo-ts/
 
 Machine-local files live outside the repository:
 
-- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine.
+- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine, and optionally an `id` that `machines.yaml` assigns a profile to and a `report` URL (see [Assigning profiles by machine](#assigning-profiles-by-machine) and [Reporting to a hub](#reporting-to-a-hub)). A problem in it stops every command that reads it until you fix it.
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
+- `~/.config/aqt-rig/report.token` is the token a report sends, if it needs one (see [Reporting to a hub](#reporting-to-a-hub)).
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
 
 A repository in YAML, [examples/config-repo](../examples/config-repo), has no `rig.ts`, `rig.lock.yaml`, `tsconfig.json`, `mise.toml` or `.rig`, and each folder holds a `config.yaml` instead of a `rig.ts` (see [Profiles in YAML](#profiles-in-yaml)).
@@ -172,6 +173,25 @@ To switch to `local`: set `lock: local`, run `git rm rig.lock.yaml`, drop the li
 
 `.rig/aqt-rig.ts` is not committed; `rig.ts` runs with the helpers built into `aqt-rig`. `new`, `init`, `build` and `apply` write the file for an editor and `tsc`. In the config repository's CI, run `aqt-rig build --check`, then `aqt-rig build` (which writes the file) before `tsc --noEmit`.
 
+### Assigning profiles by machine
+
+Give a machine an `id` in its `~/.config/aqt-rig/machine.yaml`, and commit `machines.yaml` at the repository root to say which profile each id uses. A fleet hub writes this file; you can too.
+
+```yaml
+# ~/.config/aqt-rig/machine.yaml
+repo: /home/me/.dotfiles
+profile: lin
+id: m-7f3a          # letters, digits, dots, dashes and underscores, at most 64
+```
+
+```yaml
+# machines.yaml
+m-7f3a: lin
+m-91bc: devbox
+```
+
+A machine uses the profile `init --profile` names, else the one `machines.yaml` assigns its id, else the one `machine.yaml` remembers, else `profile.local`, else the `default` for its OS. The next `sync` after a pushed assignment applies it unattended, so a real file in the way stays until you run `aqt-rig apply` at a terminal. An assignment does not change `machine.yaml`. A profile `machines.yaml` names that does not exist stops the apply with `profile-unknown` instead of falling back, and `aqt-rig validate` reports it first. A machine reads only its own entry, so a bad entry for another machine, an id written twice, or an id with no profile after it, stops only the machine it names. `machines.yaml` takes no anchors or merge keys.
+
 ## `rig.yaml`
 
 `rig.yaml` sits at the repository root. In a TypeScript repository it holds `config: ts` and `runtime`; in a YAML one it declares the profiles (see [Profiles in YAML](#profiles-in-yaml)). Every other key is optional; missing keys use these defaults.
@@ -240,7 +260,7 @@ base/config.yaml:6: link: ~/.editorconfig: editorconfg does not exist; did you m
 rig.yaml:8: sync: unknown key brnch; did you mean branch?
 ```
 
-`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, the problems of the `skills` block, and a leftover `skill-profiles.json`. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, or with a mise shim that has no version of `varlock` for the repository, it says so and leaves the values and template variables unchecked, which is no problem. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
+`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, the problems of the `skills` block, a leftover `skill-profiles.json`, ids and profiles in `machines.yaml` that are not valid or missing, and ids it writes twice. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, or with a mise shim that has no version of `varlock` for the repository, it says so and leaves the values and template variables unchecked, which is no problem. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
 
 ## Skills
 
@@ -337,7 +357,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 | Command | What it does | Example |
 |---|---|---|
 | `new [<dir>]` | Writes [examples/config-repo-ts](../examples/config-repo-ts), or [examples/config-repo](../examples/config-repo) with `--config yaml`, into `<dir>` or the folder `init <git-url>` clones into, with the answers to its questions, and runs `git init` on `sync.branch`. Refuses non-empty folders, commits nothing, and ends with the commands to run next. | `aqt-rig new ~/.dotfiles --yes` |
-| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Keeps the remembered profile without `--profile`. Without a default profile for the OS it asks at a terminal and otherwise lists the profiles. | `aqt-rig init --no-timer` |
+| `init [<git-url>] [--profile NAME] [--no-timer] [--id ID] [--report-url URL] [--report-token-file PATH]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. `--id`, `--report-url` and `--report-token-file` write the id and the URL to `machine.yaml` and the token to `report.token` first; a flag left out keeps what `machine.yaml` has. Replaces what is in the way without asking, moving real files aside. Without `--profile` it takes the profile `machines.yaml` assigns, else the remembered one, which stays in `machine.yaml`. Without a default profile for the OS it asks at a terminal and otherwise lists the profiles. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, then loads values and renders generated files. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using sensitive values. | `aqt-rig diff gitconfig` |
 | `sync [--dry-run] [--no-push]` | Commits own skills, pulls remote changes, pushes own skills, and applies. Dry runs only fetch. | `aqt-rig sync --dry-run` |
@@ -361,7 +381,7 @@ One sync run executes six steps in order:
 3. **Fetch.** Sync fetches from the upstream remote. If the remote is unreachable, sync ends as `offline` and exits 0.
 4. **Update.** Sync fast-forwards when only behind. When both sides have new commits, it runs `git merge-tree --write-tree` in memory, creates the commit with `git commit-tree`, and fast-forwards to it. It never opens a working-tree merge, stashes, or overwrites local or ignored files. Conflicts record affected files and exit 3 as `conflict`; git refusals exit 3 as `blocked`. Both leave the tree untouched.
 5. **Push.** Sync pushes only when the remote-to-local diff touches only own skills, without tags. Otherwise it holds the push and `status` reports unpushed commits. A failed push records `push-failed` and continues to step 6.
-6. **Apply.** Sync runs `apply` when no apply has run yet, when it committed own skills, when the checkout moved, or when the last apply failed, stopped, or held back.
+6. **Apply.** Sync runs `apply` when no apply has run yet, when it committed own skills, when the checkout moved, or when the last apply failed, stopped, or held back. It chooses the profile only now, so a `machines.yaml` the update brought in decides it.
 
 ## Platforms, timer, and time limits
 
@@ -405,7 +425,26 @@ timer     on; runs only while you are logged in; to run it at boot: sudo loginct
 aqt-rig: sync stopped, conflict in common/agents/skills/review/SKILL.md; run aqt-rig status
 ```
 
-Add `aqt-rig status --brief` to your shell login profile or run it at agent session start. `aqt-rig status --json` prints full state as JSON with `schema_version` and `snake_case` keys.
+Add `aqt-rig status --brief` to your shell login profile or run it at agent session start. `aqt-rig status --json` prints full state as JSON with `schema_version` and `snake_case` keys. Among them, `machine.id` and `machine.profile_source` (`assigned`, `remembered`, `legacy` or `default`) say which profile the machine uses and why, `machine.aqt_rig_version` is the running version, and `apply.in_the_way` lists the paths the last apply left in the way, such as a real file where an assigned profile links.
+
+## Reporting to a hub
+
+A fleet hub learns each machine's state from reports. Add a `report` URL to `~/.config/aqt-rig/machine.yaml`, and the token, if the hub wants one, to `~/.config/aqt-rig/report.token` with mode 600:
+
+```yaml
+# ~/.config/aqt-rig/machine.yaml
+repo: /home/me/.dotfiles
+profile: lin
+id: m-7f3a
+report:
+  url: https://hub.tailnet.example/api/report   # https, or http only to localhost
+```
+
+`aqt-rig init --id m-7f3a --report-url <url> --report-token-file <path>` writes both files for you, with the token in mode 600, and keeps the checkout a machine already has. A hub's install script should enroll a machine this way rather than write aqt-rig's files.
+
+A problem in `machine.yaml`, such as an `http` URL to another machine or an `id` that is not valid, stops every command that reads it, so a machine never falls back to another profile because aqt-rig could not read its id. No report goes out until you fix it, since the URL is in the file that has the problem.
+
+After every `init`, and every `sync`, `apply` and `upgrade` that is not a dry run, aqt-rig posts what `aqt-rig status --json` prints to that URL, with `Authorization: Bearer <token>`, `X-Aqt-Rig-Event` (`init`, `sync`, `apply` or `upgrade`) and `X-Aqt-Rig-Source` (`scheduled` for the timer, else `manual`). It reports a blocked sync and a config that does not load too. When the status cannot be collected at all, such as with a saved state that does not parse, the body is only `schema_version`, `machine.id`, `machine.aqt_rig_version` and `error`. A report that fails, after 10 seconds or on an answer other than 2xx, prints `report   failed: <reason>`, shows on a `report` line in `aqt-rig status`, and changes no exit code; the next run reports again.
 
 ## Recovery
 

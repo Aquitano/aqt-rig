@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -30,30 +30,39 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Commit own skills, take in the remote's changes, push own skills, and apply",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Without a remembered profile, sync's apply step chooses the default, since the
-			// profiles may not load before sync pulls.
 			p := g.printer(sys)
+			say := p.line
+			busy := false
+			var log io.WriteCloser
+			defer func() {
+				if !opts.DryRun && !busy {
+					g.sendReport(cmd.Context(), sys, report.Sync, reportSource(scheduled), say)
+				}
+				if log != nil {
+					_ = log.Close()
+				}
+			}()
 			m, remembered, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			m.profile = remembered.Profile
-			say := p.line
 			if !opts.DryRun {
-				log, err := openLog(status.SyncLog(state.Open(sys.Home)))
-				if err != nil {
+				if log, err = openLog(status.SyncLog(state.Open(sys.Home))); err != nil {
 					return fail(ExitFailed, err)
 				}
-				defer func() { _ = log.Close() }()
 				say = func(level apply.Level, label, text string) {
 					p.line(level, label, text)
 					fmt.Fprintf(log, "%s %-8s %s\n", sys.Now().UTC().Format(time.RFC3339), label, text)
 				}
 			}
+			// Sync's apply step chooses the profile, since machines.yaml and the profiles may change
+			// with the update.
 			env := sync.Env{Apply: m.applyEnv(sys, say), Machine: sys.Hostname}
+			env.Apply.Machine = remembered
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
+				busy = true
 				say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
 				return nil
 			case err != nil:
@@ -159,21 +168,13 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Show what this machine knows about itself, without fetching",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m, err := g.machine(sys)
+			repo, remembered, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			env := status.Env{
-				Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile, Machine: sys.Hostname,
-				Getenv: sys.Getenv, Environ: sys.Environ, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)}, Brief: brief,
-			}
-			// The login line never shows the timer, so it does not wait for the scheduler.
-			if s, err := scheduler(sys, m); err == nil && !brief {
-				job := scheduledJob{Scheduler: s}
-				if spec, err := jobSpec(sys, m); err == nil {
-					job.want = &spec
-				}
-				env.Scheduler = job
+			env, err := statusEnv(sys, repo, remembered, brief)
+			if err != nil {
+				return fail(ExitFailed, err)
 			}
 			s, err := status.Collect(cmd.Context(), env)
 			if err != nil {
@@ -181,11 +182,11 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			}
 			switch {
 			case asJSON:
-				data, err := json.MarshalIndent(s, "", "  ")
+				data, err := statusJSON(s)
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				fmt.Fprintln(sys.Stdout, string(data))
+				_, _ = sys.Stdout.Write(data)
 			case brief:
 				if line := status.Brief(s, sys.Now()); line != "" {
 					fmt.Fprintln(sys.Stdout, line)
@@ -200,6 +201,36 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&brief, "brief", false, "say one line, and only when something needs the owner")
 	cmd.MarkFlagsMutuallyExclusive("json", "brief")
 	return cmd
+}
+
+// statusEnv is the machine status describes. A profile that cannot be chosen, such as an
+// assigned one the repo does not declare, leaves the one machine.yaml remembers, so status still
+// says everything else.
+func statusEnv(sys *System, repo string, remembered config.Machine, brief bool) (status.Env, error) {
+	system, err := config.CurrentOS()
+	if err != nil {
+		return status.Env{}, err
+	}
+	m := machine{repo: repo, os: system, profile: remembered.Profile}
+	env := status.Env{
+		Home: sys.Home, Repo: repo, OS: system, Machine: sys.Hostname, ID: remembered.ID, Version: sys.Version,
+		Getenv: sys.Getenv, Environ: sys.Environ, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)}, Brief: brief,
+	}
+	if choice, err := config.ChooseProfile(remembered, repo, system); err != nil {
+		env.ProfileError = err.Error()
+	} else {
+		m.profile, m.source = choice.Profile, choice.Source
+	}
+	env.Profile, env.ProfileSource = m.profile, m.source
+	// The login line never shows the timer, so it does not wait for the scheduler.
+	if s, err := scheduler(sys, m); err == nil && !brief {
+		job := scheduledJob{Scheduler: s}
+		if spec, err := jobSpec(sys, m); err == nil {
+			job.want = &spec
+		}
+		env.Scheduler = job
+	}
+	return env, nil
 }
 
 // scheduledJob is the scheduler as status asks it, with the job `timer on` would schedule now.

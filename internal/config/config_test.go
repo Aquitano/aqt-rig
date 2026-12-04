@@ -138,8 +138,10 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 				t.Fatalf("error = %v, want a *config.Error", err)
 			}
 			want := config.Error{Path: filepath.Join(root, filepath.FromSlash(test.file)), Line: test.line, Message: test.message}
-			if *configErr != want {
-				t.Errorf("error = %+v, want %+v", *configErr, want)
+			got := *configErr
+			got.Cause = nil
+			if got != want {
+				t.Errorf("error = %+v, want %+v", got, want)
 			}
 			if more := strings.Contains(err.Error(), "aqt-rig validate lists them"); more != test.more {
 				t.Errorf("error = %v, more problems: %v, want %v", err, more, test.more)
@@ -187,18 +189,26 @@ profiles:
 
 func TestChooseProfile(t *testing.T) {
 	root := repo(t)
-	profile, _ := config.ChooseProfile(config.Machine{}, root, config.Linux)
-	if profile != "lin" {
-		t.Errorf("no memory: %s, want rig.yaml's default lin", profile)
+	choose := func(machine config.Machine, want config.Choice) {
+		t.Helper()
+		if got, err := config.ChooseProfile(machine, root, config.Linux); err != nil || got != want {
+			t.Errorf("%+v chose %+v, %v; want %+v", machine, got, err, want)
+		}
 	}
+	choose(config.Machine{}, config.Choice{Profile: "lin", Source: config.ProfileDefault})
 	write(t, root, "profile.local", "dev\n")
-	profile, _ = config.ChooseProfile(config.Machine{}, root, config.Linux)
-	if profile != "dev" {
-		t.Errorf("profile.local: %s, want dev", profile)
-	}
-	profile, _ = config.ChooseProfile(config.Machine{Profile: "work"}, root, config.Linux)
-	if profile != "work" {
-		t.Errorf("machine.yaml: %s, want work", profile)
+	choose(config.Machine{}, config.Choice{Profile: "dev", Source: config.ProfileLegacy})
+	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	write(t, root, "machines.yaml", "m-1: dev\nm-2: lin\n")
+	choose(config.Machine{Profile: "work", ID: "m-2"}, config.Choice{Profile: "lin", Source: config.ProfileAssigned})
+	choose(config.Machine{Profile: "work", ID: "m-3"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+
+	write(t, root, "machines.yaml", "m-1: dve\n")
+	_, err := config.ChooseProfile(config.Machine{Profile: "dev", ID: "m-1"}, root, config.Linux)
+	want := filepath.Join(root, "machines.yaml") + ":1: m-1: no profile is called dve; did you mean dev?"
+	if !errors.Is(err, config.ErrUnknownProfile) || err.Error() != want {
+		t.Errorf("an unknown assigned profile: %v; want %s", err, want)
 	}
 }
 
@@ -214,9 +224,24 @@ func TestLoadMachine(t *testing.T) {
 	if err != nil || machine != want {
 		t.Errorf("machine = %v, %v, want %v", machine, err, want)
 	}
-	write(t, home, ".config/aqt-rig/machine.yaml", "repository: x\n")
-	if _, err := config.LoadMachine(home); err == nil {
-		t.Error("an unknown key was accepted")
+	write(t, home, ".config/aqt-rig/machine.yaml", "id: m-7f3a\nreport: {url: 'http://127.0.0.1:8080/api/report'}\n")
+	want = config.Machine{ID: "m-7f3a", ReportURL: "http://127.0.0.1:8080/api/report"}
+	if machine, err := config.LoadMachine(home); err != nil || machine != want {
+		t.Errorf("machine = %+v, %v; want %+v", machine, err, want)
+	}
+	// Any problem leaves the whole machine unread, so a good id beside a bad URL is no id either.
+	for text, problem := range map[string]string{
+		"repository: x\n": "unknown key repository",
+		"id: m 1\n":       "id: m 1 is not a machine id",
+		"id:\n":           "id: has no value",
+		"id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n": "is http to another machine",
+		"report: {url: 'ftp://hub.example/report'}\n":              "is neither https nor http",
+		"report: {}\n": "report: url is missing",
+	} {
+		write(t, home, ".config/aqt-rig/machine.yaml", text)
+		if machine, err := config.LoadMachine(home); err == nil || !strings.Contains(err.Error(), problem) || machine != (config.Machine{}) {
+			t.Errorf("%q: %+v, %v; want no machine and %s", text, machine, err, problem)
+		}
 	}
 }
 
@@ -256,7 +281,7 @@ func TestLoadRig(t *testing.T) {
 
 func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 	home := t.TempDir()
-	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work"}
+	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work", ID: "m-7f3a", ReportURL: "https://hub.example/api/report"}
 	for i, want := range []bool{true, false} {
 		changed, err := config.SaveMachine(home, machine)
 		if err != nil || changed != want {
@@ -273,10 +298,11 @@ func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 func TestTheExampleConfigRepoLoads(t *testing.T) {
 	repo := filepath.Join("..", "..", "examples", "config-repo")
 	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
-		profile, err := config.ChooseProfile(config.Machine{}, repo, system)
+		choice, err := config.ChooseProfile(config.Machine{}, repo, system)
 		if err != nil {
 			t.Fatal(err)
 		}
+		profile := choice.Profile
 		plan, err := config.Load(repo, profile, system)
 		if err != nil || len(plan.Links) != 1 || len(plan.Templates) != 1 || len(plan.Install) != 1 {
 			t.Errorf("%s: %+v, %v", profile, plan, err)

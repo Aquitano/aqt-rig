@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,7 +19,9 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -63,6 +67,8 @@ type System struct {
 	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
 	// Without it, nothing says whether the timer runs without a login.
 	LingerDir string
+	// HTTP sends the report machine.yaml asks for. Without it, a report fails.
+	HTTP *http.Client
 }
 
 // exitError ends a command with a code other than 0 or 2.
@@ -140,10 +146,11 @@ func newRoot(sys *System) *cobra.Command {
 	return root
 }
 
-// machine is the checkout, profile and OS a command works on.
+// machine is the checkout, profile and OS a command works on, and where the profile came from.
 type machine struct {
 	repo    string
 	profile string
+	source  config.ProfileSource
 	os      config.OS
 }
 
@@ -159,10 +166,19 @@ func (g *globals) applyHome(sys *System) error {
 	return nil
 }
 
-// repoPath is the repo config.FindRepo picks, with machine.yaml as rememberedFor reads it for that
-// repo. When the current folder wins over another repo machine.yaml remembers, it says so on
-// standard error, which keeps one-line and JSON output as they are.
+// repoPath is the repo foundRepo picks, with machine.yaml as rememberedFor reads it for that repo.
 func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
+	repo, remembered, err := g.foundRepo(sys)
+	if err != nil {
+		return "", config.Machine{}, err
+	}
+	return repo, rememberedFor(remembered, repo, sys.Home), nil
+}
+
+// foundRepo is the repo config.FindRepo picks, and machine.yaml as it is. When the current folder
+// wins over another repo machine.yaml remembers, it says so on standard error, which keeps
+// one-line and JSON output as they are.
+func (g *globals) foundRepo(sys *System) (string, config.Machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
 		return "", config.Machine{}, err
@@ -174,7 +190,7 @@ func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 	if found.Source == config.FromFolder && remembered.Repo != "" && !config.SameFolder(found.Path, remembered.Repo) {
 		newPrinter(sys.Stderr, false).line(apply.Info, "repo", found.Path+" from the current folder, not "+filepath.Clean(remembered.Repo)+" that machine.yaml remembers")
 	}
-	return found.Path, rememberedFor(remembered, found.Path, sys.Home), nil
+	return found.Path, remembered, nil
 }
 
 // rememberedFor is machine.yaml without its profile unless repo is the remembered checkout:
@@ -210,11 +226,11 @@ func machineAt(repo string, remembered config.Machine) (machine, error) {
 	if err != nil {
 		return machine{}, err
 	}
-	profile, err := config.ChooseProfile(remembered, repo, system)
+	choice, err := config.ChooseProfile(remembered, repo, system)
 	if err != nil {
 		return machine{}, err
 	}
-	return machine{repo: repo, profile: profile, os: system}, nil
+	return machine{repo: repo, profile: choice.Profile, source: choice.Source, os: system}, nil
 }
 
 func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
@@ -240,19 +256,26 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Make this machine match the checkout as it is",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			p := g.printer(sys)
 			if !opts.DryRun {
 				held, err := takeRunLock(sys)
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
+				defer g.sendReport(cmd.Context(), sys, report.Apply, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
 			}
 			m, stop, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
 			defer stop()
+			if err != nil && !opts.DryRun {
+				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
+				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
+					err = errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+				}
+			}
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			p := g.printer(sys)
 			if sys.Terminal {
 				if note := status.HeadLock(cmd.Context(), m.repo); note != "" {
 					p.line(apply.Warn, "lock", note)

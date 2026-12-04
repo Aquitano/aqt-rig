@@ -28,6 +28,9 @@ func Text(w io.Writer, s Status, home, user string, now time.Time) {
 	t.skills(s.Skills)
 	t.line("upgrade", t.upgrade(s.Upgrade))
 	t.line("timer", t.timer(s.Timer))
+	if s.Report.Error != "" {
+		t.line("report", fmt.Sprintf("failed, %s: %s", t.ago(s.Report.At), s.Report.Error))
+	}
 	t.line("logs", t.path(s.Logs.Sync))
 }
 

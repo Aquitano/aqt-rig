@@ -192,6 +192,7 @@ func Check(repo string) (map[string]Plan, Errors) {
 	}
 	checkSkills(profiles.Skills, plans, &list)
 	list = append(list, profiles.leftover...)
+	checkMachinesFile(repo, profiles, !lockProblem, &list)
 	if rig.Config == TypeScript {
 		checkLockPlace(repo, rig, &list)
 	}

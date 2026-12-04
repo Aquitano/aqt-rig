@@ -52,10 +52,12 @@ type Printer func(level Level, label, text string)
 // Env is the machine apply works on. Home and Repo are explicit, so a test never touches the
 // real ones.
 type Env struct {
-	Home    string
-	Repo    string
-	OS      config.OS
+	Home string
+	Repo string
+	OS   config.OS
+	// Profile is the profile to apply. When it is empty, apply chooses one from Machine.
 	Profile string
+	Machine config.Machine
 	Getenv  func(string) string
 	Environ []string
 	// Stdout and Stderr receive the output of install steps.
@@ -78,6 +80,8 @@ type Report struct {
 	HeldBack []string
 	// Waiting names the generated files that wait for values.
 	Waiting []string
+	// InTheWay lists the absolute paths of links and generated files left in the way.
+	InTheWay []string
 	// Stale is why an unattended run held back on a lock file that is not fresh: a committed one
 	// that is stale, or a local one it could not build.
 	Stale string
@@ -129,7 +133,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	result := &state.ApplyResult{
 		At: env.Now(), Unattended: opts.Unattended, Head: r.head,
-		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, Stale: r.report.Stale,
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay, Stale: r.report.Stale,
 	}
 	if err != nil {
 		result.Error = err.Error()
@@ -172,12 +176,17 @@ func (r *run) prepare() ([]func() error, error) {
 	if phases, held, err := r.buildLocalLock(); err != nil || held {
 		return phases, err
 	}
+	var plan config.Plan
+	var loadErr error
 	if r.env.Profile == "" {
-		// Sync leaves the profile to apply when the profiles did not load, which is the case
-		// before a local lock file is built. A failure here is the plan's to report.
-		r.env.Profile, _ = config.ChooseProfile(config.Machine{}, r.env.Repo, r.env.OS)
+		// Sync leaves the profile to apply, which chooses it only after a local lock file is built.
+		var choice config.Choice
+		choice, loadErr = config.ChooseProfile(r.env.Machine, r.env.Repo, r.env.OS)
+		r.env.Profile = choice.Profile
 	}
-	plan, loadErr := config.Load(r.env.Repo, r.env.Profile, r.env.OS)
+	if loadErr == nil {
+		plan, loadErr = config.Load(r.env.Repo, r.env.Profile, r.env.OS)
+	}
 	held, err := r.heldBack(plan, loadErr)
 	switch {
 	case err != nil:
@@ -325,7 +334,7 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema}, config.LockInputs(r.env.Repo))
+	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema, config.MachinesFile}, config.LockInputs(r.env.Repo))
 	var configErr *config.Error
 	if errors.As(loadErr, &configErr) {
 		if rel, err := filepath.Rel(r.env.Repo, configErr.Path); err == nil {

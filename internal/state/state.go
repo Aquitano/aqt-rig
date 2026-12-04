@@ -22,6 +22,14 @@ type State struct {
 	Upgrade *UpgradeResult `json:"upgrade,omitempty"`
 	// Skills is where the last apply linked skills from and into.
 	Skills *SkillLayout `json:"skills,omitempty"`
+	// Report is the last attempt to send the status to the URL machine.yaml names.
+	Report *ReportResult `json:"report,omitempty"`
+}
+
+// ReportResult is when a report was sent, and why it failed; Error is empty when it arrived.
+type ReportResult struct {
+	At    time.Time `json:"at"`
+	Error string    `json:"error,omitempty"`
 }
 
 // SkillLayout is the source and the agent folders the skill links of an apply used, as absolute
@@ -58,6 +66,8 @@ type ApplyResult struct {
 	HeldBack []string `json:"held_back,omitempty"`
 	// Waiting names the generated files that wait for values, which no commit may bring.
 	Waiting []string `json:"waiting,omitempty"`
+	// InTheWay lists the absolute paths of links and generated files the run left in the way.
+	InTheWay []string `json:"in_the_way,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
 	// Stale is why an unattended apply held back on a committed rig.lock.yaml that is stale, as
@@ -95,7 +105,12 @@ const (
 	// ReasonUnfinished is a run that did not finish: it was interrupted, or it was cut off and
 	// never saved how it ended.
 	ReasonUnfinished ReasonCode = "unfinished"
-	ReasonUnexpected ReasonCode = "unexpected"
+	// ReasonConfigInvalid is a config, machines.yaml included, that does not load, so apply could
+	// not run.
+	ReasonConfigInvalid ReasonCode = "config-invalid"
+	// ReasonProfileUnknown is a profile the machine should use that the repo does not declare.
+	ReasonProfileUnknown ReasonCode = "profile-unknown"
+	ReasonUnexpected     ReasonCode = "unexpected"
 )
 
 // Reason is why a sync did not end ok. Message is git's own text where git refused.
