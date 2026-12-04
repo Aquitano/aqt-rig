@@ -1,0 +1,75 @@
+package rigts_test
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/rigts"
+)
+
+func readFolderHelper(t *testing.T, repo, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rigts.TypesDir), filepath.FromSlash(dir), rigts.FolderHelper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestEachFolderWithTypeScriptGetsItsSources(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "rig.ts", "")
+	write(t, repo, "git/rig.ts", "")
+	write(t, repo, "git/gitconfig", "")
+	write(t, repo, "git/hooks/pre-commit", "")
+	write(t, repo, "notes/readme.md", "")
+	write(t, repo, "node_modules/x/index.ts", "")
+	if _, err := rigts.WriteHelper(repo); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFolderHelper(t, repo, "git"), `export type Source = "gitconfig" | "hooks" | "hooks/pre-commit" | "rig.ts";`; !strings.Contains(got, want) {
+		t.Errorf("git's helper holds no %q:\n%s", want, got)
+	}
+	if got := readFolderHelper(t, repo, "."); !strings.Contains(got, `"git/hooks/pre-commit"`) || strings.Contains(got, "node_modules") {
+		t.Errorf("the root helper lists the wrong sources:\n%s", got)
+	}
+	for _, dir := range []string{"notes", "node_modules/x"} {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rigts.TypesDir), filepath.FromSlash(dir))); err == nil {
+			t.Errorf("%s holds no module, but got a helper", dir)
+		}
+	}
+
+	if err := os.RemoveAll(filepath.Join(repo, "git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rigts.WriteHelper(repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rigts.TypesDir), "git")); err == nil {
+		t.Error("the helper of a removed folder is still there")
+	}
+}
+
+func TestALargeFolderListsFewerLevels(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "rig.ts", "")
+	write(t, repo, "nvim/lua/plugins/lsp/init.lua", "")
+	for i := range 1000 {
+		write(t, repo, "skills/s"+strconv.Itoa(i)+"/SKILL.md", "")
+	}
+	if _, err := rigts.WriteHelper(repo); err != nil {
+		t.Fatal(err)
+	}
+	got := readFolderHelper(t, repo, ".")
+	for _, want := range []string{`"nvim"`, "`nvim/${string}`", `"skills"`, "`skills/${string}`"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the root helper holds no %s:\n%.600s", want, got)
+		}
+	}
+	if strings.Contains(got, `"skills/s1"`) {
+		t.Errorf("the root helper lists every skill:\n%.600s", got)
+	}
+}

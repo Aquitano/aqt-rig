@@ -12,15 +12,15 @@ export interface Step {
 }
 
 /** What a module asks of a machine. Paths on the right are relative to the folder of the file that calls module(). */
-export interface ModuleSpec {
+export interface ModuleSpec<Source extends string = string> {
   /** Modules this one builds on. They apply first, and a profile applies each module once. */
   readonly use?: readonly Module[];
   /** Steps that run before linking. */
   readonly install?: readonly Step[];
   /** Links in the home folder to files in the repo. */
-  readonly link?: { readonly [target: `~/${string}`]: string };
+  readonly link?: { readonly [target: `~/${string}`]: Source };
   /** Files in the home folder rendered from templates in the repo. */
-  readonly generate?: { readonly [target: `~/${string}`]: string };
+  readonly generate?: { readonly [target: `~/${string}`]: Source };
   /** Folders whose dead links into the repo are removed. */
   readonly clean?: readonly HomePath[];
   /** Steps that run after linking. */

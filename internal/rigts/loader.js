@@ -25,6 +25,10 @@ function refuse(what, hint = "") {
 // aqt-rig puts before this loader. The file on disk is for an editor and tsc only.
 const helperURL = repo + ".rig/aqt-rig.ts";
 const helperSource = stripTypeScriptTypes(HELPER);
+// ./$rig.ts is the same helpers, typed by .rig/types/<folder>/$rig.ts with the sources of the
+// folder it is in, so only a file of that folder may import it.
+const folderHelper = /\/\$rig\.ts$/;
+const folderHelperSource = `export * from ${JSON.stringify(helperURL)};`;
 
 // Every file rig.ts loads, which the lock file hashes. Only TypeScript and JavaScript files and
 // JSON inside the repo load; a package, a URL, a built-in module and anything else is refused.
@@ -44,6 +48,12 @@ registerHooks({
       throw new Error(`aqt-rig: rig.ts may import a file only by its path, without a query or fragment, not ${specifier}`);
     }
     if (wanted === helperURL) return { url: helperURL, format: "module", shortCircuit: true };
+    if (folderHelper.test(wanted) && wanted.startsWith(repo)) {
+      if (new URL(".", wanted).href !== new URL(".", context.parentURL).href) {
+        throw new Error(`aqt-rig: import $rig.ts only from the folder it is in, as ./$rig.ts, not ${specifier} from ${relative(context.parentURL)}`);
+      }
+      return { url: wanted, format: "module", shortCircuit: true };
+    }
     if (!inside(wanted)) throw refused(wanted);
     const resolved = nextResolve(specifier, context);
     if (!inside(resolved.url)) throw refused(resolved.url);
@@ -54,6 +64,7 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url === helperURL) return { format: "module", source: helperSource, shortCircuit: true };
+    if (folderHelper.test(url) && url.startsWith(repo)) return { format: "module", source: folderHelperSource, shortCircuit: true };
     // The format follows the file's extension alone, so a package.json's type, which the lock
     // file does not hash, cannot change how an unchanged file runs.
     const path = new URL(url).pathname;

@@ -130,6 +130,7 @@ func TestBuildRefuses(t *testing.T) {
 			"base/rig.ts",
 			"import { module, type Module } from \"../.rig/aqt-rig.ts\";\nconst uses: Module[] = [];\nexport const base = module(import.meta, { use: uses });\nexport const other = module(import.meta, { use: [base] });\nuses.push(other);\n",
 		}},
+		{name: "the helpers of another folder", body: `import "./base/$rig.ts";`, want: "import $rig.ts only from the folder it is in, as ./$rig.ts, not ./base/$rig.ts from rig.ts"},
 		{name: "an enum", body: `enum Shell { Zsh }`, want: "supports only TypeScript that is types alone"},
 		{name: "a path of this machine", leak: `import.meta.dirname`, want: "a path of this machine"},
 		{name: "a stack trace", leak: `new Error().stack`, want: "a path of this machine"},
