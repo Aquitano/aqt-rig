@@ -295,3 +295,17 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 		t.Errorf("a dry run does not say only that both are skipped:\n%s", out)
 	}
 }
+
+// A target that is the repo or a folder above it is skipped up front, never offered for
+// replacing, since a yes would move the repo aside.
+func TestATargetThatHoldsTheRepoIsNeverOfferedForReplacing(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/other.lua", "other\n")
+	f.write(f.repo, "base/config.yaml", "link: {'"+filepath.ToSlash(f.repo)+"': other.lua}\ngenerate: {'"+filepath.ToSlash(filepath.Dir(f.repo))+"': npmrc.template}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+
+	out := f.expect(1, "apply", "--dry-run")
+	if strings.Count(out, "it is in the repo or holds it, so aqt-rig skips it") != 2 || strings.Contains(out, "in the way") {
+		t.Errorf("a dry run with targets that hold the repo:\n%s", out)
+	}
+}

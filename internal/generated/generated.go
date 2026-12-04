@@ -162,7 +162,7 @@ func InTheWayOf(env Env, files []File) []links.Entry {
 	var found []links.Entry
 	for _, file := range files {
 		path := config.ExpandHome(file.Target, env.Home)
-		if f := links.Inspect(path, env.Repo, env.Recorded); inTheWay(f) {
+		if f := links.Inspect(path, env.Repo, env.Recorded); inTheWay(f) && !links.InRepo(path, env.Repo) {
 			found = append(found, links.Entry{Action: links.InTheWay, Target: file.Target, Path: path, Found: f})
 		}
 	}
@@ -182,8 +182,8 @@ func Plan(env Env, files []File) []Outcome {
 	outcomes := make([]Outcome, 0, len(files))
 	for _, file := range files {
 		o := plan(env, file)
-		if o.Write && o.Err == nil && links.InRepo(config.ExpandHome(o.Target, env.Home), env.Repo) {
-			o.Err = fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
+		if (o.Write || o.State == InTheWay) && o.Err == nil && links.InRepo(config.ExpandHome(o.Target, env.Home), env.Repo) {
+			o.Write, o.Err = false, fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
 		}
 		outcomes = append(outcomes, o)
 	}

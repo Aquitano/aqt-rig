@@ -278,7 +278,7 @@ var errSourceMissing = errors.New("source missing")
 func InTheWayOf(entries []Entry) []Entry {
 	var found []Entry
 	for _, e := range entries {
-		if e.Action == InTheWay {
+		if e.Action == InTheWay && Refused(e) == nil {
 			found = append(found, e)
 		}
 	}
@@ -295,7 +295,7 @@ func Execute(entries []Entry, replace bool) []Result {
 			continue
 		}
 		result := Result{Entry: e}
-		if result.Err = Refused(e, replace); result.Err != nil {
+		if result.Err = Refused(e); result.Err != nil {
 			results = append(results, result)
 			continue
 		}
@@ -403,18 +403,14 @@ func replaceWithLink(e Entry) (string, error) {
 	return moved, nil
 }
 
-// Refused is why Execute makes no link for the entry: its folder lies in the repo. A dry run asks
-// it too, so it says what apply would do.
-func Refused(e Entry, replace bool) error {
-	if makes(e, replace) && InRepo(e.Path, e.repo) {
+// Refused is why Execute makes no link for the entry: it is in the repo or holds it. No yes
+// changes that, so an entry in the way is refused too and never asked about. A dry run asks it
+// too, so it says what apply would do.
+func Refused(e Entry) error {
+	if (e.Action == Create || e.Action == Relink || e.Action == InTheWay) && InRepo(e.Path, e.repo) {
 		return fmt.Errorf("%s: %w", e.Target, ErrInRepo)
 	}
 	return nil
-}
-
-// makes says whether Execute makes a link at the entry's path.
-func makes(e Entry, replace bool) bool {
-	return e.Action == Create || e.Action == Relink || e.Action == InTheWay && replace && !e.changed
 }
 
 func link(e Entry) error {
