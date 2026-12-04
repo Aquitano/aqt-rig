@@ -188,10 +188,14 @@ func (t text) extensions(failed []ExtensionFailure) string {
 		return fmt.Sprintf("%s failed after %s, %s: %s", f.Name, f.Event, t.ago(&f.At), f.Error)
 	}
 	var failedNames []string
+	after := " after " + string(failed[0].Event)
 	for _, f := range failed {
 		failedNames = append(failedNames, f.Name)
+		if f.Event != failed[0].Event {
+			after = ""
+		}
 	}
-	return fmt.Sprintf("%s failed after %s, %s; status --json says why", names.List(failedNames), failed[0].Event, t.ago(&failed[0].At))
+	return fmt.Sprintf("%s failed%s, %s; status --json says why", names.List(failedNames), after, t.ago(&failed[0].At))
 }
 
 func pick(first bool, a, b string) string {
