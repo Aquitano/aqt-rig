@@ -256,10 +256,12 @@ func (n node) call(ctx context.Context, stderr io.Writer, args ...string) ([]byt
 func relative(repo, home, text string) string {
 	dirs := []struct{ path, short string }{{repo, ""}}
 	if home != "" {
-		dirs = append(dirs, struct{ path, short string }{home, "~/"})
+		// The resolved home goes first, since it can hold the other: /private/var/x holds /var/x
+		// on macOS, where /var is a link.
 		if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != home {
 			dirs = append(dirs, struct{ path, short string }{resolved, "~/"})
 		}
+		dirs = append(dirs, struct{ path, short string }{home, "~/"})
 	}
 	for _, dir := range dirs {
 		text = strings.ReplaceAll(text, repoURL(dir.path), dir.short)
