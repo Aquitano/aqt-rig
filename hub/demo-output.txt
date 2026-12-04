@@ -1,0 +1,276 @@
+
+=== build aqt-rig from this checkout
+aqt-rig version dev (commit 2847f468ef64 with local changes, committed 2026-12-04T13:39:05Z)
+
+=== 1. start the hub and create the config repo through it
+{"head":"89de45ea33b2ffcecb65643a6e673d09ca663cee"}
+{"head":"302b112d1765f29540aff1bdb37be3060340cbb5"}
+302b112 feat: profiles lin, devbox and workstation
+89de45e chore: start the config repo from aqt-rig new
+
+=== 2. enroll machine 1 (lin) and machine 2 (devbox) with the generated command
+  [m1] curl -fsS 'http://127.0.0.1:8787/install.sh?token=Sfu2RPJ-uel35cwBlkzFYwmy-ZRFDANE' | sh
+  [m1] enrolled as m-5e1671 with profile lin
+  [m1] clone    /tmp/aqt-rig-hub-demo/upstream.git into /tmp/aqt-rig-hub-demo/m1/.dotfiles
+  [m1] Cloning into '/tmp/aqt-rig-hub-demo/m1/.dotfiles'...
+  [m1] done.
+  [m1] hook     installed /tmp/aqt-rig-hub-demo/m1/.dotfiles/.git/hooks/pre-push, which refuses a push whose rig.lock.yaml is stale
+  [m1] git      merges keep this side of rig.lock.yaml, which aqt-rig build writes again
+  [m1] machine  profile lin, repo /tmp/aqt-rig-hub-demo/m1/.dotfiles
+  [m1] profile  lin on linux
+  [m1] step     git: present
+  [m1] link     ~/.editorconfig: created
+  [m1] links    0 in place
+  [m1] skills   agents: 0 linked, 2 newly linked
+  [m1] skills   claude: 0 linked, 2 newly linked
+  [m1] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m1] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m1] done     this machine is set up
+  [m2] curl -fsS 'http://127.0.0.1:8787/install.sh?token=VemdmQ0fCUTjFrFUbjXZaImuL0zVjPiT' | sh
+  [m2] enrolled as m-8794b3 with profile devbox
+  [m2] clone    /tmp/aqt-rig-hub-demo/upstream.git into /tmp/aqt-rig-hub-demo/m2/.dotfiles
+  [m2] Cloning into '/tmp/aqt-rig-hub-demo/m2/.dotfiles'...
+  [m2] done.
+  [m2] hook     installed /tmp/aqt-rig-hub-demo/m2/.dotfiles/.git/hooks/pre-push, which refuses a push whose rig.lock.yaml is stale
+  [m2] git      merges keep this side of rig.lock.yaml, which aqt-rig build writes again
+  [m2] machine  profile devbox, repo /tmp/aqt-rig-hub-demo/m2/.dotfiles
+  [m2] profile  devbox on linux
+  [m2] step     git: present
+  [m2] link     ~/.editorconfig: created
+  [m2] link     ~/.devboxrc: created
+  [m2] links    0 in place
+  [m2] skills   agents: 0 linked, 2 newly linked
+  [m2] skills   claude: 0 linked, 2 newly linked
+  [m2] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m2] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m2] done     this machine is set up
+  [m1] running machine 1's command a second time:
+  [m1] curl: (22) The requested URL returned error: 404
+  [m1 machine.yaml] id: m-5e1671
+  [m1 machine.yaml] profile: lin
+  [m1 machine.yaml] repo: /tmp/aqt-rig-hub-demo/m1/.dotfiles
+  [m1 machine.yaml] report:
+  [m1 machine.yaml]     url: http://127.0.0.1:8787/api/report
+  [m1 report.token] mode 600
+  fleet after enrollment, before any sync:
+{"id":"m-5e1671","profile":null,"profile_source":null,"assigned":null,"quiet":false,"event":null,"sync":null,"reason":null,"apply":null,"apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":null,"files_error":null,"reports":0}
+{"id":"m-8794b3","profile":null,"profile_source":null,"assigned":null,"quiet":false,"event":null,"sync":null,"reason":null,"apply":null,"apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":null,"files_error":null,"reports":0}
+
+=== 3. sync both
+  [m1] fetch    fetched origin
+  [m1] apply    runs, files waited for values last time
+  [m1] profile  lin on linux
+  [m1] step     git: present
+  [m1] links    1 in place
+  [m1] skills   agents: 2 linked
+  [m1] skills   claude: 2 linked
+  [m1] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m1] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m1] done     ok
+  [m1] exit 0
+  [m2] fetch    fetched origin
+  [m2] apply    runs, files waited for values last time
+  [m2] profile  devbox on linux
+  [m2] step     git: present
+  [m2] links    2 in place
+  [m2] skills   agents: 2 linked
+  [m2] skills   claude: 2 linked
+  [m2] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m2] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m2] done     ok
+  [m2] exit 0
+{"id":"m-5e1671","profile":"lin","profile_source":"remembered","assigned":null,"quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":"","files_error":null,"reports":1}
+{"id":"m-8794b3","profile":"devbox","profile_source":"remembered","assigned":null,"quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":"","files_error":null,"reports":1}
+
+=== 4. assign machine 2 to workstation in the hub, then sync machine 2
+  (step 5 setup: a real file at ~/.workstationrc on machine 2 before its sync)
+  hub answered 303
+a9a5a9f chore(fleet): assign m-8794b3 to workstation
+  [machines.yaml] m-8794b3: workstation
+  [m2] fetch    fetched origin
+  [m2] update   did a fast-forward, 1 commit incoming
+  [m2] apply    runs, the checkout moved
+  [m2] profile  workstation on linux
+  [m2] step     git: present
+  [m2] link     ~/.devboxrc: no longer in the profile, removed
+  [m2] link     ~/.workstationrc: a real file is in the way, kept; apply in a terminal asks to replace it
+  [m2] links    1 in place
+  [m2] skills   agents: 2 linked
+  [m2] skills   claude: 2 linked
+  [m2] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m2] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m2] done     ok
+  [m2] exit 0
+{"id":"m-5e1671","profile":"lin","profile_source":"remembered","assigned":null,"quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":"","files_error":null,"reports":1}
+{"id":"m-8794b3","profile":"workstation","profile_source":"assigned","assigned":"workstation","quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":["/tmp/aqt-rig-hub-demo/m2/.workstationrc"],"extensions_failed":null,"report_error":"","files_error":null,"reports":2}
+
+=== 5. the real file at ~/.workstationrc is in the way and kept
+  ls: cannot access '/tmp/aqt-rig-hub-demo/m2/.devboxrc': No such file or directory
+  -rw-rw-r-- 1 aquitano aquitano 19 Dec  4 13:47 /tmp/aqt-rig-hub-demo/m2/.workstationrc
+  content: mine, not the repo
+{"in_the_way":["/tmp/aqt-rig-hub-demo/m2/.workstationrc"]}
+
+=== 6. block machine 1 with a checkout on another branch
+  [m1] stopped  blocked: the checkout is on elsewhere; sync works only on main; sync needs you before it continues
+  [m1] exit 3
+{"id":"m-5e1671","profile":"lin","profile_source":"remembered","assigned":null,"quiet":false,"event":"sync","sync":"blocked","reason":"not-on-branch: the checkout is on elsewhere; sync works only on main","apply":"ok","apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":"","files_error":null,"reports":2}
+{"id":"m-8794b3","profile":"workstation","profile_source":"assigned","assigned":"workstation","quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":["/tmp/aqt-rig-hub-demo/m2/.workstationrc"],"extensions_failed":null,"report_error":"","files_error":null,"reports":2}
+
+=== 7. break machine 1's config, sync
+  7a: rig.yaml that does not parse, uncommitted
+  [m1] failed   error: /tmp/aqt-rig-hub-demo/m1/.dotfiles/rig.yaml:25: did not find expected node content
+  [m1] exit 1
+{"id":"m-5e1671","profile":"lin","profile_source":"remembered","assigned":null,"quiet":false,"event":"sync","sync":"error","reason":"config-invalid: /tmp/aqt-rig-hub-demo/m1/.dotfiles/rig.yaml:25: did not find expected node content","apply":"ok","apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":"","files_error":"/tmp/aqt-rig-hub-demo/m1/.dotfiles/rig.yaml:25: did not find expected node content","reports":3}
+{"id":"m-8794b3","profile":"workstation","profile_source":"assigned","assigned":"workstation","quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":["/tmp/aqt-rig-hub-demo/m2/.workstationrc"],"extensions_failed":null,"report_error":"","files_error":null,"reports":2}
+  7b: machine 1 assigned a profile the repo does not declare (machines.yaml edited by hand, pushed)
+{"head":"2c63d272a21a57e533dd1a4c64c3c94f21c1e060"}
+  [m1] fetch    fetched origin
+  [m1] update   did a fast-forward, 2 commits incoming
+  [m1] apply    runs, the checkout moved
+  [m1] failed   error: /tmp/aqt-rig-hub-demo/m1/.dotfiles/machines.yaml:2: m-5e1671: no profile is called nosuch
+  [m1] exit 1
+{"id":"m-5e1671","profile":"lin","profile_source":"","assigned":"nosuch","quiet":false,"event":"sync","sync":"error","reason":"profile-unknown: /tmp/aqt-rig-hub-demo/m1/.dotfiles/machines.yaml:2: m-5e1671: no profile is called nosuch","apply":"error","apply_error":"/tmp/aqt-rig-hub-demo/m1/.dotfiles/machines.yaml:2: m-5e1671: no profile is called nosuch","in_the_way":null,"extensions_failed":null,"report_error":"","files_error":"/tmp/aqt-rig-hub-demo/m1/.dotfiles/machines.yaml:2: m-5e1671: no profile is called nosuch","reports":4}
+{"id":"m-8794b3","profile":"workstation","profile_source":"assigned","assigned":"workstation","quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":["/tmp/aqt-rig-hub-demo/m2/.workstationrc"],"extensions_failed":null,"report_error":"","files_error":null,"reports":2}
+  7c: undo the assignment
+{"head":"887bf86013a0aad8487536e64ba66fe7435cc01c"}
+  [m1] fetch    fetched origin
+  [m1] update   did a fast-forward, 1 commit incoming
+  [m1] apply    runs, the checkout moved
+  [m1] profile  lin on linux
+  [m1] step     git: present
+  [m1] links    1 in place
+  [m1] skills   agents: 2 linked
+  [m1] skills   claude: 2 linked
+  [m1] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m1] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m1] done     ok
+  [m1] exit 0
+
+=== 8. the changelog extension, committed through the hub
+{"head":"989b27b2e0fd77468ef4b7072c315f94df5ef45b"}
+  [m1] fetch    fetched origin
+  [m1] update   did a fast-forward, 1 commit incoming
+  [m1] apply    runs, the checkout moved
+  [m1] profile  lin on linux
+  [m1] step     git: present
+  [m1] links    1 in place
+  [m1] skills   agents: 2 linked
+  [m1] skills   claude: 2 linked
+  [m1] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m1] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m1] done     ok
+  [m1] exit 0
+  [m2] fetch    fetched origin
+  [m2] update   did a fast-forward, 3 commits incoming
+  [m2] apply    runs, the checkout moved
+  [m2] profile  workstation on linux
+  [m2] step     git: present
+  [m2] link     ~/.workstationrc: a real file is in the way, kept; apply in a terminal asks to replace it
+  [m2] links    1 in place
+  [m2] skills   agents: 2 linked
+  [m2] skills   claude: 2 linked
+  [m2] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m2] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m2] done     ok
+  [m2] exit 0
+  [m1 ~/aqt-rig-changelog.log]
+    2026-12-04T13:47:36.326Z sync sync=ok apply=ok profile=lin
+  [m2 ~/aqt-rig-changelog.log]
+    2026-12-04T13:47:36.769Z sync sync=ok apply=ok profile=workstation
+{"id":"m-5e1671","profile":"lin","profile_source":"remembered","assigned":null,"quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":null,"extensions_failed":null,"report_error":"","files_error":null,"reports":6}
+{"id":"m-8794b3","profile":"workstation","profile_source":"assigned","assigned":"workstation","quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":["/tmp/aqt-rig-hub-demo/m2/.workstationrc"],"extensions_failed":null,"report_error":"","files_error":null,"reports":3}
+
+=== 8b. a failing extension: when does the hub see it?
+{"head":"2a4af5e5ffe70a59687e7ba7307dd09b56a4a44f"}
+  [m1] fetch    fetched origin
+  [m1] update   did a fast-forward, 1 commit incoming
+  [m1] apply    runs, the checkout moved
+  [m1] profile  lin on linux
+  [m1] step     git: present
+  [m1] links    1 in place
+  [m1] skills   agents: 2 linked
+  [m1] skills   claude: 2 linked
+  [m1] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m1] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m1] done     ok
+  [m1] file:///tmp/aqt-rig-hub-demo/m1/.local/state/aqt-rig/extensions/2a4af5e5ffe70a59687e7ba7307dd09b56a4a44f-3344045739/extensions/broken/index.ts:1
+  [m1] throw new Error("broken on purpose");
+  [m1] ^
+  [m1] 
+  [m1] Error: broken on purpose
+  [m1]     at Object.<anonymous> (file:///tmp/aqt-rig-hub-demo/m1/.local/state/aqt-rig/extensions/2a4af5e5ffe70a59687e7ba7307dd09b56a4a44f-3344045739/extensions/broken/index.ts:1:7)
+  [m1]     at Module._compile (node:internal/modules/cjs/loader:1968:14)
+  [m1]     at Object..js (node:internal/modules/cjs/loader:2108:10)
+  [m1]     at Module.load (node:internal/modules/cjs/loader:1690:32)
+  [m1]     at Module._load (node:internal/modules/cjs/loader:1480:12)
+  [m1]     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+  [m1]     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:173:5)
+  [m1]     at node:internal/main/run_main_module:33:47
+  [m1] 
+  [m1] Node.js v26.14.0
+  [m1] extension broken failed: exit status 1: Error: broken on purpose
+  [m1] exit 0
+{"after":"first sync","extensions_failed":null}
+  [m1] fetch    fetched origin
+  [m1] apply    runs, files waited for values last time
+  [m1] profile  lin on linux
+  [m1] step     git: present
+  [m1] links    1 in place
+  [m1] skills   agents: 2 linked
+  [m1] skills   claude: 2 linked
+  [m1] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m1] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m1] done     ok
+  [m1] file:///tmp/aqt-rig-hub-demo/m1/.local/state/aqt-rig/extensions/2a4af5e5ffe70a59687e7ba7307dd09b56a4a44f-3344045739/extensions/broken/index.ts:1
+  [m1] throw new Error("broken on purpose");
+  [m1] ^
+  [m1] 
+  [m1] Error: broken on purpose
+  [m1]     at Object.<anonymous> (file:///tmp/aqt-rig-hub-demo/m1/.local/state/aqt-rig/extensions/2a4af5e5ffe70a59687e7ba7307dd09b56a4a44f-3344045739/extensions/broken/index.ts:1:7)
+  [m1]     at Module._compile (node:internal/modules/cjs/loader:1968:14)
+  [m1]     at Object..js (node:internal/modules/cjs/loader:2108:10)
+  [m1]     at Module.load (node:internal/modules/cjs/loader:1690:32)
+  [m1]     at Module._load (node:internal/modules/cjs/loader:1480:12)
+  [m1]     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+  [m1]     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:173:5)
+  [m1]     at node:internal/main/run_main_module:33:47
+  [m1] 
+  [m1] Node.js v26.14.0
+  [m1] extension broken failed: exit status 1: Error: broken on purpose
+  [m1] exit 0
+{"after":"second sync","extensions_failed":[{"name":"broken","event":"sync","error":"exit status 1: Error: broken on purpose","at":"2026-12-04T13:47:37.272263156Z"}]}
+
+=== 9. machine 2 goes quiet: advance the hub clock past three intervals, machine 1 syncs again
+{"now":"2026-12-04T16:48:37.850Z"}
+  [m1] fetch    fetched origin
+  [m1] apply    runs, files waited for values last time
+  [m1] profile  lin on linux
+  [m1] step     git: present
+  [m1] links    1 in place
+  [m1] skills   agents: 2 linked
+  [m1] skills   claude: 2 linked
+  [m1] values   varlock could not load .env.schema: mise has no version of varlock for this folder; pin one, for example in a mise file the profile links
+  [m1] file     gitconfig: waits for GIT_EMAIL; see the values warning
+  [m1] done     ok
+  [m1] file:///tmp/aqt-rig-hub-demo/m1/.local/state/aqt-rig/extensions/2a4af5e5ffe70a59687e7ba7307dd09b56a4a44f-3344045739/extensions/broken/index.ts:1
+  [m1] throw new Error("broken on purpose");
+  [m1] ^
+  [m1] 
+  [m1] Error: broken on purpose
+  [m1]     at Object.<anonymous> (file:///tmp/aqt-rig-hub-demo/m1/.local/state/aqt-rig/extensions/2a4af5e5ffe70a59687e7ba7307dd09b56a4a44f-3344045739/extensions/broken/index.ts:1:7)
+  [m1]     at Module._compile (node:internal/modules/cjs/loader:1968:14)
+  [m1]     at Object..js (node:internal/modules/cjs/loader:2108:10)
+  [m1]     at Module.load (node:internal/modules/cjs/loader:1690:32)
+  [m1]     at Module._load (node:internal/modules/cjs/loader:1480:12)
+  [m1]     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+  [m1]     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:173:5)
+  [m1]     at node:internal/main/run_main_module:33:47
+  [m1] 
+  [m1] Node.js v26.14.0
+  [m1] extension broken failed: exit status 1: Error: broken on purpose
+  [m1] exit 0
+{"id":"m-5e1671","profile":"lin","profile_source":"remembered","assigned":null,"quiet":false,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":null,"extensions_failed":[{"name":"broken","event":"sync","error":"exit status 1: Error: broken on purpose","at":"2026-12-04T13:47:37.733994735Z"}],"report_error":"","files_error":null,"reports":9}
+{"id":"m-8794b3","profile":"workstation","profile_source":"assigned","assigned":"workstation","quiet":true,"event":"sync","sync":"ok","reason":null,"apply":"ok","apply_error":null,"in_the_way":["/tmp/aqt-rig-hub-demo/m2/.workstationrc"],"extensions_failed":null,"report_error":"","files_error":null,"reports":3}
+
+hub log:
+  hub on http://127.0.0.1:8787, binary sha256 e5846951b4c3473bf541bb6eb0812000d8fad4869782535a832a357c84c406e3
