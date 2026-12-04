@@ -229,14 +229,27 @@ func TestLoadMachine(t *testing.T) {
 	if machine, err := config.LoadMachine(home); err != nil || machine != want {
 		t.Errorf("machine = %+v, %v; want %+v", machine, err, want)
 	}
-	// Any problem leaves the whole machine unread, so a good id beside a bad URL is no id either.
+	write(t, home, ".config/aqt-rig/machine.yaml", "extensions: off\n")
+	if machine, err := config.LoadMachine(home); err != nil || machine != (config.Machine{ExtensionsOff: true}) {
+		t.Errorf("extensions: off: %+v, %v", machine, err)
+	}
+	// Any problem leaves the whole machine unread, so a good id beside a bad URL is no id either,
+	// and nothing a reader could miss turns extensions back on.
 	for text, problem := range map[string]string{
 		"repository: x\n": "unknown key repository",
 		"id: m 1\n":       "id: m 1 is not a machine id",
 		"id:\n":           "id: has no value",
 		"id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n": "is http to another machine",
 		"report: {url: 'ftp://hub.example/report'}\n":              "is neither https nor http",
-		"report: {}\n": "report: url is missing",
+		"report: {}\n":                           "report: url is missing",
+		"extensions: of\n":                       `extensions: "of" is neither on nor off`,
+		"extensions:\n":                          `extensions: "" is neither on nor off`,
+		"extensions: off\nextensions: on\n":      "extensions is written twice",
+		"x-a: &a {extensions: on}\n<<: *a\n":     "an anchor or alias",
+		"id: &extensions m-1\n*extensions: on\n": "an anchor or alias",
+		"id: m-1\n---\nextensions: off\n":        "a second YAML document",
+		"x-a: {<<: {extensions: on}}\n":          "a merge key",
+		"report: {url: 'https://a.example/r', url: 'https://b.example/r'}\n": "url is written twice",
 	} {
 		write(t, home, ".config/aqt-rig/machine.yaml", text)
 		if machine, err := config.LoadMachine(home); err == nil || !strings.Contains(err.Error(), problem) || machine != (config.Machine{}) {
@@ -281,7 +294,7 @@ func TestLoadRig(t *testing.T) {
 
 func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 	home := t.TempDir()
-	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work", ID: "m-7f3a", ReportURL: "https://hub.example/api/report"}
+	machine := config.Machine{Repo: filepath.Join(home, "my repo"), Profile: "work", ID: "m-7f3a", ReportURL: "https://hub.example/api/report", ExtensionsOff: true}
 	for i, want := range []bool{true, false} {
 		changed, err := config.SaveMachine(home, machine)
 		if err != nil || changed != want {

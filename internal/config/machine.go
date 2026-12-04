@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/url"
@@ -14,7 +15,7 @@ import (
 )
 
 // Machine is this machine's machine.yaml: where its repo is, which profile it uses, the id that
-// names it in machines.yaml and in reports, and where it reports to.
+// names it in machines.yaml and in reports, where it reports to, and whether extensions run.
 type Machine struct {
 	Repo    string
 	Profile string
@@ -22,6 +23,8 @@ type Machine struct {
 	// ReportURL is where every init, sync, apply and upgrade sends this machine's status: an
 	// https URL, or an http URL on this machine. Empty sends none.
 	ReportURL string
+	// ExtensionsOff stops this machine from installing and running the repo's extensions.
+	ExtensionsOff bool
 }
 
 // MachineFile is where a home folder keeps its machine.yaml.
@@ -42,7 +45,10 @@ func LoadMachine(home string) (Machine, error) {
 		return Machine{}, nil
 	}
 	var list Errors
-	m, p := readMapping(path, &list, "repo", "profile", "id", "report")
+	top, p := readPlain(path, &list)
+	p.writtenOnce(top)
+	p.oneDocument(path)
+	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions"})
 	repo, _ := p.in("repo").text(m["repo"])
 	profile, _ := p.in("profile").text(m["profile"])
 	machine := Machine{Repo: ExpandHome(repo, home), Profile: profile}
@@ -69,6 +75,13 @@ func LoadMachine(home string) (Machine, error) {
 			p.in("report").add(m["report"], "url is missing")
 		}
 	}
+	if node, written := m["extensions"]; written {
+		value, ok := p.in("extensions").text(node)
+		if (ok || absent(node)) && value != "on" && value != "off" {
+			p.in("extensions").add(node, "%q is neither on nor off", value)
+		}
+		machine.ExtensionsOff = value == "off"
+	}
 	if len(list) > 0 {
 		return Machine{}, list
 	}
@@ -85,6 +98,9 @@ func SaveMachine(home string, machine Machine) (bool, error) {
 	if machine.ReportURL != "" {
 		fields["report"] = map[string]string{"url": machine.ReportURL}
 	}
+	if machine.ExtensionsOff {
+		fields["extensions"] = "off"
+	}
 	data, err := yaml.Marshal(fields)
 	if err != nil {
 		return false, err
@@ -94,6 +110,48 @@ func SaveMachine(home string, machine Machine) (bool, error) {
 		return false, nil
 	}
 	return true, writePrivate(path, data)
+}
+
+// writtenOnce adds every anchor, alias and key written twice in node, so each setting is read as
+// it is written and no setting hides behind another; reading as a mapping would settle them
+// silently.
+func (p problems) writtenOnce(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Anchor != "" || node.Kind == yaml.AliasNode {
+		p.add(node, "an anchor or alias, which machine.yaml does not take")
+	}
+	seen := map[string]bool{}
+	for i, child := range node.Content {
+		if node.Kind == yaml.MappingNode && i%2 == 0 {
+			switch {
+			case child.ShortTag() == "!!merge":
+				p.add(child, "a merge key, which machine.yaml does not take")
+			case seen[child.Value]:
+				p.add(child, "%s is written twice", child.Value)
+			}
+			seen[child.Value] = true
+		}
+		p.writtenOnce(child)
+	}
+}
+
+// oneDocument adds a second YAML document in the file at path, since reading takes settings only
+// from the first. A first document that does not parse is readPlain's problem.
+func (p problems) oneDocument(path string) {
+	data, err := readSource(path)
+	if err != nil {
+		return
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if decoder.Decode(&doc) != nil {
+		return
+	}
+	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
+		p.at(doc.Line, "a second YAML document, which machine.yaml does not take; write every setting in one")
+	}
 }
 
 // CheckID allows 1 to 64 letters, digits, dots, dashes and underscores.

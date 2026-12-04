@@ -95,10 +95,10 @@ config-repo-ts/
 
 Machine-local files live outside the repository:
 
-- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine, and optionally an `id` that `machines.yaml` assigns a profile to and a `report` URL (see [Assigning profiles by machine](#assigning-profiles-by-machine) and [Reporting to a hub](#reporting-to-a-hub)). A problem in it stops every command that reads it until you fix it.
+- `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine, and optionally an `id` that `machines.yaml` assigns a profile to, a `report` URL, and `extensions: off` (see [Assigning profiles by machine](#assigning-profiles-by-machine), [Reporting to a hub](#reporting-to-a-hub) and [Extensions](#extensions)). A problem in it stops every command that reads it until you fix it.
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
 - `~/.config/aqt-rig/report.token` is the token a report sends, if it needs one (see [Reporting to a hub](#reporting-to-a-hub)).
-- `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, and on Windows the Task Scheduler XML definitions.
+- `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, the installed extensions, and on Windows the Task Scheduler XML definitions.
 
 A repository in YAML, [examples/config-repo](../examples/config-repo), has no `rig.ts`, `rig.lock.yaml`, `tsconfig.json`, `mise.toml` or `.rig`, and each folder holds a `config.yaml` instead of a `rig.ts` (see [Profiles in YAML](#profiles-in-yaml)).
 
@@ -445,6 +445,30 @@ report:
 A problem in `machine.yaml`, such as an `http` URL to another machine or an `id` that is not valid, stops every command that reads it, so a machine never falls back to another profile because aqt-rig could not read its id. No report goes out until you fix it, since the URL is in the file that has the problem.
 
 After every `init`, and every `sync`, `apply` and `upgrade` that is not a dry run, aqt-rig posts what `aqt-rig status --json` prints to that URL, with `Authorization: Bearer <token>`, `X-Aqt-Rig-Event` (`init`, `sync`, `apply` or `upgrade`) and `X-Aqt-Rig-Source` (`scheduled` for the timer, else `manual`). It reports a blocked sync and a config that does not load too. When the status cannot be collected at all, such as with a saved state that does not parse, the body is only `schema_version`, `machine.id`, `machine.aqt_rig_version` and `error`. A report that fails, after 10 seconds or on an answer other than 2xx, prints `report   failed: <reason>`, shows on a `report` line in `aqt-rig status`, and changes no exit code; the next run reports again.
+
+## Extensions
+
+An extension is a program in a TypeScript config repository that runs on each machine after every `sync`, `apply` and `upgrade`, such as one that logs what an upgrade changed or tells you when sync stops. Put it in `extensions/<name>/index.ts`, with a name of lowercase letters, digits and dashes; other folders under `extensions/`, such as `extensions/lib/`, can hold code that extensions import. `readEvent()` from `.rig/aqt-rig.ts` gives the command that just ran and what `aqt-rig status --json` prints after it, typed as `Status`:
+
+```ts
+// extensions/changelog/index.ts
+import { readEvent } from "../../.rig/aqt-rig.ts";
+
+const { event, status } = await readEvent();
+if (event === "upgrade") {
+  for (const m of status.upgrade.managers ?? []) for (const c of m.changed ?? []) console.log(`${m.manager} ${c.tool} ${c.from} -> ${c.to}`);
+}
+```
+
+An empty list in the status is `null`, so the types make you write `?? []`. The `tsconfig.json` that `aqt-rig new` writes includes `extensions/**/*.ts`, so `tsc --noEmit` checks extensions too.
+
+- Commit an extension to run it. aqt-rig installs the extensions of the commit the checkout is on into `~/.local/state/aqt-rig/extensions/`, never from the working tree, so an edit you have not committed does not run.
+- It runs with the Node that `runtime.use` in `rig.yaml` names, found with `mise where`; `runtime.install` decides whether aqt-rig may install it. Node runs it directly, without the permission model rig.ts has, so it may read files, run programs and use the network. `AQT_RIG_EVENT`, `DOTFILES` and `HOME` are set, and it has 2 minutes.
+- It runs whatever state the run ended in: after a blocked sync and when the config does not load too. It runs before the report, so the hub sees its failures from the same run. A sync the timer started that also upgraded runs it for `sync` and then for `upgrade`.
+- One run at a time runs extensions; a run that finds another one running them skips them.
+- `extensions: off` in `~/.config/aqt-rig/machine.yaml` turns them off on that machine, and `aqt-rig status` says so. A `machine.yaml` with any problem stops the command before any extension runs.
+- It only observes: its exit code changes nothing. A failure prints `extension <name> failed after <event>: <reason>`, shows on an `extension` line in `aqt-rig status` and under `extensions.failed` in `--json`, and clears when it next runs without failing.
+- An `aqt-rig` that an extension starts runs no extensions.
 
 ## Recovery
 

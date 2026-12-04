@@ -1,0 +1,188 @@
+package extensions_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/extensions"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+func write(t *testing.T, root, path, text string) {
+	t.Helper()
+	file := filepath.Join(root, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// installedFolder is the folder of the install the state names.
+func installedFolder(t *testing.T, store state.Store) string {
+	t.Helper()
+	st, err := store.Load()
+	if err != nil || st.Extensions == nil {
+		t.Fatalf("no install in the state: %+v, %v", st.Extensions, err)
+	}
+	return filepath.Join(extensions.Dir(store), st.Extensions.Folder)
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// The install is the extensions of the commit HEAD is on, never the working tree's, and a commit
+// without extensions removes it.
+func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T) {
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\nruntime: {use: node@26.14.0, install: never}\n")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	write(t, repo, "extensions/lib/format.ts", "export const format = 1;\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	head := git(t, repo, "rev-parse", "HEAD")
+	write(t, repo, "extensions/changelog/index.ts", "// edited, not committed\n")
+	write(t, repo, "extensions/notify/index.ts", "// not committed\n")
+
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	installed := installedFolder(t, store)
+	if got := read(t, filepath.Join(installed, "extensions", "changelog", "index.ts")); got != "// committed\n" {
+		t.Errorf("installed index.ts = %q, want the committed one", got)
+	}
+	if read(t, filepath.Join(installed, "extensions", "lib", "format.ts")) == "" {
+		t.Error("the helpers folder lib was not installed")
+	}
+	if _, err := os.Stat(filepath.Join(installed, "extensions", "notify")); err == nil {
+		t.Error("an extension that is not committed was installed")
+	}
+	if !strings.Contains(read(t, filepath.Join(installed, ".rig", "aqt-rig.ts")), "export async function readEvent()") {
+		t.Error("the install has no helper with readEvent")
+	}
+	st, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (config.Runtime{Use: "node@26.14.0", Install: config.InstallNever}); st.Extensions == nil || st.Extensions.Commit != head || st.Extensions.Runtime != want {
+		t.Errorf("state: %+v, want commit %s and runtime %+v", st.Extensions, head, want)
+	}
+
+	git(t, repo, "rm", "-rqf", "extensions")
+	git(t, repo, "commit", "-qm", "no extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(extensions.Dir(store)); err == nil {
+		t.Error("a commit without extensions left the install")
+	}
+	if st, _ := store.Load(); st.Extensions != nil {
+		t.Errorf("state after the extensions went: %+v", st.Extensions)
+	}
+}
+
+// A file git records as executable, such as a script an extension starts, stays executable.
+func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes")
+	}
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\nruntime: {use: node@26.14.0, install: never}\n")
+	write(t, repo, "extensions/notify/index.ts", "// starts send.sh\n")
+	write(t, repo, "extensions/notify/send.sh", "#!/bin/sh\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "update-index", "--chmod=+x", "extensions/notify/send.sh")
+	git(t, repo, "commit", "-qm", "extensions")
+
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(installedFolder(t, store), "extensions", "notify")
+	for name, want := range map[string]os.FileMode{"send.sh": 0o700, "index.ts": 0o600} {
+		info, err := os.Stat(filepath.Join(installed, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("installed %s has mode %v, want %v", name, info.Mode().Perm(), want)
+		}
+	}
+}
+
+// Installing the same commit again, as a new aqt-rig does for its own helper, puts the new install
+// in place before the state names it and only then removes the old one.
+func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	old := installedFolder(t, store)
+	write(t, old, ".rig/aqt-rig.ts", "// another aqt-rig's helper\n")
+
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := installedFolder(t, store); fresh == old || read(t, filepath.Join(fresh, "extensions", "changelog", "index.ts")) != "// committed\n" {
+		t.Errorf("the reinstall is %s, the old one %s", fresh, old)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the old install was left behind")
+	}
+}
+
+// A file whose name holds a line break fails the install, and the previous install stays.
+func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names cannot hold a line break")
+	}
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	before := installedFolder(t, store)
+	write(t, repo, "extensions/changelog/odd\nname.ts", "export {};\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "odd name")
+
+	if err := extensions.Install(context.Background(), store, repo); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Errorf("Install = %v, want a refusal of the name", err)
+	}
+	if after := installedFolder(t, store); after != before {
+		t.Errorf("the install moved from %s to %s", before, after)
+	}
+}
