@@ -619,9 +619,10 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 	return overlap, nil
 }
 
-// underIncoming lists the local changes inside a folder that the update turns into a file or a
+// underIncoming lists the staged files inside a folder that the update turns into a file or a
 // link. Git refuses the fast-forward for every other local change in the way, but it drops a new
-// file that is staged there, from the index and the working tree, and reports success.
+// file that is staged there, from the index and the working tree, and reports success. A staged
+// deletion has no file to lose and is left to git.
 func (r *run) underIncoming(head, target string) ([]string, error) {
 	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
 	if err != nil {
@@ -633,7 +634,10 @@ func (r *run) underIncoming(head, target string) ([]string, error) {
 	}
 	var under []string
 	for _, c := range changes {
-		if slices.ContainsFunc(incoming, func(in string) bool { return strings.HasPrefix(c.Path, in+"/") }) {
+		if !c.Staged || !slices.ContainsFunc(incoming, func(in string) bool { return strings.HasPrefix(c.Path, in+"/") }) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(r.env.Apply.Repo, filepath.FromSlash(c.Path))); err == nil {
 			under = append(under, c.Path)
 		}
 	}

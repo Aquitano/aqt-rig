@@ -310,6 +310,17 @@ func TestALinkInsideAFolderThatBecomesALinkLeavesTheRepoFile(t *testing.T) {
 	}
 }
 
+func TestALinkOfTheSameTextInTheRepoFolderIsNotTheLinkThePlanSaw(t *testing.T) {
+	f := setup(t)
+	symlink(t, "gone", filepath.Join(f.repo, "dir", "x"))
+	symlink(t, "gone", filepath.Join(f.home, "dir", "x"))
+	recorded := []state.Link{{Path: filepath.Join(f.home, "dir", "x"), Source: filepath.Join(f.repo, "a")}}
+	links.Execute(f.plan([]links.Want{f.want("dir", "dir"), f.want("dir/x", "a")}, nil, recorded), true)
+	if _, err := os.Lstat(filepath.Join(f.repo, "dir", "x")); err != nil {
+		t.Errorf("the repo's dir/x is gone: %v", err)
+	}
+}
+
 func TestAYesDoesNotCoverWhatAppearedAfterThePlan(t *testing.T) {
 	f := setup(t)
 	elsewhere := filepath.Join(t.TempDir(), "old")

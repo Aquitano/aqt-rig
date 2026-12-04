@@ -60,11 +60,10 @@ type Entry struct {
 	changed bool
 }
 
-// seen is what holds a path: nothing, a link with its text, a file or a folder.
+// seen is what holds a path: nothing, or one file, folder or link, with a link's text.
 type seen struct {
-	mode fs.FileMode
+	info fs.FileInfo
 	link string
-	any  bool
 }
 
 func look(path string) seen {
@@ -72,11 +71,20 @@ func look(path string) seen {
 	if err != nil {
 		return seen{}
 	}
-	s := seen{mode: info.Mode().Type(), any: true}
+	s := seen{info: info}
 	if IsLink(info) {
 		s.link, _ = os.Readlink(path)
 	}
 	return s
+}
+
+// same says whether both are the same object, not merely one of the same kind: a file swapped
+// for another file, or the link of the same text in another folder, is something else.
+func (s seen) same(other seen) bool {
+	if s.info == nil || other.info == nil {
+		return s.info == nil && other.info == nil
+	}
+	return os.SameFile(s.info, other.info) && s.link == other.link
 }
 
 // Kind is what Inspect finds at a path.
@@ -318,7 +326,7 @@ func Execute(entries []Entry, replace bool) []Result {
 // nothing is there, and in the way, which no yes covers, for anything else. A removal of what
 // is no longer there is dropped.
 func current(e Entry) (Entry, bool) {
-	if e.Action == InPlace || e.Action == SourceMissing || look(e.Path) == e.seen {
+	if e.Action == InPlace || e.Action == SourceMissing || look(e.Path).same(e.seen) {
 		return e, true
 	}
 	found := Found{Kind: Nothing}

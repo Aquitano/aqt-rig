@@ -77,20 +77,26 @@ func OutputName(target string) string {
 // ~/.a/b and ~/a-b, each get a name of their own, since the name keys the stored base and
 // --overwrite.
 func Files(plan config.Plan) []File {
-	shared := map[string]int{}
-	for _, t := range plan.Templates {
-		shared[OutputName(t.Target)]++
-	}
 	files := make([]File, 0, len(plan.Templates))
 	for _, t := range plan.Templates {
-		name := OutputName(t.Target)
-		if shared[name] > 1 {
-			sum := sha256.Sum256([]byte(t.Target))
-			name += "-" + hex.EncodeToString(sum[:4])
-		}
-		files = append(files, File{Target: t.Target, Name: name, Template: t.Path})
+		files = append(files, File{Target: t.Target, Name: OutputName(t.Target), Template: t.Path})
 	}
-	return files
+	// Again until no name is shared, since a suffixed name may be another target's plain name.
+	for {
+		shared := map[string]int{}
+		for _, file := range files {
+			shared[file.Name]++
+		}
+		if len(shared) == len(files) {
+			return files
+		}
+		for i, file := range files {
+			if shared[file.Name] > 1 {
+				sum := sha256.Sum256([]byte(file.Target))
+				files[i].Name += "-" + hex.EncodeToString(sum[:4])
+			}
+		}
+	}
 }
 
 // Outcome is what apply does, or would do, with one file.
@@ -411,15 +417,8 @@ func execute(env Env, o Outcome) (moved string, err error) {
 				}
 			}
 		}
-		// The temporary file has its own mode, so a script would stop being executable.
-		before, statErr := os.Stat(dest)
 		if err := writeFile(dest, []byte(o.Content)); err != nil {
 			return moved, err
-		}
-		if statErr == nil && before.Mode().IsRegular() {
-			if err := os.Chmod(dest, before.Mode().Perm()); err != nil {
-				return moved, err
-			}
 		}
 	}
 	if o.SetBase {
