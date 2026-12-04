@@ -185,6 +185,7 @@ func Check(repo string) (map[string]Plan, Errors) {
 			}
 			b.add(f)
 		}
+		b.checkNesting()
 		if profile.OS != "" {
 			plans[name] = b.plan
 		}

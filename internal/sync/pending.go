@@ -63,7 +63,15 @@ func waits(repo string, skill config.Skill, changes []git.Change, scope config.S
 		// Committing would replace the staged version with the working tree's.
 		return state.WaitStaged, nil
 	}
-	changed, err := lastChange(filepath.Join(repo, filepath.FromSlash(skill.Folder)))
+	folder := filepath.Join(repo, filepath.FromSlash(skill.Folder))
+	nested, err := holdsRepo(folder)
+	if err != nil {
+		return "", err
+	}
+	if nested {
+		return state.WaitNestedRepo, nil
+	}
+	changed, err := lastChange(folder)
 	if err != nil {
 		return "", err
 	}
@@ -71,6 +79,26 @@ func waits(repo string, skill config.Skill, changes []git.Change, scope config.S
 		return state.WaitQuiet, nil
 	}
 	return "", nil
+}
+
+// holdsRepo says whether a .git is anywhere in folder: a cloned skill, or a repository cloned
+// into one.
+func holdsRepo(folder string) (bool, error) {
+	found := false
+	err := filepath.WalkDir(folder, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() == ".git" {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return found, err
 }
 
 // lastChange is the newest modification time of a folder and everything in it. A deleted file

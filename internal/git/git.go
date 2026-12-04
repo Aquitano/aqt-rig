@@ -604,6 +604,9 @@ func (r Repo) WithLockDriver() Repo {
 // ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
 // file the commit does not have is missing from the result.
 func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
+	// The batch reads one name per line, so a path with a newline cannot be asked for and counts
+	// as missing.
+	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return strings.Contains(p, "\n") })
 	var input strings.Builder
 	for _, p := range paths {
 		input.WriteString(rev + ":" + p + "\n")
@@ -623,8 +626,9 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 		if !ok {
 			break
 		}
+		// "<name> missing" has three fields too when the name holds one space.
 		fields := strings.Fields(string(header))
-		if len(fields) != 3 {
+		if len(fields) != 3 || bytes.HasSuffix(header, []byte(" missing")) {
 			out = rest
 			continue
 		}
@@ -684,6 +688,16 @@ func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[
 		}
 	}
 	return r.ReadAt(ctx, rev, regular)
+}
+
+// InIndex says whether the index holds path.
+func (r Repo) InIndex(ctx context.Context, path string) (bool, error) {
+	// The stage is written out, since a path such as 0:foo would be read as a stage and a path.
+	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":0:"+path)
+	if ExitCode(err) == 1 {
+		return false, nil
+	}
+	return index != "", err
 }
 
 // IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.

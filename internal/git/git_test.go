@@ -168,3 +168,32 @@ func TestInProgressNamesEachOperationByItsMarker(t *testing.T) {
 		}
 	}
 }
+
+func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
+	repo := newRepo(t, "unused")
+	if err := os.WriteFile(filepath.Join(repo.Dir, "rig.ts"), []byte("export {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "--no-gpg-sign", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	files, err := repo.ReadAt(context.Background(), "HEAD", []string{"my module.ts", "a\nb", "rig.ts"})
+	if err != nil || len(files) != 1 || string(files["rig.ts"]) != "export {}\n" {
+		t.Errorf("ReadAt = %q, %v; want rig.ts alone", files, err)
+	}
+}
+
+func TestInIndexReportsAnIndexItCannotRead(t *testing.T) {
+	repo := newRepo(t, "unused")
+	if in, err := repo.InIndex(context.Background(), "a"); in || err != nil {
+		t.Errorf("InIndex of a path the index lacks = %v, %v; want false, nil", in, err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, ".git", "index"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := repo.InIndex(context.Background(), "a"); err == nil {
+		t.Errorf("InIndex of a broken index = %v, nil; want an error", in)
+	}
+}

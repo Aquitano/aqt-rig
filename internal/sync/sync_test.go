@@ -312,3 +312,45 @@ func TestAConflictOnlyInTheLockFileSaysHowToBuildItAgain(t *testing.T) {
 		t.Error("sync does not say how to settle it")
 	}
 }
+
+func TestAStagedNewFileBlocksAnUpdateThatTurnsItsFolderIntoAFile(t *testing.T) {
+	w := setup(t)
+	pc, mac := w.pc, w.mac
+	mac.write("swap", "incoming file\n")
+	mac.commitAll("feat: swap is a file")
+	mac.git("push", "-q", "origin", "main")
+	pc.write("swap/inner.txt", "my work\n")
+	pc.git("add", "swap/inner.txt")
+	before := pc.snapshot()
+	result := pc.sync()
+	if result.State != state.SyncBlocked || pc.snapshot() != before || pc.read("swap/inner.txt") != "my work\n" {
+		t.Errorf("a staged new file under an incoming file blocks the update and stays: %s, swap/inner.txt = %q", reason(result), pc.read("swap/inner.txt"))
+	}
+	if pc.git("status", "--porcelain") != "A  swap/inner.txt" {
+		t.Errorf("status = %q, the file stays staged", pc.git("status", "--porcelain"))
+	}
+}
+
+func TestASkillThatHoldsAGitRepositoryWaitsUntilItsGitFolderIsGone(t *testing.T) {
+	w := setup(t)
+	pc := w.pc
+	pc.write(skills+"/cloned/SKILL.md", "# cloned\n")
+	inner := filepath.Join(pc.repo, filepath.FromSlash(skills), "cloned")
+	gitIn(t, inner, "init", "-q")
+	gitIn(t, inner, "add", "-A")
+	gitIn(t, inner, "commit", "-q", "-m", "upstream")
+	pc.settle(skills + "/cloned")
+	result := pc.sync()
+	if len(result.Committed) != 0 || !slices.ContainsFunc(result.Waiting, func(f state.Waiting) bool { return f.Why == state.WaitNestedRepo }) {
+		t.Fatalf("a skill with its own .git waits: committed %v, waiting %v", result.Committed, result.Waiting)
+	}
+	if err := os.RemoveAll(filepath.Join(inner, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	pc.settle(skills + "/cloned")
+	pc.sync()
+	w.mac.sync()
+	if !w.mac.exists(skills + "/cloned/SKILL.md") {
+		t.Errorf("without its .git the skill travels with its files: %s", strings.Join(pc.lines, "; "))
+	}
+}
