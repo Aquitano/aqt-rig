@@ -211,8 +211,15 @@ type Env struct {
 	Node func(context.Context, config.Runtime) (string, error)
 }
 
+var (
+	errInterrupted = errors.New("stopped by an interrupt")
+	errNotStarted  = errors.New("interrupted before it started")
+)
+
 // Run runs each installed extension in name order, once for each event, saves the ones that
-// failed in the state in place of the last run's, and returns them. Its error is a state or an install it could not read.
+// failed in the state in place of the last run's, and returns them. Once ctx ends, as an
+// interrupt ends it, Run stops the extension that runs and starts none after it. Its error is a
+// state or an install it could not read.
 func Run(ctx context.Context, env Env) ([]state.ExtensionFailure, error) {
 	st, err := env.Store.Load()
 	if err != nil || st.Extensions == nil {
@@ -230,7 +237,10 @@ func Run(ctx context.Context, env Env) ([]state.ExtensionFailure, error) {
 		for _, event := range env.Events {
 			for _, name := range names {
 				err := nodeErr
-				if err == nil {
+				switch {
+				case ctx.Err() != nil:
+					err = errNotStarted
+				case err == nil:
 					err = env.run(ctx, node, event, filepath.Join(dir, config.ExtensionsDir, name))
 				}
 				if err != nil {
@@ -264,9 +274,9 @@ func extensionNames(dir string) ([]string, error) {
 }
 
 func (env Env) run(ctx context.Context, node string, event report.Event, dir string) error {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	limited, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "--disable-warning=ExperimentalWarning", Entry)
+	cmd := exec.CommandContext(limited, node, "--disable-warning=ExperimentalWarning", Entry)
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(env.Status)
 	var stderr bytes.Buffer
@@ -278,11 +288,13 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 		"DOTFILES":    env.Repo,
 		EventVariable: string(event),
 	})
-	err := command.Exec(ctx, cmd)
+	err := command.Exec(limited, cmd)
 	switch {
 	case err == nil:
 		return nil
 	case ctx.Err() != nil:
+		return errInterrupted
+	case limited.Err() != nil:
 		return fmt.Errorf("stopped after %s", Timeout)
 	}
 	if why := lastMessage(stderr.String()); why != "" {

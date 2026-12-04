@@ -1,7 +1,10 @@
 package cli_test
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +74,15 @@ type extensionsJSON struct {
 		} `json:"failed"`
 		Off bool `json:"off"`
 	} `json:"extensions"`
+}
+
+// failures are the failed extensions as lines of name, event and reason.
+func (s extensionsJSON) failures() string {
+	var lines []string
+	for _, f := range s.Extensions.Failed {
+		lines = append(lines, f.Name+" "+f.Event+": "+f.Error)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (f *fixture) extensionsStatus(repo string) extensionsJSON {
@@ -233,5 +245,47 @@ func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
 	}
 	if s := f.extensionsStatus(dir); s.Extensions.Commit != "" {
 		t.Errorf("extensions were installed while another run holds them: %+v", s.Extensions)
+	}
+}
+
+// At a terminal an interrupt stops the extension that runs and the next one never starts. The
+// report still goes out, and it and status say which extension was stopped and which never ran.
+func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
+	ctx, interrupt := context.WithCancel(t.Context())
+	started := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { interrupt() }))
+	defer started.Close()
+	f, dir := tsRepo(t, "hang", "await fetch(\""+started.URL+"\");\nsetInterval(() => {}, 60_000);\n", "record", recorder)
+	h := newHub(t)
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "report: {url: '"+h.endpoint+"'}\n")
+	f.terminal, f.ctx = true, ctx
+	f.expect(0, "--repo", dir, "sync")
+	f.ctx = nil
+
+	want := "hang sync: stopped by an interrupt\nrecord sync: interrupted before it started"
+	var body extensionsJSON
+	if err := json.Unmarshal(h.last(t, 1).body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := body.failures(); got != want {
+		t.Errorf("the report's failed extensions:\n%s\nwant:\n%s", got, want)
+	}
+	if got := f.extensionsStatus(dir).failures(); got != want {
+		t.Errorf("status --json's failed extensions:\n%s\nwant:\n%s", got, want)
+	}
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran after the interrupt: %q", got)
+	}
+}
+
+// Without a terminal an interrupt does not reach the extensions: those of an interrupted run run
+// as always and see that it did not finish.
+func TestWithoutATerminalTheExtensionsOfAnInterruptedRunStillRun(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	ctx, interrupt := context.WithCancel(t.Context())
+	interrupt()
+	f.ctx = ctx
+	f.expect(1, "--repo", dir, "sync")
+	if got, want := f.events(), "sync error unfinished\n"; got != want {
+		t.Errorf("events.log = %q, want %q", got, want)
 	}
 }

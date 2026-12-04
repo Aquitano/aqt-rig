@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -20,7 +21,7 @@ const asBinary = "AQT_RIG_TEST_AS_BINARY"
 func TestMain(m *testing.M) {
 	var code int
 	if os.Getenv(asBinary) == "1" {
-		code = cli.Run(os.Args[1:], cli.Terminal(cli.Version(cli.Build{})))
+		code = cli.Run(context.Background(), os.Args[1:], cli.Terminal(cli.Version(cli.Build{})))
 	} else {
 		code = m.Run()
 	}

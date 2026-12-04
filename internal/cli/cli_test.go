@@ -39,6 +39,8 @@ type fixture struct {
 	// terminal makes standard input a terminal, and version is the version the run reports.
 	terminal bool
 	version  string
+	// ctx ends a run as an interrupt does. Without it, nothing interrupts a run.
+	ctx context.Context
 }
 
 func setup(t *testing.T) *fixture {
@@ -100,7 +102,7 @@ func (f *fixture) run(args ...string) int {
 			return f.machine.run
 		}
 	}
-	return cli.Run(args, sys)
+	return cli.Run(cmp.Or(f.ctx, f.t.Context()), args, sys)
 }
 
 func TestExitCodes(t *testing.T) {

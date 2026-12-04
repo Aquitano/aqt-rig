@@ -86,13 +86,14 @@ func fail(code int, err error) error { return &exitError{code, err} }
 // errQuiet ends a command whose lines already said what went wrong.
 var errQuiet = errors.New("")
 
-// Run runs the command line and returns the exit code.
-func Run(args []string, sys System) int {
+// Run runs the command line and returns the exit code. Ending ctx stops the run as an interrupt
+// does.
+func Run(ctx context.Context, args []string, sys System) int {
 	root := newRoot(&sys)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
 	// A second one ends the process at once, as without this handler.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop)
 	err := root.ExecuteContext(ctx)

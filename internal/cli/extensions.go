@@ -20,8 +20,14 @@ import (
 // no extensions.
 func (g *globals) afterRun(ctx context.Context, sys *System, events []report.Event, source report.Source, say apply.Printer) {
 	if sys.Getenv(extensions.EventVariable) == "" {
-		// Like the report, extensions observe how an interrupted run ended; their own limit bounds them.
-		if held := g.runExtensions(context.WithoutCancel(ctx), sys, events, say); held != nil {
+		running := ctx
+		if !sys.Terminal {
+			// Like the report, unattended extensions observe how an interrupted run ended, and their
+			// own limit bounds them. At a terminal an interrupt stops them, so Ctrl-C never waits
+			// out their limit.
+			running = context.WithoutCancel(ctx)
+		}
+		if held := g.runExtensions(running, sys, events, say); held != nil {
 			// Held until the report is sent, so no other run's extensions land in it.
 			defer func() { _ = held.Release() }()
 		}
