@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"go.yaml.in/yaml/v4"
-
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -96,8 +94,7 @@ func reportOf(t *testing.T, data []byte) reportBody {
 
 func (f *fixture) reportingTo(h *hub) {
 	f.t.Helper()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\nreport: {url: '"+h.endpoint+"'}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\nreport: {url: '"+h.endpoint+"'}\n")
 	f.write(f.home, ".config/aqt-rig/report.token", "s3cret\n")
 }
 
@@ -228,54 +225,6 @@ func TestAFailedReportChangesNoExitCode(t *testing.T) {
 	}
 }
 
-// An enrolled machine keeps its id and report URL in fleet.yaml, so machine.yaml holds only the
-// keys every aqt-rig version reads, also after init rewrites it.
-func TestAnEnrolledMachineYAMLHoldsOnlyRepoAndProfile(t *testing.T) {
-	f := setup(t)
-	f.committed()
-	h := newHub(t)
-	f.reportingTo(h)
-
-	f.expect(0, "init", "--no-timer")
-	f.expect(0, "apply")
-	if body := reportOf(t, h.last(t, 2).body); body.Machine.ID != "m-7f3a" {
-		t.Errorf("report from an enrolled machine: %+v", body)
-	}
-	data, err := os.ReadFile(filepath.Join(f.home, ".config", "aqt-rig", "machine.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keys map[string]any
-	if err := yaml.Unmarshal(data, &keys); err != nil || len(keys) != 2 || keys["repo"] == nil || keys["profile"] != "main" {
-		t.Errorf("machine.yaml after init on an enrolled machine:\n%s", data)
-	}
-}
-
-// A fleet.yaml with a bad id and an http URL to another machine fails only the report: status and
-// sync go on, the report is not sent, and status and validate say why.
-func TestABadFleetSettingFailsOnlyTheReport(t *testing.T) {
-	f := setup(t)
-	f.committed()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: my laptop\nreport: {url: 'http://hub.example/api/report'}\n")
-	fleet := filepath.Join(f.home, ".config", "aqt-rig", "fleet.yaml")
-	problem := fleet + ":1: id: my laptop is not a machine id"
-
-	reportOf(t, []byte(f.expect(0, "--repo", f.repo, "status", "--json")))
-	if out := f.expect(0, "--repo", f.repo, "sync"); !strings.Contains(out, "report   failed: "+problem) {
-		t.Errorf("sync with a bad fleet.yaml:\n%s", out)
-	}
-	if body := reportOf(t, []byte(f.expect(0, "--repo", f.repo, "status", "--json"))); !strings.Contains(body.Report.Error, problem) {
-		t.Errorf("status --json after a sync with a bad fleet.yaml: %+v", body.Report)
-	}
-	out := f.expect(1, "--repo", f.repo, "validate")
-	for _, want := range []string{problem, fleet + ":2: report: url: http://hub.example/api/report is http to another machine"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("validate with a bad fleet.yaml lacks %q:\n%s", want, out)
-		}
-	}
-}
-
 // init reports after its apply, so the hub sees a machine from its enrollment on.
 func TestInitReports(t *testing.T) {
 	f := setup(t)
@@ -351,7 +300,7 @@ func TestInitWhileAnotherRunHoldsTheLockWritesAndSendsNothing(t *testing.T) {
 	defer func() { _ = held.Release() }()
 
 	f.expect(1, "--repo", f.repo, "init", "--id", "m-7f3a", "--report-url", h.endpoint, "--report-token-file", "token", "--no-timer")
-	for _, path := range []string{config.FleetFile(f.home), config.ReportTokenFile(f.home)} {
+	for _, path := range []string{config.MachineFile(f.home), config.ReportTokenFile(f.home)} {
 		if _, err := os.Stat(path); err == nil {
 			t.Errorf("init that waited for the lock wrote %s", path)
 		}

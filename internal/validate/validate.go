@@ -22,9 +22,8 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
-// Problem is one thing wrong in the config. File is a slash path relative to the repo, or the
-// absolute path of a file outside it such as fleet.yaml, and Line is 0 for a problem with the
-// whole file.
+// Problem is one thing wrong in the config. File is a slash path relative to the repo, and Line
+// is 0 for a problem with the whole file.
 type Problem struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
@@ -56,10 +55,6 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 	if declared != nil {
 		list = append(list, undefined(plans, declared)...)
 	}
-	var fleet config.Errors
-	if _, err := config.LoadFleet(tools.Home); errors.As(err, &fleet) {
-		list = append(list, fleet...)
-	}
 	report.add(tools.Repo, list)
 	return report, nil
 }
@@ -67,7 +62,7 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 func (r *Report) add(repo string, list config.Errors) {
 	for _, e := range list {
 		file := e.Path
-		if rel, err := filepath.Rel(repo, e.Path); err == nil && filepath.IsLocal(rel) {
+		if rel, err := filepath.Rel(repo, e.Path); err == nil {
 			file = filepath.ToSlash(rel)
 		}
 		problem := Problem{File: file, Line: e.Line, Message: e.Message}

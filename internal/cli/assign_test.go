@@ -37,8 +37,7 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
 	remote := f.withRemote()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
 	f.write(f.home, ".toolrc", "mine\n")
 	f.expect(0, "--repo", f.repo, "sync")
 	if _, err := os.Lstat(filepath.Join(f.home, ".labrc")); err == nil {
@@ -112,9 +111,8 @@ func TestInitKeepsTheRememberedProfileAndNamesAnAssignment(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
 	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
-	want := config.Machine{Repo: f.repo, Profile: "main"}
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
+	want := config.Machine{Repo: f.repo, Profile: "main", ID: "m-7f3a"}
 
 	out := f.expect(0, "init", "--profile", "main", "--no-timer")
 	if !strings.Contains(out, "machines.yaml assigns this machine (m-7f3a) the profile lab, which the next sync applies instead of main") {
@@ -140,8 +138,7 @@ func TestInitOnAnotherCheckoutSavesNoProfileWhenAssigned(t *testing.T) {
 	withLabProfile(f)
 	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
 	old := t.TempDir()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(old)+"\nprofile: desk\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(old)+"\nprofile: desk\nid: m-7f3a\n")
 
 	f.expect(0, "--repo", f.repo, "init", "--no-timer")
 	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != f.repo || got.Profile != "" {
@@ -150,8 +147,8 @@ func TestInitOnAnotherCheckoutSavesNoProfileWhenAssigned(t *testing.T) {
 }
 
 // A hub's install script enrolls a machine that already has a checkout with init's flags alone:
-// init writes fleet.yaml and report.token, keeps the checkout machine.yaml remembers, and a flag
-// left out keeps what fleet.yaml has.
+// init writes the id and the URL to machine.yaml and the token to report.token, keeps the checkout
+// machine.yaml remembers, and a flag left out keeps what machine.yaml has.
 func TestInitEnrollsAMachineAndKeepsItsCheckout(t *testing.T) {
 	f := setup(t)
 	remote := f.withRemote()
@@ -163,7 +160,7 @@ func TestInitEnrollsAMachineAndKeepsItsCheckout(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.home, ".dotfiles")); err == nil {
 		t.Error("init cloned a second checkout into ~/.dotfiles")
 	}
-	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: f.repo, Profile: "main"}) {
+	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: f.repo, Profile: "main", ID: "m-7f3a", ReportURL: h.endpoint}) {
 		t.Errorf("machine.yaml after enrolling: %+v, %v", got, err)
 	}
 	if got := h.last(t, 1); got.header.Get("Authorization") != "Bearer s3cret" || reportOf(t, got.body).Machine.ID != "m-7f3a" {
@@ -174,9 +171,9 @@ func TestInitEnrollsAMachineAndKeepsItsCheckout(t *testing.T) {
 	}
 
 	f.expect(0, "init", "--report-url", h.endpoint+"/v2", "--no-timer")
-	want := config.Fleet{ID: "m-7f3a", Report: &config.Report{URL: h.endpoint + "/v2"}}
-	if got, err := config.LoadFleet(f.home); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("fleet.yaml after a second init: %+v, %v; want %+v", got, err, want)
+	want := config.Machine{Repo: f.repo, Profile: "main", ID: "m-7f3a", ReportURL: h.endpoint + "/v2"}
+	if got, err := config.LoadMachine(f.home); err != nil || got != want {
+		t.Errorf("machine.yaml after a second init: %+v, %v; want %+v", got, err, want)
 	}
 
 	f.expect(2, "init", "--id", "my laptop", "--no-timer")
@@ -188,8 +185,7 @@ func TestInitEnrollsAMachineAndKeepsItsCheckout(t *testing.T) {
 func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
 	f.write(f.repo, "machines.yaml", "m-7f3a: lab\nother laptop: main\nm-91bc: main\nm-91bc: lab\nbad: {<<: nope}\n")
 
 	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.Contains(out, "profile  lab on") {
@@ -206,7 +202,7 @@ func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
 		}
 	}
 
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-91bc\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-91bc\n")
 	f.expect(1, "--repo", f.repo, "apply")
 	if !strings.Contains(f.err.String(), "m-91bc is assigned again") {
 		t.Errorf("apply on the machine whose id is repeated:\n%s", f.err.String())
@@ -218,8 +214,7 @@ func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
 func TestAnAliasInMachinesYAMLAssignsNoMachine(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
 	f.write(f.repo, "machines.yaml", "other: &m-7f3a main\n*m-7f3a: lab\n")
 
 	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.Contains(out, "profile  main on") {
@@ -236,8 +231,7 @@ func TestAnAliasInMachinesYAMLAssignsNoMachine(t *testing.T) {
 func TestAnAnchoredProfileStopsItsMachine(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
 	f.write(f.repo, "machines.yaml", "m-7f3a: &p lab\n")
 
 	f.expect(1, "--repo", f.repo, "apply")
@@ -250,8 +244,7 @@ func TestAnAnchoredProfileStopsItsMachine(t *testing.T) {
 // fall back to the profile it remembers, and validate lists it.
 func TestAnEntryWithoutAProfileStopsItsMachine(t *testing.T) {
 	f := setup(t)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
 	f.write(f.repo, "machines.yaml", "m-7f3a:\nm-91bc: main\n")
 
 	f.expect(1, "--repo", f.repo, "apply")
@@ -262,6 +255,30 @@ func TestAnEntryWithoutAProfileStopsItsMachine(t *testing.T) {
 		t.Errorf("validate with an empty entry:\n%s", out)
 	}
 
-	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-91bc\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-91bc\n")
 	f.expect(0, "--repo", f.repo, "apply")
+}
+
+// A machine.yaml that does not parse stops sync before it chooses a profile, so a machine that
+// machines.yaml assigns a profile never falls back to the one machine.yaml remembers.
+func TestABrokenMachineYAMLStopsSyncRatherThanDropTheAssignment(t *testing.T) {
+	f := setup(t)
+	withLabProfile(f)
+	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
+	f.committed()
+	machineYAML := "repo: " + filepath.ToSlash(f.repo) + "\nprofile: main\nid: m-7f3a\n"
+	f.write(f.home, ".config/aqt-rig/machine.yaml", machineYAML)
+	f.expect(0, "--repo", f.repo, "sync")
+	f.write(f.repo, "notes.md", "a commit the next sync applies\n")
+	f.git(f.repo, "add", "notes.md")
+	f.git(f.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "notes")
+
+	f.write(f.home, ".config/aqt-rig/machine.yaml", machineYAML+"id: [\n")
+	f.expect(1, "--repo", f.repo, "sync")
+	if !strings.Contains(f.err.String(), config.MachineFile(f.home)) {
+		t.Errorf("sync with a broken machine.yaml does not name it:\n%s", f.err.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(f.home, ".labrc")); err != nil || string(data) != "lab\n" {
+		t.Errorf("sync with a broken machine.yaml left the assigned profile: ~/.labrc %q, %v", data, err)
+	}
 }

@@ -22,7 +22,7 @@ type State struct {
 	Upgrade *UpgradeResult `json:"upgrade,omitempty"`
 	// Skills is where the last apply linked skills from and into.
 	Skills *SkillLayout `json:"skills,omitempty"`
-	// Report is the last attempt to send the status to the URL fleet.yaml names.
+	// Report is the last attempt to send the status to the URL machine.yaml names.
 	Report *ReportResult `json:"report,omitempty"`
 }
 
