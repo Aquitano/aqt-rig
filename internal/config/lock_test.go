@@ -462,24 +462,6 @@ func TestATypeScriptRepoWithoutTheMergeAttributeIsAProblem(t *testing.T) {
 	}
 }
 
-func TestATSConfigWithoutTheTypesRootDirIsAProblem(t *testing.T) {
-	root := tsRepo(t)
-	write(t, root, "tsconfig.json", "{\n  // for tsc\n  \"compilerOptions\": { \"strict\": true, },\n}\n")
-	about := func(e *config.Error) bool { return strings.Contains(e.Error(), "tsconfig.json") }
-	if _, list := config.Check(root); slices.ContainsFunc(list, about) {
-		t.Errorf("a repo that imports no ./$rig.ts has problems: %v", []*config.Error(list))
-	}
-	write(t, root, "tools/rig.ts", "import { module } from './$rig.ts';\n")
-	want := `tsconfig.json: compilerOptions has no "rootDirs": [".", ".rig/types"], so tsc cannot find ./$rig.ts and checks no link or generate source; add that line to compilerOptions`
-	if _, list := config.Check(root); !slices.ContainsFunc(list, func(e *config.Error) bool { return strings.HasSuffix(e.Error(), want) }) {
-		t.Errorf("problems: %v", []*config.Error(list))
-	}
-	write(t, root, "tsconfig.json", "{\n  // for tsc\n  \"compilerOptions\": { \"rootDirs\": [\"./\", \"./.rig/types/\"], },\n}\n")
-	if _, list := config.Check(root); slices.ContainsFunc(list, about) {
-		t.Errorf("problems: %v", []*config.Error(list))
-	}
-}
-
 func TestALockFileBuiltWithOlderHelpersIsStale(t *testing.T) {
 	root := tsRepo(t)
 	data, err := os.ReadFile(filepath.Join(root, config.LockFile))

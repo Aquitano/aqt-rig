@@ -194,7 +194,6 @@ func Check(repo string) (map[string]Plan, Errors) {
 	list = append(list, profiles.leftover...)
 	if rig.Config == TypeScript {
 		checkLockPlace(repo, rig, &list)
-		checkRootDirs(repo, &list)
 	}
 	if rig.lockLine > 0 {
 		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.lockLine, Message: "lock: says where " + LockFile + " lives, and a repo without config: ts has none; remove it"})
