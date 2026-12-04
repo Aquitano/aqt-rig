@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -34,6 +35,16 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// installedFolder is the folder of the install the state names.
+func installedFolder(t *testing.T, store state.Store) string {
+	t.Helper()
+	st, err := store.Load()
+	if err != nil || st.Extensions == nil {
+		t.Fatalf("no install in the state: %+v, %v", st.Extensions, err)
+	}
+	return filepath.Join(extensions.Dir(store), st.Extensions.Folder)
+}
+
 func read(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -60,7 +71,7 @@ func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T
 	if err := extensions.Install(context.Background(), store, repo); err != nil {
 		t.Fatal(err)
 	}
-	installed := filepath.Join(extensions.Dir(store), head)
+	installed := installedFolder(t, store)
 	if got := read(t, filepath.Join(installed, "extensions", "changelog", "index.ts")); got != "// committed\n" {
 		t.Errorf("installed index.ts = %q, want the committed one", got)
 	}
@@ -91,5 +102,58 @@ func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T
 	}
 	if st, _ := store.Load(); st.Extensions != nil {
 		t.Errorf("state after the extensions went: %+v", st.Extensions)
+	}
+}
+
+// Installing the same commit again, as a new aqt-rig does for its own helper, puts the new install
+// in place before the state names it and only then removes the old one.
+func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	old := installedFolder(t, store)
+	write(t, old, ".rig/aqt-rig.ts", "// another aqt-rig's helper\n")
+
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := installedFolder(t, store); fresh == old || read(t, filepath.Join(fresh, "extensions", "changelog", "index.ts")) != "// committed\n" {
+		t.Errorf("the reinstall is %s, the old one %s", fresh, old)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the old install was left behind")
+	}
+}
+
+// A file whose name holds a line break fails the install, and the previous install stays.
+func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names cannot hold a line break")
+	}
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	before := installedFolder(t, store)
+	write(t, repo, "extensions/changelog/odd\nname.ts", "export {};\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "odd name")
+
+	if err := extensions.Install(context.Background(), store, repo); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Errorf("Install = %v, want a refusal of the name", err)
+	}
+	if after := installedFolder(t, store); after != before {
+		t.Errorf("the install moved from %s to %s", before, after)
 	}
 }

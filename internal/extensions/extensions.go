@@ -38,7 +38,7 @@ const Entry = "index.ts"
 // without index.ts, holds helpers that extensions import.
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// Dir holds the install: one folder named after its commit, laid out as the repo is, with
+// Dir holds the install: one folder per install, named after its commit, laid out as the repo is, with
 // extensions/ and .rig/aqt-rig.ts, so relative imports resolve as they do in an editor.
 func Dir(store state.Store) string {
 	return filepath.Join(store.Dir(), "extensions")
@@ -57,7 +57,7 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if err != nil {
 		return err
 	}
-	if st.Extensions != nil && st.Extensions.Commit == head && helperIsCurrent(filepath.Join(Dir(store), head)) {
+	if st.Extensions != nil && st.Extensions.Commit == head && helperIsCurrent(filepath.Join(Dir(store), st.Extensions.Folder)) {
 		return nil
 	}
 	r := git.Repo{Dir: repo}
@@ -78,11 +78,12 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if len(entries) == 0 {
 		return remove(store, st)
 	}
-	if err := unpack(ctx, r, head, entries, Dir(store)); err != nil {
+	folder, err := unpack(ctx, r, head, entries, Dir(store))
+	if err != nil {
 		return fmt.Errorf("install the extensions of %s: %w", head, err)
 	}
 	err = store.Update(func(st *state.State) {
-		installed := &state.Extensions{Commit: head, Runtime: rig.Runtime}
+		installed := &state.Extensions{Commit: head, Folder: folder, Runtime: rig.Runtime}
 		if st.Extensions != nil {
 			installed.Failed = st.Extensions.Failed
 		}
@@ -91,7 +92,7 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if err != nil {
 		return err
 	}
-	return removeOthers(Dir(store), head)
+	return removeOthers(Dir(store), folder)
 }
 
 // helperIsCurrent says whether the install in dir holds the helper this aqt-rig writes, so a new
@@ -106,25 +107,32 @@ func helperIsCurrent(dir string) bool {
 }
 
 // unpack writes the entries of commit head, and a helper, into a temporary folder in parent and
-// renames it to parent/<head>.
-func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntry, parent string) (err error) {
+// renames it to a new folder parent/<head>-<suffix>, whose name it returns. It never removes a
+// folder, so the install the state names stays whole whatever happens here.
+func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntry, parent string) (folder string, err error) {
 	var files []string
 	for _, e := range entries {
-		if !e.Regular() || !filepath.IsLocal(filepath.FromSlash(e.Path)) {
-			return fmt.Errorf("%s is not a file but git mode %s; an extension holds only files", e.Path, e.Mode)
+		switch {
+		case !e.Regular() || !filepath.IsLocal(filepath.FromSlash(e.Path)):
+			return "", fmt.Errorf("%s is not a file but git mode %s; an extension holds only files", e.Path, e.Mode)
+		case strings.ContainsAny(e.Path, "\n\r"):
+			return "", fmt.Errorf("%q has a line break in its name, which an extension's file may not", e.Path)
 		}
 		files = append(files, e.Path)
 	}
 	contents, err := r.ReadAt(ctx, head, files)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if len(contents) != len(files) {
+		return "", fmt.Errorf("read %d of the %d files of %s", len(contents), len(files), config.ExtensionsDir)
 	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	temp, err := os.MkdirTemp(parent, ".install-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if err != nil {
@@ -133,21 +141,18 @@ func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntr
 	}()
 	for file, data := range contents {
 		if err := writeFile(filepath.Join(temp, filepath.FromSlash(file)), data); err != nil {
-			return err
+			return "", err
 		}
 	}
 	helper, err := rigts.Helper(temp)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := writeFile(filepath.Join(temp, filepath.FromSlash(rigts.HelperFile)), []byte(helper)); err != nil {
-		return err
+		return "", err
 	}
-	final := filepath.Join(parent, head)
-	if err := os.RemoveAll(final); err != nil {
-		return err
-	}
-	return os.Rename(temp, final)
+	folder = head + "-" + strings.TrimPrefix(filepath.Base(temp), ".install-")
+	return folder, os.Rename(temp, filepath.Join(parent, folder))
 }
 
 func writeFile(path string, data []byte) error {
@@ -166,16 +171,16 @@ func remove(store state.Store, st state.State) error {
 	return os.RemoveAll(Dir(store))
 }
 
-// removeOthers removes every install but the one of commit head, and what a run that was cut off
-// left behind.
-func removeOthers(dir, head string) error {
+// removeOthers removes every install but the one in folder, and what a run that was cut off left
+// behind.
+func removeOthers(dir, folder string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	var failed []error
 	for _, entry := range entries {
-		if entry.Name() != head {
+		if entry.Name() != folder {
 			failed = append(failed, os.RemoveAll(filepath.Join(dir, entry.Name())))
 		}
 	}
@@ -207,7 +212,7 @@ func Run(ctx context.Context, env Env) ([]state.ExtensionFailure, error) {
 		return nil, err
 	}
 	installed := *st.Extensions
-	dir := filepath.Join(Dir(env.Store), installed.Commit)
+	dir := filepath.Join(Dir(env.Store), installed.Folder)
 	names, err := extensionNames(dir)
 	if err != nil {
 		return nil, err
