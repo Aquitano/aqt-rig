@@ -3,6 +3,7 @@ package state_test
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"testing"
@@ -106,5 +107,30 @@ func TestHeldSinceCountsFromTheFirstHeldRunUntilAPushStepHoldsNothing(t *testing
 		if !record.HeldSince.Equal(step.want) {
 			t.Errorf("run %d (%s, held %d): held since %v, want %v", i, step.result.State, step.result.Held, record.HeldSince, step.want)
 		}
+	}
+}
+
+func TestAFileThatReplacesALinkGetsMode600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes")
+	}
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "npmrc-in-repo")
+	if err := os.WriteFile(dest, []byte("registry\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".npmrc")
+	if err := os.Symlink(dest, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.ReplaceFile(path, []byte("token\n")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Errorf("%s after replacing a link: %v, want a regular file with mode 0600", path, info.Mode())
 	}
 }
