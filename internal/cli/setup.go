@@ -58,7 +58,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			// init makes m.repo this machine's checkout, so it reports on it even when it failed.
 			defer func() {
 				if saved, err := config.LoadMachine(sys.Home); err == nil {
-					reportOn(ctx, sys, m.repo, rememberedFor(saved, m.repo, sys.Home), report.Init, report.Manual, p.line)
+					reportOn(ctx, sys, report.Init, report.Manual, p.line, statusOf(sys, m.repo, rememberedFor(saved, m.repo, sys.Home)))
 				}
 			}()
 			applied, err := setUp(ctx, sys, p, &m, remembered, profile, args)

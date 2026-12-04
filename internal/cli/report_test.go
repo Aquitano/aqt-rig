@@ -288,3 +288,28 @@ func TestInitReports(t *testing.T) {
 		t.Errorf("report after init: %s %+v", got.header.Get("X-Aqt-Rig-Event"), body)
 	}
 }
+
+// A report whose status cannot be collected, here because the saved state does not parse, still
+// tells the hub which machine it is and why.
+func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
+	f := setup(t)
+	f.committed()
+	h := newHub(t)
+	f.reportingTo(h)
+	f.write(state.Open(f.home).Dir(), "state.json", "{")
+
+	f.expect(1, "--repo", f.repo, "apply")
+	var body struct {
+		SchemaVersion int `json:"schema_version"`
+		Machine       struct {
+			ID      string `json:"id"`
+			Version string `json:"aqt_rig_version"`
+		} `json:"machine"`
+		Error string `json:"error"`
+	}
+	data := h.last(t, 1).body
+	if err := json.Unmarshal(data, &body); err != nil || body.SchemaVersion != status.SchemaVersion ||
+		body.Machine.ID != "m-7f3a" || body.Machine.Version != "1.2.3" || !strings.Contains(body.Error, "unexpected end of JSON input") {
+		t.Errorf("report without a status: %v\n%s", err, data)
+	}
+}
