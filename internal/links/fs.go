@@ -52,7 +52,7 @@ func SamePath(a, b string) bool {
 // ErrInRepo is a path in the repo, most often one a link in a folder above it leads there, which
 // the config check misses when targets are written differently, such as one with ~ and one as an
 // absolute path. aqt-rig makes nothing there, since it would change the repo.
-var ErrInRepo = errors.New("it lies in the repo, which aqt-rig never writes to; link the folder or the files in it, not both")
+var ErrInRepo = errors.New("its folder lies in the repo, so aqt-rig skips it; link a folder or the files in it, not both")
 
 // InRepo says whether the folder path is made in lies in repo, compared as files rather than as
 // spellings, so case and the links on the way to either do not matter.
@@ -91,21 +91,35 @@ func physicalFolder(path string) string {
 	for hops := 0; len(names) > 0 && hops <= 64; {
 		name := names[0]
 		names = names[1:]
-		next := filepath.Join(at, name)
-		switch target, isLink := Target(next); {
-		case name == ".":
-		case name == "..":
+		switch name {
+		case ".":
+			continue
+		case "..":
 			at = filepath.Dir(at)
-		case isLink:
-			hops++
-			root, rest := split(target)
-			at, names = root, append(rest, names...)
-		default:
-			if _, err := os.Lstat(next); err != nil {
-				return at
-			}
-			at = next
+			continue
 		}
+		next := filepath.Join(at, name)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return at
+		}
+		if !IsLink(info) {
+			at = next
+			continue
+		}
+		text, err := os.Readlink(next)
+		if err != nil {
+			return at
+		}
+		for _, prefix := range []string{`\\?\`, `\??\`} {
+			text = strings.TrimPrefix(text, prefix)
+		}
+		if !filepath.IsAbs(text) {
+			text = at + string(filepath.Separator) + text
+		}
+		hops++
+		root, rest := split(text)
+		at, names = root, append(rest, names...)
 	}
 	return at
 }

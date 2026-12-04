@@ -295,7 +295,7 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "profiles: {lin: {os: linux, include: [base]}, lin2: {os: linux, include: [base]}}\n")
-	write(t, root, "base/config.yaml", "link:\n  '~': a\n  ~/a/../..: a\n  /: a\n  ~/../other/x: a\ngenerate:\n  ~/..: t\n")
+	write(t, root, "base/config.yaml", "link:\n  '~': a\n  ~/a/../..: a\n  /: a\n  ~/../other/x: a\n  /home/me/nvim/../x: a\ngenerate:\n  ~/..: t\n  ~/b/../t: t\n")
 	write(t, root, "base/a", "a\n")
 	write(t, root, "base/t", "t\n")
 	_, problems := config.Check(root)
@@ -311,6 +311,11 @@ func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 	}
 	if strings.Contains(text, "~/../other/x") {
 		t.Errorf("a target beside the home folder is the owner's choice, got:\n%s", text)
+	}
+	for _, target := range []string{"link: /home/me/nvim/../x:", "generate: ~/b/../t:"} {
+		if strings.Count(text, target+" names .. after a name") != 1 {
+			t.Errorf("want one problem for %s, got:\n%s", target, text)
+		}
 	}
 }
 

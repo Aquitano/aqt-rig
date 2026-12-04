@@ -347,6 +347,8 @@ func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
 	f := setup(t)
 	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "init")
 	symlink(t, filepath.Join(f.repo, "nvim"), filepath.Join(f.home, "nvim"))
+	symlink(t, filepath.Join(f.repo, "nvim", "sub"), filepath.Join(f.home, "hop"))
+	symlink(t, "hop"+string(filepath.Separator)+"..", filepath.Join(f.home, "alias"))
 	sep := string(filepath.Separator)
 	t.Chdir(f.home)
 	for path, want := range map[string]bool{
@@ -354,6 +356,7 @@ func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
 		filepath.Join(f.home, "nvim", "new", "deep", "x"):   true,
 		f.home + sep + "nvim" + sep + ".." + sep + "x.conf": true,
 		"nvim" + sep + "local.lua":                          true,
+		filepath.Join(f.home, "alias", "x.conf"):            true,
 		filepath.Join(f.home, "x.conf"):                     false,
 		filepath.Join(f.home, "other", "x.conf"):            false,
 		"x.conf":                                            false,

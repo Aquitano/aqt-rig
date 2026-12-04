@@ -343,6 +343,10 @@ func (b *builder) add(f folderConfig) {
 			b.once(p, link.line, "link: %s: is the home folder or a folder above it, and a link there would move the home folder aside", link.target)
 			continue
 		}
+		if namesParent(link.target) {
+			b.once(p, link.line, "link: %s: names .. after a name, which a link to a folder there can lead into the repo; write the path without it", link.target)
+			continue
+		}
 		rel, err := b.fromRepo(link.path)
 		if err != nil {
 			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %v", link.target, err)
@@ -354,6 +358,10 @@ func (b *builder) add(f folderConfig) {
 	for _, t := range f.templates {
 		if holdsHome(t.target) {
 			b.once(p, t.line, "generate: %s: is the home folder or a folder above it, which a file cannot replace", t.target)
+			continue
+		}
+		if namesParent(t.target) {
+			b.once(p, t.line, "generate: %s: names .. after a name, which a link to a folder there can lead into the repo; write the path without it", t.target)
 			continue
 		}
 		b.input(t.path)
@@ -371,6 +379,24 @@ func (b *builder) once(p problems, line int, format string, args ...any) {
 	if !slices.ContainsFunc(*b.list, func(e *Error) bool { return *e == *problem }) {
 		*b.list = append(*b.list, problem)
 	}
+}
+
+// namesParent says whether a target has a .. after a name other than ~. That name may be a link
+// to a folder, and .. then leads to that folder's parent, which the plain path does not show.
+func namesParent(target string) bool {
+	afterName := false
+	for _, name := range strings.FieldsFunc(target, func(r rune) bool { return r == '/' || r == '\\' }) {
+		switch name {
+		case "..":
+			if afterName {
+				return true
+			}
+		case "~", ".":
+		default:
+			afterName = true
+		}
+	}
+	return false
 }
 
 // holdsHome says whether a target is the home folder or a folder above it: ~, ~/.., / or a
