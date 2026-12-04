@@ -52,7 +52,12 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
 			if err := fleet.save(sys, p); err != nil {
+				_ = held.Release()
 				return fail(ExitFailed, err)
 			}
 			// init makes m.repo this machine's checkout, so it reports on it even when it failed.
@@ -63,7 +68,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				}
 				return statusOf(sys, m.repo, rememberedFor(saved, m.repo, sys.Home))(ctx)
 			})
-			applied, err := setUp(ctx, sys, p, &m, remembered, profile, args)
+			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -238,13 +243,9 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 }
 
 // setUp clones the repo if needed, saves the machine's profile and applies it, all under the
-// run lock. The lock is released before the timer is turned on, since launchd starts a sync
+// run lock held, which it releases before the timer is turned on, since launchd starts a sync
 // right away.
-func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered config.Machine, profile string, args []string) (apply.Report, error) {
-	held, err := takeRunLock(sys)
-	if err != nil {
-		return apply.Report{}, err
-	}
+func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *machine, remembered config.Machine, profile string, args []string) (apply.Report, error) {
 	defer func() { _ = held.Release() }()
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
 		return apply.Report{}, err
@@ -254,6 +255,7 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	}
 	id := machineID(sys.Home)
 	var assigned bool
+	var err error
 	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
 	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), id, *m, profile); err != nil {
 		return apply.Report{}, err

@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
@@ -334,5 +335,30 @@ func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
 	data := h.last(t, 1).body
 	if err := json.Unmarshal(data, &body); err != nil || body.Machine.ID != "m-7f3a" || !strings.Contains(body.Error, "machine.yaml") {
 		t.Errorf("init report with an unreadable machine.yaml: %v\n%s", err, data)
+	}
+}
+
+// init that finds another run holding the lock enrolls nothing and sends no report.
+func TestInitWhileAnotherRunHoldsTheLockWritesAndSendsNothing(t *testing.T) {
+	f := setup(t)
+	f.committed()
+	h := newHub(t)
+	f.write(f.dir, "token", "s3cret\n")
+	held, err := lock.Take(rigsync.LockFile(state.Open(f.home)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+
+	f.expect(1, "--repo", f.repo, "init", "--id", "m-7f3a", "--report-url", h.endpoint, "--report-token-file", "token", "--no-timer")
+	for _, path := range []string{config.FleetFile(f.home), config.ReportTokenFile(f.home)} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("init that waited for the lock wrote %s", path)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.reports) != 0 {
+		t.Errorf("init that waited for the lock sent %d reports", len(h.reports))
 	}
 }
