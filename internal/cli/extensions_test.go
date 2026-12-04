@@ -141,6 +141,12 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 	if out := f.expect(0, "--repo", dir, "status"); strings.Contains(out, "extension") {
 		t.Errorf("status after the extension ran without failing:\n%s", out)
 	}
+
+	f.write(dir, "extensions/fail/index.ts", "console.warn(new Error(\"setup warning\"));\nconsole.error(\"API token missing\");\nprocess.exit(2);\n")
+	f.git(dir, "commit", "-qam", "exit with a message")
+	if out := f.expect(0, "--repo", dir, "apply"); !strings.Contains(out, "extension fail failed after apply: exit status 2: API token missing") {
+		t.Errorf("apply with an extension that exits after printing why:\n%s", out)
+	}
 }
 
 // With runtime.install: never and the runtime missing, every extension fails with the reason and
