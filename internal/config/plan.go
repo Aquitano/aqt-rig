@@ -401,7 +401,8 @@ func (b *builder) checkNesting() {
 	inside := func(target string) (Link, string, bool) {
 		for _, outer := range b.plan.Links {
 			if outerKey := key(outer.Target) + "/"; strings.HasPrefix(key(target), outerKey) {
-				return outer, path.Clean(strings.ReplaceAll(target, `\`, "/"))[len(outerKey):], true
+				names := strings.Split(path.Clean(strings.ReplaceAll(target, `\`, "/")), "/")
+				return outer, strings.Join(names[strings.Count(outerKey, "/"):], "/"), true
 			}
 		}
 		return Link{}, "", false
