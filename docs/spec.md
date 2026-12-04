@@ -514,7 +514,7 @@ report:
 - When the status cannot be collected, for example because the saved state or `machine.yaml` cannot be read, the body says who sends it and why instead, so the hub still learns that the machine is broken: `{"schema_version": 1, "machine": {"id": "m-7f3a", "aqt_rig_version": "0.3.0"}, "error": "<why>"}`, indented as `status --json` is. It has no other key, and `error` tells it apart from a status. It arrives like any other report.
 - `POST`, with `Content-Type: application/json`, `Authorization: Bearer <token>` when `report.token` exists, `X-Aqt-Rig-Event: init`, `sync`, `apply` or `upgrade`, `X-Aqt-Rig-Source: scheduled` for the timer's sync (`--scheduled`) and `manual` otherwise, and `User-Agent: aqt-rig/<version>`.
 - It is sent last, after the run saved its result and released its locks. A sync that also upgraded sends one report, for `sync`, after the upgrade. A dry run sends none, and neither does a run that stopped because another run held its lock.
-- 10 seconds, no retries and no redirects: the next run reports again. Any answer other than 2xx fails.
+- 10 seconds, no retries and no redirects: the next run reports again. Any answer other than 2xx fails. Collecting the status gets a minute before that: a program it runs that takes longer, such as a scheduler that does not answer, is ended, and the part it concerns says so.
 - The time and the error, or none, are saved in the state under `report` and never change the command's exit code. A failure prints one line, `report   failed: <reason>`, which sync also writes to `sync.log`.
 
 ## `aqt-rig validate`

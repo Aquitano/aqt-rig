@@ -36,6 +36,10 @@ const (
 // Timeout ends a report that takes longer. Nothing retries it: the next run reports again.
 const Timeout = 10 * time.Second
 
+// CollectTimeout ends the programs that collecting the status runs, such as the scheduler's,
+// when they take longer; the part they concern then says so.
+const CollectTimeout = time.Minute
+
 // Report is one POST: the status JSON as the body, and who sends it after which run.
 type Report struct {
 	URL string

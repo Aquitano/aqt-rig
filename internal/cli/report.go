@@ -77,13 +77,16 @@ func reportOn(ctx context.Context, sys *System, event report.Event, source repor
 }
 
 // postStatus sends the status collect returns, or, when it cannot be collected, a body that says
-// who sends it and why, so the hub still hears from the machine.
+// who sends it and why, so the hub still hears from the machine. Collecting gets
+// report.CollectTimeout, so a scheduler that does not answer cannot hold up the timer's sync.
 func postStatus(ctx context.Context, sys *System, id string, collect func(context.Context) ([]byte, error), r report.Report) error {
 	if sys.HTTP == nil {
 		return errNoHTTP
 	}
+	collecting, cancel := context.WithTimeout(ctx, report.CollectTimeout)
+	defer cancel()
 	var err error
-	if r.Body, err = collect(ctx); err != nil {
+	if r.Body, err = collect(collecting); err != nil {
 		if r.Body, err = unknownStatus(sys, id, err); err != nil {
 			return err
 		}
