@@ -12,6 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -37,13 +38,44 @@ type Status struct {
 	Skills  Skills  `json:"skills"`
 	Upgrade Upgrade `json:"upgrade"`
 	Timer   Timer   `json:"timer"`
-	Logs    Logs    `json:"logs"`
+	Report  Report  `json:"report"`
+	// Extensions is the installed commit's extensions, and those whose last run failed.
+	Extensions Extensions `json:"extensions"`
+	Logs       Logs       `json:"logs"`
+}
+
+type Extensions struct {
+	// Commit is the commit whose extensions are installed, empty when none are.
+	Commit string             `json:"commit"`
+	Failed []ExtensionFailure `json:"failed"`
+	// Off is true when machine.yaml turns extensions off on this machine.
+	Off bool `json:"off"`
+}
+
+type ExtensionFailure struct {
+	Name  string       `json:"name"`
+	Event report.Event `json:"event"`
+	Error string       `json:"error"`
+	At    time.Time    `json:"at"`
+}
+
+// Report is the last attempt to send the status to the URL machine.yaml names. Error is empty
+// when it arrived.
+type Report struct {
+	At    *time.Time `json:"at"`
+	Error string     `json:"error"`
 }
 
 type Machine struct {
-	Name    string    `json:"name"`
-	Profile string    `json:"profile"`
-	OS      config.OS `json:"os"`
+	Name string `json:"name"`
+	// ID names the machine in machines.yaml and in reports; it is empty when machine.yaml sets none.
+	ID      string `json:"id"`
+	Profile string `json:"profile"`
+	// ProfileSource is where the profile came from, empty when none could be chosen.
+	ProfileSource config.ProfileSource `json:"profile_source"`
+	OS            config.OS            `json:"os"`
+	// AqtRigVersion is what aqt-rig --version prints.
+	AqtRigVersion string `json:"aqt_rig_version"`
 }
 
 type Repo struct {
@@ -122,7 +154,10 @@ type Apply struct {
 	Head       string     `json:"head"`
 	Failed     []string   `json:"failed"`
 	HeldBack   []string   `json:"held_back"`
-	Error      string     `json:"error,omitempty"`
+	// InTheWay lists the absolute paths of links and generated files the apply left in the way,
+	// which only a person at a terminal replaces.
+	InTheWay []string `json:"in_the_way"`
+	Error    string   `json:"error,omitempty"`
 	// Stale is why an unattended apply held back on a committed, stale rig.lock.yaml.
 	Stale string `json:"stale,omitempty"`
 }
@@ -237,16 +272,23 @@ const (
 // Env is the machine status describes. Upgrades and Scheduler are nil until something
 // provides them.
 type Env struct {
-	Home      string
-	Repo      string
-	OS        config.OS
-	Profile   string
-	Machine   string
-	Getenv    func(string) string
-	Environ   []string
-	Now       func() time.Time
-	Upgrades  Upgrades
-	Scheduler Scheduler
+	Home    string
+	Repo    string
+	OS      config.OS
+	Profile string
+	// ProfileError is why no profile could be chosen; Profile is then the one machine.yaml
+	// remembers, and the files part says why.
+	ProfileError  string
+	ProfileSource config.ProfileSource
+	ID            string
+	ExtensionsOff bool
+	Version       string
+	Machine       string
+	Getenv        func(string) string
+	Environ       []string
+	Now           func() time.Time
+	Upgrades      Upgrades
+	Scheduler     Scheduler
 	// Brief leaves out the generated files, which the one-line status never shows, so a login
 	// shell neither renders templates nor decrypts secrets.
 	Brief bool
@@ -271,11 +313,13 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	}
 	s := Status{
 		SchemaVersion: SchemaVersion,
-		Machine:       Machine{Name: env.Machine, Profile: env.Profile, OS: env.OS},
+		Machine:       Machine{Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS, AqtRigVersion: env.Version},
 		Sync:          collectSync(st.Sync, rig, env.Repo),
 		Apply:         collectApply(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
 		Timer:         collectTimer(ctx, env.Scheduler),
+		Report:        collectReport(st.Report),
+		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:          Logs{Sync: SyncLog(store)},
 	}
 	repo := git.Repo{Dir: env.Repo}
@@ -287,9 +331,12 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if !env.Brief {
 		s.Lock = HeadLock(ctx, env.Repo)
 		plan, err := config.Load(env.Repo, env.Profile, env.OS)
-		if err != nil {
+		switch {
+		case env.ProfileError != "":
+			s.Files.Error = env.ProfileError
+		case err != nil:
 			s.Files.Error = err.Error()
-		} else {
+		default:
 			s.Files = collectFiles(ctx, env, store, st, plan)
 		}
 	}
@@ -331,7 +378,7 @@ func syncHint(last state.SyncResult) string {
 	case state.SyncPushFailed:
 		return "the commits stay local; the next sync tries the push again"
 	case state.SyncError:
-		return "sync stopped on something it did not expect; the next sync tries again"
+		return errorHint(last.Reason)
 	case state.SyncOK, state.SyncNever:
 	}
 	if last.Held > 0 {
@@ -340,11 +387,26 @@ func syncHint(last state.SyncResult) string {
 	return ""
 }
 
+func errorHint(reason *state.Reason) string {
+	if reason == nil {
+		return "sync stopped on something it did not expect; the next sync tries again"
+	}
+	switch reason.Code {
+	case state.ReasonConfigInvalid:
+		return "the config does not load, so nothing was applied; aqt-rig validate lists the problems"
+	case state.ReasonProfileUnknown:
+		return "the profile this machine should use does not exist; fix machines.yaml or machine.yaml, or add the profile"
+	case state.ReasonUnfinished, state.ReasonNotOnBranch, state.ReasonDetached, state.ReasonNoUpstream, state.ReasonInProgress, state.ReasonFetchFailed,
+		state.ReasonConflict, state.ReasonRefused, state.ReasonPushFailed, state.ReasonUnexpected:
+	}
+	return "sync stopped on something it did not expect; the next sync tries again"
+}
+
 func collectApply(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
-	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), Error: last.Error, Stale: last.Stale}
+	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, Error: last.Error, Stale: last.Stale}
 	switch {
 	case last.Error != "":
 		a.State = ApplyError
@@ -527,6 +589,24 @@ func collectUpgrade(upgrades Upgrades) Upgrade {
 		}
 	}
 	return u
+}
+
+func collectReport(last *state.ReportResult) Report {
+	if last == nil {
+		return Report{}
+	}
+	return Report{At: timeOrNil(last.At), Error: last.Error}
+}
+
+func collectExtensions(installed *state.Extensions, off bool) Extensions {
+	if installed == nil {
+		return Extensions{Off: off}
+	}
+	e := Extensions{Commit: installed.Commit, Off: off}
+	for _, f := range installed.Failed {
+		e.Failed = append(e.Failed, ExtensionFailure(f))
+	}
+	return e
 }
 
 func collectTimer(ctx context.Context, scheduler Scheduler) Timer {

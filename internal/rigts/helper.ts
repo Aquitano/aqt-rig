@@ -82,3 +82,25 @@ export function rig<const O extends Record<string, OS>>(spec: {
 }): Rig {
   return { [RIG]: true, ...spec } as unknown as Rig;
 }
+
+/** The command whose run an extension follows. */
+export type Event = "sync" | "apply" | "upgrade";
+
+// Declared here rather than taken from @types/node, which a config repo need not install.
+declare const process: {
+  readonly env: { readonly [name: string]: string | undefined };
+  readonly stdin: AsyncIterable<Uint8Array>;
+};
+
+/** What aqt-rig gives an extension: the command that just ran, and what aqt-rig status --json printed after it. */
+export async function readEvent(): Promise<{ event: Event; status: Status }> {
+  const event = process.env.AQT_RIG_EVENT;
+  if (event !== "sync" && event !== "apply" && event !== "upgrade") {
+    throw new Error("aqt-rig: readEvent() reads what aqt-rig gives an extension after sync, apply and upgrade, and AQT_RIG_EVENT is not set");
+  }
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of process.stdin) text += decoder.decode(chunk, { stream: true });
+  text += decoder.decode();
+  return { event, status: JSON.parse(text) as Status };
+}

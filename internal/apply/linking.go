@@ -136,6 +136,9 @@ func (r *run) reportLinks(results []links.Result) {
 			continue
 		}
 		level, text := describeLink(result, r.opts.DryRun)
+		if result.Action == links.InTheWay && !result.Replaced {
+			r.report.InTheWay = append(r.report.InTheWay, result.Path)
+		}
 		if result.Moved != "" {
 			text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
 		}
@@ -216,6 +219,7 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 		case result.Action == links.InPlace:
 			c.linked++
 		case result.Action == links.InTheWay && !result.Replaced:
+			r.report.InTheWay = append(r.report.InTheWay, result.Path)
 			named := fmt.Sprintf("%s (%s)", s.Name, result.Found)
 			if isReal(result.Found) {
 				c.inTheWay = append([]string{named}, c.inTheWay...)

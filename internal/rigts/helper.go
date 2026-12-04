@@ -19,6 +19,11 @@ import (
 //go:embed helper.ts
 var helper string
 
+// statusType is the Status type of status --json, which a test generates from the Go types.
+//
+//go:embed status.ts
+var statusType string
+
 // HelperFile is the module rig.ts and its modules import rig() and module() from.
 const HelperFile = ".rig/aqt-rig.ts"
 
@@ -82,7 +87,7 @@ func Helper(repo string) (string, error) {
 	}
 	vars.WriteString("}\n")
 	vars.WriteString("\n/** The skills in skills.source of rig.yaml. */\nexport type SkillName = " + skillUnion(repo) + ";\n")
-	return helperHeader + helper + vars.String(), nil
+	return helperHeader + helper + statusType + vars.String(), nil
 }
 
 type schemaItem struct {

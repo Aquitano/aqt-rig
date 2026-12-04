@@ -12,5 +12,5 @@
     "verbatimModuleSyntax": true,
     "rootDirs": [".", ".rig/types"]
   },
-  "include": ["**/rig.ts", ".rig/aqt-rig.ts"]
+  "include": ["**/rig.ts", ".rig/aqt-rig.ts", "extensions/**/*.ts"]
 }

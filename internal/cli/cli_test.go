@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,8 @@ type fixture struct {
 	// terminal makes standard input a terminal, and version is the version the run reports.
 	terminal bool
 	version  string
+	// ctx ends a run as an interrupt does. Without it, nothing interrupts a run.
+	ctx context.Context
 }
 
 func setup(t *testing.T) *fixture {
@@ -91,7 +94,7 @@ func (f *fixture) run(args ...string) int {
 	sys := cli.System{
 		Version: cmp.Or(f.version, "1.2.3"), Terminal: f.terminal, Home: f.home, Dir: f.dir, Hostname: "pc", Stdin: strings.NewReader(""), Stdout: &f.out, Stderr: &f.err,
 		Getenv: func(name string) string { return f.env[name] }, Environ: os.Environ(),
-		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir,
+		Prompter: refuse{f.t}, Now: time.Now, Executable: f.executable, UID: 501, LingerDir: f.lingerDir, HTTP: &http.Client{},
 	}
 	if f.machine != nil {
 		sys.Runner = func(home string) command.Runner {
@@ -99,7 +102,7 @@ func (f *fixture) run(args ...string) int {
 			return f.machine.run
 		}
 	}
-	return cli.Run(args, sys)
+	return cli.Run(cmp.Or(f.ctx, f.t.Context()), args, sys)
 }
 
 func TestExitCodes(t *testing.T) {

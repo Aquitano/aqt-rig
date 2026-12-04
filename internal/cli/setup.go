@@ -19,6 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -30,6 +31,7 @@ import (
 func initCommand(sys *System, g *globals) *cobra.Command {
 	var profile string
 	var noTimer bool
+	var fleet fleetFlags
 	cmd := &cobra.Command{
 		Use:   "init [<git-url>]",
 		Short: "Set this machine up from the config repository and turn the timer on",
@@ -43,11 +45,31 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			m, remembered, err := g.initTarget(sys, args)
+			if err := fleet.check(); err != nil {
+				return fail(ExitUsage, err)
+			}
+			m, err := g.initTarget(sys, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			report, err := setUp(ctx, sys, p, &m, remembered, profile, args)
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			remembered, err := fleet.save(sys, p)
+			if err != nil {
+				_ = held.Release()
+				return fail(ExitFailed, err)
+			}
+			// init makes m.repo this machine's checkout, so it reports on it even when it failed.
+			defer reportOn(ctx, sys, remembered, report.Init, report.Manual, p.line, func(ctx context.Context) ([]byte, error) {
+				saved, err := config.LoadMachine(sys.Home)
+				if err != nil {
+					return nil, err
+				}
+				return statusOf(sys, m.repo, rememberedFor(saved, m.repo, sys.Home))(ctx)
+			})
+			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -56,8 +78,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
-			if len(report.Failed) > 0 {
-				p.line(apply.Fail, "failed", joinNames(report.Failed))
+			if len(applied.Failed) > 0 {
+				p.line(apply.Fail, "failed", joinNames(applied.Failed))
 				return fail(ExitFailed, errQuiet)
 			}
 			p.line(apply.OK, "done", "this machine is set up")
@@ -66,6 +88,9 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
+	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in machine.yaml (default: the one machine.yaml has)")
+	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in machine.yaml (default: the one machine.yaml has)")
+	cmd.Flags().StringVar(&fleet.tokenFile, "report-token-file", "", "a file whose token the report sends, copied to report.token (default: the token there)")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		var missing *pflag.ValueRequiredError
 		if !errors.As(err, &missing) || missing.GetFlag().Name != "profile" {
@@ -74,6 +99,62 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		return g.profileNeedsName(sys)
 	})
 	return cmd
+}
+
+// fleetFlags are the settings init writes to machine.yaml and report.token. A flag left out keeps
+// what the machine has.
+type fleetFlags struct {
+	id, reportURL, tokenFile string
+}
+
+// check refuses a value machine.yaml would refuse, before init changes anything.
+func (f fleetFlags) check() error {
+	if f.id != "" {
+		if err := config.CheckID(f.id); err != nil {
+			return fmt.Errorf("--id: %w", err)
+		}
+	}
+	if f.reportURL != "" {
+		if err := config.CheckReportURL(f.reportURL); err != nil {
+			return fmt.Errorf("--report-url: %w", err)
+		}
+	}
+	return nil
+}
+
+// save writes the settings the flags give over those of machine.yaml, read here under the run lock
+// so that another init's settings are not lost, and returns machine.yaml as it is then.
+func (f fleetFlags) save(sys *System, p printer) (config.Machine, error) {
+	machine, err := config.LoadMachine(sys.Home)
+	if err != nil {
+		return machine, err
+	}
+	var token []byte
+	if f.tokenFile != "" {
+		path := f.tokenFile
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(sys.Dir, path)
+		}
+		if token, err = os.ReadFile(path); err != nil {
+			return machine, fmt.Errorf("read the report token: %w", err)
+		}
+	}
+	if f.id != "" || f.reportURL != "" {
+		machine.ID = cmp.Or(f.id, machine.ID)
+		machine.ReportURL = cmp.Or(f.reportURL, machine.ReportURL)
+		if _, err := config.SaveMachine(sys.Home, machine); err != nil {
+			return machine, err
+		}
+		p.line(apply.OK, "fleet", "saved in "+config.MachineFile(sys.Home))
+	}
+	if token == nil {
+		return machine, nil
+	}
+	if err := config.SaveReportToken(sys.Home, token); err != nil {
+		return machine, err
+	}
+	p.line(apply.OK, "token", "saved in "+config.ReportTokenFile(sys.Home))
+	return machine, nil
 }
 
 // profileNeedsName is the error of --profile without a name. It lists the profiles of the repo
@@ -97,18 +178,19 @@ func (g *globals) profileNeedsName(sys *System) error {
 	return fail(ExitUsage, fmt.Errorf("--profile needs a name; the profiles in %s are:\n%s", filepath.Join(repo, profiles.File), profiles.Describe()))
 }
 
-// initTarget is the repo init works on. A URL names where to clone, which need not exist yet,
-// so the current folder plays no part then.
-func (g *globals) initTarget(sys *System, args []string) (machine, config.Machine, error) {
-	if len(args) == 0 {
-		return g.repoAndOS(sys)
+// initTarget is the repo init works on. A URL names where to clone, which need not exist yet, so
+// the current folder plays no part then.
+func (g *globals) initTarget(sys *System, args []string) (machine, error) {
+	find := g.foundRepo
+	if len(args) == 1 {
+		find = g.destination
 	}
-	repo, remembered, err := g.destination(sys)
+	repo, _, err := find(sys)
 	if err != nil {
-		return machine{}, config.Machine{}, err
+		return machine{}, err
 	}
 	system, err := config.CurrentOS()
-	return machine{repo: repo, os: system}, remembered, err
+	return machine{repo: repo, os: system}, err
 }
 
 // destination is where new and init <git-url> write a repo that need not exist yet.
@@ -157,13 +239,9 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 }
 
 // setUp clones the repo if needed, saves the machine's profile and applies it, all under the
-// run lock. The lock is released before the timer is turned on, since launchd starts a sync
+// run lock held, which it releases before the timer is turned on, since launchd starts a sync
 // right away.
-func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered config.Machine, profile string, args []string) (apply.Report, error) {
-	held, err := takeRunLock(sys)
-	if err != nil {
-		return apply.Report{}, err
-	}
+func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *machine, remembered config.Machine, profile string, args []string) (apply.Report, error) {
 	defer func() { _ = held.Release() }()
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
 		return apply.Report{}, err
@@ -171,11 +249,10 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
+	var assigned bool
+	var err error
 	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
-	remembered = rememberedFor(remembered, m.repo, sys.Home)
-	if profile != "" {
-		m.profile = profile
-	} else if m.profile, err = config.ChooseProfile(remembered, m.repo, m.os); err != nil {
+	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), *m, profile); err != nil {
 		return apply.Report{}, err
 	}
 	if m.profile == "" && sys.Terminal {
@@ -186,12 +263,31 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
 		return apply.Report{}, err
 	}
-	changed, err := config.SaveMachine(sys.Home, config.Machine{Repo: m.repo, Profile: m.profile})
+	saved := rememberedFor(remembered, m.repo, sys.Home)
+	saved.Repo = m.repo
+	if !assigned {
+		saved.Profile = m.profile
+	}
+	changed, err := config.SaveMachine(sys.Home, saved)
 	if err != nil {
 		return apply.Report{}, err
 	}
-	p.line(apply.OK, "machine", fmt.Sprintf("profile %s, repo %s%s", m.profile, m.repo, pick(changed, "", ", unchanged")))
+	p.line(apply.OK, "machine", fmt.Sprintf("profile %s%s, repo %s%s", m.profile, pick(assigned, " as "+config.MachinesFile+" assigns", ""), m.repo, pick(changed, "", ", unchanged")))
 	return runApply(ctx, sys, *m, p, apply.Options{ReplaceInTheWay: true})
+}
+
+// initProfile is the profile init applies: the flag, else the one Profile assignment picks.
+// assigned says machines.yaml picked it, so machine.yaml keeps the profile it remembers. A flag
+// that differs from an assignment gets a line, since the assignment wins at the next sync.
+func initProfile(p printer, remembered config.Machine, m machine, flag string) (profile string, assigned bool, err error) {
+	choice, err := config.ChooseProfile(remembered, m.repo, m.os)
+	if flag == "" {
+		return choice.Profile, choice.Source == config.ProfileAssigned, err
+	}
+	if err == nil && choice.Source == config.ProfileAssigned && choice.Profile != flag {
+		p.line(apply.Warn, "profile", fmt.Sprintf("%s assigns this machine (%s) the profile %s, which the next sync applies instead of %s", config.MachinesFile, remembered.ID, choice.Profile, flag))
+	}
+	return flag, false, nil
 }
 
 // runApply runs apply; the caller holds the run lock unless this is a dry run.
@@ -300,6 +396,12 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
+			busy := false
+			defer func() {
+				if !dryRun && !busy {
+					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
+				}
+			}()
 			m, err := g.machine(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -315,6 +417,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			result, err := upgrade.Run(cmd.Context(), env, dryRun)
 			switch {
 			case errors.Is(err, upgrade.ErrBusy):
+				busy = true
 				p.line(apply.Info, "upgrade", "another upgrade is running; this one stops")
 				return nil
 			case err != nil:

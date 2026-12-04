@@ -192,9 +192,11 @@ func Check(repo string) (map[string]Plan, Errors) {
 	}
 	checkSkills(profiles.Skills, plans, &list)
 	list = append(list, profiles.leftover...)
+	checkMachinesFile(repo, profiles, !lockProblem, &list)
 	if rig.Config == TypeScript {
 		checkLockPlace(repo, rig, &list)
 	}
+	checkExtensionsFolder(repo, rig, &list)
 	if rig.lockLine > 0 {
 		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.lockLine, Message: "lock: says where " + LockFile + " lives, and a repo without config: ts has none; remove it"})
 	}

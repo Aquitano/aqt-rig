@@ -34,7 +34,7 @@ var loader []byte
 // Timeout bounds each start of the runtime, an install by mise exec included.
 const Timeout = 3 * time.Minute
 
-// Runtime starts Node through mise exec.
+// Runtime starts Node through mise exec, and finds it with mise where for extensions.
 type Runtime struct {
 	Home   string
 	Getenv func(string) string
@@ -103,7 +103,7 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
 	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
 		repo = resolved
 	}
-	n, err := rt.prepare(ctx, rig.Runtime)
+	n, err := rt.prepare(ctx, rig.Runtime, "rig.ts runs")
 	if err != nil {
 		return nil, err
 	}
@@ -167,13 +167,16 @@ func writeIfChanged(path string, data []byte) (bool, error) {
 
 // node runs one pinned version of Node through mise exec.
 type node struct {
-	rt   Runtime
-	mise string
-	use  string
-	env  []string
+	rt         Runtime
+	mise       string
+	use        string
+	env        []string
+	mayInstall bool
 }
 
-func (rt Runtime) prepare(ctx context.Context, want config.Runtime) (node, error) {
+// prepare finds mise, and asks whether to install a runtime that is missing; runsWith says what
+// runs with it.
+func (rt Runtime) prepare(ctx context.Context, want config.Runtime, runsWith string) (node, error) {
 	tool, _, _ := strings.Cut(want.Use, "@")
 	if tool != "node" {
 		return node{}, fmt.Errorf("rig.yaml: runtime: use: %s is not supported; aqt-rig runs rig.ts with node, such as %s", want.Use, config.DefaultRuntime)
@@ -185,6 +188,7 @@ func (rt Runtime) prepare(ctx context.Context, want config.Runtime) (node, error
 	}
 	n := node{rt: rt, mise: mise, use: want.Use, env: environment(rt.Getenv, path)}
 	if want.Install == config.InstallAuto {
+		n.mayInstall = true
 		return n, nil
 	}
 	installed, err := n.installed(ctx)
@@ -193,13 +197,14 @@ func (rt Runtime) prepare(ctx context.Context, want config.Runtime) (node, error
 	}
 	yes := false
 	if want.Install == config.InstallAsk && rt.Ask != nil {
-		if yes, err = rt.Ask(fmt.Sprintf("rig.ts runs with %s, which is not installed. Install it with mise?", want.Use)); err != nil {
+		if yes, err = rt.Ask(fmt.Sprintf("%s with %s, which is not installed. Install it with mise?", runsWith, want.Use)); err != nil {
 			return node{}, err
 		}
 	}
 	if !yes {
-		return node{}, fmt.Errorf("%s is not installed; run mise install %s, or set runtime: install: auto in rig.yaml", want.Use, want.Use)
+		return node{}, notInstalled(want.Use)
 	}
+	n.mayInstall = true
 	return n, nil
 }
 
@@ -222,6 +227,38 @@ func environment(getenv func(string) string, path string) []string {
 		}
 	}
 	return env
+}
+
+// NodeBinary is the path of the node program of the runtime want names, as mise where finds it,
+// after mise installs it when want allows. Extensions run it directly: mise exec would fall back
+// to the node on PATH when the version is missing.
+func (rt Runtime) NodeBinary(ctx context.Context, want config.Runtime) (string, error) {
+	n, err := rt.prepare(ctx, want, "Extensions run")
+	if err != nil {
+		return "", err
+	}
+	out, err := n.call(ctx, nil, nil, "where", n.use)
+	if command.Exited(err) {
+		if !n.mayInstall {
+			return "", notInstalled(n.use)
+		}
+		if _, err := n.call(ctx, nil, rt.Stderr, "install", n.use); err != nil {
+			return "", err
+		}
+		out, err = n.call(ctx, nil, nil, "where", n.use)
+	}
+	if err != nil {
+		return "", err
+	}
+	dir := strings.TrimSpace(string(out))
+	if runtime.GOOS == "windows" {
+		return filepath.Join(dir, "node.exe"), nil
+	}
+	return filepath.Join(dir, "bin", "node"), nil
+}
+
+func notInstalled(use string) error {
+	return fmt.Errorf("%s is not installed; run mise install %s, or set runtime: install: auto in rig.yaml", use, use)
 }
 
 func (n node) installed(ctx context.Context) (bool, error) {

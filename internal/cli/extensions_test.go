@@ -1,0 +1,291 @@
+package cli_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/extensions"
+	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// recorder appends the event, and the sync state and reason it reads, to events.log in the home
+// folder.
+const recorder = `import { appendFileSync } from "node:fs";
+import { readEvent } from "../../.rig/aqt-rig.ts";
+
+const { event, status } = await readEvent();
+appendFileSync(process.env.HOME + "/events.log", [event, status.sync.state, status.sync.reason?.code].join(" ").trim() + "\n");
+`
+
+// tsRepo is a TypeScript repo from new, committed with the extensions given by name and source,
+// and pushed to a bare remote, with runtime.install never. It needs mise and Node, so the test runs only with
+// AQT_RIG_TEST_NODE=1.
+func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
+	t.Helper()
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run extensions with Node through mise")
+	}
+	f := setup(t)
+	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+		f.env[name] = os.Getenv(name)
+	}
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none", "--runtime-install", "never")
+	for i := 0; i+1 < len(extensions); i += 2 {
+		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
+	}
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = false\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	f.git(dir, "add", "-A")
+	f.git(dir, "commit", "-qm", "feat: config with extensions")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	f.git(dir, "init", "-q", "--bare", "-b", "main", remote)
+	f.git(dir, "remote", "add", "origin", remote)
+	f.git(dir, "push", "-q", "-u", "origin", "main")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\n")
+	return f, dir
+}
+
+func (f *fixture) events() string {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.home, "events.log"))
+	if err != nil && !os.IsNotExist(err) {
+		f.t.Fatal(err)
+	}
+	return string(data)
+}
+
+type extensionsJSON struct {
+	Extensions struct {
+		Commit string `json:"commit"`
+		Failed []struct {
+			Name  string `json:"name"`
+			Event string `json:"event"`
+			Error string `json:"error"`
+		} `json:"failed"`
+		Off bool `json:"off"`
+	} `json:"extensions"`
+}
+
+// failures are the failed extensions as lines of name, event and reason.
+func (s extensionsJSON) failures() string {
+	var lines []string
+	for _, f := range s.Extensions.Failed {
+		lines = append(lines, f.Name+" "+f.Event+": "+f.Error)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (f *fixture) extensionsStatus(repo string) extensionsJSON {
+	f.t.Helper()
+	var s extensionsJSON
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", repo, "status", "--json")), &s); err != nil {
+		f.t.Fatal(err)
+	}
+	return s
+}
+
+// An extension runs after a sync that ends ok, one that stops blocked, and one whose config does
+// not load, and reads the status each ended with.
+func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	f.expect(0, "--repo", dir, "sync")
+	f.git(dir, "checkout", "-q", "-b", "wip")
+	f.expect(3, "--repo", dir, "sync")
+	f.git(dir, "checkout", "-q", "main")
+	f.write(dir, "rig.lock.yaml", "not: [a lock file\n")
+	f.git(dir, "commit", "-qam", "break the lock file")
+	f.expect(1, "--repo", dir, "sync")
+	if got, want := f.events(), "sync ok\nsync blocked not-on-branch\nsync error config-invalid\n"; got != want {
+		t.Errorf("events.log = %q, want %q", got, want)
+	}
+}
+
+// A command on another repo neither installs nor runs its extensions, since this machine has one
+// install, of the checkout machine.yaml remembers.
+func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(filepath.Join(f.home, "elsewhere"))+"\n")
+	f.expect(0, "--repo", dir, "sync")
+	if got := f.events(); got != "" {
+		t.Errorf("extensions of another repo ran: %q", got)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(f.home, ".local", "state", "aqt-rig", "extensions")); len(entries) != 0 {
+		t.Errorf("extensions of another repo were installed: %v", entries)
+	}
+}
+
+// A failing extension changes no exit code, shows in status until it runs without failing, and an
+// aqt-rig an extension starts runs no extensions. The reason is the error's message, also when
+// Node prints the error's properties after its stack, or the extension logged an error before.
+func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
+	f, dir := tsRepo(t, "fail", "console.warn(new Error(\"setup warning\"));\nthrow Object.assign(new Error(\"boom\"), { code: \"E_BOOM\" });\n", "record", recorder)
+	out := f.expect(0, "--repo", dir, "apply")
+	if !strings.Contains(out, "extension fail failed after apply: exit status 1: Error: boom") {
+		t.Errorf("apply with a failing extension:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension fail failed after apply, just now: exit status 1: Error: boom") {
+		t.Errorf("status after a failing extension:\n%s", out)
+	}
+	if s := f.extensionsStatus(dir); len(s.Extensions.Failed) != 1 || s.Extensions.Failed[0].Name != "fail" || s.Extensions.Failed[0].Event != "apply" {
+		t.Errorf("status --json after a failing extension: %+v", s.Extensions)
+	}
+
+	f.env["AQT_RIG_EVENT"] = "apply"
+	f.expect(0, "--repo", dir, "apply")
+	delete(f.env, "AQT_RIG_EVENT")
+	if got := f.events(); got != "apply never\n" {
+		t.Errorf("events.log after a nested apply = %q, want only the first apply", got)
+	}
+
+	f.write(dir, "extensions/fail/index.ts", "console.log(\"fixed\");\n")
+	f.git(dir, "commit", "-qam", "fix the extension")
+	f.expect(0, "--repo", dir, "apply")
+	if out := f.expect(0, "--repo", dir, "status"); strings.Contains(out, "extension") {
+		t.Errorf("status after the extension ran without failing:\n%s", out)
+	}
+
+	for source, want := range map[string]string{
+		"console.warn(new Error(\"setup warning\"));\nconsole.error(\"API token missing\");\nprocess.exit(2);\n": "exit status 2: API token missing",
+		"console.error(Object.assign(new Error(\"caught\"), { code: \"E_CAUGHT\" }));\nprocess.exit(1);\n":       "exit status 1: Error: caught",
+	} {
+		f.write(dir, "extensions/fail/index.ts", source)
+		f.git(dir, "commit", "-qam", "exit with a message")
+		if out := f.expect(0, "--repo", dir, "apply"); !strings.Contains(out, "extension fail failed after apply: "+want) {
+			t.Errorf("apply with an extension that exits after printing why:\n%s", out)
+		}
+	}
+}
+
+// With runtime.install: never and the runtime missing, every extension fails with the reason and
+// no Node runs.
+func TestAMissingRuntimeFailsTheExtensionsWithoutRunningNode(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	f.env["MISE_DATA_DIR"] = t.TempDir()
+	f.expect(0, "--repo", dir, "apply")
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran without its runtime: %q", got)
+	}
+	s := f.extensionsStatus(dir)
+	if len(s.Extensions.Failed) != 1 || !strings.Contains(s.Extensions.Failed[0].Error, "node@26.14.0 is not installed") {
+		t.Errorf("status --json: %+v", s.Extensions)
+	}
+}
+
+// A sync the timer started that also upgraded runs the extensions for sync, then for upgrade.
+func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	rig, err := os.ReadFile(filepath.Join(dir, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(dir, "rig.yaml", strings.Replace(string(rig), "managers: [mise, brew-formulae]", "managers: []", 1))
+	f.git(dir, "commit", "-qam", "upgrade no package manager")
+	f.machine = newFakeMachine()
+	f.expect(0, "--repo", dir, "sync", "--scheduled")
+	if got, want := f.events(), "sync ok\nupgrade ok\n"; got != want {
+		t.Errorf("events.log = %q, want %q", got, want)
+	}
+}
+
+// The report goes out after the extensions, so it carries the failures of the run it follows.
+func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
+	f, dir := tsRepo(t, "fail", "process.exit(2);\n")
+	h := newHub(t)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nreport: {url: '"+h.endpoint+"'}\n")
+	f.expect(0, "--repo", dir, "apply")
+	var body extensionsJSON
+	if err := json.Unmarshal(h.last(t, 1).body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Extensions.Failed) != 1 || body.Extensions.Failed[0].Name != "fail" {
+		t.Errorf("the report after a failing extension: %+v", body.Extensions)
+	}
+}
+
+// extensions: off in machine.yaml installs and runs none, and status says so.
+func TestExtensionsOffInMachineYAMLInstallAndRunNone(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nextensions: off\n")
+	f.expect(0, "--repo", dir, "apply")
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran while machine.yaml turns them off: %q", got)
+	}
+	if s := f.extensionsStatus(dir); !s.Extensions.Off || s.Extensions.Commit != "" {
+		t.Errorf("status --json with extensions off: %+v", s.Extensions)
+	}
+	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension off in machine.yaml") {
+		t.Errorf("status with extensions off:\n%s", out)
+	}
+}
+
+// While another run installs or runs the extensions, a run skips them, so it never removes an
+// install an extension is running from.
+func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	held, err := lock.Take(extensions.LockFile(state.Open(f.home)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	if out := f.expect(0, "--repo", dir, "apply"); !strings.Contains(out, "this run skips them") {
+		t.Errorf("apply while another run holds the extensions:\n%s", out)
+	}
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran while another run holds them: %q", got)
+	}
+	if s := f.extensionsStatus(dir); s.Extensions.Commit != "" {
+		t.Errorf("extensions were installed while another run holds them: %+v", s.Extensions)
+	}
+}
+
+// At a terminal an interrupt stops the extension that runs and the next one never starts. The
+// report still goes out, and it and status say which extension was stopped and which never ran.
+func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
+	ctx, interrupt := context.WithCancel(t.Context())
+	started := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { interrupt() }))
+	defer started.Close()
+	f, dir := tsRepo(t, "hang", "await fetch(\""+started.URL+"\");\nsetInterval(() => {}, 60_000);\n", "record", recorder)
+	h := newHub(t)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nreport: {url: '"+h.endpoint+"'}\n")
+	f.terminal, f.ctx = true, ctx
+	f.expect(0, "--repo", dir, "sync")
+	f.ctx = nil
+
+	want := "hang sync: stopped by an interrupt\nrecord sync: interrupted before it started"
+	var body extensionsJSON
+	if err := json.Unmarshal(h.last(t, 1).body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := body.failures(); got != want {
+		t.Errorf("the report's failed extensions:\n%s\nwant:\n%s", got, want)
+	}
+	if got := f.extensionsStatus(dir).failures(); got != want {
+		t.Errorf("status --json's failed extensions:\n%s\nwant:\n%s", got, want)
+	}
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran after the interrupt: %q", got)
+	}
+}
+
+// Without a terminal an interrupt does not reach the extensions: those of an interrupted run run
+// as always and see that it did not finish.
+func TestWithoutATerminalTheExtensionsOfAnInterruptedRunStillRun(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	ctx, interrupt := context.WithCancel(t.Context())
+	interrupt()
+	f.ctx = ctx
+	f.expect(1, "--repo", dir, "sync")
+	if got, want := f.events(), "sync error unfinished\n"; got != want {
+		t.Errorf("events.log = %q, want %q", got, want)
+	}
+}

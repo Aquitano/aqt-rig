@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -66,6 +67,7 @@ func Terminal(version string) System {
 		Executable: executable(),
 		UID:        os.Getuid(),
 		LingerDir:  "/var/lib/systemd/linger",
+		HTTP:       &http.Client{},
 	}
 }
 
