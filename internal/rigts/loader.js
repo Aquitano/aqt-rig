@@ -53,8 +53,12 @@ registerHooks({
       if (new URL(".", wanted).href !== new URL(".", context.parentURL).href) {
         throw new Error(`aqt-rig: import $rig.ts only from the folder it is in, as ./$rig.ts, not ${specifier} from ${relative(context.parentURL)}`);
       }
-      if (existsSync(new URL(wanted))) {
-        throw new Error(`aqt-rig: ${relative(wanted)} is a file of the repo, but $rig.ts is aqt-rig's name for the helpers of a folder; rename the file`);
+      // tsc resolves ./$rig.ts to any of these before it looks in .rig/types.
+      for (const name of ["$rig.ts", "$rig.tsx", "$rig.d.ts"]) {
+        const real = new URL(name, wanted).href;
+        if (existsSync(new URL(real))) {
+          throw new Error(`aqt-rig: ${relative(real)} is a file of the repo, but ${name} is aqt-rig's name for the helpers of a folder; rename the file`);
+        }
       }
       return { url: wanted, format: "module", shortCircuit: true };
     }
