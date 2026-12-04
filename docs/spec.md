@@ -98,6 +98,7 @@ A machine without an `id` has no assignment. The id belongs to the machine and n
 ~/.config/aqt-rig/report.token      mode 600, one line: the token a report sends, never printed (see Report)
 ~/.local/state/aqt-rig/         mode 700: last results, the last rendering of each generated file and whether it used a secret, links rig made, logs,
                                 the locks, and on Windows the Task Scheduler definitions (timer/)
+~/.local/state/aqt-rig/extensions/<commit>/  the installed extensions of a TypeScript repo (see Extensions)
 ```
 
 ```yaml
@@ -145,6 +146,7 @@ rig.yaml           config: ts, runtime, lock, sync, upgrade; no profiles, defaul
 rig.ts             export default rig({profiles, default, skills}); imports the modules
 <any>/<file>.ts    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
 .rig/aqt-rig.ts    the helpers' types for an editor and tsc; gitignored, written by new, init, build and apply
+extensions/<name>/index.ts  an extension, which runs on machines after sync, apply and upgrade (see Extensions)
 .gitattributes     rig.lock.yaml merge=aqt-rig-lock, with lock: committed
 rig.lock.yaml      written by aqt-rig build; committed; never edited by hand. With lock: local it is
                    .rig/rig.lock.yaml, gitignored
@@ -254,7 +256,7 @@ A lock file that `apply` built and nobody committed yet must not block what come
 
 ### The helper file
 
-`.rig/aqt-rig.ts` is not committed: `.rig/` is in `.gitignore`. The loader serves the helper that is built into `aqt-rig` for `.rig/aqt-rig.ts`, so its bytes never reach `files`. The file on disk is there for an editor and `tsc` only; `new`, `init`, `build` and an `apply` at a terminal write it, in Go and only when its bytes differ. `build --check` needs no helper file and writes nothing. A config repo's CI runs `aqt-rig build` before `tsc --noEmit`.
+`.rig/aqt-rig.ts` is not committed: `.rig/` is in `.gitignore`. Besides `rig()` and `module()`, it holds what extensions use: `Event`, `Status` and `readEvent()` (see Extensions). The loader serves the helper that is built into `aqt-rig` for `.rig/aqt-rig.ts`, so its bytes never reach `files`. The file on disk is there for an editor and `tsc` only; `new`, `init`, `build` and an `apply` at a terminal write it, in Go and only when its bytes differ. `build --check` needs no helper file and writes nothing. A config repo's CI runs `aqt-rig build` before `tsc --noEmit`.
 
 ### The lock file of HEAD
 
@@ -485,13 +487,13 @@ logs      ~/.local/state/aqt-rig/sync.log
 
 A list of names in the text of `status` and `apply`, such as skills that are not linked, and the files that hold `sync`'s push show three names and then how many more, so one line never grows with the repo. `--json` lists every name.
 
-A `report` line shows only when the last report failed: when, and why.
+A `report` line shows only when the last report failed: when, and why. An `extension` line shows only when an extension failed in its last run: its name, the command it followed, when, and why; with several, their names.
 
 `--brief` prints one line, and only for five cases: sync stopped (`conflict` or `blocked`), an apply step failed or stopped, a push has failed for three intervals, sync has held the push for three intervals while commits are still unpushed, or no successful sync for three intervals. Intervals are `sync.every`, and they are measured in time, from the first failed push, from the first held push and from the last `ok` (or the first run, when none was ok), so a timer that stopped running counts too. A held push stops this machine from sharing its skills until the owner pushes, so the line says how many commits wait and since when. The held push counts from the first run of a series whose push was held. A run that ends `ok` or `push-failed` with nothing held ends the series. A run that ends in any other state with nothing held leaves the series as it is, even when it got past the push step. It is for a shell login message and for the line in the shared `AGENTS.md` that tells an agent to run it at session start.
 
 Files that wait for values are not one of the cases, however long they wait. A machine that is not meant to decrypt `secrets.sops.json` waits for the shared values for good, so a login line would repeat on every login and teach the owner to ignore `--brief`. The cost is that a `varlock` that stopped working on a machine that only the timer applies shows in the full `status`, in `apply`'s output and in `sync.log`, not in `--brief`.
 
-`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
+`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), `extensions` (`commit`, the commit whose extensions are installed or empty, and `failed`, each extension that failed in its last run with `name`, `event`, `error` and `at`), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes.
 
 ## Report
 
@@ -514,13 +516,40 @@ report:
 - 10 seconds, no retries and no redirects: the next run reports again. Any answer other than 2xx fails.
 - The time and the error, or none, are saved in the state under `report` and never change the command's exit code. A failure prints one line, `report   failed: <reason>`, which sync also writes to `sync.log`.
 
+## Extensions
+
+A TypeScript repo adds behaviour on machines with extensions: programs that run after every `sync`, `apply` and `upgrade` and observe how it ended. An extension cannot change a run: its exit code changes nothing, and it gets no way to stop or alter what aqt-rig does.
+
+```
+extensions/<name>/index.ts   an extension; <name> is [a-z0-9][a-z0-9-]*
+extensions/<other>/          any other folder, such as extensions/lib/, holds helpers extensions import
+```
+
+```ts
+// extensions/changelog/index.ts
+import { readEvent } from "../../.rig/aqt-rig.ts";
+
+const { event, status } = await readEvent();
+if (event === "upgrade") {
+  for (const m of status.upgrade.managers ?? []) for (const c of m.changed ?? []) console.log(`${m.manager} ${c.tool} ${c.from} -> ${c.to}`);
+}
+```
+
+`.rig/aqt-rig.ts` gives `type Event = "sync" | "apply" | "upgrade"`, the `Status` type of what `status --json` prints, and `readEvent()`, which reads the status from standard input and the event from `AQT_RIG_EVENT`. `Status` is generated from the Go types in `internal/status`: their fields and json names, a closed string type as the union of its constants, a pointer, slice or map as `| null`, since Go writes an empty one as `null`, and an `omitempty` field as optional. A test fails when the committed type and the generated one differ. A YAML repo has no extensions: an `extensions/` folder there is a `validate` problem and is otherwise ignored.
+
+- Install: after every run that is not a dry run, when the commit the checkout is on differs from the installed one, aqt-rig installs that commit's `extensions/` tree, read from git objects and never from the working tree, into `~/.local/state/aqt-rig/extensions/<commit>/`, with a fresh `.rig/aqt-rig.ts` beside it. The install keeps the repo's layout, `extensions/<name>/index.ts` and `.rig/aqt-rig.ts`, so relative imports resolve as in an editor. It records the commit and the runtime that commit's `rig.yaml` names (`runtime.use` and `runtime.install`) in the state. It writes a temporary folder and renames it into place, then records it, then removes older installs, so a run that is cut off leaves the previous install whole. A commit without `extensions/`, or whose `rig.yaml` does not say `config: ts`, removes the install. An install holding another aqt-rig's helper is installed again. An entry that is not a file, such as a link or a submodule, fails the install, and the previous install runs.
+- Run: after the report, aqt-rig runs each installed extension in name order with the recorded runtime. `mise where <runtime>` finds it, the check `aqt-rig build` uses. When it is missing, `runtime.install: auto` lets aqt-rig run `mise install <runtime>`, `ask` asks at a terminal, and `never`, or `ask` without a terminal, fails every extension with `<runtime> is not installed`. It never uses `mise exec`, which falls back to the `node` on `PATH` without a word. It runs `<runtime dir>/bin/node --disable-warning=ExperimentalWarning index.ts` (on Windows `<runtime dir>/node.exe`) in the extension's installed folder, with the status JSON on standard input, collected as `status` collects it after the run; the environment of `aqt-rig` with `AQT_RIG_EVENT` set to the event, `DOTFILES` to the repo, `HOME` to the home folder and `PATH` to the extended tool path; its output on aqt-rig's; and a 2 minute limit that ends its whole process tree.
+- Extensions run in every state: after a blocked sync, a config that does not load, and uncommitted config edits, since the installed copy does not depend on the working tree. A dry run and a run that found another run's lock held run none.
+- An `aqt-rig` started with `AQT_RIG_EVENT` set, as from an extension, installs and runs no extensions; its report still goes out.
+- A failed extension prints one line, `extension <name> failed: <reason>`, and is saved in the state with the event, the reason and the time. Each run saves the failures of that run in place of the last, so an extension that runs without failing clears its failure. The reason is the exit code and the last line Node printed that is not a stack frame, which for an uncaught error is its message.
+
 ## `aqt-rig validate`
 
 Reads the whole config and reports every problem it finds, so an owner or an agent can run it after editing the config. It runs no install check, no git and no scheduler; the only program it starts is `varlock`.
 
 - It reads `rig.yaml`, every profile, and once each the folder `config.yaml` of every folder a profile includes. A repo that declares no profile has that problem, on `rig.ts` in a TypeScript repo and on `rig.yaml` otherwise. A folder without `rig.yaml` is no repo, and `validate` fails as every command does (see Which repo a command works on).
 - Each problem is one line, `file:line: message`, with the file as a slash path relative to the repo. A problem about a whole file, such as one that does not parse, has no line. Lines are sorted by file and line.
-- It reports unknown keys; values of the wrong type; a missing profile `os` or step `name` or `run`; a profile `os` that is not an OS; an included folder that does not exist or has no `config.yaml`; a `default` that names a missing profile or a profile for another OS; a link source or a template that does not exist; a template that does not parse; a template variable that nothing defines; the problems of the `skills` block (see Skills); a leftover `common/agents/skill-profiles.json`; and a `machines.yaml` that does not parse, an id in it that is not valid, or an entry that names a profile the repo does not declare, such as `machines.yaml:3: m-91bc: no profile is called devbx; did you mean devbox?`, checked against the profiles of the lock file in a TypeScript repo.
+- It reports unknown keys; values of the wrong type; a missing profile `os` or step `name` or `run`; a profile `os` that is not an OS; an included folder that does not exist or has no `config.yaml`; a `default` that names a missing profile or a profile for another OS; a link source or a template that does not exist; a template that does not parse; a template variable that nothing defines; the problems of the `skills` block (see Skills); a leftover `common/agents/skill-profiles.json`; and a `machines.yaml` that does not parse, an id in it that is not valid, or an entry that names a profile the repo does not declare, such as `machines.yaml:3: m-91bc: no profile is called devbx; did you mean devbox?`, checked against the profiles of the lock file in a TypeScript repo; and an `extensions/` folder in a repo whose `rig.yaml` does not say `config: ts`, which aqt-rig otherwise ignores.
 - Nothing defines a variable under the rule of `aqt-rig secret check`: for a profile that includes the template, the template needs the name in that profile's OS branch without a default, and the name is not a built-in, not in that profile's `vars` and not declared in `.env.schema`. The problem is on the template's first line that uses the name and lists the profiles that lack it.
 - An unknown key or name close to a known one adds `did you mean <name>?`. Close is an edit distance, counting an insertion, a deletion, a substitution or a swap of two neighbours as one, of at most a quarter of the name's length and at least 1.
 - With a `.env.schema` and `varlock` on the tool path, it runs `varlock load` once in the repo, as `apply` does but without a profile's `vars`, and reports a schema Varlock cannot load and each value that breaks its type, on the line of `.env.local` that sets it, else the line of `.env.schema` that declares it. The message is Varlock's for a public value and only that it is invalid for a sensitive one. A required value that is unset is no problem, as in `secret check`. The names Varlock returns are the declared ones. Without `varlock`, or with a mise shim for `varlock` that has no version for the repo's folder, it says on standard error that the values and the template variables went unchecked, and for the shim how to pin a version, and checks the rest. Neither is a problem, so a repo fresh from `new` validates on such a machine. `apply` still warns about the shim. Without `.env.schema`, no name is declared and Varlock does not run.

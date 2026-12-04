@@ -55,8 +55,8 @@ const (
 // Runtime is the JavaScript runtime that runs rig.ts, which aqt-rig starts through mise exec.
 type Runtime struct {
 	// Use is the tool and its version, as mise names them.
-	Use     string
-	Install InstallPolicy
+	Use     string        `json:"use"`
+	Install InstallPolicy `json:"install"`
 }
 
 // InstallPolicy says how aqt-rig gets the runtime when it is not installed yet.

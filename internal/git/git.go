@@ -607,6 +607,35 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 	return files, nil
 }
 
+// TreeEntry is a path in a commit, as a slash path from the repo root, and its git mode, such as
+// 100644 for a file and 120000 for a link.
+type TreeEntry struct {
+	Mode string
+	Path string
+}
+
+// Regular says whether the entry is a file, executable or not.
+func (e TreeEntry) Regular() bool {
+	return e.Mode == "100644" || e.Mode == "100755"
+}
+
+// Tree lists everything but folders under dir at rev. A dir the commit does not have lists
+// nothing.
+func (r Repo) Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error) {
+	out, err := r.run(ctx, "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev, "--", ":(literal)"+dir)
+	if err != nil {
+		return nil, err
+	}
+	var entries []TreeEntry
+	for _, entry := range splitZ(out) {
+		info, file, ok := strings.Cut(entry, "\t")
+		if mode, _, _ := strings.Cut(info, " "); ok {
+			entries = append(entries, TreeEntry{Mode: mode, Path: file})
+		}
+	}
+	return entries, nil
+}
+
 // GitPath is the absolute path git uses for name in the clone's git folder, such as hooks, which
 // core.hooksPath moves. The name "." is the git folder that worktrees share.
 func (r Repo) GitPath(ctx context.Context, name string) (string, error) {

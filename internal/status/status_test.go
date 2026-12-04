@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
@@ -49,9 +50,10 @@ func full() status.Status {
 			State: status.UpgradeFailed, At: ago(time.Hour), Failed: []string{"brew-formulae"}, Error: "e",
 			Managers: []state.ManagerUpgrade{{Manager: "mise", Outcome: state.UpgradeRan, Message: "m", Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}}}},
 		},
-		Timer:  status.Timer{State: status.TimerOn, Linger: new(false), Error: "e"},
-		Report: status.Report{At: ago(time.Hour), Error: "e"},
-		Logs:   status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
+		Timer:      status.Timer{State: status.TimerOn, Linger: new(false), Error: "e"},
+		Report:     status.Report{At: ago(time.Hour), Error: "e"},
+		Extensions: status.Extensions{Commit: "1a2b", Failed: []status.ExtensionFailure{{Name: "changelog", Event: report.Upgrade, Error: "exit status 1", At: *ago(time.Hour)}}},
+		Logs:       status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
 	}
 }
 
@@ -85,6 +87,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 	slices.Sort(got)
 	want := []string{
 		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended",
+		"extensions", "extensions.commit", "extensions.failed", "extensions.failed.at", "extensions.failed.error", "extensions.failed.event", "extensions.failed.name",
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
 		"machine", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",

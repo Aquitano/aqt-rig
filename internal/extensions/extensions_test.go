@@ -1,0 +1,95 @@
+package extensions_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/extensions"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+func write(t *testing.T, root, path, text string) {
+	t.Helper()
+	file := filepath.Join(root, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// The install is the extensions of the commit HEAD is on, never the working tree's, and a commit
+// without extensions removes it.
+func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T) {
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\nruntime: {use: node@26.14.0, install: never}\n")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	write(t, repo, "extensions/lib/format.ts", "export const format = 1;\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	head := git(t, repo, "rev-parse", "HEAD")
+	write(t, repo, "extensions/changelog/index.ts", "// edited, not committed\n")
+	write(t, repo, "extensions/notify/index.ts", "// not committed\n")
+
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(extensions.Dir(store), head)
+	if got := read(t, filepath.Join(installed, "extensions", "changelog", "index.ts")); got != "// committed\n" {
+		t.Errorf("installed index.ts = %q, want the committed one", got)
+	}
+	if read(t, filepath.Join(installed, "extensions", "lib", "format.ts")) == "" {
+		t.Error("the helpers folder lib was not installed")
+	}
+	if _, err := os.Stat(filepath.Join(installed, "extensions", "notify")); err == nil {
+		t.Error("an extension that is not committed was installed")
+	}
+	if !strings.Contains(read(t, filepath.Join(installed, ".rig", "aqt-rig.ts")), "export async function readEvent()") {
+		t.Error("the install has no helper with readEvent")
+	}
+	st, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (config.Runtime{Use: "node@26.14.0", Install: config.InstallNever}); st.Extensions == nil || st.Extensions.Commit != head || st.Extensions.Runtime != want {
+		t.Errorf("state: %+v, want commit %s and runtime %+v", st.Extensions, head, want)
+	}
+
+	git(t, repo, "rm", "-rqf", "extensions")
+	git(t, repo, "commit", "-qm", "no extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(extensions.Dir(store)); err == nil {
+		t.Error("a commit without extensions left the install")
+	}
+	if st, _ := store.Load(); st.Extensions != nil {
+		t.Errorf("state after the extensions went: %+v", st.Extensions)
+	}
+}

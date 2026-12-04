@@ -36,7 +36,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			var log io.WriteCloser
 			defer func() {
 				if !opts.DryRun && !busy {
-					g.sendReport(cmd.Context(), sys, report.Sync, reportSource(scheduled), say)
+					g.afterRun(cmd.Context(), sys, report.Sync, reportSource(scheduled), say)
 				}
 				if log != nil {
 					_ = log.Close()

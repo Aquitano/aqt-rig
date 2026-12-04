@@ -12,6 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -38,7 +39,22 @@ type Status struct {
 	Upgrade Upgrade `json:"upgrade"`
 	Timer   Timer   `json:"timer"`
 	Report  Report  `json:"report"`
-	Logs    Logs    `json:"logs"`
+	// Extensions is the installed commit's extensions, and those whose last run failed.
+	Extensions Extensions `json:"extensions"`
+	Logs       Logs       `json:"logs"`
+}
+
+type Extensions struct {
+	// Commit is the commit whose extensions are installed, empty when none are.
+	Commit string             `json:"commit"`
+	Failed []ExtensionFailure `json:"failed"`
+}
+
+type ExtensionFailure struct {
+	Name  string       `json:"name"`
+	Event report.Event `json:"event"`
+	Error string       `json:"error"`
+	At    time.Time    `json:"at"`
 }
 
 // Report is the last attempt to send the status to the URL machine.yaml names. Error is empty
@@ -298,6 +314,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Upgrade:       collectUpgrade(env.Upgrades),
 		Timer:         collectTimer(ctx, env.Scheduler),
 		Report:        collectReport(st.Report),
+		Extensions:    collectExtensions(st.Extensions),
 		Logs:          Logs{Sync: SyncLog(store)},
 	}
 	repo := git.Repo{Dir: env.Repo}
@@ -572,6 +589,17 @@ func collectReport(last *state.ReportResult) Report {
 		return Report{}
 	}
 	return Report{At: timeOrNil(last.At), Error: last.Error}
+}
+
+func collectExtensions(installed *state.Extensions) Extensions {
+	if installed == nil {
+		return Extensions{}
+	}
+	e := Extensions{Commit: installed.Commit}
+	for _, f := range installed.Failed {
+		e.Failed = append(e.Failed, ExtensionFailure(f))
+	}
+	return e
 }
 
 func collectTimer(ctx context.Context, scheduler Scheduler) Timer {

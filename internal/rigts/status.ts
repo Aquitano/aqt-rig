@@ -114,6 +114,15 @@ export interface Status {
     readonly at: string | null;
     readonly error: string;
   };
+  readonly extensions: {
+    readonly commit: string;
+    readonly failed: readonly {
+      readonly name: string;
+      readonly event: "sync" | "apply" | "upgrade";
+      readonly error: string;
+      readonly at: string;
+    }[] | null;
+  };
   readonly logs: {
     readonly sync: string;
   };
