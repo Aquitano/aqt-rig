@@ -1,4 +1,4 @@
-// Package report sends this machine's status to the URL fleet.yaml names, once after every
+// Package report sends this machine's status to the URL fleet.yaml names, once after every init,
 // sync, apply and upgrade.
 package report
 
@@ -22,6 +22,7 @@ const (
 	Sync    Event = "sync"
 	Apply   Event = "apply"
 	Upgrade Event = "upgrade"
+	Init    Event = "init"
 )
 
 // Source says whether the timer started the run or someone else did.

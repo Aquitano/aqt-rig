@@ -28,16 +28,19 @@ func statusJSON(s status.Status) ([]byte, error) {
 // report's failure. The caller has saved its result and released its locks. The outcome is saved in the state and a failure is one line; neither changes the
 // command's exit code.
 func (g *globals) sendReport(ctx context.Context, sys *System, event report.Event, source report.Source, say apply.Printer) {
+	remembered, err := config.LoadMachine(sys.Home)
+	if err != nil {
+		return
+	}
+	if repo, ok := g.reportedCheckout(sys, remembered); ok {
+		reportOn(ctx, sys, repo, remembered, event, source, say)
+	}
+}
+
+// reportOn sends the report on the checkout repo, which the caller knows to be this machine's.
+func reportOn(ctx context.Context, sys *System, repo string, remembered config.Machine, event report.Event, source report.Source, say apply.Printer) {
 	fleet, err := config.LoadFleet(sys.Home)
 	if err == nil && fleet.Report == nil {
-		return
-	}
-	remembered, loadErr := config.LoadMachine(sys.Home)
-	if loadErr != nil {
-		return
-	}
-	repo, ok := g.reportedCheckout(sys, remembered)
-	if !ok {
 		return
 	}
 	if err == nil {

@@ -237,7 +237,7 @@ func TestAnEnrolledMachineYAMLHoldsOnlyRepoAndProfile(t *testing.T) {
 
 	f.expect(0, "init", "--no-timer")
 	f.expect(0, "apply")
-	if body := reportOf(t, h.last(t, 1).body); body.Machine.ID != "m-7f3a" {
+	if body := reportOf(t, h.last(t, 2).body); body.Machine.ID != "m-7f3a" {
 		t.Errorf("report from an enrolled machine: %+v", body)
 	}
 	data, err := os.ReadFile(filepath.Join(f.home, ".config", "aqt-rig", "machine.yaml"))
@@ -272,5 +272,19 @@ func TestABadFleetSettingFailsOnlyTheReport(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("validate with a bad fleet.yaml lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// init reports after its apply, so the hub sees a machine from its enrollment on.
+func TestInitReports(t *testing.T) {
+	f := setup(t)
+	f.committed()
+	h := newHub(t)
+	f.reportingTo(h)
+
+	f.expect(0, "init", "--no-timer")
+	got := h.last(t, 1)
+	if body := reportOf(t, got.body); got.header.Get("X-Aqt-Rig-Event") != "init" || body.Machine.ID != "m-7f3a" || body.Apply.Error != "" {
+		t.Errorf("report after init: %s %+v", got.header.Get("X-Aqt-Rig-Event"), body)
 	}
 }

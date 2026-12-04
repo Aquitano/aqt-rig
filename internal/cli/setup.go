@@ -48,7 +48,13 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			report, err := setUp(ctx, sys, p, &m, remembered, profile, args)
+			// init makes m.repo this machine's checkout, so it reports on it even when it failed.
+			defer func() {
+				if saved, err := config.LoadMachine(sys.Home); err == nil {
+					reportOn(ctx, sys, m.repo, rememberedFor(saved, m.repo, sys.Home), report.Init, report.Manual, p.line)
+				}
+			}()
+			applied, err := setUp(ctx, sys, p, &m, remembered, profile, args)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -57,8 +63,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
-			if len(report.Failed) > 0 {
-				p.line(apply.Fail, "failed", joinNames(report.Failed))
+			if len(applied.Failed) > 0 {
+				p.line(apply.Fail, "failed", joinNames(applied.Failed))
 				return fail(ExitFailed, errQuiet)
 			}
 			p.line(apply.OK, "done", "this machine is set up")

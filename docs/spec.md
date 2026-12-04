@@ -401,6 +401,7 @@ Clones the repo when a URL is given and the folder is missing, otherwise uses th
 - An unknown profile stops `init` before it writes `machine.yaml`.
 - At a terminal, the clone may ask for a passphrase, a host key or a login. Without one, it never waits.
 - `init` replaces everything in the way without asking, at a terminal and without one, as a yes to `apply`'s question would: real files and folders move aside, and links are removed. A machine that a script sets up then gets every link.
+- `init` reports on the checkout it set up after its apply and the timer, like `apply` (see Report), also when it failed, so a hub sees a machine from its enrollment on. The event is `init`.
 - A failed install step does not stop `init` from turning the timer on, since the hourly sync retries it. `init` then exits 1.
 - A second `init` changes no file: `machine.yaml` is rewritten only when it differs, and the timer is registered again with the same definition.
 
@@ -496,7 +497,7 @@ Files that wait for values are not one of the cases, however long they wait. A m
 
 ## Report
 
-A machine whose `fleet.yaml` has `report.url` sends its status there after every `sync`, `apply` and `upgrade`, so a hub sees every machine's real state, whatever state its config is in.
+A machine whose `fleet.yaml` has `report.url` sends its status there after every `init`, `sync`, `apply` and `upgrade`, so a hub sees every machine's real state, whatever state its config is in.
 
 ```yaml
 # ~/.config/aqt-rig/fleet.yaml
@@ -505,11 +506,11 @@ report:
   url: https://hub.tailnet.example/api/report
 ```
 
-- A report describes the checkout `machine.yaml` remembers, else `~/.dotfiles`. A command that works on another repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, sends none, since its result says nothing about this machine's own config. A remembered checkout that lost its `rig.yaml` still reports, with that error.
+- A report describes the checkout `machine.yaml` remembers, else `~/.dotfiles`. A command that works on another repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, sends none, since its result says nothing about this machine's own config. A remembered checkout that lost its `rig.yaml` still reports, with that error. `init` describes the checkout it set up.
 - The URL is `https`, or `http` to `localhost` or a loopback address, since the report carries a token and the machine's state. Anything else is a problem on `fleet.yaml`.
 - A problem in `fleet.yaml`, such as that URL or an id that is not valid, fails only the report. Nothing is sent, and the problem is the report's error. Every command goes on as if the setting were absent, `status` included, and a valid setting beside it still holds, so a good id keeps its assignment. `validate` lists the problem too.
 - The body is what `status --json` prints, exactly those bytes, newline included, collected the way `aqt-rig status` collects it: a config that does not load is an error in the part it concerns, and the profile is the one the run used, or the one `machine.yaml` remembers when none could be chosen.
-- `POST`, with `Content-Type: application/json`, `Authorization: Bearer <token>` when `report.token` exists, `X-Aqt-Rig-Event: sync`, `apply` or `upgrade`, `X-Aqt-Rig-Source: scheduled` for the timer's sync (`--scheduled`) and `manual` otherwise, and `User-Agent: aqt-rig/<version>`.
+- `POST`, with `Content-Type: application/json`, `Authorization: Bearer <token>` when `report.token` exists, `X-Aqt-Rig-Event: init`, `sync`, `apply` or `upgrade`, `X-Aqt-Rig-Source: scheduled` for the timer's sync (`--scheduled`) and `manual` otherwise, and `User-Agent: aqt-rig/<version>`.
 - It is sent last, after the run saved its result and released its locks. A sync that also upgraded sends one report, for `sync`, after the upgrade. A dry run sends none, and neither does a run that stopped because another run held its lock.
 - 10 seconds, no retries and no redirects: the next run reports again. Any answer other than 2xx fails.
 - The time and the error, or none, are saved in the state under `report` and never change the command's exit code. A failure prints one line, `report   failed: <reason>`, which sync also writes to `sync.log`.
