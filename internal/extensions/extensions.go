@@ -291,18 +291,21 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 	return err
 }
 
-// lastMessage is why Node stopped: for an uncaught error the line above its first stack frame,
-// which holds the error's message, since Node prints the error's properties after the stack.
-// Otherwise it is the last line that is not indented or Node's version, such as what an
-// extension printed before it exited.
+// lastMessage is why Node stopped: for an uncaught error the line above the last stack that is
+// not indented, which holds the error's message, since Node prints the error last and its
+// properties and cause after its stack. Otherwise it is the last line that is not indented or
+// Node's version, such as what an extension printed before it exited.
 func lastMessage(stderr string) string {
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
-	for i, line := range lines {
-		if i > 0 && strings.HasPrefix(strings.TrimSpace(line), "at ") && strings.HasPrefix(line, " ") {
-			if message := strings.TrimSpace(lines[i-1]); message != "" {
-				return message
-			}
+	message := ""
+	for i := 1; i < len(lines); i++ {
+		above := strings.TrimRight(lines[i-1], "\r")
+		if strings.HasPrefix(lines[i], "    at ") && above != "" && !strings.HasPrefix(above, " ") && !strings.HasPrefix(above, "\t") {
+			message = above
 		}
+	}
+	if message != "" {
+		return message
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimRight(lines[i], "\r")
