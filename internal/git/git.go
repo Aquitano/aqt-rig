@@ -574,6 +574,9 @@ func (r Repo) WithLockDriver() Repo {
 // ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
 // file the commit does not have is missing from the result.
 func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
+	// The batch reads one name per line, so a path with a newline cannot be asked for and counts
+	// as missing.
+	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return strings.Contains(p, "\n") })
 	var input strings.Builder
 	for _, p := range paths {
 		input.WriteString(rev + ":" + p + "\n")
@@ -593,8 +596,9 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 		if !ok {
 			break
 		}
+		// "<name> missing" has three fields too when the name holds one space.
 		fields := strings.Fields(string(header))
-		if len(fields) != 3 {
+		if len(fields) != 3 || bytes.HasSuffix(header, []byte(" missing")) {
 			out = rest
 			continue
 		}
