@@ -142,10 +142,15 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 		t.Errorf("status after the extension ran without failing:\n%s", out)
 	}
 
-	f.write(dir, "extensions/fail/index.ts", "console.warn(new Error(\"setup warning\"));\nconsole.error(\"API token missing\");\nprocess.exit(2);\n")
-	f.git(dir, "commit", "-qam", "exit with a message")
-	if out := f.expect(0, "--repo", dir, "apply"); !strings.Contains(out, "extension fail failed after apply: exit status 2: API token missing") {
-		t.Errorf("apply with an extension that exits after printing why:\n%s", out)
+	for source, want := range map[string]string{
+		"console.warn(new Error(\"setup warning\"));\nconsole.error(\"API token missing\");\nprocess.exit(2);\n": "exit status 2: API token missing",
+		"console.error(Object.assign(new Error(\"caught\"), { code: \"E_CAUGHT\" }));\nprocess.exit(1);\n":       "exit status 1: Error: caught",
+	} {
+		f.write(dir, "extensions/fail/index.ts", source)
+		f.git(dir, "commit", "-qam", "exit with a message")
+		if out := f.expect(0, "--repo", dir, "apply"); !strings.Contains(out, "extension fail failed after apply: "+want) {
+			t.Errorf("apply with an extension that exits after printing why:\n%s", out)
+		}
 	}
 }
 

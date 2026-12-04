@@ -291,26 +291,15 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 	return err
 }
 
-// lastMessage is why Node stopped: for an uncaught error, which Node ends with its version, the
-// line above the last stack that is not indented, which holds the error's message, since Node
-// prints the error last and its properties and cause after its stack. Otherwise it is the last
-// line that is not indented, such as what an extension printed before it exited.
+// lastMessage is why Node stopped: the last line that is not indented, a lone } or Node's version.
+// Node prints an error's stack, its properties and its cause indented below the error's message
+// and closes the properties with a }, so for an error, uncaught or logged, this is its message,
+// and otherwise what the extension printed last.
 func lastMessage(stderr string) string {
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
-	message := ""
-	uncaught := strings.HasPrefix(lines[len(lines)-1], "Node.js v")
-	for i := 1; uncaught && i < len(lines); i++ {
-		above := strings.TrimRight(lines[i-1], "\r")
-		if strings.HasPrefix(lines[i], "    at ") && above != "" && !strings.HasPrefix(above, " ") && !strings.HasPrefix(above, "\t") {
-			message = above
-		}
-	}
-	if message != "" {
-		return message
-	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimRight(lines[i], "\r")
-		if line != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "Node.js v") {
+		if line != "" && line != "}" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "Node.js v") {
 			return line
 		}
 	}
