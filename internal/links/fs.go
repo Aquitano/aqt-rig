@@ -52,14 +52,25 @@ func SamePath(a, b string) bool {
 // ErrInRepo is a path in the repo, most often one a link in a folder above it leads there, which
 // the config check misses when targets are written differently, such as one with ~ and one as an
 // absolute path. aqt-rig makes nothing there, since it would change the repo.
-var ErrInRepo = errors.New("its folder lies in the repo, so aqt-rig skips it; link a folder or the files in it, not both")
+var ErrInRepo = errors.New("it is in the repo or holds it, so aqt-rig skips it; link a folder or the files in it, not both")
 
-// InRepo says whether the folder path is made in lies in repo, compared as files rather than as
+// InRepo says whether the folder path is made in lies in repo, or path itself is the repo or a
+// folder above it, which replacing would move aside. Folders are compared as files rather than as
 // spellings, so case and the links on the way to either do not matter.
 func InRepo(path, repo string) bool {
 	repoInfo, err := os.Stat(repo)
 	if err != nil {
 		return false
+	}
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		for dir := Canonical(repo); ; dir = filepath.Dir(dir) {
+			if above, err := os.Stat(dir); err == nil && os.SameFile(info, above) {
+				return true
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
 	}
 	for dir := physicalFolder(path); ; dir = filepath.Dir(dir) {
 		if info, err := os.Stat(dir); err == nil && os.SameFile(info, repoInfo) {

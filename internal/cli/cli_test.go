@@ -281,7 +281,7 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
 
 	out := f.expect(1, "apply")
-	if strings.Count(out, "its folder lies in the repo, so aqt-rig skips it") != 2 || strings.Contains(out, "created: its folder") {
+	if strings.Count(out, "it is in the repo or holds it, so aqt-rig skips it") != 2 || strings.Contains(out, "created: its folder") {
 		t.Errorf("apply with targets inside a folder link:\n%s%s", out, f.err.String())
 	}
 	for _, name := range []string{"local.lua", "gen.conf"} {
@@ -291,7 +291,7 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 	}
 
 	out = f.expect(1, "apply", "--dry-run")
-	if strings.Count(out, "its folder lies in the repo, so aqt-rig skips it") != 2 || strings.Contains(out, "created") {
+	if strings.Count(out, "it is in the repo or holds it, so aqt-rig skips it") != 2 || strings.Contains(out, "created") {
 		t.Errorf("a dry run does not say only that both are skipped:\n%s", out)
 	}
 }

@@ -361,6 +361,9 @@ func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
 		filepath.Join(f.home, "x.conf"):                     false,
 		filepath.Join(f.home, "other", "x.conf"):            false,
 		"x.conf":                                            false,
+		f.repo:                                              true,
+		filepath.Dir(f.repo):                                true,
+		filepath.Join(f.home, "nvim"):                       false,
 	} {
 		if got := links.InRepo(path, f.repo); got != want {
 			t.Errorf("InRepo(%s) = %v, want %v", path, got, want)
