@@ -95,7 +95,12 @@ const (
 	// ReasonUnfinished is a run that did not finish: it was interrupted, or it was cut off and
 	// never saved how it ended.
 	ReasonUnfinished ReasonCode = "unfinished"
-	ReasonUnexpected ReasonCode = "unexpected"
+	// ReasonConfigInvalid is a config, machines.yaml included, that does not load, so apply could
+	// not run.
+	ReasonConfigInvalid ReasonCode = "config-invalid"
+	// ReasonProfileUnknown is a profile the machine should use that the repo does not declare.
+	ReasonProfileUnknown ReasonCode = "profile-unknown"
+	ReasonUnexpected     ReasonCode = "unexpected"
 )
 
 // Reason is why a sync did not end ok. Message is git's own text where git refused.

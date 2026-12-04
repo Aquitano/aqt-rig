@@ -1,0 +1,110 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+)
+
+// A repo whose lab profile links two files from lab/, beside the fixture's main profile.
+func withLabProfile(f *fixture) {
+	f.t.Helper()
+	system, err := config.CurrentOS()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
+  main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
+  lab: {os: %[1]s, include: [base, lab], vars: {REGISTRY: registry.example.test}}
+default: {%[1]s: main}
+`, system))
+	f.write(f.repo, "lab/config.yaml", "link: {~/.labrc: labrc, ~/.toolrc: toolrc}\n")
+	f.write(f.repo, "lab/labrc", "lab\n")
+	f.write(f.repo, "lab/toolrc", "tool\n")
+}
+
+// The hub assigns a profile by pushing machines.yaml. The machine's next sync takes it in and
+// applies it unattended, which replaces nothing in the way, and machine.yaml keeps its profile.
+func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
+	f := setup(t)
+	withLabProfile(f)
+	remote := f.withRemote()
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
+	f.write(f.home, ".toolrc", "mine\n")
+	f.expect(0, "--repo", f.repo, "sync")
+	if _, err := os.Lstat(filepath.Join(f.home, ".labrc")); err == nil {
+		t.Fatal("main linked a file of lab")
+	}
+
+	hub := filepath.Join(t.TempDir(), "hub")
+	f.git(f.repo, "clone", "-q", remote, hub)
+	f.write(hub, "machines.yaml", "m-91bc: main\nm-7f3a: lab\n")
+	f.git(hub, "add", "machines.yaml")
+	f.git(hub, "-c", "commit.gpgsign=false", "commit", "-qm", "assign lab")
+	f.git(hub, "push", "-q", "origin", "main")
+
+	out := f.expect(0, "--repo", f.repo, "sync")
+	if !strings.Contains(out, "profile  lab on") || !strings.Contains(out, "~/.toolrc: a real file is in the way, kept") {
+		t.Errorf("sync after the assignment:\n%s", out)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.home, ".labrc")); err != nil || string(data) != "lab\n" {
+		t.Errorf("~/.labrc: %q, %v", data, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(f.home, ".toolrc")); string(data) != "mine\n" {
+		t.Errorf("the real ~/.toolrc became %q", data)
+	}
+	if got, err := config.LoadMachine(f.home); err != nil || got.Profile != "main" {
+		t.Errorf("machine.yaml: %+v, %v", got, err)
+	}
+
+	f.write(hub, "machines.yaml", "m-7f3a: lba\n")
+	f.git(hub, "-c", "commit.gpgsign=false", "commit", "-qam", "assign a typo")
+	f.git(hub, "push", "-q", "origin", "main")
+	f.expect(1, "--repo", f.repo, "sync")
+	var s struct {
+		Sync struct {
+			Reason struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"reason"`
+		} `json:"sync"`
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Sync.Reason.Code != "profile-unknown" || !strings.Contains(s.Sync.Reason.Message, "m-7f3a: no profile is called lba; did you mean lab?") {
+		t.Errorf("an unknown assigned profile: %+v", s.Sync.Reason)
+	}
+}
+
+// init writes only the repo and the profile of machine.yaml. A profile given to init is applied
+// now, with a line that the assignment wins at the next sync; without one, the assignment wins.
+func TestInitKeepsTheMachineIDAndReportAndNamesAnAssignment(t *testing.T) {
+	f := setup(t)
+	withLabProfile(f)
+	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\nreport: {url: 'https://hub.example/api/report'}\n")
+	want := config.Machine{Repo: f.repo, Profile: "main", ID: "m-7f3a", Report: &config.Report{URL: "https://hub.example/api/report"}}
+
+	out := f.expect(0, "init", "--profile", "main", "--no-timer")
+	if !strings.Contains(out, "machines.yaml assigns this machine (m-7f3a) the profile lab, which the next sync applies instead of main") {
+		t.Errorf("init --profile main:\n%s", out)
+	}
+	if got, err := config.LoadMachine(f.home); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("machine.yaml after init --profile: %+v, %v", got, err)
+	}
+
+	out = f.expect(0, "init", "--no-timer")
+	if !strings.Contains(out, "machine  profile lab as machines.yaml assigns") {
+		t.Errorf("init:\n%s", out)
+	}
+	if got, err := config.LoadMachine(f.home); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("machine.yaml after init: %+v, %v", got, err)
+	}
+}

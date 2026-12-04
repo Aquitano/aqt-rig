@@ -46,6 +46,7 @@ after-lnk: []
 clean: ~/.config
 `)
 	f.write(f.repo, "base/gitconfig.template", "[user]\n\tname = {{ user }}\n\temail = {{ GIT_EMAIL }}\n\tformat = {{ GIT_SIGNING_FORMT }}\n")
+	f.write(f.repo, "machines.yaml", "m-7f3a: lin\nm 2: lin\nm-91bc: lni\n")
 	return f
 }
 
@@ -62,6 +63,8 @@ func TestValidateListsEveryProblem(t *testing.T) {
 		"base/config.yaml:11: clean: expected a list",
 		"base/gitconfig.template:3: GIT_EMAIL is not in .env.schema, the built-ins or the vars of profile lin",
 		"base/gitconfig.template:4: GIT_SIGNING_FORMT is not in .env.schema, the built-ins or the vars of profile lin; did you mean GIT_SIGNING_FORMAT?",
+		"machines.yaml:2: m 2 is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores",
+		"machines.yaml:3: m-91bc: no profile is called lni; did you mean lin?",
 		"rig.yaml:4: profile mac: os: Mac is none of linux, mac, windows; did you mean mac?",
 		"rig.yaml:5: profile win: include: bsae does not exist; did you mean base?",
 		"rig.yaml:6: default: mac: no profile is called mca; did you mean mac?",

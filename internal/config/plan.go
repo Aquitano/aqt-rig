@@ -285,7 +285,7 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	spec, ok := profiles.Named[profile]
 	if !ok {
 		names := slices.Sorted(maps.Keys(profiles.Named))
-		return Plan{}, &Error{Path: path, Message: fmt.Sprintf("unknown profile %s (available: %s)%s", profile, strings.Join(names, ", "), Suggest(profile, names))}
+		return Plan{}, &Error{Path: path, Cause: ErrUnknownProfile, Message: fmt.Sprintf("unknown profile %s (available: %s)%s", profile, strings.Join(names, ", "), Suggest(profile, names))}
 	}
 	if os == "" {
 		os = spec.OS

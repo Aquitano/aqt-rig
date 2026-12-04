@@ -130,11 +130,24 @@ func (r *run) sync() state.SyncResult {
 		r.result.State, r.result.Reason = stopped.state, &stopped.reason
 	case err != nil:
 		r.result.State = state.SyncError
-		r.result.Reason = &state.Reason{Code: state.ReasonUnexpected, Message: oneLine(err.Error())}
+		r.result.Reason = &state.Reason{Code: reasonOf(err), Message: oneLine(err.Error())}
 	case r.result.State == "":
 		r.result.State = state.SyncOK
 	}
 	return r.result
+}
+
+// reasonOf tells a config that does not load, or names a profile it does not declare, from
+// anything else that stopped a run.
+func reasonOf(err error) state.ReasonCode {
+	var problem *config.Error
+	switch {
+	case errors.Is(err, config.ErrUnknownProfile):
+		return state.ReasonProfileUnknown
+	case errors.As(err, &problem):
+		return state.ReasonConfigInvalid
+	}
+	return state.ReasonUnexpected
 }
 
 func (r *run) steps() error {
@@ -531,18 +544,7 @@ func (r *run) apply() error {
 		return nil
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
-	env := r.env.Apply
-	if env.Profile == "" {
-		// A config that does not load leaves the profile empty, and apply saves why it stopped.
-		// Anything else, such as a profile.local that cannot be read, stops the apply here.
-		profile, err := config.ChooseProfile(config.Machine{}, env.Repo, env.OS)
-		var broken *config.Error
-		if err != nil && !errors.As(err, &broken) {
-			return err
-		}
-		env.Profile = profile
-	}
-	report, err := apply.Run(r.ctx, env, apply.Options{Unattended: true})
+	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
 	r.result.Apply = report.Saved
 	return err
 }

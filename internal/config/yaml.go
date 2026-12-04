@@ -13,12 +13,15 @@ import (
 )
 
 // Error is one problem in a config file. Path names the file, and Line is 0 for a problem with
-// the whole file.
+// the whole file. Cause, when set, is a sentinel such as ErrUnknownProfile.
 type Error struct {
 	Path    string
 	Line    int
 	Message string
+	Cause   error
 }
+
+func (e *Error) Unwrap() error { return e.Cause }
 
 func (e *Error) Error() string {
 	if e.Line == 0 {

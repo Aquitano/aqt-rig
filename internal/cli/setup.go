@@ -173,9 +173,8 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	}
 	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
 	remembered = rememberedFor(remembered, m.repo, sys.Home)
-	if profile != "" {
-		m.profile = profile
-	} else if m.profile, err = config.ChooseProfile(remembered, m.repo, m.os); err != nil {
+	var assigned bool
+	if m.profile, assigned, err = initProfile(p, remembered, *m, profile); err != nil {
 		return apply.Report{}, err
 	}
 	if m.profile == "" && sys.Terminal {
@@ -186,12 +185,31 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
 		return apply.Report{}, err
 	}
-	changed, err := config.SaveMachine(sys.Home, config.Machine{Repo: m.repo, Profile: m.profile})
+	saved := remembered
+	saved.Repo = m.repo
+	if !assigned {
+		saved.Profile = m.profile
+	}
+	changed, err := config.SaveMachine(sys.Home, saved)
 	if err != nil {
 		return apply.Report{}, err
 	}
-	p.line(apply.OK, "machine", fmt.Sprintf("profile %s, repo %s%s", m.profile, m.repo, pick(changed, "", ", unchanged")))
+	p.line(apply.OK, "machine", fmt.Sprintf("profile %s%s, repo %s%s", m.profile, pick(assigned, " as "+config.MachinesFile+" assigns", ""), m.repo, pick(changed, "", ", unchanged")))
 	return runApply(ctx, sys, *m, p, apply.Options{ReplaceInTheWay: true})
+}
+
+// initProfile is the profile init applies: the flag, else the one Profile assignment picks.
+// assigned says machines.yaml picked it, so machine.yaml keeps the profile it remembers. A flag
+// that differs from an assignment gets a line, since the assignment wins at the next sync.
+func initProfile(p printer, remembered config.Machine, m machine, flag string) (profile string, assigned bool, err error) {
+	choice, err := config.ChooseProfile(remembered, m.repo, m.os)
+	if flag == "" {
+		return choice.Profile, choice.Source == config.ProfileAssigned, err
+	}
+	if err == nil && choice.Source == config.ProfileAssigned && choice.Profile != flag {
+		p.line(apply.Warn, "profile", fmt.Sprintf("%s assigns this machine (%s) the profile %s, which the next sync applies instead of %s", config.MachinesFile, remembered.ID, choice.Profile, flag))
+	}
+	return flag, false, nil
 }
 
 // runApply runs apply; the caller holds the run lock unless this is a dry run.

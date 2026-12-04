@@ -3,7 +3,10 @@ package config
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -316,15 +319,29 @@ func readDuration(p problems, node *yaml.Node, target *time.Duration) {
 	*target = d
 }
 
-// Machine is this machine's machine.yaml: where its repo is and which profile it uses.
+// Machine is this machine's machine.yaml: where its repo is, which profile it uses, the id that
+// names it in machines.yaml and in reports, and where it reports to.
 type Machine struct {
 	Repo    string
 	Profile string
+	ID      string
+	Report  *Report
+}
+
+// Report is where every sync, apply and upgrade sends this machine's status: an https URL, or an
+// http URL on this machine.
+type Report struct {
+	URL string
 }
 
 // MachineFile is where a home folder keeps its machine.yaml.
 func MachineFile(home string) string {
 	return filepath.Join(home, ".config", "aqt-rig", "machine.yaml")
+}
+
+// ReportTokenFile holds the token a report sends, one line, never printed.
+func ReportTokenFile(home string) string {
+	return filepath.Join(home, ".config", "aqt-rig", "report.token")
 }
 
 // LoadMachine reads machine.yaml. A missing file is an empty Machine.
@@ -334,19 +351,65 @@ func LoadMachine(home string) (Machine, error) {
 		return Machine{}, nil
 	}
 	var list Errors
-	m, p := readMapping(path, &list, "repo", "profile")
+	m, p := readMapping(path, &list, "repo", "profile", "id", "report")
 	repo, _ := p.in("repo").text(m["repo"])
 	profile, _ := p.in("profile").text(m["profile"])
+	machine := Machine{Profile: profile}
+	if id, ok := p.in("id").text(m["id"]); ok {
+		if !validID(id) {
+			p.in("id").add(m["id"], "%s is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores", id)
+		}
+		machine.ID = id
+	}
+	if !absent(m["report"]) {
+		report := p.in("report").mapping(m["report"], "url")
+		if url, ok := p.in("report").in("url").text(report["url"]); ok {
+			if err := checkReportURL(url); err != nil {
+				p.in("report").in("url").add(report["url"], "%v", err)
+			}
+			machine.Report = &Report{URL: url}
+		} else {
+			p.in("report").add(m["report"], "url is missing")
+		}
+	}
 	if len(list) > 0 {
 		return Machine{}, list
 	}
-	return Machine{Repo: ExpandHome(repo, home), Profile: profile}, nil
+	machine.Repo = ExpandHome(repo, home)
+	return machine, nil
+}
+
+// checkReportURL allows https anywhere and http only to this machine, since the report carries a
+// token and the machine's state.
+func checkReportURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%s is not a URL such as https://hub.example/api/report", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+			return nil
+		}
+		return fmt.Errorf("%s is http to another machine; use https, or http only to localhost", raw)
+	}
+	return fmt.Errorf("%s is neither https nor http", raw)
 }
 
 // SaveMachine writes machine.yaml and reports whether it changed. An unchanged file is not
 // rewritten.
 func SaveMachine(home string, machine Machine) (bool, error) {
-	data, err := yaml.Marshal(map[string]string{"repo": machine.Repo, "profile": machine.Profile})
+	fields := map[string]any{"repo": machine.Repo, "profile": machine.Profile}
+	if machine.ID != "" {
+		fields["id"] = machine.ID
+	}
+	if machine.Report != nil {
+		fields["report"] = map[string]string{"url": machine.Report.URL}
+	}
+	data, err := yaml.Marshal(fields)
 	if err != nil {
 		return false, err
 	}
@@ -369,27 +432,6 @@ func RepoPath(flag, env string, machine Machine, home string) string {
 		}
 	}
 	return filepath.Join(home, ".dotfiles")
-}
-
-// ChooseProfile picks the profile machine.yaml remembers, else the one the Python
-// installer remembered in profile.local, else rig.yaml's default for os. It is empty when
-// rig.yaml names none, and Load then says so.
-func ChooseProfile(machine Machine, repo string, os OS) (string, error) {
-	if machine.Profile != "" {
-		return machine.Profile, nil
-	}
-	data, err := readIfExists(filepath.Join(repo, "profile.local"))
-	if err != nil {
-		return "", err
-	}
-	if remembered := strings.TrimSpace(data); remembered != "" {
-		return remembered, nil
-	}
-	profiles, err := LoadProfiles(repo)
-	if err != nil {
-		return "", err
-	}
-	return profiles.Default[os], nil
 }
 
 // ExpandHome turns a leading ~ into the home folder.

@@ -140,10 +140,11 @@ func newRoot(sys *System) *cobra.Command {
 	return root
 }
 
-// machine is the checkout, profile and OS a command works on.
+// machine is the checkout, profile and OS a command works on, and where the profile came from.
 type machine struct {
 	repo    string
 	profile string
+	source  config.ProfileSource
 	os      config.OS
 }
 
@@ -210,11 +211,11 @@ func machineAt(repo string, remembered config.Machine) (machine, error) {
 	if err != nil {
 		return machine{}, err
 	}
-	profile, err := config.ChooseProfile(remembered, repo, system)
+	choice, err := config.ChooseProfile(remembered, repo, system)
 	if err != nil {
 		return machine{}, err
 	}
-	return machine{repo: repo, profile: profile, os: system}, nil
+	return machine{repo: repo, profile: choice.Profile, source: choice.Source, os: system}, nil
 }
 
 func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {

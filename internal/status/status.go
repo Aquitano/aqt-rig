@@ -235,16 +235,19 @@ const (
 // Env is the machine status describes. Upgrades and Scheduler are nil until something
 // provides them.
 type Env struct {
-	Home      string
-	Repo      string
-	OS        config.OS
-	Profile   string
-	Machine   string
-	Getenv    func(string) string
-	Environ   []string
-	Now       func() time.Time
-	Upgrades  Upgrades
-	Scheduler Scheduler
+	Home    string
+	Repo    string
+	OS      config.OS
+	Profile string
+	// ProfileError is why no profile could be chosen; Profile is then the one machine.yaml
+	// remembers, and the files part says why.
+	ProfileError string
+	Machine      string
+	Getenv       func(string) string
+	Environ      []string
+	Now          func() time.Time
+	Upgrades     Upgrades
+	Scheduler    Scheduler
 	// Brief leaves out the generated files, which the one-line status never shows, so a login
 	// shell neither renders templates nor decrypts secrets.
 	Brief bool
@@ -285,9 +288,12 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if !env.Brief {
 		s.Lock = HeadLock(ctx, env.Repo)
 		plan, err := config.Load(env.Repo, env.Profile, env.OS)
-		if err != nil {
+		switch {
+		case env.ProfileError != "":
+			s.Files.Error = env.ProfileError
+		case err != nil:
 			s.Files.Error = err.Error()
-		} else {
+		default:
 			s.Files = collectFiles(ctx, env, store, st, plan)
 		}
 	}
@@ -329,13 +335,28 @@ func syncHint(last state.SyncResult) string {
 	case state.SyncPushFailed:
 		return "the commits stay local; the next sync tries the push again"
 	case state.SyncError:
-		return "sync stopped on something it did not expect; the next sync tries again"
+		return errorHint(last.Reason)
 	case state.SyncOK, state.SyncNever:
 	}
 	if last.Held > 0 {
 		return "some commits change files outside own skills; sync never pushes those, push them yourself"
 	}
 	return ""
+}
+
+func errorHint(reason *state.Reason) string {
+	if reason == nil {
+		return "sync stopped on something it did not expect; the next sync tries again"
+	}
+	switch reason.Code {
+	case state.ReasonConfigInvalid:
+		return "the config does not load, so nothing was applied; aqt-rig validate lists the problems"
+	case state.ReasonProfileUnknown:
+		return "the profile this machine should use does not exist; fix machines.yaml or machine.yaml, or add the profile"
+	case state.ReasonUnfinished, state.ReasonNotOnBranch, state.ReasonDetached, state.ReasonNoUpstream, state.ReasonInProgress, state.ReasonFetchFailed,
+		state.ReasonConflict, state.ReasonRefused, state.ReasonPushFailed, state.ReasonUnexpected:
+	}
+	return "sync stopped on something it did not expect; the next sync tries again"
 }
 
 func collectApply(last *state.ApplyResult, repo string) Apply {
