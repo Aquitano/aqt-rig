@@ -209,7 +209,7 @@ func folderHelper(dir, sources string) []byte {
 	return []byte(folderHelperHeader +
 		"import type { Module, ModuleSpec } from " + helper + ";\n" +
 		"export * from " + helper + ";\n\n" +
-		"/** A file or folder in " + strconv.Quote(dir) + ", where this module's paths start. */\n" +
+		"/** A file or folder below this folder, where this module's paths start. */\n" +
 		"export type Source = " + sources + ";\n\n" +
 		"/** Declares a module. Pass import.meta, so its paths are relative to this file's folder. */\n" +
 		"export declare function module(meta: ImportMeta, spec: ModuleSpec<Source>): Module;\n")
