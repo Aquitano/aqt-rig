@@ -93,3 +93,32 @@ func TestALargeFolderListsFewerLevels(t *testing.T) {
 		t.Errorf("the root helper lists every skill:\n%.600s", got)
 	}
 }
+
+func TestOnlyAStaleHelperOfAqtRigIsRemoved(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "rig.ts", "")
+	write(t, repo, "git/rig.ts", "")
+	types := filepath.Join(repo, filepath.FromSlash(config.TypesDir))
+	write(t, types, "notes.txt", "mine")
+	write(t, types, "own/$rig.ts", "mine")
+	if err := os.MkdirAll(filepath.Join(types, "empty"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(repo, "git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{"notes.txt", "own/$rig.ts", "empty"} {
+		if _, err := os.Stat(filepath.Join(types, filepath.FromSlash(kept))); err != nil {
+			t.Errorf("a build removed %s, which aqt-rig did not write: %v", kept, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(types, "git")); err == nil {
+		t.Error("the helper of a removed folder is still there")
+	}
+}

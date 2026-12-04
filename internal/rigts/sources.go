@@ -1,6 +1,7 @@
 package rigts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -165,38 +166,51 @@ func folderHelper(dir, sources string) []byte {
 		"export declare function module(meta: ImportMeta, spec: ModuleSpec<Source>): Module;\n")
 }
 
-// removeStale deletes each FolderHelper under dir that want does not hold, and the folders that
-// leaves empty.
+// removeStale deletes each FolderHelper under dir that aqt-rig wrote and want does not hold, and
+// the folders that leaves empty.
 func removeStale(dir string, want map[string][]byte) (bool, error) {
-	var stale, folders []string
-	err := filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && file == dir:
-			return filepath.SkipAll
-		case err != nil:
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	var stale []string
+	err = fs.WalkDir(root.FS(), ".", func(file string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() || d.Name() != FolderHelper || want[filepath.Join(dir, filepath.FromSlash(file))] != nil {
 			return err
-		case d.IsDir():
-			folders = append(folders, file)
-		case want[file] == nil:
+		}
+		data, err := fs.ReadFile(root.FS(), file)
+		if err == nil && bytes.HasPrefix(data, []byte(folderHelperHeader)) {
 			stale = append(stale, file)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return false, err
 	}
 	for _, file := range stale {
-		if err := os.Remove(file); err != nil {
+		if err := root.Remove(filepath.FromSlash(file)); err != nil {
+			return false, err
+		}
+		if err := removeEmpty(root, path.Dir(file)); err != nil {
 			return false, err
 		}
 	}
-	slices.Reverse(folders)
-	for _, folder := range folders[:max(len(folders)-1, 0)] {
-		if entries, err := os.ReadDir(folder); err == nil && len(entries) == 0 {
-			if err := os.Remove(folder); err != nil {
-				return false, err
-			}
+	return len(stale) > 0, nil
+}
+
+// removeEmpty removes folder, a slash path in root, and then each folder above it, while it is empty.
+func removeEmpty(root *os.Root, folder string) error {
+	for ; folder != "."; folder = path.Dir(folder) {
+		if entries, err := fs.ReadDir(root.FS(), folder); err != nil || len(entries) > 0 {
+			return nil //nolint:nilerr // A folder it cannot read is not one it emptied.
+		}
+		if err := root.Remove(filepath.FromSlash(folder)); err != nil {
+			return err
 		}
 	}
-	return len(stale) > 0, nil
+	return nil
 }
