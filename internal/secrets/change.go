@@ -489,7 +489,7 @@ func addKey(rule *yaml.Node, recipient string) (bool, error) {
 		rule.Content = append(rule.Content, scalar("age"), &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{scalar(recipient)}})
 		return true, nil
 	case keys.Kind == yaml.ScalarNode && keys.Tag == "!!null":
-		*keys = yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{scalar(recipient)}}
+		*keys = yaml.Node{Kind: yaml.SequenceNode, Anchor: keys.Anchor, Content: []*yaml.Node{scalar(recipient)}}
 		return true, nil
 	case keys.Kind == yaml.SequenceNode:
 		if slices.ContainsFunc(keys.Content, func(key *yaml.Node) bool { return key.Value == recipient }) {

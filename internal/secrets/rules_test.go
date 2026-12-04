@@ -50,6 +50,9 @@ func TestAddRecipientKeepsTheRuleSOPSPicks(t *testing.T) {
 	if got, _, err := addRecipient([]byte("creation_rules:\n  - age:\n"), "NEW"); err != nil || string(got) != "creation_rules:\n  - age:\n      - NEW\n" {
 		t.Errorf("an empty age takes the key as a list: %q, %v", got, err)
 	}
+	if got, _, err := addRecipient([]byte("creation_rules:\n  - age: &keys\n  - path_regex: x\n    age: *keys\n"), "NEW"); err != nil || !strings.Contains(string(got), "age: &keys\n      - NEW\n") {
+		t.Errorf("an empty age with an anchor keeps it for the alias: %q, %v", got, err)
+	}
 	if _, _, err := addRecipient([]byte("creation_rules: {}\n"), "NEW"); err == nil || !strings.Contains(err.Error(), "list") {
 		t.Errorf("a rules mapping: %v", err)
 	}
