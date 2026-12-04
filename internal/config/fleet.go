@@ -47,9 +47,9 @@ func LoadFleet(home string) (Fleet, error) {
 		return Fleet{}, nil
 	}
 	var list Errors
-	plain, p := readPlain(path, &list)
-	p.repeatedKeys(plain)
-	top, p := resolveAnchors(plain, p)
+	// Read as written, without anchors or merge keys, so no setting hides behind an alias.
+	top, p := readPlain(path, &list)
+	p.repeatedKeys(top)
 	m, p := topMapping(top, p, []string{"id", "report", "extensions"})
 	var fleet Fleet
 	if id, ok := p.in("id").text(m["id"]); ok {
