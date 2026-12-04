@@ -3,6 +3,7 @@
 // It evaluates rig.ts and writes what its default export describes, and the files it loaded, to
 // standard output as JSON. Anything rig.ts prints goes to standard error.
 
+import { existsSync } from "node:fs";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 
 // Node loads its type stripper on first use, and the stripper needs the globals the loader
@@ -51,6 +52,9 @@ registerHooks({
     if (folderHelper.test(wanted) && wanted.startsWith(repo)) {
       if (new URL(".", wanted).href !== new URL(".", context.parentURL).href) {
         throw new Error(`aqt-rig: import $rig.ts only from the folder it is in, as ./$rig.ts, not ${specifier} from ${relative(context.parentURL)}`);
+      }
+      if (existsSync(new URL(wanted))) {
+        throw new Error(`aqt-rig: ${relative(wanted)} is a file of the repo, but $rig.ts is aqt-rig's name for the helpers of a folder; rename the file`);
       }
       return { url: wanted, format: "module", shortCircuit: true };
     }
