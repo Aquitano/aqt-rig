@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -146,4 +147,37 @@ func TestInitOnAnotherCheckoutKeepsTheProfileWhenAssigned(t *testing.T) {
 	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != f.repo || got.Profile != "desk" {
 		t.Errorf("machine.yaml after init on another checkout: %+v, %v", got, err)
 	}
+}
+
+// A hub's install script enrolls a machine that already has a checkout with init's flags alone:
+// init writes fleet.yaml and report.token, keeps the checkout machine.yaml remembers, and a flag
+// left out keeps what fleet.yaml has.
+func TestInitEnrollsAMachineAndKeepsItsCheckout(t *testing.T) {
+	f := setup(t)
+	remote := f.withRemote()
+	h := newHub(t)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+	f.write(f.dir, "token", "s3cret\n")
+
+	f.expect(0, "init", remote, "--id", "m-7f3a", "--report-url", h.endpoint, "--report-token-file", "token", "--no-timer")
+	if _, err := os.Stat(filepath.Join(f.home, ".dotfiles")); err == nil {
+		t.Error("init cloned a second checkout into ~/.dotfiles")
+	}
+	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: f.repo, Profile: "main"}) {
+		t.Errorf("machine.yaml after enrolling: %+v, %v", got, err)
+	}
+	if got := h.last(t, 1); got.header.Get("Authorization") != "Bearer s3cret" || reportOf(t, got.body).Machine.ID != "m-7f3a" {
+		t.Errorf("report after enrolling: %v", got.header)
+	}
+	if info, err := os.Stat(config.ReportTokenFile(f.home)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Errorf("report.token: %v, %v", info, err)
+	}
+
+	f.expect(0, "init", "--report-url", h.endpoint+"/v2", "--no-timer")
+	want := config.Fleet{ID: "m-7f3a", Report: &config.Report{URL: h.endpoint + "/v2"}}
+	if got, err := config.LoadFleet(f.home); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("fleet.yaml after a second init: %+v, %v; want %+v", got, err, want)
+	}
+
+	f.expect(2, "init", "--id", "my laptop", "--no-timer")
 }

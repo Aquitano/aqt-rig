@@ -31,6 +31,7 @@ import (
 func initCommand(sys *System, g *globals) *cobra.Command {
 	var profile string
 	var noTimer bool
+	var fleet fleetFlags
 	cmd := &cobra.Command{
 		Use:   "init [<git-url>]",
 		Short: "Set this machine up from the config repository and turn the timer on",
@@ -44,8 +45,14 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
+			if err := fleet.check(); err != nil {
+				return fail(ExitUsage, err)
+			}
 			m, remembered, err := g.initTarget(sys, args)
 			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			if err := fleet.save(sys, p); err != nil {
 				return fail(ExitFailed, err)
 			}
 			// init makes m.repo this machine's checkout, so it reports on it even when it failed.
@@ -73,6 +80,9 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
+	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in fleet.yaml (default: the one fleet.yaml has)")
+	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in fleet.yaml (default: the one fleet.yaml has)")
+	cmd.Flags().StringVar(&fleet.tokenFile, "report-token-file", "", "a file whose token the report sends, copied to report.token (default: the token there)")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		var missing *pflag.ValueRequiredError
 		if !errors.As(err, &missing) || missing.GetFlag().Name != "profile" {
@@ -81,6 +91,67 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		return g.profileNeedsName(sys)
 	})
 	return cmd
+}
+
+// fleetFlags are the settings init writes to fleet.yaml and report.token. A flag left out keeps
+// what the machine has.
+type fleetFlags struct {
+	id, reportURL, tokenFile string
+}
+
+// check refuses a value fleet.yaml would refuse, before init changes anything.
+func (f fleetFlags) check() error {
+	if f.id != "" {
+		if err := config.CheckID(f.id); err != nil {
+			return fmt.Errorf("--id: %w", err)
+		}
+	}
+	if f.reportURL != "" {
+		if err := config.CheckReportURL(f.reportURL); err != nil {
+			return fmt.Errorf("--report-url: %w", err)
+		}
+	}
+	return nil
+}
+
+// save writes the settings the flags give over those of fleet.yaml, which must have no problem,
+// so that init never drops a setting it was not given.
+func (f fleetFlags) save(sys *System, p printer) error {
+	var token []byte
+	if f.tokenFile != "" {
+		path := f.tokenFile
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(sys.Dir, path)
+		}
+		var err error
+		if token, err = os.ReadFile(path); err != nil {
+			return fmt.Errorf("read the report token: %w", err)
+		}
+	}
+	if f.id != "" || f.reportURL != "" {
+		fleet, err := config.LoadFleet(sys.Home)
+		if err != nil {
+			return err
+		}
+		if f.id != "" {
+			fleet.ID = f.id
+		}
+		if f.reportURL != "" {
+			fleet.Report = &config.Report{URL: f.reportURL}
+		}
+		if err := config.SaveFleet(sys.Home, fleet); err != nil {
+			return err
+		}
+		p.line(apply.OK, "fleet", "saved in "+config.FleetFile(sys.Home))
+	}
+	if token == nil {
+		return nil
+	}
+	if err := config.SaveReportToken(sys.Home, token); err != nil {
+		return err
+	}
+	p.line(apply.OK, "token", "saved in "+config.ReportTokenFile(sys.Home))
+	return nil
 }
 
 // profileNeedsName is the error of --profile without a name. It lists the profiles of the repo

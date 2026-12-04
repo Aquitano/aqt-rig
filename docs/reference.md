@@ -356,7 +356,7 @@ The `--repo PATH`, `--home PATH`, `--no-color`, and `--help` flags work on every
 | Command | What it does | Example |
 |---|---|---|
 | `new [<dir>]` | Writes [examples/config-repo-ts](../examples/config-repo-ts), or [examples/config-repo](../examples/config-repo) with `--config yaml`, into `<dir>` or the folder `init <git-url>` clones into, with the answers to its questions, and runs `git init` on `sync.branch`. Refuses non-empty folders, commits nothing, and ends with the commands to run next. | `aqt-rig new ~/.dotfiles --yes` |
-| `init [<git-url>] [--profile NAME] [--no-timer]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. Replaces what is in the way without asking, moving real files aside. Without `--profile` it takes the profile `machines.yaml` assigns, else the remembered one. Writes only `repo` and `profile` in `machine.yaml`. Without a default profile for the OS it asks at a terminal and otherwise lists the profiles. | `aqt-rig init --no-timer` |
+| `init [<git-url>] [--profile NAME] [--no-timer] [--id ID] [--report-url URL] [--report-token-file PATH]` | Clones if missing, writes `machine.yaml`, applies, and turns the timer on. `--id`, `--report-url` and `--report-token-file` write `fleet.yaml` and `report.token` first; a flag left out keeps what `fleet.yaml` has. Replaces what is in the way without asking, moving real files aside. Without `--profile` it takes the profile `machines.yaml` assigns, else the remembered one. Writes only `repo` and `profile` in `machine.yaml`. Without a default profile for the OS it asks at a terminal and otherwise lists the profiles. | `aqt-rig init --no-timer` |
 | `apply [--dry-run] [--overwrite <file>...]` | Runs install steps, links, skill links, after-link steps, then loads values and renders generated files. | `aqt-rig apply --dry-run` |
 | `diff [<file>] [--exit-code]` | Compares generated files with templates. Hides diffs for files using sensitive values. | `aqt-rig diff gitconfig` |
 | `sync [--dry-run] [--no-push]` | Commits own skills, pulls remote changes, pushes own skills, and applies. Dry runs only fetch. | `aqt-rig sync --dry-run` |
@@ -436,6 +436,8 @@ id: m-7f3a
 report:
   url: https://hub.tailnet.example/api/report   # https, or http only to localhost
 ```
+
+`aqt-rig init --id m-7f3a --report-url <url> --report-token-file <path>` writes both files for you, with the token in mode 600, and keeps the checkout a machine already has. A hub's install script should enroll a machine this way rather than write aqt-rig's files.
 
 A problem in `fleet.yaml`, such as an `http` URL to another machine or an `id` that is not valid, fails only the report: nothing is sent, every other command goes on, and the problem shows as the report's error in `aqt-rig status` and in `aqt-rig validate`.
 

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // Fleet is this machine's fleet.yaml: the id that names it in machines.yaml and in reports, and
@@ -45,16 +47,16 @@ func LoadFleet(home string) (Fleet, error) {
 	m, p := readMapping(path, &list, "id", "report")
 	var fleet Fleet
 	if id, ok := p.in("id").text(m["id"]); ok {
-		if validID(id) {
-			fleet.ID = id
+		if err := CheckID(id); err != nil {
+			p.in("id").add(m["id"], "%v", err)
 		} else {
-			p.in("id").add(m["id"], "%s is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores", id)
+			fleet.ID = id
 		}
 	}
 	if !absent(m["report"]) {
 		report := p.in("report").mapping(m["report"], "url")
 		if url, ok := p.in("report").in("url").text(report["url"]); ok {
-			if err := checkReportURL(url); err != nil {
+			if err := CheckReportURL(url); err != nil {
 				p.in("report").in("url").add(report["url"], "%v", err)
 			} else {
 				fleet.Report = &Report{URL: url}
@@ -69,9 +71,17 @@ func LoadFleet(home string) (Fleet, error) {
 	return fleet, nil
 }
 
-// checkReportURL allows https anywhere and http only to this machine, since the report carries a
+// CheckID allows 1 to 64 letters, digits, dots, dashes and underscores.
+func CheckID(id string) error {
+	if !validID(id) {
+		return fmt.Errorf("%s is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores", id)
+	}
+	return nil
+}
+
+// CheckReportURL allows https anywhere and http only to this machine, since the report carries a
 // token and the machine's state.
-func checkReportURL(raw string) error {
+func CheckReportURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("%s is not a URL such as https://hub.example/api/report", raw)
@@ -87,4 +97,36 @@ func checkReportURL(raw string) error {
 		return fmt.Errorf("%s is http to another machine; use https, or http only to localhost", raw)
 	}
 	return fmt.Errorf("%s is neither https nor http", raw)
+}
+
+// SaveFleet writes fleet.yaml.
+func SaveFleet(home string, fleet Fleet) error {
+	fields := map[string]any{}
+	if fleet.ID != "" {
+		fields["id"] = fleet.ID
+	}
+	if fleet.Report != nil {
+		fields["report"] = map[string]string{"url": fleet.Report.URL}
+	}
+	data, err := yaml.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return writePrivate(FleetFile(home), data)
+}
+
+// SaveReportToken writes the token a report sends.
+func SaveReportToken(home string, token []byte) error {
+	return writePrivate(ReportTokenFile(home), token)
+}
+
+// writePrivate writes a file only its owner may read, also when it was readable before.
+func writePrivate(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
