@@ -59,9 +59,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			// with the update.
 			env := sync.Env{Apply: m.applyEnv(sys, say), Machine: sys.Hostname}
 			env.Apply.Machine = remembered
-			if env.Apply.ID, err = machineID(sys.Home); err != nil {
-				return fail(ExitFailed, err)
-			}
+			env.Apply.ID = machineID(sys.Home)
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
@@ -214,10 +212,7 @@ func statusEnv(sys *System, repo string, remembered config.Machine, brief bool) 
 	if err != nil {
 		return status.Env{}, err
 	}
-	id, err := machineID(sys.Home)
-	if err != nil {
-		return status.Env{}, err
-	}
+	id := machineID(sys.Home)
 	m := machine{repo: repo, os: system, profile: remembered.Profile}
 	env := status.Env{
 		Home: sys.Home, Repo: repo, OS: system, Machine: sys.Hostname, ID: id, Version: sys.Version,

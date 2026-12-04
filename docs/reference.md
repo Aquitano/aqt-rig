@@ -259,7 +259,7 @@ base/config.yaml:6: link: ~/.editorconfig: editorconfg does not exist; did you m
 rig.yaml:8: sync: unknown key brnch; did you mean branch?
 ```
 
-`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, the problems of the `skills` block, a leftover `skill-profiles.json`, and ids and profiles in `machines.yaml` that are not valid. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, or with a mise shim that has no version of `varlock` for the repository, it says so and leaves the values and template variables unchecked, which is no problem. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
+`validate` runs no install check, no git, and no scheduler. It reports unknown keys, wrong types, missing fields, unknown OS and profile names, included folders, link sources, and templates that do not exist, template variables that nothing defines, the problems of the `skills` block, a leftover `skill-profiles.json`, ids and profiles in `machines.yaml` that are not valid, and the problems of `~/.config/aqt-rig/fleet.yaml`, named by its absolute path. With `varlock` on the tool path it also loads `.env.schema` and `.env.local` and reports values that break their types; without it, or with a mise shim that has no version of `varlock` for the repository, it says so and leaves the values and template variables unchecked, which is no problem. It exits 0 when it finds nothing and 1 otherwise. `--json` prints a list of `{"file", "line", "message"}` objects.
 
 ## Skills
 
@@ -436,6 +436,8 @@ id: m-7f3a
 report:
   url: https://hub.tailnet.example/api/report   # https, or http only to localhost
 ```
+
+A problem in `fleet.yaml`, such as an `http` URL to another machine or an `id` that is not valid, fails only the report: nothing is sent, every other command goes on, and the problem shows as the report's error in `aqt-rig status` and in `aqt-rig validate`.
 
 After every `sync`, `apply` and `upgrade` that is not a dry run, aqt-rig posts what `aqt-rig status --json` prints to that URL, with `Authorization: Bearer <token>`, `X-Aqt-Rig-Event` (`sync`, `apply` or `upgrade`) and `X-Aqt-Rig-Source` (`scheduled` for the timer, else `manual`). It reports a blocked sync and a config that does not load too. A report that fails, after 10 seconds or on an answer other than 2xx, prints `report   failed: <reason>`, shows on a `report` line in `aqt-rig status`, and changes no exit code; the next run reports again.
 

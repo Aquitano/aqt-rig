@@ -226,21 +226,18 @@ func machineAt(home, repo string, remembered config.Machine) (machine, error) {
 	if err != nil {
 		return machine{}, err
 	}
-	id, err := machineID(home)
-	if err != nil {
-		return machine{}, err
-	}
-	choice, err := config.ChooseProfile(remembered, id, repo, system)
+	choice, err := config.ChooseProfile(remembered, machineID(home), repo, system)
 	if err != nil {
 		return machine{}, err
 	}
 	return machine{repo: repo, profile: choice.Profile, source: choice.Source, os: system}, nil
 }
 
-// machineID is the id fleet.yaml gives this machine.
-func machineID(home string) (string, error) {
-	fleet, err := config.LoadFleet(home)
-	return fleet.ID, err
+// machineID is the id fleet.yaml gives this machine, or none when it is not valid. A problem in
+// fleet.yaml fails only the report, which says why.
+func machineID(home string) string {
+	fleet, _ := config.LoadFleet(home)
+	return fleet.ID
 }
 
 func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {

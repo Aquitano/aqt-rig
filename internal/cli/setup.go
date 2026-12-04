@@ -173,10 +173,7 @@ func setUp(ctx context.Context, sys *System, p printer, m *machine, remembered c
 	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
-	id, err := machineID(sys.Home)
-	if err != nil {
-		return apply.Report{}, err
-	}
+	id := machineID(sys.Home)
 	var assigned bool
 	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
 	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), id, *m, profile); err != nil {

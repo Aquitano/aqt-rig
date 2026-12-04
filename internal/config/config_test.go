@@ -260,6 +260,10 @@ func TestLoadFleet(t *testing.T) {
 			t.Errorf("%q: %v; want %s", text, err, problem)
 		}
 	}
+	write(t, home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n")
+	if fleet, err := config.LoadFleet(home); err == nil || !reflect.DeepEqual(fleet, config.Fleet{ID: "m-7f3a"}) {
+		t.Errorf("a bad URL beside a good id: %+v, %v; want the id alone and the problem", fleet, err)
+	}
 }
 
 func TestLoadRig(t *testing.T) {

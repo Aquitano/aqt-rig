@@ -34,7 +34,8 @@ func ReportTokenFile(home string) string {
 	return filepath.Join(home, ".config", "aqt-rig", "report.token")
 }
 
-// LoadFleet reads fleet.yaml. A missing file is an empty Fleet.
+// LoadFleet reads fleet.yaml. A missing file is an empty Fleet. A setting with a problem is left
+// out of the Fleet, and the error lists every problem.
 func LoadFleet(home string) (Fleet, error) {
 	path := FleetFile(home)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -44,24 +45,26 @@ func LoadFleet(home string) (Fleet, error) {
 	m, p := readMapping(path, &list, "id", "report")
 	var fleet Fleet
 	if id, ok := p.in("id").text(m["id"]); ok {
-		if !validID(id) {
+		if validID(id) {
+			fleet.ID = id
+		} else {
 			p.in("id").add(m["id"], "%s is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores", id)
 		}
-		fleet.ID = id
 	}
 	if !absent(m["report"]) {
 		report := p.in("report").mapping(m["report"], "url")
 		if url, ok := p.in("report").in("url").text(report["url"]); ok {
 			if err := checkReportURL(url); err != nil {
 				p.in("report").in("url").add(report["url"], "%v", err)
+			} else {
+				fleet.Report = &Report{URL: url}
 			}
-			fleet.Report = &Report{URL: url}
 		} else {
 			p.in("report").add(m["report"], "url is missing")
 		}
 	}
 	if len(list) > 0 {
-		return Fleet{}, list
+		return fleet, list
 	}
 	return fleet, nil
 }
