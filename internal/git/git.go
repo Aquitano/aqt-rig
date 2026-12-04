@@ -255,16 +255,46 @@ func (r Repo) InProgress(ctx context.Context) (Operation, error) {
 		{"CHERRY_PICK_HEAD", CherryPick},
 		{"REVERT_HEAD", Revert},
 	}
-	for _, m := range markers {
-		found, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", m.file)
-		if err != nil {
-			return NoOperation, err
-		}
-		if _, err := os.Lstat(found); err == nil {
+	names := make([]string, len(markers))
+	for i, m := range markers {
+		names[i] = m.file
+	}
+	paths, err := r.gitPaths(ctx, names)
+	if err != nil {
+		return NoOperation, err
+	}
+	for i, m := range markers {
+		if _, err := os.Lstat(paths[i]); err == nil {
 			return m.op, nil
 		}
 	}
 	return NoOperation, nil
+}
+
+// gitPaths is the absolute path git uses for each name, asked in one call. A checkout path with a
+// line break splits that call's output, and then each name is asked on its own.
+func (r Repo) gitPaths(ctx context.Context, names []string) ([]string, error) {
+	args := []string{"rev-parse", "--path-format=absolute"}
+	for _, name := range names {
+		args = append(args, "--git-path", name)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	if paths := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(paths) == len(names) {
+		for i := range paths {
+			paths[i] = strings.TrimSuffix(paths[i], "\r")
+		}
+		return paths, nil
+	}
+	paths := make([]string, len(names))
+	for i, name := range names {
+		if paths[i], err = r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name); err != nil {
+			return nil, err
+		}
+	}
+	return paths, nil
 }
 
 // Resolve turns a revision into a full commit hash.

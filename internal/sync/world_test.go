@@ -65,18 +65,27 @@ type machine struct {
 
 func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
 
-// isolateGit gives the test a git config of its own. Signing is required but impossible, as on
-// a timer without a key agent, so any commit sync makes proves it needs no key.
-func isolateGit(t *testing.T, dir string) {
-	t.Helper()
+// TestMain gives the package's tests one git config, set before any of them runs, since a test
+// that sets the environment cannot run in parallel. Signing is required but impossible, as on a
+// timer without a key agent, so any commit sync makes proves it needs no key.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "aqt-rig-sync-git-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
 	config := filepath.Join(dir, "gitconfig")
 	text := "[user]\n name = sim\n email = sim@example.test\n[init]\n defaultBranch = main\n[core]\n autocrlf = false\n fsmonitor = false\n" +
 		"[commit]\n gpgsign = true\n[gpg]\n program = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n[credential]\n helper =\n"
 	if err := os.WriteFile(config, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for name, value := range map[string]string{"GIT_CONFIG_GLOBAL": config, "GIT_CONFIG_NOSYSTEM": "1"} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+	m.Run()
 }
 
 // rigYAML is the world's rig.yaml with more sync settings: one profile, main, for this OS.
@@ -85,10 +94,11 @@ func rigYAML(sync string) string {
 	return fmt.Sprintf("sync:\n  branch: main\n%sprofiles: {main: {os: %s, include: [common]}}\nskills: {agents: {agents: {}}}\n", sync, system)
 }
 
+// setup makes a world in a folder of its own, so the test runs in parallel with the others.
 func setup(t *testing.T) *world {
 	t.Helper()
+	t.Parallel()
 	base := links.Canonical(t.TempDir())
-	isolateGit(t, base)
 	w := &world{t: t, base: base, remote: filepath.Join(base, "remote.git"), clock: time.Now()}
 	gitIn(t, base, "init", "-q", "--bare", "remote.git")
 	newMachine := func(name string) *machine {
