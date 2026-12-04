@@ -294,3 +294,79 @@ func snapshot(t *testing.T, root string) map[string]string {
 	}
 	return found
 }
+
+func TestALinkInsideAFolderThatBecomesALinkLeavesTheRepoFile(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "source")
+	symlink(t, filepath.Join(f.repo, "old-init.lua"), filepath.Join(f.home, "nvim", "init.lua"))
+	entries := f.plan([]links.Want{f.want("nvim", "nvim"), f.want("nvim/init.lua", "nvim/init.lua")}, nil, nil)
+	for _, r := range links.Execute(entries, true) {
+		if r.Failed() {
+			t.Errorf("%s: %v", r.Target, r.Err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(f.repo, "nvim", "init.lua")); err != nil || string(data) != "source" {
+		t.Errorf("the repo's nvim/init.lua = %q, %v; replacing the folder above the link must not reach it", data, err)
+	}
+}
+
+func TestALinkOfTheSameTextInTheRepoFolderIsNotTheLinkThePlanSaw(t *testing.T) {
+	f := setup(t)
+	symlink(t, "gone", filepath.Join(f.repo, "dir", "x"))
+	symlink(t, "gone", filepath.Join(f.home, "dir", "x"))
+	recorded := []state.Link{{Path: filepath.Join(f.home, "dir", "x"), Source: filepath.Join(f.repo, "a")}}
+	links.Execute(f.plan([]links.Want{f.want("dir", "dir"), f.want("dir/x", "a")}, nil, recorded), true)
+	if _, err := os.Lstat(filepath.Join(f.repo, "dir", "x")); err != nil {
+		t.Errorf("the repo's dir/x is gone: %v", err)
+	}
+}
+
+func TestAYesDoesNotCoverWhatAppearedAfterThePlan(t *testing.T) {
+	f := setup(t)
+	elsewhere := filepath.Join(t.TempDir(), "old")
+	f.file(t, elsewhere, "old")
+	path := filepath.Join(f.home, "x")
+	symlink(t, elsewhere, path)
+	entries := f.plan([]links.Want{f.want("x", "a")}, nil, nil)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.file(t, path, "saved while the question waited")
+	results := links.Execute(entries, true)
+	if data, _ := os.ReadFile(path); string(data) != "saved while the question waited" {
+		t.Errorf("~/x = %q; a file that appeared after the question stays in the way", data)
+	}
+	if r := results[0]; r.Action != links.InTheWay || r.Replaced || r.Found.Kind != links.RealFile {
+		t.Errorf("result = %+v, want a real file in the way, kept", r)
+	}
+}
+
+// InRepo follows links as the system does: through a folder link, with .. after the link, for a
+// relative path, and below folders that do not exist yet.
+func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "init")
+	symlink(t, filepath.Join(f.repo, "nvim"), filepath.Join(f.home, "nvim"))
+	f.file(t, filepath.Join(f.repo, "nvim", "sub", "x"), "x")
+	symlink(t, filepath.Join(f.repo, "nvim", "sub"), filepath.Join(f.home, "hop"))
+	symlink(t, "hop"+string(filepath.Separator)+"..", filepath.Join(f.home, "alias"))
+	sep := string(filepath.Separator)
+	t.Chdir(f.home)
+	for path, want := range map[string]bool{
+		filepath.Join(f.home, "nvim", "local.lua"):          true,
+		filepath.Join(f.home, "nvim", "new", "deep", "x"):   true,
+		f.home + sep + "nvim" + sep + ".." + sep + "x.conf": true,
+		"nvim" + sep + "local.lua":                          true,
+		filepath.Join(f.home, "alias", "x.conf"):            true,
+		filepath.Join(f.home, "x.conf"):                     false,
+		filepath.Join(f.home, "other", "x.conf"):            false,
+		"x.conf":                                            false,
+		f.repo:                                              true,
+		filepath.Dir(f.repo):                                true,
+		filepath.Join(f.home, "nvim"):                       false,
+	} {
+		if got := links.InRepo(path, f.repo); got != want {
+			t.Errorf("InRepo(%s) = %v, want %v", path, got, want)
+		}
+	}
+}

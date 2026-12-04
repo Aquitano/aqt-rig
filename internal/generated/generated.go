@@ -7,6 +7,8 @@
 package generated
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -71,13 +73,31 @@ func OutputName(target string) string {
 	return strings.Join(parts, "-")
 }
 
-// Files lists a plan's generated files.
+// Files lists a plan's generated files. Targets that would share an output name, such as
+// ~/.a/b and ~/a-b, each get a name of their own, since the name keys the stored base and
+// --overwrite.
 func Files(plan config.Plan) []File {
 	files := make([]File, 0, len(plan.Templates))
 	for _, t := range plan.Templates {
 		files = append(files, File{Target: t.Target, Name: OutputName(t.Target), Template: t.Path})
 	}
-	return files
+	// Again until no name is shared, since a suffixed name may be another target's plain name,
+	// with the round in the hash, since two targets may share a suffix.
+	for round := 0; ; round++ {
+		shared := map[string]int{}
+		for _, file := range files {
+			shared[file.Name]++
+		}
+		if len(shared) == len(files) {
+			return files
+		}
+		for i, file := range files {
+			if shared[file.Name] > 1 {
+				sum := sha256.Sum256(fmt.Appendf(nil, "%d:%s", round, file.Target))
+				files[i].Name += "-" + hex.EncodeToString(sum[:4])
+			}
+		}
+	}
 }
 
 // Outcome is what apply does, or would do, with one file.
@@ -142,7 +162,7 @@ func InTheWayOf(env Env, files []File) []links.Entry {
 	var found []links.Entry
 	for _, file := range files {
 		path := config.ExpandHome(file.Target, env.Home)
-		if f := links.Inspect(path, env.Repo, env.Recorded); inTheWay(f) {
+		if f := links.Inspect(path, env.Repo, env.Recorded); inTheWay(f) && !links.InRepo(path, env.Repo) {
 			found = append(found, links.Entry{Action: links.InTheWay, Target: file.Target, Path: path, Found: f})
 		}
 	}
@@ -161,7 +181,11 @@ func inspect(env Env, file File) (path string, found links.Found, blocked bool) 
 func Plan(env Env, files []File) []Outcome {
 	outcomes := make([]Outcome, 0, len(files))
 	for _, file := range files {
-		outcomes = append(outcomes, plan(env, file))
+		o := plan(env, file)
+		if (o.Write || o.State == InTheWay) && o.Err == nil && links.InRepo(config.ExpandHome(o.Target, env.Home), env.Repo) {
+			o.Write, o.Err = false, fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
+		}
+		outcomes = append(outcomes, o)
 	}
 	return outcomes
 }
@@ -376,7 +400,7 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 }
 
 // writeFile writes through a temporary file renamed into place; tests make it fail.
-var writeFile = state.WriteFile
+var writeFile = state.ReplaceFile
 
 // inTheWayError is something found in the way at write time that the yes did not cover.
 type inTheWayError struct{ found links.Found }
@@ -386,6 +410,9 @@ func (e *inTheWayError) Error() string { return e.found.String() + " is in the w
 func execute(env Env, o Outcome) (moved string, err error) {
 	if o.Write {
 		dest := config.ExpandHome(o.Target, env.Home)
+		if links.InRepo(dest, env.Repo) {
+			return "", fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
+		}
 		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) {
 			if !approved(env, dest, found) {
 				return "", &inTheWayError{found}

@@ -54,6 +54,38 @@ type Entry struct {
 	// Found is what is in the way, for InTheWay.
 	Found  Found
 	Backup string
+	// seen is what Plan found at Path. Execute acts only while the path still holds it.
+	seen seen
+	// changed marks a path that holds something else than Plan found, which no yes covers.
+	changed bool
+	repo    string
+}
+
+// seen is what holds a path: nothing, or one file, folder or link, with a link's text.
+type seen struct {
+	info fs.FileInfo
+	link string
+}
+
+func look(path string) seen {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return seen{}
+	}
+	s := seen{info: info}
+	if IsLink(info) {
+		s.link, _ = os.Readlink(path)
+	}
+	return s
+}
+
+// same says whether both are the same object, not merely one of the same kind: a file swapped
+// for another file, or the link of the same text in another folder, is something else.
+func (s seen) same(other seen) bool {
+	if s.info == nil || other.info == nil {
+		return s.info == nil && other.info == nil
+	}
+	return os.SameFile(s.info, other.info) && s.link == other.link
 }
 
 // Kind is what Inspect finds at a path.
@@ -142,6 +174,7 @@ func Plan(in Input) []Entry {
 	add := func(e Entry) {
 		if !planned[e.Path] {
 			planned[e.Path] = true
+			e.seen, e.repo = look(e.Path), repo
 			entries = append(entries, e)
 		}
 	}
@@ -245,7 +278,7 @@ var errSourceMissing = errors.New("source missing")
 func InTheWayOf(entries []Entry) []Entry {
 	var found []Entry
 	for _, e := range entries {
-		if e.Action == InTheWay {
+		if e.Action == InTheWay && Refused(e) == nil {
 			found = append(found, e)
 		}
 	}
@@ -257,7 +290,15 @@ func InTheWayOf(entries []Entry) []Entry {
 func Execute(entries []Entry, replace bool) []Result {
 	results := make([]Result, 0, len(entries))
 	for _, e := range entries {
+		e, ok := current(e)
+		if !ok {
+			continue
+		}
 		result := Result{Entry: e}
+		if result.Err = Refused(e); result.Err != nil {
+			results = append(results, result)
+			continue
+		}
 		switch e.Action {
 		case InPlace:
 		case SourceMissing:
@@ -267,7 +308,7 @@ func Execute(entries []Entry, replace bool) []Result {
 		case Relink:
 			result.Err = errors.Join(os.Remove(e.Path), link(e))
 		case InTheWay:
-			if !replace {
+			if !replace || e.changed {
 				break
 			}
 			if !Exists(e.Source) {
@@ -282,6 +323,40 @@ func Execute(entries []Entry, replace bool) []Result {
 		results = append(results, result)
 	}
 	return results
+}
+
+// current is the entry for what its path holds now. The plan is older than the question a person
+// answered, and an earlier entry may have replaced a folder above the path with a link, so a path
+// that changed gets a new decision: in place when it is the source itself, a new link when
+// nothing is there, and in the way, which no yes covers, for anything else. A removal of what
+// is no longer there is dropped.
+func current(e Entry) (Entry, bool) {
+	if e.Action == InPlace || e.Action == SourceMissing || look(e.Path).same(e.seen) {
+		return e, true
+	}
+	found := Found{Kind: Nothing}
+	if info, err := os.Lstat(e.Path); err == nil {
+		switch {
+		case IsLink(info):
+			found.Kind = OtherLink
+			found.Target, _ = Target(e.Path)
+		case info.IsDir():
+			found.Kind = RealFolder
+		default:
+			found.Kind = RealFile
+		}
+	}
+	switch {
+	case e.Action == RemoveDead || e.Action == RemoveStale:
+		return e, false
+	case sameFile(e.Path, e.Source):
+		e.Action = InPlace
+	case found.Kind == Nothing:
+		e.Action = Create
+	default:
+		e.Action, e.Found, e.changed = InTheWay, found, true
+	}
+	return e, true
 }
 
 // SetAside clears path of what was found there. A link is removed, never what it points to. A
@@ -326,6 +401,16 @@ func replaceWithLink(e Entry) (string, error) {
 		return "", errors.Join(err, os.Remove(staged))
 	}
 	return moved, nil
+}
+
+// Refused is why Execute makes no link for the entry: it is in the repo or holds it. No yes
+// changes that, so an entry in the way is refused too and never asked about. A dry run asks it
+// too, so it says what apply would do.
+func Refused(e Entry) error {
+	if (e.Action == Create || e.Action == Relink || e.Action == InTheWay) && InRepo(e.Path, e.repo) {
+		return fmt.Errorf("%s: %w", e.Target, ErrInRepo)
+	}
+	return nil
 }
 
 func link(e Entry) error {

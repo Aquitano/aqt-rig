@@ -338,3 +338,61 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 		t.Errorf("manifest: %v, %v", copied, err)
 	}
 }
+
+func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "profiles: {lin: {os: linux, include: [base]}, lin2: {os: linux, include: [base]}}\n")
+	write(t, root, "base/config.yaml", "link:\n  '~': a\n  ~/a/../..: a\n  /: a\n  ~/../other/x: a\n  /home/me/nvim/../x: a\ngenerate:\n  ~/..: t\n  ~/b/../t: t\n")
+	write(t, root, "base/a", "a\n")
+	write(t, root, "base/t", "t\n")
+	_, problems := config.Check(root)
+	var lines []string
+	for _, problem := range problems {
+		lines = append(lines, problem.Error())
+	}
+	text := strings.Join(lines, "\n")
+	for _, target := range []string{"link: ~:", "link: ~/a/../..:", "link: /:", "generate: ~/..:"} {
+		if strings.Count(text, target+" is the home folder or a folder above it") != 1 {
+			t.Errorf("want one problem for %s, got:\n%s", target, text)
+		}
+	}
+	if strings.Contains(text, "~/../other/x") {
+		t.Errorf("a target beside the home folder is the owner's choice, got:\n%s", text)
+	}
+	for _, target := range []string{"link: /home/me/nvim/../x:", "generate: ~/b/../t:"} {
+		if strings.Count(text, target+" names .. after a name") != 1 {
+			t.Errorf("want one problem for %s, got:\n%s", target, text)
+		}
+	}
+}
+
+func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "profiles: {lin: {os: linux, include: [base, pc]}, mac: {os: mac, include: [base, pc]}}\n")
+	write(t, root, "base/config.yaml", "link: {~/.config/nvim: nvim, ~/\u212a: k}\n")
+	write(t, root, "base/k/init.lua", "-- k\n")
+	write(t, root, "base/nvim/Init.lua", "-- init\n")
+	write(t, root, "pc/config.yaml", "link:\n  ~/.config/nvim/local.lua: local.lua\n  ~/.config/nvim/Init.lua: ../base/nvim/Init.lua\n  ~/\u212a/init.lua: ../base/k/init.lua\ngenerate:\n  ~/.config/NVIM/gen.lua: gen.lua\n")
+	write(t, root, "pc/local.lua", "-- local\n")
+	write(t, root, "pc/gen.lua", "-- gen\n")
+	_, problems := config.Check(root)
+	var lines []string
+	for _, problem := range problems {
+		lines = append(lines, problem.Error())
+	}
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{
+		"config.yaml:2: link: ~/.config/nvim/local.lua: is inside ~/.config/nvim, which links into the repo",
+		"config.yaml:6: generate: ~/.config/NVIM/gen.lua: is inside ~/.config/nvim, which links into the repo",
+	} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("want one %q, got:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Init.lua") || strings.Contains(text, "\u212a") {
+		t.Errorf("a link to the file the folder link already reaches changes nothing, got:\n%s", text)
+	}
+	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "is inside ~/.config/nvim") {
+		t.Errorf("Load = %v; apply refuses the plan too", err)
+	}
+}
