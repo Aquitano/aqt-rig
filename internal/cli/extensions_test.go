@@ -1,0 +1,138 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// recorder appends the event, and the sync state and reason it reads, to events.log in the home
+// folder.
+const recorder = `import { appendFileSync } from "node:fs";
+import { readEvent } from "../../.rig/aqt-rig.ts";
+
+const { event, status } = await readEvent();
+appendFileSync(process.env.HOME + "/events.log", [event, status.sync.state, status.sync.reason?.code].join(" ").trim() + "\n");
+`
+
+// tsRepo is a TypeScript repo from new, committed with the extensions given by name and source,
+// and pushed to a bare remote. It needs mise and Node, so the test runs only with
+// AQT_RIG_TEST_NODE=1.
+func tsRepo(t *testing.T, runtimeInstall string, extensions ...string) (*fixture, string) {
+	t.Helper()
+	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run extensions with Node through mise")
+	}
+	f := setup(t)
+	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+		f.env[name] = os.Getenv(name)
+	}
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none", "--runtime-install", runtimeInstall)
+	for i := 0; i+1 < len(extensions); i += 2 {
+		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
+	}
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = false\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	f.git(dir, "add", "-A")
+	f.git(dir, "commit", "-qm", "feat: config with extensions")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	f.git(dir, "init", "-q", "--bare", "-b", "main", remote)
+	f.git(dir, "remote", "add", "origin", remote)
+	f.git(dir, "push", "-q", "-u", "origin", "main")
+	return f, dir
+}
+
+func (f *fixture) events() string {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.home, "events.log"))
+	if err != nil && !os.IsNotExist(err) {
+		f.t.Fatal(err)
+	}
+	return string(data)
+}
+
+type extensionsJSON struct {
+	Extensions struct {
+		Commit string `json:"commit"`
+		Failed []struct {
+			Name  string `json:"name"`
+			Event string `json:"event"`
+			Error string `json:"error"`
+		} `json:"failed"`
+	} `json:"extensions"`
+}
+
+func (f *fixture) extensionsStatus(repo string) extensionsJSON {
+	f.t.Helper()
+	var s extensionsJSON
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", repo, "status", "--json")), &s); err != nil {
+		f.t.Fatal(err)
+	}
+	return s
+}
+
+// An extension runs after a sync that ends ok, one that stops blocked, and one whose config does
+// not load, and reads the status each ended with.
+func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
+	f, dir := tsRepo(t, "never", "record", recorder)
+	f.expect(0, "--repo", dir, "sync")
+	f.git(dir, "checkout", "-q", "-b", "wip")
+	f.expect(3, "--repo", dir, "sync")
+	f.git(dir, "checkout", "-q", "main")
+	f.write(dir, "rig.lock.yaml", "not: [a lock file\n")
+	f.git(dir, "commit", "-qam", "break the lock file")
+	f.expect(1, "--repo", dir, "sync")
+	if got, want := f.events(), "sync ok\nsync blocked not-on-branch\nsync error config-invalid\n"; got != want {
+		t.Errorf("events.log = %q, want %q", got, want)
+	}
+}
+
+// A failing extension changes no exit code, shows in status until it runs without failing, and an
+// aqt-rig an extension starts runs no extensions.
+func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
+	f, dir := tsRepo(t, "never", "fail", "throw new Error(\"boom\");\n", "record", recorder)
+	out := f.expect(0, "--repo", dir, "apply")
+	if !strings.Contains(out, "extension fail failed: exit status 1: Error: boom") {
+		t.Errorf("apply with a failing extension:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension fail failed after apply, just now: exit status 1: Error: boom") {
+		t.Errorf("status after a failing extension:\n%s", out)
+	}
+	if s := f.extensionsStatus(dir); len(s.Extensions.Failed) != 1 || s.Extensions.Failed[0].Name != "fail" || s.Extensions.Failed[0].Event != "apply" {
+		t.Errorf("status --json after a failing extension: %+v", s.Extensions)
+	}
+
+	f.env["AQT_RIG_EVENT"] = "apply"
+	f.expect(0, "--repo", dir, "apply")
+	delete(f.env, "AQT_RIG_EVENT")
+	if got := f.events(); got != "apply never\n" {
+		t.Errorf("events.log after a nested apply = %q, want only the first apply", got)
+	}
+
+	f.write(dir, "extensions/fail/index.ts", "console.log(\"fixed\");\n")
+	f.git(dir, "commit", "-qam", "fix the extension")
+	f.expect(0, "--repo", dir, "apply")
+	if out := f.expect(0, "--repo", dir, "status"); strings.Contains(out, "extension") {
+		t.Errorf("status after the extension ran without failing:\n%s", out)
+	}
+}
+
+// With runtime.install: never and the runtime missing, every extension fails with the reason and
+// no Node runs.
+func TestAMissingRuntimeFailsTheExtensionsWithoutRunningNode(t *testing.T) {
+	f, dir := tsRepo(t, "never", "record", recorder)
+	f.env["MISE_DATA_DIR"] = t.TempDir()
+	f.expect(0, "--repo", dir, "apply")
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran without its runtime: %q", got)
+	}
+	s := f.extensionsStatus(dir)
+	if len(s.Extensions.Failed) != 1 || !strings.Contains(s.Extensions.Failed[0].Error, "node@26.14.0 is not installed") {
+		t.Errorf("status --json: %+v", s.Extensions)
+	}
+}

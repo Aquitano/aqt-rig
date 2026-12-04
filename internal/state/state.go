@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/report"
 )
 
 // State is the remembered result of earlier runs.
@@ -24,6 +26,24 @@ type State struct {
 	Skills *SkillLayout `json:"skills,omitempty"`
 	// Report is the last attempt to send the status to the URL fleet.yaml names.
 	Report *ReportResult `json:"report,omitempty"`
+	// Extensions is the install of the repo's extensions, which is nil when none is installed.
+	Extensions *Extensions `json:"extensions,omitempty"`
+}
+
+// Extensions is the commit whose extensions are installed, the runtime its rig.yaml names, and
+// the extensions that failed in their last run.
+type Extensions struct {
+	Commit  string             `json:"commit"`
+	Runtime config.Runtime     `json:"runtime"`
+	Failed  []ExtensionFailure `json:"failed,omitempty"`
+}
+
+// ExtensionFailure is an extension whose last run failed, after which command, and why.
+type ExtensionFailure struct {
+	Name  string       `json:"name"`
+	Event report.Event `json:"event"`
+	Error string       `json:"error"`
+	At    time.Time    `json:"at"`
 }
 
 // ReportResult is when a report was sent, and why it failed; Error is empty when it arrived.

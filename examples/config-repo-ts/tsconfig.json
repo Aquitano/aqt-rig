@@ -11,5 +11,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["**/rig.ts", ".rig/aqt-rig.ts"]
+  "include": ["**/rig.ts", ".rig/aqt-rig.ts", "extensions/**/*.ts"]
 }

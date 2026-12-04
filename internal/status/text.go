@@ -31,6 +31,9 @@ func Text(w io.Writer, s Status, home, user string, now time.Time) {
 	if s.Report.Error != "" {
 		t.line("report", fmt.Sprintf("failed, %s: %s", t.ago(s.Report.At), s.Report.Error))
 	}
+	if line := t.extensions(s.Extensions.Failed); line != "" {
+		t.line("extension", line)
+	}
 	t.line("logs", t.path(s.Logs.Sync))
 }
 
@@ -170,6 +173,22 @@ func (t text) waiting(w Waiting, noCommit bool) {
 	if noCommit {
 		t.more("sync commits nothing before the first commit, which is yours")
 	}
+}
+
+// extensions says which extensions failed in their last run, and why when only one did.
+func (t text) extensions(failed []ExtensionFailure) string {
+	switch len(failed) {
+	case 0:
+		return ""
+	case 1:
+		f := failed[0]
+		return fmt.Sprintf("%s failed after %s, %s: %s", f.Name, f.Event, t.ago(&f.At), f.Error)
+	}
+	var failedNames []string
+	for _, f := range failed {
+		failedNames = append(failedNames, f.Name)
+	}
+	return fmt.Sprintf("%s failed after %s, %s; status --json says why", names.List(failedNames), failed[0].Event, t.ago(&failed[0].At))
 }
 
 func pick(first bool, a, b string) string {
