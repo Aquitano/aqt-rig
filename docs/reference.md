@@ -104,7 +104,7 @@ A repository in YAML, [examples/config-repo](../examples/config-repo), has no `r
 
 ## Profiles in TypeScript
 
-`rig.ts` exports the profiles, and each profile uses modules. A module is what one folder asks of a machine; `module(import.meta, ...)` makes its paths relative to the folder of its file, and `use` lists modules it builds on. Import the helpers from `./$rig.ts`, which types each `link` and `generate` source as a file or folder of that folder, so `tsc` reports a misspelt source; `aqt-rig build` writes those types, and `tsconfig.json` finds them through `rootDirs`. Define a set of links or a block of `vars` once and use it in several places with plain TypeScript:
+`rig.ts` exports the profiles, and each profile uses modules. A module is what one folder asks of a machine; `module(import.meta, ...)` makes its paths relative to the folder of its file, and `use` lists modules it builds on. Import the helpers from `./$rig.ts`, which types each `link` and `generate` source as a file or folder of that folder, so `tsc` reports a misspelt source or a template that moved. A file git ignores, such as `.env.local`, is no source, since a link to it works on one machine only. `aqt-rig build` writes those types, and `tsconfig.json` finds them through `"rootDirs": [".", ".rig/types"]`, which `validate` reports when it is missing. A computed source such as `name + ".conf"` is a type error; write `(name + ".conf") as Source`, with `type Source` imported from `./$rig.ts`, and `validate` checks that it exists. Define a set of links or a block of `vars` once and use it in several places with plain TypeScript:
 
 ```ts
 // rig.ts
@@ -171,7 +171,7 @@ The price is a runtime on every machine. The timer's sync builds the lock file w
 
 To switch to `local`: set `lock: local`, run `git rm rig.lock.yaml`, drop the line from `.gitattributes`, run `aqt-rig build`, and commit. To switch back: set `lock: committed`, run `aqt-rig build`, add `rig.lock.yaml merge=aqt-rig-lock` to `.gitattributes`, and commit them with `rig.lock.yaml`; `build`, `init` and `apply` remove the `.rig/rig.lock.yaml` that is left on each machine.
 
-`.rig/aqt-rig.ts` is not committed; `rig.ts` runs with the helpers built into `aqt-rig`. `new`, `init`, `build` and `apply` write the file for an editor and `tsc`. In the config repository's CI, run `aqt-rig build --check`, then `aqt-rig build` (which writes the file) before `tsc --noEmit`.
+`.rig/aqt-rig.ts` and `.rig/types/` are not committed; `rig.ts` runs with the helpers built into `aqt-rig`. `new`, `init`, `build` and `apply` write them for an editor and `tsc`, so after you add a file or a folder, run `aqt-rig build` before `tsc`. In the config repository's CI, run `aqt-rig build --check`, then `aqt-rig build` (which writes them) before `tsc --noEmit`.
 
 ## `rig.yaml`
 
