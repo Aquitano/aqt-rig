@@ -1,0 +1,120 @@
+
+/** What aqt-rig status --json prints. Generated from the Go types in internal/status. */
+export interface Status {
+  readonly schema_version: number;
+  readonly machine: {
+    readonly name: string;
+    readonly id: string;
+    readonly profile: string;
+    readonly profile_source: "assigned" | "remembered" | "legacy" | "default" | "";
+    readonly os: "linux" | "mac" | "windows";
+    readonly aqt_rig_version: string;
+  };
+  readonly repo: {
+    readonly path: string;
+    readonly branch: string;
+    readonly upstream: string;
+    readonly local_only: boolean;
+    readonly head: string;
+    readonly unpushed: number;
+    readonly behind: number;
+    readonly unpushed_own_skills_only: boolean;
+    readonly error?: string;
+  };
+  readonly sync: {
+    readonly state: "ok" | "offline" | "conflict" | "blocked" | "push-failed" | "error" | "never";
+    readonly last_attempt_at: string | null;
+    readonly last_ok_at: string | null;
+    readonly first_attempt_at: string | null;
+    readonly push_failing_since: string | null;
+    readonly held_since: string | null;
+    readonly interval_seconds: number;
+    readonly reason: {
+      readonly code: "not-on-branch" | "detached-head" | "no-upstream" | "operation-in-progress" | "fetch-failed" | "conflict" | "update-refused" | "push-failed" | "unfinished" | "config-invalid" | "profile-unknown" | "unexpected";
+      readonly message: string;
+      readonly files?: readonly string[];
+    } | null;
+    readonly committed: readonly {
+      readonly skill: string;
+      readonly hash: string;
+    }[] | null;
+    readonly pushed: number;
+    readonly held: number;
+    readonly hint?: string;
+  };
+  readonly waiting: {
+    readonly copied_skills: number;
+    readonly own_skills_quiet: number;
+    readonly own_skills_staged: number;
+    readonly outside_skills: number;
+    readonly own_skills_ready: readonly string[] | null;
+    readonly files: readonly {
+      readonly path: string;
+      readonly why: "copied-skill" | "quiet" | "staged" | "outside-skills";
+    }[] | null;
+    readonly hint?: string;
+    readonly error?: string;
+  };
+  readonly apply: {
+    readonly state: "ok" | "failed" | "held-back" | "error" | "never";
+    readonly at: string | null;
+    readonly unattended: boolean;
+    readonly head: string;
+    readonly failed: readonly string[] | null;
+    readonly held_back: readonly string[] | null;
+    readonly in_the_way: readonly string[] | null;
+    readonly error?: string;
+    readonly stale?: string;
+  };
+  readonly files: {
+    readonly differ: readonly {
+      readonly name: string;
+      readonly path: string;
+      readonly difference: "differs" | "not-generated" | "waits-for-values" | "cannot-render" | "unreadable" | "in-the-way";
+    }[] | null;
+    readonly error?: string;
+  };
+  readonly lock?: string;
+  readonly skills: {
+    readonly agents: readonly {
+      readonly name: string;
+      readonly dir: string;
+      readonly linked: number;
+      readonly not_linked: readonly {
+        readonly skill: string;
+        readonly why: "command-missing" | "in-the-way" | "not-linked-yet";
+        readonly command?: string;
+      }[] | null;
+      readonly blocked: boolean;
+    }[] | null;
+    readonly error?: string;
+  };
+  readonly upgrade: {
+    readonly state: "ok" | "failed" | "never";
+    readonly at: string | null;
+    readonly failed: readonly string[] | null;
+    readonly managers: readonly {
+      readonly manager: string;
+      readonly outcome: "ran" | "skipped" | "failed";
+      readonly message?: string;
+      readonly changed?: readonly {
+        readonly tool: string;
+        readonly from: string;
+        readonly to: string;
+      }[];
+    }[] | null;
+    readonly error?: string;
+  };
+  readonly timer: {
+    readonly state: "on" | "outdated" | "off" | "unknown";
+    readonly linger?: boolean;
+    readonly error?: string;
+  };
+  readonly report: {
+    readonly at: string | null;
+    readonly error: string;
+  };
+  readonly logs: {
+    readonly sync: string;
+  };
+}
