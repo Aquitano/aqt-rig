@@ -424,7 +424,7 @@ timer     on; runs only while you are logged in; to run it at boot: sudo loginct
 aqt-rig: sync stopped, conflict in common/agents/skills/review/SKILL.md; run aqt-rig status
 ```
 
-Add `aqt-rig status --brief` to your shell login profile or run it at agent session start. `aqt-rig status --json` prints full state as JSON with `schema_version` and `snake_case` keys.
+Add `aqt-rig status --brief` to your shell login profile or run it at agent session start. `aqt-rig status --json` prints full state as JSON with `schema_version` and `snake_case` keys. Among them, `machine.id` and `machine.profile_source` (`assigned`, `remembered`, `legacy` or `default`) say which profile the machine uses and why, `machine.aqt_rig_version` is the running version, and `apply.in_the_way` lists the paths the last apply left in the way, such as a real file where an assigned profile links.
 
 ## Recovery
 

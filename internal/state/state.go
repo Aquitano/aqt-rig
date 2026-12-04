@@ -58,6 +58,8 @@ type ApplyResult struct {
 	HeldBack []string `json:"held_back,omitempty"`
 	// Waiting names the generated files that wait for values, which no commit may bring.
 	Waiting []string `json:"waiting,omitempty"`
+	// InTheWay lists the absolute paths of links and generated files the run left in the way.
+	InTheWay []string `json:"in_the_way,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
 	// Stale is why an unattended apply held back on a committed rig.lock.yaml that is stale, as

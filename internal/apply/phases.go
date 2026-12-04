@@ -54,8 +54,13 @@ func (r *run) generated() {
 		if o.Err != nil {
 			level, text = Fail, fmt.Sprintf("%s: %v", text, o.Err)
 		}
-		if o.State == generated.NeedsValues {
+		switch o.State {
+		case generated.NeedsValues:
 			r.report.Waiting = append(r.report.Waiting, o.Name)
+		case generated.InTheWay:
+			r.report.InTheWay = append(r.report.InTheWay, config.ExpandHome(o.Target, r.env.Home))
+		case generated.Created, generated.InStep, generated.Updated, generated.AppEdited, generated.Merged, generated.Waiting,
+			generated.Overwritten, generated.BrokenLive, generated.Unreadable, generated.BrokenTemplate:
 		}
 		r.print(level, "file", o.Name+": "+text)
 		if level == Fail {

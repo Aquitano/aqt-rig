@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
@@ -24,7 +25,7 @@ func ago(d time.Duration) *time.Time {
 func full() status.Status {
 	return status.Status{
 		SchemaVersion: status.SchemaVersion,
-		Machine:       status.Machine{Name: "pc", Profile: "win", OS: "windows"},
+		Machine:       status.Machine{Name: "pc", ID: "m-7f3a", Profile: "win", ProfileSource: config.ProfileAssigned, OS: "windows", AqtRigVersion: "0.3.0"},
 		Repo: status.Repo{
 			Path: "/home/me/.dotfiles", Branch: "main", Upstream: "refs/remotes/origin/main", Head: strings.Repeat("a", 40),
 			Unpushed: 5, Behind: 1, UnpushedOwnSkillsOnly: true, Error: "e",
@@ -40,7 +41,7 @@ func full() status.Status {
 		},
 		Apply: status.Apply{
 			State: status.ApplyFailed, At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
-			Failed: []string{"mise"}, HeldBack: []string{"x"}, Error: "e",
+			Failed: []string{"mise"}, HeldBack: []string{"x"}, InTheWay: []string{"/home/me/.toolrc"}, Error: "e",
 		},
 		Files:  status.Files{Differ: []status.FileDifference{{Name: "npmrc", Path: "/home/me/.npmrc", Difference: status.Differs}}, Error: "e"},
 		Skills: status.Skills{Agents: []status.Agent{{Name: "claude", Dir: "/d", Linked: 1, NotLinked: []status.NotLinked{{Skill: "atlas", Why: status.CommandMissing, Command: "atlas"}}, Blocked: true}}, Error: "e"},
@@ -82,10 +83,10 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 	got := keys("", decoded)
 	slices.Sort(got)
 	want := []string{
-		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.state", "apply.unattended",
+		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended",
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
-		"machine", "machine.name", "machine.os", "machine.profile",
+		"machine", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",
 		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.local_only", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
 		"schema_version",
 		"skills", "skills.agents", "skills.agents.blocked", "skills.agents.dir", "skills.agents.linked", "skills.agents.name",

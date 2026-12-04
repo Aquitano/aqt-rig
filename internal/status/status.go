@@ -41,9 +41,15 @@ type Status struct {
 }
 
 type Machine struct {
-	Name    string    `json:"name"`
-	Profile string    `json:"profile"`
-	OS      config.OS `json:"os"`
+	Name string `json:"name"`
+	// ID names the machine in machines.yaml and in reports; it is empty when machine.yaml sets none.
+	ID      string `json:"id"`
+	Profile string `json:"profile"`
+	// ProfileSource is where the profile came from, empty when none could be chosen.
+	ProfileSource config.ProfileSource `json:"profile_source"`
+	OS            config.OS            `json:"os"`
+	// AqtRigVersion is what aqt-rig --version prints.
+	AqtRigVersion string `json:"aqt_rig_version"`
 }
 
 type Repo struct {
@@ -120,7 +126,10 @@ type Apply struct {
 	Head       string     `json:"head"`
 	Failed     []string   `json:"failed"`
 	HeldBack   []string   `json:"held_back"`
-	Error      string     `json:"error,omitempty"`
+	// InTheWay lists the absolute paths of links and generated files the apply left in the way,
+	// which only a person at a terminal replaces.
+	InTheWay []string `json:"in_the_way"`
+	Error    string   `json:"error,omitempty"`
 	// Stale is why an unattended apply held back on a committed, stale rig.lock.yaml.
 	Stale string `json:"stale,omitempty"`
 }
@@ -241,13 +250,16 @@ type Env struct {
 	Profile string
 	// ProfileError is why no profile could be chosen; Profile is then the one machine.yaml
 	// remembers, and the files part says why.
-	ProfileError string
-	Machine      string
-	Getenv       func(string) string
-	Environ      []string
-	Now          func() time.Time
-	Upgrades     Upgrades
-	Scheduler    Scheduler
+	ProfileError  string
+	ProfileSource config.ProfileSource
+	ID            string
+	Version       string
+	Machine       string
+	Getenv        func(string) string
+	Environ       []string
+	Now           func() time.Time
+	Upgrades      Upgrades
+	Scheduler     Scheduler
 	// Brief leaves out the generated files, which the one-line status never shows, so a login
 	// shell neither renders templates nor decrypts secrets.
 	Brief bool
@@ -272,7 +284,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	}
 	s := Status{
 		SchemaVersion: SchemaVersion,
-		Machine:       Machine{Name: env.Machine, Profile: env.Profile, OS: env.OS},
+		Machine:       Machine{Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS, AqtRigVersion: env.Version},
 		Sync:          collectSync(st.Sync, rig, env.Repo),
 		Apply:         collectApply(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
@@ -363,7 +375,7 @@ func collectApply(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
-	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), Error: last.Error, Stale: last.Stale}
+	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, Error: last.Error, Stale: last.Stale}
 	switch {
 	case last.Error != "":
 		a.State = ApplyError

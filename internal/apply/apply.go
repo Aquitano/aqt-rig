@@ -80,6 +80,8 @@ type Report struct {
 	HeldBack []string
 	// Waiting names the generated files that wait for values.
 	Waiting []string
+	// InTheWay lists the absolute paths of links and generated files left in the way.
+	InTheWay []string
 	// Stale is why an unattended run held back on a lock file that is not fresh: a committed one
 	// that is stale, or a local one it could not build.
 	Stale string
@@ -131,7 +133,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	result := &state.ApplyResult{
 		At: env.Now(), Unattended: opts.Unattended, Head: r.head,
-		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, Stale: r.report.Stale,
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay, Stale: r.report.Stale,
 	}
 	if err != nil {
 		result.Error = err.Error()

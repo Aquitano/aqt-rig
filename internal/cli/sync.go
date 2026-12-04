@@ -204,7 +204,7 @@ func statusEnv(sys *System, repo string, remembered config.Machine, brief bool) 
 	}
 	m := machine{repo: repo, os: system, profile: remembered.Profile}
 	env := status.Env{
-		Home: sys.Home, Repo: repo, OS: system, Machine: sys.Hostname,
+		Home: sys.Home, Repo: repo, OS: system, Machine: sys.Hostname, ID: remembered.ID, Version: sys.Version,
 		Getenv: sys.Getenv, Environ: sys.Environ, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)}, Brief: brief,
 	}
 	if choice, err := config.ChooseProfile(remembered, repo, system); err != nil {
@@ -212,7 +212,7 @@ func statusEnv(sys *System, repo string, remembered config.Machine, brief bool) 
 	} else {
 		m.profile, m.source = choice.Profile, choice.Source
 	}
-	env.Profile = m.profile
+	env.Profile, env.ProfileSource = m.profile, m.source
 	// The login line never shows the timer, so it does not wait for the scheduler.
 	if s, err := scheduler(sys, m); err == nil && !brief {
 		job := scheduledJob{Scheduler: s}

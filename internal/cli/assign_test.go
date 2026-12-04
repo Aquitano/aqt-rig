@@ -30,7 +30,8 @@ default: {%[1]s: main}
 }
 
 // The hub assigns a profile by pushing machines.yaml. The machine's next sync takes it in and
-// applies it unattended, which replaces nothing in the way, and machine.yaml keeps its profile.
+// applies it unattended, which replaces nothing in the way and names it in status, and
+// machine.yaml keeps its profile.
 func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
@@ -61,6 +62,25 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	}
 	if got, err := config.LoadMachine(f.home); err != nil || got.Profile != "main" {
 		t.Errorf("machine.yaml: %+v, %v", got, err)
+	}
+	var assigned struct {
+		Machine struct {
+			ID            string `json:"id"`
+			Profile       string `json:"profile"`
+			ProfileSource string `json:"profile_source"`
+			Version       string `json:"aqt_rig_version"`
+		} `json:"machine"`
+		Apply struct {
+			InTheWay []string `json:"in_the_way"`
+		} `json:"apply"`
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &assigned); err != nil {
+		t.Fatal(err)
+	}
+	m := assigned.Machine
+	if m.ID != "m-7f3a" || m.Profile != "lab" || m.ProfileSource != "assigned" || m.Version != "1.2.3" ||
+		!reflect.DeepEqual(assigned.Apply.InTheWay, []string{filepath.Join(f.home, ".toolrc")}) {
+		t.Errorf("status --json after the assignment: %+v", assigned)
 	}
 
 	f.write(hub, "machines.yaml", "m-7f3a: lba\n")
