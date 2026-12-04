@@ -46,11 +46,12 @@ export interface Status {
     readonly copied_skills: number;
     readonly own_skills_quiet: number;
     readonly own_skills_staged: number;
+    readonly own_skills_nested_repo: number;
     readonly outside_skills: number;
     readonly own_skills_ready: readonly string[] | null;
     readonly files: readonly {
       readonly path: string;
-      readonly why: "copied-skill" | "quiet" | "staged" | "outside-skills";
+      readonly why: "copied-skill" | "quiet" | "staged" | "outside-skills" | "nested-repo";
     }[] | null;
     readonly hint?: string;
     readonly error?: string;
