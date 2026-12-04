@@ -313,3 +313,26 @@ func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
 		t.Errorf("report without a status: %v\n%s", err, data)
 	}
 }
+
+// init reports even when machine.yaml cannot be read once it is done, here because the profile
+// links a broken file over it: the hub learns which machine it is and why.
+func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/config.yaml", "generate: {~/.npmrc: npmrc.template, ~/.gitconfig: gitconfig.template}\nlink: {~/.config/aqt-rig/machine.yaml: machine.yaml}\n")
+	f.write(f.repo, "base/machine.yaml", "repo: [\n")
+	f.committed()
+	h := newHub(t)
+	f.reportingTo(h)
+
+	f.run("init", "--no-timer")
+	var body struct {
+		Machine struct {
+			ID string `json:"id"`
+		} `json:"machine"`
+		Error string `json:"error"`
+	}
+	data := h.last(t, 1).body
+	if err := json.Unmarshal(data, &body); err != nil || body.Machine.ID != "m-7f3a" || !strings.Contains(body.Error, "machine.yaml") {
+		t.Errorf("init report with an unreadable machine.yaml: %v\n%s", err, data)
+	}
+}
