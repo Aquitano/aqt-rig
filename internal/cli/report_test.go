@@ -71,6 +71,9 @@ type reportBody struct {
 			Code string `json:"code"`
 		} `json:"reason"`
 	} `json:"sync"`
+	Apply struct {
+		Error string `json:"error"`
+	} `json:"apply"`
 	Files struct {
 		Error string `json:"error"`
 	} `json:"files"`
@@ -152,6 +155,22 @@ func TestASyncThatFindsNoRepoStillReports(t *testing.T) {
 	f.expect(1, "sync")
 	if body := reportOf(t, h.last(t, 1).body); !strings.Contains(body.Files.Error, "has no rig.yaml") {
 		t.Errorf("report after a sync that found no repo: %+v", body)
+	}
+}
+
+// An apply that stops before it starts, on an assigned profile the repo does not declare, reports
+// that stop instead of the apply before it.
+func TestAnApplyThatCannotChooseAProfileReportsWhy(t *testing.T) {
+	f := setup(t)
+	f.committed()
+	h := newHub(t)
+	f.reportingTo(h)
+	f.expect(0, "--repo", f.repo, "apply")
+
+	f.write(f.repo, "machines.yaml", "m-7f3a: lba\n")
+	f.expect(1, "--repo", f.repo, "apply")
+	if body := reportOf(t, h.last(t, 2).body); !strings.Contains(body.Apply.Error, "no profile is called lba") {
+		t.Errorf("report after an apply that could not choose a profile: %+v", body)
 	}
 }
 

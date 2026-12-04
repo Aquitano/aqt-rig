@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -256,6 +258,12 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			}
 			m, stop, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
 			defer stop()
+			if err != nil && !opts.DryRun {
+				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
+				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
+					err = errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+				}
+			}
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
