@@ -298,7 +298,7 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.WriteHelper(repo); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
+	if _, err := rigts.WriteHelper(t.Context(), repo); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
 		t.Errorf("WriteHelper = %v", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
@@ -312,7 +312,7 @@ func TestTypeScriptReportsEachMistake(t *testing.T) {
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
 		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc on testdata/mistakes")
 	}
-	if _, err := rigts.WriteHelper(filepath.Join("..", "..", "examples", "config-repo-ts")); err != nil {
+	if _, err := rigts.WriteHelper(t.Context(), filepath.Join("..", "..", "examples", "config-repo-ts")); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join("testdata", "mistakes")

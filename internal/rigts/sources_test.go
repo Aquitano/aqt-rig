@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
@@ -28,7 +29,7 @@ func TestEachFolderWithTypeScriptGetsItsSources(t *testing.T) {
 	write(t, repo, "git/hooks/pre-commit", "")
 	write(t, repo, "notes/readme.md", "")
 	write(t, repo, "node_modules/x/index.ts", "")
-	if _, err := rigts.WriteHelper(repo); err != nil {
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := readFolderHelper(t, repo, "git"), `export type Source = "gitconfig" | "hooks" | "hooks/pre-commit" | "rig.ts";`; !strings.Contains(got, want) {
@@ -46,11 +47,29 @@ func TestEachFolderWithTypeScriptGetsItsSources(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(repo, "git")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.WriteHelper(repo); err != nil {
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(config.TypesDir), "git")); err == nil {
 		t.Error("the helper of a removed folder is still there")
+	}
+}
+
+func TestAFileGitIgnoresIsNoSource(t *testing.T) {
+	repo := t.TempDir()
+	if err := git.Init(t.Context(), repo, "main"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, ".gitignore", ".env.local\nlocal/\n")
+	write(t, repo, "rig.ts", "")
+	write(t, repo, "gitconfig", "")
+	write(t, repo, ".env.local", "")
+	write(t, repo, "local/notes", "")
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFolderHelper(t, repo, "."), `export type Source = ".gitignore" | "gitconfig" | "rig.ts";`; !strings.Contains(got, want) {
+		t.Errorf("the root helper holds no %q:\n%s", want, got)
 	}
 }
 
@@ -61,7 +80,7 @@ func TestALargeFolderListsFewerLevels(t *testing.T) {
 	for i := range 1000 {
 		write(t, repo, "skills/s"+strconv.Itoa(i)+"/SKILL.md", "")
 	}
-	if _, err := rigts.WriteHelper(repo); err != nil {
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 	got := readFolderHelper(t, repo, ".")

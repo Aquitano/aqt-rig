@@ -50,17 +50,17 @@ func writeExample(ctx context.Context, dir string, o newOptions) (branch string,
 	if err := o.adjust(build); err != nil {
 		return "", err
 	}
-	if o.format == config.TypeScript {
-		if _, err := rigts.WriteHelper(build); err != nil {
-			return "", err
-		}
-	}
 	rig, err := config.LoadRig(build)
 	if err != nil {
 		return "", err
 	}
 	if err := git.Init(ctx, build, rig.Sync.Branch); err != nil {
 		return "", err
+	}
+	if o.format == config.TypeScript {
+		if _, err := rigts.WriteHelper(ctx, build); err != nil {
+			return "", err
+		}
 	}
 	return rig.Sync.Branch, moveInto(build, dir, empty)
 }

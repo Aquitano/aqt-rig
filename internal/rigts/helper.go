@@ -1,6 +1,7 @@
 package rigts
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ const helperHeader = "// Written by aqt-rig for an editor and tsc from aqt-rig's
 	"// edit or commit it: rig.ts runs with the helpers built into aqt-rig.\n\n"
 
 // WriteHelper writes .rig/aqt-rig.ts and the folder helpers, and says whether one changed.
-func WriteHelper(repo string) (bool, error) {
+func WriteHelper(ctx context.Context, repo string) (bool, error) {
 	text, err := Helper(repo)
 	if err != nil {
 		return false, err
@@ -37,7 +38,7 @@ func WriteHelper(repo string) (bool, error) {
 	if err != nil {
 		return changed, err
 	}
-	folders, err := writeFolderHelpers(repo)
+	folders, err := writeFolderHelpers(ctx, repo)
 	return changed || folders, err
 }
 

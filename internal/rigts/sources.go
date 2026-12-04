@@ -1,9 +1,11 @@
 package rigts
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 )
 
 // FolderHelper is the file a module imports module() from to have its sources checked: tsc finds
@@ -32,11 +35,12 @@ var skipped = []string{".git", ".rig", "node_modules"}
 
 // writeFolderHelpers writes a FolderHelper for each folder that holds TypeScript and removes the
 // ones whose folder no longer does.
-func writeFolderHelpers(repo string) (bool, error) {
-	tree, err := readTree(repo)
+func writeFolderHelpers(ctx context.Context, repo string) (bool, error) {
+	files, err := repoFiles(ctx, repo)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("list the files a module may link: %w", err)
 	}
+	tree := treeOf(files)
 	if err := insideRepo(repo, filepath.FromSlash(config.TypesDir)); err != nil {
 		return false, err
 	}
@@ -56,47 +60,58 @@ func writeFolderHelpers(repo string) (bool, error) {
 	return changed || removed, err
 }
 
-// tree is every folder of the repo, by slash path from the root, with the names in it.
-type tree map[string][]entry
-
-type entry struct {
-	name   string
-	folder bool
-}
-
-func readTree(repo string) (tree, error) {
-	t := tree{}
+// repoFiles lists the files a link may name, as slash paths from the root. In a git checkout
+// they are the files git tracks or would track, since a file it ignores is on this machine only.
+func repoFiles(ctx context.Context, repo string) ([]string, error) {
+	if git.InWorkTree(ctx, repo) {
+		files, err := git.Repo{Dir: repo}.Files(ctx)
+		return slices.DeleteFunc(files, func(file string) bool {
+			return slices.ContainsFunc(strings.Split(file, "/"), func(part string) bool { return slices.Contains(skipped, part) })
+		}), err
+	}
+	var files []string
 	err := filepath.WalkDir(repo, func(file string, d fs.DirEntry, err error) error {
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		if file == repo {
+		case d.IsDir() && slices.Contains(skipped, d.Name()):
+			return filepath.SkipDir
+		case d.IsDir():
 			return nil
 		}
-		if d.IsDir() && slices.Contains(skipped, d.Name()) {
-			return filepath.SkipDir
-		}
 		rel, err := filepath.Rel(repo, file)
-		if err != nil {
-			return err
-		}
-		parent := path.Dir(filepath.ToSlash(rel))
-		t[parent] = append(t[parent], entry{name: d.Name(), folder: d.IsDir()})
-		return nil
+		files = append(files, filepath.ToSlash(rel))
+		return err
 	})
-	if err != nil {
-		return nil, fmt.Errorf("list the files a module may link: %w", err)
+	return files, err
+}
+
+// tree is every folder that holds a listed file, by slash path from the root, with the names in
+// it and whether each is a folder.
+type tree map[string]map[string]bool
+
+func treeOf(files []string) tree {
+	t := tree{}
+	for _, file := range files {
+		for child, folder := file, false; child != "."; child, folder = path.Dir(child), true {
+			parent := path.Dir(child)
+			if t[parent] == nil {
+				t[parent] = map[string]bool{}
+			}
+			t[parent][path.Base(child)] = folder
+		}
 	}
-	return t, nil
+	return t
 }
 
 func (t tree) typeScriptFolders() []string {
 	var dirs []string
-	for dir, entries := range t {
-		if slices.ContainsFunc(entries, func(e entry) bool {
-			return !e.folder && (strings.HasSuffix(e.name, ".ts") || strings.HasSuffix(e.name, ".mts"))
-		}) {
-			dirs = append(dirs, dir)
+	for dir, names := range t {
+		for name, folder := range names {
+			if !folder && (strings.HasSuffix(name, ".ts") || strings.HasSuffix(name, ".mts")) {
+				dirs = append(dirs, dir)
+				break
+			}
 		}
 	}
 	slices.Sort(dirs)
@@ -116,17 +131,17 @@ func (t tree) sources(dir string) string {
 
 func (t tree) below(dir, prefix string, depth int) []string {
 	var members []string
-	for _, e := range t[dir] {
-		name := prefix + e.name
+	for _, child := range slices.Sorted(maps.Keys(t[dir])) {
+		name := prefix + child
 		members = append(members, strconv.Quote(name))
-		if !e.folder || len(t[path.Join(dir, e.name)]) == 0 {
+		if !t[dir][child] {
 			continue
 		}
 		if depth == 1 {
 			members = append(members, "`"+templateText(name)+"/${string}`")
 			continue
 		}
-		members = append(members, t.below(path.Join(dir, e.name), name+"/", depth-1)...)
+		members = append(members, t.below(path.Join(dir, child), name+"/", depth-1)...)
 	}
 	return members
 }
