@@ -3,6 +3,7 @@ package rigts_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,5 +173,30 @@ func TestAHelperIsNeverWrittenThroughALinkBelowTheTypes(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("a helper was written outside the repo: %v", entries)
+	}
+}
+
+func TestASourceNameIsSpelledForJavaScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows allows no control character in a file name")
+	}
+	repo := t.TempDir()
+	write(t, repo, "rig.ts", "")
+	write(t, repo, "bell\a", "")
+	write(t, repo, "a/b/cr\r/x", "")
+	if runtime.GOOS == "linux" {
+		write(t, repo, "latin\xff", "")
+	}
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	got := readFolderHelper(t, repo, ".")
+	for _, want := range []string{`"bell\u0007"`, `"a/b/cr\u000d"`, "`a/b/cr\\u000d/${string}`"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the root helper holds no %s:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "latin") {
+		t.Errorf("the root helper lists a name that is not UTF-8:\n%s", got)
 	}
 }

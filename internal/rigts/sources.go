@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
@@ -125,6 +126,10 @@ type tree map[string]map[string]bool
 func treeOf(files []string) tree {
 	t := tree{}
 	for _, file := range files {
+		// A JavaScript string holds UTF-16, so a name that is not UTF-8 has no exact spelling in it.
+		if !utf8.ValidString(file) {
+			continue
+		}
 		for child, folder := file, false; child != "."; child, folder = path.Dir(child), true {
 			parent := path.Dir(child)
 			if t[parent] == nil {
@@ -165,12 +170,12 @@ func (t tree) below(dir, prefix string, depth int) []string {
 	var members []string
 	for _, child := range slices.Sorted(maps.Keys(t[dir])) {
 		name := prefix + child
-		members = append(members, strconv.Quote(name))
+		members = append(members, `"`+jsText(name, '"')+`"`)
 		if !t[dir][child] {
 			continue
 		}
 		if depth == 1 {
-			members = append(members, "`"+templateText(name)+"/${string}`")
+			members = append(members, "`"+jsText(name, '`')+"/${string}`")
 			continue
 		}
 		members = append(members, t.below(path.Join(dir, child), name+"/", depth-1)...)
@@ -178,8 +183,21 @@ func (t tree) below(dir, prefix string, depth int) []string {
 	return members
 }
 
-func templateText(s string) string {
-	return strings.NewReplacer(`\`, `\\`, "`", "\\`", "${", `\${`).Replace(s)
+// jsText escapes s for a JavaScript literal that quote encloses. A template literal reads a raw
+// carriage return as a line feed, so every control character is an escape.
+func jsText(s string, quote rune) string {
+	var text strings.Builder
+	for i, r := range s {
+		switch {
+		case r == '\\' || r == quote || quote == '`' && strings.HasPrefix(s[i:], "${"):
+			text.WriteString(`\` + string(r))
+		case r < 0x20 || r == '\u2028' || r == '\u2029':
+			fmt.Fprintf(&text, `\u%04x`, r)
+		default:
+			text.WriteRune(r)
+		}
+	}
+	return text.String()
 }
 
 func folderHelper(dir, sources string) []byte {
