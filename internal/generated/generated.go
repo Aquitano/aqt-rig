@@ -181,7 +181,11 @@ func inspect(env Env, file File) (path string, found links.Found, blocked bool) 
 func Plan(env Env, files []File) []Outcome {
 	outcomes := make([]Outcome, 0, len(files))
 	for _, file := range files {
-		outcomes = append(outcomes, plan(env, file))
+		o := plan(env, file)
+		if o.Write && o.Err == nil && links.InRepo(config.ExpandHome(o.Target, env.Home), env.Repo) {
+			o.Err = fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
+		}
+		outcomes = append(outcomes, o)
 	}
 	return outcomes
 }

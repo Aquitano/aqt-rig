@@ -295,8 +295,7 @@ func Execute(entries []Entry, replace bool) []Result {
 			continue
 		}
 		result := Result{Entry: e}
-		if makes(e, replace) && InRepo(e.Path, e.repo) {
-			result.Err = fmt.Errorf("%s: %w", e.Target, ErrInRepo)
+		if result.Err = Refused(e, replace); result.Err != nil {
 			results = append(results, result)
 			continue
 		}
@@ -402,6 +401,15 @@ func replaceWithLink(e Entry) (string, error) {
 		return "", errors.Join(err, os.Remove(staged))
 	}
 	return moved, nil
+}
+
+// Refused is why Execute makes no link for the entry: its folder lies in the repo. A dry run asks
+// it too, so it says what apply would do.
+func Refused(e Entry, replace bool) error {
+	if makes(e, replace) && InRepo(e.Path, e.repo) {
+		return fmt.Errorf("%s: %w", e.Target, ErrInRepo)
+	}
+	return nil
 }
 
 // makes says whether Execute makes a link at the entry's path.

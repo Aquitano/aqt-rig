@@ -347,6 +347,7 @@ func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
 	f := setup(t)
 	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "init")
 	symlink(t, filepath.Join(f.repo, "nvim"), filepath.Join(f.home, "nvim"))
+	f.file(t, filepath.Join(f.repo, "nvim", "sub", "x"), "x")
 	symlink(t, filepath.Join(f.repo, "nvim", "sub"), filepath.Join(f.home, "hop"))
 	symlink(t, "hop"+string(filepath.Separator)+"..", filepath.Join(f.home, "alias"))
 	sep := string(filepath.Separator)

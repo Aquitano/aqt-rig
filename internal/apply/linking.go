@@ -58,7 +58,7 @@ func (r *run) executeLinks(entries []links.Entry, replace bool) []links.Result {
 	if r.opts.DryRun {
 		results := make([]links.Result, 0, len(entries))
 		for _, e := range entries {
-			results = append(results, links.Result{Entry: e})
+			results = append(results, links.Result{Entry: e, Err: links.Refused(e, replace)})
 		}
 		return results
 	}
