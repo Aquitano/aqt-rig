@@ -58,6 +58,7 @@ type Entry struct {
 	seen seen
 	// changed marks a path that holds something else than Plan found, which no yes covers.
 	changed bool
+	repo    string
 }
 
 // seen is what holds a path: nothing, or one file, folder or link, with a link's text.
@@ -173,7 +174,7 @@ func Plan(in Input) []Entry {
 	add := func(e Entry) {
 		if !planned[e.Path] {
 			planned[e.Path] = true
-			e.seen = look(e.Path)
+			e.seen, e.repo = look(e.Path), repo
 			entries = append(entries, e)
 		}
 	}
@@ -294,6 +295,11 @@ func Execute(entries []Entry, replace bool) []Result {
 			continue
 		}
 		result := Result{Entry: e}
+		if makes(e, replace) && InRepo(e.Path, e.repo) {
+			result.Err = fmt.Errorf("%s: %w", e.Target, ErrInRepo)
+			results = append(results, result)
+			continue
+		}
 		switch e.Action {
 		case InPlace:
 		case SourceMissing:
@@ -396,6 +402,11 @@ func replaceWithLink(e Entry) (string, error) {
 		return "", errors.Join(err, os.Remove(staged))
 	}
 	return moved, nil
+}
+
+// makes says whether Execute makes a link at the entry's path.
+func makes(e Entry, replace bool) bool {
+	return e.Action == Create || e.Action == Relink || e.Action == InTheWay && replace && !e.changed
 }
 
 func link(e Entry) error {

@@ -406,6 +406,9 @@ func (e *inTheWayError) Error() string { return e.found.String() + " is in the w
 func execute(env Env, o Outcome) (moved string, err error) {
 	if o.Write {
 		dest := config.ExpandHome(o.Target, env.Home)
+		if links.InRepo(dest, env.Repo) {
+			return "", fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
+		}
 		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) {
 			if !approved(env, dest, found) {
 				return "", &inTheWayError{found}

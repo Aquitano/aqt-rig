@@ -1,6 +1,7 @@
 package links
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,6 +47,25 @@ func SamePath(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// ErrInRepo is a path that a link in a folder above it leads into the repo, so whatever aqt-rig
+// makes there would change the repo. The config check misses it when the targets are written
+// differently, such as one with ~ and one as an absolute path.
+var ErrInRepo = errors.New("a link in a folder above it leads into the repo, so it would be made in the repo; link the folder or the files in it, not both")
+
+// InRepo says whether the nearest folder of path that exists resolves into repo.
+func InRepo(path, repo string) bool {
+	repo = Canonical(repo)
+	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			rel, err := filepath.Rel(repo, resolved)
+			return err == nil && (rel == "." || filepath.IsLocal(rel))
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
 }
 
 // Canonical resolves the links in a path that exists, as Python's realpath does.

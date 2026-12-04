@@ -269,3 +269,24 @@ func TestSecretCheckShowsVarlocksMessageOnlyForAPublicName(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, output)
 	}
 }
+
+// A target inside a folder link, written as an absolute path that the config check does not
+// compare with ~, is made neither as a link nor as a file inside the repo.
+func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/nvim/init.lua", "init\n")
+	f.write(f.repo, "base/other.lua", "other\n")
+	home := filepath.ToSlash(f.home)
+	f.write(f.repo, "base/config.yaml", "link: {~/nvim: nvim, '"+home+"/nvim/local.lua': other.lua}\ngenerate: {'"+home+"/nvim/gen.conf': npmrc.template}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+
+	out := f.expect(1, "apply")
+	if !strings.Contains(out+f.err.String(), "would be made in the repo") {
+		t.Errorf("apply with targets inside a folder link:\n%s%s", out, f.err.String())
+	}
+	for _, name := range []string{"local.lua", "gen.conf"} {
+		if _, err := os.Lstat(filepath.Join(f.repo, "base", "nvim", name)); !os.IsNotExist(err) {
+			t.Errorf("base/nvim/%s was made in the repo: %v", name, err)
+		}
+	}
+}
