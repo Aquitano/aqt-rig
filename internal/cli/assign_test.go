@@ -231,6 +231,21 @@ func TestAnAliasInMachinesYAMLAssignsNoMachine(t *testing.T) {
 	}
 }
 
+// An anchor on a profile stops the machine the entry names, rather than letting it fall back to
+// the profile it remembers.
+func TestAnAnchoredProfileStopsItsMachine(t *testing.T) {
+	f := setup(t)
+	withLabProfile(f)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
+	f.write(f.repo, "machines.yaml", "m-7f3a: &p lab\n")
+
+	f.expect(1, "--repo", f.repo, "apply")
+	if !strings.Contains(f.err.String(), "machines.yaml:1: m-7f3a: an entry is a machine id and a profile, with no anchor or alias") {
+		t.Errorf("apply with an anchored profile:\n%s", f.err.String())
+	}
+}
+
 // An entry of machines.yaml without a profile stops the machine it names, rather than letting it
 // fall back to the profile it remembers, and validate lists it.
 func TestAnEntryWithoutAProfileStopsItsMachine(t *testing.T) {

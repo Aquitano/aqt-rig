@@ -57,7 +57,7 @@ func readAssignments(repo string, list *Errors) []assignment {
 	seen := map[string]int{}
 	var found []assignment
 	for _, e := range p.pairs(top) {
-		if e.keyNode.Kind != yaml.ScalarNode || e.keyNode.Anchor != "" || e.value.Anchor != "" {
+		if e.keyNode.Kind != yaml.ScalarNode || e.keyNode.Anchor != "" {
 			a := assignment{line: e.keyNode.Line}
 			problems{path: path, list: &a.problems}.add(e.keyNode, "%s: an entry is a machine id and a profile, with no anchor or alias", e.key)
 			found = append(found, a)
@@ -73,8 +73,9 @@ func readAssignments(repo string, list *Errors) []assignment {
 		if err := CheckID(e.key); err != nil {
 			own.add(e.keyNode, "%v", err)
 		}
-		a.profile, _ = own.in(e.key).text(e.value)
-		if a.profile == "" && len(a.problems) == 0 {
+		if e.value.Anchor != "" {
+			own.add(e.keyNode, "%s: an entry is a machine id and a profile, with no anchor or alias", e.key)
+		} else if a.profile, _ = own.in(e.key).text(e.value); a.profile == "" && len(a.problems) == 0 {
 			own.in(e.key).add(e.keyNode, "names no profile")
 		}
 		seen[e.key] = len(found)
