@@ -272,3 +272,43 @@ func TestSecretCheckShowsVarlocksMessageOnlyForAPublicName(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, output)
 	}
 }
+
+// A target inside a folder link, written as an absolute path that the config check does not
+// compare with ~, is made neither as a link nor as a file inside the repo.
+func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/nvim/init.lua", "init\n")
+	f.write(f.repo, "base/other.lua", "other\n")
+	home := filepath.ToSlash(f.home)
+	f.write(f.repo, "base/config.yaml", "link: {~/nvim: nvim, '"+home+"/nvim/local.lua': other.lua}\ngenerate: {'"+home+"/nvim/gen.conf': npmrc.template}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+
+	out := f.expect(1, "apply")
+	if strings.Count(out, "it is in the repo or holds it, so aqt-rig skips it") != 2 || strings.Contains(out, "created: its folder") {
+		t.Errorf("apply with targets inside a folder link:\n%s%s", out, f.err.String())
+	}
+	for _, name := range []string{"local.lua", "gen.conf"} {
+		if _, err := os.Lstat(filepath.Join(f.repo, "base", "nvim", name)); !os.IsNotExist(err) {
+			t.Errorf("base/nvim/%s was made in the repo: %v", name, err)
+		}
+	}
+
+	out = f.expect(1, "apply", "--dry-run")
+	if strings.Count(out, "it is in the repo or holds it, so aqt-rig skips it") != 2 || strings.Contains(out, "created") {
+		t.Errorf("a dry run does not say only that both are skipped:\n%s", out)
+	}
+}
+
+// A target that is the repo or a folder above it is skipped up front, never offered for
+// replacing, since a yes would move the repo aside.
+func TestATargetThatHoldsTheRepoIsNeverOfferedForReplacing(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/other.lua", "other\n")
+	f.write(f.repo, "base/config.yaml", "link: {'"+filepath.ToSlash(f.repo)+"': other.lua}\ngenerate: {'"+filepath.ToSlash(filepath.Dir(f.repo))+"': npmrc.template}\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
+
+	out := f.expect(1, "apply", "--dry-run")
+	if strings.Count(out, "it is in the repo or holds it, so aqt-rig skips it") != 2 || strings.Contains(out, "in the way") {
+		t.Errorf("a dry run with targets that hold the repo:\n%s", out)
+	}
+}

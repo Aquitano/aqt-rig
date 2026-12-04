@@ -1,6 +1,7 @@
 package links
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,6 +47,92 @@ func SamePath(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// ErrInRepo is a path in the repo, most often one a link in a folder above it leads there, which
+// the config check misses when targets are written differently, such as one with ~ and one as an
+// absolute path. aqt-rig makes nothing there, since it would change the repo.
+var ErrInRepo = errors.New("it is in the repo or holds it, so aqt-rig skips it; link a folder or the files in it, not both")
+
+// InRepo says whether the folder path is made in lies in repo, or path itself is the repo or a
+// folder above it, which replacing would move aside. Folders are compared as files rather than as
+// spellings, so case and the links on the way to either do not matter.
+func InRepo(path, repo string) bool {
+	repoInfo, err := os.Stat(repo)
+	if err != nil {
+		return false
+	}
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		for dir := Canonical(repo); ; dir = filepath.Dir(dir) {
+			if above, err := os.Stat(dir); err == nil && os.SameFile(info, above) {
+				return true
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
+	}
+	for dir := physicalFolder(path); ; dir = filepath.Dir(dir) {
+		if info, err := os.Stat(dir); err == nil && os.SameFile(info, repoInfo) {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
+}
+
+// physicalFolder is the folder that opening path reaches for its last name, up to the first name
+// that does not exist yet. It follows each link and junction name by name and applies .. after
+// it, as the system does, where cleaning path first would apply .. to the link's own name.
+func physicalFolder(path string) string {
+	if !filepath.IsAbs(path) {
+		if wd, err := os.Getwd(); err == nil {
+			path = wd + string(filepath.Separator) + path
+		}
+	}
+	split := func(p string) (string, []string) {
+		volume := filepath.VolumeName(p)
+		return volume + string(filepath.Separator), strings.FieldsFunc(p[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator })
+	}
+	at, names := split(path)
+	if len(names) > 0 {
+		names = names[:len(names)-1]
+	}
+	for hops := 0; len(names) > 0 && hops <= 64; {
+		name := names[0]
+		names = names[1:]
+		switch name {
+		case ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, name)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return at
+		}
+		if !IsLink(info) {
+			at = next
+			continue
+		}
+		text, err := os.Readlink(next)
+		if err != nil {
+			return at
+		}
+		for _, prefix := range []string{`\\?\`, `\??\`} {
+			text = strings.TrimPrefix(text, prefix)
+		}
+		if !filepath.IsAbs(text) {
+			text = at + string(filepath.Separator) + text
+		}
+		hops++
+		root, rest := split(text)
+		at, names = root, append(rest, names...)
+	}
+	return at
 }
 
 // Canonical resolves the links in a path that exists, as Python's realpath does.

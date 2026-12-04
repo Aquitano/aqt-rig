@@ -3,6 +3,7 @@ package template_test
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/template"
@@ -75,5 +76,13 @@ func TestRejectsUnbalancedBlocks(t *testing.T) {
 func TestNormalizesNewlinesLikePython(t *testing.T) {
 	if got := template.NormalizeNewlines("a\r\nb\rc\n"); got != "a\nb\nc\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestNamesReadsLineByLineAsRenderDoes(t *testing.T) {
+	text := "{{ a|\n{{ secret }}\n"
+	_, missing, err := template.Render(text, nil, nil)
+	if names := template.Names(text); err != nil || !slices.Contains(names, "secret") || !slices.Contains(missing, "secret") {
+		t.Errorf("Names = %v, missing = %v, %v; a default left open must not hide the next line's variable", names, missing, err)
 	}
 }

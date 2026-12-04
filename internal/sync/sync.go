@@ -275,7 +275,7 @@ func countWaiting(waiting []state.Waiting) string {
 		counts[w.Why]++
 	}
 	var parts []string
-	for _, why := range []state.WaitReason{state.WaitQuiet, state.WaitStaged, state.WaitCopied, state.WaitOutside} {
+	for _, why := range []state.WaitReason{state.WaitQuiet, state.WaitStaged, state.WaitNestedRepo, state.WaitCopied, state.WaitOutside} {
 		if n := counts[why]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, describeWait(why, n)))
 		}
@@ -293,6 +293,8 @@ func describeWait(why state.WaitReason, n int) string {
 		return files + " of own skills changed within the quiet period"
 	case state.WaitStaged:
 		return files + " of own skills with staged changes"
+	case state.WaitNestedRepo:
+		return files + " of own skills that hold a git repository of their own; remove its .git"
 	case state.WaitCopied:
 		return files + " in skills copied from other repos"
 	case state.WaitOutside:
@@ -621,6 +623,35 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 	return overlap, nil
 }
 
+// underIncoming lists the staged files inside a folder that the update turns into a file or a
+// link. Git refuses the fast-forward for every other local change in the way, but it drops a new
+// file that is staged there, from the index and the working tree, and reports success. A staged
+// deletion holds nothing in the index to lose and is left to git.
+func (r *run) underIncoming(head, target string) ([]string, error) {
+	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := r.repo.Status(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	var under []string
+	for _, c := range changes {
+		if !c.Staged || !slices.ContainsFunc(incoming, func(in string) bool { return strings.HasPrefix(c.Path, in+"/") }) {
+			continue
+		}
+		in, err := r.repo.InIndex(r.ctx, c.Path)
+		if err != nil {
+			return nil, err
+		}
+		if in {
+			under = append(under, c.Path)
+		}
+	}
+	return under, nil
+}
+
 // lockOnlyInTheWay says whether the one local change in the way of the update is a rig.lock.yaml
 // that a build wrote, nobody staged, and that is fresh for the working tree's TypeScript. Sync
 // puts that one back rather than stop.
@@ -706,6 +737,12 @@ func (r *run) moveTo(head, target string) error {
 		}
 		return r.predictRefusal(head, target, putBack)
 	}
+	if under, err := r.underIncoming(head, target); err != nil || len(under) > 0 {
+		if err != nil {
+			return err
+		}
+		return r.blockedBy(under)
+	}
 	err := r.repo.FastForward(r.ctx, target)
 	if !refused(err) {
 		return err
@@ -753,13 +790,16 @@ func (r *run) putBackLock(checked []byte) error {
 }
 
 // writeThroughRename writes data to path through a temporary file beside it, so a write that
-// fails leaves the old file whole.
+// fails leaves the old file whole. The file keeps its mode.
 func writeThroughRename(path string, data []byte) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
 	_, err = temp.Write(data)
+	if info, statErr := os.Stat(path); err == nil && statErr == nil {
+		err = temp.Chmod(info.Mode().Perm())
+	}
 	err = errors.Join(err, temp.Close())
 	if err == nil {
 		err = os.Rename(temp.Name(), path)

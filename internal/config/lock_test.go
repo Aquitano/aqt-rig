@@ -188,6 +188,19 @@ func TestAHandEditedLockFileIsEdited(t *testing.T) {
 	}
 }
 
+func TestAKeyAboveTheGeneratedBlockMakesTheLockFileEdited(t *testing.T) {
+	root := tsRepo(t)
+	data, err := os.ReadFile(filepath.Join(root, config.LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := strings.Index(string(data), "generated:")
+	write(t, root, config.LockFile, string(data[:at])+"modules: {added: {link: {~/.bashrc: b}}}\n"+string(data[at:]))
+	if s := lockState(t, root); s.State != config.LockEdited {
+		t.Errorf("state = %s (%s); the output hash does not cover a key above the block, so it may not be read", s.State, s.Why)
+	}
+}
+
 func TestAMissingLockFileIsMissing(t *testing.T) {
 	root := tsRepo(t)
 	if err := os.Remove(filepath.Join(root, config.LockFile)); err != nil {

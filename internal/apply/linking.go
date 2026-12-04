@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -58,7 +59,7 @@ func (r *run) executeLinks(entries []links.Entry, replace bool) []links.Result {
 	if r.opts.DryRun {
 		results := make([]links.Result, 0, len(entries))
 		for _, e := range entries {
-			results = append(results, links.Result{Entry: e})
+			results = append(results, links.Result{Entry: e, Err: links.Refused(e)})
 		}
 		return results
 	}
@@ -141,7 +142,10 @@ func (r *run) reportLinks(results []links.Result) {
 		if result.Moved != "" {
 			text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
 		}
-		if result.Err != nil {
+		switch {
+		case errors.Is(result.Err, links.ErrInRepo):
+			level, text = Fail, links.ErrInRepo.Error()
+		case result.Err != nil:
 			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
 		}
 		if result.Failed() {

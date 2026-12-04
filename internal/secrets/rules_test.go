@@ -38,6 +38,21 @@ func TestAddRecipientKeepsTheRuleSOPSPicks(t *testing.T) {
 	if _, _, err := addRecipient([]byte("creation_rules:\n  - key_groups: [{age: [OLD]}]\n"), "NEW"); err == nil || !strings.Contains(err.Error(), "key_groups") {
 		t.Errorf("a rule with key groups: %v", err)
 	}
+	for _, rules := range []string{
+		"x-base: &base {age: OLD}\ncreation_rules:\n  - <<: *base\n    path_regex: json$\n",
+		"x-rule: &rule {age: OLD}\ncreation_rules:\n  - *rule\n",
+		"creation_rules:\n-\n",
+	} {
+		if out, added, err := addRecipient([]byte(rules), "NEW"); err == nil || added || !strings.Contains(err.Error(), "does not edit") {
+			t.Errorf("%q: added %v, %v, %s; a rule whose keys come from elsewhere is refused, not rewritten", rules, added, err, out)
+		}
+	}
+	if got, _, err := addRecipient([]byte("creation_rules:\n  - age:\n"), "NEW"); err != nil || string(got) != "creation_rules:\n  - age:\n      - NEW\n" {
+		t.Errorf("an empty age takes the key as a list: %q, %v", got, err)
+	}
+	if got, _, err := addRecipient([]byte("creation_rules:\n  - age: &keys\n  - path_regex: x\n    age: *keys\n"), "NEW"); err != nil || !strings.Contains(string(got), "age: &keys\n      - NEW\n") {
+		t.Errorf("an empty age with an anchor keeps it for the alias: %q, %v", got, err)
+	}
 	if _, _, err := addRecipient([]byte("creation_rules: {}\n"), "NEW"); err == nil || !strings.Contains(err.Error(), "list") {
 		t.Errorf("a rules mapping: %v", err)
 	}

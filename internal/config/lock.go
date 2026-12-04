@@ -188,6 +188,11 @@ func splitLock(data []byte) (block generatedBlock, body []byte, broken string) {
 	if err := yaml.Unmarshal(data[:at[1]], &doc); err != nil {
 		return generatedBlock{}, nil, "its generated block does not parse: " + err.Error()
 	}
+	// The hash covers only the body, so a key above the block would be read without being checked.
+	var head map[string]yaml.Node
+	if err := yaml.Unmarshal(data[:at[1]], &head); err != nil || len(head) != 1 {
+		return generatedBlock{}, nil, "it holds more than the generated block above its output hash"
+	}
 	g := doc.Generated
 	// The output hash is read as written, since YAML would read a hash of digits as a number.
 	output := string(data[at[2]:at[3]])
