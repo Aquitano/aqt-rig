@@ -117,6 +117,7 @@ func helperIsCurrent(dir string) bool {
 // folder, so the install the state names stays whole whatever happens here.
 func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntry, parent string) (folder string, err error) {
 	var files []string
+	executable := map[string]bool{}
 	for _, e := range entries {
 		switch {
 		case !e.Regular() || !filepath.IsLocal(filepath.FromSlash(e.Path)):
@@ -125,6 +126,7 @@ func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntr
 			return "", fmt.Errorf("%q has a line break in its name, which an extension's file may not", e.Path)
 		}
 		files = append(files, e.Path)
+		executable[e.Path] = e.Mode == "100755"
 	}
 	contents, err := r.ReadAt(ctx, head, files)
 	if err != nil {
@@ -146,7 +148,11 @@ func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntr
 		}
 	}()
 	for file, data := range contents {
-		if err := writeFile(filepath.Join(temp, filepath.FromSlash(file)), data); err != nil {
+		perm := os.FileMode(0o600)
+		if executable[file] {
+			perm = 0o700
+		}
+		if err := writeFile(filepath.Join(temp, filepath.FromSlash(file)), data, perm); err != nil {
 			return "", err
 		}
 	}
@@ -154,18 +160,18 @@ func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntr
 	if err != nil {
 		return "", err
 	}
-	if err := writeFile(filepath.Join(temp, filepath.FromSlash(rigts.HelperFile)), []byte(helper)); err != nil {
+	if err := writeFile(filepath.Join(temp, filepath.FromSlash(rigts.HelperFile)), []byte(helper), 0o600); err != nil {
 		return "", err
 	}
 	folder = head + "-" + strings.TrimPrefix(filepath.Base(temp), ".install-")
 	return folder, os.Rename(temp, filepath.Join(parent, folder))
 }
 
-func writeFile(path string, data []byte) error {
+func writeFile(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	return os.WriteFile(path, data, perm)
 }
 
 func remove(store state.Store, st state.State) error {

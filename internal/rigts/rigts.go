@@ -167,10 +167,11 @@ func writeIfChanged(path string, data []byte) (bool, error) {
 
 // node runs one pinned version of Node through mise exec.
 type node struct {
-	rt   Runtime
-	mise string
-	use  string
-	env  []string
+	rt         Runtime
+	mise       string
+	use        string
+	env        []string
+	mayInstall bool
 }
 
 // prepare finds mise, and asks whether to install a runtime that is missing; runsWith says what
@@ -187,6 +188,7 @@ func (rt Runtime) prepare(ctx context.Context, want config.Runtime, runsWith str
 	}
 	n := node{rt: rt, mise: mise, use: want.Use, env: environment(rt.Getenv, path)}
 	if want.Install == config.InstallAuto {
+		n.mayInstall = true
 		return n, nil
 	}
 	installed, err := n.installed(ctx)
@@ -200,8 +202,9 @@ func (rt Runtime) prepare(ctx context.Context, want config.Runtime, runsWith str
 		}
 	}
 	if !yes {
-		return node{}, fmt.Errorf("%s is not installed; run mise install %s, or set runtime: install: auto in rig.yaml", want.Use, want.Use)
+		return node{}, notInstalled(want.Use)
 	}
+	n.mayInstall = true
 	return n, nil
 }
 
@@ -236,6 +239,9 @@ func (rt Runtime) NodeBinary(ctx context.Context, want config.Runtime) (string, 
 	}
 	out, err := n.call(ctx, nil, nil, "where", n.use)
 	if command.Exited(err) {
+		if !n.mayInstall {
+			return "", notInstalled(n.use)
+		}
 		if _, err := n.call(ctx, nil, rt.Stderr, "install", n.use); err != nil {
 			return "", err
 		}
@@ -249,6 +255,10 @@ func (rt Runtime) NodeBinary(ctx context.Context, want config.Runtime) (string, 
 		return filepath.Join(dir, "node.exe"), nil
 	}
 	return filepath.Join(dir, "bin", "node"), nil
+}
+
+func notInstalled(use string) error {
+	return fmt.Errorf("%s is not installed; run mise install %s, or set runtime: install: auto in rig.yaml", use, use)
 }
 
 func (n node) installed(ctx context.Context) (bool, error) {

@@ -105,6 +105,35 @@ func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T
 	}
 }
 
+// A file git records as executable, such as a script an extension starts, stays executable.
+func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes")
+	}
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\nruntime: {use: node@26.14.0, install: never}\n")
+	write(t, repo, "extensions/notify/index.ts", "// starts send.sh\n")
+	write(t, repo, "extensions/notify/send.sh", "#!/bin/sh\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "update-index", "--chmod=+x", "extensions/notify/send.sh")
+	git(t, repo, "commit", "-qm", "extensions")
+
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(installedFolder(t, store), "extensions", "notify")
+	for name, want := range map[string]os.FileMode{"send.sh": 0o700, "index.ts": 0o600} {
+		info, err := os.Stat(filepath.Join(installed, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("installed %s has mode %v, want %v", name, info.Mode().Perm(), want)
+		}
+	}
+}
+
 // Installing the same commit again, as a new aqt-rig does for its own helper, puts the new install
 // in place before the state names it and only then removes the old one.
 func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
