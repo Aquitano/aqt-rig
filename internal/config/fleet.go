@@ -47,7 +47,10 @@ func LoadFleet(home string) (Fleet, error) {
 		return Fleet{}, nil
 	}
 	var list Errors
-	m, p := readMapping(path, &list, "id", "report", "extensions")
+	plain, p := readPlain(path, &list)
+	p.repeatedKeys(plain)
+	top, p := resolveAnchors(plain, p)
+	m, p := topMapping(top, p, []string{"id", "report", "extensions"})
 	var fleet Fleet
 	if id, ok := p.in("id").text(m["id"]); ok {
 		if err := CheckID(id); err != nil {
@@ -68,11 +71,11 @@ func LoadFleet(home string) (Fleet, error) {
 			p.in("report").add(m["report"], "url is missing")
 		}
 	}
-	if !absent(m["extensions"]) {
-		value, ok := p.in("extensions").text(m["extensions"])
+	if node, written := m["extensions"]; written {
+		value, ok := p.in("extensions").text(node)
 		fleet.ExtensionsOff = value == "off"
-		if ok && value != "on" && value != "off" {
-			p.in("extensions").add(m["extensions"], "%s is neither on nor off", value)
+		if (ok || absent(node)) && value != "on" && value != "off" {
+			p.in("extensions").add(node, "%q is neither on nor off", value)
 		}
 	}
 	if len(list) > 0 {
@@ -80,6 +83,22 @@ func LoadFleet(home string) (Fleet, error) {
 		return fleet, list
 	}
 	return fleet, nil
+}
+
+// repeatedKeys adds a key written twice in the mapping node, which reading as a mapping would
+// otherwise settle silently by taking the last.
+func (p problems) repeatedKeys(node *yaml.Node) {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if key := node.Content[i]; seen[key.Value] {
+			p.add(key, "%s is written twice", key.Value)
+		} else {
+			seen[key.Value] = true
+		}
+	}
 }
 
 // CheckID allows 1 to 64 letters, digits, dots, dashes and underscores.

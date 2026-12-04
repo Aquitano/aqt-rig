@@ -253,8 +253,10 @@ func TestLoadFleet(t *testing.T) {
 		"id: m 1\n": "id: m 1 is not a machine id",
 		"report: {url: 'http://hub.example/report'}\n": "is http to another machine",
 		"report: {url: 'ftp://hub.example/report'}\n":  "is neither https nor http",
-		"report: {}\n":     "report: url is missing",
-		"extensions: of\n": "extensions: of is neither on nor off",
+		"report: {}\n":                      "report: url is missing",
+		"extensions: of\n":                  `extensions: "of" is neither on nor off`,
+		"extensions:\n":                     `extensions: "" is neither on nor off`,
+		"extensions: off\nextensions: on\n": "extensions is written twice",
 	} {
 		write(t, home, ".config/aqt-rig/fleet.yaml", text)
 		if _, err := config.LoadFleet(home); err == nil || !strings.Contains(err.Error(), problem) {

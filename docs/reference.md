@@ -439,7 +439,7 @@ report:
 
 `aqt-rig init --id m-7f3a --report-url <url> --report-token-file <path>` writes both files for you, with the token in mode 600, and keeps the checkout a machine already has. A hub's install script should enroll a machine this way rather than write aqt-rig's files.
 
-A problem in `fleet.yaml`, such as an `http` URL to another machine or an `id` that is not valid, fails only the report: nothing is sent, every other command goes on, and the problem shows as the report's error in `aqt-rig status` and in `aqt-rig validate`.
+A problem in `fleet.yaml`, such as an `http` URL to another machine or an `id` that is not valid, fails only the report and turns extensions off: nothing is sent, every other command goes on, and the problem shows as the report's error in `aqt-rig status` and in `aqt-rig validate`.
 
 After every `init`, and every `sync`, `apply` and `upgrade` that is not a dry run, aqt-rig posts what `aqt-rig status --json` prints to that URL, with `Authorization: Bearer <token>`, `X-Aqt-Rig-Event` (`init`, `sync`, `apply` or `upgrade`) and `X-Aqt-Rig-Source` (`scheduled` for the timer, else `manual`). It reports a blocked sync and a config that does not load too. When the status cannot be collected at all, such as with a saved state that does not parse, the body is only `schema_version`, `machine.id`, `machine.aqt_rig_version` and `error`. A report that fails, after 10 seconds or on an answer other than 2xx, prints `report   failed: <reason>`, shows on a `report` line in `aqt-rig status`, and changes no exit code; the next run reports again.
 
