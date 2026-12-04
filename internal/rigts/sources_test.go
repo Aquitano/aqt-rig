@@ -150,3 +150,27 @@ func TestAFolderRenamedInCaseKeepsItsHelper(t *testing.T) {
 	}
 	readFolderHelper(t, repo, "git")
 }
+
+func TestAHelperIsNeverWrittenThroughALinkBelowTheTypes(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	outside := filepath.Join(parent, "outside")
+	write(t, repo, "rig.ts", "")
+	write(t, repo, "git/hooks/rig.ts", "")
+	if err := os.MkdirAll(outside, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	types := filepath.Join(repo, filepath.FromSlash(config.TypesDir))
+	if err := os.MkdirAll(types, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(types, "git")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	if _, err := rigts.WriteHelper(t.Context(), repo); err == nil || !strings.Contains(err.Error(), ".rig/types/git is a link or a file, not a folder") {
+		t.Errorf("WriteHelper = %v", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("a helper was written outside the repo: %v", entries)
+	}
+}

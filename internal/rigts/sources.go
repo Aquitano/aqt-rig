@@ -48,6 +48,9 @@ func writeFolderHelpers(ctx context.Context, repo string) (bool, error) {
 	types := filepath.Join(repo, filepath.FromSlash(config.TypesDir))
 	want := map[string][]byte{}
 	for _, dir := range tree.typeScriptFolders() {
+		if err := plainFolders(types, dir); err != nil {
+			return false, err
+		}
 		want[filepath.Join(types, filepath.FromSlash(dir), FolderHelper)] = folderHelper(dir, tree.sources(dir))
 	}
 	// Stale helpers go first: on a file system that ignores case, a folder renamed only in case
@@ -64,6 +67,29 @@ func writeFolderHelpers(ctx context.Context, repo string) (bool, error) {
 		changed = changed || wrote
 	}
 	return changed, nil
+}
+
+// plainFolders fails when a folder between root and dir, a slash path below it, is a link or not
+// a folder, since a helper written through a link could land outside the repo.
+func plainFolders(root, dir string) error {
+	at, rel := root, config.TypesDir
+	for _, part := range strings.Split(dir, "/") {
+		if part == "." {
+			continue
+		}
+		at, rel = filepath.Join(at, part), path.Join(rel, part)
+		info, err := os.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode().Type() != fs.ModeDir {
+			return fmt.Errorf("%s is a link or a file, not a folder; aqt-rig build writes %s only into folders of its own inside the repo", rel, FolderHelper)
+		}
+	}
+	return nil
 }
 
 // repoFiles lists the files a link may name, as slash paths from the root. In a git checkout
