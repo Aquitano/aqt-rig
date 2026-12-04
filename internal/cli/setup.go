@@ -268,7 +268,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
 		return apply.Report{}, err
 	}
-	saved := remembered
+	saved := rememberedFor(remembered, m.repo, sys.Home)
 	saved.Repo = m.repo
 	if !assigned {
 		saved.Profile = m.profile

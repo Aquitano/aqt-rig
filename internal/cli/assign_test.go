@@ -133,9 +133,9 @@ func TestInitKeepsTheRememberedProfileAndNamesAnAssignment(t *testing.T) {
 	}
 }
 
-// init on a checkout machine.yaml does not remember applies the assigned profile and leaves the
-// remembered profile as it was.
-func TestInitOnAnotherCheckoutKeepsTheProfileWhenAssigned(t *testing.T) {
+// init on a checkout machine.yaml does not remember applies the assigned profile and saves no
+// profile, since the remembered one belongs to the other checkout.
+func TestInitOnAnotherCheckoutSavesNoProfileWhenAssigned(t *testing.T) {
 	f := setup(t)
 	withLabProfile(f)
 	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
@@ -144,7 +144,7 @@ func TestInitOnAnotherCheckoutKeepsTheProfileWhenAssigned(t *testing.T) {
 	f.write(f.home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\n")
 
 	f.expect(0, "--repo", f.repo, "init", "--no-timer")
-	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != f.repo || got.Profile != "desk" {
+	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != f.repo || got.Profile != "" {
 		t.Errorf("machine.yaml after init on another checkout: %+v, %v", got, err)
 	}
 }
