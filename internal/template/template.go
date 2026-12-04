@@ -115,9 +115,12 @@ func (r *renderer) substitute(match string) string {
 // Names lists the variables a template uses, in any branch.
 func Names(text string) []string {
 	var names []string
-	for _, m := range variable.FindAllStringSubmatch(text, -1) {
-		if !slices.Contains(names, m[1]) {
-			names = append(names, m[1])
+	// Line by line, as Render reads: a default that is not closed must not swallow the next line.
+	for _, line := range lines(text) {
+		for _, m := range variable.FindAllStringSubmatch(line, -1) {
+			if !slices.Contains(names, m[1]) {
+				names = append(names, m[1])
+			}
 		}
 	}
 	return names
