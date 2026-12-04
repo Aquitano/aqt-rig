@@ -144,6 +144,7 @@ func (t text) waiting(w Waiting, noCommit bool) {
 	add(w.CopiedSkills, "in skills copied from other repos")
 	add(w.OutsideSkills, "outside skills")
 	add(w.OwnSkillsStaged, "in own skills with staged changes")
+	add(w.OwnSkillsNestedRepo, "in own skills that hold a git repository of their own, which sync commits once its .git is removed")
 	if noCommit {
 		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period")
 	} else {

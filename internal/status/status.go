@@ -89,7 +89,9 @@ type Waiting struct {
 	CopiedSkills    int `json:"copied_skills"`
 	OwnSkillsQuiet  int `json:"own_skills_quiet"`
 	OwnSkillsStaged int `json:"own_skills_staged"`
-	OutsideSkills   int `json:"outside_skills"`
+	// OwnSkillsNestedRepo counts files of own skills that hold a git repository of their own.
+	OwnSkillsNestedRepo int `json:"own_skills_nested_repo"`
+	OutsideSkills       int `json:"outside_skills"`
 	// OwnSkillsReady are own skills the next sync commits.
 	OwnSkillsReady []string      `json:"own_skills_ready"`
 	Files          []WaitingFile `json:"files"`
@@ -430,6 +432,8 @@ func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time
 			w.OwnSkillsStaged++
 		case state.WaitOutside:
 			w.OutsideSkills++
+		case state.WaitNestedRepo:
+			w.OwnSkillsNestedRepo++
 		}
 	}
 	if w.CopiedSkills+w.OutsideSkills+w.OwnSkillsStaged > 0 {

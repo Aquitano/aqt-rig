@@ -330,3 +330,25 @@ func TestAStagedNewFileBlocksAnUpdateThatTurnsItsFolderIntoAFile(t *testing.T) {
 		t.Errorf("status = %q, the file stays staged", pc.git("status", "--porcelain"))
 	}
 }
+
+func TestASkillThatHoldsAGitRepositoryWaitsUntilItsGitFolderIsGone(t *testing.T) {
+	w := setup(t)
+	pc := w.pc
+	pc.write(skills+"/cloned/SKILL.md", "# cloned\n")
+	inner := filepath.Join(pc.repo, filepath.FromSlash(skills), "cloned")
+	gitIn(t, inner, "init", "-q")
+	pc.settle(skills + "/cloned")
+	result := pc.sync()
+	if len(result.Committed) != 0 || !slices.ContainsFunc(result.Waiting, func(f state.Waiting) bool { return f.Why == state.WaitNestedRepo }) {
+		t.Fatalf("a skill with its own .git waits: committed %v, waiting %v", result.Committed, result.Waiting)
+	}
+	if err := os.RemoveAll(filepath.Join(inner, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	pc.settle(skills + "/cloned")
+	pc.sync()
+	w.mac.sync()
+	if !w.mac.exists(skills + "/cloned/SKILL.md") {
+		t.Errorf("without its .git the skill travels with its files: %s", strings.Join(pc.lines, "; "))
+	}
+}

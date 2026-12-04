@@ -117,6 +117,9 @@ const (
 	WaitStaged WaitReason = "staged"
 	// WaitOutside is a file outside the folders sync may commit.
 	WaitOutside WaitReason = "outside-skills"
+	// WaitNestedRepo is a file of an own skill that holds a git repository of its own, which
+	// git would commit as a submodule entry without the files.
+	WaitNestedRepo WaitReason = "nested-repo"
 )
 
 // Waiting is a changed file sync did not commit.

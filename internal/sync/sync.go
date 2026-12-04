@@ -262,7 +262,7 @@ func countWaiting(waiting []state.Waiting) string {
 		counts[w.Why]++
 	}
 	var parts []string
-	for _, why := range []state.WaitReason{state.WaitQuiet, state.WaitStaged, state.WaitCopied, state.WaitOutside} {
+	for _, why := range []state.WaitReason{state.WaitQuiet, state.WaitStaged, state.WaitNestedRepo, state.WaitCopied, state.WaitOutside} {
 		if n := counts[why]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, describeWait(why, n)))
 		}
@@ -280,6 +280,8 @@ func describeWait(why state.WaitReason, n int) string {
 		return files + " of own skills changed within the quiet period"
 	case state.WaitStaged:
 		return files + " of own skills with staged changes"
+	case state.WaitNestedRepo:
+		return files + " of own skills that hold a git repository of their own; remove its .git"
 	case state.WaitCopied:
 		return files + " in skills copied from other repos"
 	case state.WaitOutside:

@@ -98,7 +98,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"upgrade.managers", "upgrade.managers.changed", "upgrade.managers.changed.from", "upgrade.managers.changed.to", "upgrade.managers.changed.tool",
 		"upgrade.managers.manager", "upgrade.managers.message", "upgrade.managers.outcome",
 		"waiting", "waiting.copied_skills", "waiting.error", "waiting.files", "waiting.files.path", "waiting.files.why", "waiting.hint",
-		"waiting.outside_skills", "waiting.own_skills_quiet", "waiting.own_skills_ready", "waiting.own_skills_staged",
+		"waiting.outside_skills", "waiting.own_skills_nested_repo", "waiting.own_skills_quiet", "waiting.own_skills_ready", "waiting.own_skills_staged",
 	}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
