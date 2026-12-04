@@ -7,12 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
 func readFolderHelper(t *testing.T, repo, dir string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rigts.TypesDir), filepath.FromSlash(dir), rigts.FolderHelper))
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(config.TypesDir), filepath.FromSlash(dir), rigts.FolderHelper))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestEachFolderWithTypeScriptGetsItsSources(t *testing.T) {
 		t.Errorf("the root helper lists the wrong sources:\n%s", got)
 	}
 	for _, dir := range []string{"notes", "node_modules/x"} {
-		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rigts.TypesDir), filepath.FromSlash(dir))); err == nil {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(config.TypesDir), filepath.FromSlash(dir))); err == nil {
 			t.Errorf("%s holds no module, but got a helper", dir)
 		}
 	}
@@ -48,7 +49,7 @@ func TestEachFolderWithTypeScriptGetsItsSources(t *testing.T) {
 	if _, err := rigts.WriteHelper(repo); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rigts.TypesDir), "git")); err == nil {
+	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(config.TypesDir), "git")); err == nil {
 		t.Error("the helper of a removed folder is still there")
 	}
 }

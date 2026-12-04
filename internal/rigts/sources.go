@@ -10,14 +10,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
 // FolderHelper is the file a module imports module() from to have its sources checked: tsc finds
-// it under TypesDir through the rootDirs of tsconfig.json, and the loader serves the helpers for it.
+// it under config.TypesDir through the rootDirs of tsconfig.json, and the loader serves the helpers for it.
 const FolderHelper = "$rig.ts"
-
-// TypesDir holds a FolderHelper for each folder of the repo that holds TypeScript.
-const TypesDir = ".rig/types"
 
 const folderHelperHeader = "// Written by aqt-rig for an editor and tsc: the files and folders a module in this folder may\n" +
 	"// link or generate from. Do not edit or commit it; aqt-rig build writes it again.\n\n"
@@ -38,12 +37,12 @@ func writeFolderHelpers(repo string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := insideRepo(repo, filepath.FromSlash(TypesDir)); err != nil {
+	if err := insideRepo(repo, filepath.FromSlash(config.TypesDir)); err != nil {
 		return false, err
 	}
 	want := map[string][]byte{}
 	for _, dir := range tree.typeScriptFolders() {
-		want[filepath.Join(repo, filepath.FromSlash(TypesDir), filepath.FromSlash(dir), FolderHelper)] = folderHelper(dir, tree.sources(dir))
+		want[filepath.Join(repo, filepath.FromSlash(config.TypesDir), filepath.FromSlash(dir), FolderHelper)] = folderHelper(dir, tree.sources(dir))
 	}
 	changed := false
 	for file, text := range want {
@@ -53,7 +52,7 @@ func writeFolderHelpers(repo string) (bool, error) {
 		}
 		changed = changed || wrote
 	}
-	removed, err := removeStale(filepath.Join(repo, filepath.FromSlash(TypesDir)), want)
+	removed, err := removeStale(filepath.Join(repo, filepath.FromSlash(config.TypesDir)), want)
 	return changed || removed, err
 }
 
@@ -137,7 +136,7 @@ func templateText(s string) string {
 }
 
 func folderHelper(dir, sources string) []byte {
-	up := strings.Repeat("../", strings.Count(TypesDir, "/"))
+	up := strings.Repeat("../", strings.Count(config.TypesDir, "/"))
 	if dir != "." {
 		up += strings.Repeat("../", strings.Count(dir, "/")+1)
 	}
