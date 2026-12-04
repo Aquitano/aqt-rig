@@ -1,4 +1,4 @@
-import { module } from "../.rig/aqt-rig.ts";
+import { module } from "./$rig.ts";
 
 // Paths on the right are relative to this file's folder.
 export const base = module(import.meta, {

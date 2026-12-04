@@ -1,4 +1,4 @@
-import { rig } from "./.rig/aqt-rig.ts";
+import { rig } from "./$rig.ts";
 import { base } from "./base/rig.ts";
 
 // Each profile picks an OS and the modules it applies, in order.

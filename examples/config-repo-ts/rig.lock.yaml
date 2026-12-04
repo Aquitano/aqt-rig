@@ -6,8 +6,8 @@ generated:
   helpers: 1
   runtime: node@26.14.0
   files:
-    base/rig.ts: 791115533584a097
-    rig.ts: abd743143bf6a02b
+    base/rig.ts: 4d61b0c719d23eaf
+    rig.ts: afc77614eec33a75
   output: 6cb072f4061c78af
 profiles:
   lin:

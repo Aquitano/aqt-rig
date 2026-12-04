@@ -79,6 +79,7 @@ config-repo-ts/
 ├── tsconfig.json                for an editor and tsc
 ├── mise.toml                    the node and typescript that tsc runs with
 ├── .rig/aqt-rig.ts              types of rig() and module() for an editor and tsc; gitignored
+├── .rig/types/                  ./$rig.ts for each folder, typed with its files; gitignored
 ├── .gitattributes               rig.lock.yaml merge=aqt-rig-lock
 ├── .gitignore                   keeps .env.local out of git
 ├── .env.schema                  every value the templates use, for Varlock
@@ -103,11 +104,11 @@ A repository in YAML, [examples/config-repo](../examples/config-repo), has no `r
 
 ## Profiles in TypeScript
 
-`rig.ts` exports the profiles, and each profile uses modules. A module is what one folder asks of a machine; `module(import.meta, ...)` makes its paths relative to the folder of its file, and `use` lists modules it builds on. Define a set of links or a block of `vars` once and use it in several places with plain TypeScript:
+`rig.ts` exports the profiles, and each profile uses modules. A module is what one folder asks of a machine; `module(import.meta, ...)` makes its paths relative to the folder of its file, and `use` lists modules it builds on. Import the helpers from `./$rig.ts`, which types each `link` and `generate` source as a file or folder of that folder, so `tsc` reports a misspelt source; `aqt-rig build` writes those types, and `tsconfig.json` finds them through `rootDirs`. Define a set of links or a block of `vars` once and use it in several places with plain TypeScript:
 
 ```ts
 // rig.ts
-import { rig, type Vars } from "./.rig/aqt-rig.ts";
+import { rig, type Vars } from "./$rig.ts";
 import { base } from "./base/rig.ts";
 import { linux, devbox } from "./linux/rig.ts";
 
@@ -123,7 +124,7 @@ export default rig({
 });
 
 // base/rig.ts
-import { module } from "../.rig/aqt-rig.ts";
+import { module } from "./$rig.ts";
 
 export const base = module(import.meta, {
   install: [{ name: "git", run: 'echo "install git with your package manager"' }],
