@@ -18,9 +18,9 @@ appendFileSync(process.env.HOME + "/events.log", [event, status.sync.state, stat
 `
 
 // tsRepo is a TypeScript repo from new, committed with the extensions given by name and source,
-// and pushed to a bare remote. It needs mise and Node, so the test runs only with
+// and pushed to a bare remote, with runtime.install never. It needs mise and Node, so the test runs only with
 // AQT_RIG_TEST_NODE=1.
-func tsRepo(t *testing.T, runtimeInstall string, extensions ...string) (*fixture, string) {
+func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 	t.Helper()
 	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
 		t.Skip("set AQT_RIG_TEST_NODE=1 to run extensions with Node through mise")
@@ -30,7 +30,7 @@ func tsRepo(t *testing.T, runtimeInstall string, extensions ...string) (*fixture
 		f.env[name] = os.Getenv(name)
 	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none", "--runtime-install", runtimeInstall)
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none", "--runtime-install", "never")
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}
@@ -44,6 +44,7 @@ func tsRepo(t *testing.T, runtimeInstall string, extensions ...string) (*fixture
 	f.git(dir, "init", "-q", "--bare", "-b", "main", remote)
 	f.git(dir, "remote", "add", "origin", remote)
 	f.git(dir, "push", "-q", "-u", "origin", "main")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\n")
 	return f, dir
 }
 
@@ -79,7 +80,7 @@ func (f *fixture) extensionsStatus(repo string) extensionsJSON {
 // An extension runs after a sync that ends ok, one that stops blocked, and one whose config does
 // not load, and reads the status each ended with.
 func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
-	f, dir := tsRepo(t, "never", "record", recorder)
+	f, dir := tsRepo(t, "record", recorder)
 	f.expect(0, "--repo", dir, "sync")
 	f.git(dir, "checkout", "-q", "-b", "wip")
 	f.expect(3, "--repo", dir, "sync")
@@ -92,10 +93,24 @@ func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
 	}
 }
 
+// A command on another repo neither installs nor runs its extensions, since this machine has one
+// install, of the checkout machine.yaml remembers.
+func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(filepath.Join(f.home, "elsewhere"))+"\n")
+	f.expect(0, "--repo", dir, "sync")
+	if got := f.events(); got != "" {
+		t.Errorf("extensions of another repo ran: %q", got)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(f.home, ".local", "state", "aqt-rig", "extensions")); len(entries) != 0 {
+		t.Errorf("extensions of another repo were installed: %v", entries)
+	}
+}
+
 // A failing extension changes no exit code, shows in status until it runs without failing, and an
 // aqt-rig an extension starts runs no extensions.
 func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
-	f, dir := tsRepo(t, "never", "fail", "throw new Error(\"boom\");\n", "record", recorder)
+	f, dir := tsRepo(t, "fail", "throw new Error(\"boom\");\n", "record", recorder)
 	out := f.expect(0, "--repo", dir, "apply")
 	if !strings.Contains(out, "extension fail failed: exit status 1: Error: boom") {
 		t.Errorf("apply with a failing extension:\n%s", out)
@@ -125,7 +140,7 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 // With runtime.install: never and the runtime missing, every extension fails with the reason and
 // no Node runs.
 func TestAMissingRuntimeFailsTheExtensionsWithoutRunningNode(t *testing.T) {
-	f, dir := tsRepo(t, "never", "record", recorder)
+	f, dir := tsRepo(t, "record", recorder)
 	f.env["MISE_DATA_DIR"] = t.TempDir()
 	f.expect(0, "--repo", dir, "apply")
 	if got := f.events(); got != "" {

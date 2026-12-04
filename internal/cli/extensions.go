@@ -22,22 +22,28 @@ func (g *globals) afterRun(ctx context.Context, sys *System, event report.Event,
 	}
 }
 
-// runExtensions installs the extensions of the commit the checkout is on, when they are not
-// installed yet, and runs what is installed with the status as status collects it, so they run
-// whatever state the config and the working tree are in.
+// runExtensions installs the extensions of the commit the remembered checkout is on, when they
+// are not installed yet, and runs what is installed with the status as status collects it, so they
+// run whatever state the config and the working tree are in. A command on another repo neither
+// installs nor runs any, since this machine has one install.
 func (g *globals) runExtensions(ctx context.Context, sys *System, event report.Event, say apply.Printer) {
 	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
-	remembered, _ := config.LoadMachine(sys.Home)
-	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
+	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
 		failed(err)
 		return
 	}
-	store := state.Open(sys.Home)
-	if err := extensions.Install(ctx, store, found.Path); err != nil {
-		failed(err)
+	repo, ok := g.reportedCheckout(sys, remembered)
+	if !ok {
+		return
 	}
-	env, err := statusEnv(sys, found.Path, rememberedFor(remembered, found.Path, sys.Home), false)
+	store := state.Open(sys.Home)
+	if config.HasRig(repo) {
+		if err := extensions.Install(ctx, store, repo); err != nil {
+			failed(err)
+		}
+	}
+	env, err := statusEnv(sys, repo, remembered, false)
 	if err != nil {
 		failed(err)
 		return
@@ -53,7 +59,7 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, event report.E
 		return
 	}
 	failures, err := extensions.Run(ctx, extensions.Env{
-		Store: store, Home: sys.Home, Repo: found.Path, Getenv: sys.Getenv, Environ: sys.Environ,
+		Store: store, Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ,
 		Stdout: sys.Stdout, Stderr: sys.Stderr, Event: event, Status: body, Now: sys.Now,
 		Node: func(ctx context.Context, want config.Runtime) (string, error) {
 			return runtimeFor(ctx, sys, g.printer(sys)).NodeBinary(ctx, want)
