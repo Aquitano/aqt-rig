@@ -45,11 +45,17 @@ func writeFolderHelpers(ctx context.Context, repo string) (bool, error) {
 	if err := insideRepo(repo, filepath.FromSlash(config.TypesDir)); err != nil {
 		return false, err
 	}
+	types := filepath.Join(repo, filepath.FromSlash(config.TypesDir))
 	want := map[string][]byte{}
 	for _, dir := range tree.typeScriptFolders() {
-		want[filepath.Join(repo, filepath.FromSlash(config.TypesDir), filepath.FromSlash(dir), FolderHelper)] = folderHelper(dir, tree.sources(dir))
+		want[filepath.Join(types, filepath.FromSlash(dir), FolderHelper)] = folderHelper(dir, tree.sources(dir))
 	}
-	changed := false
+	// Stale helpers go first: on a file system that ignores case, a folder renamed only in case
+	// still has its old spelling under types, and the new helper would be written into it.
+	changed, err := removeStale(types, want)
+	if err != nil {
+		return changed, err
+	}
 	for file, text := range want {
 		wrote, err := writeIfChanged(file, text)
 		if err != nil {
@@ -57,8 +63,7 @@ func writeFolderHelpers(ctx context.Context, repo string) (bool, error) {
 		}
 		changed = changed || wrote
 	}
-	removed, err := removeStale(filepath.Join(repo, filepath.FromSlash(config.TypesDir)), want)
-	return changed || removed, err
+	return changed, nil
 }
 
 // repoFiles lists the files a link may name, as slash paths from the root. In a git checkout

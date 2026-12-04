@@ -3,6 +3,7 @@ package rigts_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -121,4 +122,31 @@ func TestOnlyAStaleHelperOfAqtRigIsRemoved(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(types, "git")); err == nil {
 		t.Error("the helper of a removed folder is still there")
 	}
+}
+
+func TestAFolderRenamedInCaseKeepsItsHelper(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "rig.ts", "")
+	write(t, repo, "Git/rig.ts", "")
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(repo, "Git"), filepath.Join(repo, "git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rigts.WriteHelper(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(config.TypesDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if !slices.Equal(names, []string{"$rig.ts", "git"}) {
+		t.Errorf("%s holds %v, want [$rig.ts git]", config.TypesDir, names)
+	}
+	readFolderHelper(t, repo, "git")
 }
