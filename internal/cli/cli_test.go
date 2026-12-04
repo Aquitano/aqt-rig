@@ -281,7 +281,7 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
 
 	out := f.expect(1, "apply")
-	if !strings.Contains(out+f.err.String(), "its folder lies in the repo, so aqt-rig skips it") {
+	if strings.Count(out, "its folder lies in the repo, so aqt-rig skips it") != 2 || strings.Contains(out, "created: its folder") {
 		t.Errorf("apply with targets inside a folder link:\n%s%s", out, f.err.String())
 	}
 	for _, name := range []string{"local.lua", "gen.conf"} {
