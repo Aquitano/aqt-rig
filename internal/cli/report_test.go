@@ -158,6 +158,21 @@ func TestASyncThatFindsNoRepoStillReports(t *testing.T) {
 	}
 }
 
+// A command on another repo, valid or not, sends no report, so the hub never mistakes it for
+// this machine's checkout.
+func TestACommandOnAnotherRepoSendsNoReport(t *testing.T) {
+	f := setup(t)
+	h := newHub(t)
+	f.reportingTo(h)
+	f.expect(0, "apply")
+	h.last(t, 1)
+
+	f.expect(1, "--repo", f.t.TempDir(), "apply")
+	other := setup(t)
+	f.expect(0, "--repo", other.repo, "apply")
+	h.last(t, 1)
+}
+
 // An apply that stops before it starts, on an assigned profile the repo does not declare, reports
 // that stop instead of the apply before it.
 func TestAnApplyThatCannotChooseAProfileReportsWhy(t *testing.T) {

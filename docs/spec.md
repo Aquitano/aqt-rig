@@ -506,6 +506,7 @@ report:
   url: https://hub.tailnet.example/api/report
 ```
 
+- A report describes the checkout `machine.yaml` remembers, else `~/.dotfiles`. A command that works on another repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, sends none, since its result says nothing about this machine's own config. A remembered checkout that lost its `rig.yaml` still reports, with that error.
 - The URL is `https`, or `http` to `localhost` or a loopback address, since the report carries a token and the machine's state. Anything else is a problem on `machine.yaml`, found where it is read.
 - The body is what `status --json` prints, exactly those bytes, newline included, collected the way `aqt-rig status` collects it: a config that does not load is an error in the part it concerns, and the profile is the one the run used, or the one `machine.yaml` remembers when none could be chosen.
 - `POST`, with `Content-Type: application/json`, `Authorization: Bearer <token>` when `report.token` exists, `X-Aqt-Rig-Event: sync`, `apply` or `upgrade`, `X-Aqt-Rig-Source: scheduled` for the timer's sync (`--scheduled`) and `manual` otherwise, and `User-Agent: aqt-rig/<version>`.

@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
@@ -27,7 +29,7 @@ func statusJSON(s status.Status) ([]byte, error) {
 // command's exit code.
 func (g *globals) sendReport(ctx context.Context, sys *System, event report.Event, source report.Source, say apply.Printer) {
 	remembered, err := config.LoadMachine(sys.Home)
-	if err != nil || remembered.Report == nil {
+	if err != nil || remembered.Report == nil || !g.onRememberedCheckout(sys, remembered) {
 		return
 	}
 	version, _, _ := strings.Cut(sys.Version, " ")
@@ -49,11 +51,7 @@ func (g *globals) postStatus(ctx context.Context, sys *System, remembered config
 	if sys.HTTP == nil {
 		return errNoHTTP
 	}
-	repo := config.RepoPath("", "", remembered, sys.Home)
-	if found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home); err == nil {
-		repo = found.Path
-	}
-	env, err := statusEnv(sys, repo, rememberedFor(remembered, repo, sys.Home), false)
+	env, err := statusEnv(sys, config.RepoPath("", "", remembered, sys.Home), remembered, false)
 	if err != nil {
 		return err
 	}
@@ -68,6 +66,22 @@ func (g *globals) postStatus(ctx context.Context, sys *System, remembered config
 		return err
 	}
 	return report.Send(ctx, sys.HTTP, r)
+}
+
+// onRememberedCheckout says whether the command worked on the checkout machine.yaml remembers,
+// the only one a report describes. A checkout that lost its rig.yaml still is that checkout.
+func (g *globals) onRememberedCheckout(sys *System, remembered config.Machine) bool {
+	checkout := config.RepoPath("", "", remembered, sys.Home)
+	target := cmp.Or(g.repo, sys.Getenv("AQT_RIG_REPO"))
+	if target == "" {
+		found, err := config.FindRepo("", "", sys.Dir, remembered, sys.Home)
+		if err != nil {
+			return true
+		}
+		target = found.Path
+	}
+	target, err := filepath.Abs(config.ExpandHome(target, sys.Home))
+	return err == nil && (target == filepath.Clean(checkout) || config.SameFolder(target, checkout))
 }
 
 func reportSource(scheduled bool) report.Source {
