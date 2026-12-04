@@ -200,13 +200,15 @@ func TestRigTSHasOnlyTheGlobalsOfTheLanguage(t *testing.T) {
 	}
 }
 
-// A deadline shorter than Timeout stops rig.ts, and the message names that deadline.
+// A deadline shorter than Timeout stops rig.ts, and the message names the time it had left, which
+// writing the repo first cuts below the caller's second.
 func TestBuildSaysWhenTheCallersDeadlineStoppedIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_, _, err := buildWithin(ctx, t, `while (true) {}`, "")
-	if err == nil || !strings.Contains(err.Error(), "could not run rig.ts: stopped after 1s") {
-		t.Errorf("Build = %v", err)
+	_, after, found := strings.Cut(fmt.Sprint(err), "could not run rig.ts: stopped after ")
+	if had, parseErr := time.ParseDuration(after); !found || parseErr != nil || had > time.Second {
+		t.Errorf("Build = %v, want it stopped after at most 1s", err)
 	}
 }
 
