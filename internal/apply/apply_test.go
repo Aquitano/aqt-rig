@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -946,5 +947,48 @@ func TestNothingIsRetiredWhenTheSkillsAreRefused(t *testing.T) {
 	_, _ = apply.Run(context.Background(), m.env("main"), apply.Options{})
 	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
 		t.Errorf("a refused skills phase retired a folder: %v", err)
+	}
+}
+
+func TestOverwriteOfOneFileLeavesAnotherWhoseTargetGivesTheSameName(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/config.yaml", "generate:\n  ~/.config/app/settings.json: a.json.template\n  ~/config-app-settings.json: b.json.template\n")
+	m.write("common/a.json.template", `{"file": "a"}`)
+	m.write("common/b.json.template", `{"file": "b"}`)
+	m.apply(apply.Options{})
+	edited := `{"file": "b", "mine": "kept by the app"}`
+	if err := os.WriteFile(filepath.Join(m.home, "config-app-settings.json"), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.write("common/a.json.template", `{"file": "a2"}`)
+	m.apply(apply.Options{Overwrite: []string{"~/.config/app/settings.json"}})
+	if got := m.read("config-app-settings.json"); got != edited {
+		t.Errorf("~/config-app-settings.json = %s; --overwrite named only ~/.config/app/settings.json", got)
+	}
+	if got := m.read(".config/app/settings.json"); got != `{"file": "a2"}` {
+		t.Errorf("~/.config/app/settings.json = %s, want the template", got)
+	}
+}
+
+func TestAGeneratedFileKeepsItsModeWhenTheTemplateChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no executable bit")
+	}
+	m := newMachine(t)
+	m.write("common/config.yaml", "generate: {~/bin/tool.sh: tool.sh.template}\n")
+	m.write("common/tool.sh.template", "#!/bin/sh\necho one\n")
+	m.apply(apply.Options{})
+	path := filepath.Join(m.home, "bin", "tool.sh")
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.write("common/tool.sh.template", "#!/bin/sh\necho two\n")
+	m.apply(apply.Options{})
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 || m.read("bin/tool.sh") != "#!/bin/sh\necho two\n" {
+		t.Errorf("mode = %v, content = %q; want 0755 and the new rendering", info.Mode().Perm(), m.read("bin/tool.sh"))
 	}
 }

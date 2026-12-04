@@ -7,6 +7,8 @@
 package generated
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -71,11 +73,22 @@ func OutputName(target string) string {
 	return strings.Join(parts, "-")
 }
 
-// Files lists a plan's generated files.
+// Files lists a plan's generated files. Targets that would share an output name, such as
+// ~/.a/b and ~/a-b, each get a name of their own, since the name keys the stored base and
+// --overwrite.
 func Files(plan config.Plan) []File {
+	shared := map[string]int{}
+	for _, t := range plan.Templates {
+		shared[OutputName(t.Target)]++
+	}
 	files := make([]File, 0, len(plan.Templates))
 	for _, t := range plan.Templates {
-		files = append(files, File{Target: t.Target, Name: OutputName(t.Target), Template: t.Path})
+		name := OutputName(t.Target)
+		if shared[name] > 1 {
+			sum := sha256.Sum256([]byte(t.Target))
+			name += "-" + hex.EncodeToString(sum[:4])
+		}
+		files = append(files, File{Target: t.Target, Name: name, Template: t.Path})
 	}
 	return files
 }
@@ -398,8 +411,15 @@ func execute(env Env, o Outcome) (moved string, err error) {
 				}
 			}
 		}
+		// The temporary file has its own mode, so a script would stop being executable.
+		before, statErr := os.Stat(dest)
 		if err := writeFile(dest, []byte(o.Content)); err != nil {
 			return moved, err
+		}
+		if statErr == nil && before.Mode().IsRegular() {
+			if err := os.Chmod(dest, before.Mode().Perm()); err != nil {
+				return moved, err
+			}
 		}
 	}
 	if o.SetBase {

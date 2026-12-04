@@ -778,13 +778,16 @@ func (r *run) putBackLock(checked []byte) error {
 }
 
 // writeThroughRename writes data to path through a temporary file beside it, so a write that
-// fails leaves the old file whole.
+// fails leaves the old file whole. The file keeps its mode.
 func writeThroughRename(path string, data []byte) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
 	_, err = temp.Write(data)
+	if info, statErr := os.Stat(path); err == nil && statErr == nil {
+		err = temp.Chmod(info.Mode().Perm())
+	}
 	err = errors.Join(err, temp.Close())
 	if err == nil {
 		err = os.Rename(temp.Name(), path)
