@@ -619,6 +619,27 @@ func (r *run) inTheWay(head, target string) ([]git.Change, error) {
 	return overlap, nil
 }
 
+// underIncoming lists the local changes inside a folder that the update turns into a file or a
+// link. Git refuses the fast-forward for every other local change in the way, but it drops a new
+// file that is staged there, from the index and the working tree, and reports success.
+func (r *run) underIncoming(head, target string) ([]string, error) {
+	incoming, err := r.repo.ChangedPaths(r.ctx, head, target)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := r.repo.Status(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	var under []string
+	for _, c := range changes {
+		if slices.ContainsFunc(incoming, func(in string) bool { return strings.HasPrefix(c.Path, in+"/") }) {
+			under = append(under, c.Path)
+		}
+	}
+	return under, nil
+}
+
 // lockOnlyInTheWay says whether the one local change in the way of the update is a rig.lock.yaml
 // that a build wrote, nobody staged, and that is fresh for the working tree's TypeScript. Sync
 // puts that one back rather than stop.
@@ -703,6 +724,12 @@ func (r *run) moveTo(head, target string) error {
 			r.print(apply.Info, "lock", "would put back "+config.LockFile+" from HEAD, since a build nobody committed is in the way; the next apply at a terminal builds it again")
 		}
 		return r.predictRefusal(head, target, putBack)
+	}
+	if under, err := r.underIncoming(head, target); err != nil || len(under) > 0 {
+		if err != nil {
+			return err
+		}
+		return r.blockedBy(under)
 	}
 	err := r.repo.FastForward(r.ctx, target)
 	if !refused(err) {
