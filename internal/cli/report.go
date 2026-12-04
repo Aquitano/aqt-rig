@@ -29,12 +29,16 @@ func statusJSON(s status.Status) ([]byte, error) {
 // command's exit code.
 func (g *globals) sendReport(ctx context.Context, sys *System, event report.Event, source report.Source, say apply.Printer) {
 	remembered, err := config.LoadMachine(sys.Home)
-	if err != nil || remembered.Report == nil || !g.onRememberedCheckout(sys, remembered) {
+	if err != nil || remembered.Report == nil {
+		return
+	}
+	repo, ok := g.reportedCheckout(sys, remembered)
+	if !ok {
 		return
 	}
 	version, _, _ := strings.Cut(sys.Version, " ")
 	// An interrupted run still reports how it ended; the report's own timeout bounds the wait.
-	err = g.postStatus(context.WithoutCancel(ctx), sys, remembered, report.Report{
+	err = postStatus(context.WithoutCancel(ctx), sys, repo, remembered, report.Report{
 		URL: remembered.Report.URL, Event: event, Source: source, Version: version,
 	})
 	result := &state.ReportResult{At: sys.Now()}
@@ -47,11 +51,11 @@ func (g *globals) sendReport(ctx context.Context, sys *System, event report.Even
 	}
 }
 
-func (g *globals) postStatus(ctx context.Context, sys *System, remembered config.Machine, r report.Report) error {
+func postStatus(ctx context.Context, sys *System, repo string, remembered config.Machine, r report.Report) error {
 	if sys.HTTP == nil {
 		return errNoHTTP
 	}
-	env, err := statusEnv(sys, config.RepoPath("", "", remembered, sys.Home), remembered, false)
+	env, err := statusEnv(sys, repo, remembered, false)
 	if err != nil {
 		return err
 	}
@@ -68,20 +72,30 @@ func (g *globals) postStatus(ctx context.Context, sys *System, remembered config
 	return report.Send(ctx, sys.HTTP, r)
 }
 
-// onRememberedCheckout says whether the command worked on the checkout machine.yaml remembers,
-// the only one a report describes. A checkout that lost its rig.yaml still is that checkout.
-func (g *globals) onRememberedCheckout(sys *System, remembered config.Machine) bool {
-	checkout := config.RepoPath("", "", remembered, sys.Home)
+// reportedCheckout is the checkout a report describes: the one machine.yaml remembers, by the
+// path the command named it when it did, so the report says what status --json would. ok is false
+// when the command worked on another repo, whose result says nothing about this machine. A
+// checkout that lost its rig.yaml still is that checkout.
+func (g *globals) reportedCheckout(sys *System, remembered config.Machine) (repo string, ok bool) {
+	checkout := filepath.Clean(config.RepoPath("", "", remembered, sys.Home))
 	target := cmp.Or(g.repo, sys.Getenv("AQT_RIG_REPO"))
 	if target == "" {
 		found, err := config.FindRepo("", "", sys.Dir, remembered, sys.Home)
 		if err != nil {
-			return true
+			return checkout, true
 		}
 		target = found.Path
 	}
 	target, err := filepath.Abs(config.ExpandHome(target, sys.Home))
-	return err == nil && (target == filepath.Clean(checkout) || config.SameFolder(target, checkout))
+	switch {
+	case err != nil:
+		return "", false
+	case target == checkout:
+		return checkout, true
+	case config.SameFolder(target, checkout):
+		return target, true
+	}
+	return "", false
 }
 
 func reportSource(scheduled bool) report.Source {
