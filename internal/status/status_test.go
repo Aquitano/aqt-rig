@@ -145,11 +145,11 @@ logs      ~/.local/state/aqt-rig/sync.log
 func TestBeforeTheFirstCommitNoLineSaysSyncCommits(t *testing.T) {
 	s := status.Status{
 		Repo:    status.Repo{Path: "/home/me/.dotfiles", Branch: "main", LocalOnly: true},
-		Waiting: status.Waiting{OwnSkillsQuiet: 1, OwnSkillsReady: []string{"review"}},
+		Waiting: status.Waiting{OwnSkillsNestedRepo: 2, OwnSkillsQuiet: 1, OwnSkillsReady: []string{"review"}},
 	}
 	var out bytes.Buffer
 	status.Text(&out, s, "/home/me", "me", now)
-	want := "waiting   1 file in own skills changed within the quiet period, review ready\n" +
+	want := "waiting   2 files in own skills that hold a git repository of their own, 1 file in own skills changed within the quiet period, review ready\n" +
 		"          sync commits nothing before the first commit, which is yours\n"
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("got:\n%s\nwant a part:\n%s", out.String(), want)
