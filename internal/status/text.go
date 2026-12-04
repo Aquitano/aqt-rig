@@ -31,6 +31,9 @@ func Text(w io.Writer, s Status, home, user string, now time.Time) {
 	if s.Report.Error != "" {
 		t.line("report", fmt.Sprintf("failed, %s: %s", t.ago(s.Report.At), s.Report.Error))
 	}
+	if s.Extensions.Off {
+		t.line("extension", "off in fleet.yaml")
+	}
 	if line := t.extensions(s.Extensions.Failed); line != "" {
 		t.line("extension", line)
 	}

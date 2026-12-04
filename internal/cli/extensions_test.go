@@ -69,6 +69,7 @@ type extensionsJSON struct {
 			Event string `json:"event"`
 			Error string `json:"error"`
 		} `json:"failed"`
+		Off bool `json:"off"`
 	} `json:"extensions"`
 }
 
@@ -185,6 +186,22 @@ func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
 	}
 	if len(body.Extensions.Failed) != 1 || body.Extensions.Failed[0].Name != "fail" {
 		t.Errorf("the report after a failing extension: %+v", body.Extensions)
+	}
+}
+
+// extensions: off in fleet.yaml installs and runs none, and status says so.
+func TestExtensionsOffInFleetYAMLInstallAndRunNone(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	f.write(f.home, ".config/aqt-rig/fleet.yaml", "extensions: off\n")
+	f.expect(0, "--repo", dir, "apply")
+	if got := f.events(); got != "" {
+		t.Errorf("an extension ran while fleet.yaml turns them off: %q", got)
+	}
+	if s := f.extensionsStatus(dir); !s.Extensions.Off || s.Extensions.Commit != "" {
+		t.Errorf("status --json with extensions off: %+v", s.Extensions)
+	}
+	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension off in fleet.yaml") {
+		t.Errorf("status with extensions off:\n%s", out)
 	}
 }
 

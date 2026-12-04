@@ -220,10 +220,11 @@ func statusEnv(sys *System, repo string, remembered config.Machine, brief bool) 
 	if err != nil {
 		return status.Env{}, err
 	}
-	id := machineID(sys.Home)
+	fleet, _ := config.LoadFleet(sys.Home)
+	id := fleet.ID
 	m := machine{repo: repo, os: system, profile: remembered.Profile}
 	env := status.Env{
-		Home: sys.Home, Repo: repo, OS: system, Machine: sys.Hostname, ID: id, Version: sys.Version,
+		Home: sys.Home, Repo: repo, OS: system, Machine: sys.Hostname, ID: id, ExtensionsOff: fleet.ExtensionsOff, Version: sys.Version,
 		Getenv: sys.Getenv, Environ: sys.Environ, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)}, Brief: brief,
 	}
 	if choice, err := config.ChooseProfile(remembered, id, repo, system); err != nil {

@@ -253,7 +253,8 @@ func TestLoadFleet(t *testing.T) {
 		"id: m 1\n": "id: m 1 is not a machine id",
 		"report: {url: 'http://hub.example/report'}\n": "is http to another machine",
 		"report: {url: 'ftp://hub.example/report'}\n":  "is neither https nor http",
-		"report: {}\n": "report: url is missing",
+		"report: {}\n":     "report: url is missing",
+		"extensions: of\n": "extensions: of is neither on nor off",
 	} {
 		write(t, home, ".config/aqt-rig/fleet.yaml", text)
 		if _, err := config.LoadFleet(home); err == nil || !strings.Contains(err.Error(), problem) {
@@ -261,8 +262,12 @@ func TestLoadFleet(t *testing.T) {
 		}
 	}
 	write(t, home, ".config/aqt-rig/fleet.yaml", "id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n")
-	if fleet, err := config.LoadFleet(home); err == nil || !reflect.DeepEqual(fleet, config.Fleet{ID: "m-7f3a"}) {
-		t.Errorf("a bad URL beside a good id: %+v, %v; want the id alone and the problem", fleet, err)
+	if fleet, err := config.LoadFleet(home); err == nil || !reflect.DeepEqual(fleet, config.Fleet{ID: "m-7f3a", ExtensionsOff: true}) {
+		t.Errorf("a bad URL beside a good id: %+v, %v; want the id alone, extensions off and the problem", fleet, err)
+	}
+	write(t, home, ".config/aqt-rig/fleet.yaml", "extensions: off\n")
+	if fleet, err := config.LoadFleet(home); err != nil || !reflect.DeepEqual(fleet, config.Fleet{ExtensionsOff: true}) {
+		t.Errorf("extensions: off: %+v, %v", fleet, err)
 	}
 }
 

@@ -122,6 +122,7 @@ export interface Status {
       readonly error: string;
       readonly at: string;
     }[] | null;
+    readonly off: boolean;
   };
   readonly logs: {
     readonly sync: string;

@@ -18,6 +18,9 @@ import (
 type Fleet struct {
 	ID     string
 	Report *Report
+	// ExtensionsOff stops this machine from installing and running the repo's extensions. A
+	// fleet.yaml with any problem turns them off too, so a typo never turns them back on.
+	ExtensionsOff bool
 }
 
 // Report is where every sync, apply and upgrade sends this machine's status: an https URL, or an
@@ -37,14 +40,14 @@ func ReportTokenFile(home string) string {
 }
 
 // LoadFleet reads fleet.yaml. A missing file is an empty Fleet. A setting with a problem is left
-// out of the Fleet, and the error lists every problem.
+// out of the Fleet, any problem turns extensions off, and the error lists every problem.
 func LoadFleet(home string) (Fleet, error) {
 	path := FleetFile(home)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return Fleet{}, nil
 	}
 	var list Errors
-	m, p := readMapping(path, &list, "id", "report")
+	m, p := readMapping(path, &list, "id", "report", "extensions")
 	var fleet Fleet
 	if id, ok := p.in("id").text(m["id"]); ok {
 		if err := CheckID(id); err != nil {
@@ -65,7 +68,15 @@ func LoadFleet(home string) (Fleet, error) {
 			p.in("report").add(m["report"], "url is missing")
 		}
 	}
+	if !absent(m["extensions"]) {
+		value, ok := p.in("extensions").text(m["extensions"])
+		fleet.ExtensionsOff = value == "off"
+		if ok && value != "on" && value != "off" {
+			p.in("extensions").add(m["extensions"], "%s is neither on nor off", value)
+		}
+	}
 	if len(list) > 0 {
+		fleet.ExtensionsOff = true
 		return fleet, list
 	}
 	return fleet, nil
@@ -107,6 +118,9 @@ func SaveFleet(home string, fleet Fleet) error {
 	}
 	if fleet.Report != nil {
 		fields["report"] = map[string]string{"url": fleet.Report.URL}
+	}
+	if fleet.ExtensionsOff {
+		fields["extensions"] = "off"
 	}
 	data, err := yaml.Marshal(fields)
 	if err != nil {

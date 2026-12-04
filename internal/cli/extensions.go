@@ -29,7 +29,7 @@ func (g *globals) afterRun(ctx context.Context, sys *System, events []report.Eve
 // runExtensions installs the extensions of the commit the remembered checkout is on, when they
 // are not installed yet, and runs what is installed with the status as status collects it, so they
 // run whatever state the config and the working tree are in. A command on another repo neither
-// installs nor runs any, since this machine has one install.
+// installs nor runs any, since this machine has one install, and fleet.yaml can turn them off.
 // While another run installs or runs extensions, this one skips them.
 func (g *globals) runExtensions(ctx context.Context, sys *System, events []report.Event, say apply.Printer) {
 	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
@@ -38,7 +38,7 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 		return
 	}
 	repo, ok := g.reportedCheckout(sys, remembered)
-	if !ok {
+	if fleet, _ := config.LoadFleet(sys.Home); !ok || fleet.ExtensionsOff {
 		return
 	}
 	store := state.Open(sys.Home)

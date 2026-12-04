@@ -96,7 +96,7 @@ config-repo-ts/
 Machine-local files live outside the repository:
 
 - `~/.config/aqt-rig/machine.yaml` stores the repository path and profile for this machine.
-- `~/.config/aqt-rig/fleet.yaml` optionally stores an `id` that `machines.yaml` assigns a profile to and a `report` URL (see [Assigning profiles by machine](#assigning-profiles-by-machine) and [Reporting to a hub](#reporting-to-a-hub)). They are not in `machine.yaml` because aqt-rig v0.2.0 refuses keys it does not know there.
+- `~/.config/aqt-rig/fleet.yaml` optionally stores an `id` that `machines.yaml` assigns a profile to, a `report` URL, and `extensions: off` (see [Assigning profiles by machine](#assigning-profiles-by-machine) and [Reporting to a hub](#reporting-to-a-hub)). They are not in `machine.yaml` because aqt-rig v0.2.0 refuses keys it does not know there.
 - `~/.config/aqt-rig/age.key` is this machine's key for shared secrets.
 - `~/.config/aqt-rig/report.token` is the token a report sends, if it needs one (see [Reporting to a hub](#reporting-to-a-hub)).
 - `~/.local/state/aqt-rig/` stores saved results, generated file bases, recorded links, locks, `sync.log`, the installed extensions, and on Windows the Task Scheduler XML definitions.
@@ -463,6 +463,7 @@ An empty list in the status is `null`, so the types make you write `?? []`. The 
 - It runs with the Node that `runtime.use` in `rig.yaml` names, found with `mise where`; `runtime.install` decides whether aqt-rig may install it. Node runs it directly, without the permission model rig.ts has, so it may read files, run programs and use the network. `AQT_RIG_EVENT`, `DOTFILES` and `HOME` are set, and it has 2 minutes.
 - It runs whatever state the run ended in: after a blocked sync and when the config does not load too. It runs before the report, so the hub sees its failures from the same run. A sync the timer started that also upgraded runs it for `sync` and then for `upgrade`.
 - One run at a time runs extensions; a run that finds another one running them skips them.
+- `extensions: off` in `~/.config/aqt-rig/fleet.yaml` turns them off on that machine, and `aqt-rig status` says so. A `fleet.yaml` with any problem turns them off too.
 - It only observes: its exit code changes nothing. A failure prints `extension <name> failed after <event>: <reason>`, shows on an `extension` line in `aqt-rig status` and under `extensions.failed` in `--json`, and clears when it next runs without failing.
 - An `aqt-rig` that an extension starts runs no extensions.
 

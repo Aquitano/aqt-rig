@@ -48,6 +48,8 @@ type Extensions struct {
 	// Commit is the commit whose extensions are installed, empty when none are.
 	Commit string             `json:"commit"`
 	Failed []ExtensionFailure `json:"failed"`
+	// Off is true when fleet.yaml turns extensions off on this machine.
+	Off bool `json:"off"`
 }
 
 type ExtensionFailure struct {
@@ -277,6 +279,7 @@ type Env struct {
 	ProfileError  string
 	ProfileSource config.ProfileSource
 	ID            string
+	ExtensionsOff bool
 	Version       string
 	Machine       string
 	Getenv        func(string) string
@@ -314,7 +317,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Upgrade:       collectUpgrade(env.Upgrades),
 		Timer:         collectTimer(ctx, env.Scheduler),
 		Report:        collectReport(st.Report),
-		Extensions:    collectExtensions(st.Extensions),
+		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:          Logs{Sync: SyncLog(store)},
 	}
 	repo := git.Repo{Dir: env.Repo}
@@ -591,11 +594,11 @@ func collectReport(last *state.ReportResult) Report {
 	return Report{At: timeOrNil(last.At), Error: last.Error}
 }
 
-func collectExtensions(installed *state.Extensions) Extensions {
+func collectExtensions(installed *state.Extensions, off bool) Extensions {
 	if installed == nil {
-		return Extensions{}
+		return Extensions{Off: off}
 	}
-	e := Extensions{Commit: installed.Commit}
+	e := Extensions{Commit: installed.Commit, Off: off}
 	for _, f := range installed.Failed {
 		e.Failed = append(e.Failed, ExtensionFailure(f))
 	}
