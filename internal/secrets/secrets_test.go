@@ -389,3 +389,29 @@ func TestAOnePasswordRepoNeverRunsAVarlockShim(t *testing.T) {
 		t.Error("the Varlock shim ran")
 	}
 }
+
+func TestAMiseShimForSopsWithoutAVersionSaysHowToGetOne(t *testing.T) {
+	tools := newTools(t)
+	write(t, filepath.Join(tools.Repo, secrets.File), "{}\n")
+	bin := t.TempDir()
+	stderr := filepath.Join(bin, "sops.err")
+	write(t, stderr, "mise ERROR No version is set for shim: sops\nmise ERROR Version: 2026.9.18\n")
+	path, text := filepath.Join(bin, "sops"), "#!/bin/sh\n/bin/cat '"+stderr+"' >&2\nexit 1\n"
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", "@echo off\r\ntype \""+stderr+"\" 1>&2\r\nexit /b 1\r\n"
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tools.Getenv = func(name string) string {
+		if name == "PATH" {
+			return bin
+		}
+		return os.Getenv(name)
+	}
+	_, err := tools.Decrypt(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "mise has no version of sops for this folder; ") ||
+		!strings.HasSuffix(err.Error(), "pin a version in a mise file the profile links") || strings.Contains(err.Error(), "Version: 2026") {
+		t.Errorf("Decrypt: %v", err)
+	}
+}

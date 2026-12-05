@@ -6,7 +6,7 @@ import (
 )
 
 func TestTheInstallHintNamesInitOnlyWhereInitDownloadsTheTool(t *testing.T) {
-	const hint = "aqt-rig init --install-tools=auto downloads one"
+	const hint = "aqt-rig init downloads one when it sets up this checkout"
 	for _, tt := range []struct {
 		name     string
 		tool     Tool

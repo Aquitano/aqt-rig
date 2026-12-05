@@ -66,8 +66,8 @@ func OrPin(hint, where string) string {
 	return hint + ", or pin a version " + where
 }
 
-// miseShim is the whole line a mise shim prints when it has no version of varlock for the folder.
-const miseShim = "mise ERROR No version is set for shim: varlock"
+// miseShim is the whole line a mise shim prints when it has no version of tool for the folder.
+func miseShim(tool Tool) string { return "mise ERROR No version is set for shim: " + string(tool) }
 
 // noJSON is a Varlock that printed no JSON. Its standard error may quote values, so it says why
 // only when Varlock never ran: the program did not start, or a mise shim refused to start it.
@@ -78,7 +78,7 @@ func noJSON(stderr string, runErr error, hint string) error {
 	}
 	for line := range strings.Lines(stderr) {
 		if line = strings.TrimSpace(line); line != "" {
-			if line == miseShim {
+			if line == miseShim(Varlock) {
 				return fmt.Errorf("varlock could not load %s: %w; %s", Schema, ErrNoMiseVersion, OrPin(hint, "in a mise file the profile links"))
 			}
 			break

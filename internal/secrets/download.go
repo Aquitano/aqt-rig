@@ -43,7 +43,9 @@ func installHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
 	if _, ok := downloads[tool]; !needed || !ok {
 		return ""
 	}
-	return "aqt-rig init --install-tools=auto downloads one"
+	// Not a command to copy: --repo and --home would have to come along, or init would set up
+	// another checkout or the real home.
+	return "aqt-rig init downloads one when it sets up this checkout"
 }
 
 // needs follows the rule init uses to decide which tools to offer.

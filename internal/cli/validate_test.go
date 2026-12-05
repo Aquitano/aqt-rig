@@ -134,7 +134,7 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 		t.Errorf("printed:\n%s\nstderr: %s", f.out.String(), f.err.String())
 	}
 	_, downloadable := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Varlock]
-	if hinted := strings.Contains(f.err.String(), "aqt-rig init --install-tools=auto downloads one"); hinted != downloadable {
+	if hinted := strings.Contains(f.err.String(), "aqt-rig init downloads one when it sets up this checkout"); hinted != downloadable {
 		t.Errorf("hint shown: %t, Varlock download for this machine: %t; stderr: %s", hinted, downloadable, f.err.String())
 	}
 }
@@ -265,7 +265,7 @@ func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	f.env["PATH"] = bin + string(os.PathListSeparator) + filepath.Dir(gitPath)
 
 	f.expect(0, "--repo", dir, "validate")
-	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; aqt-rig init --install-tools=auto downloads one") {
+	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; "+shimAdvice("with mise use, globally with -g or in a mise file in the repo")) {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }
@@ -280,4 +280,13 @@ func TestANewOnePasswordRepoValidatesWithoutThePinnedVarlock(t *testing.T) {
 	}
 	f.env["PATH"] = filepath.Dir(gitPath)
 	f.expect(0, "--repo", dir, "validate")
+}
+
+// shimAdvice is what aqt-rig advises for a Varlock mise shim without a version: the download
+// where aqt-rig has one for this machine, and pinning a version with mise everywhere.
+func shimAdvice(where string) string {
+	if _, ok := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Varlock]; ok {
+		return "aqt-rig init downloads one when it sets up this checkout, or pin a version " + where
+	}
+	return "pin a version " + where
 }
