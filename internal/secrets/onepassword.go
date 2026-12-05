@@ -80,7 +80,9 @@ func (t Tools) varlockPath(ctx context.Context, path string) (string, bool) {
 	return "", false
 }
 
-func (t Tools) resolveVarlock(ctx context.Context, path, program string) (string, string, error) {
+// resolveVarlock is the Varlock run starts and the token it gets. A repo with the 1Password
+// preset never calls find, whose --version probe of each candidate can stall on a mise shim.
+func (t Tools) resolveVarlock(ctx context.Context, path string) (string, string, error) {
 	if t.varlock != "" {
 		return t.varlock, t.token, nil
 	}
@@ -89,6 +91,7 @@ func (t Tools) resolveVarlock(ctx context.Context, path, program string) (string
 		return "", "", err
 	}
 	if !managed {
+		program, _ := t.find(ctx, string(Varlock), path)
 		return program, "", nil
 	}
 	pinned, ok := t.varlockPath(ctx, path)

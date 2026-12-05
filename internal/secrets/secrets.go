@@ -186,10 +186,9 @@ func (t Tools) find(ctx context.Context, name, path string) (string, bool) {
 // fail in a folder that pins no version; the timer's short PATH still finds the shims.
 func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...string) (stdout []byte, stderr string, err error) {
 	path := t.toolPath()
-	program, _ := t.find(ctx, name, path)
-	var token string
+	var program, token string
 	if name == "varlock" {
-		program, token, err = t.resolveVarlock(ctx, path, program)
+		program, token, err = t.resolveVarlock(ctx, path)
 		if err != nil {
 			return nil, "", err
 		}
@@ -202,6 +201,8 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 				}
 			}
 		}
+	} else {
+		program, _ = t.find(ctx, name, path)
 	}
 	if program == "" {
 		return nil, "", fmt.Errorf("%s is not on the tool path: %w", name, command.ErrNotFound)
