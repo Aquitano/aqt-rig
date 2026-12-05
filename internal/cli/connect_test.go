@@ -292,8 +292,35 @@ func TestInitOffersSopsForTheSchemaThatNewWrites(t *testing.T) {
 	}
 	f.write(f.repo, secrets.Schema, string(schema))
 	f.committed()
+	f.configure = func(sys *cli.System) { sys.Downloads = secrets.Downloads(secrets.HostOS(), runtime.GOARCH) }
 	if out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=never"); !strings.Contains(out, "sops 3.13.3 not found") {
 		t.Errorf("init did not offer sops for a schema that runs it:\n%s", out)
+	}
+}
+
+// A tool with no download for this platform is a warning before the question, which offers and
+// sizes only the downloads there are.
+func TestInitAsksOnlyForTheToolsThisPlatformCanDownload(t *testing.T) {
+	f := greetingRepo(t)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env["PATH"] = filepath.Dir(gitPath)
+	f.write(f.repo, secrets.Rules, "creation_rules: []\n")
+	f.committed()
+	answers := &setupAnswers{}
+	f.configure = func(sys *cli.System) {
+		sys.Prompter = answers
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Sops: {URL: "https://example.test/sops", Size: 2e6}}
+	}
+	f.terminal = true
+	out := f.expect(0, "--repo", f.repo, "init", "--no-timer")
+	if len(answers.questions) != 1 || !strings.HasPrefix(answers.questions[0], "Download sops 3.13.3 (2 MB) ") {
+		t.Errorf("questions %q, want one for sops alone", answers.questions)
+	}
+	if !strings.Contains(out, "varlock 1.25.0 is not available for ") {
+		t.Errorf("init did not say Varlock has no download here:\n%s", out)
 	}
 }
 

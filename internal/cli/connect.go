@@ -86,16 +86,27 @@ func offerOnePassword(ctx context.Context, sys *System, p printer, tools secrets
 }
 
 // installTools installs the tools the policy allows, and returns those still missing. A tool
-// that fails to install is a warning, so init goes on to apply.
+// with no download for this platform, or that fails to install, is a warning, so init goes on to
+// apply.
 func installTools(ctx context.Context, sys *System, p printer, tools secrets.Tools, policy toolInstall, needed []secrets.Tool) ([]secrets.Tool, error) {
-	if len(needed) == 0 {
-		return nil, nil
-	}
-	names := make([]string, len(needed))
+	var offered, missing []secrets.Tool
 	var size int64
-	for i, tool := range needed {
+	for _, tool := range needed {
+		asset, ok := sys.Downloads[tool]
+		if !ok {
+			p.line(apply.Warn, "tools", fmt.Sprintf("%s is not available for %s/%s", tool, secrets.HostOS(), runtime.GOARCH))
+			missing = append(missing, tool)
+			continue
+		}
+		offered = append(offered, tool)
+		size += asset.Size
+	}
+	if len(offered) == 0 {
+		return missing, nil
+	}
+	names := make([]string, len(offered))
+	for i, tool := range offered {
 		names[i] = tool.String()
-		size += sys.Downloads[tool].Size
 	}
 	listed := strings.Join(names, " and ")
 	install := false
@@ -115,18 +126,10 @@ func installTools(ctx context.Context, sys *System, p printer, tools secrets.Too
 	}
 	if !install {
 		p.line(apply.Warn, "tools", listed+" not found; run aqt-rig init --install-tools=auto to download")
-		return needed, nil
+		return append(missing, offered...), nil
 	}
-	var missing []secrets.Tool
-	for _, tool := range needed {
-		asset, ok := sys.Downloads[tool]
-		var err error
-		if !ok {
-			err = fmt.Errorf("%s is not available for %s/%s", tool, secrets.HostOS(), runtime.GOARCH)
-		} else {
-			err = tools.Install(ctx, sys.HTTP, tool, asset)
-		}
-		if err != nil {
+	for _, tool := range offered {
+		if err := tools.Install(ctx, sys.HTTP, tool, sys.Downloads[tool]); err != nil {
 			if ctx.Err() != nil {
 				return needed, ctx.Err()
 			}
