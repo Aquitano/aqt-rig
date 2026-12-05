@@ -314,6 +314,20 @@ func TestAFileNameThatYAMLWouldMisreadKeepsTheLockFileReadable(t *testing.T) {
 	}
 }
 
+func TestALineSeparatorInAValueSurvivesTheLockFile(t *testing.T) {
+	root := tsRepo(t)
+	for _, separator := range []string{"\u2028", "\u2029"} {
+		writeLock(t, root, strings.Replace(evaluated, `"FLAG":"yes"`, `"FLAG":"a`+separator+` b"`, 1))
+		plan, err := config.Load(root, "win", config.Windows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "a" + separator + " b"; plan.Vars["FLAG"] != want {
+			t.Errorf("FLAG = %q, want %q", plan.Vars["FLAG"], want)
+		}
+	}
+}
+
 func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 	root := repo(t)
 	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
