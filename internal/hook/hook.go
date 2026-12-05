@@ -287,19 +287,25 @@ func rangeStart(ctx context.Context, r git.Repo, remote, local, remoteSHA string
 	return r.MergeBase(ctx, local, "refs/remotes/"+remote+"/HEAD")
 }
 
-// changesInput says whether the trees of base and the pushed commit differ in rig.yaml or a file
-// rig.ts may import. Without a base, every file counts as changed.
+// changesInput says whether the trees of base and the pushed commit differ in a build input.
+// Without a base, every file counts as changed.
 func changesInput(ctx context.Context, r git.Repo, base, local string) (bool, error) {
 	if base == "" {
 		return true, nil
 	}
 	paths, err := r.ChangedPaths(ctx, base, local)
-	return slices.ContainsFunc(paths, func(file string) bool {
-		return file == "rig.yaml" || slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
-	}), err
+	return slices.ContainsFunc(paths, buildInput), err
 }
 
-// buildAt builds the files of commit rev, never the working tree's, in a temporary folder. Its
+// buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, a $rig.tsx,
+// which fails the build of its folder, or what is at .env.schema, whose types the build removes
+// but which fails it when it is not a file. The skill names only give types.
+func buildInput(file string) bool {
+	return file == "rig.yaml" || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
+		path.Base(file) == "$rig.tsx" || slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
+}
+
+// buildAt builds the inputs of commit rev, never the working tree's, in a temporary folder. Its
 // error names files by their paths in the repo.
 func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (err error) {
 	entries, err := r.Tree(ctx, rev, "")
@@ -313,7 +319,7 @@ func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (err erro
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	// Links and submodules stay out: one rig.ts never imports changes nothing, and an import
 	// through one fails as a missing file.
-	files := slices.DeleteFunc(entries, func(e git.TreeEntry) bool { return !e.Regular() })
+	files := slices.DeleteFunc(entries, func(e git.TreeEntry) bool { return !e.Regular() || !buildInput(e.Path) })
 	if err := r.WriteFiles(ctx, rev, files, dir); err != nil {
 		return err
 	}
