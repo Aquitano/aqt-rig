@@ -536,7 +536,7 @@ func TestSecretConnectWithoutVarlockSaysToRunItAgainAtATerminal(t *testing.T) {
 	}
 	f.terminal = false
 	out := f.expect(1, "--repo", f.repo, "secret", "connect", "--stdin")
-	if output := out + f.err.String(); !strings.Contains(output, " not found; run this secret connect again at a terminal to download") || strings.Contains(output, "init again") {
+	if output := out + f.err.String(); !strings.Contains(output, " not found; run this secret connect again at a terminal, without --stdin, to download") || strings.Contains(output, "init again") {
 		t.Errorf("secret connect without varlock:\n%s", output)
 	}
 }

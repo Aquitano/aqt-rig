@@ -396,9 +396,10 @@ func TestAMiseShimForSopsWithoutAVersionSaysHowToGetOne(t *testing.T) {
 	bin := t.TempDir()
 	stderr := filepath.Join(bin, "sops.err")
 	write(t, stderr, "mise ERROR No version is set for shim: sops\nmise ERROR Version: 2026.9.18\n")
-	path, text := filepath.Join(bin, "sops"), "#!/bin/sh\n/bin/cat '"+stderr+"' >&2\nexit 1\n"
+	// It answers --version, so a working sops elsewhere on the tool path is never picked over it.
+	path, text := filepath.Join(bin, "sops"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'sops 3.13.3'; exit 0; fi\n/bin/cat '"+stderr+"' >&2\nexit 1\n"
 	if runtime.GOOS == "windows" {
-		path, text = path+".cmd", "@echo off\r\ntype \""+stderr+"\" 1>&2\r\nexit /b 1\r\n"
+		path, text = path+".cmd", "@echo off\r\nif \"%~1\"==\"--version\" (echo sops 3.13.3& exit /b 0)\r\ntype \""+stderr+"\" 1>&2\r\nexit /b 1\r\n"
 	}
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 		t.Fatal(err)

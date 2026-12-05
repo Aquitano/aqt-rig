@@ -195,7 +195,7 @@ func secretConnectCommand(sys *System, g *globals) *cobra.Command {
 			if !tools.HasVarlock(cmd.Context(), true) {
 				needed = []secrets.Tool{secrets.Varlock}
 			}
-			missing, err := installTools(cmd.Context(), sys, p, tools, installAsk, needed, "run this secret connect again at a terminal to download")
+			missing, err := installTools(cmd.Context(), sys, p, tools, installAsk, needed, "run this secret connect again at a terminal, without --stdin, to download")
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
