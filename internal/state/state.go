@@ -2,6 +2,8 @@
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -60,10 +62,12 @@ type SkillLayout struct {
 	Dirs   []string `json:"dirs"`
 }
 
-// Link is a link in the home folder that aqt-rig made. Both paths are absolute.
+// Link is a link in the home folder that aqt-rig made. Both paths are absolute. Copy marks a copy
+// aqt-rig made where Windows refused a file link, which it keeps in step with the source.
 type Link struct {
 	Path   string `json:"path"`
 	Source string `json:"source"`
+	Copy   bool   `json:"copy,omitempty"`
 }
 
 // LinkPaths are the home folder paths of the links apply made.
@@ -370,6 +374,31 @@ func (s Store) SetBase(name, text string, secret bool) error {
 func (s Store) BaseHeldSecret(name string) bool {
 	_, err := os.Stat(s.secretPath(name))
 	return err == nil
+}
+
+// CopyBase is the source as it was when the copy at path was last in step with it.
+func (s Store) CopyBase(path string) ([]byte, bool, error) {
+	data, err := os.ReadFile(s.copyPath(path))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	return data, err == nil, err
+}
+
+func (s Store) SetCopyBase(path string, data []byte) error {
+	return WriteFile(s.copyPath(path), data)
+}
+
+func (s Store) RemoveCopyBase(path string) error {
+	if err := os.Remove(s.copyPath(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (s Store) copyPath(path string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(path)))
+	return filepath.Join(s.dir, "copies", hex.EncodeToString(sum[:]))
 }
 
 func (s Store) basePath(name string) string {

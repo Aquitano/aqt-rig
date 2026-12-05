@@ -75,6 +75,9 @@ export interface Status {
     }[] | null;
     readonly error?: string;
   };
+  readonly links: {
+    readonly copied: readonly string[] | null;
+  };
   readonly skills: {
     readonly agents: readonly {
       readonly name: string;

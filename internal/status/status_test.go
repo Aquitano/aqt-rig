@@ -44,6 +44,7 @@ func full() status.Status {
 			State: status.ApplyFailed, At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
 			Failed: []string{"mise"}, HeldBack: []string{"x"}, InTheWay: []string{"/home/me/.toolrc"}, Error: "e",
 		},
+		Links:  status.Links{Copied: []string{"/home/me/.editorconfig"}},
 		Files:  status.Files{Differ: []status.FileDifference{{Name: "npmrc", Path: "/home/me/.npmrc", Difference: status.Differs}}, Error: "e"},
 		Skills: status.Skills{Agents: []status.Agent{{Name: "claude", Dir: "/d", Linked: 1, NotLinked: []status.NotLinked{{Skill: "atlas", Why: status.CommandMissing, Command: "atlas"}}, Blocked: true}}, Error: "e"},
 		Upgrade: status.Upgrade{
@@ -89,6 +90,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended",
 		"extensions", "extensions.commit", "extensions.failed", "extensions.failed.at", "extensions.failed.error", "extensions.failed.event", "extensions.failed.name", "extensions.off",
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
+		"links", "links.copied",
 		"logs", "logs.sync",
 		"machine", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",
 		"report", "report.at", "report.error",
@@ -123,6 +125,7 @@ func TestTheTextMatchesTheDesign(t *testing.T) {
 		Sync:    status.Sync{State: state.SyncNever},
 		Waiting: status.Waiting{CopiedSkills: 12, OutsideSkills: 4},
 		Apply:   status.Apply{State: status.ApplyOK, At: ago(49 * time.Hour)},
+		Links:   status.Links{Copied: []string{"/home/me/.editorconfig"}},
 		Skills:  status.Skills{Agents: agents},
 		Upgrade: status.Upgrade{State: status.UpgradeNever},
 		Timer:   status.Timer{State: status.TimerOff},
@@ -137,6 +140,8 @@ waiting   12 files in skills copied from other repos, 4 files outside skills
           sync never commits these, commit them yourself
 apply     ok, 2 days ago
 files     all generated files match their templates
+links     copied, not linked: ~/.editorconfig
+          Windows refused file links; apply keeps the copies in step with the repo both ways
 skills    40 linked into claude, 40 into agents
           not linked: atlas (command atlas not on PATH)
 upgrade   never ran here

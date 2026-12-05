@@ -396,3 +396,106 @@ func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
 		}
 	}
 }
+
+// copyRun plans and executes as apply does, with the copies' bases in store, and returns the
+// records apply would save.
+func (f fixture) copyRun(t *testing.T, store state.Store, wants []links.Want, recorded []state.Link) ([]links.Result, []state.Link) {
+	t.Helper()
+	results := links.Execute(links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: wants, Recorded: recorded, Store: store}), false)
+	for _, r := range results {
+		if r.Failed() {
+			t.Fatalf("%s: %v", r.Target, r.Err)
+		}
+	}
+	return results, links.Made(results, recorded)
+}
+
+func TestAFileLinkWindowsRefusesBecomesACopy(t *testing.T) {
+	links.RefuseFileLinks(t)
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "source")
+	results, made := f.copyRun(t, state.Open(t.TempDir()), []links.Want{f.want("a", "a"), f.want("nvim", "nvim")}, nil)
+	if !results[0].Copied || results[1].Copied {
+		t.Errorf("copied = %v, %v; want the file copied and the folder linked", results[0].Copied, results[1].Copied)
+	}
+	if info, err := os.Lstat(filepath.Join(f.home, "a")); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("~/a is no regular file: %v", err)
+	}
+	if text, _ := os.ReadFile(filepath.Join(f.home, "a")); string(text) != "a" {
+		t.Errorf("the copy reads %q", text)
+	}
+	want := []state.Link{{Path: filepath.Join(f.home, "a"), Source: filepath.Join(f.repo, "a"), Copy: true}, {Path: filepath.Join(f.home, "nvim"), Source: filepath.Join(f.repo, "nvim")}}
+	if !reflect.DeepEqual(made, want) {
+		t.Errorf("recorded %v, want %v", made, want)
+	}
+}
+
+func TestACopyFollowsWhicheverSideChanged(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		home, repo         string
+		wantHome, wantRepo string
+		change             links.CopyChange
+	}{
+		{name: "neither", wantHome: "a", wantRepo: "a", change: links.CopyInStep},
+		{name: "the repo", repo: "from the repo", wantHome: "from the repo", wantRepo: "from the repo", change: links.FromRepo},
+		{name: "the copy", home: "edited here", wantHome: "edited here", wantRepo: "edited here", change: links.ToRepo},
+		{name: "both", home: "edited here", repo: "from the repo", wantHome: "edited here", wantRepo: "from the repo", change: links.BothChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			links.RefuseFileLinks(t)
+			f := setup(t)
+			store := state.Open(t.TempDir())
+			wants := []links.Want{f.want("a", "a")}
+			_, recorded := f.copyRun(t, store, wants, nil)
+			if tc.home != "" {
+				f.file(t, filepath.Join(f.home, "a"), tc.home)
+			}
+			if tc.repo != "" {
+				f.file(t, filepath.Join(f.repo, "a"), tc.repo)
+			}
+			planned := links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: wants, Recorded: recorded, Store: store})
+			if planned[0].Change != tc.change {
+				t.Errorf("a dry run would say %v, want %v", planned[0].Change, tc.change)
+			}
+			results, made := f.copyRun(t, store, wants, recorded)
+			if results[0].Action != links.KeepCopy || results[0].Change != tc.change {
+				t.Errorf("action %v, change %v; want KeepCopy, %v", results[0].Action, results[0].Change, tc.change)
+			}
+			home, _ := os.ReadFile(filepath.Join(f.home, "a"))
+			repo, _ := os.ReadFile(filepath.Join(f.repo, "a"))
+			if string(home) != tc.wantHome || string(repo) != tc.wantRepo {
+				t.Errorf("copy %q, repo %q; want %q, %q", home, repo, tc.wantHome, tc.wantRepo)
+			}
+			if !reflect.DeepEqual(made, recorded) {
+				t.Errorf("recorded %v, want %v", made, recorded)
+			}
+			again, _ := f.copyRun(t, store, wants, made)
+			if tc.change != links.BothChanged && again[0].Change != links.CopyInStep {
+				t.Errorf("the next run found %v, want CopyInStep", again[0].Change)
+			}
+		})
+	}
+}
+
+func TestACopyTheProfileDropsIsRemovedUnlessItChanged(t *testing.T) {
+	links.RefuseFileLinks(t)
+	f := setup(t)
+	store := state.Open(t.TempDir())
+	_, recorded := f.copyRun(t, store, []links.Want{f.want("a", "a"), f.want("b", "b")}, nil)
+	f.file(t, filepath.Join(f.home, "b"), "edited here")
+	results, made := f.copyRun(t, store, nil, recorded)
+	kept := map[string]bool{}
+	for _, r := range results {
+		kept[r.Target] = r.Kept
+	}
+	if !reflect.DeepEqual(kept, map[string]bool{"~/a": false, "~/b": true}) {
+		t.Errorf("kept = %v", kept)
+	}
+	if links.Exists(filepath.Join(f.home, "a")) || !links.Exists(filepath.Join(f.home, "b")) {
+		t.Error("the unchanged copy stayed, or the edited one was removed")
+	}
+	if len(made) != 0 {
+		t.Errorf("recorded %v, want nothing", made)
+	}
+}

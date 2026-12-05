@@ -165,12 +165,15 @@ func Make(path, source string) error {
 // errNoFileLinks is Windows refusing a symbolic link to an account without the privilege for it.
 var errNoFileLinks = errors.New("this Windows account may not make file links; turn on Developer Mode in Settings, System, For developers, or run aqt-rig as an administrator")
 
+// symlink is os.Symlink, which tests replace to refuse file links as Windows does.
+var symlink = os.Symlink
+
 func makeSymlink(path, source string) error {
 	target := source
 	if rel, err := filepath.Rel(filepath.Dir(path), source); err == nil {
 		target = rel
 	}
-	err := os.Symlink(target, path)
+	err := symlink(target, path)
 	if noPrivilege(err) {
 		return fmt.Errorf("link %s: %w", path, errNoFileLinks)
 	}

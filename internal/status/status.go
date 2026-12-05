@@ -32,6 +32,7 @@ type Status struct {
 	Waiting       Waiting `json:"waiting"`
 	Apply         Apply   `json:"apply"`
 	Files         Files   `json:"files"`
+	Links         Links   `json:"links"`
 	Skills        Skills  `json:"skills"`
 	Upgrade       Upgrade `json:"upgrade"`
 	Timer         Timer   `json:"timer"`
@@ -157,6 +158,11 @@ type Apply struct {
 	Error    string   `json:"error,omitempty"`
 	// Stale is why an unattended apply held back on a lock file it could not build.
 	Stale string `json:"stale,omitempty"`
+}
+
+// Links lists, as absolute paths, the copies apply keeps where Windows refused a file link.
+type Links struct {
+	Copied []string `json:"copied"`
 }
 
 // Files lists the generated files that differ from their templates.
@@ -318,6 +324,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Report:        collectReport(st.Report),
 		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:          Logs{Sync: SyncLog(store)},
+		Links:         collectLinks(st.Links),
 	}
 	repo := git.Repo{Dir: env.Repo}
 	s.Repo = collectRepo(ctx, repo, rig)
@@ -550,7 +557,7 @@ func collectSkills(env Env) Skills {
 					a.Linked++
 				case links.InTheWay:
 					a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: InTheWay})
-				case links.Create, links.Relink, links.SourceMissing, links.RemoveDead, links.RemoveStale:
+				case links.Create, links.Relink, links.SourceMissing, links.RemoveDead, links.RemoveStale, links.KeepCopy, links.RemoveCopy:
 					a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: NotYet})
 				}
 			case skills.CommandMissing:
@@ -628,4 +635,14 @@ func timeOrNil(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+func collectLinks(recorded []state.Link) Links {
+	var l Links
+	for _, link := range recorded {
+		if link.Copy {
+			l.Copied = append(l.Copied, link.Path)
+		}
+	}
+	return l
 }

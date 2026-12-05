@@ -22,6 +22,7 @@ func Text(w io.Writer, s Status, home, user string, now time.Time) {
 	t.waiting(s.Waiting, s.Repo.Head == "")
 	t.line("apply", t.apply(s.Apply))
 	t.files(s.Files)
+	t.links(s.Links)
 	t.skills(s.Skills)
 	t.line("upgrade", t.upgrade(s.Upgrade))
 	t.line("timer", t.timer(s.Timer))
@@ -409,4 +410,16 @@ func overdue(s Status, now time.Time) string {
 		text += " (" + string(s.Sync.State) + ")"
 	}
 	return text
+}
+
+func (t text) links(l Links) {
+	if len(l.Copied) == 0 {
+		return
+	}
+	paths := make([]string, 0, len(l.Copied))
+	for _, path := range l.Copied {
+		paths = append(paths, t.path(path))
+	}
+	t.line("links", "copied, not linked: "+names.List(paths))
+	t.more("Windows refused file links; apply keeps the copies in step with the repo both ways")
 }

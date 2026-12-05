@@ -3,6 +3,7 @@
 package links
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -33,7 +34,43 @@ const (
 	RemoveDead
 	// RemoveStale removes a link aqt-rig made that the profile no longer asks for.
 	RemoveStale
+	// KeepCopy keeps a copy aqt-rig made, where Windows refused a file link, in step with its
+	// source, as Change says.
+	KeepCopy
+	// RemoveCopy removes a copy the profile no longer asks for, unless it changed since aqt-rig
+	// wrote it.
+	RemoveCopy
 )
+
+// CopyChange is how a copy, its source and the source as last copied (the base) differ, and so
+// what keeping the copy in step does.
+type CopyChange int
+
+const (
+	// CopyInStep: the copy equals its source.
+	CopyInStep CopyChange = iota
+	// FromRepo: the source changed and the copy did not, so the source is copied again.
+	FromRepo
+	// ToRepo: the copy changed and the source did not, so the copy is written into the repo, as
+	// an edit through a link would be.
+	ToRepo
+	// BothChanged: both changed, or there is no base to tell which did. Both are kept.
+	BothChanged
+)
+
+func decideCopy(copied, source, base []byte, hasCopy, hasBase bool) CopyChange {
+	switch {
+	case !hasCopy:
+		return FromRepo
+	case bytes.Equal(copied, source):
+		return CopyInStep
+	case hasBase && bytes.Equal(copied, base):
+		return FromRepo
+	case hasBase && bytes.Equal(source, base):
+		return ToRepo
+	}
+	return BothChanged
+}
 
 // Want asks for a link at Path, shown to people as Target, to Source, a slash path in the repo.
 // Backup is where a real file or folder in the way moves; empty means Path with .pre-aqt-rig added.
@@ -54,11 +91,15 @@ type Entry struct {
 	// Found is what is in the way, for InTheWay.
 	Found  Found
 	Backup string
+	// Change is, for KeepCopy, what Plan expects keeping the copy in step to do. Execute decides
+	// again from what the files hold then.
+	Change CopyChange
 	// seen is what Plan found at Path. Execute acts only while the path still holds it.
 	seen seen
 	// changed marks a path that holds something else than Plan found, which no yes covers.
 	changed bool
 	repo    string
+	store   state.Store
 }
 
 // seen is what holds a path: nothing, or one file, folder or link, with a link's text.
@@ -152,6 +193,8 @@ type Input struct {
 	Clean []string
 	// Recorded are the links apply made before.
 	Recorded []state.Link
+	// Store holds the bases of copies.
+	Store state.Store
 }
 
 func recordedPaths(links []state.Link) map[string]bool {
@@ -174,7 +217,7 @@ func Plan(in Input) []Entry {
 	add := func(e Entry) {
 		if !planned[e.Path] {
 			planned[e.Path] = true
-			e.seen, e.repo = look(e.Path), repo
+			e.seen, e.repo, e.store = look(e.Path), repo, in.Store
 			entries = append(entries, e)
 		}
 	}
@@ -185,20 +228,58 @@ func Plan(in Input) []Entry {
 			}
 		}
 	}
-	for _, link := range in.Recorded {
-		path := filepath.Clean(link.Path)
-		if target, ok := Target(path); ok && !wanted[path] && SamePath(target, link.Source) {
-			add(Entry{Action: RemoveStale, Target: display(path, in.Home), Path: path})
-		}
+	copies := recordedCopies(in.Recorded)
+	for _, e := range stale(in, wanted, copies) {
+		add(e)
 	}
 	recorded := recordedPaths(in.Recorded)
 	for _, want := range in.Want {
-		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source)), Backup: want.Backup}
+		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source)), Backup: want.Backup, store: in.Store}
 		if e.Backup == "" {
 			e.Backup = e.Path + ".pre-aqt-rig"
 		}
 		e.Action, e.Found = decide(want, e.Source, repo, recorded)
+		if source, ok := copies[e.Path]; ok && e.Action == InTheWay && SamePath(source, e.Source) {
+			e.Action, e.Found = KeepCopy, Found{}
+			if f, err := readCopy(e); err == nil {
+				e.Change = f.change()
+			}
+		}
 		add(e)
+	}
+	return entries
+}
+
+// recordedCopies maps the path of each recorded copy that is still a real file to its source.
+func recordedCopies(recorded []state.Link) map[string]string {
+	copies := map[string]string{}
+	for _, link := range recorded {
+		if link.Copy && isRealFile(link.Path) {
+			copies[filepath.Clean(link.Path)] = link.Source
+		}
+	}
+	return copies
+}
+
+// stale plans the removal of the links and copies aqt-rig made that the profile no longer asks
+// for. A recorded link that points elsewhere now is not aqt-rig's any more.
+func stale(in Input, wanted map[string]bool, copies map[string]string) []Entry {
+	var entries []Entry
+	for _, link := range in.Recorded {
+		path := filepath.Clean(link.Path)
+		e := Entry{Target: display(path, in.Home), Path: path}
+		_, isCopy := copies[path]
+		switch target, ok := Target(path); {
+		case wanted[path]:
+			continue
+		case isCopy:
+			e.Action = RemoveCopy
+		case ok && SamePath(target, link.Source):
+			e.Action = RemoveStale
+		default:
+			continue
+		}
+		entries = append(entries, e)
 	}
 	return entries
 }
@@ -254,10 +335,14 @@ func display(path, home string) string {
 
 // Result is an entry after execution. Replaced is set when someone agreed to replace what was
 // in the way, and Moved to where a real file or folder that was in the way went.
+// Copied is set when Windows refused the link and a copy took its place, and Kept when a copy
+// the profile no longer asks for stays, since it changed.
 type Result struct {
 	Entry
 	Replaced bool
 	Moved    string
+	Copied   bool
+	Kept     bool
 	Err      error
 }
 
@@ -266,7 +351,7 @@ func (r Result) Failed() bool {
 	switch r.Action {
 	case SourceMissing:
 		return true
-	case Create, InPlace, Relink, InTheWay, RemoveDead, RemoveStale:
+	case Create, InPlace, Relink, InTheWay, RemoveDead, RemoveStale, KeepCopy, RemoveCopy:
 		return r.Err != nil
 	}
 	return r.Err != nil
@@ -290,48 +375,61 @@ func InTheWayOf(entries []Entry) []Entry {
 func Execute(entries []Entry, replace bool) []Result {
 	results := make([]Result, 0, len(entries))
 	for _, e := range entries {
-		e, ok := current(e)
-		if !ok {
-			continue
+		if e, ok := current(e); ok {
+			results = append(results, execute(e, replace))
 		}
-		result := Result{Entry: e}
-		if result.Err = Refused(e); result.Err != nil {
-			results = append(results, result)
-			continue
-		}
-		switch e.Action {
-		case InPlace:
-		case SourceMissing:
-			result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
-		case Create:
-			result.Err = link(e)
-		case Relink:
-			result.Err = errors.Join(os.Remove(e.Path), link(e))
-		case InTheWay:
-			if !replace || e.changed {
-				break
-			}
-			if !Exists(e.Source) {
-				result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
-				break
-			}
-			result.Replaced = true
-			result.Moved, result.Err = replaceWithLink(e)
-		case RemoveDead, RemoveStale:
-			result.Err = os.Remove(e.Path)
-		}
-		results = append(results, result)
 	}
 	return results
+}
+
+func execute(e Entry, replace bool) Result {
+	result := Result{Entry: e}
+	if result.Err = Refused(e); result.Err != nil {
+		return result
+	}
+	switch e.Action {
+	case InPlace:
+	case SourceMissing:
+		result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+	case Create:
+		result.Copied, result.Err = place(e, e.Path)
+	case Relink:
+		if result.Err = os.Remove(e.Path); result.Err == nil {
+			result.Copied, result.Err = place(e, e.Path)
+		}
+	case InTheWay:
+		if !replace || e.changed {
+			break
+		}
+		if !Exists(e.Source) {
+			result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+			break
+		}
+		result.Replaced = true
+		result.Moved, result.Copied, result.Err = replaceWithLink(e)
+	case RemoveDead, RemoveStale:
+		result.Err = os.Remove(e.Path)
+	case KeepCopy:
+		result.Change, result.Err = keepCopy(e)
+	case RemoveCopy:
+		result.Kept, result.Err = removeCopy(e)
+	}
+	return result
 }
 
 // current is the entry for what its path holds now. The plan is older than the question a person
 // answered, and an earlier entry may have replaced a folder above the path with a link, so a path
 // that changed gets a new decision: in place when it is the source itself, a new link when
 // nothing is there, and in the way, which no yes covers, for anything else. A removal of what
-// is no longer there is dropped.
+// is no longer there is dropped. A copy is decided from what the files hold when it runs, since
+// an editor that saves by rename makes it a new file.
 func current(e Entry) (Entry, bool) {
-	if e.Action == InPlace || e.Action == SourceMissing || look(e.Path).same(e.seen) {
+	switch e.Action {
+	case InPlace, SourceMissing, KeepCopy, RemoveCopy:
+		return e, true
+	case Create, Relink, InTheWay, RemoveDead, RemoveStale:
+	}
+	if look(e.Path).same(e.seen) {
 		return e, true
 	}
 	found := Found{Kind: Nothing}
@@ -385,22 +483,22 @@ func SetAside(path string, found Found, backup string) (string, error) {
 
 // replaceWithLink makes the link beside what is in the way before setting that aside, so a link
 // that cannot be made leaves what was there in place.
-func replaceWithLink(e Entry) (string, error) {
+func replaceWithLink(e Entry) (moved string, copied bool, err error) {
 	staged := filepath.Join(filepath.Dir(e.Path), fmt.Sprintf(".%s.aqt-rig-%d", filepath.Base(e.Path), time.Now().UnixNano()))
-	if err := Make(staged, e.Source); err != nil {
-		return "", err
+	if copied, err = place(e, staged); err != nil {
+		return "", false, err
 	}
-	moved, err := SetAside(e.Path, e.Found, e.Backup)
+	moved, err = SetAside(e.Path, e.Found, e.Backup)
 	if err != nil {
-		return "", errors.Join(err, os.Remove(staged))
+		return "", false, errors.Join(err, os.Remove(staged))
 	}
 	if err := os.Rename(staged, e.Path); err != nil {
 		if moved != "" {
 			err = errors.Join(err, os.Rename(moved, e.Path))
 		}
-		return "", errors.Join(err, os.Remove(staged))
+		return "", false, errors.Join(err, os.Remove(staged))
 	}
-	return moved, nil
+	return moved, copied, nil
 }
 
 // Refused is why Execute makes no link for the entry: it is in the repo or holds it. No yes
@@ -413,11 +511,106 @@ func Refused(e Entry) error {
 	return nil
 }
 
-func link(e Entry) error {
+// place makes the entry's link at path, or, where Windows refuses a file link, a copy of the
+// source with the source remembered as its base.
+func place(e Entry, path string) (copied bool, err error) {
 	if !Exists(e.Source) {
-		return fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+		return false, fmt.Errorf("%s: %w", e.Source, errSourceMissing)
 	}
-	return Make(e.Path, e.Source)
+	if err := Make(path, e.Source); !errors.Is(err, errNoFileLinks) {
+		return false, err
+	}
+	data, err := os.ReadFile(e.Source)
+	if err != nil {
+		return false, err
+	}
+	if err := state.ReplaceFile(path, data); err != nil {
+		return false, err
+	}
+	return true, e.store.SetCopyBase(e.Path, data)
+}
+
+// copyFiles are a copy, its source and its base as they are now.
+type copyFiles struct {
+	copied, source, base []byte
+	hasCopy, hasBase     bool
+}
+
+func readCopy(e Entry) (copyFiles, error) {
+	var f copyFiles
+	var err error
+	if f.source, err = os.ReadFile(e.Source); err != nil {
+		return f, err
+	}
+	f.copied, err = os.ReadFile(e.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return f, err
+	default:
+		f.hasCopy = true
+	}
+	f.base, f.hasBase, err = e.store.CopyBase(e.Path)
+	return f, err
+}
+
+func (f copyFiles) change() CopyChange {
+	return decideCopy(f.copied, f.source, f.base, f.hasCopy, f.hasBase)
+}
+
+// keepCopy does what the files as they are now ask for. The base is written last: a run cut off
+// before it leaves the copy equal to its source, which the next run finds in step.
+func keepCopy(e Entry) (CopyChange, error) {
+	f, err := readCopy(e)
+	if err != nil {
+		return BothChanged, err
+	}
+	change := f.change()
+	base := f.source
+	switch change {
+	case FromRepo:
+		err = state.ReplaceFile(e.Path, f.source)
+	case ToRepo:
+		base = f.copied
+		err = state.ReplaceFile(e.Source, f.copied)
+	case CopyInStep:
+	case BothChanged:
+		return change, nil
+	}
+	if err != nil {
+		return change, err
+	}
+	if f.hasBase && bytes.Equal(f.base, base) {
+		return change, nil
+	}
+	return change, e.store.SetCopyBase(e.Path, base)
+}
+
+// removeCopy removes a copy that still holds its base and forgets the base. A copy that changed
+// since aqt-rig wrote it stays, as the owner's file.
+func removeCopy(e Entry) (kept bool, err error) {
+	copied, err := os.ReadFile(e.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, e.store.RemoveCopyBase(e.Path)
+	}
+	if err != nil {
+		return false, err
+	}
+	base, hasBase, err := e.store.CopyBase(e.Path)
+	if err != nil {
+		return false, err
+	}
+	if kept = !hasBase || !bytes.Equal(copied, base); !kept {
+		if err := os.Remove(e.Path); err != nil {
+			return false, err
+		}
+	}
+	return kept, e.store.RemoveCopyBase(e.Path)
+}
+
+func isRealFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // Made lists the links that are aqt-rig's after execution, for the state: the links it created
@@ -439,10 +632,13 @@ func Made(results []Result, recorded []state.Link) []state.Link {
 		case InPlace:
 			source, ok := sources[r.Path]
 			owned = ok && SamePath(source, r.Source)
-		case SourceMissing, RemoveDead, RemoveStale:
+		case KeepCopy:
+			owned = true
+		case SourceMissing, RemoveDead, RemoveStale, RemoveCopy:
 		}
-		if owned && !r.Failed() {
-			made = append(made, state.Link{Path: r.Path, Source: r.Source})
+		// A copy stays recorded when keeping it in step fails, so the next run tries again.
+		if owned && (!r.Failed() || r.Action == KeepCopy) {
+			made = append(made, state.Link{Path: r.Path, Source: r.Source, Copy: r.Copied || r.Action == KeepCopy})
 		}
 	}
 	return made

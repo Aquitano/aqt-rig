@@ -51,7 +51,7 @@ func (r *run) planLinks(wants []links.Want, clean bool, recorded []state.Link) [
 			dirs = append(dirs, config.ExpandHome(dir, r.env.Home))
 		}
 	}
-	return links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: dirs, Recorded: recorded})
+	return links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: dirs, Recorded: recorded, Store: r.store})
 }
 
 // executeLinks carries out the plan unless this is a dry run.
@@ -122,44 +122,58 @@ func splitSkills(results []links.Result, plan *skills.Plan) (files []links.Resul
 }
 
 func (r *run) reportLinks(results []links.Result) {
-	inPlace, notOurs := 0, 0
+	inPlace, notOurs, copies := 0, 0, 0
 	ours := map[string]bool{}
 	for _, link := range links.Made(results, r.before.Links) {
 		ours[link.Path] = true
 	}
 	for _, result := range results {
-		if result.Action == links.InPlace {
-			inPlace++
-			if !ours[result.Path] {
-				notOurs++
-			}
+		copyInStep := result.Action == links.KeepCopy && result.Change == links.CopyInStep && result.Err == nil
+		if result.Action != links.InPlace && !copyInStep {
+			r.reportLink(result)
 			continue
 		}
-		level, text := describeLink(result, r.opts.DryRun)
-		if result.Action == links.InTheWay && !result.Replaced {
-			r.report.InTheWay = append(r.report.InTheWay, result.Path)
+		inPlace++
+		if copyInStep {
+			copies++
 		}
-		if result.Moved != "" {
-			text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
+		if !ours[result.Path] {
+			notOurs++
 		}
-		switch {
-		case errors.Is(result.Err, links.ErrInRepo):
-			level, text = Fail, links.ErrInRepo.Error()
-		case result.Err != nil:
-			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
-		}
-		if result.Failed() {
-			level = Fail
-			r.linkFailed = true
-			r.fail(result.Target)
-		}
-		r.print(level, "link", result.Target+": "+text)
 	}
 	text := fmt.Sprintf("%d in place", inPlace)
 	if notOurs > 0 {
 		text += fmt.Sprintf(", %d of them made outside aqt-rig, which never removes them", notOurs)
 	}
+	if copies > 0 {
+		text += fmt.Sprintf(", %s, since Windows refused file links", count(copies, "of them is a copy", "of them are copies"))
+	}
 	r.print(OK, "links", text)
+}
+
+func (r *run) reportLink(result links.Result) {
+	level, text := describeLink(result, r.opts.DryRun)
+	if result.Action == links.InTheWay && !result.Replaced {
+		r.report.InTheWay = append(r.report.InTheWay, result.Path)
+	}
+	if result.Copied {
+		text += "; Windows refused the link, so it is a copy that apply keeps in step"
+	}
+	if result.Moved != "" {
+		text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
+	}
+	switch {
+	case errors.Is(result.Err, links.ErrInRepo):
+		level, text = Fail, links.ErrInRepo.Error()
+	case result.Err != nil:
+		level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
+	}
+	if result.Failed() {
+		level = Fail
+		r.linkFailed = true
+		r.fail(result.Target)
+	}
+	r.print(level, "link", result.Target+": "+text)
 }
 
 func describeLink(result links.Result, dryRun bool) (Level, string) {
@@ -179,6 +193,13 @@ func describeLink(result links.Result, dryRun bool) (Level, string) {
 		return OK, would(dryRun, "dead link would be removed", "dead link removed")
 	case links.RemoveStale:
 		return OK, would(dryRun, "no longer in the profile, would be removed", "no longer in the profile, removed")
+	case links.KeepCopy:
+		return describeCopy(result.Change, dryRun)
+	case links.RemoveCopy:
+		if result.Kept {
+			return Info, "no longer in the profile; its copy changed here, so it stays as your file"
+		}
+		return OK, would(dryRun, "no longer in the profile, its copy would be removed unless it changed here", "no longer in the profile, copy removed")
 	case links.InPlace:
 		return OK, "in place"
 	}
@@ -274,4 +295,18 @@ func count(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+func describeCopy(change links.CopyChange, dryRun bool) (Level, string) {
+	switch change {
+	case links.CopyInStep:
+		return OK, "a copy, in step with the repo"
+	case links.FromRepo:
+		return OK, would(dryRun, "changed in the repo, the copy would be updated", "changed in the repo, copy updated")
+	case links.ToRepo:
+		return OK, would(dryRun, "the copy changed here and would be written into the repo", "the copy changed here and was written into the repo; commit it there")
+	case links.BothChanged:
+		return Warn, "the copy and the repo both changed, kept both; make them match and the next apply keeps them in step"
+	}
+	return Fail, "unknown change"
 }
