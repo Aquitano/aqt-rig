@@ -135,7 +135,7 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 		t.Errorf("printed:\n%s\nstderr: %s", f.out.String(), f.err.String())
 	}
 	_, downloadable := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Varlock]
-	if hinted := strings.Contains(f.err.String(), "aqt-rig init downloads one when it sets up this checkout"); hinted != downloadable {
+	if hinted := strings.Contains(f.err.String(), "aqt-rig tools downloads one for this checkout"); hinted != downloadable {
 		t.Errorf("hint shown: %t, Varlock download for this machine: %t; stderr: %s", hinted, downloadable, f.err.String())
 	}
 }
@@ -334,7 +334,7 @@ func TestANewOnePasswordRepoValidatesWithoutThePinnedVarlock(t *testing.T) {
 // where aqt-rig has one for this machine, and pinning a version with mise everywhere.
 func shimAdvice(where string) string {
 	if _, ok := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Varlock]; ok {
-		return "aqt-rig init downloads one when it sets up this checkout, or pin a version " + where
+		return "aqt-rig tools downloads one for this checkout, or pin a version " + where
 	}
 	return "pin a version " + where
 }

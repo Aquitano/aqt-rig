@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-func TestTheInstallHintNamesInitOnlyWhereInitDownloadsTheTool(t *testing.T) {
-	const hint = "aqt-rig init downloads one when it sets up this checkout"
+func TestTheInstallHintNamesToolsOnlyWhereItDownloadsTheTool(t *testing.T) {
+	const hint = "aqt-rig tools downloads one for this checkout"
 	for _, tt := range []struct {
 		name     string
 		tool     Tool
@@ -31,7 +31,7 @@ func TestAMissingToolWithoutADownloadSaysToInstallItAnotherWay(t *testing.T) {
 	if got := missingHint(Varlock, true, false, downloads); !strings.Contains(got, "no download of varlock for this machine") || !strings.Contains(got, "with mise") {
 		t.Errorf("varlock on windows arm64: %q", got)
 	}
-	if got := missingHint(Sops, true, false, downloads); got != "aqt-rig init downloads one when it sets up this checkout" {
+	if got := missingHint(Sops, true, false, downloads); got != "aqt-rig tools downloads one for this checkout" {
 		t.Errorf("sops on windows arm64: %q", got)
 	}
 	if got := missingHint(Varlock, false, false, downloads); got != "" {

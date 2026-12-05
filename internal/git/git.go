@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -75,6 +76,8 @@ type Repo struct {
 	Dir string
 	// env is added to every command's environment.
 	env []string
+	// own drops the variables of the environment that point git at another repository.
+	own bool
 }
 
 // Scratch is a copy of r whose commands write new objects into dir and read the checkout's
@@ -97,7 +100,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
 	inherited := os.Environ()
-	if ctx.Value(scaffold{}) != nil {
+	if r.own || ctx.Value(scaffold{}) != nil {
 		inherited = withoutRepoLocation(inherited)
 	}
 	cmd.Env = append(append(append(inherited, quietEnv...), r.env...), extra...)
@@ -224,6 +227,95 @@ func Head(ctx context.Context, repo string) string {
 		return ""
 	}
 	return head
+}
+
+// Own is the checkout in repo itself, or false when repo has no .git. Its commands read the git
+// dir that .git is or names, never one of a checkout around repo or one the environment points
+// at, and they fetch no object a partial clone left out, so reading changes nothing.
+func Own(repo string) (Repo, bool, error) {
+	dot := filepath.Join(repo, ".git")
+	_, err := os.Lstat(dot)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Repo{}, false, nil
+	}
+	if err != nil {
+		return Repo{}, false, err
+	}
+	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
+	return Repo{Dir: repo, env: env, own: true}, true, nil
+}
+
+// HeadCommit is the commit HEAD names, looked up by the exact name of its branch, or "" on a
+// branch with no ref yet. A branch whose commit is missing still names it, and a ref git cannot
+// read is an error.
+func (r Repo) HeadCommit(ctx context.Context) (string, error) {
+	ref, err := r.text(ctx, "symbolic-ref", "-q", "HEAD")
+	if ExitCode(err) == 1 {
+		out, err := r.text(ctx, "show-ref", "--verify", "HEAD")
+		commit, _, _ := strings.Cut(out, " ")
+		return commit, err
+	}
+	if err != nil {
+		return "", err
+	}
+	out, err := r.text(ctx, "for-each-ref", "--format=%(refname) %(objectname)", ref)
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(out) {
+		if name, commit, ok := strings.Cut(strings.TrimSpace(line), " "); ok && name == ref {
+			return commit, nil
+		}
+	}
+	// for-each-ref passes over a broken ref, so only show-ref --exists tells it from no ref. Git
+	// before 2.43 has no --exists and exits 129; refStored answers there.
+	_, err = r.run(ctx, "show-ref", "--exists", ref)
+	stored := err == nil
+	switch {
+	case ExitCode(err) == 129:
+		if stored, err = r.refStored(ctx, ref); err != nil {
+			return "", err
+		}
+	case err != nil && ExitCode(err) != 2:
+		return "", err
+	}
+	if !stored {
+		return "", nil
+	}
+	return "", fmt.Errorf("git cannot read %s", ref)
+}
+
+// refStored says ref is a loose file or a line of packed-refs, which is where git before 2.43,
+// which has no reftable, stores refs.
+func (r Repo) refStored(ctx context.Context, ref string) (bool, error) {
+	common, err := r.text(ctx, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return false, err
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(r.Dir, common)
+	}
+	info, err := os.Lstat(filepath.Join(common, filepath.FromSlash(ref)))
+	if err == nil {
+		return !info.IsDir(), nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.Lines(string(packed)) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "^") && strings.HasSuffix(line, " "+ref) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Branch is the branch HEAD is on, or "" for a detached HEAD.
@@ -529,8 +621,8 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 }
 
 // repoLocation are the variables `git rev-parse --local-env-vars` lists. Each one can point a
-// command at another repository, so Init and the commands in a Scaffold remove them, in any case
-// since Windows ignores it.
+// command at another repository, so Init, Own and the commands in a Scaffold remove them, in any
+// case since Windows ignores it.
 var repoLocation = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
 	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",

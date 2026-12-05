@@ -2,10 +2,13 @@ package extensions_test
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -108,6 +111,50 @@ func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T
 }
 
 // A file git records as executable, such as a script an extension starts, stays executable.
+// A config folder without its own .git takes nothing from the checkout around it, as tools says.
+func TestAFolderInsideAnotherCheckoutInstallsNoExtensions(t *testing.T) {
+	parent, _ := installedExtension(t)
+	inner := filepath.Join(parent, "inner")
+	write(t, inner, "rig.yaml", "")
+	other := state.Open(t.TempDir())
+	if err := extensions.Install(context.Background(), other, inner); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := other.Load(); err != nil || st.Extensions != nil {
+		t.Errorf("installed %+v from the parent checkout, %v", st.Extensions, err)
+	}
+	if _, err := os.Stat(extensions.Dir(other)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("made %s: %v", extensions.Dir(other), err)
+	}
+}
+
+// A branch whose commit is not in the repo fails the install, whether that commit is installed
+// already or not, and the previous install stays.
+func TestABranchWhoseCommitIsMissingFailsTheInstall(t *testing.T) {
+	for name, installed := range map[string]bool{"installed already": true, "not installed yet": false} {
+		t.Run(name, func(t *testing.T) {
+			repo, store := installedExtension(t)
+			if !installed {
+				store = state.Open(t.TempDir())
+			}
+			before, err := store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit := git(t, repo, "rev-parse", "HEAD")
+			if err := os.Remove(filepath.Join(repo, ".git", "objects", commit[:2], commit[2:])); err != nil {
+				t.Fatal(err)
+			}
+			if err := extensions.Install(context.Background(), store, repo); err == nil || !strings.Contains(err.Error(), commit) {
+				t.Errorf("Install = %v, want an error that names %s", err, commit)
+			}
+			if after, err := store.Load(); err != nil || !reflect.DeepEqual(after.Extensions, before.Extensions) {
+				t.Errorf("the install changed from %+v to %+v, %v", before.Extensions, after.Extensions, err)
+			}
+		})
+	}
+}
+
 func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no file modes")
@@ -344,7 +391,7 @@ func TestTheReasonOffersADownloadOnlyWhereThereIsOne(t *testing.T) {
 	const none = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found none"
 	for own, want := range map[string]string{
 		"":     none,
-		broken: none + "; aqt-rig init --install-tools=auto downloads one",
+		broken: none + "; aqt-rig tools downloads one for this checkout",
 	} {
 		failed, err := extensions.Run(context.Background(), extensions.Env{
 			Store: store, Home: t.TempDir(), Repo: repo, Path: t.TempDir(), OwnNode: own, Getenv: os.Getenv, Environ: os.Environ(),

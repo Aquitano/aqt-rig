@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -245,6 +246,287 @@ func TestInitDownloadsVarlockIntoTheStateFolder(t *testing.T) {
 	}
 	if got := mustRead(t, filepath.Join(f.home, ".greeting")); got != "hello\n" {
 		t.Errorf("~/.greeting = %q, want the value the downloaded Varlock gave", got)
+	}
+}
+
+// skipWithInstalledVarlock skips a test that needs Varlock missing when one is in a folder the
+// tool path holds whatever PATH says.
+func skipWithInstalledVarlock(f *fixture) {
+	f.t.Helper()
+	getenv := func(name string) string { return f.env[name] }
+	if _, found := command.Find("varlock", strings.Join(command.ToolDirs(f.home, getenv), string(os.PathListSeparator)), getenv); found {
+		f.t.Skip("varlock is in a folder the tool path always holds")
+	}
+}
+
+func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
+	f := greetingRepo(t)
+	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	skipWithInstalledVarlock(f)
+	out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=auto")
+	if !strings.Contains(out, "installed varlock 1.25.0") || !exists(ownTool(f, secrets.Varlock), "") {
+		t.Fatalf("tools did not install Varlock into the state folder:\n%s", out)
+	}
+	if exists(f.home, ".greeting") || exists(f.home, ".toolrc") {
+		t.Errorf("tools applied the profile:\n%s", out)
+	}
+	if machine, err := config.LoadMachine(f.home); err != nil || machine != (config.Machine{}) {
+		t.Errorf("tools wrote machine.yaml: %+v, %v", machine, err)
+	}
+}
+
+func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
+	f := setup(t)
+	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "this machine has every tool the repo needs") {
+		t.Errorf("tools did not say that nothing is missing:\n%s", out)
+	}
+}
+
+// never names what is missing and fails, so a script can tell that the tools are not there.
+func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
+	f := greetingRepo(t)
+	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	skipWithInstalledVarlock(f)
+	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
+	if !strings.Contains(out, "varlock 1.25.0 not found; run this tools command again with --install-tools=auto to download") || exists(ownTool(f, secrets.Varlock), "") {
+		t.Errorf("tools --install-tools=never did not just name the missing Varlock:\n%s", out)
+	}
+}
+
+// A checkout whose commit git cannot read may have extensions, so tools fails instead of saying
+// nothing is missing. Each case returns the config folder tools runs on.
+func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
+	for name, breakIt := range map[string]func(*fixture) string{
+		"the branch's commit is missing": func(f *fixture) string {
+			commit := gitOutput(f, f.repo, "rev-parse", "HEAD")
+			if err := os.Remove(filepath.Join(f.repo, ".git", "objects", commit[:2], commit[2:])); err != nil {
+				f.t.Fatal(err)
+			}
+			return f.repo
+		},
+		"the branch's ref is broken": func(f *fixture) string {
+			f.write(filepath.Join(f.repo, ".git", "refs", "heads"), "main", strings.Repeat("0", 40)+"\n")
+			return f.repo
+		},
+		"an empty .git inside a checkout with an extension": func(f *fixture) string {
+			inner := filepath.Join(f.repo, "inner")
+			f.write(inner, "rig.yaml", "")
+			if err := os.Mkdir(filepath.Join(inner, ".git"), 0o755); err != nil {
+				f.t.Fatal(err)
+			}
+			return inner
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
+			f.committed()
+			repo := breakIt(f)
+			out := f.expect(1, "--repo", repo, "tools", "--install-tools=never")
+			if strings.Contains(out, "every tool the repo needs") || !strings.Contains(f.err.String(), "read the commit") {
+				t.Errorf("tools did not report the unreadable checkout:\n%s%s", out, f.err.String())
+			}
+		})
+	}
+}
+
+// Reading the commit of a treeless partial clone fetches nothing, and fails as the trees are not
+// there.
+func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
+	f.committed()
+	if version := gitOutput(f, f.repo, "version"); !gitAtLeast(version, 2, 44) {
+		t.Skipf("%s has no GIT_NO_LAZY_FETCH", version)
+	}
+	f.git(f.repo, "config", "uploadpack.allowFilter", "true")
+	f.git(f.repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+	clone := filepath.Join(t.TempDir(), "clone")
+	f.git(f.repo, "clone", "-q", "--no-checkout", "--filter=tree:0", "file://"+filepath.ToSlash(f.repo), clone)
+	f.write(clone, "rig.yaml", "")
+	packs := func() []string {
+		found, err := filepath.Glob(filepath.Join(clone, ".git", "objects", "pack", "*.pack"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	before := packs()
+	f.expect(1, "--repo", clone, "tools", "--install-tools=never")
+	if after := packs(); len(after) != len(before) || !strings.Contains(f.err.String(), "read the commit") {
+		t.Errorf("packs %v became %v; stderr: %s", before, after, f.err.String())
+	}
+}
+
+// HEAD is read by the exact name of its branch, so a tag named like a branch with no commit yet
+// does not stand in for it.
+func TestToolsReadsHeadByItsExactBranch(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	f.git(f.repo, "update-ref", "refs/tags/refs/heads/future", "HEAD")
+	f.git(f.repo, "symbolic-ref", "HEAD", "refs/heads/future")
+	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "every tool the repo needs") {
+		t.Errorf("tools read the tag for a branch with no commit:\n%s", out)
+	}
+}
+
+// The checkout's own git dir wins over GIT_COMMON_DIR in the environment, which would read
+// another checkout's branches and objects.
+func TestToolsIgnoresAGitCommonDirFromTheEnvironment(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	other := t.TempDir()
+	f.git(other, "init", "-q", "-b", "main")
+	f.git(other, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "no extension")
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
+	if out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
+		t.Errorf("tools did not read the checkout's own extension:\n%s%s", out, f.err.String())
+	}
+}
+
+// Git's trace output on standard error does not make a healthy branch look broken.
+func TestToolsReadsAHealthyCheckoutUnderGitTrace(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	t.Setenv("GIT_TRACE", "1")
+	if out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
+		t.Errorf("tools did not read the checkout's extension under GIT_TRACE:\n%s%s", out, f.err.String())
+	}
+}
+
+// A git before 2.43, which has no show-ref --exists, still tells a broken branch ref from a branch
+// with no commit yet.
+func TestToolsTellsABrokenRefFromAnUnbornBranchWithoutShowRefExists(t *testing.T) {
+	for name, tt := range map[string]struct {
+		breakIt func(*fixture)
+		code    int
+		want    string
+	}{
+		"a broken ref": {func(f *fixture) {
+			f.write(filepath.Join(f.repo, ".git", "refs", "heads"), "main", strings.Repeat("0", 40)+"\n")
+		}, 1, "read the commit"},
+		"a branch with no commit yet": {func(f *fixture) {
+			f.git(f.repo, "symbolic-ref", "HEAD", "refs/heads/future")
+		}, 0, "every tool the repo needs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+			offerNode(f)
+			tt.breakIt(f)
+			withoutShowRefExists(t)
+			out := f.expect(tt.code, "--repo", f.repo, "tools", "--install-tools=never")
+			if !strings.Contains(out+f.err.String(), tt.want) {
+				t.Errorf("no %q in:\n%s%s", tt.want, out, f.err.String())
+			}
+		})
+	}
+}
+
+// withoutShowRefExists puts a git first on PATH that refuses show-ref --exists as git before 2.43
+// does, and passes everything else to the real git.
+func withoutShowRefExists(t *testing.T) {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	source := `package main
+import ("errors"; "os"; "os/exec"; "slices")
+func main() {
+	if slices.Contains(os.Args[1:], "--exists") {
+		os.Stderr.WriteString("error: unknown option ` + "`exists'" + `\n")
+		os.Exit(129)
+	}
+	cmd := exec.Command(` + strconv.Quote(realGit) + `, os.Args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	var exit *exec.ExitError
+	if err := cmd.Run(); errors.As(err, &exit) {
+		os.Exit(exit.ExitCode())
+	} else if err != nil {
+		os.Exit(1)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(dir, "bin", "git")
+	if runtime.GOOS == "windows" {
+		shim += ".exe"
+	}
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", shim, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
+		t.Fatalf("build the git shim: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// What keeps tools from looking for a node, such as a file where the extensions folder goes, is an
+// error, not a missing Node.
+func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	f.write(filepath.Join(f.home, ".local", "state", "aqt-rig"), "extensions", "a file\n")
+	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
+	if strings.Contains(out, secrets.Node.String()+" not found") || !strings.Contains(f.err.String(), "extensions") {
+		t.Errorf("tools took the folder error for a missing Node:\n%s%s", out, f.err.String())
+	}
+}
+
+// git takes a gitdir that starts at the drive's root, as Windows tools write it, and so does tools.
+func TestToolsFollowsAGitfileWithADriveRootedGitdir(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a path rooted at the drive is a Windows path")
+	}
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	worktree := filepath.Join(t.TempDir(), "worktree")
+	f.git(f.repo, "worktree", "add", "-q", worktree)
+	gitdir := gitOutput(f, worktree, "rev-parse", "--absolute-git-dir")
+	if filepath.VolumeName(gitdir) != filepath.VolumeName(worktree) {
+		t.Skip("the worktree and its git dir are on different drives")
+	}
+	f.write(worktree, ".git", "gitdir: "+filepath.ToSlash(strings.TrimPrefix(gitdir, filepath.VolumeName(gitdir)))+"\n")
+	if out := f.expect(1, "--repo", worktree, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
+		t.Errorf("tools did not read the worktree's extension:\n%s%s", out, f.err.String())
+	}
+}
+
+// offerNode gives Node a download for this machine, so tools names it when the repo needs it.
+func offerNode(f *fixture) {
+	f.configure = func(sys *cli.System) {
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
+	}
+}
+
+func gitOutput(f *fixture, dir string, args ...string) string {
+	f.t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		f.t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// gitAtLeast says git version, as git version prints it, is major.minor or later.
+func gitAtLeast(version string, major, minor int) bool {
+	fields := strings.SplitN(strings.TrimPrefix(version, "git version "), ".", 3)
+	if len(fields) < 2 {
+		return false
+	}
+	gotMajor, errMajor := strconv.Atoi(fields[0])
+	gotMinor, errMinor := strconv.Atoi(fields[1])
+	return errMajor == nil && errMinor == nil && (gotMajor > major || gotMajor == major && gotMinor >= minor)
+}
+
+// A config folder without its own .git has no extensions, even inside a checkout that has some.
+func TestToolsTakesNoExtensionsFromAParentCheckout(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	inner := filepath.Join(f.repo, "inner")
+	f.write(inner, "rig.yaml", "")
+	if out := f.expect(0, "--repo", inner, "tools", "--install-tools=never"); !strings.Contains(out, "every tool the repo needs") {
+		t.Errorf("tools took the parent checkout's extension:\n%s", out)
 	}
 }
 

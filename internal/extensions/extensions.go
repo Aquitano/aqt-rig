@@ -55,12 +55,12 @@ func LockFile(store state.Store) string {
 
 // Install makes the install match the commit HEAD of repo is on, read from git objects and never
 // from the working tree, and records the commit. A commit without extensions removes the
-// install. A commit without rig.yaml, or whose rig.yaml does not load, or a failed install, leaves
-// the previous one whole.
+// install. A folder without its own .git, a branch with no commit, a commit without rig.yaml, or
+// whose rig.yaml does not load, or a failed install, leaves the previous one whole.
 func Install(ctx context.Context, store state.Store, repo string) error {
-	head := git.Head(ctx, repo)
-	if head == "" {
-		return nil
+	r, head, err := checkedOut(ctx, repo)
+	if head == "" || err != nil {
+		return err
 	}
 	st, err := store.Load()
 	if err != nil {
@@ -69,7 +69,6 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if st.Extensions != nil && st.Extensions.Commit == head && helperIsCurrent(filepath.Join(Dir(store), st.Extensions.Folder)) {
 		return nil
 	}
-	r := git.Repo{Dir: repo}
 	data, committed, err := r.Show(ctx, head, "rig.yaml")
 	if err != nil || !committed {
 		return err
@@ -102,19 +101,46 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 }
 
 // HasExtension says the commit HEAD of repo is on has an extension, extensions/<name>/index.ts.
+// A folder without its own .git, even inside another checkout, and a checkout with no commit yet,
+// have none.
 func HasExtension(ctx context.Context, repo string) (bool, error) {
-	head := git.Head(ctx, repo)
-	if head == "" {
-		return false, nil
-	}
-	entries, err := git.Repo{Dir: repo}.Tree(ctx, head, config.ExtensionsDir)
-	if err != nil {
+	r, head, err := checkedOut(ctx, repo)
+	if head == "" || err != nil {
 		return false, err
+	}
+	entries, err := r.Tree(ctx, head, config.ExtensionsDir)
+	if err != nil {
+		return false, readFailed(repo, err)
 	}
 	return slices.ContainsFunc(entries, func(e git.TreeEntry) bool {
 		name, file, _ := strings.Cut(strings.TrimPrefix(e.Path, config.ExtensionsDir+"/"), "/")
 		return file == Entry && namePattern.MatchString(name) && e.Regular()
 	}), nil
+}
+
+// checkedOut is the checkout in repo itself and the commit HEAD is on there, or "" when repo has
+// no .git of its own or its branch no commit yet. A commit HEAD names that is not in the repo is
+// an error.
+func checkedOut(ctx context.Context, repo string) (git.Repo, string, error) {
+	r, own, err := git.Own(repo)
+	if !own || err != nil {
+		return r, "", readFailed(repo, err)
+	}
+	head, err := r.HeadCommit(ctx)
+	if head == "" || err != nil {
+		return r, "", readFailed(repo, err)
+	}
+	if _, err := r.Resolve(ctx, head); err != nil {
+		return r, "", readFailed(repo, fmt.Errorf("commit %s is not in the repo: %w", head, err))
+	}
+	return r, head, nil
+}
+
+func readFailed(repo string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("read the commit %s is on: %w", repo, err)
 }
 
 // helperIsCurrent says whether the install in dir holds the helper this aqt-rig writes, so a new
@@ -300,8 +326,12 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 
 const (
 	needNode     = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path"
-	downloadNode = "aqt-rig init --install-tools=auto downloads one"
+	downloadNode = "aqt-rig tools downloads one for this checkout"
 )
+
+// ErrNoNode is why Node found no node that runs .ts files, as opposed to an error that kept it
+// from looking.
+var ErrNoNode = errors.New(needNode)
 
 // nodeVersion is a Node version as node --version prints it: major, minor and patch.
 type nodeVersion [3]int
@@ -354,7 +384,7 @@ func (env Env) Node(ctx context.Context) (string, error) {
 func (env Env) pathNode(ctx context.Context, dir string) (string, error) {
 	onPath, ok := command.Find("node", env.Path, env.Getenv)
 	if !ok {
-		return "", errors.New(needNode + "; found none")
+		return "", fmt.Errorf("%w; found none", ErrNoNode)
 	}
 	// A relative folder on the tool path finds a node relative to this folder, not to the
 	// extension folders node starts in.
@@ -376,11 +406,11 @@ func (env Env) runsTypeScript(ctx context.Context, dir, program string) error {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := command.Exec(limited, cmd); err != nil {
-		return fmt.Errorf("%s: %w", needNode, command.NewError(program, []string{"--version"}, stderr.String(), err))
+		return fmt.Errorf("%w: %w", ErrNoNode, command.NewError(program, []string{"--version"}, stderr.String(), err))
 	}
 	found := strings.TrimSpace(stdout.String())
 	if version, ok := parseNodeVersion(found); !ok || !version.runsTypeScript() {
-		return fmt.Errorf("%s; found %s at %s", needNode, found, program)
+		return fmt.Errorf("%w; found %s at %s", ErrNoNode, found, program)
 	}
 	return nil
 }
