@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
+	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -13,19 +15,19 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
-type varlockInstall string
+type toolInstall string
 
 const (
-	varlockAsk   varlockInstall = "ask"
-	varlockAuto  varlockInstall = "auto"
-	varlockNever varlockInstall = "never"
+	installAsk   toolInstall = "ask"
+	installAuto  toolInstall = "auto"
+	installNever toolInstall = "never"
 )
 
 func secretTools(sys *System, repo string) secrets.Tools {
 	return secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ}
 }
 
-func prepareSecrets(ctx context.Context, sys *System, p printer, repo string, policy varlockInstall) (bool, error) {
+func prepareSecrets(ctx context.Context, sys *System, p printer, repo string, policy toolInstall) (bool, error) {
 	provider, managed, err := secrets.LoadOnePassword(repo)
 	if err != nil {
 		return false, err
@@ -34,12 +36,19 @@ func prepareSecrets(ctx context.Context, sys *System, p printer, repo string, po
 		p.line(apply.Info, "secrets", "this repo uses 1Password")
 	}
 	tools := secretTools(sys, repo)
-	available, err := installVarlock(ctx, sys, p, tools, policy, managed)
+	var needed []secrets.Tool
+	if tools.HasSchema() && !tools.HasVarlock(ctx, managed) {
+		needed = append(needed, secrets.Varlock)
+	}
+	if tools.UsesSops() && !tools.HasSops(ctx) {
+		needed = append(needed, secrets.Sops)
+	}
+	missing, err := installTools(ctx, sys, p, tools, policy, needed)
 	if err != nil {
 		return managed, err
 	}
 	if managed {
-		if available {
+		if !slices.Contains(missing, secrets.Varlock) {
 			return true, offerOnePassword(ctx, sys, p, tools, provider)
 		}
 		p.line(apply.Warn, "secrets", "1Password values may wait; run aqt-rig secret connect when ready")
@@ -76,41 +85,58 @@ func offerOnePassword(ctx context.Context, sys *System, p printer, tools secrets
 	return nil
 }
 
-func installVarlock(ctx context.Context, sys *System, p printer, tools secrets.Tools, policy varlockInstall, pinned bool) (bool, error) {
-	if !tools.HasSchema() {
-		return false, nil
+// installTools installs the tools the policy allows, and returns those still missing. A tool
+// that fails to install is a warning, so init goes on to apply.
+func installTools(ctx context.Context, sys *System, p printer, tools secrets.Tools, policy toolInstall, needed []secrets.Tool) ([]secrets.Tool, error) {
+	if len(needed) == 0 {
+		return nil, nil
 	}
-	if tools.HasVarlock(ctx, pinned) {
-		return true, nil
+	names := make([]string, len(needed))
+	var size int64
+	for i, tool := range needed {
+		names[i] = tool.String()
+		size += sys.Downloads[tool].Size
 	}
+	listed := strings.Join(names, " and ")
 	install := false
 	switch policy {
-	case varlockAuto:
+	case installAuto:
 		install = true
-	case varlockAsk:
+	case installAsk:
 		if sys.Terminal && sys.Prompter != nil {
-			yes, err := sys.Prompter.Confirm(ctx, "Install Varlock with mise ("+secrets.VarlockTool+")? [y/N] ")
+			question := fmt.Sprintf("Download %s (%.0f MB) into aqt-rig's state folder? [y/N] ", listed, float64(size)/1e6)
+			yes, err := sys.Prompter.Confirm(ctx, question)
 			if err != nil {
-				return false, err
+				return needed, err
 			}
 			install = yes
 		}
-	case varlockNever:
+	case installNever:
 	}
 	if !install {
-		p.line(apply.Warn, "values", "Varlock is unavailable; rerun init with --install-varlock=auto or run mise install "+secrets.VarlockTool)
-		return false, nil
+		p.line(apply.Warn, "tools", listed+" not found; run aqt-rig init --install-tools=auto to download")
+		return needed, nil
 	}
-	if sys.Runner == nil {
-		return false, errNoRunner
+	var missing []secrets.Tool
+	for _, tool := range needed {
+		asset, ok := sys.Downloads[tool]
+		var err error
+		if !ok {
+			err = fmt.Errorf("%s is not available for %s/%s", tool, secrets.HostOS(), runtime.GOARCH)
+		} else {
+			err = tools.Install(ctx, sys.HTTP, tool, asset)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return needed, ctx.Err()
+			}
+			p.line(apply.Warn, "tools", err.Error())
+			missing = append(missing, tool)
+			continue
+		}
+		p.line(apply.OK, "tools", "installed "+tool.String())
 	}
-	limited, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	if _, err := sys.Runner(sys.Home)(limited, "mise", "install", secrets.VarlockTool); err != nil {
-		return false, fmt.Errorf("install Varlock with mise: %w", err)
-	}
-	p.line(apply.OK, "values", "installed "+secrets.VarlockTool)
-	return true, nil
+	return missing, nil
 }
 
 func secretConnectCommand(sys *System, g *globals) *cobra.Command {
@@ -138,11 +164,15 @@ func secretConnectCommand(sys *System, g *globals) *cobra.Command {
 			}
 			p := g.printer(sys)
 			tools := secretTools(sys, repo)
-			available, err := installVarlock(cmd.Context(), sys, p, tools, varlockAsk, true)
+			var needed []secrets.Tool
+			if !tools.HasVarlock(cmd.Context(), true) {
+				needed = []secrets.Tool{secrets.Varlock}
+			}
+			missing, err := installTools(cmd.Context(), sys, p, tools, installAsk, needed)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if !available {
+			if len(missing) > 0 {
 				return fail(ExitFailed, errQuiet)
 			}
 			if err := connectOnePassword(cmd.Context(), sys, p, tools, provider, fromStdin); err != nil {

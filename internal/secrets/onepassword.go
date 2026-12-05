@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,8 +21,6 @@ import (
 
 //nolint:gosec // The preset contains a credential variable name and an empty declaration, not a credential.
 const (
-	varlockVersion           = "1.25.0"
-	VarlockTool              = "github:dmno-dev/varlock@" + varlockVersion
 	OnePasswordToken         = "OP_SERVICE_ACCOUNT_TOKEN"
 	MaxOnePasswordTokenBytes = 16 * 1024
 	onePasswordMarker        = "# aqt-rig: 1password "
@@ -66,23 +65,19 @@ func LoadOnePassword(repo string) (OnePassword, bool, error) {
 	return o, true, err
 }
 
+// varlockPath is the pinned Varlock: one on the tool path that reports the pinned version, else
+// aqt-rig's own copy. A mise shim is passed over even when it reports the pinned version in the
+// checkout, since secret connect runs Varlock in a temporary folder, where the shim has none.
 func (t Tools) varlockPath(ctx context.Context, path string) (string, bool) {
-	// --version does not evaluate the checkout's schema. A shim with no pin can still fail.
-	if tool, ok := command.Find("varlock", path, t.Getenv); ok && filepath.Base(filepath.Dir(tool)) != "shims" && t.version(ctx, tool) == varlockVersion {
-		return tool, true
+	for _, dir := range filepath.SplitList(path) {
+		if tool, ok := t.findIn(dir, "varlock"); ok && !isShim(tool) && t.version(ctx, tool) == varlockVersion {
+			return tool, true
+		}
 	}
-	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	out, err := command.Real(t.Home, t.Getenv, t.Environ)(probe, "mise", "where", VarlockTool)
-	dir := strings.TrimSpace(string(out))
-	if err != nil || !filepath.IsAbs(dir) {
-		return "", false
+	if own := t.own(Varlock); t.version(ctx, own) == varlockVersion {
+		return own, true
 	}
-	tool, ok := command.Find("varlock", strings.Join([]string{dir, filepath.Join(dir, "bin")}, string(os.PathListSeparator)), t.Getenv)
-	if !ok || t.version(ctx, tool) != varlockVersion {
-		return "", false
-	}
-	return tool, true
+	return "", false
 }
 
 func (t Tools) resolveVarlock(ctx context.Context, path, program string) (string, string, error) {
@@ -93,20 +88,18 @@ func (t Tools) resolveVarlock(ctx context.Context, path, program string) (string
 	if err != nil {
 		return "", "", err
 	}
-	if managed {
-		pinned, _ := t.varlockPath(ctx, path)
-		if ambient := t.Getenv(OnePasswordToken); ambient != "" {
-			return pinned, ambient, nil
-		}
-		token, err := t.savedToken()
-		return pinned, token, err
+	if !managed {
+		return program, "", nil
 	}
-	if program == "" || (filepath.Base(filepath.Dir(program)) == "shims" && t.version(ctx, program) == "") {
-		if pinned, ok := t.varlockPath(ctx, path); ok {
-			program = pinned
-		}
+	pinned, ok := t.varlockPath(ctx, path)
+	if !ok {
+		return "", "", nil
 	}
-	return program, "", nil
+	if ambient := t.Getenv(OnePasswordToken); ambient != "" {
+		return pinned, ambient, nil
+	}
+	token, err := t.savedToken()
+	return pinned, token, err
 }
 
 func (t Tools) HasSchema() bool {
@@ -114,14 +107,34 @@ func (t Tools) HasSchema() bool {
 	return err == nil
 }
 
-func (t Tools) HasVarlock(ctx context.Context, pinned bool) bool {
-	path := t.toolPath()
-	if !pinned {
-		if tool, ok := command.Find("varlock", path, t.Getenv); ok && t.version(ctx, tool) != "" {
+// UsesSops says the repo keeps values for SOPS: it has the encrypted file or SOPS's rules, or
+// its schema runs sops with exec() or $(), as the one aqt-rig new writes does before the first
+// secret.
+func (t Tools) UsesSops() bool {
+	for _, name := range []string{File, Rules} {
+		if _, err := os.Stat(filepath.Join(t.Repo, name)); err == nil {
 			return true
 		}
 	}
-	_, ok := t.varlockPath(ctx, path)
+	schema, err := os.ReadFile(filepath.Join(t.Repo, Schema))
+	return err == nil && runsSops.Match(schema)
+}
+
+var runsSops = regexp.MustCompile("(exec\\(\\s*[\"'`]|\\$\\(\\s*)sops\\s")
+
+// HasVarlock says Varlock can run here. pinned asks for the version aqt-rig pins.
+func (t Tools) HasVarlock(ctx context.Context, pinned bool) bool {
+	path := t.toolPath()
+	if pinned {
+		_, ok := t.varlockPath(ctx, path)
+		return ok
+	}
+	_, ok := t.find(ctx, string(Varlock), path)
+	return ok
+}
+
+func (t Tools) HasSops(ctx context.Context) bool {
+	_, ok := t.find(ctx, string(Sops), t.toolPath())
 	return ok
 }
 
@@ -132,7 +145,7 @@ func (t Tools) version(ctx context.Context, tool string) string {
 		key, _, _ := strings.Cut(entry, "=")
 		return strings.EqualFold(key, OnePasswordToken)
 	})
-	env := command.WithEnv(withoutToken, map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false"})
+	env := command.WithEnv(withoutToken, map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false", "SOPS_DISABLE_VERSION_CHECK": "1"})
 	out, err := command.Real(t.Repo, t.Getenv, env)(probe, tool, "--version")
 	if err != nil {
 		return ""
@@ -197,7 +210,7 @@ func (t Tools) probeOnePassword(ctx context.Context, o OnePassword, token string
 	}
 	tool, ok := t.varlockPath(ctx, t.toolPath())
 	if !ok {
-		return fmt.Errorf("install %s first", VarlockTool)
+		return fmt.Errorf("install %s first", Varlock)
 	}
 	dir, err := os.MkdirTemp("", "aqt-rig-1password-*")
 	if err != nil {

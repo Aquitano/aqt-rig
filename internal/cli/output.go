@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
 // printer writes one line per item: a short label, then the text.
@@ -68,6 +70,7 @@ func Terminal(version string) System {
 		UID:        os.Getuid(),
 		LingerDir:  "/var/lib/systemd/linger",
 		HTTP:       &http.Client{},
+		Downloads:  secrets.Downloads(secrets.HostOS(), runtime.GOARCH),
 	}
 }
 
