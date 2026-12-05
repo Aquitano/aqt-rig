@@ -57,9 +57,9 @@ type System struct {
 	// Prompter reads answers when Terminal is set.
 	Prompter values.Prompter
 	Now      func() time.Time
-	// Runner runs the scheduler and the package managers from a home folder, the one --home
-	// names once the flags are read. Without it, timer and upgrade fail and status reports the
-	// timer as unknown.
+	// Runner runs the scheduler and the package managers from a home folder, the one --home or
+	// AQT_RIG_HOME names once the flags are read. Without it, timer and upgrade fail and status
+	// reports the timer as unknown.
 	Runner func(home string) command.Runner
 	// Executable is the absolute path of this binary, which the scheduled job runs.
 	Executable string
@@ -142,7 +142,7 @@ func newRoot(sys *System) *cobra.Command {
 	root.SetOut(sys.Stdout)
 	root.SetErr(sys.Stderr)
 	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
-	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: your own)")
+	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		return g.applyHome(cmd, sys)
@@ -163,7 +163,7 @@ type machine struct {
 }
 
 // applyHome refuses --home and --repo as wrong usage when the parser gave them no folder, then
-// sets the home --home names.
+// sets the home --home or AQT_RIG_HOME names.
 func (g *globals) applyHome(cmd *cobra.Command, sys *System) error {
 	for _, name := range []string{"home", "repo"} {
 		flag := cmd.Flag(name)
@@ -177,10 +177,11 @@ func (g *globals) applyHome(cmd *cobra.Command, sys *System) error {
 			return fmt.Errorf("--%s needs a folder, and got %s, which is another flag", name, other)
 		}
 	}
-	if g.home == "" {
+	home := cmp.Or(g.home, sys.Getenv("AQT_RIG_HOME"))
+	if home == "" {
 		return nil
 	}
-	home, err := filepath.Abs(g.home)
+	home, err := filepath.Abs(home)
 	if err != nil {
 		return err
 	}

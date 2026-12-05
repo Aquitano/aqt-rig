@@ -170,3 +170,21 @@ func TestAFolderFlagWithoutAFolderIsWrongUsageAndTouchesNothing(t *testing.T) {
 		t.Errorf("--home took --dry-run as a folder: %v", err)
 	}
 }
+
+func TestAQTRigHomeNamesTheHomeUnlessTheHomeFlagDoes(t *testing.T) {
+	f := setup(t)
+	sandbox, other := t.TempDir(), t.TempDir()
+	f.env["AQT_RIG_HOME"] = sandbox
+	f.expect(0, "--repo", f.repo, "apply")
+	f.expect(0, "--home", other, "--repo", f.repo, "apply")
+	for home, want := range map[string]bool{sandbox: true, other: true, f.home: false} {
+		if _, err := os.Stat(state.Open(home).Dir()); (err == nil) != want {
+			t.Errorf("state in %s: %v, want it there: %v", home, err, want)
+		}
+	}
+	f.env["AQT_RIG_HOME"] = ""
+	f.expect(0, "--repo", f.repo, "apply")
+	if _, err := os.Stat(state.Open(f.home).Dir()); err != nil {
+		t.Errorf("an empty AQT_RIG_HOME did not fall back to the own home: %v", err)
+	}
+}
