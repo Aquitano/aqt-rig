@@ -194,11 +194,14 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 }
 
 // needVarlock skips a test without a varlock that runs outside this repo, whose mise.toml pins
-// one, except in CI, where it must be there.
+// one, except in CI, where it must be there. It runs varlock with the settings aqt-rig gives it.
 func needVarlock(t *testing.T) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "varlock", "--version")
 	cmd.Dir = t.TempDir()
+	cmd.Env = command.WithEnv(os.Environ(), map[string]string{
+		"VARLOCK_TELEMETRY_DISABLED": "true", "DO_NOT_TRACK": "1", "MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false",
+	})
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatalf("varlock does not run: %v\n%s", err, out)
