@@ -20,8 +20,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
-// childVariable makes aqt-rig the child that evaluates the rig.ts of the repo it names.
-const childVariable = "AQT_RIG_EVALUATE"
+// childArgument, as the first of two arguments, makes aqt-rig the child that evaluates the rig.ts
+// of the repo the second names. It is an argument, not a variable, so that the programs a command
+// starts do not inherit it.
+const childArgument = "__evaluate-rig-ts"
 
 // MemoryLimit is how much memory rig.ts may hold, a hundred times what a config needs.
 const MemoryLimit = 512 << 20
@@ -56,12 +58,12 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 
 // Child evaluates rig.ts when this process is the child Evaluate starts: it writes the result to
 // stdout, and what rig.ts prints and why it failed to stderr. It returns the code to exit with,
-// and ok is false in any other process.
-func Child(stdout, stderr io.Writer) (code int, ok bool) {
-	repo := os.Getenv(childVariable)
-	if repo == "" {
+// and ok is false for any other arguments.
+func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
+	if len(args) != 2 || args[0] != childArgument {
 		return 0, false
 	}
+	repo := args[1]
 	// sobek reads local time from time.Local, which must not differ from machine to machine.
 	time.Local = time.UTC
 	debug.SetMemoryLimit(gcLimit)
@@ -167,12 +169,9 @@ func watchMemory(ctx context.Context) <-chan string {
 }
 
 // run starts this program again as the child that evaluates rig.ts, so that a rig.ts that runs
-// away ends that process and not this one. The child gets no environment but the repo, and
-// stops at Timeout or the caller's deadline, whichever comes first.
+// away ends that process and not this one. The child gets no environment but the SYSTEMROOT
+// os/exec adds on Windows, and stops at Timeout or the caller's deadline, whichever comes first.
 func (rt Runtime) run(ctx context.Context, repo string) (evaluated, error) {
-	if os.Getenv(childVariable) != "" {
-		return evaluated{}, errors.New("a process that evaluates rig.ts cannot start another")
-	}
 	self, err := os.Executable()
 	if err != nil {
 		return evaluated{}, fmt.Errorf("find aqt-rig itself to run %s with: %w", config.EntryFile, err)
@@ -183,8 +182,8 @@ func (rt Runtime) run(ctx context.Context, repo string) (evaluated, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self)
-	cmd.Env = []string{childVariable + "=" + repo}
+	cmd := exec.CommandContext(ctx, self, childArgument, repo)
+	cmd.Env = []string{}
 	var stdout, stderr bytes.Buffer
 	sent := &limitedWriter{w: &stdout, left: ResultLimit}
 	diagnostics := &limitedWriter{w: &stderr, left: 2 * PrintLimit}
