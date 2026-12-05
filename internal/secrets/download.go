@@ -1,0 +1,325 @@
+package secrets
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// Tool is a program aqt-rig can download a pinned version of.
+type Tool string
+
+const (
+	Varlock Tool = "varlock"
+	Sops    Tool = "sops"
+)
+
+// Packing is how a release asset holds its binary.
+type Packing int
+
+const (
+	Bare Packing = iota
+	TarGz
+	Zip
+)
+
+// Asset is one release download: its URL, its SHA-256 and size, and how it is packed. An archive
+// holds the program at its top level under the name aqt-rig gives its own copy.
+type Asset struct {
+	URL     string
+	SHA256  string
+	Size    int64
+	Packing Packing
+}
+
+type pinnedTool struct {
+	version string
+	assets  map[string]Asset
+}
+
+const (
+	varlockVersion = "1.25.0"
+	sopsVersion    = "3.13.3"
+	varlockRelease = "https://github.com/dmno-dev/varlock/releases/download/varlock%40" + varlockVersion + "/"
+	sopsRelease    = "https://github.com/getsops/sops/releases/download/v" + sopsVersion + "/"
+)
+
+// The sums are those of each release's own checksum file: checksums.txt of
+// github.com/dmno-dev/varlock/releases/tag/varlock@1.25.0 (its SHA256SUMS.txt lists only the
+// native helpers) and sops-v3.13.3.checksums.txt of github.com/getsops/sops/releases/tag/v3.13.3.
+var pinned = map[Tool]pinnedTool{
+	Varlock: {version: varlockVersion, assets: map[string]Asset{
+		"linux/amd64":      {varlockRelease + "varlock-linux-x64.tar.gz", "46c8bc6bce98878afe70ec3bfe16c8b56cd48a41687ea5418c8ec88844c0d073", 42786566, TarGz},
+		"linux/arm64":      {varlockRelease + "varlock-linux-arm64.tar.gz", "900dfc310a8d94023bc74bfe034903fe5580ac69809740e5baf03b96998d9d71", 42718680, TarGz},
+		"linux-musl/amd64": {varlockRelease + "varlock-linux-musl-x64.tar.gz", "abc643e6d53498984a8de3f4834a4526715aed4a71135eb9fa5c431ae14ab7f7", 40238486, TarGz},
+		"linux-musl/arm64": {varlockRelease + "varlock-linux-musl-arm64.tar.gz", "85ec2c5e3e75582b9f55351eabc9211521f131932c41d1356801eea2971bfac3", 40084480, TarGz},
+		"darwin/amd64":     {varlockRelease + "varlock-macos-x64.tar.gz", "20c0615bf813b9fd546d4b846805d4b27c4175a092ad1d6e728e63c344b01791", 33871366, TarGz},
+		"darwin/arm64":     {varlockRelease + "varlock-macos-arm64.tar.gz", "7d75d56356537f12f7d52bc5f0a4318936e6d1699df3bc9c733825ad9de00d19", 30762460, TarGz},
+		"windows/amd64":    {varlockRelease + "varlock-win-x64.zip", "a53007f5840a2a2b30993688aed70f87f48e55775f9d9030c28b91cd27414759", 42299246, Zip},
+	}},
+	Sops: {version: sopsVersion, assets: map[string]Asset{
+		"linux/amd64":      {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare},
+		"linux/arm64":      {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare},
+		"linux-musl/amd64": {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare},
+		"linux-musl/arm64": {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare},
+		"darwin/amd64":     {sopsRelease + "sops-v3.13.3.darwin.amd64", "42162d5cef10b74fcf80a045a70e658d7ce6e63d6ea1be6f347e44015714468d", 53674896, Bare},
+		"darwin/arm64":     {sopsRelease + "sops-v3.13.3.darwin.arm64", "b97c0d434aab577dc40310e8d22ff9e45eef4c80638ab978daae9b4681c59286", 50168146, Bare},
+		"windows/amd64":    {sopsRelease + "sops-v3.13.3.amd64.exe", "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c", 53497856, Bare},
+		"windows/arm64":    {sopsRelease + "sops-v3.13.3.arm64.exe", "7f936a0d08edbeba3eb8f50bad1fe71eba83a140a80dfd17051f3bdb4facb08a", 48963072, Bare},
+	}},
+}
+
+// Downloads are the pinned tools' assets for one OS and architecture. A tool without one there
+// is left out.
+func Downloads(goos, goarch string) map[Tool]Asset {
+	found := make(map[Tool]Asset, len(pinned))
+	for tool, pin := range pinned {
+		if asset, ok := pin.assets[goos+"/"+goarch]; ok {
+			found[tool] = asset
+		}
+	}
+	return found
+}
+
+// HostOS is runtime.GOOS, or linux-musl where Linux has the musl loader, as Alpine does, so
+// that Varlock's musl build is the one downloaded there.
+func HostOS() string {
+	if runtime.GOOS == "linux" {
+		if loaders, _ := filepath.Glob("/lib/ld-musl-*.so.1"); len(loaders) > 0 {
+			return "linux-musl"
+		}
+	}
+	return runtime.GOOS
+}
+
+// Version is the version of tool that aqt-rig pins.
+func (tool Tool) Version() string {
+	return pinned[tool].version
+}
+
+func (tool Tool) String() string {
+	return string(tool) + " " + tool.Version()
+}
+
+const downloadTimeout = 10 * time.Minute
+
+func (t Tools) own(tool Tool) string {
+	name := string(tool)
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(state.Open(t.Home).Dir(), "tools", string(tool), tool.Version(), name)
+}
+
+// hasOwn says aqt-rig's own copy of tool is there and answers --version, so a broken copy is
+// downloaded again.
+func (t Tools) hasOwn(ctx context.Context, tool Tool) bool {
+	info, err := os.Stat(t.own(tool))
+	return err == nil && info.Mode().IsRegular() && t.version(ctx, t.own(tool)) != ""
+}
+
+// Install downloads asset over HTTPS and makes it aqt-rig's own copy of tool, with what else the
+// archive holds, such as Varlock's native helper. Nothing reaches that folder, and so nothing
+// runs, before the download matches its SHA-256.
+func (t Tools) Install(ctx context.Context, client *http.Client, tool Tool, asset Asset) error {
+	if err := t.install(ctx, client, tool, asset); err != nil {
+		return fmt.Errorf("install %s: %w", tool, err)
+	}
+	return nil
+}
+
+func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asset Asset) error {
+	if client == nil {
+		return errors.New("this build cannot download")
+	}
+	if u, err := url.Parse(asset.URL); err != nil || u.Scheme != "https" {
+		return fmt.Errorf("refusing to download %s, which is not an HTTPS URL", asset.URL)
+	}
+	program := t.own(tool)
+	dir := filepath.Dir(program)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return err
+	}
+	download, err := os.CreateTemp(filepath.Dir(dir), ".download-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(download.Name()) }()
+	err = fetch(ctx, client, asset, download)
+	if closeErr := download.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(dir), ".install-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+	if err := unpack(download.Name(), asset.Packing, staging, filepath.Base(program)); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.Rename(staging, dir)
+}
+
+func fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
+	if err != nil {
+		return err
+	}
+	httpsOnly := *client
+	httpsOnly.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing a redirect to %s, which is not HTTPS", req.URL)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	resp, err := httpsOnly.Do(req)
+	if err != nil {
+		return fmt.Errorf("download: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s: %s", asset.URL, resp.Status)
+	}
+	sum := sha256.New()
+	size, err := io.Copy(io.MultiWriter(to, sum), io.LimitReader(resp.Body, asset.Size+1))
+	if err != nil {
+		return fmt.Errorf("download %s: %w", asset.URL, err)
+	}
+	if size != asset.Size {
+		return fmt.Errorf("the download of %s has %d bytes, not the pinned %d", asset.URL, size, asset.Size)
+	}
+	if got := hex.EncodeToString(sum.Sum(nil)); got != asset.SHA256 {
+		return fmt.Errorf("the download of %s has SHA-256 %s, not the pinned %s", asset.URL, got, asset.SHA256)
+	}
+	return nil
+}
+
+// unpack puts what download holds into dir, where it must hold the executable program.
+func unpack(download string, packing Packing, dir, program string) error {
+	var err error
+	switch packing {
+	case Bare:
+		err = os.Rename(download, filepath.Join(dir, program))
+	case TarGz:
+		err = untar(download, dir)
+	case Zip:
+		err = unzip(download, dir)
+	}
+	if err != nil {
+		return err
+	}
+	staged := filepath.Join(dir, program)
+	if info, err := os.Stat(staged); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("the download holds no %s", program)
+	}
+	//nolint:gosec // The program has to be executable, and its sum matched.
+	return os.Chmod(staged, 0o755)
+}
+
+// place writes one entry of an archive into dir with the entry's permissions, which a macOS app
+// bundle such as Varlock's helper keeps. Only folders and regular files are taken, and only
+// inside dir.
+func place(dir, name string, folder bool, mode fs.FileMode, from io.Reader) error {
+	clean := path.Clean(name)
+	if clean == "." {
+		return nil
+	}
+	if !fs.ValidPath(clean) || strings.ContainsAny(clean, `\:`) {
+		return fmt.Errorf("the download holds %q, which is outside its folder", name)
+	}
+	target := filepath.Join(dir, filepath.FromSlash(clean))
+	if folder {
+		return os.MkdirAll(target, 0o750)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, from)
+	return errors.Join(err, out.Close())
+}
+
+func untar(archive, dir string) error {
+	file, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	unzipped, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	entries := tar.NewReader(unzipped)
+	for {
+		header, err := entries.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch header.Typeflag {
+		case tar.TypeDir, tar.TypeReg:
+			err = place(dir, header.Name, header.Typeflag == tar.TypeDir, header.FileInfo().Mode(), entries)
+		default:
+			err = fmt.Errorf("the download holds %q, which is neither a file nor a folder", header.Name)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func unzip(archive, dir string) error {
+	files, err := zip.OpenReader(archive)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = files.Close() }()
+	for _, entry := range files.File {
+		mode := entry.Mode()
+		if !mode.IsDir() && !mode.IsRegular() {
+			return fmt.Errorf("the download holds %q, which is neither a file nor a folder", entry.Name)
+		}
+		from, err := entry.Open()
+		if err != nil {
+			return err
+		}
+		err = place(dir, entry.Name, mode.IsDir(), mode, from)
+		if err := errors.Join(err, from.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
