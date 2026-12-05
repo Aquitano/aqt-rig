@@ -1,4 +1,5 @@
-// Package git runs git without prompts, without optional locks and with a timeout.
+// Package git runs git without prompts, without optional locks, without an fsmonitor daemon and with a
+// timeout.
 package git
 
 import (
@@ -76,7 +77,9 @@ func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
 func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "--no-optional-locks"}, args...)...)
+	// A core.fsmonitor daemon started here outlives aqt-rig, and one started in the folder new
+	// builds in and renames can no longer be stopped through git.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Env = append(append(append(os.Environ(), quietEnv...), r.env...), extra...)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
