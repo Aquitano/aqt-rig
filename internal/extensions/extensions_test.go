@@ -236,13 +236,20 @@ func TestACommitWhoseRigYAMLIsMissingOrDoesNotLoadKeepsThePreviousInstall(t *tes
 // fakeNode is a node in dir that prints version for any arguments and exits 0.
 func fakeNode(t *testing.T, dir, version string) {
 	t.Helper()
-	name, text := "node", "#!/bin/sh\necho "+version+"\n"
+	nodeScript(t, dir, "#!/bin/sh\necho "+version+"\n", "@echo "+version+"\r\n")
+}
+
+// nodeScript writes a node in dir that runs sh, or cmd on Windows, and returns its path.
+func nodeScript(t *testing.T, dir, sh, cmd string) string {
+	t.Helper()
+	path, text := filepath.Join(dir, "node"), sh
 	if runtime.GOOS == "windows" {
-		name, text = "node.cmd", "@echo "+version+"\r\n"
+		path, text = path+".cmd", cmd
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return path
 }
 
 // Every extension fails, naming the minimum and what was found, when the tool path has no node or
@@ -282,5 +289,92 @@ func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
 		if len(failed) > 1 || !strings.HasPrefix(got, want) || (want == "") != (got == "") {
 			t.Errorf("node %q: failed %+v, want %q", found, failed, want)
 		}
+	}
+}
+
+// A node on the tool path that does not run .ts files leaves the extensions to aqt-rig's own Node.
+func TestAnOldNodeOnTheToolPathFallsBackToAqtRigsOwnNode(t *testing.T) {
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	bin, own := t.TempDir(), t.TempDir()
+	fakeNode(t, bin, "v20.11.0")
+	fakeNode(t, own, "v26.14.0")
+	ownNode := filepath.Join(own, "node")
+	if runtime.GOOS == "windows" {
+		ownNode += ".cmd"
+	}
+	failed, err := extensions.Run(context.Background(), extensions.Env{
+		Store: store, Home: t.TempDir(), Repo: repo, Path: bin, OwnNode: ownNode, Getenv: os.Getenv, Environ: os.Environ(),
+		Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failed) != 0 {
+		t.Errorf("failed %+v, want the extension run with aqt-rig's own Node", failed)
+	}
+}
+
+func installedExtension(t *testing.T) (string, state.Store) {
+	t.Helper()
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	return repo, store
+}
+
+// aqt-rig's own Node counts only when it answers --version, and the reason offers a download only
+// where aqt-rig has a Node to download, which an empty OwnNode says it has not.
+func TestTheReasonOffersADownloadOnlyWhereThereIsOne(t *testing.T) {
+	repo, store := installedExtension(t)
+	broken := nodeScript(t, t.TempDir(), "#!/bin/sh\nexit 1\n", "@exit /b 1\r\n")
+	const none = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found none"
+	for own, want := range map[string]string{
+		"":     none,
+		broken: none + "; aqt-rig init --install-tools=auto downloads one",
+	} {
+		failed, err := extensions.Run(context.Background(), extensions.Env{
+			Store: store, Home: t.TempDir(), Repo: repo, Path: t.TempDir(), OwnNode: own, Getenv: os.Getenv, Environ: os.Environ(),
+			Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(failed) != 1 || failed[0].Error != want {
+			t.Errorf("own node %q: failed %+v, want %q", own, failed, want)
+		}
+	}
+}
+
+// A mise shim installs a pinned Node that is missing when asked for its version, unless told not
+// to. This node answers only when told not to.
+func TestTheNodeCheckTurnsOffMiseAutoInstall(t *testing.T) {
+	repo, store := installedExtension(t)
+	bin := t.TempDir()
+	nodeScript(t, bin,
+		"#!/bin/sh\n[ \"$1\" = --version ] || exit 0\n[ \"$MISE_AUTO_INSTALL\" = false ] && [ \"$MISE_NOT_FOUND_AUTO_INSTALL\" = false ] || exit 1\necho v26.14.0\n",
+		"@if not \"%1\"==\"--version\" exit /b 0\r\n@if not \"%MISE_AUTO_INSTALL%\"==\"false\" exit /b 1\r\n@if not \"%MISE_NOT_FOUND_AUTO_INSTALL%\"==\"false\" exit /b 1\r\n@echo v26.14.0\r\n")
+	failed, err := extensions.Run(context.Background(), extensions.Env{
+		Store: store, Home: t.TempDir(), Repo: repo, Path: bin, Getenv: os.Getenv, Environ: os.Environ(),
+		Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failed) != 0 {
+		t.Errorf("failed %+v, want node asked with mise's auto-install off", failed)
 	}
 }

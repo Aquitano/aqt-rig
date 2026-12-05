@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ type Tool string
 const (
 	Varlock Tool = "varlock"
 	Sops    Tool = "sops"
+	Node    Tool = "node"
 )
 
 // Packing is how a release asset holds its binary.
@@ -40,13 +42,27 @@ const (
 	Zip
 )
 
-// Asset is one release download: its URL, its SHA-256 and size, and how it is packed. An archive
-// holds the program at its top level under the name aqt-rig gives its own copy.
+// Asset is one release download: its URL, its SHA-256 and size, how it is packed, and where the
+// unpacked download holds the program.
 type Asset struct {
 	URL     string
 	SHA256  string
 	Size    int64
 	Packing Packing
+	// Program is the program's path in the unpacked folder, with slashes. Empty is the tool's own
+	// name at the top, with .exe on Windows.
+	Program string
+}
+
+func (a Asset) program(tool Tool) string {
+	switch {
+	case a.Program != "":
+		return a.Program
+	case runtime.GOOS == "windows":
+		return string(tool) + ".exe"
+	default:
+		return string(tool)
+	}
 }
 
 type pinnedTool struct {
@@ -57,33 +73,55 @@ type pinnedTool struct {
 const (
 	varlockVersion = "1.25.0"
 	sopsVersion    = "3.13.3"
+	nodeVersion    = "26.14.0"
 	varlockRelease = "https://github.com/dmno-dev/varlock/releases/download/varlock%40" + varlockVersion + "/"
 	sopsRelease    = "https://github.com/getsops/sops/releases/download/v" + sopsVersion + "/"
+	nodeRelease    = "https://nodejs.org/dist/v" + nodeVersion + "/"
 )
 
 // The sums are those of each release's own checksum file: checksums.txt of
 // github.com/dmno-dev/varlock/releases/tag/varlock@1.25.0 (its SHA256SUMS.txt lists only the
-// native helpers) and sops-v3.13.3.checksums.txt of github.com/getsops/sops/releases/tag/v3.13.3.
+// native helpers), sops-v3.13.3.checksums.txt of github.com/getsops/sops/releases/tag/v3.13.3,
+// and SHASUMS256.txt of nodejs.org/dist/v26.14.0, the latest LTS release on 2026-12-05.
 var pinned = map[Tool]pinnedTool{
 	Varlock: {version: varlockVersion, assets: map[string]Asset{
-		"linux/amd64":      {varlockRelease + "varlock-linux-x64.tar.gz", "46c8bc6bce98878afe70ec3bfe16c8b56cd48a41687ea5418c8ec88844c0d073", 42786566, TarGz},
-		"linux/arm64":      {varlockRelease + "varlock-linux-arm64.tar.gz", "900dfc310a8d94023bc74bfe034903fe5580ac69809740e5baf03b96998d9d71", 42718680, TarGz},
-		"linux-musl/amd64": {varlockRelease + "varlock-linux-musl-x64.tar.gz", "abc643e6d53498984a8de3f4834a4526715aed4a71135eb9fa5c431ae14ab7f7", 40238486, TarGz},
-		"linux-musl/arm64": {varlockRelease + "varlock-linux-musl-arm64.tar.gz", "85ec2c5e3e75582b9f55351eabc9211521f131932c41d1356801eea2971bfac3", 40084480, TarGz},
-		"darwin/amd64":     {varlockRelease + "varlock-macos-x64.tar.gz", "20c0615bf813b9fd546d4b846805d4b27c4175a092ad1d6e728e63c344b01791", 33871366, TarGz},
-		"darwin/arm64":     {varlockRelease + "varlock-macos-arm64.tar.gz", "7d75d56356537f12f7d52bc5f0a4318936e6d1699df3bc9c733825ad9de00d19", 30762460, TarGz},
-		"windows/amd64":    {varlockRelease + "varlock-win-x64.zip", "a53007f5840a2a2b30993688aed70f87f48e55775f9d9030c28b91cd27414759", 42299246, Zip},
+		"linux/amd64":      {varlockRelease + "varlock-linux-x64.tar.gz", "46c8bc6bce98878afe70ec3bfe16c8b56cd48a41687ea5418c8ec88844c0d073", 42786566, TarGz, ""},
+		"linux/arm64":      {varlockRelease + "varlock-linux-arm64.tar.gz", "900dfc310a8d94023bc74bfe034903fe5580ac69809740e5baf03b96998d9d71", 42718680, TarGz, ""},
+		"linux-musl/amd64": {varlockRelease + "varlock-linux-musl-x64.tar.gz", "abc643e6d53498984a8de3f4834a4526715aed4a71135eb9fa5c431ae14ab7f7", 40238486, TarGz, ""},
+		"linux-musl/arm64": {varlockRelease + "varlock-linux-musl-arm64.tar.gz", "85ec2c5e3e75582b9f55351eabc9211521f131932c41d1356801eea2971bfac3", 40084480, TarGz, ""},
+		"darwin/amd64":     {varlockRelease + "varlock-macos-x64.tar.gz", "20c0615bf813b9fd546d4b846805d4b27c4175a092ad1d6e728e63c344b01791", 33871366, TarGz, ""},
+		"darwin/arm64":     {varlockRelease + "varlock-macos-arm64.tar.gz", "7d75d56356537f12f7d52bc5f0a4318936e6d1699df3bc9c733825ad9de00d19", 30762460, TarGz, ""},
+		"windows/amd64":    {varlockRelease + "varlock-win-x64.zip", "a53007f5840a2a2b30993688aed70f87f48e55775f9d9030c28b91cd27414759", 42299246, Zip, ""},
 	}},
 	Sops: {version: sopsVersion, assets: map[string]Asset{
-		"linux/amd64":      {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare},
-		"linux/arm64":      {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare},
-		"linux-musl/amd64": {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare},
-		"linux-musl/arm64": {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare},
-		"darwin/amd64":     {sopsRelease + "sops-v3.13.3.darwin.amd64", "42162d5cef10b74fcf80a045a70e658d7ce6e63d6ea1be6f347e44015714468d", 53674896, Bare},
-		"darwin/arm64":     {sopsRelease + "sops-v3.13.3.darwin.arm64", "b97c0d434aab577dc40310e8d22ff9e45eef4c80638ab978daae9b4681c59286", 50168146, Bare},
-		"windows/amd64":    {sopsRelease + "sops-v3.13.3.amd64.exe", "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c", 53497856, Bare},
-		"windows/arm64":    {sopsRelease + "sops-v3.13.3.arm64.exe", "7f936a0d08edbeba3eb8f50bad1fe71eba83a140a80dfd17051f3bdb4facb08a", 48963072, Bare},
+		"linux/amd64":      {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare, ""},
+		"linux/arm64":      {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare, ""},
+		"linux-musl/amd64": {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare, ""},
+		"linux-musl/arm64": {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare, ""},
+		"darwin/amd64":     {sopsRelease + "sops-v3.13.3.darwin.amd64", "42162d5cef10b74fcf80a045a70e658d7ce6e63d6ea1be6f347e44015714468d", 53674896, Bare, ""},
+		"darwin/arm64":     {sopsRelease + "sops-v3.13.3.darwin.arm64", "b97c0d434aab577dc40310e8d22ff9e45eef4c80638ab978daae9b4681c59286", 50168146, Bare, ""},
+		"windows/amd64":    {sopsRelease + "sops-v3.13.3.amd64.exe", "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c", 53497856, Bare, ""},
+		"windows/arm64":    {sopsRelease + "sops-v3.13.3.arm64.exe", "7f936a0d08edbeba3eb8f50bad1fe71eba83a140a80dfd17051f3bdb4facb08a", 48963072, Bare, ""},
 	}},
+	Node: {version: nodeVersion, assets: map[string]Asset{
+		"linux/amd64":      nodeAsset("linux-x64", "a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c", 63855950),
+		"linux/arm64":      nodeAsset("linux-arm64", "206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7", 63136600),
+		"linux-musl/amd64": nodeAsset("linux-x64-musl", "aa2362a7060d38d68e42eec92b6044117a447b1435053d0d7a732584520fc75f", 62538603),
+		"darwin/amd64":     nodeAsset("darwin-x64", "beb83702da2b17cef03a9b714ece776ccdc4cc424c21d6403e4f5d12d9a74ce8", 59814130),
+		"darwin/arm64":     nodeAsset("darwin-arm64", "1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe", 58318372),
+		"windows/amd64":    nodeAsset("win-x64", "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c", 41097160),
+		"windows/arm64":    nodeAsset("win-arm64", "0ac064b041fe012ca8f95ee97f021f1d9538bb01b891d069a26a1874d1a17c20", 36824372),
+	}},
+}
+
+// nodeAsset is Node's archive for platform, which holds everything in a folder named after it:
+// the program is bin/node there, or node.exe on Windows.
+func nodeAsset(platform, sha256 string, size int64) Asset {
+	folder := "node-v" + nodeVersion + "-" + platform + "/"
+	if strings.HasPrefix(platform, "win-") {
+		return Asset{nodeRelease + "node-v" + nodeVersion + "-" + platform + ".zip", sha256, size, Zip, folder + "node.exe"}
+	}
+	return Asset{nodeRelease + "node-v" + nodeVersion + "-" + platform + ".tar.gz", sha256, size, TarGz, folder + "bin/node"}
 }
 
 // Downloads are the pinned tools' assets for one OS and architecture. A tool without one there
@@ -98,15 +136,45 @@ func Downloads(goos, goarch string) map[Tool]Asset {
 	return found
 }
 
-// HostOS is runtime.GOOS, or linux-musl where Linux has the musl loader, as Alpine does, so
-// that Varlock's musl build is the one downloaded there.
+// HostOS is runtime.GOOS, or linux-musl where the system's own programs run on musl, as on
+// Alpine, so the musl builds are the ones downloaded there. It asks /bin/sh, then /bin/ls for a
+// static shell, which loader they need, since loader files alone mislead: a glibc system can have
+// musl installed beside it, and Alpine's gcompat adds glibc-named loaders.
 func HostOS() string {
-	if runtime.GOOS == "linux" {
-		if loaders, _ := filepath.Glob("/lib/ld-musl-*.so.1"); len(loaders) > 0 {
+	return hostOS(runtime.GOOS, interpreter("/bin/sh"), interpreter("/bin/ls"))
+}
+
+// hostOS decides by the first of the loaders that is not empty.
+func hostOS(goos string, loaders ...string) string {
+	for _, loader := range loaders {
+		if loader == "" {
+			continue
+		}
+		if goos == "linux" && strings.Contains(path.Base(loader), "ld-musl") {
 			return "linux-musl"
 		}
+		break
 	}
-	return runtime.GOOS
+	return goos
+}
+
+// interpreter is the loader the ELF program at path names, or "" when it names none.
+func interpreter(path string) string {
+	program, err := elf.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = program.Close() }()
+	for _, header := range program.Progs {
+		if header.Type == elf.PT_INTERP {
+			name, err := io.ReadAll(header.Open())
+			if err != nil {
+				return ""
+			}
+			return strings.TrimRight(string(name), "\x00")
+		}
+	}
+	return ""
 }
 
 // Version is the version of tool that aqt-rig pins.
@@ -120,29 +188,51 @@ func (tool Tool) String() string {
 
 const downloadTimeout = 10 * time.Minute
 
-func (t Tools) own(tool Tool) string {
-	name := string(tool)
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return filepath.Join(state.Open(t.Home).Dir(), "tools", string(tool), tool.Version(), name)
+// folder holds aqt-rig's own copy of tool, with what else its download unpacked.
+func (t Tools) folder(tool Tool) string {
+	return filepath.Join(state.Open(t.Home).Dir(), "tools", string(tool), tool.Version())
 }
 
-// hasOwn says aqt-rig's own copy of tool is there and answers --version, so a broken copy is
+// Own is aqt-rig's own copy of tool, where the download for this OS and architecture puts it.
+func (t Tools) Own(tool Tool) string {
+	program := pinned[tool].assets[HostOS()+"/"+runtime.GOARCH].program(tool)
+	return filepath.Join(t.folder(tool), filepath.FromSlash(program))
+}
+
+// HasOwn says aqt-rig's own copy of tool is there and answers --version, so a broken copy is
 // downloaded again.
-func (t Tools) hasOwn(ctx context.Context, tool Tool) bool {
-	info, err := os.Stat(t.own(tool))
-	return err == nil && info.Mode().IsRegular() && t.version(ctx, t.own(tool)) != ""
+func (t Tools) HasOwn(ctx context.Context, tool Tool) bool {
+	info, err := os.Stat(t.Own(tool))
+	return err == nil && info.Mode().IsRegular() && t.version(ctx, t.Own(tool)) != ""
 }
 
 // Install downloads asset over HTTPS and makes it aqt-rig's own copy of tool, with what else the
 // archive holds, such as Varlock's native helper. Nothing reaches that folder, and so nothing
-// runs, before the download matches its SHA-256.
+// runs, before the download matches its SHA-256. A copy that does not answer --version is
+// removed, so it never counts as there.
 func (t Tools) Install(ctx context.Context, client *http.Client, tool Tool, asset Asset) error {
 	if err := t.install(ctx, client, tool, asset); err != nil {
 		return fmt.Errorf("install %s: %w", tool, err)
 	}
+	if _, err := t.answerVersion(ctx, t.Own(tool)); err != nil {
+		return errors.Join(fmt.Errorf("install %s: it does not start: %w%s", tool, err, needs(tool)), os.RemoveAll(t.folder(tool)))
+	}
 	return nil
+}
+
+// needs is what tool loads from the system, where aqt-rig knows it, for the reason it does not
+// start.
+func needs(tool Tool) string {
+	if tool != Node {
+		return ""
+	}
+	switch HostOS() {
+	case "linux-musl":
+		return "; Node needs libstdc++ and libatomic, for example apk add libstdc++ libatomic"
+	case "linux":
+		return "; Node needs libstdc++ and libatomic"
+	}
+	return ""
 }
 
 func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asset Asset) error {
@@ -152,8 +242,7 @@ func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asse
 	if u, err := url.Parse(asset.URL); err != nil || u.Scheme != "https" {
 		return fmt.Errorf("refusing to download %s, which is not an HTTPS URL", asset.URL)
 	}
-	program := t.own(tool)
-	dir := filepath.Dir(program)
+	dir := t.folder(tool)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
@@ -174,7 +263,7 @@ func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asse
 		return err
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
-	if err := unpack(download.Name(), asset.Packing, staging, filepath.Base(program)); err != nil {
+	if err := unpack(download.Name(), asset.Packing, staging, asset.program(tool)); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(dir); err != nil {
@@ -222,12 +311,14 @@ func fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) 
 	return nil
 }
 
-// unpack puts what download holds into dir, where it must hold the executable program.
+// unpack puts what download holds into dir, where it must hold the executable program, a path
+// with slashes.
 func unpack(download string, packing Packing, dir, program string) error {
+	staged := filepath.Join(dir, filepath.FromSlash(program))
 	var err error
 	switch packing {
 	case Bare:
-		err = os.Rename(download, filepath.Join(dir, program))
+		err = os.Rename(download, staged)
 	case TarGz:
 		err = untar(download, dir)
 	case Zip:
@@ -236,7 +327,6 @@ func unpack(download string, packing Packing, dir, program string) error {
 	if err != nil {
 		return err
 	}
-	staged := filepath.Join(dir, program)
 	if info, err := os.Stat(staged); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("the download holds no %s", program)
 	}
@@ -292,6 +382,8 @@ func untar(archive, dir string) error {
 		switch header.Typeflag {
 		case tar.TypeDir, tar.TypeReg:
 			err = place(dir, header.Name, header.Typeflag == tar.TypeDir, header.FileInfo().Mode(), entries)
+		case tar.TypeSymlink, tar.TypeLink:
+			// A link, such as Node's bin/npm, is passed over, so no link can point outside dir.
 		default:
 			err = fmt.Errorf("the download holds %q, which is neither a file nor a folder", header.Name)
 		}
@@ -309,6 +401,9 @@ func unzip(archive, dir string) error {
 	defer func() { _ = files.Close() }()
 	for _, entry := range files.File {
 		mode := entry.Mode()
+		if mode&fs.ModeSymlink != 0 {
+			continue
+		}
 		if !mode.IsDir() && !mode.IsRegular() {
 			return fmt.Errorf("the download holds %q, which is neither a file nor a folder", entry.Name)
 		}

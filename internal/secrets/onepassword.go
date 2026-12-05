@@ -74,13 +74,15 @@ func (t Tools) varlockPath(ctx context.Context, path string) (string, bool) {
 			return tool, true
 		}
 	}
-	if own := t.own(Varlock); t.version(ctx, own) == varlockVersion {
+	if own := t.Own(Varlock); t.version(ctx, own) == varlockVersion {
 		return own, true
 	}
 	return "", false
 }
 
-func (t Tools) resolveVarlock(ctx context.Context, path, program string) (string, string, error) {
+// resolveVarlock is the Varlock run starts and the token it gets. A repo with the 1Password
+// preset never calls find, whose --version probe of each candidate can stall on a mise shim.
+func (t Tools) resolveVarlock(ctx context.Context, path string) (string, string, error) {
 	if t.varlock != "" {
 		return t.varlock, t.token, nil
 	}
@@ -89,6 +91,7 @@ func (t Tools) resolveVarlock(ctx context.Context, path, program string) (string
 		return "", "", err
 	}
 	if !managed {
+		program, _ := t.find(ctx, string(Varlock), path)
 		return program, "", nil
 	}
 	pinned, ok := t.varlockPath(ctx, path)
@@ -139,6 +142,13 @@ func (t Tools) HasSops(ctx context.Context) bool {
 }
 
 func (t Tools) version(ctx context.Context, tool string) string {
+	version, _ := t.answerVersion(ctx, tool)
+	return version
+}
+
+// answerVersion runs tool --version in the repo's folder, where no mise auto-install starts and
+// sops checks for no newer release.
+func (t Tools) answerVersion(ctx context.Context, tool string) (string, error) {
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	withoutToken := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
@@ -148,9 +158,9 @@ func (t Tools) version(ctx context.Context, tool string) string {
 	env := command.WithEnv(withoutToken, map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false", "SOPS_DISABLE_VERSION_CHECK": "1"})
 	out, err := command.Real(t.Repo, t.Getenv, env)(probe, tool, "--version")
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
 }
 
 func (t Tools) connectionPath(suffix string) string {

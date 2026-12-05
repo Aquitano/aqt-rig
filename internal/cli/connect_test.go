@@ -245,6 +245,135 @@ func TestInitDownloadsVarlockIntoTheStateFolder(t *testing.T) {
 	}
 }
 
+// extensionRepo is a repo with an extension whose tool path has a node in the home folder that
+// runs sh, or cmd on Windows, before any node of the machine's.
+func extensionRepo(t *testing.T, sh, cmd string) *fixture {
+	t.Helper()
+	f := setup(t)
+	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
+	f.write(f.repo, "mise.toml", "[tools]\nnode = \"26\"\n")
+	f.committed()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env["PATH"] = filepath.Dir(gitPath)
+	node, text := filepath.Join(f.home, ".local", "bin", "node"), sh
+	if runtime.GOOS == "windows" {
+		node, text = node+".cmd", cmd
+	}
+	f.write(filepath.Dir(node), filepath.Base(node), text)
+	if err := os.Chmod(node, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(name string) string { return f.env[name] }
+	if first, _ := command.Find("node", command.ToolPath(f.home, getenv), getenv); first != node {
+		t.Skipf("the tool path finds %s before the node in the home folder", first)
+	}
+	return f
+}
+
+// serveNode serves program as Node's archive does: in one folder, with links such as bin/npm.
+func serveNode(t *testing.T, program string, binary []byte) func(*cli.System) {
+	t.Helper()
+	top, _, _ := strings.Cut(program, "/")
+	var archive bytes.Buffer
+	zipped := gzip.NewWriter(&archive)
+	packed := tar.NewWriter(zipped)
+	for _, header := range []*tar.Header{
+		{Name: top + "/", Mode: 0o755, Typeflag: tar.TypeDir},
+		{Name: program, Mode: 0o755, Size: int64(len(binary)), Typeflag: tar.TypeReg},
+		{Name: top + "/bin/npm", Linkname: "../lib/node_modules/npm/bin/npm-cli.js", Typeflag: tar.TypeSymlink},
+	} {
+		if err := packed.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeReg {
+			if _, err := packed.Write(binary); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := errors.Join(packed.Close(), zipped.Close()); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(archive.Bytes())
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive.Bytes()) }))
+	t.Cleanup(server.Close)
+	return func(sys *cli.System) {
+		sys.HTTP = server.Client()
+		sys.Downloads = map[secrets.Tool]secrets.Asset{
+			secrets.Node: {URL: server.URL + "/node.tar.gz", SHA256: hex.EncodeToString(digest[:]), Size: int64(archive.Len()), Packing: secrets.TarGz, Program: program},
+		}
+	}
+}
+
+func pinnedNodeProgram(t *testing.T) string {
+	t.Helper()
+	program := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Node].Program
+	if program == "" {
+		t.Skip("aqt-rig pins no Node for this platform")
+	}
+	return program
+}
+
+const oldNodeSh, oldNodeCmd = "#!/bin/sh\necho v20.11.0\n", "@echo v20.11.0\r\n"
+
+// init downloads Node for an extension that no node on the tool path can run, from an archive
+// that holds it in one folder, and makes no link.
+func TestInitDownloadsNodeForExtensionsFromItsFolderWrappedArchive(t *testing.T) {
+	program := pinnedNodeProgram(t)
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	dir := t.TempDir()
+	f.write(dir, "main.go", "package main\nimport (\"fmt\"; \"os\")\nfunc main() { if len(os.Args) > 1 && os.Args[1] == \"--version\" { fmt.Println(\"v26.14.0\") } }\n")
+	built := filepath.Join(dir, "node")
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", built, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
+		t.Fatalf("build fake Node: %v\n%s", err, out)
+	}
+	f.configure = serveNode(t, program, []byte(mustRead(t, built)))
+	out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=auto")
+	installed := filepath.Join(f.home, ".local", "state", "aqt-rig", "tools", "node", secrets.Node.Version())
+	if !strings.Contains(out, "installed "+secrets.Node.String()) || !exists(installed, program) {
+		t.Fatalf("init did not install Node's program from its folder:\n%s", out)
+	}
+	top, _, _ := strings.Cut(program, "/")
+	if _, err := os.Lstat(filepath.Join(installed, top, "bin", "npm")); err == nil {
+		t.Error("init made the archive's link")
+	}
+}
+
+// A downloaded Node that does not start, as on Alpine without libstdc++, is a warning that says
+// so, and is not kept as aqt-rig's own.
+func TestInitWarnsWhenTheDownloadedNodeDoesNotStart(t *testing.T) {
+	program := pinnedNodeProgram(t)
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	f.configure = serveNode(t, program, []byte("not a program"))
+	out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=auto")
+	if strings.Contains(out, "installed "+secrets.Node.String()) || !strings.Contains(out, "install "+secrets.Node.String()+": it does not start") {
+		t.Fatalf("init did not warn that Node does not start:\n%s", out)
+	}
+	if runtime.GOOS == "linux" && !strings.Contains(out, "Node needs libstdc++ and libatomic") {
+		t.Errorf("the warning does not name what Node needs on Linux:\n%s", out)
+	}
+	if exists(filepath.Join(f.home, ".local", "state", "aqt-rig", "tools", "node", secrets.Node.Version()), program) {
+		t.Error("init kept a Node that does not start")
+	}
+}
+
+// Extensions run outside the checkout, so a node that a version manager pins only in the checkout,
+// as the example repo's mise.toml does, does not run them, and init offers aqt-rig's own.
+func TestInitOffersNodeWhenTheToolPathNodeAnswersOnlyInTheCheckout(t *testing.T) {
+	f := extensionRepo(t,
+		"#!/bin/sh\n[ -f mise.toml ] || exit 1\necho v26.14.0\n",
+		"@if not exist mise.toml exit /b 1\r\n@echo v26.14.0\r\n")
+	f.configure = func(sys *cli.System) {
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
+	}
+	if out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
+		t.Errorf("init did not offer Node for extensions the checkout's node cannot run:\n%s", out)
+	}
+}
+
 func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -293,8 +422,35 @@ func TestInitOffersSopsForTheSchemaThatNewWrites(t *testing.T) {
 	}
 	f.write(f.repo, secrets.Schema, string(schema))
 	f.committed()
+	f.configure = func(sys *cli.System) { sys.Downloads = secrets.Downloads(secrets.HostOS(), runtime.GOARCH) }
 	if out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=never"); !strings.Contains(out, "sops 3.13.3 not found") {
 		t.Errorf("init did not offer sops for a schema that runs it:\n%s", out)
+	}
+}
+
+// A tool with no download for this platform is a warning before the question, which offers and
+// sizes only the downloads there are.
+func TestInitAsksOnlyForTheToolsThisPlatformCanDownload(t *testing.T) {
+	f := greetingRepo(t)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env["PATH"] = filepath.Dir(gitPath)
+	f.write(f.repo, secrets.Rules, "creation_rules: []\n")
+	f.committed()
+	answers := &setupAnswers{}
+	f.configure = func(sys *cli.System) {
+		sys.Prompter = answers
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Sops: {URL: "https://example.test/sops", Size: 2e6}}
+	}
+	f.terminal = true
+	out := f.expect(0, "--repo", f.repo, "init", "--no-timer")
+	if len(answers.questions) != 1 || !strings.HasPrefix(answers.questions[0], "Download sops 3.13.3 (2 MB) ") {
+		t.Errorf("questions %q, want one for sops alone", answers.questions)
+	}
+	if !strings.Contains(out, "varlock 1.25.0 is not available for ") {
+		t.Errorf("init did not say Varlock has no download here:\n%s", out)
 	}
 }
 

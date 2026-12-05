@@ -357,3 +357,35 @@ func TestCheckWithoutAKeyFailsOnARuleForAStoredName(t *testing.T) {
 		t.Errorf("report %+v, %v", report, err)
 	}
 }
+
+// A repo with the 1Password preset runs only the pinned Varlock, so a mise shim, which may stall
+// on --version, never runs.
+func TestAOnePasswordRepoNeverRunsAVarlockShim(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake shim is a shell script")
+	}
+	shims := filepath.Join(t.TempDir(), "shims")
+	ran := filepath.Join(t.TempDir(), "ran")
+	write(t, filepath.Join(shims, "varlock"), "#!/bin/sh\n: > '"+ran+"'\necho 1.25.0\n")
+	if err := os.Chmod(filepath.Join(shims, "varlock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := secrets.OnePasswordReference("op://Rig/Test/token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(name string) string {
+		if name == "PATH" {
+			return shims
+		}
+		return os.Getenv(name)
+	}
+	tools := secrets.Tools{Home: t.TempDir(), Repo: t.TempDir(), Getenv: getenv, Environ: os.Environ()}
+	write(t, filepath.Join(tools.Repo, secrets.Schema), provider.Header())
+	if _, err := tools.Values(t.Context(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the Varlock shim ran")
+	}
+}

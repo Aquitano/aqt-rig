@@ -54,7 +54,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 |---|---|
 | `aqt-rig new [<dir>]` | Asks a few questions, each with a flag and a default, writes the example config repo into an empty folder, builds its lock file, and runs `git init`. |
 | `aqt-rig build` | Runs `rig.ts` and writes `.rig/rig.lock.yaml`. |
-| `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock and sops and to connect 1Password when needed, applies the profile, and turns the timer on. |
+| `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock, sops and Node and to connect 1Password when needed, applies the profile, and turns the timer on. |
 | `aqt-rig apply [--dry-run]` | Runs install steps, links files and skills, runs after-link steps, then renders templates. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills, pulls remote changes, pushes own skills, and applies. |
 | `aqt-rig status [--json \| --brief]` | Prints local state without fetching. |

@@ -93,7 +93,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
-	cmd.Flags().StringVar(&installFlag, "install-tools", "ask", "download a missing Varlock or sops the repo needs: ask at a terminal, auto, or never")
+	cmd.Flags().StringVar(&installFlag, "install-tools", "ask", "download a missing Varlock, sops or Node the repo needs: ask at a terminal, auto, or never")
 	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.tokenFile, "report-token-file", "", "a file whose token the report sends, copied to report.token (default: the token there)")
@@ -279,7 +279,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 		return apply.Report{}, err
 	}
 	p.line(apply.OK, "machine", fmt.Sprintf("profile %s%s, repo %s%s", m.profile, pick(assigned, " as "+config.MachinesFile+" assigns", ""), m.repo, pick(changed, "", ", unchanged")))
-	managed, err := prepareSecrets(ctx, sys, p, m.repo, install)
+	managed, err := prepareTools(ctx, sys, p, m.repo, saved.ExtensionsOff, install)
 	if err != nil {
 		return apply.Report{}, err
 	}
