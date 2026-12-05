@@ -40,15 +40,15 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		huh.NewGroup(huh.NewSelect[config.Format]().Title("Config format").
 			Description("How you write profiles, links, and install steps.").Options(
 			huh.NewOption("TypeScript (recommended, type-checked)", config.TypeScript),
-			huh.NewOption("YAML (no Node needed)", config.YAML),
+			huh.NewOption("YAML (no build step)", config.YAML),
 		).Value(&o.format)).WithHideFunc(skip("config", always)),
 		huh.NewGroup(huh.NewSelect[config.LockMode]().Title("Lock file").
 			Description("aqt-rig builds rig.ts into a lock file before applying.").Options(
-			huh.NewOption("Committed (recommended, apply without Node)", config.LockCommitted),
-			huh.NewOption("Local (needs Node on every machine)", config.LockLocal),
+			huh.NewOption("Committed (recommended, reviewed in git)", config.LockCommitted),
+			huh.NewOption("Local (each machine builds its own)", config.LockLocal),
 		).Value(&o.lock)).WithHideFunc(skip("lock", ts)),
-		huh.NewGroup(huh.NewSelect[config.InstallPolicy]().Title("Install Node with mise").
-			Description("What to do when the pinned Node version is not installed.").Options(
+		huh.NewGroup(huh.NewSelect[config.InstallPolicy]().Title("Install Node for extensions with mise").
+			Description("What to do when the Node version extensions run with is not installed.").Options(
 			huh.NewOption("Auto (default, install without asking)", config.InstallAuto),
 			huh.NewOption("Ask (prompt at a terminal only)", config.InstallAsk),
 			huh.NewOption("Never (use installed Node only)", config.InstallNever),

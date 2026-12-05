@@ -1,14 +1,12 @@
-// Package rigts turns a repo's rig.ts into rig.lock.yaml. It runs rig.ts with Node, started
-// through mise exec, with an empty environment and Node's permission model: no network, no
-// other programs, no workers, no writing, and reading only inside the repo. Nothing else in
-// aqt-rig runs JavaScript: every other command reads rig.lock.yaml.
+// Package rigts turns a repo's rig.ts into rig.lock.yaml. It runs rig.ts in a JavaScript engine
+// built into aqt-rig, in a child process of its own, where only the files of the repo can be
+// imported and nothing reads the clock, the environment or the network. Every other command
+// reads rig.lock.yaml. It also finds the Node that extensions run with, through mise.
 package rigts
 
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -28,22 +25,18 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
-//go:embed loader.js
-var loader []byte
-
-// Timeout bounds each start of the runtime, an install by mise exec included.
+// Timeout bounds each run of rig.ts, and each run of mise.
 const Timeout = 3 * time.Minute
 
-// Runtime starts Node through mise exec, and finds it with mise where for extensions.
+// Runtime runs rig.ts, and finds the Node that extensions run with through mise.
 type Runtime struct {
-	Home   string
-	Getenv func(string) string
-	// Stderr receives what rig.ts prints and Node's errors.
+	Home    string
+	Getenv  func(string) string
+	Environ []string
+	// Stderr receives what rig.ts prints, and what mise prints while it installs Node.
 	Stderr io.Writer
 	// Ask asks a yes or no question. It is nil without a terminal.
 	Ask func(question string) (bool, error)
-	// Starting, when set, hears the runtime before it starts.
-	Starting func(use string)
 }
 
 // ErrNotTypeScript is a repo whose rig.yaml does not say config: ts.
@@ -92,43 +85,28 @@ func RemoveLocalLock(repo string) (bool, error) {
 
 // Evaluate runs rig.ts and returns the rig.lock.yaml it gives, and writes nothing.
 func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
-	rig, err := typeScript(repo)
-	if err != nil {
+	if _, err := typeScript(repo); err != nil {
 		return nil, err
 	}
-	// Node names modules by their real path, so the repo must be named that way too.
-	if repo, err = filepath.Abs(repo); err != nil {
+	// An import through a link is one whose real path differs, so the repo is named by its own.
+	repo, err := filepath.Abs(repo)
+	if err != nil {
 		return nil, err
 	}
 	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
 		repo = resolved
 	}
-	n, err := rt.prepare(ctx, rig.Runtime, "rig.ts runs")
+	result, err := rt.run(ctx, repo)
 	if err != nil {
 		return nil, err
-	}
-	if rt.Starting != nil {
-		rt.Starting(rig.Runtime.Use)
-	}
-	out, err := n.evaluate(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	var result struct {
-		Files  map[string]*string `json:"files"`
-		Config json.RawMessage    `json:"config"`
-	}
-	if err := json.Unmarshal(out, &result); err != nil {
-		return nil, fmt.Errorf("read what rig.ts evaluated to: %w", err)
 	}
 	if leak := machinePath(result.Config, repo, rt.Home); leak != "" {
 		return nil, fmt.Errorf("rig.ts put %q, a path of this machine, into its result, so the lock file would differ on every machine; write paths relative to the module, or under ~/", leak)
 	}
-	contents, err := evaluatedFiles(repo, result.Files)
-	if err != nil {
+	if err := evaluatedFiles(repo, result.Files); err != nil {
 		return nil, err
 	}
-	return config.RenderLock(rig.Runtime.Use, contents, result.Config)
+	return config.RenderLock(result.Files, result.Config)
 }
 
 func typeScript(repo string) (config.Rig, error) {
@@ -174,19 +152,18 @@ type node struct {
 	mayInstall bool
 }
 
-// prepare finds mise, and asks whether to install a runtime that is missing; runsWith says what
-// runs with it.
-func (rt Runtime) prepare(ctx context.Context, want config.Runtime, runsWith string) (node, error) {
+// prepare finds mise, and asks whether to install a runtime that is missing.
+func (rt Runtime) prepare(ctx context.Context, want config.Runtime) (node, error) {
 	tool, _, _ := strings.Cut(want.Use, "@")
 	if tool != "node" {
-		return node{}, fmt.Errorf("rig.yaml: runtime: use: %s is not supported; aqt-rig runs rig.ts with node, such as %s", want.Use, config.DefaultRuntime)
+		return node{}, fmt.Errorf("rig.yaml: runtime: use: %s is not supported; aqt-rig runs extensions with node, such as %s", want.Use, config.DefaultRuntime)
 	}
 	path := command.ToolPath(rt.Home, rt.Getenv)
 	mise, ok := command.Find("mise", path, rt.Getenv)
 	if !ok {
-		return node{}, errors.New("aqt-rig runs rig.ts with node through mise, and mise is not on the tool path; install mise from https://mise.jdx.dev")
+		return node{}, errors.New("aqt-rig runs extensions with node through mise, and mise is not on the tool path; install mise from https://mise.jdx.dev")
 	}
-	n := node{rt: rt, mise: mise, use: want.Use, env: environment(rt.Getenv, path)}
+	n := node{rt: rt, mise: mise, use: want.Use, env: command.WithEnv(rt.Environ, map[string]string{"PATH": path, "NO_COLOR": "1", "MISE_QUIET": "1"})}
 	if want.Install == config.InstallAuto {
 		n.mayInstall = true
 		return n, nil
@@ -197,7 +174,7 @@ func (rt Runtime) prepare(ctx context.Context, want config.Runtime, runsWith str
 	}
 	yes := false
 	if want.Install == config.InstallAsk && rt.Ask != nil {
-		if yes, err = rt.Ask(fmt.Sprintf("%s with %s, which is not installed. Install it with mise?", runsWith, want.Use)); err != nil {
+		if yes, err = rt.Ask(fmt.Sprintf("Extensions run with %s, which is not installed. Install it with mise?", want.Use)); err != nil {
 			return node{}, err
 		}
 	}
@@ -208,44 +185,23 @@ func (rt Runtime) prepare(ctx context.Context, want config.Runtime, runsWith str
 	return n, nil
 }
 
-// passed are the variables mise needs to find itself, its installs and its settings, and that
-// Windows needs to start a program. Node gets them too, since mise exec passes its environment
-// on, but rig.ts cannot read them: the loader takes process away.
-var passed = []string{
-	"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT", "PATHEXT",
-	"XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
-	"MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_STATE_DIR",
-}
-
-// environment is all Node and mise start with. TZ is fixed, so dates that rig.ts formats read
-// the same on every machine.
-func environment(getenv func(string) string, path string) []string {
-	env := []string{"PATH=" + path, "TZ=UTC", "NO_COLOR=1", "MISE_QUIET=1"}
-	for _, name := range passed {
-		if value := getenv(name); value != "" {
-			env = append(env, name+"="+value)
-		}
-	}
-	return env
-}
-
 // NodeBinary is the path of the node program of the runtime want names, as mise where finds it,
 // after mise installs it when want allows. Extensions run it directly: mise exec would fall back
 // to the node on PATH when the version is missing.
 func (rt Runtime) NodeBinary(ctx context.Context, want config.Runtime) (string, error) {
-	n, err := rt.prepare(ctx, want, "Extensions run")
+	n, err := rt.prepare(ctx, want)
 	if err != nil {
 		return "", err
 	}
-	out, err := n.call(ctx, nil, nil, "where", n.use)
+	out, err := n.call(ctx, nil, "where", n.use)
 	if command.Exited(err) {
 		if !n.mayInstall {
 			return "", notInstalled(n.use)
 		}
-		if _, err := n.call(ctx, nil, rt.Stderr, "install", n.use); err != nil {
+		if _, err := n.call(ctx, rt.Stderr, "install", n.use); err != nil {
 			return "", err
 		}
-		out, err = n.call(ctx, nil, nil, "where", n.use)
+		out, err = n.call(ctx, nil, "where", n.use)
 	}
 	if err != nil {
 		return "", err
@@ -262,7 +218,7 @@ func notInstalled(use string) error {
 }
 
 func (n node) installed(ctx context.Context) (bool, error) {
-	_, err := n.call(ctx, nil, nil, "where", n.use)
+	_, err := n.call(ctx, nil, "where", n.use)
 	if command.Exited(err) {
 		return false, nil
 	}
@@ -271,7 +227,7 @@ func (n node) installed(ctx context.Context) (bool, error) {
 
 // call runs mise from the home folder, or the temporary folder when the home folder does not
 // exist yet, so a mise.toml in the repo plays no part.
-func (n node) call(ctx context.Context, stdin []byte, stderr io.Writer, args ...string) ([]byte, error) {
+func (n node) call(ctx context.Context, stderr io.Writer, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, n.mise, args...)
@@ -280,9 +236,6 @@ func (n node) call(ctx context.Context, stdin []byte, stderr io.Writer, args ...
 		cmd.Dir = os.TempDir()
 	}
 	cmd.Env = n.env
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
 	var stdout, captured bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &captured
@@ -298,47 +251,23 @@ func (n node) call(ctx context.Context, stdin []byte, stderr io.Writer, args ...
 	return stdout.Bytes(), nil
 }
 
-// Flags are how aqt-rig starts Node for a repo: the permission model on, reading only inside
-// the repo, and every warning off so that standard error holds only what rig.ts prints.
-func Flags(repo string) []string {
-	return []string{
-		"--permission", "--allow-fs-read=" + filepath.Join(repo, "*"),
-		"--disable-warning=ExperimentalWarning", "--no-addons", "--input-type=module", "-",
-	}
-}
-
-// evaluate runs rig.ts through the loader, which reads standard input.
-func (n node) evaluate(ctx context.Context, repo string) ([]byte, error) {
-	root := repoURL(repo)
-	args := slices.Concat([]string{"exec", n.use, "--", "node"}, Flags(repo), []string{root, root + config.EntryFile})
-	helperText, err := Helper(repo)
-	if err != nil {
-		return nil, err
-	}
-	quoted, err := json.Marshal(helperText)
-	if err != nil {
-		return nil, err
-	}
-	script := slices.Concat([]byte("const HELPER = "), quoted, []byte(";\n"), loader)
-	var printed bytes.Buffer
-	out, err := n.call(ctx, script, &printed, args...)
-	if text := strings.TrimSpace(relative(repo, printed.String())); text != "" && err == nil {
-		fmt.Fprintln(n.rt.Stderr, text)
-	}
-	if err != nil {
-		var failed *command.Error
-		if errors.As(err, &failed) && failed.Stderr != "" {
-			return nil, fmt.Errorf("could not run rig.ts:\n%s", relative(repo, failed.Stderr))
+// relative shortens the paths and file URLs of the repo in text to slash paths relative to it,
+// and those of the home folder to ~/, so no message names a folder of this machine.
+func relative(repo, home, text string) string {
+	dirs := []struct{ path, short string }{{repo, ""}}
+	if home != "" {
+		// The resolved home goes first, since it can hold the other: /private/var/x holds /var/x
+		// on macOS, where /var is a link.
+		if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != home {
+			dirs = append(dirs, struct{ path, short string }{resolved, "~/"})
 		}
-		return nil, fmt.Errorf("could not run rig.ts: %w", err)
+		dirs = append(dirs, struct{ path, short string }{home, "~/"})
 	}
-	return out, nil
-}
-
-// relative shortens file URLs and paths of the repo to slash paths relative to it.
-func relative(repo, text string) string {
-	text = strings.ReplaceAll(text, repoURL(repo), "")
-	return strings.ReplaceAll(text, repo+string(filepath.Separator), "")
+	for _, dir := range dirs {
+		text = strings.ReplaceAll(text, repoURL(dir.path), dir.short)
+		text = strings.ReplaceAll(text, dir.path+string(filepath.Separator), dir.short)
+	}
+	return text
 }
 
 // repoURL is the file URL of the repo folder, with a slash at the end, as Node writes it.
@@ -351,7 +280,8 @@ func repoURL(repo string) string {
 }
 
 // machinePath finds a text in the evaluated config that holds the repo's or the home folder's
-// absolute path, as import.meta.dirname or a stack trace would give it.
+// absolute path, as import.meta.dirname or a stack trace would give it, or as import.meta.url
+// spells it, with a space as %20.
 func machinePath(evaluated json.RawMessage, repo, home string) string {
 	var value any
 	if json.Unmarshal(evaluated, &value) != nil {
@@ -359,8 +289,11 @@ func machinePath(evaluated json.RawMessage, repo, home string) string {
 	}
 	var paths []string
 	for _, p := range []string{repo, home} {
-		if p != "" {
-			paths = append(paths, strings.ToLower(filepath.ToSlash(p)))
+		// A folder at the root, such as a home folder of /, spells as nothing and holds no path.
+		for _, spelling := range []string{filepath.ToSlash(p), strings.TrimPrefix(repoURL(p), "file://")} {
+			if spelling = strings.ToLower(strings.TrimRight(spelling, "/")); spelling != "" {
+				paths = append(paths, spelling)
+			}
 		}
 	}
 	var found string
@@ -404,29 +337,19 @@ func holdsPath(text, path string) bool {
 	}
 }
 
-// evaluatedFiles decodes the bytes Node evaluated, and fails when a file on disk no longer has
-// them, since a lock file must not pair one version's result with another's hash.
-func evaluatedFiles(repo string, files map[string]*string) (map[string][]byte, error) {
-	contents := map[string][]byte{}
-	for file, encoded := range files {
+// evaluatedFiles fails when a file on disk no longer has the bytes rig.ts ran, since a lock file
+// must not pair one version's result with another's hash.
+func evaluatedFiles(repo string, files map[string][]byte) error {
+	for file, ran := range files {
 		disk, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
 		if err != nil {
-			return nil, err
-		}
-		if encoded == nil {
-			contents[file] = disk
-			continue
-		}
-		ran, err := base64.StdEncoding.DecodeString(*encoded)
-		if err != nil {
-			return nil, fmt.Errorf("read what rig.ts loaded: %w", err)
+			return err
 		}
 		if !bytes.Equal(normalize(ran), normalize(disk)) {
-			return nil, fmt.Errorf("%s changed while rig.ts ran; build again", file)
+			return fmt.Errorf("%s changed while rig.ts ran; build again", file)
 		}
-		contents[file] = ran
 	}
-	return contents, nil
+	return nil
 }
 
 func normalize(data []byte) []byte {

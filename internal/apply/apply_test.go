@@ -880,7 +880,7 @@ func (m *machine) typeScript() {
 		}
 		files[file] = data
 	}
-	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(evaluated))
+	lock, err := config.RenderLock(files, []byte(evaluated))
 	if err != nil {
 		m.t.Fatal(err)
 	}

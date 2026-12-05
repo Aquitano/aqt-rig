@@ -290,8 +290,8 @@ func rangeStart(ctx context.Context, r git.Repo, remote, local, remoteSHA string
 }
 
 // changedInputs lists what the lock file is built from that differs between base and the pushed
-// commit: rig.ts, the lock file, a file the lock file at either end lists, and rig.yaml when its
-// runtime differs. Without a base, every one of them that the pushed commit has counts.
+// commit: rig.ts, the lock file, and a file the lock file at either end lists. Without a base,
+// every one of them that the pushed commit has counts.
 func changedInputs(ctx context.Context, r git.Repo, base, local string, pushed config.CommitLock) ([]string, error) {
 	inputs := slices.Concat([]string{config.EntryFile, config.LockFile}, pushed.Inputs)
 	if base == "" {
@@ -307,10 +307,5 @@ func changedInputs(ctx context.Context, r git.Repo, base, local string, pushed c
 	if err != nil {
 		return nil, err
 	}
-	changed := slices.DeleteFunc(paths, func(path string) bool { return !slices.Contains(inputs, path) })
-	if config.RuntimeIn(start.Files["rig.yaml"]) != config.RuntimeIn(pushed.Files["rig.yaml"]) {
-		changed = append(changed, "rig.yaml")
-	}
-	slices.Sort(changed)
-	return slices.Compact(changed), nil
+	return slices.DeleteFunc(paths, func(path string) bool { return !slices.Contains(inputs, path) }), nil
 }

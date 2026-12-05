@@ -2,8 +2,8 @@ package rigts
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,14 +18,11 @@ func TestAFileSavedWhileRigTSRanFailsTheBuild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "rig.ts"), []byte("saved after the run\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ran := base64.StdEncoding.EncodeToString([]byte("what ran\n"))
-	if _, err := evaluatedFiles(repo, map[string]*string{"rig.ts": &ran}); err == nil || !strings.Contains(err.Error(), "rig.ts changed while rig.ts ran") {
+	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("what ran\n")}); err == nil || !strings.Contains(err.Error(), "rig.ts changed while rig.ts ran") {
 		t.Errorf("evaluatedFiles = %v", err)
 	}
-	same := base64.StdEncoding.EncodeToString([]byte("saved after the run\r\n"))
-	contents, err := evaluatedFiles(repo, map[string]*string{"rig.ts": &same})
-	if err != nil || string(contents["rig.ts"]) != "saved after the run\r\n" {
-		t.Errorf("the bytes that ran: %q %v", contents["rig.ts"], err)
+	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("saved after the run\r\n")}); err != nil {
+		t.Errorf("the same bytes with CRLF: %v", err)
 	}
 }
 
@@ -48,9 +45,9 @@ func TestBuildNeverOverwritesALockFileOfANewerFormat(t *testing.T) {
 	}
 }
 
-// CI installs the Node of mise.toml for the tests that run rig.ts, and a config repo's tsc runs
-// with the Node of its mise.toml; both must be the one aqt-rig pins.
-func TestMiseTomlPinsTheNodeAqtRigRuns(t *testing.T) {
+// CI installs the Node of mise.toml for the tests that run extensions, and a config repo's tsc
+// runs with the Node of its mise.toml; both must be the one extensions run with by default.
+func TestMiseTomlPinsTheNodeExtensionsRunWith(t *testing.T) {
 	want := `node = "` + strings.TrimPrefix(config.DefaultRuntime, "node@") + `"`
 	for _, file := range []string{"mise.toml", "examples/config-repo-ts/mise.toml"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
@@ -81,6 +78,14 @@ func TestAPathOfThisMachineEndsAtAPathBoundary(t *testing.T) {
 	}
 }
 
+// A home folder of /, as a container may have, holds no path of this machine.
+func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
+	evaluated, _ := json.Marshal(map[string]string{"URL": "https://example.com/"})
+	if got := machinePath(evaluated, "/tmp/rig", "/"); got != "" {
+		t.Errorf("a path of this machine = %q", got)
+	}
+}
+
 // The skill names the types allow are those of skills.source in rig.yaml, where the linker
 // looks, and no other folder's.
 func TestSkillNameComesFromTheSkillSource(t *testing.T) {
@@ -108,11 +113,11 @@ func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 func TestBuildNeverOverwritesALockFileBuiltWithNewerHelpers(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string][]byte{"rig.ts": []byte("export default rig({});\n")}
-	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(`{"profiles": {}}`))
+	lock, err := config.RenderLock(files, []byte(`{"profiles": {}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer := strings.Replace(string(lock), "  helpers: 1\n", "  helpers: 99\n", 1)
+	newer := strings.Replace(string(lock), fmt.Sprintf("  helpers: %d\n", config.LockHelpers), "  helpers: 99\n", 1)
 	for name, text := range map[string]string{"rig.yaml": "config: ts\n", "rig.ts": "export default rig({});\n", "rig.lock.yaml": newer} {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)

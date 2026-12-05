@@ -117,7 +117,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&f.format, "config", "", "write the profiles in ts or yaml (default ts)")
 	flags.StringVar(&f.lock, "lock", "", "for ts: commit rig.lock.yaml, or keep it local and build it on each machine: committed or local (default committed)")
-	flags.StringVar(&f.install, "runtime-install", "", "for ts: may mise install the runtime, auto, ask or never (default auto)")
+	flags.StringVar(&f.install, "runtime-install", "", "for ts: may mise install the Node extensions run with, auto, ask or never (default auto)")
 	flags.StringVar(&f.secrets, "secrets", "", "where shared secrets come from, sops or none (default sops)")
 	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents, opencode and codex (default claude,agents)")
 	flags.BoolVar(&f.prePush, "pre-push", true, "for ts with lock committed: a git hook that refuses a push whose rig.lock.yaml is stale")

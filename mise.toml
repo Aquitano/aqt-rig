@@ -4,7 +4,7 @@ golangci-lint = "2.15.0"
 goreleaser = "2.20.3"
 sops = "3.13.3"
 "github:dmno-dev/varlock" = "1.25.0"
-# The Node and TypeScript the rig.ts tests run with; node matches config.DefaultRuntime.
+# The Node the extension tests run with, matching config.DefaultRuntime, and the TypeScript tsc tests use.
 node = "26.14.0"
 "npm:typescript" = "6.0.3"
 

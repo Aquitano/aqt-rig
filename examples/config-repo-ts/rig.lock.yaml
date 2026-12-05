@@ -2,9 +2,8 @@
 # aqt-rig build, which apply and init also run when it is out of date.
 generated:
   from: rig.ts
-  format: 1
-  helpers: 1
-  runtime: node@26.14.0
+  format: 2
+  helpers: 2
   files:
     base/rig.ts: 4d61b0c719d23eaf
     rig.ts: afc77614eec33a75

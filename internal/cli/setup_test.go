@@ -514,16 +514,9 @@ func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
 }
 
 // A dry run and diff plan from a stale lock file built in memory and write nothing; a real
-// apply writes it, and build --check then agrees with it. They need mise and Node, so they run
-// only with AQT_RIG_TEST_NODE=1.
+// apply writes it, and build --check then agrees with it.
 func TestOnlyARealApplyWritesAStaleLockFile(t *testing.T) {
-	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
-		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
-	}
 	f := setup(t)
-	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
-		f.env[name] = os.Getenv(name)
-	}
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir, "--config", "ts")
 	f.writeIn(dir, "base/inputrc", "set editing-mode vi\n")
@@ -567,23 +560,10 @@ func (f *fixture) writeIn(dir, path, text string) {
 }
 
 // A TypeScript repo from new is valid and its lock file is what rig.ts builds; init on it with
-// a stale lock file builds it and sets the machine up. They need mise and Node, so they run
-// only with AQT_RIG_TEST_NODE=1.
+// a stale lock file builds it and sets the machine up, with no runtime on PATH.
 func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
-	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
-		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
-	}
 	f := setup(t)
-	mise, err := exec.LookPath("mise")
-	if err != nil {
-		t.Skip("mise is not on PATH")
-	}
-	f.env["PATH"] = filepath.Dir(mise)
-	// Without LOCALAPPDATA the mise shims are off the tool path, so validate does not reach a
-	// varlock shim that has no version for a temporary folder.
-	for _, name := range []string{"SYSTEMROOT", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
-		f.env[name] = os.Getenv(name)
-	}
+	f.env["PATH"] = t.TempDir()
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
 	f.expect(0, "--repo", dir, "validate")
@@ -603,18 +583,11 @@ func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
 }
 
 // With lock: local, build --check checks what rig.ts builds, and sync builds the lock file it
-// needs when Node is installed and holds back with the reason when it is not. It needs mise and
-// Node, so it runs only with AQT_RIG_TEST_NODE=1; install: never keeps mise from installing.
+// needs, or holds back with the reason when rig.ts fails.
 func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
-	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
-		t.Skip("set AQT_RIG_TEST_NODE=1 to run rig.ts with Node through mise")
-	}
 	f := setup(t)
-	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
-		f.env[name] = os.Getenv(name)
-	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--lock", "local", "--runtime-install", "never", "--secrets", "none")
+	f.expect(0, "new", dir, "--config", "ts", "--lock", "local", "--secrets", "none")
 	out := f.expect(0, "--repo", dir, "build", "--check")
 	if !strings.Contains(out, "rig.ts builds here without problems; lock: local commits no rig.lock.yaml to compare with") {
 		t.Errorf("build --check:\n%s", out)
@@ -647,10 +620,10 @@ func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
 	// on a machine that remembers none; init remembers one.
 	system, _ := config.CurrentOS()
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nprofile: "+map[config.OS]string{config.Linux: "lin", config.Mac: "mac", config.Windows: "win"}[system]+"\n")
-	f.writeIn(dir, "rig.yaml", strings.Replace(mustRead(t, filepath.Join(dir, "rig.yaml")), "use: node@26.14.0", "use: node@26.0.1", 1))
-	commit("chore: a runtime this machine does not have")
+	f.writeIn(dir, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(dir, "rig.ts")))
+	commit("feat: a rig.ts that fails")
 	f.expect(0, "--repo", dir, "sync")
-	want := "aqt-rig: .rig/rig.lock.yaml is stale and could not be built here: node@26.0.1 is not installed; run mise install node@26.0.1, or set runtime: install: auto in rig.yaml\n"
+	want := "aqt-rig: .rig/rig.lock.yaml is stale and could not be built here: could not run rig.ts: Error: not yet at rig.ts:1:7\n"
 	if out := f.expect(0, "--repo", dir, "status", "--brief"); out != want {
 		t.Errorf("status --brief = %q, want %q", out, want)
 	}

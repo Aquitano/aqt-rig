@@ -93,7 +93,7 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 		Store: store, Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ,
 		Stdout: sys.Stdout, Stderr: sys.Stderr, Events: events, Status: body, Now: sys.Now,
 		Node: func(ctx context.Context, want config.Runtime) (string, error) {
-			return runtimeFor(ctx, sys, g.printer(sys)).NodeBinary(ctx, want)
+			return runtimeFor(ctx, sys).NodeBinary(ctx, want)
 		},
 	})
 	for _, f := range failures {

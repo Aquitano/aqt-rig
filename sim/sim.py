@@ -171,8 +171,8 @@ def build_local(machine: Machine) -> str:
     lock = machine.repo / LOCAL_LOCK
     if lock.exists() and lock.read_text() == built_lock(machine.repo):
         return ""
-    if (machine.home / "NO_RUNTIME").exists():
-        return f"{LOCAL_LOCK} could not be built here: the runtime is not installed"
+    if (machine.home / "BUILD_FAILS").exists():
+        return f"{LOCAL_LOCK} could not be built here: rig.ts ran out of time"
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.write_text(built_lock(machine.repo))
     return ""
@@ -905,7 +905,7 @@ SCENARIOS += [s30_rebuilt_lock_in_the_way]
 def s31_local_lock():
     machines = setup("s31")
     pc, mac, dev = machines["pc"], machines["mac"], machines["devbox"]
-    (dev.home / "NO_RUNTIME").write_text("")
+    (dev.home / "BUILD_FAILS").write_text("")
     pc.write("rig.yaml", "config: ts\nlock: local\n")
     pc.write(".gitignore", ".rig/\n")
     pc.write(SOURCE, "profile line 1\n\n\n\nprofile line 5\n")
@@ -914,7 +914,7 @@ def s31_local_lock():
     git(pc.repo, "push", "-q", "origin", "main")
     for machine in (pc, mac):
         sync(machine)
-    check("31 local lock", "a machine with a runtime builds its own lock file and applies", mac.read(LOCAL_LOCK) == built_lock(mac.repo) and not mac.state.get("apply_pending"))
+    check("31 local lock", "a machine builds its own lock file and applies", mac.read(LOCAL_LOCK) == built_lock(mac.repo) and not mac.state.get("apply_pending"))
     check("31 local lock", "the lock file is never tracked", out(pc.repo, "ls-files", LOCAL_LOCK, LOCK) == "")
 
     pc.write(SOURCE, "profile line 1 from pc\n\n\n\nprofile line 5\n")
@@ -930,12 +930,12 @@ def s31_local_lock():
     check("31 local lock", "the other machine takes the merge and builds the same lock file", pc.read(LOCAL_LOCK) == mac.read(LOCAL_LOCK) == built_lock(pc.repo) and "held" not in (result["applied"] or {}))
 
     result = sync(dev)
-    check("31 local lock", "without a runtime the apply holds back with the reason and applies nothing", result["applied"] is not None and "could not be built" in result["applied"].get("held", "") and result["applied"]["generated"] == {} and dev.state.get("apply_pending"))
+    check("31 local lock", "a build that fails holds the apply back with the reason and applies nothing", result["applied"] is not None and "could not be built" in result["applied"].get("held", "") and result["applied"]["generated"] == {} and dev.state.get("apply_pending"))
     again = sync(dev)
     check("31 local lock", "every sync tries the build again", again["applied"] is not None and "held" in again["applied"])
-    (dev.home / "NO_RUNTIME").unlink()
+    (dev.home / "BUILD_FAILS").unlink()
     sync(dev)
-    check("31 local lock", "once a runtime is there, the next sync builds and applies", dev.read(LOCAL_LOCK) == built_lock(dev.repo) and not dev.state.get("apply_pending"))
+    check("31 local lock", "once the build succeeds, the next sync applies", dev.read(LOCAL_LOCK) == built_lock(dev.repo) and not dev.state.get("apply_pending"))
 
     sync(mac)
     (mac.repo / LOCAL_LOCK).unlink()

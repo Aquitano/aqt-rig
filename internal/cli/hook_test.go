@@ -13,16 +13,20 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
 // asBinary makes the test binary run as aqt-rig, so a git hook can start it from PATH.
 const asBinary = "AQT_RIG_TEST_AS_BINARY"
 
+// TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
 func TestMain(m *testing.M) {
-	var code int
-	if os.Getenv(asBinary) == "1" {
+	code, child := rigts.Child(os.Stdout, os.Stderr)
+	switch {
+	case child:
+	case os.Getenv(asBinary) == "1":
 		code = cli.Run(context.Background(), os.Args[1:], cli.Terminal(cli.Version(cli.Build{})))
-	} else {
+	default:
 		code = m.Run()
 	}
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
@@ -115,7 +119,7 @@ func (w *pushWorld) build(repo string) {
 	}
 	evaluated := fmt.Sprintf(`{"profiles": {"main": {"os": %q, "include": ["mods/a.ts#a"]}}, "default": {%q: "main"},
 		"modules": {"mods/a.ts#a": {"dir": "mods", "link": {"~/a.conf": "a.conf"}}}}`, w.system, w.system)
-	lock, err := config.RenderLock(config.DefaultRuntime, files, []byte(evaluated))
+	lock, err := config.RenderLock(files, []byte(evaluated))
 	if err != nil {
 		w.t.Fatal(err)
 	}

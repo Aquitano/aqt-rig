@@ -89,6 +89,9 @@ var errQuiet = errors.New("")
 // Run runs the command line and returns the exit code. Ending ctx stops the run as an interrupt
 // does.
 func Run(ctx context.Context, args []string, sys System) int {
+	if code, child := rigts.Child(sys.Stdout, sys.Stderr); child {
+		return code
+	}
 	root := newRoot(&sys)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
@@ -240,7 +243,7 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
 		Print: say, Now: sys.Now,
 		BuildLock: func(ctx context.Context) error {
-			_, err := rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Stderr: sys.Stderr}.Build(ctx, m.repo)
+			_, err := rigts.Runtime{Home: sys.Home, Stderr: sys.Stderr}.Build(ctx, m.repo)
 			return err
 		},
 	}
