@@ -352,6 +352,16 @@ func (r Repo) ChangedPaths(ctx context.Context, from, to string) ([]string, erro
 	return splitZ(out), nil
 }
 
+// RemovedPaths lists every path from holds that to does not hold as the same kind of entry: a
+// file deleted, moved, or turned into a link, a folder or a submodule.
+func (r Repo) RemovedPaths(ctx context.Context, from, to string) ([]string, error) {
+	out, err := r.run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=DT", "--name-only", "--no-commit-id", "--end-of-options", from, to)
+	if err != nil {
+		return nil, err
+	}
+	return splitZ(out), nil
+}
+
 // Show reads a file as it is in a commit or tree. ok is false when there is no such file.
 func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool, err error) {
 	object := rev + ":" + file

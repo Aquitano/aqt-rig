@@ -1,34 +1,74 @@
 package config
 
 import (
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/template"
 )
+
+// CommitFile is an entry of a commit's tree as git lists it: its slash path, its git mode, and
+// for a link the path the link holds.
+type CommitFile struct {
+	Path   string
+	Mode   string
+	Target string
+}
+
+// entryKind is what a path of a commit is. A submodule is the empty folder a clone leaves for it.
+type entryKind int
+
+const (
+	folderEntry entryKind = iota
+	fileEntry
+	linkEntry
+	submoduleEntry
+)
+
+type listedEntry struct {
+	kind   entryKind
+	target string
+}
+
+// maxLinks bounds how many links a path may go through, as the operating systems bound it.
+const maxLinks = 40
 
 // tree is what a check sees of the repo's files: the disk, or the files a commit lists, for a
 // folder that holds only the build's inputs.
 type tree struct {
 	repo string
-	// listed holds every listed file as true and every folder above one as false; nil reads the
-	// disk.
-	listed map[string]bool
+	// listed holds every listed path and every folder above one; nil reads the disk.
+	listed map[string]listedEntry
 }
 
-func listedTree(repo string, files []string) tree {
-	listed := map[string]bool{}
-	for _, file := range files {
-		listed[file] = true
-		for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
-			if _, ok := listed[dir]; !ok {
-				listed[dir] = false
+func listedTree(repo string, files []CommitFile) tree {
+	listed := map[string]listedEntry{".": {kind: folderEntry}}
+	for _, f := range files {
+		listed[f.Path] = listedEntry{kind: kindOf(f.Mode), target: f.Target}
+		for dir := path.Dir(f.Path); ; dir = path.Dir(dir) {
+			if _, ok := listed[dir]; ok {
+				break
 			}
+			listed[dir] = listedEntry{kind: folderEntry}
 		}
 	}
 	return tree{repo: repo, listed: listed}
+}
+
+func kindOf(mode string) entryKind {
+	switch mode {
+	case "120000":
+		return linkEntry
+	case "160000":
+		return submoduleEntry
+	case "040000":
+		return folderEntry
+	}
+	return fileEntry
 }
 
 // relative is path as a slash path relative to the repo, and false for one outside it.
@@ -40,22 +80,56 @@ func (t tree) relative(p string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
+// resolve follows the links in p through the listing, as the file system would in a clone, and
+// returns the listed path it ends at. A link to a path outside the repo leads nowhere.
+func (t tree) resolve(p string) (string, entryKind, bool) {
+	rel, ok := t.relative(p)
+	if !ok {
+		return "", 0, false
+	}
+	rest := strings.Split(rel, "/")
+	at := "."
+	for hops := 0; len(rest) > 0; {
+		name := rest[0]
+		rest = rest[1:]
+		if name == "." {
+			continue
+		}
+		next := path.Join(at, name)
+		e, found := t.listed[next]
+		switch {
+		case !found:
+			return "", 0, false
+		case e.kind == linkEntry:
+			hops++
+			target := path.Join(at, e.target)
+			if hops > maxLinks || path.IsAbs(e.target) || !fs.ValidPath(target) {
+				return "", 0, false
+			}
+			rest = append(strings.Split(target, "/"), rest...)
+			at = "."
+		default:
+			at = next
+		}
+	}
+	return at, t.listed[at].kind, true
+}
+
 func (t tree) exists(p string) bool {
 	if t.listed == nil {
 		_, err := os.Stat(p)
 		return err == nil
 	}
-	rel, ok := t.relative(p)
-	_, found := t.listed[rel]
-	return ok && found
+	_, _, ok := t.resolve(p)
+	return ok
 }
 
 func (t tree) isFile(p string) bool {
 	if t.listed == nil {
 		return isFile(p)
 	}
-	rel, ok := t.relative(p)
-	return ok && t.listed[rel]
+	_, kind, ok := t.resolve(p)
+	return ok && kind == fileEntry
 }
 
 // names lists what is in the folder dir.
@@ -71,13 +145,13 @@ func (t tree) names(dir string) []string {
 		}
 		return names
 	}
-	rel, ok := t.relative(dir)
-	if !ok {
+	at, kind, ok := t.resolve(dir)
+	if !ok || kind != folderEntry {
 		return nil
 	}
 	var names []string
 	for p := range t.listed {
-		if path.Dir(p) == rel {
+		if p != "." && path.Dir(p) == at {
 			names = append(names, path.Base(p))
 		}
 	}

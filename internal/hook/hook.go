@@ -219,7 +219,7 @@ func zero(sha string) bool {
 
 // Build builds the repo in dir, which holds only the build's inputs of a commit that holds files,
 // and returns the problems of what it built. It fails when rig.ts does not parse or throws.
-type Build func(ctx context.Context, dir string, files []string) (problems []string, err error)
+type Build func(ctx context.Context, dir string, files []config.CommitFile) (problems []string, err error)
 
 // PrePush checks the refs a push sends, as git's pre-push hook gets them on standard input, and
 // fails for the first whose rig.ts does not build, or builds a config with problems, while the push
@@ -284,11 +284,16 @@ func rangeStart(ctx context.Context, r git.Repo, remote, local, remoteSHA string
 	return r.MergeBase(ctx, local, "refs/remotes/"+remote+"/HEAD")
 }
 
-// changesInput says whether the trees of base and the pushed commit differ in a build input.
+// changesInput says whether the trees of base and the pushed commit differ in a build input, or
+// the pushed commit no longer holds a path base holds, which a link or a template may name.
 // Without a base, every file counts as changed.
 func changesInput(ctx context.Context, r git.Repo, base, local string) (bool, error) {
 	if base == "" {
 		return true, nil
+	}
+	removed, err := r.RemovedPaths(ctx, base, local)
+	if err != nil || len(removed) > 0 {
+		return len(removed) > 0, err
 	}
 	paths, err := r.ChangedPaths(ctx, base, local)
 	return slices.ContainsFunc(paths, buildInput), err
@@ -309,9 +314,9 @@ func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (problems
 	if err != nil {
 		return nil, err
 	}
-	listed := make([]string, 0, len(entries))
-	for _, e := range entries {
-		listed = append(listed, e.Path)
+	listed, err := commitFiles(ctx, r, rev, entries)
+	if err != nil {
+		return nil, err
 	}
 	dir, err := os.MkdirTemp("", "aqt-rig-pre-push-*")
 	if err != nil {
@@ -334,6 +339,25 @@ func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (problems
 		return nil, inRepoError{text: text, err: err}
 	}
 	return problems, nil
+}
+
+// commitFiles is the tree of rev with the target of each link, so a check can follow it.
+func commitFiles(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntry) ([]config.CommitFile, error) {
+	var links []string
+	for _, e := range entries {
+		if e.Mode == "120000" {
+			links = append(links, e.Path)
+		}
+	}
+	targets, err := r.ReadAt(ctx, rev, links)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]config.CommitFile, 0, len(entries))
+	for _, e := range entries {
+		files = append(files, config.CommitFile{Path: e.Path, Mode: e.Mode, Target: string(targets[e.Path])})
+	}
+	return files, nil
 }
 
 // inRepoError is a build error whose text names files by their paths in the repo.

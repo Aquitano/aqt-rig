@@ -70,7 +70,7 @@ func Check(repo string) []Problem {
 
 // CheckCommit is Check for a folder that holds only the build's inputs of a commit whose files
 // are listed; see config.CheckCommit.
-func CheckCommit(dir string, files []string) []Problem {
+func CheckCommit(dir string, files []config.CommitFile) []Problem {
 	var report Report
 	report.add(dir, config.CheckCommit(dir, files))
 	return report.Problems

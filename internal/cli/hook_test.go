@@ -181,6 +181,51 @@ func TestThePrePushHookRefusesAConfigWithProblems(t *testing.T) {
 	}
 }
 
+// A push that deletes a source changes no file the build reads, but breaks the config all the same.
+func TestThePrePushHookChecksAPushThatDeletesASource(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.git(w.pc, "rm", "-q", "mods/a.conf")
+	w.git(w.pc, "commit", "-qm", "chore: drop a.conf")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "link: ~/a.conf: a.conf does not exist") {
+		t.Errorf("a push that deletes a source is refused:\n%s", w.lastPush)
+	}
+}
+
+// The hook follows a link in the commit as a clone would, and a submodule is the empty folder a
+// clone leaves for it.
+func TestThePrePushHookFollowsLinksAndSubmodulesAsAClone(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("missing.conf")+",mods/a.conf")
+	w.git(w.pc, "commit", "-qm", "chore: a.conf as a link to nothing")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "link: ~/a.conf: a.conf does not exist") {
+		t.Errorf("a link to nothing as a source is refused:\n%s", w.lastPush)
+	}
+	w.f.write(w.pc, "mods/b.conf", "b\n")
+	w.git(w.pc, "add", "mods/b.conf")
+	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("b.conf")+",mods/a.conf")
+	w.git(w.pc, "commit", "-qm", "chore: a.conf as a link to b.conf")
+	if !w.push(w.pc) {
+		t.Errorf("a link to a file as a source passes:\n%s", w.lastPush)
+	}
+	w.git(w.pc, "update-index", "--add", "--cacheinfo", "160000,"+w.git(w.pc, "rev-parse", "HEAD")+",mods/sub")
+	w.f.write(w.pc, "mods/a.ts", strings.Replace(moduleA, `{ link: { "~/a.conf": "a.conf" } }`, `{ link: { "~/a.conf": "a.conf" }, generate: { "~/sub": "sub" } }`, 1))
+	w.git(w.pc, "add", "mods/a.ts")
+	w.git(w.pc, "commit", "-qm", "feat: a submodule as a template")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "generate: ~/sub: sub does not exist") {
+		t.Errorf("a submodule as a template is refused:\n%s", w.lastPush)
+	}
+}
+
+// linkBlob stores target as the content of a link and returns its object name.
+func (w *pushWorld) linkBlob(target string) string {
+	w.t.Helper()
+	dir := w.t.TempDir()
+	w.f.write(dir, "target", target)
+	return w.git(w.pc, "hash-object", "-w", filepath.Join(dir, "target"))
+}
+
 // The hook builds the commit that is pushed, so a fix nobody committed does not let it through.
 func TestThePrePushHookBuildsThePushedCommitNotTheWorkingTree(t *testing.T) {
 	w := newPushWorld(t)

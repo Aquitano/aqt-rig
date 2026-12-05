@@ -43,7 +43,7 @@ func hookCommand(sys *System) *cobra.Command {
 // checkedBuild runs rig.ts in memory and checks what it built as build does. It runs no Varlock,
 // which only some machines have; CI validates.
 func checkedBuild(sys *System) hook.Build {
-	return func(ctx context.Context, dir string, files []string) ([]string, error) {
+	return func(ctx context.Context, dir string, files []config.CommitFile) ([]string, error) {
 		built, err := runtimeFor(sys).Evaluate(ctx, dir)
 		if err != nil {
 			return nil, err
