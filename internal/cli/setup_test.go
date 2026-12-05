@@ -42,7 +42,7 @@ func newFakeMachine() *fakeMachine {
 	return &fakeMachine{loaded: map[string]bool{}, tools: []string{"{}"}}
 }
 
-var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-sync`)
+var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-sync(-[0-9a-f]{8})?`)
 
 // mutating are the words of the scheduler commands that load and unload a job.
 var loads, unloads = []string{"enable", "bootstrap", "/Create"}, []string{"disable", "bootout", "/Delete"}
@@ -235,30 +235,84 @@ func TestInitStopsBeforeWritingAnythingWhenItCannot(t *testing.T) {
 	}
 }
 
-func TestTheHomeFlagAndTheTimerNameReachTheJobs(t *testing.T) {
+func TestTheHomeFlagAndTheTimerNameReachAJobOfThatHomesOwn(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("systemd has no timer for another home")
+	}
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.env["AQT_RIG_TIMER_NAME"] = "rig-TEST"
 	other := t.TempDir()
-	f.expect(0, "--home", other, "--repo", f.repo, "timer", "on")
-	if !f.machine.loaded["rig-TEST-sync"] {
-		t.Errorf("jobs loaded: %v", f.machine.loaded)
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on --home "+printed(other)+"\n") {
+		t.Errorf("status of the other home before timer on:\n%s", out)
+	}
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "timer", "on"); strings.Contains(out, "until you log out") != (runtime.GOOS == "darwin") {
+		t.Errorf("timer on for the other home:\n%s", out)
+	}
+	var job string
+	for name, loaded := range f.machine.loaded {
+		if loaded && strings.HasPrefix(name, "rig-TEST-sync-") {
+			job = name
+		}
+	}
+	if job == "" || !f.machine.loaded["rig-TEST-sync"] {
+		t.Fatalf("jobs loaded: %v", f.machine.loaded)
 	}
 	var definitions strings.Builder
 	for path, text := range snapshot(t, other) {
-		if strings.Contains(path, "rig-TEST-sync") {
+		if strings.Contains(path, job) {
 			definitions.WriteString(text)
 		}
 	}
 	if !strings.Contains(definitions.String(), "--home") || !strings.Contains(definitions.String(), other) {
 		t.Errorf("the sync job does not run with --home %s:\n%s", other, definitions.String())
 	}
-	f.expect(0, "--home", other, "--repo", f.repo, "apply")
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
+		t.Errorf("status of the other home:\n%s", out)
+	}
+	if out := f.expect(0, "--home", other, "timer", "off"); !strings.Contains(out, job+" removed") || f.machine.loaded[job] || !f.machine.loaded["rig-TEST-sync"] {
+		t.Errorf("timer off for the other home:\n%s\njobs loaded: %v", out, f.machine.loaded)
+	}
+}
+
+func TestOnLinuxAnotherHomeGetsNoTimer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd loads user units only from the user's own home")
+	}
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.lingerDir = t.TempDir()
+	other := t.TempDir()
+	f.expect(2, "--home", other, "--repo", filepath.Join(other, "missing"), "timer", "on")
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "status"); !strings.Contains(out, "timer     off: systemd runs no timer for a home that is not your own\n") || strings.Contains(out, "loginctl") {
+		t.Errorf("status of the other home:\n%s", out)
+	}
+	f.expect(2, "--home", other, "--repo", f.repo, "init")
+	if !strings.Contains(f.err.String(), "--no-timer") || slices.Contains(slices.Collect(maps.Values(f.machine.loaded)), true) {
+		t.Errorf("init with another home:\n%s\njobs loaded: %v", f.err.String(), f.machine.loaded)
+	}
+	if _, err := os.Stat(config.MachineFile(other)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused init wrote machine.yaml: %v", err)
+	}
+	f.expect(0, "--home", other, "--repo", f.repo, "init", "--no-timer")
+}
+
+func TestARealApplyForAnotherHomeWarnsThatStepsRunOnThisMachine(t *testing.T) {
+	f := setup(t)
+	other := t.TempDir()
+	const warning = "--home only changes HOME"
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "apply", "--dry-run"); strings.Contains(out, warning) {
+		t.Errorf("a dry run warned:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "apply"); strings.Contains(out, warning) {
+		t.Errorf("an apply for the own home warned:\n%s", out)
+	}
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "apply"); strings.Count(out, warning) != 1 {
+		t.Errorf("an apply for another home did not warn once:\n%s", out)
+	}
 	if _, err := os.Stat(state.Open(other).Dir()); err != nil {
 		t.Errorf("apply with --home kept no state there: %v", err)
-	}
-	if _, err := os.Stat(state.Open(f.home).Dir()); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("apply with --home wrote the state of the other home: %v", err)
 	}
 }
 
@@ -417,10 +471,12 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	if err := os.Unsetenv(gitDir); err != nil {
 		t.Fatal(err)
 	}
-	next := "next     cd " + dir + "\n" +
-		"         aqt-rig apply --dry-run  shows what would change on this machine, and changes nothing\n" +
-		"         aqt-rig init             sets this machine up, remembers this repo, and turns the hourly timer on\n" +
-		"         the first commit is yours to make, and a remote is optional\n"
+	next := "next     aqt-rig apply --dry-run --repo " + printed(dir) + "  shows what would change on this machine, and changes nothing\n" +
+		"         aqt-rig init --repo " + printed(dir) + "             sets this machine up, remembers this repo, and turns the hourly timer on\n"
+	if runtime.GOOS == "windows" {
+		next += "         these commands are for PowerShell\n"
+	}
+	next += "         the first commit is yours to make, and a remote is optional\n"
 	if !strings.HasSuffix(out, next) {
 		t.Errorf("new does not say what comes next:\n%s", out)
 	}
@@ -608,6 +664,19 @@ func TestSyncBuildsTheLockFileOrHoldsBackWithTheReason(t *testing.T) {
 	if out := f.expect(0, "--repo", dir, "status", "--brief"); out != want {
 		t.Errorf("status --brief = %q, want %q", out, want)
 	}
+}
+
+// printed is a path with no quote in it as a command to copy shows it. A temporary folder may need
+// quotes, such as C:\Users\RUNNER~1 on a Windows runner.
+func printed(path string) string {
+	safe := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:"
+	if runtime.GOOS == "windows" {
+		safe += `\`
+	}
+	if strings.Trim(path, safe) == "" {
+		return path
+	}
+	return "'" + path + "'"
 }
 
 func mustRead(t *testing.T, path string) string {

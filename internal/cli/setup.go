@@ -46,12 +46,9 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
-			install := installAsk
-			if err := choose(&install, installFlag, installAsk, installAuto, installNever); err != nil {
-				return fail(ExitUsage, fmt.Errorf("--install-tools: %w", err))
-			}
-			if err := fleet.check(); err != nil {
-				return fail(ExitUsage, err)
+			install, err := initUsage(sys, installFlag, fleet, noTimer)
+			if err != nil {
+				return err
 			}
 			m, err := g.initTarget(sys, args)
 			if err != nil {
@@ -105,6 +102,26 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		return g.profileNeedsName(sys)
 	})
 	return cmd
+}
+
+// initUsage refuses flags init cannot work with, before it changes anything, and returns how it
+// installs tools.
+func initUsage(sys *System, installFlag string, fleet fleetFlags, noTimer bool) (toolInstall, error) {
+	install := installAsk
+	if err := choose(&install, installFlag, installAsk, installAuto, installNever); err != nil {
+		return install, fail(ExitUsage, fmt.Errorf("--install-tools: %w", err))
+	}
+	if err := fleet.check(); err != nil {
+		return install, fail(ExitUsage, err)
+	}
+	if noTimer {
+		return install, nil
+	}
+	system, err := config.CurrentOS()
+	if err != nil {
+		return install, fail(ExitFailed, err)
+	}
+	return install, timerUsable(sys, system)
 }
 
 // fleetFlags are the settings init writes to machine.yaml and report.token. A flag left out keeps
@@ -305,6 +322,9 @@ func initProfile(p printer, remembered config.Machine, m machine, flag string) (
 
 // runApply runs apply; the caller holds the run lock unless this is a dry run.
 func runApply(ctx context.Context, sys *System, m machine, p printer, opts apply.Options) (apply.Report, error) {
+	if !opts.DryRun && !sys.atOwnHome() {
+		p.line(apply.Warn, "home", "install steps run their commands on this machine; --home only changes HOME for them")
+	}
 	env := m.applyEnv(sys, p.line)
 	if sys.Terminal && !opts.DryRun {
 		env.Prompter = sys.Prompter
@@ -321,7 +341,7 @@ func scheduler(sys *System, m machine) (*timer.Scheduler, error) {
 	host := timer.Host{
 		OS: m.os, Home: sys.Home, UID: sys.UID,
 		SystemRoot: cmp.Or(sys.Getenv("SystemRoot"), `C:\Windows`), StateDir: state.Open(sys.Home).Dir(),
-		LingerDir: sys.LingerDir, User: values.User(sys.Getenv),
+		LingerDir: sys.LingerDir, User: values.User(sys.Getenv), OtherHome: !sys.atOwnHome(),
 	}
 	return timer.New(cmp.Or(sys.Getenv("AQT_RIG_TIMER_NAME"), timer.DefaultName), host, sys.Runner(sys.Home))
 }
@@ -338,6 +358,23 @@ func jobSpec(sys *System, m machine) (timer.Spec, error) {
 	return timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}, nil
 }
 
+// timerAdvice is what status suggests for a job that is off or outdated.
+func timerAdvice(sys *System, g *globals, system config.OS) string {
+	if timerUsable(sys, system) != nil {
+		return "systemd runs no timer for a home that is not your own"
+	}
+	return "aqt-rig timer on" + g.homeFlag(sys)
+}
+
+// timerUsable refuses a timer systemd would never load: it reads user units only from the
+// user's own home folder.
+func timerUsable(sys *System, system config.OS) error {
+	if system == config.Linux && !sys.atOwnHome() {
+		return fail(ExitUsage, fmt.Errorf("systemd loads user timers only from your own home folder, so %s cannot have one; pass --no-timer to init", sys.Home))
+	}
+	return nil
+}
+
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 	spec, err := jobSpec(sys, m)
 	if err != nil {
@@ -351,6 +388,9 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 		return err
 	}
 	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(spec.SyncEvery)))
+	if m.os == config.Mac && !sys.atOwnHome() {
+		p.line(apply.Warn, "timer", "launchd loads it only until you log out, since its agent is not in your own home")
+	}
 	if linger := s.Linger(); linger != nil && !*linger {
 		p.line(apply.Warn, "timer", status.LingerHint(values.User(sys.Getenv)))
 	}
@@ -373,7 +413,14 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			p := g.printer(sys)
+			system, err := config.CurrentOS()
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
 			if args[0] == "on" {
+				if err := timerUsable(sys, system); err != nil {
+					return err
+				}
 				m, err := g.machine(sys)
 				if err != nil {
 					return fail(ExitFailed, err)
@@ -383,10 +430,6 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				}
 				return nil
 			}
-			system, err := config.CurrentOS()
-			if err != nil {
-				return fail(ExitFailed, err)
-			}
 			s, err := scheduler(sys, machine{os: system})
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -395,7 +438,7 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			p.line(apply.OK, "timer", s.Job()+" "+pick(changed, "removed", "was not scheduled"))
+			p.line(apply.OK, "timer", cmp.Or(s.Job(), "the job of this home")+" "+pick(changed, "removed", "was not scheduled"))
 			return nil
 		},
 	}

@@ -313,3 +313,61 @@ func TestAJobNameMustBeSafeForEveryScheduler(t *testing.T) {
 		}
 	}
 }
+
+// otherHome is the scheduler of a home that is not the user's own, as path spells it, with the
+// state folder aqt-rig keeps inside it.
+func otherHome(t *testing.T, path string, fake *scheduler) *timer.Scheduler {
+	t.Helper()
+	host := timer.Host{OS: config.Windows, Home: path, SystemRoot: `C:/Windows`, StateDir: filepath.Join(path, ".local", "state", "aqt-rig"), OtherHome: true}
+	s, err := timer.New("test-rig", host, fake.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestTheFirstOnNamesTheJobOfAnotherHomeAndEverySpellingOfItFindsTheJob(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	home := filepath.Join(t.TempDir(), "not", "there")
+	first := otherHome(t, home, fake)
+	if got, err := first.State(context.Background(), nil); first.Job() != "" || got != status.TimerOff || err != nil || len(fake.ran) > 0 {
+		t.Fatalf("before the first on: job %q, state %s, %v, ran %v", first.Job(), got, err, fake.ran)
+	}
+	spec := timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}
+	if err := first.On(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	job := first.Job()
+	if !regexp.MustCompile(`^test-rig-sync-[0-9a-f]{8}$`).MatchString(job) {
+		t.Fatalf("job %q", job)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, spelling := range []string{home + string(filepath.Separator) + ".", alias} {
+		if got := otherHome(t, spelling, fake).Job(); got != job {
+			t.Errorf("%s names the job %q, not %q", spelling, got, job)
+		}
+	}
+	fake.ran = nil
+	if changed, err := otherHome(t, alias, fake).Off(context.Background()); !changed || err != nil || !slices.Contains(fake.ran, "schtasks /Delete /TN "+job+" /F") {
+		t.Errorf("off through the alias: %v, %v, ran %v", changed, err, fake.ran)
+	}
+}
+
+func TestTwoOtherHomesGetTwoJobsAndNeitherIsTheUsersOwn(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	var jobs []string
+	for range 2 {
+		home := t.TempDir()
+		s := otherHome(t, home, fake)
+		if err := s.On(context.Background(), timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}); err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, s.Job())
+	}
+	if jobs[0] == jobs[1] || slices.Contains(jobs, "test-rig-sync") {
+		t.Errorf("jobs %v", jobs)
+	}
+}

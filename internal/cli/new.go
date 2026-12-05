@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -112,7 +113,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			}
 			p := g.printer(sys)
 			p.line(apply.OK, "new", "example config repository in "+dir+", branch "+branch)
-			for i, line := range nextSteps(sys, dir) {
+			for i, line := range nextSteps(sys, g, dir) {
 				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
 			return nil
@@ -168,31 +169,25 @@ func choose[T ~string](choice *T, value string, options ...T) error {
 	return nil
 }
 
-// nextSteps are the commands to type after new. Without AQT_RIG_REPO, the current folder picks
-// the repo.
-func nextSteps(sys *System, dir string) []string {
-	var lines []string
-	if !config.SameFolder(sys.Dir, dir) {
-		lines = append(lines, "cd "+quoteSpaces(dir))
-	}
-	repo := ""
-	if sys.Getenv("AQT_RIG_REPO") != "" {
-		repo = " --repo " + quoteSpaces(dir)
+// nextSteps are the commands to type after new. Each names the repo, and the home whenever --home
+// or AQT_RIG_HOME chose it, so they work from any folder of the same shell.
+func nextSteps(sys *System, g *globals, dir string) []string {
+	flags := " --repo " + shellArg(dir) + g.homeFlag(sys)
+	setUp := [2]string{"aqt-rig init" + flags, "sets this machine up, remembers this repo, and turns the hourly timer on"}
+	if system, err := config.CurrentOS(); err == nil && timerUsable(sys, system) != nil {
+		setUp = [2]string{"aqt-rig init" + flags + " --no-timer", "sets this machine up and remembers this repo"}
 	}
 	commands := [][2]string{
-		{"aqt-rig apply --dry-run" + repo, "shows what would change on this machine, and changes nothing"},
-		{"aqt-rig init" + repo, "sets this machine up, remembers this repo, and turns the hourly timer on"},
+		{"aqt-rig apply --dry-run" + flags, "shows what would change on this machine, and changes nothing"},
+		setUp,
 	}
-	width := len(commands[0][0])
+	width := max(len(commands[0][0]), len(commands[1][0]))
+	var lines []string
 	for _, c := range commands {
 		lines = append(lines, fmt.Sprintf("%-*s  %s", width, c[0], c[1]))
 	}
-	return append(lines, "the first commit is yours to make, and a remote is optional")
-}
-
-func quoteSpaces(path string) string {
-	if strings.ContainsRune(path, ' ') {
-		return `"` + path + `"`
+	if runtime.GOOS == "windows" {
+		lines = append(lines, "these commands are for PowerShell")
 	}
-	return path
+	return append(lines, "the first commit is yours to make, and a remote is optional")
 }

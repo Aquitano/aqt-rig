@@ -74,6 +74,15 @@ type System struct {
 	// Downloads are the pinned tools init and secret connect may install on this OS and
 	// architecture. A tool left out has no download here.
 	Downloads map[secrets.Tool]secrets.Asset
+
+	// ownHome is Home as it was before the flags were read: the user's own home folder.
+	ownHome string
+}
+
+// atOwnHome says the home folder is the user's own. Another home still shares this machine:
+// its scheduler, and whatever install steps change outside HOME.
+func (sys *System) atOwnHome() bool {
+	return filepath.Clean(sys.Home) == filepath.Clean(sys.ownHome) || config.SameFolder(sys.Home, sys.ownHome)
 }
 
 // exitError ends a command with a code other than 0 or 2.
@@ -97,6 +106,7 @@ func Run(ctx context.Context, args []string, sys System) int {
 	if code, child := rigts.Child(args, sys.Stdout, sys.Stderr); child {
 		return code
 	}
+	sys.ownHome = sys.Home
 	root := newRoot(&sys)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
