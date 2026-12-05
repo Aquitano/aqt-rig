@@ -394,6 +394,73 @@ func TestToolsReadsAHealthyCheckoutUnderGitTrace(t *testing.T) {
 	}
 }
 
+// A git before 2.43, which has no show-ref --exists, still tells a broken branch ref from a branch
+// with no commit yet.
+func TestToolsTellsABrokenRefFromAnUnbornBranchWithoutShowRefExists(t *testing.T) {
+	for name, tt := range map[string]struct {
+		breakIt func(*fixture)
+		code    int
+		want    string
+	}{
+		"a broken ref": {func(f *fixture) {
+			f.write(filepath.Join(f.repo, ".git", "refs", "heads"), "main", strings.Repeat("0", 40)+"\n")
+		}, 1, "read the commit"},
+		"a branch with no commit yet": {func(f *fixture) {
+			f.git(f.repo, "symbolic-ref", "HEAD", "refs/heads/future")
+		}, 0, "every tool the repo needs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+			offerNode(f)
+			tt.breakIt(f)
+			withoutShowRefExists(t)
+			out := f.expect(tt.code, "--repo", f.repo, "tools", "--install-tools=never")
+			if !strings.Contains(out+f.err.String(), tt.want) {
+				t.Errorf("no %q in:\n%s%s", tt.want, out, f.err.String())
+			}
+		})
+	}
+}
+
+// withoutShowRefExists puts a git first on PATH that refuses show-ref --exists as git before 2.43
+// does, and passes everything else to the real git.
+func withoutShowRefExists(t *testing.T) {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	source := `package main
+import ("errors"; "os"; "os/exec"; "slices")
+func main() {
+	if slices.Contains(os.Args[1:], "--exists") {
+		os.Stderr.WriteString("error: unknown option ` + "`exists'" + `\n")
+		os.Exit(129)
+	}
+	cmd := exec.Command(` + strconv.Quote(realGit) + `, os.Args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	var exit *exec.ExitError
+	if err := cmd.Run(); errors.As(err, &exit) {
+		os.Exit(exit.ExitCode())
+	} else if err != nil {
+		os.Exit(1)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(dir, "bin", "git")
+	if runtime.GOOS == "windows" {
+		shim += ".exe"
+	}
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", shim, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
+		t.Fatalf("build the git shim: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // What keeps tools from looking for a node, such as a file where the extensions folder goes, is an
 // error, not a missing Node.
 func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {

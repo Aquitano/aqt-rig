@@ -268,15 +268,54 @@ func (r Repo) HeadCommit(ctx context.Context) (string, error) {
 		}
 	}
 	// for-each-ref passes over a broken ref, so only show-ref --exists tells it from no ref. Git
-	// before 2.43 has no --exists and exits 129, and the branch counts as unborn there.
+	// before 2.43 has no --exists and exits 129; refStored answers there.
 	_, err = r.run(ctx, "show-ref", "--exists", ref)
+	stored := err == nil
 	switch {
-	case err == nil:
-		return "", fmt.Errorf("git cannot read %s", ref)
-	case ExitCode(err) == 2, ExitCode(err) == 129:
+	case ExitCode(err) == 129:
+		if stored, err = r.refStored(ctx, ref); err != nil {
+			return "", err
+		}
+	case err != nil && ExitCode(err) != 2:
+		return "", err
+	}
+	if !stored {
 		return "", nil
 	}
-	return "", err
+	return "", fmt.Errorf("git cannot read %s", ref)
+}
+
+// refStored says ref is a loose file or a line of packed-refs, which is where git before 2.43,
+// which has no reftable, stores refs.
+func (r Repo) refStored(ctx context.Context, ref string) (bool, error) {
+	common, err := r.text(ctx, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return false, err
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(r.Dir, common)
+	}
+	info, err := os.Lstat(filepath.Join(common, filepath.FromSlash(ref)))
+	if err == nil {
+		return info.Mode().IsRegular(), nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.Lines(string(packed)) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "^") && strings.HasSuffix(line, " "+ref) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Branch is the branch HEAD is on, or "" for a detached HEAD.
