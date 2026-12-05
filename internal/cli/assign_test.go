@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
 
 // A repo whose lab profile links two files from lab/, beside the fixture's main profile.
@@ -20,12 +20,12 @@ func withLabProfile(f *fixture) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
-  main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
-  lab: {os: %[1]s, include: [base, lab], vars: {REGISTRY: registry.example.test}}
-default: {%[1]s: main}
-`, system))
-	f.write(f.repo, "lab/config.yaml", "link: {~/.labrc: labrc, ~/.toolrc: toolrc}\n")
+	registry := map[string]any{"REGISTRY": "registry.example.test"}
+	f.setModule(rigtest.Module{Dir: "lab", Link: rigtest.Paths{{"~/.labrc", "labrc"}, {"~/.toolrc", "toolrc"}}})
+	f.setProfiles(map[string]rigtest.Profile{
+		"main": {OS: system, Use: []string{"base"}, Vars: registry},
+		"lab":  {OS: system, Use: []string{"base", "lab"}, Vars: registry},
+	}, map[config.OS]string{system: "main"})
 	f.write(f.repo, "lab/labrc", "lab\n")
 	f.write(f.repo, "lab/toolrc", "tool\n")
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	rigsync "github.com/Aquitano/aqt-rig/internal/sync"
@@ -131,7 +132,7 @@ func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
 	}
 
 	f.git(f.repo, "checkout", "-q", "main")
-	f.write(f.repo, "rig.yaml", "profiles:\n  main: {os: bsd, include: [base]}\n")
+	f.setProfiles(map[string]rigtest.Profile{"main": {OS: "bsd", Use: []string{"base"}}}, nil)
 	f.git(f.repo, "-c", "commit.gpgsign=false", "commit", "-qam", "break the profiles")
 	f.expect(1, "--repo", f.repo, "sync")
 	got = h.last(t, 2)
@@ -268,7 +269,11 @@ func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
 // links a broken file over it: the hub learns which machine it is and why.
 func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "base/config.yaml", "generate: {~/.npmrc: npmrc.template, ~/.gitconfig: gitconfig.template}\nlink: {~/.config/aqt-rig/machine.yaml: machine.yaml}\n")
+	f.setModule(rigtest.Module{
+		Dir:      "base",
+		Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}, {"~/.gitconfig", "gitconfig.template"}},
+		Link:     rigtest.Paths{{"~/.config/aqt-rig/machine.yaml", "machine.yaml"}},
+	})
 	f.write(f.repo, "base/machine.yaml", "repo: [\n")
 	f.committed()
 	h := newHub(t)

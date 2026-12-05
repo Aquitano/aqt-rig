@@ -20,6 +20,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
@@ -49,6 +50,8 @@ type world struct {
 	// clock is the one time every fixture date is counted back from.
 	clock  time.Time
 	writes int
+	// build writes a machine's lock file, as aqt-rig build would from its rig.ts.
+	build func(m *machine)
 }
 
 type machine struct {
@@ -88,10 +91,23 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-// rigYAML is the world's rig.yaml with more sync settings: one profile, main, for this OS.
+// rigYAML is the world's rig.yaml with more sync settings.
 func rigYAML(sync string) string {
+	return "sync:\n  branch: main\n" + sync
+}
+
+// worldConfig is the world's rig.ts: one profile, main, for this OS.
+func worldConfig() rigtest.Config {
 	system, _ := config.CurrentOS()
-	return fmt.Sprintf("sync:\n  branch: main\n%sprofiles: {main: {os: %s, include: [common]}}\nskills: {agents: {agents: {}}}\n", sync, system)
+	return rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"main": {OS: system, Use: []string{"common"}}},
+		Skills:   &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}}},
+		Modules: []rigtest.Module{{
+			Dir:      "common",
+			Install:  []rigtest.Step{{Name: "flaky", Check: `test ! -e "$HOME/FAIL_STEP"`, Run: "exit 1"}},
+			Generate: rigtest.Paths{{"~/settings.json", "settings.template.json"}, {"~/gitconfig", "gitconfig.template"}},
+		}},
+	}
 }
 
 // setup makes a world in a folder of its own, so the test runs in parallel with the others.
@@ -115,13 +131,18 @@ func setup(t *testing.T) *world {
 	}
 	pc := w.pc
 	pc.write("rig.yaml", rigYAML("  quiet: 10m\n"))
-	pc.write("common/config.yaml", `install: [{name: flaky, check: 'test ! -e "$HOME/FAIL_STEP"', run: 'exit 1'}]
-generate: {~/settings.json: settings.template.json, ~/gitconfig: gitconfig.template}
-`)
+	rigtest.Write(t, pc.repo, worldConfig())
+	w.build = func(m *machine) {
+		_, lock, err := rigtest.Files(worldConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.write(config.LockFile, string(lock))
+	}
 	pc.write(template, settings)
 	pc.write("common/gitconfig.template", "[user]\n  name = me\n")
 	pc.write("zshrc", "alias v1\n")
-	pc.write(".gitignore", "out/\n")
+	pc.write(".gitignore", "out/\n.rig/\n")
 	pc.write(manifest, `{"sources": [{"skills": {"copied": "skills/copied"}}]}`)
 	for _, skill := range []string{"own-a", "own-b", "copied"} {
 		pc.write(skills+"/"+skill+"/SKILL.md", fmt.Sprintf("line1\nline2 %s v1\nline3\n", skill))
@@ -130,6 +151,7 @@ generate: {~/settings.json: settings.template.json, ~/gitconfig: gitconfig.templ
 	pc.git("push", "-q", "origin", "main")
 	for _, m := range []*machine{w.mac, w.devbox} {
 		gitIn(t, base, "clone", "-q", "remote.git", m.repo)
+		w.build(m)
 	}
 	for _, m := range w.all() {
 		m.apply()
@@ -290,7 +312,7 @@ func (m *machine) applyEnv() apply.Env {
 			if m.duringBuild != nil {
 				m.duringBuild()
 			}
-			m.build(system)
+			m.w.build(m)
 			return nil
 		},
 	}

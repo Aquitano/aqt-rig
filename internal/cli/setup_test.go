@@ -20,6 +20,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
@@ -198,7 +199,7 @@ func mapsEqual(a, b map[string]string) bool {
 
 func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "work/config.yaml", "link: {~/.workrc: workrc}\n")
+	f.setModule(rigtest.Module{Dir: "work", Link: rigtest.Paths{{"~/.workrc", "workrc"}}})
 	f.write(f.repo, "work/workrc", "work\n")
 	f.write(f.repo, "base/mine", "mine\n")
 	if err := os.Symlink(filepath.Join(f.repo, "base", "mine"), filepath.Join(f.home, ".mine")); err != nil {
@@ -375,9 +376,11 @@ func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
 func TestInitWithoutATerminalMovesARealFileAsideAndLinks(t *testing.T) {
 	f := setup(t)
 	f.machine = newFakeMachine()
-	f.write(f.repo, "base/config.yaml", `link: {~/.editorconfig: editorconfig}
-after-link: [{name: late, check: 'false', run: 'echo after >> "$HOME/log"'}]
-`)
+	f.setModule(rigtest.Module{
+		Dir:       "base",
+		Link:      rigtest.Paths{{"~/.editorconfig", "editorconfig"}},
+		AfterLink: []rigtest.Step{{Name: "late", Check: "false", Run: `echo after >> "$HOME/log"`}},
+	})
 	f.write(f.repo, "base/editorconfig", "root = true\n")
 	f.write(f.home, ".editorconfig", "mine\n")
 	out := f.expect(0, "--repo", f.repo, "init")
@@ -396,7 +399,7 @@ after-link: [{name: late, check: 'false', run: 'echo after >> "$HOME/log"'}]
 	}
 }
 
-func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
+func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
@@ -428,17 +431,10 @@ func TestNewWritesTheTypeScriptExampleThatInitSetsUpAndNeverWritesOverAFolder(t 
 	maps.DeleteFunc(written, func(path, _ string) bool {
 		return strings.HasPrefix(path, ".git"+string(filepath.Separator)) || strings.HasPrefix(path, ".rig"+string(filepath.Separator))
 	})
-	example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo-ts"))
+	example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo"))
 	maps.DeleteFunc(example, func(path, _ string) bool { return strings.HasPrefix(path, ".rig"+string(filepath.Separator)) })
 	if !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
-	}
-	yamlDir := filepath.Join(f.home, "config-yaml")
-	f.expect(0, "new", yamlDir, "--config", "yaml")
-	written = snapshot(t, yamlDir)
-	maps.DeleteFunc(written, func(path, _ string) bool { return strings.HasPrefix(path, ".git"+string(filepath.Separator)) })
-	if example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo")); !mapsEqual(written, example) {
-		t.Errorf("new --config yaml wrote\n%v\nthe example is\n%v", written, example)
 	}
 	if branch, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(branch)) != "main" {
 		t.Errorf("branch %q, %v", branch, err)
@@ -492,10 +488,10 @@ func TestNewFillsTheEmptyFolderItRunsIn(t *testing.T) {
 	}
 }
 
-func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
+func TestNewWritesARepoThatAppliesWithoutARuntime(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
+	f.expect(0, "new", dir, "--secrets", "none")
 	if schema, err := os.ReadFile(filepath.Join(dir, ".env.schema")); err != nil || strings.Contains(string(schema), "@setValuesBulk") {
 		t.Errorf(".env.schema: %s %v", schema, err)
 	}
@@ -511,7 +507,7 @@ func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
 func TestOnlyARealApplyWritesAStaleLockFile(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts")
+	f.expect(0, "new", dir)
 	f.writeIn(dir, "base/inputrc", "set editing-mode vi\n")
 	f.writeIn(dir, "base/rig.ts", `import { module } from "../.rig/aqt-rig.ts";
 
@@ -550,13 +546,13 @@ func (f *fixture) writeIn(dir, path, text string) {
 	}
 }
 
-// A TypeScript repo from new builds and is valid; init on it with a stale lock file builds it and
+// A repo from new builds and is valid; init on it with a stale lock file builds it and
 // sets the machine up, with no runtime on PATH.
-func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
+func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 	f := setup(t)
 	f.env["PATH"] = t.TempDir()
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
+	f.expect(0, "new", dir, "--secrets", "none")
 	f.expect(0, "--repo", dir, "validate")
 
 	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
@@ -576,7 +572,7 @@ func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
 func TestSyncBuildsTheLockFileOrHoldsBackWithTheReason(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
+	f.expect(0, "new", dir, "--secrets", "none")
 	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
 	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n")
 	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
@@ -628,7 +624,7 @@ func mustRead(t *testing.T, path string) string {
 func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts")
+	f.expect(0, "new", dir)
 	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
 	before := mustRead(t, filepath.Join(dir, filepath.FromSlash(config.LockFile)))
 	held, err := lock.Take(sync.LockFile(state.Open(f.home)))

@@ -45,9 +45,8 @@ func LoadMachine(home string) (Machine, error) {
 		return Machine{}, nil
 	}
 	var list Errors
-	top, p := readPlain(path, &list)
+	top, p := readOneDocument(path, &list)
 	p.writtenOnce(top)
-	p.oneDocument(path)
 	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions"})
 	repo, _ := p.in("repo").text(m["repo"])
 	profile, _ := p.in("profile").text(m["profile"])
@@ -120,14 +119,14 @@ func (p problems) writtenOnce(node *yaml.Node) {
 		return
 	}
 	if node.Anchor != "" || node.Kind == yaml.AliasNode {
-		p.add(node, "an anchor or alias, which machine.yaml does not take")
+		p.add(node, "an anchor or alias, which %s does not take", filepath.Base(p.path))
 	}
 	seen := map[string]bool{}
 	for i, child := range node.Content {
 		if node.Kind == yaml.MappingNode && i%2 == 0 {
 			switch {
 			case child.ShortTag() == "!!merge":
-				p.add(child, "a merge key, which machine.yaml does not take")
+				p.add(child, "a merge key, which %s does not take", filepath.Base(p.path))
 			case seen[child.Value]:
 				p.add(child, "%s is written twice", child.Value)
 			}
@@ -137,20 +136,16 @@ func (p problems) writtenOnce(node *yaml.Node) {
 	}
 }
 
-// oneDocument adds a second YAML document in the file at path, since reading takes settings only
-// from the first. A first document that does not parse is readPlain's problem.
-func (p problems) oneDocument(path string) {
-	data, err := readSource(path)
-	if err != nil {
-		return
-	}
+// oneDocument adds a second YAML document in data, since reading takes settings only from the
+// first. A first document that does not parse is parsePlain's problem.
+func (p problems) oneDocument(data []byte) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if decoder.Decode(&doc) != nil {
 		return
 	}
 	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
-		p.at(doc.Line, "a second YAML document, which machine.yaml does not take; write every setting in one")
+		p.at(doc.Line, "a second YAML document, which %s does not take; write every setting in one", filepath.Base(p.path))
 	}
 }
 

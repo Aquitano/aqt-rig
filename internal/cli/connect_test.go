@@ -21,6 +21,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -221,7 +222,7 @@ func greetingRepo(t *testing.T) *fixture {
 	t.Helper()
 	f := setup(t)
 	f.write(f.repo, secrets.Schema, "# @sensitive=false\nGREETING=\n")
-	f.write(f.repo, "base/config.yaml", "generate: {~/.greeting: greeting.template}\nlink: {~/.toolrc: toolrc}\n")
+	f.setModule(rigtest.Module{Dir: "base", Generate: rigtest.Paths{{"~/.greeting", "greeting.template"}}, Link: rigtest.Paths{{"~/.toolrc", "toolrc"}}})
 	f.write(f.repo, "base/greeting.template", "{{ GREETING }}\n")
 	f.write(f.repo, "base/toolrc", "tool\n")
 	f.committed()
@@ -286,7 +287,7 @@ func TestInitOffersSopsForTheSchemaThatNewWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.env["PATH"] = filepath.Dir(gitPath)
-	schema, err := os.ReadFile(filepath.Join("..", "..", "examples", "config-repo-ts", secrets.Schema))
+	schema, err := os.ReadFile(filepath.Join("..", "..", "examples", "config-repo", secrets.Schema))
 	if err != nil {
 		t.Fatal(err)
 	}

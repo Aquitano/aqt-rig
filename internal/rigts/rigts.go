@@ -33,13 +33,10 @@ type Runtime struct {
 	Stderr io.Writer
 }
 
-// ErrNotTypeScript is a repo whose rig.yaml does not say config: ts.
-var ErrNotTypeScript = errors.New("rig.yaml does not say config: ts, so there is no rig.ts to build")
-
 // Build writes the lock file, and .rig/aqt-rig.ts for an editor and tsc, and says whether the
 // lock file changed.
 func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
-	if err := typeScript(repo); err != nil {
+	if _, err := config.LoadRig(repo); err != nil {
 		return false, err
 	}
 	if _, err := WriteHelper(ctx, repo); err != nil {
@@ -57,7 +54,7 @@ func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 
 // Evaluate runs rig.ts and returns the lock file it gives, and writes nothing.
 func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
-	if err := typeScript(repo); err != nil {
+	if _, err := config.LoadRig(repo); err != nil {
 		return nil, err
 	}
 	// An import through a link is one whose real path differs, so the repo is named by its own.
@@ -79,17 +76,6 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
 		return nil, err
 	}
 	return config.RenderLock(result.Files, result.Config)
-}
-
-func typeScript(repo string) error {
-	rig, err := config.LoadRig(repo)
-	if err != nil {
-		return err
-	}
-	if rig.Config != config.TypeScript {
-		return ErrNotTypeScript
-	}
-	return nil
 }
 
 func writeIfChanged(path string, data []byte) (bool, error) {

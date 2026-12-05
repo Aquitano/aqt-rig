@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +12,18 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
+
+// TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
+func TestMain(m *testing.M) {
+	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
+	if !child {
+		code = m.Run()
+	}
+	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
+}
 
 func write(t *testing.T, root, path, text string) {
 	t.Helper()
@@ -23,24 +36,66 @@ func write(t *testing.T, root, path, text string) {
 	}
 }
 
-const rigProfiles = `profiles:
-  dev: {os: linux, include: [shared, linux], vars: {key: value, number: 600000, flag: true, word: yes, empty: null, ratio: 1.0}}
-  lin: {os: linux, include: [linux]}
-default:
-  linux: lin
-`
+// devAndLin has two modules and two profiles. dev uses both, in the order shared, linux.
+var devAndLin = rigtest.Config{
+	Profiles: map[string]rigtest.Profile{
+		"dev": {OS: config.Linux, Use: []string{"shared", "linux"}, Vars: map[string]any{"key": "value", "number": 600000, "flag": true, "empty": nil, "ratio": 1.5}},
+		"lin": {OS: config.Linux, Use: []string{"linux"}},
+	},
+	Default: map[config.OS]string{config.Linux: "lin"},
+	Modules: []rigtest.Module{
+		{Dir: "shared", Link: rigtest.Paths{{"~/.a", "a"}, {"~/.x", "x"}}, Install: []rigtest.Step{{Name: "one", Run: "true"}}, Clean: []string{"~"}},
+		{Dir: "linux", Link: rigtest.Paths{{"~/.b", "files/b"}, {"~/.a", "other/a"}}, Generate: rigtest.Paths{{"~/.c", "c.template"}}, AfterLink: []rigtest.Step{{Name: "two", Run: "true", Check: "false"}}},
+	},
+}
 
 func repo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	write(t, root, "shared/config.yaml", "link: {~/.a: a, ~/.x: x}\ninstall: [{name: one, run: 'true'}]\nclean: ['~']\n")
-	write(t, root, "linux/config.yaml",
-		"link: {~/.b: files/b, ~/.a: other/a}\ngenerate: {~/.c: c.template}\nafter-link: [{name: two, run: 'true', check: 'false'}]\n")
-	write(t, root, "rig.yaml", rigProfiles)
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, devAndLin)
 	return root
 }
 
-func TestLoadMergesIncludesInOrderWithPathsFromEachFolder(t *testing.T) {
+// relock writes the lock file of devAndLin after change, as a rig.ts could give it in JavaScript
+// its types refuse.
+func relock(t *testing.T, root string, change func(lock map[string]any)) {
+	t.Helper()
+	files, _, err := rigtest.Files(devAndLin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evaluated, err := rigtest.Evaluated(devAndLin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock map[string]any
+	if err := json.Unmarshal(evaluated, &lock); err != nil {
+		t.Fatal(err)
+	}
+	change(lock)
+	if evaluated, err = json.Marshal(lock); err != nil {
+		t.Fatal(err)
+	}
+	data, err := config.RenderLock(files, evaluated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, config.LockFile, string(data))
+}
+
+func entryOf(lock map[string]any, kind, name string) map[string]any {
+	return lock[kind].(map[string]any)[name].(map[string]any)
+}
+
+func withSkills(t *testing.T, root string, skills rigtest.Skills) {
+	t.Helper()
+	c := devAndLin
+	c.Skills = &skills
+	rigtest.Write(t, root, c)
+}
+
+func TestLoadMergesModulesInOrderWithPathsFromEachFolder(t *testing.T) {
 	root := repo(t)
 	plan, err := config.Load(root, "dev", config.Linux)
 	if err != nil {
@@ -65,7 +120,7 @@ func TestLoadMergesIncludesInOrderWithPathsFromEachFolder(t *testing.T) {
 	if !reflect.DeepEqual(plan.Clean, []string{"~"}) {
 		t.Errorf("clean = %v", plan.Clean)
 	}
-	wantInputs := []string{"rig.yaml", "shared/config.yaml", "linux/config.yaml", "linux/c.template"}
+	wantInputs := []string{"rig.yaml", "shared/rig.ts", "linux/rig.ts", "linux/c.template"}
 	if !reflect.DeepEqual(plan.Inputs, wantInputs) {
 		t.Errorf("inputs = %v, want %v", plan.Inputs, wantInputs)
 	}
@@ -73,8 +128,11 @@ func TestLoadMergesIncludesInOrderWithPathsFromEachFolder(t *testing.T) {
 
 func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "real/base/config.yaml", "link: {~/.a: not-yet}\n")
-	write(t, root, "real/rig.yaml", "profiles: {lin: {os: linux, include: [base]}}\n")
+	write(t, root, "real/rig.yaml", "")
+	rigtest.Write(t, filepath.Join(root, "real"), rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "not-yet"}}}},
+	})
 	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "repo")); err != nil {
 		t.Fatal(err)
 	}
@@ -92,45 +150,69 @@ func TestVarsReadAsPythonPrintsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"key": "value", "number": "600000", "flag": "True", "word": "True", "empty": "None", "ratio": "1.0"}
+	want := map[string]string{"key": "value", "number": "600000", "flag": "True", "empty": "None", "ratio": "1.5"}
 	if !reflect.DeepEqual(plan.Vars, want) {
 		t.Errorf("vars = %v, want %v", plan.Vars, want)
 	}
 }
 
+// The problems of a profile are on the line of rig.ts that names it, and those of a module on the
+// line that exports it.
 func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
+	const shared = "shared/rig.ts#shared"
 	tests := []struct {
 		name    string
 		file    string
-		text    string
+		change  func(lock map[string]any)
 		profile string
 		os      config.OS
 		line    int
 		message string
 		more    bool
 	}{
-		{name: "unknown folder keys", file: "shared/config.yaml", text: "links: {}\nsteps: []\n", profile: "dev", os: config.Linux, line: 1, message: "unknown key links; did you mean link?", more: true},
-		{name: "unknown profile keys", file: "rig.yaml", text: "profiles: {dev: {os: linux, includes: [shared]}}\n", profile: "dev", os: config.Linux, line: 1, message: "profile dev: unknown key includes; did you mean include?"},
-		{name: "unknown OS", file: "rig.yaml", text: "profiles:\n  dev: {os: bsd, include: [shared]}\n", profile: "dev", os: config.Linux, line: 2, message: "profile dev: os: bsd is none of linux, mac, windows"},
-		{name: "include without folder", file: "rig.yaml", text: "profiles: {dev: {os: linux, include: [shared, linx]}}\n", profile: "dev", os: config.Linux, line: 1, message: "profile dev: include: linx does not exist; did you mean linux?"},
-		{name: "default names a missing profile", file: "rig.yaml", text: rigProfiles + "  mac: work\n", profile: "dev", os: config.Linux, line: 6, message: "default: mac: no profile is called work"},
-		{name: "default names a profile for another OS", file: "rig.yaml", text: rigProfiles + "  windows: lin\n", profile: "dev", os: config.Linux, line: 6, message: "default: windows: profile lin is for linux"},
-		{name: "step without run", file: "shared/config.yaml", text: "install:\n  - {name: one}\n", profile: "dev", os: config.Linux, line: 2, message: "install: run is missing"},
-		{name: "step with an unknown key", file: "shared/config.yaml", text: "install: [{name: one, run: x, when: y}]\n", profile: "dev", os: config.Linux, line: 1, message: "install: unknown key when"},
-		{name: "not YAML", file: "shared/config.yaml", text: "link: {a: b\n", profile: "dev", os: config.Linux, line: 2, message: "did not find expected ',' or '}'"},
-		{name: "merge of a single value", file: "rig.yaml", text: "x-a: &a 1\nprofiles:\n  dev: {os: linux, include: [shared], vars: {<<: *a}}\n", profile: "dev", os: config.Linux, line: 3, message: "<< takes a mapping or a list of mappings"},
-		{name: "a key that overrides a merged one", file: "shared/config.yaml", text: "x-step: &step {name: one, run: x, when: y}\ninstall:\n  - <<: *step\n    when: z\n", profile: "dev", os: config.Linux, line: 4, message: "install: unknown key when"},
-		{name: "profile for another OS", file: "rig.yaml", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
-		{name: "unknown profile", file: "rig.yaml", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
-		{name: "no default for this OS", file: "rig.yaml", text: "profiles:\n  dev: {os: linux, include: [shared]}\n  m: {os: mac, include: [shared]}\n", profile: "", os: config.Mac, message: "no profile is the default for mac; the profiles are:\n  dev  linux\n  m    mac\nrun aqt-rig init --profile <name>, or add mac: <name> under default in rig.yaml"},
-		{name: "no profile for this OS", file: "rig.yaml", profile: "", os: config.Mac, message: "no profile is for mac; the profiles are:\n  dev  linux\n  lin  linux\nadd a profile for mac under profiles in rig.yaml"},
-		{name: "no profile at all", file: "rig.yaml", text: "sync: {branch: main}\n", profile: "", os: config.Linux, message: "declares no profile; add one under profiles in rig.yaml"},
+		{name: "unknown module keys", file: "shared/rig.ts", change: func(lock map[string]any) {
+			entryOf(lock, "modules", shared)["links"] = map[string]any{}
+			entryOf(lock, "modules", shared)["steps"] = []any{}
+		}, profile: "dev", os: config.Linux, line: 3, message: "module " + shared + ": unknown key links; did you mean link?", more: true},
+		{name: "unknown profile keys", file: "rig.ts", change: func(lock map[string]any) {
+			entryOf(lock, "profiles", "dev")["includes"] = []any{}
+		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: unknown key includes; did you mean include?"},
+		{name: "unknown OS", file: "rig.ts", change: func(lock map[string]any) {
+			entryOf(lock, "profiles", "dev")["os"] = "bsd"
+		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: os: bsd is none of linux, mac, windows"},
+		{name: "include without module", file: "rig.ts", change: func(lock map[string]any) {
+			entryOf(lock, "profiles", "dev")["include"] = []any{shared, "linux/rig.ts#linx"}
+		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: include: no module is called linux/rig.ts#linx"},
+		{name: "default names a missing profile", file: "rig.ts", change: func(lock map[string]any) {
+			lock["default"].(map[string]any)["mac"] = "work"
+		}, profile: "dev", os: config.Linux, line: 10, message: "default: mac: no profile is called work"},
+		{name: "default names a profile for another OS", file: "rig.ts", change: func(lock map[string]any) {
+			lock["default"].(map[string]any)["windows"] = "lin"
+		}, profile: "dev", os: config.Linux, line: 10, message: "default: windows: profile lin is for linux"},
+		{name: "step without run", file: "shared/rig.ts", change: func(lock map[string]any) {
+			entryOf(lock, "modules", shared)["install"] = []any{map[string]any{"name": "one"}}
+		}, profile: "dev", os: config.Linux, line: 3, message: "module " + shared + ": install: run is missing"},
+		{name: "step with an unknown key", file: "shared/rig.ts", change: func(lock map[string]any) {
+			entryOf(lock, "modules", shared)["install"] = []any{map[string]any{"name": "one", "run": "x", "when": "y"}}
+		}, profile: "dev", os: config.Linux, line: 3, message: "module " + shared + ": install: unknown key when"},
+		{name: "profile for another OS", file: "rig.ts", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
+		{name: "unknown profile", file: "rig.ts", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
+		{name: "no default for this OS", file: "rig.ts", change: func(lock map[string]any) {
+			delete(lock["profiles"].(map[string]any), "lin")
+			lock["profiles"].(map[string]any)["m"] = map[string]any{"os": "mac", "include": []any{shared}}
+			delete(lock, "default")
+		}, profile: "", os: config.Mac, message: "no profile is the default for mac; the profiles are:\n  dev  linux\n  m    mac\nrun aqt-rig init --profile <name>, or add mac: <name> under default in rig.ts"},
+		{name: "no profile for this OS", file: "rig.ts", profile: "", os: config.Mac, message: "no profile is for mac; the profiles are:\n  dev  linux\n  lin  linux\nadd a profile for mac under profiles in rig.ts"},
+		{name: "no profile at all", file: "rig.ts", change: func(lock map[string]any) {
+			lock["profiles"] = map[string]any{}
+			delete(lock, "default")
+		}, profile: "", os: config.Linux, message: "declares no profile; add one under profiles in rig.ts"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			root := repo(t)
-			if test.text != "" {
-				write(t, root, test.file, test.text)
+			if test.change != nil {
+				relock(t, root, test.change)
 			}
 			_, err := config.Load(root, test.profile, test.os)
 			var configErr *config.Error
@@ -147,43 +229,6 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 				t.Errorf("error = %v, more problems: %v, want %v", err, more, test.more)
 			}
 		})
-	}
-}
-
-// Two profiles share their signing vars through an anchor that an x- key holds, one of them
-// through a merge key whose own vars win.
-func TestAnchorsAndMergeKeys(t *testing.T) {
-	root := repo(t)
-	write(t, root, "rig.yaml", `x-ssh: &ssh
-  GIT_SIGNING_FORMAT: ssh
-  GIT_SIGNING_KEY: ~/.ssh/signing.pub
-x-folders: &folders [shared, linux]
-profiles:
-  lin: {os: linux, include: *folders, vars: *ssh}
-  devbox:
-    os: linux
-    include: *folders
-    vars:
-      <<: *ssh
-      GIT_SIGNING_KEY: ~/.ssh/devbox.pub
-      TIMEOUT: 600000
-`)
-	want := map[string]map[string]string{
-		"lin":    {"GIT_SIGNING_FORMAT": "ssh", "GIT_SIGNING_KEY": "~/.ssh/signing.pub"},
-		"devbox": {"GIT_SIGNING_FORMAT": "ssh", "GIT_SIGNING_KEY": "~/.ssh/devbox.pub", "TIMEOUT": "600000"},
-	}
-	for profile, vars := range want {
-		plan, err := config.Load(root, profile, config.Linux)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(plan.Vars, vars) || len(plan.Links) != 3 {
-			t.Errorf("%s: vars %v, links %v; want vars %v", profile, plan.Vars, plan.Links, vars)
-		}
-	}
-	write(t, root, "rig.yaml", "profiles:\n  lin: &lin {os: linux, include: [linux], vars: {<<: *lin}}\n")
-	if _, err := config.Load(root, "lin", config.Linux); err == nil {
-		t.Error("an anchor that holds an alias to itself was accepted")
 	}
 }
 
@@ -307,9 +352,16 @@ func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 	}
 }
 
-// The example in the README must load on every OS, and its rig.yaml must spell out the defaults.
+// The example in the README must build and load on every OS, and its rig.yaml must spell out the
+// defaults.
 func TestTheExampleConfigRepoLoads(t *testing.T) {
-	repo := filepath.Join("..", "..", "examples", "config-repo")
+	repo := t.TempDir()
+	if err := os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (rigts.Runtime{Home: t.TempDir()}).Build(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
 	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
 		choice, err := config.ChooseProfile(config.Machine{}, repo, system)
 		if err != nil {
@@ -322,7 +374,8 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 		}
 	}
 	rig, err := config.LoadRig(repo)
-	if err != nil || !reflect.DeepEqual(rig, config.DefaultRig()) {
+	defaults := config.DefaultRig()
+	if err != nil || !rig.Hooks.PrePush || !reflect.DeepEqual(rig.Sync, defaults.Sync) || !reflect.DeepEqual(rig.Upgrade, defaults.Upgrade) {
 		t.Errorf("rig.yaml: %+v, %v", rig, err)
 	}
 	copied, err := config.CopiedSkills(repo, rig)
@@ -333,8 +386,15 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 
 func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "rig.yaml", "profiles: {lin: {os: linux, include: [base]}, lin2: {os: linux, include: [base]}}\n")
-	write(t, root, "base/config.yaml", "link:\n  '~': a\n  ~/a/../..: a\n  /: a\n  ~/../other/x: a\n  /home/me/nvim/../x: a\ngenerate:\n  ~/..: t\n  ~/b/../t: t\n")
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "lin2": {OS: config.Linux, Use: []string{"base"}}},
+		Modules: []rigtest.Module{{
+			Dir:      "base",
+			Link:     rigtest.Paths{{"~", "a"}, {"~/a/../..", "a"}, {"/", "a"}, {"~/../other/x", "a"}, {"/home/me/nvim/../x", "a"}},
+			Generate: rigtest.Paths{{"~/..", "t"}, {"~/b/../t", "t"}},
+		}},
+	})
 	write(t, root, "base/a", "a\n")
 	write(t, root, "base/t", "t\n")
 	_, problems := config.Check(root)
@@ -360,11 +420,20 @@ func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 
 func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "rig.yaml", "profiles: {lin: {os: linux, include: [base, pc]}, mac: {os: mac, include: [base, pc]}}\n")
-	write(t, root, "base/config.yaml", "link: {~/.config/nvim: nvim, ~/\u212a: k}\n")
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base", "pc"}}, "mac": {OS: config.Mac, Use: []string{"base", "pc"}}},
+		Modules: []rigtest.Module{
+			{Dir: "base", Link: rigtest.Paths{{"~/.config/nvim", "nvim"}, {"~/\u212a", "k"}}},
+			{
+				Dir:      "pc",
+				Link:     rigtest.Paths{{"~/.config/nvim/local.lua", "local.lua"}, {"~/.config/nvim/Init.lua", "../base/nvim/Init.lua"}, {"~/\u212a/init.lua", "../base/k/init.lua"}},
+				Generate: rigtest.Paths{{"~/.config/NVIM/gen.lua", "gen.lua"}},
+			},
+		},
+	})
 	write(t, root, "base/k/init.lua", "-- k\n")
 	write(t, root, "base/nvim/Init.lua", "-- init\n")
-	write(t, root, "pc/config.yaml", "link:\n  ~/.config/nvim/local.lua: local.lua\n  ~/.config/nvim/Init.lua: ../base/nvim/Init.lua\n  ~/\u212a/init.lua: ../base/k/init.lua\ngenerate:\n  ~/.config/NVIM/gen.lua: gen.lua\n")
 	write(t, root, "pc/local.lua", "-- local\n")
 	write(t, root, "pc/gen.lua", "-- gen\n")
 	_, problems := config.Check(root)
@@ -374,8 +443,8 @@ func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 	}
 	text := strings.Join(lines, "\n")
 	for _, want := range []string{
-		"config.yaml:2: link: ~/.config/nvim/local.lua: is inside ~/.config/nvim, which links into the repo",
-		"config.yaml:6: generate: ~/.config/NVIM/gen.lua: is inside ~/.config/nvim, which links into the repo",
+		"rig.ts:3: module pc/rig.ts#pc: link: ~/.config/nvim/local.lua: is inside ~/.config/nvim, which links into the repo",
+		"rig.ts:3: module pc/rig.ts#pc: generate: ~/.config/NVIM/gen.lua: is inside ~/.config/nvim, which links into the repo",
 	} {
 		if strings.Count(text, want) != 1 {
 			t.Errorf("want one %q, got:\n%s", want, text)

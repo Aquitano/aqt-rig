@@ -11,12 +11,13 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
 
 func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
 	f := setup(t)
 	other := t.TempDir()
-	f.write(other, "rig.yaml", "profiles: {elsewhere: {os: linux}}\n")
+	f.write(other, "rig.yaml", "")
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\nprofile: elsewhere\n")
 	f.dir = filepath.Join(f.repo, "base")
 	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers\n"
@@ -59,7 +60,7 @@ func TestNewAndInitWithAURLIgnoreTheCurrentFolder(t *testing.T) {
 	f := setup(t)
 	f.dir = f.repo
 	dotfiles := filepath.Join(f.home, ".dotfiles")
-	f.expect(0, "new", "--config", "yaml")
+	f.expect(0, "new")
 	if !config.HasRig(dotfiles) {
 		t.Errorf("new wrote no %s", filepath.Join(dotfiles, "rig.yaml"))
 	}
@@ -78,7 +79,7 @@ func TestInitProfileWithoutANameListsTheProfiles(t *testing.T) {
 	system, _ := config.CurrentOS()
 	f.dir = f.repo
 	f.expect(2, "init", "--profile")
-	want := fmt.Sprintf("error    --profile needs a name; the profiles in %s are:\n           main  %[2]s\n           work  %[2]s\n", filepath.Join(f.repo, "rig.yaml"), system)
+	want := fmt.Sprintf("error    --profile needs a name; the profiles in %s are:\n           main  %[2]s\n           work  %[2]s\n", filepath.Join(f.repo, "rig.ts"), system)
 	if f.err.String() != want {
 		t.Errorf("printed:\n%s\nwant:\n%s", f.err.String(), want)
 	}
@@ -105,15 +106,15 @@ func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
 	f := setup(t)
 	system, _ := config.CurrentOS()
 	other := map[config.OS]config.OS{config.Linux: config.Mac, config.Mac: config.Windows, config.Windows: config.Linux}[system]
-	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
-  main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
-  work: {os: %[1]s, include: [base, work]}
-  away: {os: %[2]s, include: [base]}
-`, system, other))
+	f.setProfiles(map[string]rigtest.Profile{
+		"main": {OS: system, Use: []string{"base"}, Vars: map[string]any{"REGISTRY": "registry.example.test"}},
+		"work": {OS: system, Use: []string{"base", "work"}},
+		"away": {OS: other, Use: []string{"base"}},
+	}, nil)
 
 	f.expect(1, "--repo", f.repo, "init", "--no-timer")
 	want := fmt.Sprintf("error    %s: no profile is the default for %s; the profiles are:\n           away  %s\n           main  %[2]s\n           work  %[2]s\n"+
-		"         run aqt-rig init --profile <name>, or add %[2]s: <name> under default in rig.yaml\n", filepath.Join(f.repo, "rig.yaml"), system, other)
+		"         run aqt-rig init --profile <name>, or add %[2]s: <name> under default in rig.ts\n", filepath.Join(f.repo, "rig.ts"), system, other)
 	if f.err.String() != want {
 		t.Errorf("without a terminal:\n%s\nwant:\n%s", f.err.String(), want)
 	}

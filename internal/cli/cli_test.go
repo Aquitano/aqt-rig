@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
 
 type fixture struct {
@@ -42,6 +44,8 @@ type fixture struct {
 	// ctx ends a run as an interrupt does. Without it, nothing interrupts a run.
 	ctx       context.Context
 	configure func(*cli.System)
+	// config is what the repo's rig.ts declares.
+	config rigtest.Config
 }
 
 func setup(t *testing.T) *fixture {
@@ -51,16 +55,44 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), dir: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, executable: binary}
-	f.write(f.repo, "rig.yaml", fmt.Sprintf(`profiles:
-  main: {os: %[1]s, include: [base], vars: {REGISTRY: registry.example.test}}
-  work: {os: %[1]s, include: [base, work], vars: {REGISTRY: registry.example.test}}
-default: {%[1]s: main}
-`, system))
-	f.write(f.repo, "base/config.yaml", "generate: {~/.npmrc: npmrc.template, ~/.gitconfig: gitconfig.template}\n")
-	f.write(f.repo, "work/config.yaml", "install: [{name: broken, check: 'false', run: 'exit 1'}]\n")
+	f.write(f.repo, "rig.yaml", "")
+	registry := map[string]any{"REGISTRY": "registry.example.test"}
+	f.config = rigtest.Config{
+		Profiles: map[string]rigtest.Profile{
+			"main": {OS: system, Use: []string{"base"}, Vars: registry},
+			"work": {OS: system, Use: []string{"base", "work"}, Vars: registry},
+		},
+		Default: map[config.OS]string{system: "main"},
+		Modules: []rigtest.Module{
+			{Dir: "base", Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}, {"~/.gitconfig", "gitconfig.template"}}},
+			{Dir: "work", Install: []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1"}}},
+		},
+	}
+	rigtest.Write(t, f.repo, f.config)
 	f.write(f.repo, "base/npmrc.template", "registry={{ REGISTRY }}\n")
 	f.write(f.repo, "base/gitconfig.template", "[user]\n  name = {{ user }}\n")
 	return f
+}
+
+// setModule replaces the module of the same folder, or adds it, and writes the config again.
+func (f *fixture) setModule(module rigtest.Module) {
+	f.t.Helper()
+	modules := slices.Clone(f.config.Modules)
+	at := slices.IndexFunc(modules, func(m rigtest.Module) bool { return m.Dir == module.Dir })
+	if at < 0 {
+		modules = append(modules, module)
+	} else {
+		modules[at] = module
+	}
+	f.config.Modules = modules
+	rigtest.Write(f.t, f.repo, f.config)
+}
+
+// setProfiles replaces the profiles and the defaults, and writes the config again.
+func (f *fixture) setProfiles(profiles map[string]rigtest.Profile, defaults map[config.OS]string) {
+	f.t.Helper()
+	f.config.Profiles, f.config.Default = profiles, defaults
+	rigtest.Write(f.t, f.repo, f.config)
 }
 
 func (f *fixture) write(root, path, text string) {
@@ -284,7 +316,11 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 	f.write(f.repo, "base/nvim/init.lua", "init\n")
 	f.write(f.repo, "base/other.lua", "other\n")
 	home := filepath.ToSlash(f.home)
-	f.write(f.repo, "base/config.yaml", "link: {~/nvim: nvim, '"+home+"/nvim/local.lua': other.lua}\ngenerate: {'"+home+"/nvim/gen.conf': npmrc.template}\n")
+	f.setModule(rigtest.Module{
+		Dir:      "base",
+		Link:     rigtest.Paths{{"~/nvim", "nvim"}, {home + "/nvim/local.lua", "other.lua"}},
+		Generate: rigtest.Paths{{home + "/nvim/gen.conf", "npmrc.template"}},
+	})
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
 
 	out := f.expect(1, "apply")
@@ -308,7 +344,11 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 func TestATargetThatHoldsTheRepoIsNeverOfferedForReplacing(t *testing.T) {
 	f := setup(t)
 	f.write(f.repo, "base/other.lua", "other\n")
-	f.write(f.repo, "base/config.yaml", "link: {'"+filepath.ToSlash(f.repo)+"': other.lua}\ngenerate: {'"+filepath.ToSlash(filepath.Dir(f.repo))+"': npmrc.template}\n")
+	f.setModule(rigtest.Module{
+		Dir:      "base",
+		Link:     rigtest.Paths{{filepath.ToSlash(f.repo), "other.lua"}},
+		Generate: rigtest.Paths{{filepath.ToSlash(filepath.Dir(f.repo)), "npmrc.template"}},
+	})
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
 
 	out := f.expect(1, "apply", "--dry-run")

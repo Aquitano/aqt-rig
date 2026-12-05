@@ -26,7 +26,7 @@ func TestTheLockFileIsWhatTheBuildWrites(t *testing.T) {
 	configs := map[string]rigtest.Config{
 		"two profiles and a default": {
 			Profiles: map[string]rigtest.Profile{
-				"main": {OS: config.Linux, Use: []string{"base"}, Vars: map[string]string{"REGISTRY": "registry.example.test", "FLAG": "yes"}},
+				"main": {OS: config.Linux, Use: []string{"base"}, Vars: map[string]any{"REGISTRY": "registry.example.test", "FLAG": "yes", "N": 600000, "ON": true, "NONE": nil}},
 				"work": {OS: config.Linux, Use: []string{"base", "work"}},
 				"mac":  {OS: config.Mac},
 			},
@@ -55,9 +55,6 @@ func TestTheLockFileIsWhatTheBuildWrites(t *testing.T) {
 	for label, c := range configs {
 		t.Run(label, func(t *testing.T) {
 			repo := t.TempDir()
-			if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), []byte("config: ts\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
 			rigtest.Write(t, repo, c)
 			want, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(config.LockFile)))
 			if err != nil {

@@ -18,7 +18,6 @@ import (
 // newOptions are everything new writes differently. The flags and the defaults fill them, and at
 // a terminal the form asks for the rest.
 type newOptions struct {
-	format         config.Format
 	secrets        secretsSource
 	onePasswordRef string
 	// agents get the shared skills, as names of agentChoices.
@@ -50,8 +49,8 @@ var agentChoices = []agentChoice{
 
 func defaultNewOptions(release string) newOptions {
 	return newOptions{
-		format: config.TypeScript, secrets: secretsSOPS,
-		agents: []string{"claude", "agents"}, prePush: true, release: release,
+		secrets: secretsSOPS,
+		agents:  []string{"claude", "agents"}, prePush: true, release: release,
 	}
 }
 
@@ -67,9 +66,9 @@ func releaseVersion(described string) string {
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
-	format, secrets, onePasswordRef string
-	agents                          []string
-	prePush, workflow, yes          bool
+	secrets, onePasswordRef string
+	agents                  []string
+	prePush, workflow, yes  bool
 }
 
 func newCommand(sys *System, g *globals) *cobra.Command {
@@ -99,9 +98,6 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 				if err := askForm(cmd.Context(), sys, &o, cmd.Flags().Changed); err != nil {
 					return fail(ExitFailed, err)
 				}
-				if err := o.together(cmd.Flags().Changed); err != nil {
-					return fail(ExitUsage, err)
-				}
 			}
 			if o.secrets == secretsOnePassword {
 				if _, err := secrets.OnePasswordReference(o.onePasswordRef); err != nil {
@@ -123,11 +119,10 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&f.format, "config", "", "write the profiles in ts or yaml (default ts)")
 	flags.StringVar(&f.secrets, "secrets", "", "where shared secrets come from, sops, 1password or none (default sops)")
 	flags.StringVar(&f.onePasswordRef, "onepassword-probe", "", "existing op://vault/item/field to check when connecting; never a secret value")
 	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents, opencode and codex (default claude,agents)")
-	flags.BoolVar(&f.prePush, "pre-push", true, "for ts: a git hook that refuses a push whose rig.ts does not build")
+	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
 	return cmd
@@ -137,9 +132,6 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error) {
 	o := defaultNewOptions(release)
 	given := cmd.Flags().Changed
-	if err := choose(&o.format, f.format, config.TypeScript, config.YAML); err != nil {
-		return o, fmt.Errorf("--config: %w", err)
-	}
 	if err := choose(&o.secrets, f.secrets, secretsSOPS, secretsOnePassword, secretsNone); err != nil {
 		return o, fmt.Errorf("--secrets: %w", err)
 	}
@@ -154,18 +146,10 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 		}
 	}
 	o.prePush, o.workflow = f.prePush, f.workflow
-	return o, o.together(given)
-}
-
-// together refuses flags that do not go with the other choices.
-func (o newOptions) together(given func(flag string) bool) error {
-	if given("pre-push") && o.format != config.TypeScript {
-		return errors.New("--pre-push is for --config ts")
-	}
 	if o.workflow && o.release == "" {
-		return errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")
+		return o, errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")
 	}
-	return nil
+	return o, nil
 }
 
 // choose sets choice to value when it is one of the options, and leaves the default for "".

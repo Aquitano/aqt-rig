@@ -26,11 +26,11 @@ type Config struct {
 	Modules  []Module
 }
 
-// Profile uses modules by their Dir.
+// Profile uses modules by their Dir. Vars hold what JSON holds: text, numbers, booleans, null.
 type Profile struct {
 	OS   config.OS
 	Use  []string
-	Vars map[string]string
+	Vars map[string]any
 }
 
 // Module is written to Dir/rig.ts as an export named after the last folder of Dir. Use names
@@ -65,55 +65,44 @@ type Agent struct {
 }
 
 // Write writes rig.ts, the modules and .rig/rig.lock.yaml into repo, and keeps .rig/ out of git.
-func Write(t testing.TB, repo string, c Config) {
-	t.Helper()
+func Write(tb testing.TB, repo string, c Config) {
+	tb.Helper()
 	files, lock, err := Files(c)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	for name, data := range files {
-		write(t, repo, name, data)
+		write(tb, repo, name, data)
 	}
-	write(t, repo, config.LockFile, lock)
+	write(tb, repo, config.LockFile, lock)
 	ignore, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
 	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	if !slices.Contains(strings.Fields(string(ignore)), ".rig/") {
-		write(t, repo, ".gitignore", append(ignore, ".rig/\n"...))
+		write(tb, repo, ".gitignore", append(ignore, ".rig/\n"...))
 	}
 }
 
-func write(t testing.TB, repo, name string, data []byte) {
-	t.Helper()
+func write(tb testing.TB, repo, name string, data []byte) {
+	tb.Helper()
 	file := filepath.Join(repo, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		t.Fatal(err)
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		tb.Fatal(err)
 	}
-	if err := os.WriteFile(file, data, 0o644); err != nil {
-		t.Fatal(err)
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		tb.Fatal(err)
 	}
 }
 
 // Files are the TypeScript files of c by slash path, and the lock file aqt-rig build writes
 // from them.
 func Files(c Config) (map[string][]byte, []byte, error) {
-	modules := map[string]Module{}
-	for _, m := range c.Modules {
-		modules[m.Dir] = m
-	}
-	for _, m := range c.Modules {
-		for _, used := range m.Use {
-			if _, ok := modules[used]; !ok {
-				return nil, nil, fmt.Errorf("module %s uses %s, which is no module", m.Dir, used)
-			}
-		}
-	}
 	files := map[string][]byte{config.EntryFile: entry(c)}
 	for _, m := range c.Modules {
 		files[file(m.Dir)] = moduleFile(m)
 	}
-	evaluated, err := evaluate(c, modules)
+	evaluated, err := Evaluated(c)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -254,45 +243,31 @@ func js(value any) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// evaluate is the JSON rig.ts evaluates to: each profile with the modules it uses flattened
+// Evaluated is the JSON rig.ts evaluates to: each profile with the modules it uses flattened
 // depth first, each once and after the modules it uses, and only the modules a profile reaches.
-func evaluate(c Config, modules map[string]Module) ([]byte, error) {
+func Evaluated(c Config) ([]byte, error) {
+	modules := map[string]Module{}
+	for _, m := range c.Modules {
+		modules[m.Dir] = m
+	}
+	for _, m := range c.Modules {
+		for _, used := range m.Use {
+			if _, ok := modules[used]; !ok {
+				return nil, fmt.Errorf("module %s uses %s, which is no module", m.Dir, used)
+			}
+		}
+	}
 	profiles := map[string]any{}
 	reached := map[string]any{}
 	for profileName, p := range c.Profiles {
-		include := []string{}
-		done := map[string]bool{}
-		var visit func(dir string) error
-		visit = func(dir string) error {
-			m, ok := modules[dir]
-			if !ok {
-				return fmt.Errorf("profile %s uses %s, which is no module", profileName, dir)
-			}
-			if done[dir] {
-				return nil
-			}
-			done[dir] = true
-			for _, used := range m.Use {
-				if err := visit(used); err != nil {
-					return err
-				}
-			}
-			include = append(include, name(dir))
-			body := map[string]json.RawMessage{"dir": json.RawMessage(js(dir))}
-			for _, f := range spec(m) {
-				key := f.key
-				if key == "afterLink" {
-					key = "after-link"
-				}
-				body[key] = json.RawMessage(f.value)
-			}
-			reached[name(dir)] = body
-			return nil
+		order, err := flatten(modules, p.Use, map[string]bool{})
+		if err != nil {
+			return nil, fmt.Errorf("profile %s: %w", profileName, err)
 		}
-		for _, dir := range p.Use {
-			if err := visit(dir); err != nil {
-				return nil, err
-			}
+		include := []string{}
+		for _, m := range order {
+			include = append(include, name(m.Dir))
+			reached[name(m.Dir)] = locked(m)
 		}
 		profile := map[string]any{"os": p.OS, "include": include}
 		if p.Vars != nil {
@@ -308,4 +283,38 @@ func evaluate(c Config, modules map[string]Module) ([]byte, error) {
 		result["skills"] = c.Skills
 	}
 	return []byte(js(result)), nil
+}
+
+// flatten is the modules dirs use, depth first, each after the modules it uses and only once.
+func flatten(modules map[string]Module, dirs []string, done map[string]bool) ([]Module, error) {
+	var order []Module
+	for _, dir := range dirs {
+		m, ok := modules[dir]
+		if !ok {
+			return nil, fmt.Errorf("uses %s, which is no module", dir)
+		}
+		if done[dir] {
+			continue
+		}
+		done[dir] = true
+		used, err := flatten(modules, m.Use, done)
+		if err != nil {
+			return nil, err
+		}
+		order = append(append(order, used...), m)
+	}
+	return order, nil
+}
+
+// locked is a module as the lock file holds it, with the folder it is in.
+func locked(m Module) map[string]json.RawMessage {
+	body := map[string]json.RawMessage{"dir": json.RawMessage(js(m.Dir))}
+	for _, f := range spec(m) {
+		key := f.key
+		if key == "afterLink" {
+			key = "after-link"
+		}
+		body[key] = json.RawMessage(f.value)
+	}
+	return body
 }

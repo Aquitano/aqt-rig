@@ -11,7 +11,7 @@ func TestFindRepoTakesTheFirstSourceThatApplies(t *testing.T) {
 	home := t.TempDir()
 	repoAt := func(name string) string {
 		dir := filepath.Join(home, name)
-		write(t, dir, "rig.yaml", rigProfiles)
+		write(t, dir, "rig.yaml", "")
 		return dir
 	}
 	flag, env, here, remembered, dotfiles := repoAt("flag"), repoAt("env"), repoAt("here"), repoAt("remembered"), repoAt(".dotfiles")

@@ -21,10 +21,10 @@ import (
 )
 
 const (
-	// EntryFile is the TypeScript a repo with config: ts writes its profiles in.
+	// EntryFile is the TypeScript a repo writes its profiles in.
 	EntryFile = "rig.ts"
-	// LockFile is the slash path of what rig.ts generates: the profiles and modules in the format
-	// of rig.yaml, which every command reads instead of running rig.ts. Git ignores it, and each
+	// LockFile is the slash path of what rig.ts generates: the profiles and modules as YAML,
+	// which every command reads instead of running rig.ts. Git ignores it, and each
 	// machine builds its own.
 	LockFile = ".rig/rig.lock.yaml"
 	// LockFormat is the format of the lock file. The aqt-rig that reads a lock file also built
@@ -70,7 +70,7 @@ type generatedBlock struct {
 	output  string
 }
 
-// CheckLock says whether a TypeScript repo's lock file is fresh. It reads only files, so it runs
+// CheckLock says whether the repo's lock file is fresh. It reads only files, so it runs
 // no JavaScript.
 func CheckLock(repo string) (LockStatus, error) {
 	status, _, err := checkLock(repo)
@@ -90,9 +90,6 @@ func ReadInput(repo, file string) ([]byte, error) {
 // checkLock is CheckLock that also returns the bytes it checked, so a reader parses exactly
 // those.
 func checkLock(repo string) (LockStatus, []byte, error) {
-	if _, err := LoadRig(repo); err != nil {
-		return LockStatus{}, nil, err
-	}
 	data, err := readSource(filepath.Join(repo, filepath.FromSlash(LockFile)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return LockStatus{State: LockMissing, Why: "it does not exist"}, nil, nil
@@ -206,14 +203,9 @@ func readLock(repo string, list *Errors) mapping {
 	return top
 }
 
-// LockInputs are the files a TypeScript repo's plan comes from besides the templates: rig.ts,
-// what it imports, and the lock file. They are nil for a YAML repo or a lock file that cannot be
-// read.
+// LockInputs are the files a plan comes from besides rig.yaml and the templates: rig.ts, what it
+// imports, and the lock file. They are nil for a lock file that cannot be read.
 func LockInputs(repo string) []string {
-	rig, err := LoadRig(repo)
-	if err != nil || rig.Config != TypeScript {
-		return nil
-	}
 	status, err := CheckLock(repo)
 	if err != nil {
 		return nil

@@ -540,13 +540,9 @@ func (r *run) apply() error {
 	return err
 }
 
-// lockNotFresh says why a TypeScript repo needs apply although nothing else changed: its lock
-// file is missing, stale or edited, and only apply builds it. It is "" otherwise.
+// lockNotFresh says why the repo needs apply although nothing else changed: its lock file is
+// missing, stale or edited, and only apply builds it. It is "" otherwise.
 func lockNotFresh(repo string) string {
-	rig, err := config.LoadRig(repo)
-	if err != nil || rig.Config != config.TypeScript {
-		return ""
-	}
 	status, err := config.CheckLock(repo)
 	if err != nil || status.State == config.LockFresh {
 		return ""
@@ -657,7 +653,7 @@ func (r *run) ensureHook() error {
 	if err != nil {
 		return nil //nolint:nilerr // Push and apply report a rig.yaml that does not load.
 	}
-	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, hook.Wanted(rig))
+	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, rig.Hooks.PrePush)
 	switch {
 	case err != nil:
 		r.print(apply.Warn, "hook", err.Error())
