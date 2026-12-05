@@ -33,8 +33,31 @@ const (
 	Node    Tool = "node"
 )
 
-// DownloadHint is the next step for a pinned tool this machine lacks.
-const DownloadHint = "aqt-rig init --install-tools=auto downloads one"
+// InstallHint is how to get a pinned tool this machine lacks: init downloads it when the repo
+// needs it and the tool has a release for this machine. Otherwise there is no hint to give.
+func (t Tools) InstallHint(tool Tool) string {
+	return installHint(tool, t.needs(tool), Downloads(HostOS(), runtime.GOARCH))
+}
+
+func installHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
+	if _, ok := downloads[tool]; !needed || !ok {
+		return ""
+	}
+	return "aqt-rig init --install-tools=auto downloads one"
+}
+
+// needs follows the rule init uses to decide which tools to offer.
+func (t Tools) needs(tool Tool) bool {
+	switch tool {
+	case Varlock:
+		return t.HasSchema()
+	case Sops:
+		return t.UsesSops()
+	case Node:
+		return false
+	}
+	return false
+}
 
 // Packing is how a release asset holds its binary.
 type Packing int

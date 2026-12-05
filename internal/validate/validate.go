@@ -89,7 +89,7 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 	if loaded.NoSchema {
 		return []string{}, nil
 	}
-	if r.unread(tools.Repo, loaded.Unread) {
+	if r.unread(tools, loaded.Unread) {
 		return nil, nil
 	}
 	var list config.Errors
@@ -109,16 +109,19 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 }
 
 // unread notes why Varlock gave no values, and says whether it gave none.
-func (r *Report) unread(repo string, why error) bool {
+func (r *Report) unread(tools secrets.Tools, why error) bool {
 	switch {
 	case why == nil:
 		return false
 	case errors.Is(why, command.ErrNotFound):
-		r.Unchecked = "varlock is not on the tool path, so the values and the variables templates use went unchecked; " + secrets.DownloadHint
+		r.Unchecked = "varlock is not on the tool path, so the values and the variables templates use went unchecked"
+		if hint := tools.InstallHint(secrets.Varlock); hint != "" {
+			r.Unchecked += "; " + hint
+		}
 	case errors.Is(why, secrets.ErrNoMiseVersion):
-		r.Unchecked = "mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; " + secrets.DownloadHint + ", or pin a version with mise use, globally with -g or in a mise file in the repo"
+		r.Unchecked = "mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; " + secrets.OrPin(tools.InstallHint(secrets.Varlock), "with mise use, globally with -g or in a mise file in the repo")
 	default:
-		r.add(repo, config.Errors{{Path: filepath.Join(repo, secrets.Schema), Message: why.Error()}})
+		r.add(tools.Repo, config.Errors{{Path: filepath.Join(tools.Repo, secrets.Schema), Message: why.Error()}})
 	}
 	return true
 }

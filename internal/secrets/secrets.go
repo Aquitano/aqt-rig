@@ -205,7 +205,11 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 		program, _ = t.find(ctx, name, path)
 	}
 	if program == "" {
-		return nil, "", fmt.Errorf("%s is not on the tool path: %w; %s", name, command.ErrNotFound, DownloadHint)
+		err := fmt.Errorf("%s is not on the tool path: %w", name, command.ErrNotFound)
+		if hint := t.InstallHint(Tool(name)); hint != "" {
+			err = fmt.Errorf("%w; %s", err, hint)
+		}
+		return nil, "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

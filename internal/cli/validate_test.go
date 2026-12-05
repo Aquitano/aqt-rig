@@ -5,11 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
@@ -130,6 +132,10 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 	f.run("--repo", f.repo, "validate")
 	if strings.Contains(f.out.String(), "GIT_EMAIL") || !strings.Contains(f.err.String(), "varlock is not on the tool path") {
 		t.Errorf("printed:\n%s\nstderr: %s", f.out.String(), f.err.String())
+	}
+	_, downloadable := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Varlock]
+	if hinted := strings.Contains(f.err.String(), "aqt-rig init --install-tools=auto downloads one"); hinted != downloadable {
+		t.Errorf("hint shown: %t, Varlock download for this machine: %t; stderr: %s", hinted, downloadable, f.err.String())
 	}
 }
 

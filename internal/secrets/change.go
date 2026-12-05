@@ -49,7 +49,7 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Config == nil {
-		return Loaded{}, noJSON(stderr, runErr)
+		return Loaded{}, noJSON(stderr, runErr, t.InstallHint(Varlock))
 	}
 	loaded := Loaded{
 		Names:      slices.Sorted(maps.Keys(doc.Config)),
