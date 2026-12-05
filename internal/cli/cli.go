@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -143,8 +144,8 @@ func newRoot(sys *System) *cobra.Command {
 	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
 	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
-	root.PersistentPreRunE = func(*cobra.Command, []string) error {
-		return g.applyHome(sys)
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		return g.applyHome(cmd, sys)
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
@@ -161,7 +162,21 @@ type machine struct {
 	os      config.OS
 }
 
-func (g *globals) applyHome(sys *System) error {
+// applyHome refuses --home and --repo as wrong usage when the parser gave them no folder, then
+// sets the home --home names.
+func (g *globals) applyHome(cmd *cobra.Command, sys *System) error {
+	for _, name := range []string{"home", "repo"} {
+		flag := cmd.Flag(name)
+		if !flag.Changed {
+			continue
+		}
+		if flag.Value.String() == "" {
+			return fmt.Errorf("--%s needs a folder", name)
+		}
+		if other, ok := otherFlag(cmd, flag.Value.String()); ok {
+			return fmt.Errorf("--%s needs a folder, and got %s, which is another flag", name, other)
+		}
+	}
 	if g.home == "" {
 		return nil
 	}
@@ -171,6 +186,16 @@ func (g *globals) applyHome(sys *System) error {
 	}
 	sys.Home = home
 	return nil
+}
+
+// otherFlag is the flag value starts with when that is one of cmd's flags. pflag takes the token
+// after a flag as its value even when it is another flag.
+func otherFlag(cmd *cobra.Command, value string) (string, bool) {
+	name, _, _ := strings.Cut(value, "=")
+	if !strings.HasPrefix(name, "--") {
+		return name, false
+	}
+	return name, cmd.Flag(name[2:]) != nil
 }
 
 // repoPath is the repo foundRepo picks, with machine.yaml as rememberedFor reads it for that repo.

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
@@ -141,5 +143,30 @@ func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
 	f.expect(1, "init", remote, "--no-timer")
 	if got, _ := config.LoadMachine(f.home); got.Profile != "work" || !strings.Contains(f.out.String(), "step     broken: failed") {
 		t.Errorf("init <git-url> into the remembered checkout chose %q:\n%s", got.Profile, f.out.String())
+	}
+}
+
+func TestAFolderFlagWithoutAFolderIsWrongUsageAndTouchesNothing(t *testing.T) {
+	f := setup(t)
+	f.dir = f.repo
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--home", "", "apply"}, "--home needs a folder"},
+		{[]string{"--home=", "apply"}, "--home needs a folder"},
+		{[]string{"--repo", "", "apply"}, "--repo needs a folder"},
+		{[]string{"apply", "--home", "--dry-run"}, "--home needs a folder, and got --dry-run, which is another flag"},
+		{[]string{"apply", "--repo", "--dry-run"}, "--repo needs a folder, and got --dry-run, which is another flag"},
+	} {
+		if f.expect(2, c.args...); f.err.String() != "error    "+c.want+"\n" {
+			t.Errorf("%q printed:\n%s", c.args, f.err.String())
+		}
+	}
+	if _, err := os.Stat(state.Open(f.home).Dir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused command kept state in the home: %v", err)
+	}
+	if _, err := os.Stat("--dry-run"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("--home took --dry-run as a folder: %v", err)
 	}
 }
