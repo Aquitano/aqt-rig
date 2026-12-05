@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -96,10 +97,6 @@ func Run(ctx context.Context, args []string, sys System) int {
 	if code, child := rigts.Child(args, sys.Stdout, sys.Stderr); child {
 		return code
 	}
-	if err := folderFlags(args); err != nil {
-		newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
-		return ExitUsage
-	}
 	root := newRoot(&sys)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
@@ -117,6 +114,12 @@ func Run(ctx context.Context, args []string, sys System) int {
 			newPrinter(sys.Stderr, false).line(apply.Fail, "error", exit.err.Error())
 		}
 		return exit.code
+	}
+	var invalid *pflag.InvalidValueError
+	if errors.As(err, &invalid) {
+		if _, folder := invalid.GetFlag().Value.(folderFlag); folder {
+			err = invalid.Unwrap()
+		}
 	}
 	newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
 	return ExitUsage
@@ -145,8 +148,8 @@ func newRoot(sys *System) *cobra.Command {
 	root.SetIn(sys.Stdin)
 	root.SetOut(sys.Stdout)
 	root.SetErr(sys.Stderr)
-	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
-	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
+	root.PersistentFlags().Var(folderFlag{"repo", &g.repo}, "repo", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
+	root.PersistentFlags().Var(folderFlag{"home", &g.home}, "home", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
 		return g.applyHome(sys)
@@ -166,22 +169,26 @@ type machine struct {
 	os      config.OS
 }
 
-// folderFlags refuses each --home and --repo in args that names no folder: one without a value
-// or with an empty one, or one followed by an argument that starts with -, which pflag would take
-// as the folder even when it is another flag. It reads the arguments before cobra does, so a later
-// occurrence, --help or --version cannot hide a refused one.
-func folderFlags(args []string) error {
-	for i := 0; i < len(args) && args[i] != "--"; i++ {
-		switch name, value, joined := strings.Cut(args[i], "="); {
-		case name != "--home" && name != "--repo", joined && value != "":
-		case joined, i+1 == len(args), args[i+1] == "":
-			return fmt.Errorf("%s needs a folder", name)
-		case strings.HasPrefix(args[i+1], "-"):
-			return fmt.Errorf("%s needs a folder, and got %s, which reads as a flag; write %[1]s=%[2]s for a folder of that name", name, args[i+1])
-		default:
-			i++
-		}
+// folderFlag is the value of --home or --repo. pflag takes the argument after a flag as its value
+// even when that is another flag, as in apply --home --dry-run, so Set refuses any value that
+// starts with -. It runs for every occurrence, before cobra acts on --help or --version.
+type folderFlag struct {
+	name   string
+	folder *string
+}
+
+func (f folderFlag) String() string { return *f.folder }
+
+func (f folderFlag) Type() string { return "string" }
+
+func (f folderFlag) Set(value string) error {
+	switch {
+	case value == "":
+		return fmt.Errorf("--%s needs a folder", f.name)
+	case strings.HasPrefix(value, "-"):
+		return fmt.Errorf("--%s needs a folder, and got %s, which reads as a flag; write ./%[2]s for a folder of that name", f.name, value)
 	}
+	*f.folder = value
 	return nil
 }
 

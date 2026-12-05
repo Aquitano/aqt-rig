@@ -156,19 +156,23 @@ func TestAFolderFlagWithoutAFolderIsWrongUsageAndTouchesNothing(t *testing.T) {
 		{[]string{"--home", "", "apply"}, "--home needs a folder"},
 		{[]string{"--home=", "apply"}, "--home needs a folder"},
 		{[]string{"--repo", "", "apply"}, "--repo needs a folder"},
-		{[]string{"apply", "--home"}, "--home needs a folder"},
+		{[]string{"apply", "--home"}, "flag needs an argument: --home"},
 		{[]string{"apply", "--home=", "--help"}, "--home needs a folder"},
 		{[]string{"--repo=", "--version"}, "--repo needs a folder"},
 		{[]string{"init", "--repo=", "--repo", f.repo, "--profile"}, "--repo needs a folder"},
-		{[]string{"apply", "--repo", "--dry-run", "--repo", f.repo}, "--repo needs a folder, and got --dry-run, which reads as a flag; write --repo=--dry-run for a folder of that name"},
-		{[]string{"apply", "--home", "--dry-run"}, "--home needs a folder, and got --dry-run, which reads as a flag; write --home=--dry-run for a folder of that name"},
-		{[]string{"apply", "--home", "-h"}, "--home needs a folder, and got -h, which reads as a flag; write --home=-h for a folder of that name"},
-		{[]string{"apply", "--home", "--version"}, "--home needs a folder, and got --version, which reads as a flag; write --home=--version for a folder of that name"},
-		{[]string{"apply", "--home", "--"}, "--home needs a folder, and got --, which reads as a flag; write --home=-- for a folder of that name"},
+		{[]string{"apply", "--repo", "--dry-run", "--repo", f.repo}, "--repo needs a folder, and got --dry-run, which reads as a flag; write ./--dry-run for a folder of that name"},
+		{[]string{"apply", "--home", "--dry-run"}, "--home needs a folder, and got --dry-run, which reads as a flag; write ./--dry-run for a folder of that name"},
+		{[]string{"apply", "--home", "-h"}, "--home needs a folder, and got -h, which reads as a flag; write ./-h for a folder of that name"},
+		{[]string{"apply", "--home", "--version"}, "--home needs a folder, and got --version, which reads as a flag; write ./--version for a folder of that name"},
+		{[]string{"apply", "--overwrite", "--", "--home=", "--repo=", "--dry-run"}, "--home needs a folder"},
+		{[]string{"apply", "--home", "--"}, "--home needs a folder, and got --, which reads as a flag; write ./-- for a folder of that name"},
 	} {
 		if f.expect(2, c.args...); f.err.String() != "error    "+c.want+"\n" {
 			t.Errorf("%q printed:\n%s", c.args, f.err.String())
 		}
+	}
+	if out := f.expect(0, "apply", "--overwrite", "--home", "--help"); !strings.Contains(out, "Usage:") {
+		t.Errorf("--home as the value of --overwrite, then --help, printed:\n%s", out)
 	}
 	for _, home := range []string{f.home, "--dry-run", "-h", "--version", "--"} {
 		if _, err := os.Stat(state.Open(home).Dir()); !errors.Is(err, os.ErrNotExist) {
