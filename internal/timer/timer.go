@@ -21,6 +21,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
@@ -94,12 +95,12 @@ type Scheduler struct {
 
 var (
 	validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	validID   = regexp.MustCompile(`^[0-9a-f]{8}$`)
+	validID   = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
 
 // New returns the scheduler of host, which names its job name-sync. The job of a home that is not
-// the user's own is name-sync-<id>, with the id the first On stores in that home's state folder,
-// so every spelling of the folder reads the same id and distinct folders never share one.
+// the user's own is name-sync-<id>, with a random id the first On stores in that home's state
+// folder, so every spelling of the folder reads the same id. On Linux such a home has no job.
 func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q cannot name a scheduled job: use letters, digits, dots, dashes and underscores", name)
@@ -121,7 +122,13 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 		return nil, fmt.Errorf("no scheduler for %s", host.OS)
 	}
 	s := &Scheduler{job: name + "-sync", base: name + "-sync", backend: b, linger: linger}
-	if !host.OtherHome {
+	switch {
+	case !host.OtherHome:
+		return s, nil
+	case host.OS == config.Linux:
+		// systemd loads user units only from the user's own home, so another home has no job,
+		// whatever id a copy of it carries.
+		s.job = ""
 		return s, nil
 	}
 	s.idFile = filepath.Join(host.StateDir, "timer", "job-id")
@@ -158,29 +165,16 @@ func (s *Scheduler) Job() string {
 }
 
 // nameJob gives another home's job a random id and stores it before anything is scheduled under
-// it. The file appears with its content in one step, so of two first runs at once the later one
-// reads the id the earlier one stored.
-func (s *Scheduler) nameJob() error {
-	random := make([]byte, 4)
-	if _, err := rand.Read(random); err != nil {
-		return err
-	}
-	id := hex.EncodeToString(random)
-	if err := os.MkdirAll(filepath.Dir(s.idFile), 0o700); err != nil {
-		return err
-	}
-	draft, err := os.CreateTemp(filepath.Dir(s.idFile), "job-id-*")
+// it. It holds a lock while it reads and writes, so two first runs at once agree on one id.
+func (s *Scheduler) nameJob() (err error) {
+	held, err := lock.Wait(s.idFile + ".lock")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(draft.Name()) }()
-	_, err = draft.WriteString(id + "\n")
-	if err := errors.Join(err, draft.Close()); err != nil {
-		return err
-	}
-	err = os.Link(draft.Name(), s.idFile)
-	if errors.Is(err, fs.ErrExist) {
-		id, err = readJobID(s.idFile)
+	defer func() { err = errors.Join(err, held.Release()) }()
+	id, err := readJobID(s.idFile)
+	if err == nil && id == "" {
+		id, err = storeNewJobID(s.idFile)
 	}
 	if err != nil {
 		return err
@@ -189,9 +183,32 @@ func (s *Scheduler) nameJob() error {
 	return nil
 }
 
+// storeNewJobID writes 16 random hex digits to path through a temporary file, so a reader never
+// sees half of them.
+func storeNewJobID(path string) (string, error) {
+	random := make([]byte, 8)
+	if _, err := rand.Read(random); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(random)
+	draft, err := os.CreateTemp(filepath.Dir(path), "job-id-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(draft.Name()) }()
+	_, err = draft.WriteString(id + "\n")
+	if err := errors.Join(err, draft.Close()); err != nil {
+		return "", err
+	}
+	return id, os.Rename(draft.Name(), path)
+}
+
 // On writes the job's definition and registers it, replacing a loaded version, so the
 // scheduler runs what the files say however an earlier On ended.
 func (s *Scheduler) On(ctx context.Context, spec Spec) error {
+	if s.job == "" && s.idFile == "" {
+		return errors.New("systemd runs no timer for a home that is not your own")
+	}
 	if s.job == "" {
 		if err := s.nameJob(); err != nil {
 			return err

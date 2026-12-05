@@ -42,7 +42,7 @@ func newFakeMachine() *fakeMachine {
 	return &fakeMachine{loaded: map[string]bool{}, tools: []string{"{}"}}
 }
 
-var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-sync(-[0-9a-f]{8})?`)
+var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-sync(-[0-9a-f]{16})?`)
 
 // mutating are the words of the scheduler commands that load and unload a job.
 var loads, unloads = []string{"enable", "bootstrap", "/Create"}, []string{"disable", "bootout", "/Delete"}
@@ -284,8 +284,9 @@ func TestOnLinuxAnotherHomeGetsNoTimer(t *testing.T) {
 	f.machine = newFakeMachine()
 	f.lingerDir = t.TempDir()
 	other := t.TempDir()
+	f.write(state.Open(other).Dir(), "timer/job-id", "0123456789abcdef\n")
 	f.expect(2, "--home", other, "--repo", filepath.Join(other, "missing"), "timer", "on")
-	if out := f.expect(0, "--home", other, "--repo", f.repo, "status"); !strings.Contains(out, "timer     off: systemd runs no timer for a home that is not your own\n") || strings.Contains(out, "loginctl") {
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "status"); !strings.Contains(out, "timer     off: systemd runs no timer for a home that is not your own\n") || strings.Contains(out, "loginctl") || len(f.machine.ran) > 0 {
 		t.Errorf("status of the other home:\n%s", out)
 	}
 	f.expect(2, "--home", other, "--repo", f.repo, "init")
