@@ -56,7 +56,7 @@ func prepareTools(ctx context.Context, sys *System, p printer, repo string, exte
 			needed = append(needed, secrets.Node)
 		}
 	}
-	missing, err := installTools(ctx, sys, p, tools, policy, needed)
+	missing, err := installTools(ctx, sys, p, tools, policy, needed, "run this init again with --install-tools=auto to download")
 	if err != nil {
 		return managed, err
 	}
@@ -111,8 +111,8 @@ func offerOnePassword(ctx context.Context, sys *System, p printer, tools secrets
 
 // installTools installs the tools the policy allows, and returns those still missing. A tool
 // with no download for this platform, or that fails to install, is a warning, so init goes on to
-// apply.
-func installTools(ctx context.Context, sys *System, p printer, tools secrets.Tools, policy toolInstall, needed []secrets.Tool) ([]secrets.Tool, error) {
+// apply. retry says how to download what the policy left out.
+func installTools(ctx context.Context, sys *System, p printer, tools secrets.Tools, policy toolInstall, needed []secrets.Tool, retry string) ([]secrets.Tool, error) {
 	var offered, missing []secrets.Tool
 	var size int64
 	for _, tool := range needed {
@@ -149,7 +149,7 @@ func installTools(ctx context.Context, sys *System, p printer, tools secrets.Too
 	case installNever:
 	}
 	if !install {
-		p.line(apply.Warn, "tools", listed+" not found; run aqt-rig init --install-tools=auto to download")
+		p.line(apply.Warn, "tools", listed+" not found; "+retry)
 		return append(missing, offered...), nil
 	}
 	for _, tool := range offered {
@@ -195,7 +195,7 @@ func secretConnectCommand(sys *System, g *globals) *cobra.Command {
 			if !tools.HasVarlock(cmd.Context(), true) {
 				needed = []secrets.Tool{secrets.Varlock}
 			}
-			missing, err := installTools(cmd.Context(), sys, p, tools, installAsk, needed)
+			missing, err := installTools(cmd.Context(), sys, p, tools, installAsk, needed, "run this secret connect again at a terminal, without --stdin, to download")
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

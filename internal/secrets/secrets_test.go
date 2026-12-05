@@ -389,3 +389,34 @@ func TestAOnePasswordRepoNeverRunsAVarlockShim(t *testing.T) {
 		t.Error("the Varlock shim ran")
 	}
 }
+
+func TestAMiseShimForSopsWithoutAVersionSaysHowToGetOne(t *testing.T) {
+	tools := newTools(t)
+	write(t, filepath.Join(tools.Repo, secrets.File), "{}\n")
+	bin := t.TempDir()
+	stderr := filepath.Join(bin, "sops.err")
+	write(t, stderr, "mise ERROR No version is set for shim: sops\nmise ERROR Version: 2026.9.18\n")
+	// It answers --version, so a working sops elsewhere on the tool path is never picked over it.
+	path, text := filepath.Join(bin, "sops"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'sops 3.13.3'; exit 0; fi\n/bin/cat '"+stderr+"' >&2\nexit 1\n"
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", "@echo off\r\nif \"%~1\"==\"--version\" (echo sops 3.13.3& exit /b 0)\r\ntype \""+stderr+"\" 1>&2\r\nexit /b 1\r\n"
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tools.Getenv = func(name string) string {
+		if name == "PATH" {
+			return bin
+		}
+		return os.Getenv(name)
+	}
+	_, err := tools.Decrypt(t.Context())
+	_, downloadable := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Sops]
+	if err == nil || strings.Contains(err.Error(), "aqt-rig init downloads one when it sets up this checkout, or ") != downloadable {
+		t.Errorf("Decrypt with a sops download for this machine %t: %v", downloadable, err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "mise has no version of sops for this folder; ") ||
+		!strings.HasSuffix(err.Error(), "pin a version in a mise file the profile links") || strings.Contains(err.Error(), "Version: 2026") {
+		t.Errorf("Decrypt: %v", err)
+	}
+}

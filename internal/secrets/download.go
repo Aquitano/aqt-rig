@@ -33,6 +33,52 @@ const (
 	Node    Tool = "node"
 )
 
+// InstallHint is how to get a pinned tool this machine lacks: init downloads it when the repo
+// needs it and the tool has a release for this machine. Otherwise there is no hint to give.
+func (t Tools) InstallHint(tool Tool) string {
+	return installHint(tool, t.needs(tool), Downloads(HostOS(), runtime.GOARCH))
+}
+
+func installHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
+	if _, ok := downloads[tool]; !needed || !ok {
+		return ""
+	}
+	// Not a command to copy: --repo and --home would have to come along, or init would set up
+	// another checkout or the real home.
+	return "aqt-rig init downloads one when it sets up this checkout"
+}
+
+// MissingHint is how to get a pinned tool that is not on the tool path at all: init's download
+// where there is one, and otherwise another way to put it there.
+func (t Tools) MissingHint(tool Tool) string {
+	_, managed, _ := LoadOnePassword(t.Repo)
+	return missingHint(tool, t.needs(tool), managed, Downloads(HostOS(), runtime.GOARCH))
+}
+
+func missingHint(tool Tool, needed, onePassword bool, downloads map[Tool]Asset) string {
+	switch hint := installHint(tool, needed, downloads); {
+	case hint != "" || !needed:
+		return hint
+	case tool == Varlock && onePassword:
+		return "aqt-rig has no download of varlock for this machine, so put varlock " + varlockVersion + " itself on the tool path; the 1Password preset passes over a mise shim and any other version"
+	default:
+		return "aqt-rig has no download of " + string(tool) + " for this machine, so install one on the tool path, for example with mise"
+	}
+}
+
+// needs follows the rule init uses to decide which tools to offer.
+func (t Tools) needs(tool Tool) bool {
+	switch tool {
+	case Varlock:
+		return t.HasSchema()
+	case Sops:
+		return t.UsesSops()
+	case Node:
+		return false
+	}
+	return false
+}
+
 // Packing is how a release asset holds its binary.
 type Packing int
 

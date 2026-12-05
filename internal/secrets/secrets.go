@@ -205,7 +205,11 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 		program, _ = t.find(ctx, name, path)
 	}
 	if program == "" {
-		return nil, "", fmt.Errorf("%s is not on the tool path: %w", name, command.ErrNotFound)
+		err := fmt.Errorf("%s is not on the tool path: %w", name, command.ErrNotFound)
+		if hint := t.MissingHint(Tool(name)); hint != "" {
+			err = fmt.Errorf("%w; %s", err, hint)
+		}
+		return nil, "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -250,6 +254,9 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 func (t Tools) sops(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	out, stderr, err := t.run(ctx, stdin, "sops", args...)
 	if err != nil && !errors.Is(err, command.ErrNotFound) {
+		if firstLine(stderr) == miseShim(Sops) {
+			return out, fmt.Errorf("mise has no version of sops for this folder; %s", OrPin(t.InstallHint(Sops), "in a mise file the profile links"))
+		}
 		return out, command.NewError("sops", args, firstLine(stderr), err)
 	}
 	return out, err

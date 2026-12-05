@@ -263,7 +263,7 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 	}{
 		{
 			"a mise shim without a version", "", "mise ERROR No version is set for shim: varlock\nmise ERROR Version: 2026.9.18\n",
-			"varlock could not load .env.schema: mise has no version of varlock for this folder",
+			"varlock could not load .env.schema: mise has no version of varlock for this folder; " + shimAdvice("in a mise file the profile links"),
 		},
 		{
 			"no output", "", "Invalid item NPM_AUTH_TOKEN: " + secret + "\n",

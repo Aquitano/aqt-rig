@@ -5,11 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
@@ -130,6 +132,10 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 	f.run("--repo", f.repo, "validate")
 	if strings.Contains(f.out.String(), "GIT_EMAIL") || !strings.Contains(f.err.String(), "varlock is not on the tool path") {
 		t.Errorf("printed:\n%s\nstderr: %s", f.out.String(), f.err.String())
+	}
+	_, downloadable := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Varlock]
+	if hinted := strings.Contains(f.err.String(), "aqt-rig init downloads one when it sets up this checkout"); hinted != downloadable {
+		t.Errorf("hint shown: %t, Varlock download for this machine: %t; stderr: %s", hinted, downloadable, f.err.String())
 	}
 }
 
@@ -259,7 +265,7 @@ func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	f.env["PATH"] = bin + string(os.PathListSeparator) + filepath.Dir(gitPath)
 
 	f.expect(0, "--repo", dir, "validate")
-	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; pin one with") {
+	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; "+shimAdvice("with mise use, globally with -g or in a mise file in the repo")) {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }
@@ -274,4 +280,13 @@ func TestANewOnePasswordRepoValidatesWithoutThePinnedVarlock(t *testing.T) {
 	}
 	f.env["PATH"] = filepath.Dir(gitPath)
 	f.expect(0, "--repo", dir, "validate")
+}
+
+// shimAdvice is what aqt-rig advises for a Varlock mise shim without a version: the download
+// where aqt-rig has one for this machine, and pinning a version with mise everywhere.
+func shimAdvice(where string) string {
+	if _, ok := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Varlock]; ok {
+		return "aqt-rig init downloads one when it sets up this checkout, or pin a version " + where
+	}
+	return "pin a version " + where
 }

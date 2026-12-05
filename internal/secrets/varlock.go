@@ -57,20 +57,29 @@ var ErrNoSchema = errors.New("varlock could not load " + Schema + "; aqt-rig sec
 // ErrNoMiseVersion is a mise shim for varlock that has no version for the repo's folder.
 var ErrNoMiseVersion = errors.New("mise has no version of varlock for this folder")
 
-// miseShim is the whole line a mise shim prints when it has no version of varlock for the folder.
-const miseShim = "mise ERROR No version is set for shim: varlock"
+// OrPin is the advice for a mise shim without a version: the download init offers, when there is
+// one, and pinning a version with mise, where says how.
+func OrPin(hint, where string) string {
+	if hint == "" {
+		return "pin a version " + where
+	}
+	return hint + ", or pin a version " + where
+}
+
+// miseShim is the whole line a mise shim prints when it has no version of tool for the folder.
+func miseShim(tool Tool) string { return "mise ERROR No version is set for shim: " + string(tool) }
 
 // noJSON is a Varlock that printed no JSON. Its standard error may quote values, so it says why
 // only when Varlock never ran: the program did not start, or a mise shim refused to start it.
-func noJSON(stderr string, runErr error) error {
+func noJSON(stderr string, runErr error, hint string) error {
 	var exit *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {
 		return fmt.Errorf("varlock could not load %s: %w", Schema, runErr)
 	}
 	for line := range strings.Lines(stderr) {
 		if line = strings.TrimSpace(line); line != "" {
-			if line == miseShim {
-				return fmt.Errorf("varlock could not load %s: %w; pin one, for example in a mise file the profile links", Schema, ErrNoMiseVersion)
+			if line == miseShim(Varlock) {
+				return fmt.Errorf("varlock could not load %s: %w; %s", Schema, ErrNoMiseVersion, OrPin(hint, "in a mise file the profile links"))
 			}
 			break
 		}
@@ -121,7 +130,7 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 		values.Unread = runErr
 		return values, nil
 	case !parsed:
-		values.Unread = noJSON(stderr, runErr)
+		values.Unread = noJSON(stderr, runErr, t.InstallHint(Varlock))
 		return values, nil
 	case len(doc.Errors.Root) > 0:
 		values.Unread = ErrNoSchema
