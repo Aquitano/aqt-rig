@@ -28,7 +28,7 @@ func write(t *testing.T, root, path, text string) {
 
 // TestMain is also the child that evaluates rig.ts, since Evaluate starts this test binary again.
 func TestMain(m *testing.M) {
-	code, child := rigts.Child(os.Stdout, os.Stderr)
+	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
 	if !child {
 		code = m.Run()
 	}
