@@ -102,6 +102,19 @@ func TestValidateListsEveryProblem(t *testing.T) {
 	}
 }
 
+func TestValidateReportsAMisspeltKeyInRigYAML(t *testing.T) {
+	f := exampleRepo(t)
+	f.expect(0, "--repo", f.repo, "build")
+	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "rig.yaml", strings.Replace(string(rig), "  branch: main", "  brnch: main", 1))
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.yaml:10: sync: unknown key brnch; did you mean branch?\n") {
+		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
+	}
+}
+
 func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 	f := brokenExample(t)
 	getenv := func(name string) string { return f.env[name] }
