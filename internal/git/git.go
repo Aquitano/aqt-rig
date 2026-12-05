@@ -297,7 +297,7 @@ func (r Repo) refStored(ctx context.Context, ref string) (bool, error) {
 	}
 	info, err := os.Lstat(filepath.Join(common, filepath.FromSlash(ref)))
 	if err == nil {
-		return info.Mode().IsRegular(), nil
+		return !info.IsDir(), nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return false, err
