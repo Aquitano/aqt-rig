@@ -157,10 +157,13 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// SOPS_* settings from the shell, such as SOPS_AGE_RECIPIENTS, would win over .sops.yaml.
+	// SOPS_* settings from the shell, such as SOPS_AGE_RECIPIENTS, would win over .sops.yaml, and
+	// the _VARLOCK_* and __VARLOCK_* state of an aqt-rig started under varlock run would make
+	// Varlock reuse that run's values instead of loading this schema.
 	environ := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return strings.HasPrefix(strings.ToUpper(key), "SOPS_") ||
+		upper := strings.ToUpper(key)
+		return strings.HasPrefix(upper, "SOPS_") || strings.HasPrefix(upper, "_VARLOCK_") || strings.HasPrefix(upper, "__VARLOCK_") ||
 			slices.ContainsFunc(t.hide, func(hidden string) bool { return strings.EqualFold(key, hidden) })
 	})
 	cmd := exec.CommandContext(ctx, program, args...)

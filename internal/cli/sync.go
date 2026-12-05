@@ -71,7 +71,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			}
 			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
-				verifyScheduledSecrets(cmd.Context(), sys, say, m.repo, opts.DryRun, end)
+				verifyScheduledSecrets(cmd.Context(), sys, say, m.repo, opts.DryRun)
 				if upgradeWhenDue(cmd.Context(), sys, m, say, opts.DryRun) {
 					events = append(events, report.Upgrade)
 				}

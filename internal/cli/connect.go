@@ -177,8 +177,10 @@ func connectOnePassword(ctx context.Context, sys *System, p printer, tools secre
 	return nil
 }
 
-func verifyScheduledSecrets(ctx context.Context, sys *System, say apply.Printer, repo string, dryRun bool, syncErr error) {
-	if dryRun || syncErr != nil {
+// verifyScheduledSecrets runs also after a sync that stopped or failed, since an unusable
+// credential is often why it did.
+func verifyScheduledSecrets(ctx context.Context, sys *System, say apply.Printer, repo string, dryRun bool) {
+	if dryRun {
 		return
 	}
 	provider, managed, err := secrets.LoadOnePassword(repo)

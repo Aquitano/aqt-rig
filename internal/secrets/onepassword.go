@@ -77,7 +77,11 @@ func (t Tools) varlockPath(ctx context.Context, path string) (string, bool) {
 	if err != nil || !filepath.IsAbs(dir) {
 		return "", false
 	}
-	return command.Find("varlock", strings.Join([]string{dir, filepath.Join(dir, "bin")}, string(os.PathListSeparator)), t.Getenv)
+	tool, ok := command.Find("varlock", strings.Join([]string{dir, filepath.Join(dir, "bin")}, string(os.PathListSeparator)), t.Getenv)
+	if !ok || t.version(ctx, tool) != varlockVersion {
+		return "", false
+	}
+	return tool, true
 }
 
 func (t Tools) resolveVarlock(ctx context.Context, path, program string) (string, string, error) {
