@@ -109,6 +109,9 @@ func TestInitConnectsAndTheScheduledRunChecksAccessSeparately(t *testing.T) {
 	if len(answers.questions) != 0 || answers.reads != 0 || !strings.Contains(out, "run aqt-rig secret connect") || exists(ownTool(f, secrets.Varlock), "") {
 		t.Fatalf("unattended init installed or prompted: %s %v", out, answers.questions)
 	}
+	if !strings.Contains(out+f.err.String(), " not found; run this init again with --install-tools=auto to download") {
+		t.Errorf("unattended init did not say how to download varlock: %s", out+f.err.String())
+	}
 	f.terminal = true
 	out = f.expect(0, "--repo", f.repo, "init", "--no-timer")
 	if len(answers.questions) != 2 || !strings.Contains(answers.questions[0], "Download varlock 1.25.0") || !strings.Contains(answers.questions[1], "Connect this machine") {
@@ -515,5 +518,25 @@ func TestVarlocksLoaderRunsTheSopsAqtRigPicksOverAFailingShim(t *testing.T) {
 		if got := mustRead(t, filepath.Join(f.home, ".greeting")); got != "working sops\n" {
 			t.Errorf("with a working sops later on the tool path %v: ~/.greeting = %q, want the value from that sops:\n%s", later, got, out)
 		}
+	}
+}
+
+func TestSecretConnectWithoutVarlockSaysToRunItAgainAtATerminal(t *testing.T) {
+	f := setup(t)
+	provider, err := secrets.OnePasswordReference(sampleReference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, secrets.Schema, provider.Header()+"# @sensitive\nAPI_TOKEN=op(\""+sampleReference+"\")\n")
+	f.committed()
+	serve := serveVarlock(f, fakeVarlock, http.StatusOK, "")
+	f.configure = func(sys *cli.System) {
+		serve(sys)
+		sys.Stdin = strings.NewReader("fixture-token\n")
+	}
+	f.terminal = false
+	out := f.expect(1, "--repo", f.repo, "secret", "connect", "--stdin")
+	if output := out + f.err.String(); !strings.Contains(output, " not found; run this secret connect again at a terminal to download") || strings.Contains(output, "init again") {
+		t.Errorf("secret connect without varlock:\n%s", output)
 	}
 }
