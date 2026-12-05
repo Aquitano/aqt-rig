@@ -255,8 +255,8 @@ func TestNoMessageNamesTheHomeFolder(t *testing.T) {
 	}
 }
 
-// A rig.ts that allocates without end ends its own process at MemoryLimit, also inside one
-// builtin, and aqt-rig reports it.
+// A rig.ts that allocates without end ends its own process, also inside one builtin, and aqt-rig
+// reports it. Which of the two readings passes first depends on when the collector runs.
 func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
 	for name, body := range map[string]string{
 		"a loop":           `const kept: string[] = []; while (true) kept.push("x".repeat(4096) + kept.length);`,
@@ -264,7 +264,7 @@ func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := build(t, body, "")
-			if err == nil || !strings.Contains(err.Error(), "rig.ts used more than 512 MiB of memory") {
+			if err == nil || !strings.Contains(err.Error(), "rig.ts used more than 512 MiB of memory") && !strings.Contains(err.Error(), "rig.ts made the heap pass 640 MiB") {
 				t.Errorf("Build = %v", err)
 			}
 		})

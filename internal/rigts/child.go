@@ -26,6 +26,11 @@ const childVariable = "AQT_RIG_EVALUATE"
 // MemoryLimit is how much memory rig.ts may hold, a hundred times what a config needs.
 const MemoryLimit = 512 << 20
 
+// gcLimit is above MemoryLimit so that the garbage collector still has room while rig.ts holds
+// close to MemoryLimit: at MemoryLimit itself, collections run back to back and slow rig.ts down
+// before the watcher can see it pass.
+const gcLimit = MemoryLimit + MemoryLimit/4
+
 // PrintLimit is how much of what rig.ts prints reaches aqt-rig, which holds it in memory.
 const PrintLimit = 1 << 20
 
@@ -59,8 +64,7 @@ func Child(stdout, stderr io.Writer) (code int, ok bool) {
 	}
 	// sobek reads local time from time.Local, which must not differ from machine to machine.
 	time.Local = time.UTC
-	// The garbage collector keeps garbage under the limit, so only memory rig.ts holds reaches it.
-	debug.SetMemoryLimit(MemoryLimit)
+	debug.SetMemoryLimit(gcLimit)
 	// A failure of the Go runtime, such as an allocation the machine cannot give, prints one line.
 	debug.SetTraceback("none")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -82,10 +86,10 @@ func Child(stdout, stderr io.Writer) (code int, ok bool) {
 		done <- outcome{data, err}
 	}()
 	select {
-	case <-over:
+	case reason := <-over:
 		// The engine may be inside one builtin, such as Array.prototype.fill, that allocates without
 		// returning to it, so it is left running and ends with the process.
-		fmt.Fprintf(stderr, "aqt-rig: rig.ts used more than %d MiB of memory, which no config needs\n", MemoryLimit>>20)
+		fmt.Fprintf(stderr, "aqt-rig: rig.ts %s, which no config needs\n", reason)
 		return 1, true
 	case o := <-done:
 		if printed.dropped > 0 {
@@ -133,10 +137,12 @@ func readable(text string) string {
 	return strings.Join(kept, "\n")
 }
 
-// watchMemory closes the channel it returns once the heap holds more than MemoryLimit.
-func watchMemory(ctx context.Context) <-chan struct{} {
-	over := make(chan struct{})
-	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+// watchMemory sends why rig.ts stops once the last collection found rig.ts holding more than
+// MemoryLimit, or once the heap, garbage included, passes gcLimit, which a single huge allocation
+// does before any collection.
+func watchMemory(ctx context.Context) <-chan string {
+	over := make(chan string, 1)
+	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}, {Name: "/memory/classes/heap/objects:bytes"}}
 	go func() {
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
@@ -147,8 +153,12 @@ func watchMemory(ctx context.Context) <-chan struct{} {
 			case <-tick.C:
 			}
 			metrics.Read(sample)
-			if sample[0].Value.Uint64() > MemoryLimit {
-				close(over)
+			switch {
+			case sample[0].Value.Uint64() > MemoryLimit:
+				over <- fmt.Sprintf("used more than %d MiB of memory", MemoryLimit>>20)
+				return
+			case sample[1].Value.Uint64() > gcLimit:
+				over <- fmt.Sprintf("made the heap pass %d MiB, uncollected garbage included", gcLimit>>20)
 				return
 			}
 		}
