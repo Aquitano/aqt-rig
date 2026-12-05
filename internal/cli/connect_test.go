@@ -248,6 +248,38 @@ func TestInitDownloadsVarlockIntoTheStateFolder(t *testing.T) {
 	}
 }
 
+func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
+	f := greetingRepo(t)
+	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=auto")
+	if !strings.Contains(out, "installed varlock 1.25.0") || !exists(ownTool(f, secrets.Varlock), "") {
+		t.Fatalf("tools did not install Varlock into the state folder:\n%s", out)
+	}
+	if exists(f.home, ".greeting") || exists(f.home, ".toolrc") {
+		t.Errorf("tools applied the profile:\n%s", out)
+	}
+	if machine, err := config.LoadMachine(f.home); err != nil || machine != (config.Machine{}) {
+		t.Errorf("tools wrote machine.yaml: %+v, %v", machine, err)
+	}
+}
+
+func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
+	f := setup(t)
+	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "this machine has every tool the repo needs") {
+		t.Errorf("tools did not say that nothing is missing:\n%s", out)
+	}
+}
+
+// never names what is missing and fails, so a script can tell that the tools are not there.
+func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
+	f := greetingRepo(t)
+	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
+	if !strings.Contains(out, "varlock 1.25.0 not found; run this tools command again with --install-tools=auto to download") || exists(ownTool(f, secrets.Varlock), "") {
+		t.Errorf("tools --install-tools=never did not just name the missing Varlock:\n%s", out)
+	}
+}
+
 // extensionRepo is a repo with an extension whose tool path has a node in the home folder that
 // runs sh, or cmd on Windows, before any node of the machine's.
 func extensionRepo(t *testing.T, sh, cmd string) *fixture {

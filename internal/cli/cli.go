@@ -166,7 +166,7 @@ func newRoot(sys *System) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), validateCommand(sys, g), buildCommand(sys, g), hookCommand(sys),
+		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), buildCommand(sys, g), hookCommand(sys),
 	)
 	return root
 }

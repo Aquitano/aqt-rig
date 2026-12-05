@@ -344,7 +344,7 @@ func TestTheReasonOffersADownloadOnlyWhereThereIsOne(t *testing.T) {
 	const none = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found none"
 	for own, want := range map[string]string{
 		"":     none,
-		broken: none + "; aqt-rig init --install-tools=auto downloads one",
+		broken: none + "; aqt-rig tools downloads one for this checkout",
 	} {
 		failed, err := extensions.Run(context.Background(), extensions.Env{
 			Store: store, Home: t.TempDir(), Repo: repo, Path: t.TempDir(), OwnNode: own, Getenv: os.Getenv, Environ: os.Environ(),

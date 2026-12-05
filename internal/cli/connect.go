@@ -25,6 +25,8 @@ const (
 	installNever toolInstall = "never"
 )
 
+const installToolsUsage = "download a missing Varlock, sops or Node the repo needs: ask at a terminal, auto, or never"
+
 func secretTools(sys *System, repo string) secrets.Tools {
 	return secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ}
 }
@@ -40,21 +42,9 @@ func prepareTools(ctx context.Context, sys *System, p printer, repo string, exte
 		p.line(apply.Info, "secrets", "this repo uses 1Password")
 	}
 	tools := secretTools(sys, repo)
-	var needed []secrets.Tool
-	if tools.HasSchema() && !tools.HasVarlock(ctx, managed) {
-		needed = append(needed, secrets.Varlock)
-	}
-	if tools.UsesSops() && !tools.HasSops(ctx) {
-		needed = append(needed, secrets.Sops)
-	}
-	if !extensionsOff {
-		node, err := needsNode(ctx, sys, repo)
-		if err != nil {
-			return managed, err
-		}
-		if node {
-			needed = append(needed, secrets.Node)
-		}
+	needed, err := neededTools(ctx, sys, tools, managed, extensionsOff)
+	if err != nil {
+		return managed, err
 	}
 	missing, err := installTools(ctx, sys, p, tools, policy, needed, "run this init again with --install-tools=auto to download")
 	if err != nil {
@@ -67,6 +57,27 @@ func prepareTools(ctx context.Context, sys *System, p printer, repo string, exte
 		p.line(apply.Warn, "secrets", "1Password values may wait; run aqt-rig secret connect when ready")
 	}
 	return managed, nil
+}
+
+// neededTools are the tools aqt-rig downloads that the repo needs and this machine lacks.
+func neededTools(ctx context.Context, sys *System, tools secrets.Tools, managed, extensionsOff bool) ([]secrets.Tool, error) {
+	var needed []secrets.Tool
+	if tools.HasSchema() && !tools.HasVarlock(ctx, managed) {
+		needed = append(needed, secrets.Varlock)
+	}
+	if tools.UsesSops() && !tools.HasSops(ctx) {
+		needed = append(needed, secrets.Sops)
+	}
+	if !extensionsOff {
+		node, err := needsNode(ctx, sys, tools.Repo)
+		if err != nil {
+			return needed, err
+		}
+		if node {
+			needed = append(needed, secrets.Node)
+		}
+	}
+	return needed, nil
 }
 
 // needsNode says the commit the checkout is on has an extension, and no node is there to run it,

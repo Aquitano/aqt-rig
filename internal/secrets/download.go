@@ -33,8 +33,8 @@ const (
 	Node    Tool = "node"
 )
 
-// InstallHint is how to get a pinned tool this machine lacks: init downloads it when the repo
-// needs it and the tool has a release for this machine. Otherwise there is no hint to give.
+// InstallHint is how to get a pinned tool this machine lacks: aqt-rig tools downloads it when the
+// repo needs it and the tool has a release for this machine. Otherwise there is no hint to give.
 func (t Tools) InstallHint(tool Tool) string {
 	return installHint(tool, t.needs(tool), Downloads(HostOS(), runtime.GOARCH))
 }
@@ -43,13 +43,15 @@ func installHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
 	if _, ok := downloads[tool]; !needed || !ok {
 		return ""
 	}
-	// Not a command to copy: --repo and --home would have to come along, or init would set up
-	// another checkout or the real home.
-	return "aqt-rig init downloads one when it sets up this checkout"
+	return downloadHint
 }
 
-// MissingHint is how to get a pinned tool that is not on the tool path at all: init's download
-// where there is one, and otherwise another way to put it there.
+// downloadHint names the command with no flags: one copied from a run with --repo or --home would
+// download for another checkout or into the real home's state folder.
+const downloadHint = "aqt-rig tools downloads one for this checkout"
+
+// MissingHint is how to get a pinned tool that is not on the tool path at all: the download of
+// aqt-rig tools where there is one, and otherwise another way to put it there.
 func (t Tools) MissingHint(tool Tool) string {
 	_, managed, _ := LoadOnePassword(t.Repo)
 	return missingHint(tool, t.needs(tool), managed, Downloads(HostOS(), runtime.GOARCH))
@@ -66,7 +68,7 @@ func missingHint(tool Tool, needed, onePassword bool, downloads map[Tool]Asset) 
 	}
 }
 
-// needs follows the rule init uses to decide which tools to offer.
+// needs follows the rule aqt-rig tools uses to decide which tools to offer.
 func (t Tools) needs(tool Tool) bool {
 	switch tool {
 	case Varlock:

@@ -300,7 +300,7 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 
 const (
 	needNode     = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path"
-	downloadNode = "aqt-rig init --install-tools=auto downloads one"
+	downloadNode = "aqt-rig tools downloads one for this checkout"
 )
 
 // nodeVersion is a Node version as node --version prints it: major, minor and patch.
