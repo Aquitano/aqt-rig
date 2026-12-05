@@ -21,7 +21,7 @@ const asBinary = "AQT_RIG_TEST_AS_BINARY"
 
 // TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
 func TestMain(m *testing.M) {
-	code, child := rigts.Child(os.Stdout, os.Stderr)
+	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
 	switch {
 	case child:
 	case os.Getenv(asBinary) == "1":
