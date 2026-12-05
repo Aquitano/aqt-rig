@@ -21,7 +21,7 @@ A change is ready when `mise run check` passes.
 ```
 cmd/aqt-rig        main: parses nothing, calls internal/cli, exits with its code
 internal/cli       commands, flags, output for people and for --json
-internal/config    profiles, folder config.yaml files, rig.yaml, machine.yaml, which skills are own
+internal/config    profiles and modules from the lock file, rig.yaml, machine.yaml, which skills are own
 internal/rigts     runs rig.ts in the engine built into aqt-rig and writes .rig/rig.lock.yaml
 internal/template  the template syntax of the config repo
 internal/values    per-machine values and which of them are secret
@@ -36,7 +36,7 @@ internal/sync      the sync rules
 internal/status    collecting the status and rendering it
 internal/upgrade   package upgrades
 internal/report    sending the status to the URL machine.yaml names, after init, sync, apply and upgrade
-internal/extensions installing a TypeScript repo's extensions from HEAD and running them before the report
+internal/extensions installing the repo's extensions from HEAD and running them before the report
 internal/timer     systemd, launchd and Task Scheduler
 internal/command   starting programs: the tool path, a deadline that ends the whole process tree, one error type; the Runner tests replace
 internal/lock      one run at a time
@@ -45,7 +45,6 @@ internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, with the lock file a build would write
 sim/sim.py         the Python model the sync and apply rules were proven on
 examples/config-repo  the example config repo that aqt-rig new writes out; config and cli tests load it
-examples/config-repo-ts the same repo written in TypeScript
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 ```
 

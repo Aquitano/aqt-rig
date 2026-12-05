@@ -11,13 +11,13 @@
 
 <p align="center">
   <a href="docs/spec.md">Spec</a> ·
-  <a href="examples/config-repo-ts">Example config</a> ·
+  <a href="examples/config-repo">Example config</a> ·
   <a href="skills/aqt-rig/SKILL.md">Agent skill</a>
 </p>
 
 ---
 
-Start a config repository from the [example](examples/config-repo-ts), push it to a private remote, and set the machine up:
+Start a config repository from the [example](examples/config-repo), push it to a private remote, and set the machine up:
 
 ```sh
 aqt-rig new ~/.dotfiles
@@ -35,7 +35,7 @@ Inside the repo's folder, or any folder below it, every command works on that re
 
 ---
 
-- **Write the config in TypeScript, with types.** `rig.ts` declares profiles from modules you define once and reuse: links, generated files and install steps, with paths relative to each module's file. `aqt-rig build` runs it in a JavaScript engine built into aqt-rig, so no machine needs Node to build or apply, and writes the result to `.rig/rig.lock.yaml`, which every other command reads. The lock file stays out of git: each machine's sync builds its own, so two machines' config edits merge as plain TypeScript. An optional pre-push hook refuses a push whose `rig.ts` does not build. The types reject unknown keys, OS names, template values the schema does not declare, and link or template sources that are not files of the module's folder, up to three levels below it, fewer in a large folder; `validate` checks the rest. Plain `rig.yaml` with folder `config.yaml` files is the alternative with no build step.
+- **Write the config in TypeScript, with types.** `rig.ts` declares profiles from modules you define once and reuse: links, generated files and install steps, with paths relative to each module's file. `aqt-rig build` runs it in a JavaScript engine built into aqt-rig, so no machine needs Node to build or apply, and writes the result to `.rig/rig.lock.yaml`, which every other command reads. The lock file stays out of git: each machine's sync builds its own, so two machines' config edits merge as plain TypeScript. An optional pre-push hook refuses a push whose `rig.ts` does not build. The types reject unknown keys, OS names, template values the schema does not declare, and link or template sources that are not files of the module's folder, up to three levels below it, fewer in a large folder; `validate` checks the rest.
 - **Set up every machine from one git repository.** Each profile picks an OS and an ordered list of modules. `aqt-rig` runs bash install steps, renders templates with values from a [Varlock](https://varlock.dev) schema, links dotfiles into your home folder, and links skills into `~/.claude/skills`, `~/.agents/skills`, or any other agent folder the `skills` block declares.
 - **Edit a skill once and get it on every machine.** Every hour, `aqt-rig sync` commits own skills untouched for 10 minutes, fetches remote changes, pushes when only own skills changed, and applies updates.
 - **Keep app edits to generated JSON files.** Desktop apps rewrite their own settings files. `aqt-rig apply` merges JSON key by key against the last rendered base so template updates keep what the app changed.
@@ -52,7 +52,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 
 | Command | What it does |
 |---|---|
-| `aqt-rig new [<dir>]` | Asks a few questions, each with a flag and a default, writes the example config repo into an empty folder, and runs `git init`. TypeScript unless `--config yaml`. |
+| `aqt-rig new [<dir>]` | Asks a few questions, each with a flag and a default, writes the example config repo into an empty folder, builds its lock file, and runs `git init`. |
 | `aqt-rig build` | Runs `rig.ts` and writes `.rig/rig.lock.yaml`. |
 | `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock and sops and to connect 1Password when needed, applies the profile, and turns the timer on. |
 | `aqt-rig apply [--dry-run]` | Runs install steps, links files and skills, runs after-link steps, then renders templates. |
@@ -76,7 +76,7 @@ Paste this prompt into Claude Code, Codex, or another coding agent:
 ```text
 Read skills/aqt-rig/SKILL.md from github.com/Aquitano/aqt-rig and run
 `aqt-rig status --json`. If this machine is not set up yet, read
-docs/spec.md and examples/config-repo-ts, then help me build a config
+docs/spec.md and examples/config-repo, then help me build a config
 repository and run `aqt-rig apply --dry-run` before changing anything.
 If a sync stopped, follow the skill to inspect the reason and resolve any
 conflict without rebasing or force-pushing.
@@ -85,7 +85,7 @@ conflict without rebasing or force-pushing.
 ## Learn more
 
 - [Spec](docs/spec.md) holds every rule: `rig.ts` and `rig.yaml`, templates, the scheduler, sync states, and exit codes.
-- [Example config](examples/config-repo-ts) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, a template, and two skills. [The same repository in YAML](examples/config-repo) needs no build.
+- [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, a template, and two skills.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and handle each sync state.
 
 ## License
