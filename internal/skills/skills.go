@@ -233,7 +233,7 @@ func insideHome(home, dir string) bool {
 func resolved(path string) string {
 	rest := ""
 	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
-		if target, err := filepath.EvalSymlinks(dir); err == nil {
+		if target, err := links.Resolve(dir); err == nil {
 			return filepath.Join(target, rest)
 		}
 		if filepath.Dir(dir) == dir {

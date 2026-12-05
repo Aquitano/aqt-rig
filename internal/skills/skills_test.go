@@ -249,8 +249,8 @@ func TestAJunctionToTheSkillCountsAsLinked(t *testing.T) {
 func TestAnAgentFolderThatLeadsOutOfHomeThroughALinkIsRefused(t *testing.T) {
 	f := setup(t)
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(f.home, ".shared")); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
+	if err := links.Make(filepath.Join(f.home, ".shared"), outside); err != nil {
+		t.Fatal(err)
 	}
 	f.profiles.Agents[0].Dir = "~/.shared/skills"
 	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "leads out of the home folder") {
@@ -276,8 +276,8 @@ func TestCleanupLeavesALinkNamedOtherThanItsSkill(t *testing.T) {
 func TestAgentsWhoseFoldersMeetThroughALinkAreRefused(t *testing.T) {
 	f := setup(t)
 	mkdir(t, filepath.Join(f.home, ".a", "skills"))
-	if err := os.Symlink(filepath.Join(f.home, ".a"), filepath.Join(f.home, ".b")); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
+	if err := links.Make(filepath.Join(f.home, ".b"), filepath.Join(f.home, ".a")); err != nil {
+		t.Fatal(err)
 	}
 	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/.a/skills"}, {Name: "b", Dir: "~/.b/skills"}}
 	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "agents a and b link into the same folder") {

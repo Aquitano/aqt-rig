@@ -2,6 +2,7 @@ package links
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -135,31 +136,45 @@ func physicalFolder(path string) string {
 	return at
 }
 
-// Canonical resolves the links in a path that exists, as Python's realpath does.
+// Canonical resolves the links and junctions in a path that exists, as Python's realpath does.
 func Canonical(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return filepath.Clean(path)
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+	if resolved, err := Resolve(abs); err == nil {
 		return resolved
 	}
 	return abs
 }
 
-// Make links path to source with a path relative to the link's folder, creating the folder.
+// Make links path to source, creating the folder. On Windows a folder link is a junction, which
+// needs no privilege. Any other link is a symbolic link with a path relative to the link's folder.
 func Make(path, source string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	dir := Canonical(filepath.Dir(path))
+	// A relative link resolves from the link's real folder, so the path is computed from there.
+	at := filepath.Join(Canonical(filepath.Dir(path)), filepath.Base(path))
+	if info, err := os.Stat(source); err == nil && info.IsDir() {
+		return makeFolderLink(at, source)
+	}
+	return makeSymlink(at, source)
+}
+
+// errNoFileLinks is Windows refusing a symbolic link to an account without the privilege for it.
+var errNoFileLinks = errors.New("this Windows account may not make file links; turn on Developer Mode in Settings, System, For developers, or run aqt-rig as an administrator")
+
+func makeSymlink(path, source string) error {
 	target := source
-	if rel, err := filepath.Rel(dir, source); err == nil {
+	if rel, err := filepath.Rel(filepath.Dir(path), source); err == nil {
 		target = rel
 	}
-	// Naming the link through its real folder lets os.Symlink on Windows find the source and
-	// make a folder link for a folder; through a linked folder it would make a broken file link.
-	return os.Symlink(target, filepath.Join(dir, filepath.Base(path)))
+	err := os.Symlink(target, path)
+	if noPrivilege(err) {
+		return fmt.Errorf("link %s: %w", path, errNoFileLinks)
+	}
+	return err
 }
 
 // Exists says whether something, a dead link included, is at path.
