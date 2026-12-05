@@ -241,11 +241,11 @@ func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
 	}
 }
 
-// failingTool writes a program into dir that prints stdout and stderr and exits 1.
-func failingTool(t *testing.T, dir, name, stdout, stderr string) {
+// failingVarlock writes a varlock into dir that prints stdout and stderr and exits 1.
+func failingVarlock(t *testing.T, dir, stdout, stderr string) {
 	t.Helper()
-	out, errOut := filepath.Join(dir, name+".out"), filepath.Join(dir, name+".err")
-	path, text := filepath.Join(dir, name), fmt.Sprintf("#!/bin/sh\n/bin/cat '%s'\n/bin/cat '%s' >&2\nexit 1\n", out, errOut)
+	out, errOut := filepath.Join(dir, "varlock.out"), filepath.Join(dir, "varlock.err")
+	path, text := filepath.Join(dir, "varlock"), fmt.Sprintf("#!/bin/sh\n/bin/cat '%s'\n/bin/cat '%s' >&2\nexit 1\n", out, errOut)
 	if runtime.GOOS == "windows" {
 		path, text = path+".cmd", fmt.Sprintf("@echo off\r\ntype \"%s\"\r\ntype \"%s\" 1>&2\r\nexit /b 1\r\n", out, errOut)
 	}
@@ -278,7 +278,7 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := setup(t)
 			bin := t.TempDir()
-			failingTool(t, bin, "varlock", test.stdout, test.stderr)
+			failingVarlock(t, bin, test.stdout, test.stderr)
 			f.env["PATH"] = bin
 			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 			f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
@@ -293,11 +293,45 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 	}
 }
 
+func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
+	const secret = "npm_sentinel_value"
+	tests := []struct {
+		name, root, file, want string
+	}{
+		{
+			"a .env.local that does not parse", `.env.local: Parse error: Expected \"#\" but \"` + secret + `\" found.`, ".env.local",
+			"varlock could not read .env.local; run varlock load in the repo to see why",
+		},
+		{
+			"a loader that fails", `Loader failed: ` + secret, ".env.schema",
+			"varlock could not load .env.schema; run varlock load in the repo to see why",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := setup(t)
+			bin := t.TempDir()
+			failingVarlock(t, bin, `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}}, "errors": {"root": ["`+test.root+`"]}}`, secret+"\n")
+			f.env["PATH"] = bin
+			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+			f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=\"\""+secret+"\"\"\n")
+			f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
+			for args, want := range map[string]string{"apply": test.want, "validate": test.file + ": " + test.want} {
+				f.run("--repo", f.repo, args)
+				output := f.out.String() + f.err.String()
+				if !strings.Contains(output, want) || strings.Contains(output, secret) {
+					t.Errorf("aqt-rig %s:\n%s", args, output)
+				}
+			}
+		})
+	}
+}
+
 func TestSecretCheckShowsVarlocksMessageOnlyForAPublicName(t *testing.T) {
 	const secret = "npm_sentinel_value"
 	f := setup(t)
 	bin := t.TempDir()
-	failingTool(t, bin, "varlock", `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}, "OTHER": {}, "PORT": {"isSensitive": false}},
+	failingVarlock(t, bin, `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}, "OTHER": {}, "PORT": {"isSensitive": false}},
 "errors": {"configItems": {"NPM_AUTH_TOKEN": "must not be `+secret+`", "OTHER": "must not be `+secret+`", "PORT": "Value must be a valid port number"}}}`, "")
 	f.env["PATH"] = bin
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\nOTHER=\nPORT=\n")

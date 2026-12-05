@@ -50,9 +50,32 @@ type Values struct {
 	Unread error
 }
 
-// ErrNoSchema is a schema Varlock could not load. Its own message is not shown, since it can
-// quote what the schema's loader printed.
-var ErrNoSchema = errors.New("varlock could not load " + Schema + "; aqt-rig secret check says more")
+// ErrNoSchema is a schema Varlock could not load for a reason that names no repo file. Its own
+// message is not shown, since it can quote what the schema's loader printed.
+var ErrNoSchema = errors.New("varlock could not load " + Schema + "; run varlock load in the repo to see why")
+
+// UnreadFileError is a repo file Varlock could not read, such as a .env.local that does not parse.
+// Only the file is named, since Varlock's message can quote characters of a value.
+type UnreadFileError struct{ File string }
+
+func (e UnreadFileError) Error() string {
+	return "varlock could not read " + e.File + "; run varlock load in the repo to see why"
+}
+
+// rootError is why Varlock loaded nothing: the first root message that starts with the name of a
+// file in the repo and a colon names that file, and any other is ErrNoSchema.
+func (t Tools) rootError(messages []string) error {
+	for _, message := range messages {
+		file, _, ok := strings.Cut(message, ":")
+		if !ok || strings.ContainsAny(file, `/\`) {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(t.Repo, file)); err == nil && info.Mode().IsRegular() {
+			return UnreadFileError{File: file}
+		}
+	}
+	return ErrNoSchema
+}
 
 // ErrNoMiseVersion is a mise shim for varlock that has no version for the repo's folder.
 var ErrNoMiseVersion = errors.New("mise has no version of varlock for this folder")
@@ -133,7 +156,7 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 		values.Unread = noJSON(stderr, runErr, t.InstallHint(Varlock))
 		return values, nil
 	case len(doc.Errors.Root) > 0:
-		values.Unread = ErrNoSchema
+		values.Unread = t.rootError(doc.Errors.Root)
 		return values, nil
 	}
 	for name, item := range doc.Config {

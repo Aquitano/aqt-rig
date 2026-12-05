@@ -121,7 +121,11 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	case errors.Is(why, secrets.ErrNoMiseVersion):
 		r.Unchecked = "mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; " + secrets.OrPin(tools.InstallHint(secrets.Varlock), "with mise use, globally with -g or in a mise file in the repo")
 	default:
-		r.add(tools.Repo, config.Errors{{Path: filepath.Join(tools.Repo, secrets.Schema), Message: why.Error()}})
+		file := secrets.Schema
+		if unread, ok := errors.AsType[secrets.UnreadFileError](why); ok {
+			file = unread.File
+		}
+		r.add(tools.Repo, config.Errors{{Path: filepath.Join(tools.Repo, file), Message: why.Error()}})
 	}
 	return true
 }
