@@ -31,9 +31,8 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			switch {
 			case errors.As(err, &unbuilt):
 				report.Problems = []validate.Problem{{File: config.EntryFile, Message: "does not build: " + unbuilt.err.Error()}}
-			case err != nil:
-				return fail(ExitFailed, err)
 			default:
+				// A lock file that cannot be read is a problem Run reports on it.
 				report, err = validate.Run(cmd.Context(), secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
 				if err != nil {
 					return fail(ExitFailed, err)

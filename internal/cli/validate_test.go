@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
+	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
 // exampleRepo is a copy of the example repo, which build has not run in yet.
@@ -255,6 +256,20 @@ func TestValidateChecksRigTSWhenTheLockFileIsStale(t *testing.T) {
 	want := "rig.ts: does not build: could not run rig.ts:\nError: not yet at base/rig.ts:1:7\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("a rig.ts that throws: exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
+	}
+}
+
+// A lock file validate cannot read is a problem like any other, so --json still prints a list.
+func TestValidateReportsALockFileItCannotRead(t *testing.T) {
+	f := exampleRepo(t)
+	if err := os.MkdirAll(filepath.Join(f.repo, ".rig", "rig.lock.yaml"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	code := f.run("--repo", f.repo, "validate", "--json")
+	var problems []validate.Problem
+	if err := json.Unmarshal(f.out.Bytes(), &problems); code != 1 || err != nil || len(problems) == 0 ||
+		problems[0].File != ".rig/rig.lock.yaml" || !strings.HasPrefix(problems[0].Message, "cannot be read: ") {
+		t.Errorf("exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
 	}
 }
 
