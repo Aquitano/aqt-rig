@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -135,15 +136,45 @@ func Downloads(goos, goarch string) map[Tool]Asset {
 	return found
 }
 
-// HostOS is runtime.GOOS, or linux-musl where Linux has the musl loader, as Alpine does, so
-// that Varlock's musl build is the one downloaded there.
+// HostOS is runtime.GOOS, or linux-musl where the system's own programs run on musl, as on
+// Alpine, so the musl builds are the ones downloaded there. It asks /bin/sh, then /bin/ls for a
+// static shell, which loader they need, since loader files alone mislead: a glibc system can have
+// musl installed beside it, and Alpine's gcompat adds glibc-named loaders.
 func HostOS() string {
-	if runtime.GOOS == "linux" {
-		if loaders, _ := filepath.Glob("/lib/ld-musl-*.so.1"); len(loaders) > 0 {
+	return hostOS(runtime.GOOS, interpreter("/bin/sh"), interpreter("/bin/ls"))
+}
+
+// hostOS decides by the first of the loaders that is not empty.
+func hostOS(goos string, loaders ...string) string {
+	for _, loader := range loaders {
+		if loader == "" {
+			continue
+		}
+		if goos == "linux" && strings.Contains(path.Base(loader), "ld-musl") {
 			return "linux-musl"
 		}
+		break
 	}
-	return runtime.GOOS
+	return goos
+}
+
+// interpreter is the loader the ELF program at path names, or "" when it names none.
+func interpreter(path string) string {
+	program, err := elf.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = program.Close() }()
+	for _, header := range program.Progs {
+		if header.Type == elf.PT_INTERP {
+			name, err := io.ReadAll(header.Open())
+			if err != nil {
+				return ""
+			}
+			return strings.TrimRight(string(name), "\x00")
+		}
+	}
+	return ""
 }
 
 // Version is the version of tool that aqt-rig pins.
