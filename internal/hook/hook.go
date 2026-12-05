@@ -255,10 +255,14 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 		return err
 	}
 	short := local[:min(7, len(local))]
-	for _, name := range []string{"rig.yaml", ".env.schema"} {
+	notAFile := func(name string) error {
 		if kind := kindAt(entries, name); kind != "" {
 			return fmt.Errorf("refused the push of %s: %s at %s is %s, where aqt-rig reads a file", ref, name, short, kind)
 		}
+		return nil
+	}
+	if err := notAFile("rig.yaml"); err != nil {
+		return err
 	}
 	top, err := r.ReadFilesAt(ctx, local, []string{"rig.yaml"})
 	if err != nil {
@@ -267,6 +271,9 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	data, ok := top["rig.yaml"]
 	if !ok {
 		return nil
+	}
+	if err := notAFile(".env.schema"); err != nil {
+		return err
 	}
 	if _, err := config.ParseRig(data); err != nil {
 		return fmt.Errorf("refused the push of %s: rig.yaml at %s does not parse: %w", ref, short, err)

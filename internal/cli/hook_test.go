@@ -258,6 +258,11 @@ func TestThePrePushHookRefusesAReservedNameOfAnyKind(t *testing.T) {
 	if w.push(w.pc) || !strings.Contains(w.lastPush, ".env.schema at ") || !strings.Contains(w.lastPush, " is a folder, where aqt-rig reads a file") {
 		t.Errorf("a .env.schema folder that holds only a link is refused:\n%s", w.lastPush)
 	}
+	w.git(w.pc, "rm", "-q", "rig.yaml")
+	w.git(w.pc, "commit", "-qm", "chore: no longer a config repo")
+	if !w.push(w.pc) {
+		t.Errorf("a commit without rig.yaml passes, whatever .env.schema is:\n%s", w.lastPush)
+	}
 }
 
 // The hook takes git's names as they are: a name Windows reserves, and a link whose name holds a
