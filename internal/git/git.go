@@ -609,9 +609,29 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 	// The batch reads one name per line, so a path with a newline cannot be asked for and counts
 	// as missing.
 	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return strings.Contains(p, "\n") })
+	names := make([]string, len(paths))
+	for i, p := range paths {
+		names[i] = rev + ":" + p
+	}
+	read, err := r.ReadObjects(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{}
+	for i, p := range paths {
+		if data, ok := read[names[i]]; ok {
+			files[p] = data
+		}
+	}
+	return files, nil
+}
+
+// ReadObjects reads objects by the names git cat-file --batch takes, such as an object id, in one
+// run. An object git does not have is missing from the result.
+func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byte, error) {
 	var input strings.Builder
-	for _, p := range paths {
-		input.WriteString(rev + ":" + p + "\n")
+	for _, name := range names {
+		input.WriteString(name + "\n")
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -622,8 +642,8 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 	if err != nil {
 		return nil, fmt.Errorf("git cat-file --batch: %w", err)
 	}
-	files := map[string][]byte{}
-	for _, p := range paths {
+	objects := map[string][]byte{}
+	for _, name := range names {
 		header, rest, ok := bytes.Cut(out, []byte("\n"))
 		if !ok {
 			break
@@ -636,18 +656,19 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 		}
 		size, err := strconv.Atoi(fields[2])
 		if err != nil || size+1 > len(rest) {
-			return nil, fmt.Errorf("git cat-file --batch: unexpected output for %s", p)
+			return nil, fmt.Errorf("git cat-file --batch: unexpected output for %s", name)
 		}
-		files[p], out = rest[:size], rest[size+1:]
+		objects[name], out = rest[:size], rest[size+1:]
 	}
-	return files, nil
+	return objects, nil
 }
 
-// TreeEntry is a path in a commit, as a slash path from the repo root, and its git mode, such as
-// 100644 for a file and 120000 for a link.
+// TreeEntry is a path in a commit, as a slash path from the repo root, its git mode, such as
+// 100644 for a file and 120000 for a link, and the id of its object.
 type TreeEntry struct {
-	Mode string
-	Path string
+	Mode   string
+	Object string
+	Path   string
 }
 
 // Regular says whether the entry is a file, executable or not.
@@ -664,9 +685,10 @@ func (r Repo) Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error) {
 	}
 	var entries []TreeEntry
 	for _, entry := range splitZ(out) {
+		// <mode> <type> <object>\t<path>
 		info, file, ok := strings.Cut(entry, "\t")
-		if mode, _, _ := strings.Cut(info, " "); ok {
-			entries = append(entries, TreeEntry{Mode: mode, Path: file})
+		if fields := strings.Fields(info); ok && len(fields) == 3 {
+			entries = append(entries, TreeEntry{Mode: fields[0], Object: fields[2], Path: file})
 		}
 	}
 	return entries, nil

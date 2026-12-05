@@ -250,6 +250,16 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if changed, err := changesInput(ctx, r, base, local); err != nil || !changed {
 		return err
 	}
+	entries, err := r.Tree(ctx, local, "")
+	if err != nil {
+		return err
+	}
+	short := local[:min(7, len(local))]
+	for _, name := range []string{"rig.yaml", ".env.schema"} {
+		if kind := kindAt(entries, name); kind != "" {
+			return fmt.Errorf("refused the push of %s: %s at %s is %s, where aqt-rig reads a file", ref, name, short, kind)
+		}
+	}
 	top, err := r.ReadFilesAt(ctx, local, []string{"rig.yaml"})
 	if err != nil {
 		return err
@@ -258,11 +268,10 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if !ok {
 		return nil
 	}
-	short := local[:min(7, len(local))]
 	if _, err := config.ParseRig(data); err != nil {
 		return fmt.Errorf("refused the push of %s: rig.yaml at %s does not parse: %w", ref, short, err)
 	}
-	problems, err := buildAt(ctx, r, local, build)
+	problems, err := buildAt(ctx, r, local, entries, build)
 	if err != nil {
 		return fmt.Errorf("refused the push of %s: %s at %s does not build: %w", ref, config.EntryFile, short, err)
 	}
@@ -297,22 +306,50 @@ func changesInput(ctx context.Context, r git.Repo, base, local string) (bool, er
 	}), err
 }
 
-// buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, a $rig.tsx,
-// which fails the build of its folder, or what is at .env.schema, whose types the build removes
-// but which fails it when it is not a file. The skill names only give types.
-func buildInput(file string) bool {
-	return file == "rig.yaml" || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
-		path.Base(file) == "$rig.tsx" || slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
+// kindAt is what the commit holds at name when that is not a file: a link, a submodule or a
+// folder. It is "" for a file or nothing.
+func kindAt(entries []git.TreeEntry, name string) string {
+	for _, e := range entries {
+		switch {
+		case e.Path == name && e.Mode == linkMode:
+			return "a link"
+		case e.Path == name && !e.Regular():
+			return "a submodule"
+		case strings.HasPrefix(e.Path, name+"/"):
+			return "a folder"
+		}
+	}
+	return ""
 }
 
-// buildAt builds the inputs of commit rev, never the working tree's, in a temporary folder. Its
-// error names files by their paths in the repo.
-func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (problems []string, err error) {
-	entries, err := r.Tree(ctx, rev, "")
-	if err != nil {
-		return nil, err
+// helperNames are aqt-rig's names for the helpers of a folder, which fail the build of a folder
+// that holds anything by one of them.
+var helperNames = []string{"$rig.ts", "$rig.tsx", "$rig.d.ts"}
+
+// helperAt is the part of file that takes a helper name, such as mods/$rig.tsx in
+// mods/$rig.tsx/a.txt, or "" when there is none.
+func helperAt(file string) string {
+	parts := strings.Split(file, "/")
+	for i, part := range parts {
+		if slices.Contains(helperNames, part) {
+			return strings.Join(parts[:i+1], "/")
+		}
 	}
-	listed, err := commitFiles(ctx, r, rev, entries)
+	return ""
+}
+
+// buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, what takes a
+// helper name, which fails the build of its folder, or what is at .env.schema, whose types the
+// build removes but which fails it when it is not a file. The skill names only give types.
+func buildInput(file string) bool {
+	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
+		helperAt(file) != "" || slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
+}
+
+// buildAt builds the inputs of commit rev, whose tree holds entries, never the working tree's, in
+// a temporary folder. Its error names files by their paths in the repo.
+func buildAt(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntry, build Build) (problems []string, err error) {
+	listed, err := commitFiles(ctx, r, entries)
 	if err != nil {
 		return nil, err
 	}
@@ -323,9 +360,23 @@ func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (problems
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	// Links and submodules stay out: one rig.ts never imports changes nothing, and an import
 	// through one fails as a missing file.
-	files := slices.DeleteFunc(entries, func(e git.TreeEntry) bool { return !e.Regular() || !buildInput(e.Path) })
+	var taken []string
+	files := slices.DeleteFunc(slices.Clone(entries), func(e git.TreeEntry) bool {
+		if at := helperAt(e.Path); at != "" && (at != e.Path || !e.Regular()) {
+			taken = append(taken, at)
+			return true
+		}
+		return !e.Regular() || !buildInput(e.Path)
+	})
 	if err := r.WriteFiles(ctx, rev, files, dir); err != nil {
 		return nil, err
+	}
+	// A folder, link or submodule by a helper name stands in as an empty folder, which fails the
+	// build where the commit's entry would.
+	for _, at := range taken {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(at)), 0o750); err != nil {
+			return nil, err
+		}
 	}
 	problems, err = build(ctx, dir, listed)
 	if err != nil {
@@ -342,21 +393,21 @@ func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (problems
 // linkMode is git's mode for a symbolic link.
 const linkMode = "120000"
 
-// commitFiles is the tree of rev with the target of each link, so a check can follow it.
-func commitFiles(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntry) ([]config.CommitFile, error) {
+// commitFiles is a tree with the target of each link, so a check can follow it.
+func commitFiles(ctx context.Context, r git.Repo, entries []git.TreeEntry) ([]config.CommitFile, error) {
 	var links []string
 	for _, e := range entries {
 		if e.Mode == linkMode {
-			links = append(links, e.Path)
+			links = append(links, e.Object)
 		}
 	}
-	targets, err := r.ReadAt(ctx, rev, links)
+	targets, err := r.ReadObjects(ctx, links)
 	if err != nil {
 		return nil, err
 	}
 	files := make([]config.CommitFile, 0, len(entries))
 	for _, e := range entries {
-		files = append(files, config.CommitFile{Path: e.Path, Mode: e.Mode, Target: string(targets[e.Path])})
+		files = append(files, config.CommitFile{Path: e.Path, Mode: e.Mode, Target: string(targets[e.Object])})
 	}
 	return files, nil
 }

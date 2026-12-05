@@ -228,6 +228,55 @@ func TestThePrePushHookFollowsLinksAndSubmodulesAsAClone(t *testing.T) {
 	}
 }
 
+// A rig.yaml that is a link is one no machine reads, so the hook refuses it whatever it points at.
+func TestThePrePushHookRefusesARigYAMLThatIsNotAFile(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.f.write(w.pc, "bad-rig.yaml", "hooks: {pre-push: true}\nbogus: 1\n")
+	w.git(w.pc, "add", "bad-rig.yaml")
+	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("bad-rig.yaml")+",rig.yaml")
+	w.git(w.pc, "commit", "-qm", "chore: rig.yaml as a link")
+	commit := w.git(w.pc, "rev-parse", "--short=7", "HEAD")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "refused the push of refs/heads/main: rig.yaml at "+commit+" is a link, where aqt-rig reads a file") {
+		t.Errorf("a rig.yaml that is a link is refused:\n%s", w.lastPush)
+	}
+}
+
+// What takes a reserved name fails the build whatever kind of entry it is, so the hook refuses it.
+func TestThePrePushHookRefusesAReservedNameOfAnyKind(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.f.write(w.pc, "mods/$rig.tsx/marker.txt", "x\n")
+	w.git(w.pc, "add", "mods/$rig.tsx/marker.txt")
+	w.git(w.pc, "commit", "-qm", "chore: a folder called $rig.tsx")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "mods/$rig.tsx is a file of the repo") {
+		t.Errorf("a folder called $rig.tsx is refused:\n%s", w.lastPush)
+	}
+	w.git(w.pc, "reset", "-q", "--hard", "HEAD~1")
+	w.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("mods/a.conf")+",.env.schema/link")
+	w.git(w.pc, "commit", "-qm", "chore: .env.schema as a folder")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, ".env.schema at ") || !strings.Contains(w.lastPush, " is a folder, where aqt-rig reads a file") {
+		t.Errorf("a .env.schema folder that holds only a link is refused:\n%s", w.lastPush)
+	}
+}
+
+// The hook takes git's names as they are: a name Windows reserves, and a link whose name holds a
+// line break, are sources like any other.
+func TestThePrePushHookTakesGitNamesAsTheyAre(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	// Git for Windows refuses a name that Windows cannot hold unless core.protectNTFS is off.
+	w.git(w.pc, "config", "core.protectNTFS", "false")
+	w.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+w.git(w.pc, "hash-object", "-w", "mods/a.conf")+",mods/aux")
+	w.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("a.conf")+",mods/a\nb.conf")
+	w.f.write(w.pc, "mods/a.ts", strings.Replace(moduleA, `{ link: { "~/a.conf": "a.conf" } }`, `{ link: { "~/a.conf": "a.conf", "~/aux": "aux", "~/nl": "a\nb.conf" } }`, 1))
+	w.git(w.pc, "add", "mods/a.ts")
+	w.git(w.pc, "commit", "-qm", "feat: sources with odd names")
+	if !w.push(w.pc) {
+		t.Errorf("sources with names Windows reserves or with a line break pass:\n%s", w.lastPush)
+	}
+}
+
 // linkBlob stores target as the content of a link and returns its object name.
 func (w *pushWorld) linkBlob(target string) string {
 	w.t.Helper()

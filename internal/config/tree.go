@@ -70,13 +70,15 @@ func kindOf(mode string) entryKind {
 	return fileEntry
 }
 
-// relative is path as a slash path relative to the repo, and false for one outside it.
+// relative is path as a slash path relative to the repo, and false for one outside it. It applies
+// no rules of this OS's names, since git's names are the same on every OS.
 func (t tree) relative(p string) (string, bool) {
 	rel, err := filepath.Rel(t.repo, p)
-	if err != nil || !filepath.IsLocal(rel) {
+	if err != nil {
 		return "", false
 	}
-	return filepath.ToSlash(rel), true
+	rel = filepath.ToSlash(rel)
+	return rel, rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
 // resolve follows the links in p through the listing one name at a time, as a checkout that
