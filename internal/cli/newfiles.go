@@ -52,7 +52,7 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 	if err != nil {
 		return "", err
 	}
-	inBuild := git.WithoutFSMonitor(ctx)
+	inBuild := git.Scaffold(ctx)
 	if err := git.Init(inBuild, build, rig.Sync.Branch); err != nil {
 		return "", err
 	}

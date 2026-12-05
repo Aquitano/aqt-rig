@@ -51,19 +51,20 @@ var quietEnv = []string{
 	"GIT_OPTIONAL_LOCKS=0",
 }
 
-type fsMonitorOff struct{}
+type scaffold struct{}
 
-// WithoutFSMonitor makes the git commands that run with the context it returns start no
-// core.fsmonitor daemon, whatever any config says. new uses it in the folder it builds in and
-// then renames, where a daemon could no longer be stopped through git and lives on until logoff.
-func WithoutFSMonitor(ctx context.Context) context.Context {
-	return context.WithValue(ctx, fsMonitorOff{}, true)
+// Scaffold marks the git commands that run with the context it returns as commands in a folder
+// new builds in and then renames. They read only the repository in that folder, never one the
+// environment points at, and start no core.fsmonitor daemon, which after the rename could no
+// longer be stopped through git and would live on until logoff.
+func Scaffold(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scaffold{}, true)
 }
 
 // scoped is the config a command run with ctx gets on its command line, where it wins over
-// GIT_CONFIG_COUNT and every config file.
+// every config file.
 func scoped(ctx context.Context) []string {
-	if ctx.Value(fsMonitorOff{}) != nil {
+	if ctx.Value(scaffold{}) != nil {
 		return []string{"-c", "core.fsmonitor=false"}
 	}
 	return nil
@@ -95,7 +96,11 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
-	cmd.Env = append(append(append(os.Environ(), quietEnv...), r.env...), extra...)
+	inherited := os.Environ()
+	if ctx.Value(scaffold{}) != nil {
+		inherited = withoutRepoLocation(inherited)
+	}
+	cmd.Env = append(append(append(inherited, quietEnv...), r.env...), extra...)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -496,12 +501,20 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 }
 
 // repoLocation are the variables `git rev-parse --local-env-vars` lists. Each one can point a
-// command at another repository, so Init removes them, in any case since Windows ignores it.
+// command at another repository, so Init and the commands in a Scaffold remove them, in any case
+// since Windows ignores it.
 var repoLocation = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
 	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
 	"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
 	"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+}
+
+func withoutRepoLocation(env []string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(repoLocation, strings.ToUpper(name))
+	})
 }
 
 // Init makes dir a new repository whose first branch is branch, whatever repository the
@@ -511,10 +524,7 @@ func Init(ctx context.Context, dir, branch string) error {
 	defer cancel()
 	args := []string{"init", "-q", "--initial-branch=" + branch, "--end-of-options", dir}
 	cmd := exec.CommandContext(ctx, "git", append(scoped(ctx), args...)...)
-	cmd.Env = slices.DeleteFunc(append(os.Environ(), quietEnv...), func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		return slices.Contains(repoLocation, strings.ToUpper(name))
-	})
+	cmd.Env = withoutRepoLocation(append(os.Environ(), quietEnv...))
 	cmd.WaitDelay = command.OutputWait
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
