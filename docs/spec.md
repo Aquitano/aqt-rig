@@ -29,7 +29,7 @@ aqt-rig validate [--json]
 aqt-rig build
 ```
 
-Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH` (also `AQT_RIG_HOME`), `--no-color`. A `--repo` or `--home` with an empty value is wrong usage, and so is one whose value is one of the command's own flags, such as `apply --home --dry-run`, since the parser took that flag as the folder. The command refuses both before it reads or changes anything.
+Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH` (also `AQT_RIG_HOME`), `--no-color`. A `--repo` or `--home` without a folder is wrong usage, refused before anything else, `--help` and `--version` included: one with no value or an empty one, and one followed by an argument that starts with `-`, such as `apply --home --dry-run`, which the parser would take as the folder. A folder whose name starts with `-` is given as `--home=-x`.
 
 `--home` names the home folder `aqt-rig` works on: `machine.yaml`, the state folder, links. `$AQT_RIG_HOME` names it when `--home` does not, so a sandbox shell sets it once, and an empty one counts as unset. Without either, it is the user's own. The scheduled job passes it, because a scheduler cannot set environment variables per job.
 

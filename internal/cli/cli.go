@@ -96,6 +96,10 @@ func Run(ctx context.Context, args []string, sys System) int {
 	if code, child := rigts.Child(args, sys.Stdout, sys.Stderr); child {
 		return code
 	}
+	if err := folderFlags(args); err != nil {
+		newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
+		return ExitUsage
+	}
 	root := newRoot(&sys)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
@@ -144,8 +148,8 @@ func newRoot(sys *System) *cobra.Command {
 	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
 	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
-	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		return g.applyHome(cmd, sys)
+	root.PersistentPreRunE = func(*cobra.Command, []string) error {
+		return g.applyHome(sys)
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
@@ -162,21 +166,27 @@ type machine struct {
 	os      config.OS
 }
 
-// applyHome refuses --home and --repo as wrong usage when the parser gave them no folder, then
-// sets the home --home or AQT_RIG_HOME names.
-func (g *globals) applyHome(cmd *cobra.Command, sys *System) error {
-	for _, name := range []string{"home", "repo"} {
-		flag := cmd.Flag(name)
-		if !flag.Changed {
-			continue
-		}
-		if flag.Value.String() == "" {
-			return fmt.Errorf("--%s needs a folder", name)
-		}
-		if other, ok := otherFlag(cmd, flag.Value.String()); ok {
-			return fmt.Errorf("--%s needs a folder, and got %s, which is another flag", name, other)
+// folderFlags refuses each --home and --repo in args that names no folder: one without a value
+// or with an empty one, or one followed by an argument that starts with -, which pflag would take
+// as the folder even when it is another flag. It reads the arguments before cobra does, so a later
+// occurrence, --help or --version cannot hide a refused one.
+func folderFlags(args []string) error {
+	for i := 0; i < len(args) && args[i] != "--"; i++ {
+		switch name, value, joined := strings.Cut(args[i], "="); {
+		case name != "--home" && name != "--repo", joined && value != "":
+		case joined, i+1 == len(args), args[i+1] == "":
+			return fmt.Errorf("%s needs a folder", name)
+		case strings.HasPrefix(args[i+1], "-"):
+			return fmt.Errorf("%s needs a folder, and got %s, which reads as a flag; write %[1]s=%[2]s for a folder of that name", name, args[i+1])
+		default:
+			i++
 		}
 	}
+	return nil
+}
+
+// applyHome sets the home --home or AQT_RIG_HOME names.
+func (g *globals) applyHome(sys *System) error {
 	home := cmp.Or(g.home, sys.Getenv("AQT_RIG_HOME"))
 	if home == "" {
 		return nil
@@ -187,16 +197,6 @@ func (g *globals) applyHome(cmd *cobra.Command, sys *System) error {
 	}
 	sys.Home = home
 	return nil
-}
-
-// otherFlag is the flag value starts with when that is one of cmd's flags. pflag takes the token
-// after a flag as its value even when it is another flag.
-func otherFlag(cmd *cobra.Command, value string) (string, bool) {
-	name, _, _ := strings.Cut(value, "=")
-	if !strings.HasPrefix(name, "--") {
-		return name, false
-	}
-	return name, cmd.Flag(name[2:]) != nil
 }
 
 // repoPath is the repo foundRepo picks, with machine.yaml as rememberedFor reads it for that repo.

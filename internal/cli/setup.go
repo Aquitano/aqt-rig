@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -36,7 +37,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		Use:   "init [<git-url>]",
 		Short: "Set this machine up from the config repository and turn the timer on",
 		Args: func(cmd *cobra.Command, args []string) error {
-			if name, ok := otherFlag(cmd, profile); ok {
+			// pflag takes the flag after a bare --profile as its name, and that flag's value as an argument.
+			if name, _, _ := strings.Cut(profile, "="); strings.HasPrefix(name, "--") && cmd.Flag(name[2:]) != nil {
 				return fmt.Errorf("--profile needs a name, and got %s, which is another flag", name)
 			}
 			return cobra.MaximumNArgs(1)(cmd, args)
@@ -100,7 +102,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		if !errors.As(err, &missing) || missing.GetFlag().Name != "profile" {
 			return err
 		}
-		return g.profileNeedsName(cmd, sys)
+		return g.profileNeedsName(sys)
 	})
 	return cmd
 }
@@ -163,10 +165,10 @@ func (f fleetFlags) save(sys *System, p printer) (config.Machine, error) {
 
 // profileNeedsName is the error of --profile without a name. It lists the profiles of the repo
 // init works on without a URL, unless that repo cannot be found or read.
-func (g *globals) profileNeedsName(cmd *cobra.Command, sys *System) error {
+func (g *globals) profileNeedsName(sys *System) error {
 	// pflag stops before --home is applied.
-	if err := g.applyHome(cmd, sys); err != nil {
-		return err
+	if err := g.applyHome(sys); err != nil {
+		return fail(ExitFailed, err)
 	}
 	repo, _, err := g.repoPath(sys)
 	if err != nil {
