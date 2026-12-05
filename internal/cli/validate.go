@@ -31,7 +31,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
 			}
 			if rig, err := config.LoadRig(repo); err == nil && rig.Config == config.TypeScript {
-				newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks rig.lock.yaml, not the types of rig.ts; run tsc --noEmit in the repo, in an editor or CI, for those")
+				newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
 			}
 			if err := printProblems(sys, g, report.Problems, asJSON); err != nil {
 				return fail(ExitFailed, err)

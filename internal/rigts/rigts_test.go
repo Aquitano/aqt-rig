@@ -327,35 +327,6 @@ func TestAComputedImportIsHashed(t *testing.T) {
 	}
 }
 
-// Two builds of the same files give the same bytes, here and, through CI, on the other OSes.
-func TestBuildGivesTheSameBytesForTheSameFiles(t *testing.T) {
-	example := filepath.Join("..", "..", "examples", "config-repo-ts")
-	home, _ := os.UserHomeDir()
-	built, err := rigts.Runtime{Home: home, Stderr: os.Stderr}.Evaluate(context.Background(), example)
-	if err != nil {
-		t.Fatal(err)
-	}
-	committed, err := os.ReadFile(filepath.Join(example, config.LockFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.ReplaceAll(string(committed), "\r\n", "\n") != string(built) {
-		t.Errorf("a build here differs from the committed lock file:\n%s", built)
-	}
-}
-
-// The example repo commits what aqt-rig build writes, so it needs no runtime to apply.
-func TestTheExampleRepoHoldsWhatBuildWrites(t *testing.T) {
-	example := filepath.Join("..", "..", "examples", "config-repo-ts")
-	status, err := config.CheckLock(example)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status.State != config.LockFresh {
-		t.Errorf("%s is %s (%s); run aqt-rig --repo examples/config-repo-ts build", config.LockFile, status.State, status.Why)
-	}
-}
-
 func TestHelperKeepsADescriptionInsideItsComment(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, ".env.schema", "# Include src/**/*.ts\nGLOB=\n# The editor\nEDITOR=\n")

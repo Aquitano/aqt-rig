@@ -1,14 +1,11 @@
-# The profiles and modules are in rig.ts. aqt-rig runs it itself and writes rig.lock.yaml,
-# which every other command reads.
+# The profiles and modules are in rig.ts. aqt-rig runs it itself on each machine and writes
+# .rig/rig.lock.yaml, which every other command reads.
 config: ts
 # The Node that extensions run with, which mise finds or installs. rig.ts does not use it.
 runtime:
   use: node@26.14.0
   install: auto     # auto, ask or never: may aqt-rig let mise install it?
-# committed: rig.lock.yaml is committed, so every machine applies the build the owner pushed.
-# local: each machine builds .rig/rig.lock.yaml, and git holds only the TypeScript.
-lock: committed
-# A git hook that refuses a push whose rig.lock.yaml is stale for its rig.ts.
+# A git hook that refuses a push whose rig.ts does not build.
 hooks:
   pre-push: true
 

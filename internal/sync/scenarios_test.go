@@ -13,7 +13,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
-	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 // Each test is the scenario of sim/sim.py with the same name, and each check is one of its
@@ -524,80 +523,8 @@ func Test_s29_local_only(t *testing.T) {
 	}
 }
 
-func Test_s30_rebuilt_lock_in_the_way(t *testing.T) {
-	m := typeScript(t)
-	system, _ := config.CurrentOS()
-	rebuiltOnMac := func() {
-		m.mac.write("rig.ts", m.mac.read("rig.ts")+"// edited\n")
-		m.mac.commitAll("feat: rig.ts without a build")
-		m.mac.git("push", "-q", "origin", "main")
-		m.mac.build(system)
-	}
-	incomingLockChange := func() {
-		m.pc.git("pull", "-q", "--ff-only")
-		m.pc.write("rig.ts", m.pc.read("rig.ts")+"// from pc\n")
-		m.pc.build(system)
-		m.pc.commitAll("feat: rig.ts and its lock file from pc")
-		m.pc.git("push", "-q", "origin", "main")
-	}
-
-	rebuiltOnMac()
-	incomingLockChange()
-	predicted := m.mac.syncWith(sync.Options{DryRun: true})
-	if predicted.State == state.SyncBlocked || !m.mac.printed("would put back rig.lock.yaml from HEAD") {
-		t.Errorf("a dry run predicts the lock file is put back: %s", reason(predicted))
-	}
-	result := m.mac.sync()
-	if result.State != state.SyncOK || !strings.HasSuffix(m.mac.read("rig.ts"), "// from pc\n") || !m.mac.printed("put back rig.lock.yaml from HEAD, since a build nobody committed was in the way") {
-		t.Errorf("a fresh, unstaged lock file in the way is put back and the update goes ahead: %s", reason(result))
-	}
-	if m.mac.git("status", "--porcelain", "--", "rig.lock.yaml") != "" {
-		t.Error("the lock file is HEAD's afterwards")
-	}
-
-	rebuiltOnMac()
-	m.mac.git("add", "rig.lock.yaml")
-	incomingLockChange()
-	if result := m.mac.sync(); result.State != state.SyncBlocked {
-		t.Errorf("a staged lock file stays and blocks: %s", reason(result))
-	}
-	m.mac.git("reset", "-q", "--", "rig.lock.yaml")
-
-	m.mac.write("rig.lock.yaml", "built from something else\n")
-	if result := m.mac.sync(); result.State != state.SyncBlocked {
-		t.Errorf("a stale lock file stays and blocks: %s", reason(result))
-	}
-
-	m.mac.build(system)
-	m.mac.write("zshrc", "alias mac edit\n")
-	m.pc.git("pull", "-q", "--ff-only")
-	m.pc.write("zshrc", "alias pc edit\n")
-	m.pc.commitAll("feat: zshrc from pc")
-	m.pc.git("push", "-q", "origin", "main")
-	if result := m.mac.sync(); result.State != state.SyncBlocked || m.mac.git("status", "--porcelain", "--", "rig.lock.yaml") == "" {
-		t.Errorf("with another local edit in the way, sync blocks and leaves the lock file alone: %s", reason(result))
-	}
-
-	m.mac.git("checkout", "-q", "--", "zshrc", "rig.lock.yaml")
-	m.mac.git("pull", "-q", "--ff-only")
-	m.mac.git("rm", "-q", "--cached", "rig.lock.yaml")
-	m.mac.git("commit", "-q", "-m", "chore: stop tracking the lock file")
-	m.mac.git("push", "-q", "origin", "main")
-	m.mac.build(system)
-	m.pc.git("pull", "-q", "--ff-only")
-	m.pc.write("rig.ts", m.pc.read("rig.ts")+"// tracked again\n")
-	m.pc.build(system)
-	m.pc.git("add", "-f", "rig.ts", "rig.lock.yaml")
-	m.pc.commitAll("chore: track the lock file again")
-	m.pc.git("push", "-q", "origin", "main")
-	predicted = m.mac.syncWith(sync.Options{DryRun: true})
-	if result := m.mac.sync(); result.State != state.SyncBlocked || predicted.State != state.SyncBlocked {
-		t.Errorf("an untracked lock file in the way blocks, and the dry run says so: %s, predicted %s", reason(result), reason(predicted))
-	}
-}
-
 func Test_s31_local_lock(t *testing.T) {
-	w := localTypeScript(t)
+	w := typeScript(t)
 	pc, mac, dev := w.pc, w.mac, w.devbox
 	dev.buildFails = true
 	system, _ := config.CurrentOS()
@@ -611,10 +538,10 @@ func Test_s31_local_lock(t *testing.T) {
 	}
 	pc.sync()
 	mac.sync()
-	if !fresh(mac) || !mac.exists(config.LocalLockFile) || !linked(mac) || len(mac.state().Apply.HeldBack) > 0 {
+	if !fresh(mac) || !mac.exists(config.LockFile) || !linked(mac) || len(mac.state().Apply.HeldBack) > 0 {
 		t.Errorf("a machine builds its own lock file and applies: %+v\n%s", mac.state().Apply, strings.Join(mac.lines, "\n"))
 	}
-	if tracked := pc.git("ls-files", "--", config.LocalLockFile, config.LockFile); tracked != "" {
+	if tracked := pc.git("ls-files", "--", config.LockFile, "rig.lock.yaml"); tracked != "" {
 		t.Errorf("the lock file is never tracked: %s", tracked)
 	}
 
@@ -632,13 +559,13 @@ func Test_s31_local_lock(t *testing.T) {
 	}
 	mac.git("push", "-q", "origin", "main")
 	result = pc.sync()
-	if !fresh(pc) || pc.read(config.LocalLockFile) != mac.read(config.LocalLockFile) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
+	if !fresh(pc) || pc.read(config.LockFile) != mac.read(config.LockFile) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
 		t.Errorf("the other machine takes the merge and builds the same lock file: %+v", result.Apply)
 	}
 
 	result = dev.sync()
 	want := ".rig/rig.lock.yaml is missing and could not be built here: could not run rig.ts: stopped after 3m0s"
-	if result.Apply == nil || result.Apply.Stale != want || !slices.Equal(result.Apply.HeldBack, []string{config.LocalLockFile}) || linked(dev) || len(result.Apply.Failed) > 0 {
+	if result.Apply == nil || result.Apply.Stale != want || !slices.Equal(result.Apply.HeldBack, []string{config.LockFile}) || linked(dev) || len(result.Apply.Failed) > 0 {
 		t.Errorf("a build that fails holds the apply back with the reason and applies nothing: %+v", result.Apply)
 	}
 	collected, err := status.Collect(context.Background(), status.Env{Home: dev.home, Repo: dev.repo, OS: system, Profile: "main", Getenv: os.Getenv, Now: time.Now, Brief: true})
@@ -654,18 +581,18 @@ func Test_s31_local_lock(t *testing.T) {
 	}
 
 	mac.sync()
-	mac.remove(config.LocalLockFile)
+	mac.remove(config.LockFile)
 	if result := mac.sync(); result.Apply == nil || !fresh(mac) {
 		t.Errorf("a local lock file that is gone makes the next sync apply and build it: %+v", result.Apply)
 	}
 
-	stale := mac.read(config.LocalLockFile)
+	stale := mac.read(config.LockFile)
 	mac.write("mods/b.ts", "export const b = 3; // half edited\n")
 	pc.write("rig.ts", "// profiles from pc again\n\n\n\n// the end\n")
 	pc.commitAll("feat: rig.ts on pc again")
 	pc.git("push", "-q", "origin", "main")
 	result = mac.sync()
-	if mac.read(config.LocalLockFile) != stale || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "mods/b.ts") {
+	if mac.read(config.LockFile) != stale || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "mods/b.ts") {
 		t.Errorf("an uncommitted edit of the TypeScript holds back without a build: %+v", result.Apply)
 	}
 }

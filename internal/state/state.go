@@ -93,8 +93,7 @@ type ApplyResult struct {
 	InTheWay []string `json:"in_the_way,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
-	// Stale is why an unattended apply held back on a committed rig.lock.yaml that is stale, as
-	// after a merge, and what to run.
+	// Stale is why an unattended apply held back on a lock file it could not build.
 	Stale string `json:"stale,omitempty"`
 }
 
@@ -419,7 +418,3 @@ func write(path string, data []byte, keepMode bool) error {
 	}
 	return nil
 }
-
-// LockConflictHint is how to settle a merge whose only conflict is rig.lock.yaml, which both
-// sides built: build it again from the merged TypeScript, and push by hand.
-const LockConflictHint = "in the repo run git merge @{upstream}, then aqt-rig build, then git add rig.lock.yaml and git commit --no-edit, then git push, since sync holds a push that changes files outside own skills"

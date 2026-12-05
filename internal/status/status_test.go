@@ -210,8 +210,8 @@ func TestBriefSpeaksOnlyInItsFiveCases(t *testing.T) {
 		{"never ran", with(func(s *status.Status) { s.Sync = status.Sync{State: state.SyncNever, IntervalSeconds: 3600} }), ""},
 		{"held back", with(func(s *status.Status) { s.Apply.State = status.ApplyHeldBack }), ""},
 		{"held back on a stale lock file", with(func(s *status.Status) {
-			s.Apply.State, s.Apply.Stale = status.ApplyHeldBack, "rig.lock.yaml is stale after a merge (a.ts changed since it was generated); run aqt-rig apply at a terminal, then commit it"
-		}), "aqt-rig: rig.lock.yaml is stale after a merge (a.ts changed since it was generated); run aqt-rig apply at a terminal, then commit it"},
+			s.Apply.State, s.Apply.Stale = status.ApplyHeldBack, ".rig/rig.lock.yaml is stale and could not be built here: could not run rig.ts: Error: not yet at rig.ts:1:7"
+		}), "aqt-rig: .rig/rig.lock.yaml is stale and could not be built here: could not run rig.ts: Error: not yet at rig.ts:1:7"},
 		{"offline for one interval", with(func(s *status.Status) { s.Sync.State = state.SyncOffline }), ""},
 		{"push failing for one interval", with(func(s *status.Status) {
 			s.Sync.State, s.Sync.PushFailingSince, s.Sync.LastOKAt = state.SyncPushFailed, ago(time.Hour), ago(2*time.Hour)

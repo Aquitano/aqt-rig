@@ -22,7 +22,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -279,11 +278,6 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			}
 			if err != nil {
 				return fail(ExitFailed, err)
-			}
-			if sys.Terminal {
-				if note := status.HeadLock(cmd.Context(), m.repo); note != "" {
-					p.line(apply.Warn, "lock", note)
-				}
 			}
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
 			switch {

@@ -18,8 +18,6 @@ type Rig struct {
 	// rig.lock.yaml it generates.
 	Config  Format
 	Runtime Runtime
-	// Lock says where a TypeScript repo's lock file lives.
-	Lock    LockMode
 	Hooks   HookSettings
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
@@ -29,14 +27,11 @@ type Rig struct {
 
 	skillSourceLine int
 	prePushLine     int
-	// lockLine is where a repo without config: ts sets lock, which only validate reports, so a
-	// key that means nothing there never stops sync.
-	lockLine int
 }
 
 // HookSettings are the git hooks aqt-rig keeps in the clone.
 type HookSettings struct {
-	// PrePush refuses a push whose committed lock file is stale for the TypeScript it carries.
+	// PrePush refuses a push whose rig.ts does not build.
 	PrePush bool
 }
 
@@ -66,29 +61,6 @@ const (
 	// InstallNever uses only a runtime that is installed.
 	InstallNever InstallPolicy = "never"
 )
-
-// LockMode says whether a TypeScript repo commits its lock file or each machine builds its own.
-type LockMode string
-
-const (
-	// LockCommitted commits rig.lock.yaml at the repo root, so unattended runs never build.
-	LockCommitted LockMode = "committed"
-	// LockLocal keeps the lock file in the gitignored .rig folder, and unattended runs build it.
-	LockLocal LockMode = "local"
-)
-
-// LocalLockFile is where a repo with lock: local keeps its lock file.
-const LocalLockFile = ".rig/" + LockFile
-
-// LockPath is the slash path of the lock file every command reads, relative to the repo.
-func (r Rig) LockPath() string {
-	switch r.Lock {
-	case LockLocal:
-		return LocalLockFile
-	case LockCommitted:
-	}
-	return LockFile
-}
 
 // DefaultRuntime is the runtime a TypeScript repo that names none uses.
 const DefaultRuntime = "node@26.14.0"
@@ -141,7 +113,6 @@ func DefaultRig() Rig {
 		Config:      YAML,
 		SkillSource: DefaultSkillSource,
 		Runtime:     Runtime{Use: DefaultRuntime, Install: InstallAuto},
-		Lock:        LockCommitted,
 		Sync: SyncSettings{
 			Branch:   "main",
 			Every:    time.Hour,
@@ -157,7 +128,7 @@ const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold. LoadRig leaves profiles, default and modules to
 // LoadProfiles, so a broken profile stops only what needs a profile.
-var rigKeys = []string{"config", "runtime", "lock", "hooks", "sync", "upgrade", "profiles", "default", "modules", "skills"}
+var rigKeys = []string{"config", "runtime", "hooks", "sync", "upgrade", "profiles", "default", "modules", "skills"}
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
 // missing key.
@@ -203,7 +174,6 @@ func rigFrom(top mapping, p problems) Rig {
 		}
 	}
 	readRuntime(p.in("runtime"), top["runtime"], &rig.Runtime)
-	readLockMode(p.in("lock"), top["lock"], &rig)
 	if rig.Config == TypeScript {
 		for _, key := range []string{"profiles", "default", "modules"} {
 			if top[key] != nil {
@@ -229,22 +199,6 @@ func rigFrom(top mapping, p problems) Rig {
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)
 	return rig
-}
-
-// readLockMode reads lock. A repo without config: ts has no lock file, so there only its line is
-// kept, for validate.
-func readLockMode(p problems, node *yaml.Node, rig *Rig) {
-	if node != nil && rig.Config != TypeScript {
-		rig.lockLine = node.Line
-		return
-	}
-	if mode, ok := p.text(node); ok {
-		rig.Lock = LockMode(mode)
-		known := []string{string(LockCommitted), string(LockLocal)}
-		if !slices.Contains(known, mode) {
-			p.add(node, "%s is neither %s nor %s%s", mode, LockCommitted, LockLocal, Suggest(mode, known))
-		}
-	}
 }
 
 func readRuntime(p problems, node *yaml.Node, runtime *Runtime) {

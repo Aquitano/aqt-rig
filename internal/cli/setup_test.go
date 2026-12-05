@@ -503,18 +503,15 @@ func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
 	if schema, err := os.ReadFile(filepath.Join(dir, ".env.schema")); err != nil || strings.Contains(string(schema), "@setValuesBulk") {
 		t.Errorf(".env.schema: %s %v", schema, err)
 	}
-	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
-		t.Errorf("lock file: %v %v", status, err)
-	}
 	t.Setenv("PATH", t.TempDir())
 	out := f.expect(0, "--repo", dir, "apply", "--dry-run")
-	if !strings.Contains(out, "~/.editorconfig: would be created") || strings.Contains(out, "build") {
+	if !strings.Contains(out, "~/.editorconfig: would be created") {
 		t.Errorf("apply --dry-run:\n%s", out)
 	}
 }
 
 // A dry run and diff plan from a stale lock file built in memory and write nothing; a real
-// apply writes it, and build --check then agrees with it.
+// apply writes it.
 func TestOnlyARealApplyWritesAStaleLockFile(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
@@ -526,29 +523,27 @@ export const base = module(import.meta, {
   link: { "~/.editorconfig": "editorconfig", "~/.inputrc": "inputrc" },
 });
 `)
-	committed, err := os.ReadFile(filepath.Join(dir, config.LockFile))
+	built, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(config.LockFile)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale := "rig.lock.yaml is stale (base/rig.ts changed since it was generated); planned from rig.ts as it is, and the next apply or aqt-rig build writes it"
+	stale := ".rig/rig.lock.yaml is stale (base/rig.ts changed since it was generated); planned from rig.ts as it is, and the next apply or aqt-rig build writes it"
 	for _, args := range [][]string{{"apply", "--dry-run"}, {"diff"}} {
 		out := f.expect(0, append([]string{"--repo", dir}, args...)...)
 		if !strings.Contains(out, stale) {
 			t.Errorf("%s does not say %q:\n%s", args[0], stale, out)
 		}
-		if now, _ := os.ReadFile(filepath.Join(dir, config.LockFile)); string(now) != string(committed) {
-			t.Errorf("%s wrote rig.lock.yaml", args[0])
+		if now, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(config.LockFile))); string(now) != string(built) {
+			t.Errorf("%s wrote the lock file", args[0])
 		}
 	}
 	if out := f.expect(0, "--repo", dir, "apply", "--dry-run"); !strings.Contains(out, "~/.inputrc: would be created") {
 		t.Errorf("the dry run did not plan from rig.ts:\n%s", out)
 	}
-	f.expect(1, "--repo", dir, "build", "--check")
 	f.expect(0, "--repo", dir, "apply")
 	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
 		t.Errorf("lock file after apply: %v %v", status, err)
 	}
-	f.expect(0, "--repo", dir, "build", "--check")
 	f.expect(0, "--repo", dir, "--home", filepath.Join(f.home, "not-there"), "build")
 }
 
@@ -559,19 +554,18 @@ func (f *fixture) writeIn(dir, path, text string) {
 	}
 }
 
-// A TypeScript repo from new is valid and its lock file is what rig.ts builds; init on it with
-// a stale lock file builds it and sets the machine up, with no runtime on PATH.
+// A TypeScript repo from new builds and is valid; init on it with a stale lock file builds it and
+// sets the machine up, with no runtime on PATH.
 func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
 	f := setup(t)
 	f.env["PATH"] = t.TempDir()
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
 	f.expect(0, "--repo", dir, "validate")
-	f.expect(0, "--repo", dir, "build", "--check")
 
 	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
 	out := f.expect(0, "--repo", dir, "init", "--no-timer")
-	if !strings.Contains(out, "rig.lock.yaml was stale") || !strings.Contains(out, "this machine is set up") {
+	if !strings.Contains(out, ".rig/rig.lock.yaml was stale") || !strings.Contains(out, "this machine is set up") {
 		t.Errorf("init:\n%s", out)
 	}
 	if status, err := config.CheckLock(dir); err != nil || status.State != config.LockFresh {
@@ -582,19 +576,11 @@ func TestATypeScriptRepoFromNewValidatesAndInitialises(t *testing.T) {
 	}
 }
 
-// With lock: local, build --check checks what rig.ts builds, and sync builds the lock file it
-// needs, or holds back with the reason when rig.ts fails.
-func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
+// Sync builds the lock file it needs, or holds back with the reason when rig.ts fails.
+func TestSyncBuildsTheLockFileOrHoldsBackWithTheReason(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--lock", "local", "--secrets", "none")
-	out := f.expect(0, "--repo", dir, "build", "--check")
-	if !strings.Contains(out, "rig.ts builds here without problems; lock: local commits no rig.lock.yaml to compare with") {
-		t.Errorf("build --check:\n%s", out)
-	}
-	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(config.LocalLockFile))); err == nil {
-		t.Error("build --check wrote the lock file")
-	}
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
 	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
 	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n")
 	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
@@ -604,8 +590,11 @@ func TestSyncBuildsALocalLockFileOrHoldsBackWithTheReason(t *testing.T) {
 		f.git(dir, "commit", "-qm", message)
 	}
 	commit("feat: config in TypeScript, built on each machine")
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(config.LockFile))); err != nil {
+		t.Fatal(err)
+	}
 
-	out = f.expect(0, "--repo", dir, "sync")
+	out := f.expect(0, "--repo", dir, "sync")
 	if !strings.Contains(out, "built    .rig/rig.lock.yaml from rig.ts") || !strings.Contains(out, "done     ok") {
 		t.Errorf("sync:\n%s", out)
 	}
@@ -645,7 +634,7 @@ func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir, "--config", "ts")
 	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
-	before := mustRead(t, filepath.Join(dir, config.LockFile))
+	before := mustRead(t, filepath.Join(dir, filepath.FromSlash(config.LockFile)))
 	held, err := lock.Take(sync.LockFile(state.Open(f.home)))
 	if err != nil {
 		t.Fatal(err)
@@ -658,7 +647,7 @@ func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 			t.Errorf("%s while a sync runs:\n%s", args[0], f.err.String())
 		}
 	}
-	if mustRead(t, filepath.Join(dir, config.LockFile)) != before {
-		t.Error("a run that waited for the lock built rig.lock.yaml")
+	if mustRead(t, filepath.Join(dir, filepath.FromSlash(config.LockFile))) != before {
+		t.Error("a run that waited for the lock built the lock file")
 	}
 }

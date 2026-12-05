@@ -1,9 +1,7 @@
 package rigts
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,25 +21,6 @@ func TestAFileSavedWhileRigTSRanFailsTheBuild(t *testing.T) {
 	}
 	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("saved after the run\r\n")}); err != nil {
 		t.Errorf("the same bytes with CRLF: %v", err)
-	}
-}
-
-func TestBuildNeverOverwritesALockFileOfANewerFormat(t *testing.T) {
-	repo := t.TempDir()
-	for name, text := range map[string]string{
-		"rig.yaml":      "config: ts\n",
-		"rig.lock.yaml": "generated:\n  format: 99\n  output: 0000000000000000\nprofiles: {}\n",
-	} {
-		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_, err := Runtime{}.Build(context.Background(), repo)
-	if err == nil || !strings.Contains(err.Error(), "written by a newer aqt-rig") {
-		t.Errorf("Build = %v", err)
-	}
-	if data, _ := os.ReadFile(filepath.Join(repo, "rig.lock.yaml")); !strings.Contains(string(data), "format: 99") {
-		t.Error("the newer lock file was replaced")
 	}
 }
 
@@ -107,23 +86,5 @@ func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 	text, err := Helper(repo)
 	if err != nil || !strings.Contains(text, `export type SkillName = "review";`) {
 		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillName"):])
-	}
-}
-
-func TestBuildNeverOverwritesALockFileBuiltWithNewerHelpers(t *testing.T) {
-	repo := t.TempDir()
-	files := map[string][]byte{"rig.ts": []byte("export default rig({});\n")}
-	lock, err := config.RenderLock(files, []byte(`{"profiles": {}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	newer := strings.Replace(string(lock), fmt.Sprintf("  helpers: %d\n", config.LockHelpers), "  helpers: 99\n", 1)
-	for name, text := range map[string]string{"rig.yaml": "config: ts\n", "rig.ts": "export default rig({});\n", "rig.lock.yaml": newer} {
-		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := (Runtime{}).Build(context.Background(), repo); err == nil || !strings.Contains(err.Error(), "helpers version 99") {
-		t.Errorf("Build = %v", err)
 	}
 }

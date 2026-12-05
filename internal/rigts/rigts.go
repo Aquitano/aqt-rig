@@ -1,7 +1,7 @@
-// Package rigts turns a repo's rig.ts into rig.lock.yaml. It runs rig.ts in a JavaScript engine
+// Package rigts turns a repo's rig.ts into its lock file. It runs rig.ts in a JavaScript engine
 // built into aqt-rig, in a child process of its own, where only the files of the repo can be
 // imported and nothing reads the clock, the environment or the network. Every other command
-// reads rig.lock.yaml. It also finds the Node that extensions run with, through mise.
+// reads the lock file. It also finds the Node that extensions run with, through mise.
 package rigts
 
 import (
@@ -42,17 +42,11 @@ type Runtime struct {
 // ErrNotTypeScript is a repo whose rig.yaml does not say config: ts.
 var ErrNotTypeScript = errors.New("rig.yaml does not say config: ts, so there is no rig.ts to build")
 
-// Build writes the lock file where the repo's lock mode keeps it, and .rig/aqt-rig.ts for an
-// editor and tsc, and says whether the lock file changed.
+// Build writes the lock file, and .rig/aqt-rig.ts for an editor and tsc, and says whether the
+// lock file changed.
 func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
-	rig, err := typeScript(repo)
-	if err != nil {
+	if err := typeScript(repo); err != nil {
 		return false, err
-	}
-	if status, err := config.CheckLock(repo); err == nil && status.State == config.LockNewer {
-		return false, fmt.Errorf("%s: %s; this aqt-rig will not overwrite it", config.LockFile, status.Why)
-	} else if err == nil && status.Helpers > config.LockHelpers {
-		return false, fmt.Errorf("%s: it was built by a newer aqt-rig (helpers version %d, this one has %d); upgrade aqt-rig; this aqt-rig will not overwrite it", config.LockFile, status.Helpers, config.LockHelpers)
 	}
 	if _, err := WriteHelper(ctx, repo); err != nil {
 		return false, err
@@ -61,31 +55,15 @@ func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(rig.LockPath()))); err != nil {
+	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(config.LockFile))); err != nil {
 		return false, err
 	}
-	return writeIfChanged(filepath.Join(repo, filepath.FromSlash(rig.LockPath())), lock)
+	return writeIfChanged(filepath.Join(repo, filepath.FromSlash(config.LockFile)), lock)
 }
 
-// RemoveLocalLock deletes the .rig/rig.lock.yaml that lock: local left behind once rig.yaml says
-// lock: committed, since nothing reads it any more, and says whether there was one.
-func RemoveLocalLock(repo string) (bool, error) {
-	if rig, err := config.LoadRig(repo); err != nil || rig.Config != config.TypeScript || rig.Lock != config.LockCommitted {
-		return false, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
-	}
-	path := filepath.Join(repo, filepath.FromSlash(config.LocalLockFile))
-	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-		return false, nil //nolint:nilerr // Nothing to remove, or something aqt-rig did not write.
-	}
-	if err := os.Remove(path); err != nil {
-		return false, fmt.Errorf("remove %s, which lock: committed no longer reads: %w", config.LocalLockFile, err)
-	}
-	return true, nil
-}
-
-// Evaluate runs rig.ts and returns the rig.lock.yaml it gives, and writes nothing.
+// Evaluate runs rig.ts and returns the lock file it gives, and writes nothing.
 func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
-	if _, err := typeScript(repo); err != nil {
+	if err := typeScript(repo); err != nil {
 		return nil, err
 	}
 	// An import through a link is one whose real path differs, so the repo is named by its own.
@@ -109,15 +87,15 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
 	return config.RenderLock(result.Files, result.Config)
 }
 
-func typeScript(repo string) (config.Rig, error) {
+func typeScript(repo string) error {
 	rig, err := config.LoadRig(repo)
 	if err != nil {
-		return config.Rig{}, err
+		return err
 	}
 	if rig.Config != config.TypeScript {
-		return config.Rig{}, ErrNotTypeScript
+		return ErrNotTypeScript
 	}
-	return rig, nil
+	return nil
 }
 
 func writeIfChanged(path string, data []byte) (bool, error) {

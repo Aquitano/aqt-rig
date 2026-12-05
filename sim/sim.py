@@ -18,13 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent / "work"
 SCOPE = "skills"
 MANIFEST = "manifest.json"
-# The lock file aqt-rig builds from the TypeScript: here a hash of the source files.
-LOCK = "rig.lock.yaml"
 SOURCE = "rig.ts"
 # A module rig.ts imports, hashed into the lock file when it exists.
 MODULE = "mods.ts"
-# With lock: local in rig.yaml, each machine builds this ignored lock file itself.
-LOCAL_LOCK = ".rig/" + LOCK
+# The lock file each machine builds from the TypeScript, ignored by git: here a hash of the
+# source files.
+LOCK = ".rig/rig.lock.yaml"
 QUIET = 600
 ENV = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 RESULTS: list[tuple[str, str, bool, str]] = []
@@ -161,18 +160,18 @@ def canonical(value) -> str:
     return json.dumps(value, sort_keys=True)
 
 
-def local_mode(repo: Path) -> bool:
+def typescript(repo: Path) -> bool:
     rig = repo / "rig.yaml"
-    return rig.exists() and "lock: local" in rig.read_text()
+    return rig.exists() and "config: ts" in rig.read_text()
 
 
-def build_local(machine: Machine) -> str:
-    """An unattended apply with lock: local builds its own lock file; "" when it is fresh after."""
-    lock = machine.repo / LOCAL_LOCK
+def build_lock(machine: Machine) -> str:
+    """An unattended apply in a TypeScript repo builds its own lock file; "" when it is fresh after."""
+    lock = machine.repo / LOCK
     if lock.exists() and lock.read_text() == built_lock(machine.repo):
         return ""
     if (machine.home / "BUILD_FAILS").exists():
-        return f"{LOCAL_LOCK} could not be built here: rig.ts ran out of time"
+        return f"{LOCK} could not be built here: rig.ts ran out of time"
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.write_text(built_lock(machine.repo))
     return ""
@@ -182,8 +181,8 @@ def apply(machine: Machine, unattended: bool = False) -> dict:
     report: dict = {"generated": {}, "failed": []}
     bases = dict(machine.state.get("bases", {}))
     drafts = sorted(dirty_paths(machine) & (INPUTS | {"rig.yaml", SOURCE, MODULE})) if unattended else []
-    if unattended and local_mode(machine.repo) and not drafts:
-        unbuilt = build_local(machine)
+    if unattended and typescript(machine.repo) and not drafts:
+        unbuilt = build_lock(machine)
         if unbuilt:
             # Held back: nothing of the config applies from a lock file that is not fresh.
             report["held"] = unbuilt
@@ -238,17 +237,6 @@ def built_lock(repo: Path) -> str:
     if (repo / MODULE).exists():
         digest.update((repo / MODULE).read_bytes())
     return "built from " + digest.hexdigest()[:12] + "\n"
-
-
-def lock_fresh(repo: Path) -> bool:
-    return (repo / SOURCE).exists() and (repo / LOCK).exists() and (repo / LOCK).read_text() == built_lock(repo)
-
-
-def lock_only_rebuilt(repo: Path, overlap: list[str]) -> bool:
-    """The only thing in the way is a tracked lock file that apply rebuilt and nobody staged."""
-    tracked = git(repo, "ls-files", "--error-unmatch", "--", LOCK, check=False).returncode == 0
-    staged = out(repo, "diff", "--cached", "--name-only", "--", LOCK)
-    return overlap == [LOCK] and tracked and not staged and lock_fresh(repo)
 
 
 def dirty_paths(machine: Machine) -> set[str]:
@@ -335,9 +323,6 @@ def run_sync(machine: Machine) -> dict:
             if test.returncode != 0:
                 files = [line for line in test.stdout.split("\n\n")[0].splitlines()[1:] if line]
                 return stop("conflict", ", ".join(files))
-        lock_in_the_way = lock_only_rebuilt(repo, overlap)
-        if lock_in_the_way:
-            overlap = []
         if overlap:
             return stop("blocked", f"local edit in the way: {', '.join(overlap)}")
         if ahead:
@@ -348,18 +333,6 @@ def run_sync(machine: Machine) -> dict:
             moved = git(repo, "merge", "-q", "--ff-only", merge, check=False)
         else:
             moved = git(repo, "merge", "-q", "--ff-only", "@{u}", check=False)
-        if moved.returncode != 0 and lock_in_the_way:
-            # Only after git refused: put back HEAD's lock file, try once more, and put the rebuilt
-            # bytes back when that fails too. The next apply at a terminal builds it again.
-            rebuilt = (repo / LOCK).read_bytes()
-            head_lock = subprocess.run(["git", "show", f"HEAD:{LOCK}"], cwd=repo, env=ENV, capture_output=True, check=True).stdout
-            (repo / LOCK).write_bytes(head_lock)
-            target = merge if ahead else "@{u}"
-            moved = git(repo, "merge", "-q", "--ff-only", target, check=False)
-            if moved.returncode != 0:
-                (repo / LOCK).write_bytes(rebuilt)
-            else:
-                result["restored"] = LOCK
         if moved.returncode != 0:
             return stop("blocked", "git refused the update: " + " ".join(moved.stderr.split())[:300])
 
@@ -383,8 +356,8 @@ def run_sync(machine: Machine) -> dict:
             result["held"] = unpushed
 
     # 5. apply when the checkout moved or a step failed last time
-    local_lock_wanted = local_mode(repo) and machine.read(LOCAL_LOCK) != built_lock(repo)
-    if machine.state.get("applied_head") != machine.head() or machine.state.get("apply_failed") or machine.state.get("apply_pending") or local_lock_wanted:
+    lock_wanted = typescript(repo) and machine.read(LOCK) != built_lock(repo)
+    if machine.state.get("applied_head") != machine.head() or machine.state.get("apply_failed") or machine.state.get("apply_pending") or lock_wanted:
         result["applied"] = apply(machine, unattended=True)
     machine.save(sync=result)
     return result
@@ -827,95 +800,23 @@ def s29_local_only():
 SCENARIOS += [s29_local_only]
 
 
-# ---- a lock file that apply rebuilt and nobody committed ---------------------------
-
-
-def s30_rebuilt_lock_in_the_way():
-    machines = setup("s30")
-    pc, mac = machines["pc"], machines["mac"]
-    pc.write(SOURCE, "profiles v1\n")
-    (pc.repo / LOCK).write_text(built_lock(pc.repo))
-    manual_commit(pc, "feat: rig.ts and its lock file")
-    git(pc.repo, "push", "-q", "origin", "main")
-    sync(mac)
-
-    def rebuilt_on_mac():
-        # The commit left the lock file stale, as a merge that kept one side does, and an apply
-        # at a terminal rebuilt it without a commit.
-        mac.write(SOURCE, mac.read(SOURCE) + "edited\n")
-        manual_commit(mac, "feat: rig.ts without a build")
-        git(mac.repo, "push", "-q", "origin", "main")
-        (mac.repo / LOCK).write_text(built_lock(mac.repo))
-
-    def incoming_lock_change():
-        git(pc.repo, "pull", "-q", "--ff-only")
-        pc.write(SOURCE, pc.read(SOURCE) + "from pc\n")
-        (pc.repo / LOCK).write_text(built_lock(pc.repo))
-        manual_commit(pc, "feat: rig.ts and its lock file from pc")
-        git(pc.repo, "push", "-q", "origin", "main")
-
-    rebuilt_on_mac()
-    incoming_lock_change()
-    result = sync(mac)
-    check("30 rebuilt lock", "a fresh, unstaged lock file in the way is put back and the update goes ahead", result["state"] == "ok" and result.get("restored") == LOCK and mac.read(SOURCE).endswith("from pc\n"), result["why"])
-    check("30 rebuilt lock", "the lock file is HEAD's afterwards", out(mac.repo, "status", "--porcelain", "--", LOCK) == "")
-
-    rebuilt_on_mac()
-    git(mac.repo, "add", LOCK)
-    incoming_lock_change()
-    result = sync(mac)
-    check("30 rebuilt lock", "a staged lock file stays and blocks", result["state"] == "blocked" and LOCK in result["why"], result["why"])
-    git(mac.repo, "reset", "-q", "--", LOCK)
-
-    (mac.repo / LOCK).write_text("built from something else\n")
-    result = sync(mac)
-    check("30 rebuilt lock", "a stale lock file stays and blocks", result["state"] == "blocked" and LOCK in result["why"], result["why"])
-
-    (mac.repo / LOCK).write_text(built_lock(mac.repo))
-    mac.write("zshrc", "alias mac edit\n")
-    git(pc.repo, "pull", "-q", "--ff-only")
-    pc.write("zshrc", "alias pc edit\n")
-    manual_commit(pc, "feat: zshrc from pc")
-    git(pc.repo, "push", "-q", "origin", "main")
-    result = sync(mac)
-    check("30 rebuilt lock", "with another local edit in the way, sync blocks and leaves the lock file alone", result["state"] == "blocked" and (mac.repo / LOCK).read_text() == built_lock(mac.repo), result["why"])
-
-    git(mac.repo, "checkout", "-q", "--", "zshrc", LOCK)
-    git(mac.repo, "pull", "-q", "--ff-only")
-    git(mac.repo, "rm", "-q", "--cached", LOCK)
-    git(mac.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "chore: stop tracking the lock file")
-    git(mac.repo, "push", "-q", "origin", "main")
-    (mac.repo / LOCK).write_text(built_lock(mac.repo))
-    git(pc.repo, "pull", "-q", "--ff-only")
-    pc.write(SOURCE, pc.read(SOURCE) + "tracked again\n")
-    (pc.repo / LOCK).write_text(built_lock(pc.repo))
-    git(pc.repo, "add", "-f", SOURCE, LOCK)
-    git(pc.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "chore: track the lock file again")
-    git(pc.repo, "push", "-q", "origin", "main")
-    result = sync(mac)
-    check("30 rebuilt lock", "an untracked lock file in the way stays and blocks", result["state"] == "blocked" and (mac.repo / LOCK).exists(), result["why"])
-
-
-SCENARIOS += [s30_rebuilt_lock_in_the_way]
-
-
-# ---- lock: local, where each machine builds its own lock file ----------------------
+# ---- TypeScript, where each machine builds its own lock file ----------------------
 
 
 def s31_local_lock():
     machines = setup("s31")
     pc, mac, dev = machines["pc"], machines["mac"], machines["devbox"]
     (dev.home / "BUILD_FAILS").write_text("")
-    pc.write("rig.yaml", "config: ts\nlock: local\n")
+    pc.write("rig.yaml", "config: ts\n")
     pc.write(".gitignore", ".rig/\n")
     pc.write(SOURCE, "profile line 1\n\n\n\nprofile line 5\n")
     pc.write(MODULE, "module v1\n")
-    manual_commit(pc, "feat: rig.ts with lock: local")
+    manual_commit(pc, "feat: rig.ts")
     git(pc.repo, "push", "-q", "origin", "main")
     for machine in (pc, mac):
         sync(machine)
-    check("31 local lock", "a machine builds its own lock file and applies", mac.read(LOCAL_LOCK) == built_lock(mac.repo) and not mac.state.get("apply_pending"))
-    check("31 local lock", "the lock file is never tracked", out(pc.repo, "ls-files", LOCAL_LOCK, LOCK) == "")
+    check("31 local lock", "a machine builds its own lock file and applies", mac.read(LOCK) == built_lock(mac.repo) and not mac.state.get("apply_pending"))
+    check("31 local lock", "the lock file is never tracked", out(pc.repo, "ls-files", LOCK, "rig.lock.yaml") == "")
 
     pc.write(SOURCE, "profile line 1 from pc\n\n\n\nprofile line 5\n")
     manual_commit(pc, "feat: rig.ts on pc")
@@ -924,10 +825,10 @@ def s31_local_lock():
     manual_commit(mac, "feat: module on mac")
     result = sync(mac)
     check("31 local lock", "config edits on two machines merge with plain git", result["state"] == "ok" and "from pc" in mac.read(SOURCE) and "from mac" in mac.read(MODULE), result["why"])
-    check("31 local lock", "the merged sources are built and applied", mac.read(LOCAL_LOCK) == built_lock(mac.repo) and result["applied"] is not None and "held" not in result["applied"])
+    check("31 local lock", "the merged sources are built and applied", mac.read(LOCK) == built_lock(mac.repo) and result["applied"] is not None and "held" not in result["applied"])
     git(mac.repo, "push", "-q", "origin", "main")
     result = sync(pc)
-    check("31 local lock", "the other machine takes the merge and builds the same lock file", pc.read(LOCAL_LOCK) == mac.read(LOCAL_LOCK) == built_lock(pc.repo) and "held" not in (result["applied"] or {}))
+    check("31 local lock", "the other machine takes the merge and builds the same lock file", pc.read(LOCK) == mac.read(LOCK) == built_lock(pc.repo) and "held" not in (result["applied"] or {}))
 
     result = sync(dev)
     check("31 local lock", "a build that fails holds the apply back with the reason and applies nothing", result["applied"] is not None and "could not be built" in result["applied"].get("held", "") and result["applied"]["generated"] == {} and dev.state.get("apply_pending"))
@@ -935,20 +836,20 @@ def s31_local_lock():
     check("31 local lock", "every sync tries the build again", again["applied"] is not None and "held" in again["applied"])
     (dev.home / "BUILD_FAILS").unlink()
     sync(dev)
-    check("31 local lock", "once the build succeeds, the next sync applies", dev.read(LOCAL_LOCK) == built_lock(dev.repo) and not dev.state.get("apply_pending"))
+    check("31 local lock", "once the build succeeds, the next sync applies", dev.read(LOCK) == built_lock(dev.repo) and not dev.state.get("apply_pending"))
 
     sync(mac)
-    (mac.repo / LOCAL_LOCK).unlink()
+    (mac.repo / LOCK).unlink()
     result = sync(mac)
-    check("31 local lock", "a local lock file that is gone makes the next sync apply and build it", result["applied"] is not None and mac.read(LOCAL_LOCK) == built_lock(mac.repo))
+    check("31 local lock", "a local lock file that is gone makes the next sync apply and build it", result["applied"] is not None and mac.read(LOCK) == built_lock(mac.repo))
 
-    stale = mac.read(LOCAL_LOCK)
+    stale = mac.read(LOCK)
     mac.write(MODULE, "module v3 half edited\n")
     pc.write(SOURCE, "profile line 1 from pc again\n\n\n\nprofile line 5\n")
     manual_commit(pc, "feat: rig.ts on pc again")
     git(pc.repo, "push", "-q", "origin", "main")
     result = sync(mac)
-    check("31 local lock", "an uncommitted edit of the TypeScript holds back without a build", mac.read(LOCAL_LOCK) == stale and result["applied"] is not None and mac.state.get("apply_pending"))
+    check("31 local lock", "an uncommitted edit of the TypeScript holds back without a build", mac.read(LOCK) == stale and result["applied"] is not None and mac.state.get("apply_pending"))
 
 
 SCENARIOS += [s31_local_lock]

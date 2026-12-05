@@ -160,7 +160,7 @@ func Check(repo string) (map[string]Plan, Errors) {
 	var list Errors
 	rig := readRig(repo, &list)
 	profiles := readProfiles(repo, &list)
-	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, filepath.FromSlash(rig.LockPath())) })
+	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, filepath.FromSlash(LockFile)) })
 	switch {
 	case !HasRig(repo):
 		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Message: "does not exist, and every config repository has one at its root"})
@@ -194,14 +194,11 @@ func Check(repo string) (map[string]Plan, Errors) {
 	list = append(list, profiles.leftover...)
 	checkMachinesFile(repo, profiles, !lockProblem, &list)
 	if rig.Config == TypeScript {
-		checkLockPlace(repo, rig, &list)
+		checkRootLock(repo, &list)
 	}
 	checkExtensionsFolder(repo, rig, &list)
-	if rig.lockLine > 0 {
-		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.lockLine, Message: "lock: says where " + LockFile + " lives, and a repo without config: ts has none; remove it"})
-	}
-	if rig.Hooks.PrePush && (rig.Config != TypeScript || rig.Lock != LockCommitted) {
-		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.prePushLine, Message: "hooks: pre-push: checks a committed " + LockFile + ", so it needs config: ts and lock: committed"})
+	if rig.Hooks.PrePush && rig.Config != TypeScript {
+		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.prePushLine, Message: "hooks: pre-push: checks that " + EntryFile + " builds, so it needs config: ts"})
 	}
 	return plans, list
 }
