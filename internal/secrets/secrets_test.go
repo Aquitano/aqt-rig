@@ -27,15 +27,18 @@ DB_PASSWORD=
 NOTE_unencrypted=
 `
 
-// needTools skips a test without sops and varlock, except in CI, where they must be there.
+// needTools skips a test without a sops and a varlock that run outside this repo, whose mise.toml
+// pins them, except in CI, where they must be there.
 func needTools(t *testing.T) {
 	t.Helper()
 	for _, tool := range []string{"sops", "varlock"} {
-		if _, err := exec.LookPath(tool); err != nil {
+		cmd := exec.CommandContext(t.Context(), tool, "--version")
+		cmd.Dir = t.TempDir()
+		if out, err := cmd.CombinedOutput(); err != nil {
 			if os.Getenv("CI") != "" {
-				t.Fatalf("%s is not installed", tool)
+				t.Fatalf("%s does not run: %v\n%s", tool, err, out)
 			}
-			t.Skipf("%s is not installed", tool)
+			t.Skipf("%s does not run outside this repo: %v", tool, err)
 		}
 	}
 }
