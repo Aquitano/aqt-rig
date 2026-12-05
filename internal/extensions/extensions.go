@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -106,25 +105,29 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 // A folder without its own .git, even inside another checkout, and a checkout with no commit yet,
 // have none.
 func HasExtension(ctx context.Context, repo string) (bool, error) {
-	if _, err := os.Lstat(filepath.Join(repo, ".git")); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	r, own, err := git.Own(repo)
+	if !own || err != nil {
+		return false, readFailed(repo, err)
 	}
-	r := git.Repo{Dir: repo}
-	head, err := r.Resolve(ctx, "HEAD")
-	if err != nil {
-		if unborn, unbornErr := r.Unborn(ctx); unborn && unbornErr == nil {
-			return false, nil
-		}
-		return false, fmt.Errorf("read the commit %s is on: %w", repo, err)
+	head, err := r.HeadCommit(ctx)
+	if head == "" || err != nil {
+		return false, readFailed(repo, err)
 	}
 	entries, err := r.Tree(ctx, head, config.ExtensionsDir)
 	if err != nil {
-		return false, err
+		return false, readFailed(repo, err)
 	}
 	return slices.ContainsFunc(entries, func(e git.TreeEntry) bool {
 		name, file, _ := strings.Cut(strings.TrimPrefix(e.Path, config.ExtensionsDir+"/"), "/")
 		return file == Entry && namePattern.MatchString(name) && e.Regular()
 	}), nil
+}
+
+func readFailed(repo string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("read the commit %s is on: %w", repo, err)
 }
 
 // helperIsCurrent says whether the install in dir holds the helper this aqt-rig writes, so a new

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -226,21 +227,59 @@ func Head(ctx context.Context, repo string) string {
 	return head
 }
 
-// Unborn says HEAD names a branch that does not exist yet, as before the first commit. A branch
-// whose commit is missing exists.
-func (r Repo) Unborn(ctx context.Context) (bool, error) {
+// Own is the checkout in repo itself, or false when repo has no .git. Its commands read the git
+// dir that .git names and never one of a checkout around repo, and they fetch no object a partial
+// clone left out, so reading changes nothing.
+func Own(repo string) (Repo, bool, error) {
+	dot := filepath.Join(repo, ".git")
+	if _, err := os.Lstat(dot); errors.Is(err, fs.ErrNotExist) {
+		return Repo{}, false, nil
+	}
+	info, err := os.Stat(dot)
+	if err != nil {
+		return Repo{}, false, err
+	}
+	dir := dot
+	if !info.IsDir() {
+		text, err := os.ReadFile(dot)
+		if err != nil {
+			return Repo{}, false, err
+		}
+		target, found := strings.CutPrefix(strings.TrimSpace(string(text)), "gitdir: ")
+		if !found {
+			return Repo{}, false, fmt.Errorf("%s names no git dir", dot)
+		}
+		dir = target
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(repo, dir)
+		}
+	}
+	env := []string{"GIT_DIR=" + dir, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
+	return Repo{Dir: repo, env: env}, true, nil
+}
+
+// HeadCommit is the commit HEAD names, looked up by the exact name of its branch, or "" on a
+// branch with no commit yet. A branch whose commit is missing still names it.
+func (r Repo) HeadCommit(ctx context.Context) (string, error) {
 	ref, err := r.text(ctx, "symbolic-ref", "-q", "HEAD")
 	if ExitCode(err) == 1 {
-		return false, nil
+		out, err := r.text(ctx, "show-ref", "--verify", "HEAD")
+		commit, _, _ := strings.Cut(out, " ")
+		return commit, err
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	_, err = r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", ref)
-	if ExitCode(err) == 1 {
-		return true, nil
+	out, err := r.text(ctx, "for-each-ref", "--format=%(refname) %(objectname)", ref)
+	if err != nil {
+		return "", err
 	}
-	return false, err
+	for line := range strings.Lines(out) {
+		if name, commit, ok := strings.Cut(strings.TrimSpace(line), " "); ok && name == ref {
+			return commit, nil
+		}
+	}
+	return "", nil
 }
 
 // Branch is the branch HEAD is on, or "" for a detached HEAD.

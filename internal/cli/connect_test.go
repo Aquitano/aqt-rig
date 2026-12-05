@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -293,34 +294,98 @@ func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
 }
 
 // A checkout whose commit git cannot read may have extensions, so tools fails instead of saying
-// nothing is missing.
+// nothing is missing. Each case returns the config folder tools runs on.
 func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
-	for name, breakIt := range map[string]func(*fixture){
-		"GIT_DIR names a missing folder": func(f *fixture) {
-			f.t.Setenv("GIT_DIR", filepath.Join(f.t.TempDir(), "missing"))
-		},
-		"the branch's commit is missing": func(f *fixture) {
-			head, err := exec.Command("git", "-C", f.repo, "rev-parse", "HEAD").Output()
-			if err != nil {
-				f.t.Fatal(err)
-			}
-			commit := strings.TrimSpace(string(head))
+	for name, breakIt := range map[string]func(*fixture) string{
+		"the branch's commit is missing": func(f *fixture) string {
+			commit := gitOutput(f, f.repo, "rev-parse", "HEAD")
 			if err := os.Remove(filepath.Join(f.repo, ".git", "objects", commit[:2], commit[2:])); err != nil {
 				f.t.Fatal(err)
 			}
+			return f.repo
+		},
+		"an empty .git inside a checkout with an extension": func(f *fixture) string {
+			inner := filepath.Join(f.repo, "inner")
+			f.write(inner, "rig.yaml", "")
+			if err := os.Mkdir(filepath.Join(inner, ".git"), 0o755); err != nil {
+				f.t.Fatal(err)
+			}
+			return inner
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
 			f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
 			f.committed()
-			breakIt(f)
-			out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
+			repo := breakIt(f)
+			out := f.expect(1, "--repo", repo, "tools", "--install-tools=never")
 			if strings.Contains(out, "every tool the repo needs") || !strings.Contains(f.err.String(), "read the commit") {
 				t.Errorf("tools did not report the unreadable checkout:\n%s%s", out, f.err.String())
 			}
 		})
 	}
+}
+
+// Reading the commit of a treeless partial clone fetches nothing, and fails as the trees are not
+// there.
+func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
+	f.committed()
+	if version := gitOutput(f, f.repo, "version"); !gitAtLeast(version, 2, 44) {
+		t.Skipf("%s has no GIT_NO_LAZY_FETCH", version)
+	}
+	f.git(f.repo, "config", "uploadpack.allowFilter", "true")
+	f.git(f.repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+	clone := filepath.Join(t.TempDir(), "clone")
+	f.git(f.repo, "clone", "-q", "--no-checkout", "--filter=tree:0", "file://"+filepath.ToSlash(f.repo), clone)
+	f.write(clone, "rig.yaml", "")
+	packs := func() []string {
+		found, err := filepath.Glob(filepath.Join(clone, ".git", "objects", "pack", "*.pack"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	before := packs()
+	f.expect(1, "--repo", clone, "tools", "--install-tools=never")
+	if after := packs(); len(after) != len(before) || !strings.Contains(f.err.String(), "read the commit") {
+		t.Errorf("packs %v became %v; stderr: %s", before, after, f.err.String())
+	}
+}
+
+// HEAD is read by the exact name of its branch, so a tag named like a branch with no commit yet
+// does not stand in for it.
+func TestToolsReadsHeadByItsExactBranch(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	f.configure = func(sys *cli.System) {
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
+	}
+	f.git(f.repo, "update-ref", "refs/tags/refs/heads/future", "HEAD")
+	f.git(f.repo, "symbolic-ref", "HEAD", "refs/heads/future")
+	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "every tool the repo needs") {
+		t.Errorf("tools read the tag for a branch with no commit:\n%s", out)
+	}
+}
+
+func gitOutput(f *fixture, dir string, args ...string) string {
+	f.t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		f.t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// gitAtLeast says git version, as git version prints it, is major.minor or later.
+func gitAtLeast(version string, major, minor int) bool {
+	fields := strings.SplitN(strings.TrimPrefix(version, "git version "), ".", 3)
+	if len(fields) < 2 {
+		return false
+	}
+	gotMajor, errMajor := strconv.Atoi(fields[0])
+	gotMinor, errMinor := strconv.Atoi(fields[1])
+	return errMajor == nil && errMinor == nil && (gotMajor > major || gotMajor == major && gotMinor >= minor)
 }
 
 // A config folder without its own .git has no extensions, even inside a checkout that has some.
