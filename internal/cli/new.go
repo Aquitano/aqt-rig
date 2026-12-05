@@ -18,7 +18,6 @@ import (
 // a terminal the form asks for the rest.
 type newOptions struct {
 	format  config.Format
-	lock    config.LockMode
 	install config.InstallPolicy
 	secrets secretsSource
 	// agents get the shared skills, as names of agentChoices.
@@ -49,7 +48,7 @@ var agentChoices = []agentChoice{
 
 func defaultNewOptions(release string) newOptions {
 	return newOptions{
-		format: config.TypeScript, lock: config.LockCommitted, install: config.InstallAuto, secrets: secretsSOPS,
+		format: config.TypeScript, install: config.InstallAuto, secrets: secretsSOPS,
 		agents: []string{"claude", "agents"}, prePush: true, release: release,
 	}
 }
@@ -66,9 +65,9 @@ func releaseVersion(described string) string {
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
-	format, lock, install, secrets string
-	agents                         []string
-	prePush, workflow, yes         bool
+	format, install, secrets string
+	agents                   []string
+	prePush, workflow, yes   bool
 }
 
 func newCommand(sys *System, g *globals) *cobra.Command {
@@ -102,7 +101,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitUsage, err)
 				}
 			}
-			branch, err := writeExample(cmd.Context(), dir, o)
+			branch, err := writeExample(cmd.Context(), dir, o, runtimeFor(cmd.Context(), sys))
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -116,11 +115,10 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&f.format, "config", "", "write the profiles in ts or yaml (default ts)")
-	flags.StringVar(&f.lock, "lock", "", "for ts: commit rig.lock.yaml, or keep it local and build it on each machine: committed or local (default committed)")
 	flags.StringVar(&f.install, "runtime-install", "", "for ts: may mise install the Node extensions run with, auto, ask or never (default auto)")
 	flags.StringVar(&f.secrets, "secrets", "", "where shared secrets come from, sops or none (default sops)")
 	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents, opencode and codex (default claude,agents)")
-	flags.BoolVar(&f.prePush, "pre-push", true, "for ts with lock committed: a git hook that refuses a push whose rig.lock.yaml is stale")
+	flags.BoolVar(&f.prePush, "pre-push", true, "for ts: a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
 	return cmd
@@ -132,9 +130,6 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 	given := cmd.Flags().Changed
 	if err := choose(&o.format, f.format, config.TypeScript, config.YAML); err != nil {
 		return o, fmt.Errorf("--config: %w", err)
-	}
-	if err := choose(&o.lock, f.lock, config.LockCommitted, config.LockLocal); err != nil {
-		return o, fmt.Errorf("--lock: %w", err)
 	}
 	if err := choose(&o.install, f.install, config.InstallAuto, config.InstallAsk, config.InstallNever); err != nil {
 		return o, fmt.Errorf("--runtime-install: %w", err)
@@ -157,13 +152,10 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 
 // together refuses flags that do not go with the other choices.
 func (o newOptions) together(given func(flag string) bool) error {
-	for _, flag := range []string{"lock", "runtime-install", "pre-push"} {
+	for _, flag := range []string{"runtime-install", "pre-push"} {
 		if given(flag) && o.format != config.TypeScript {
 			return fmt.Errorf("--%s is for --config ts", flag)
 		}
-	}
-	if given("pre-push") && o.prePush && o.lock == config.LockLocal {
-		return errors.New("--pre-push checks a committed rig.lock.yaml, so it does not go with --lock local")
 	}
 	if o.workflow && o.release == "" {
 		return errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")

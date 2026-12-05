@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -20,14 +21,14 @@ func hookCommand(sys *System) *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "pre-push <remote> [<url>]",
-		Short: "Refuse a push that changes the TypeScript and carries a stale rig.lock.yaml",
+		Short: "Refuse a push that changes the TypeScript when the pushed rig.ts does not build",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			repo, err := os.Getwd()
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if err := hook.PrePush(cmd.Context(), repo, args[0], sys.Stdin, sys.Stderr); err != nil {
+			if err := hook.PrePush(cmd.Context(), repo, args[0], sys.Stdin, buildOnly(sys)); err != nil {
 				fmt.Fprintln(sys.Stderr, "aqt-rig: "+err.Error())
 				return fail(ExitFailed, errQuiet)
 			}
@@ -35,4 +36,13 @@ func hookCommand(sys *System) *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// buildOnly runs rig.ts in memory. It runs no validate, which may need tools and values only some
+// machines have; CI validates.
+func buildOnly(sys *System) hook.Build {
+	return func(ctx context.Context, dir string) error {
+		_, err := runtimeFor(ctx, sys).Evaluate(ctx, dir)
+		return err
+	}
 }

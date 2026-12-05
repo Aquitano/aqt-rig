@@ -575,55 +575,6 @@ func splitZ(out []byte) []string {
 	return fields
 }
 
-// IsMerge says whether HEAD is a merge commit.
-func IsMerge(ctx context.Context, repo string) bool {
-	_, err := Repo{Dir: repo}.run(ctx, "rev-parse", "-q", "--verify", "HEAD^2")
-	return err == nil
-}
-
-// LockDriver is the merge driver that keeps this side of rig.lock.yaml, which aqt-rig build
-// writes again. It is echo, so a merge needs no aqt-rig binary, and its exit 0 keeps the file.
-var LockDriver = map[string]string{
-	"merge.aqt-rig-lock.name":   "aqt-rig: keep this side of rig.lock.yaml, rebuilt by aqt-rig build",
-	"merge.aqt-rig-lock.driver": `echo "aqt-rig: kept this side of %P; run aqt-rig build, then commit it" >&2`,
-}
-
-// EnsureLockDriver writes the lock file's merge driver into the clone's own git config where
-// it is missing or different, and says whether it wrote anything.
-// A key the clone already defines differently is kept, since the owner set it, and named in
-// the error.
-func EnsureLockDriver(ctx context.Context, repo string) (bool, error) {
-	r := Repo{Dir: repo}
-	wrote := false
-	for _, key := range []string{"merge.aqt-rig-lock.name", "merge.aqt-rig-lock.driver"} {
-		value := LockDriver[key]
-		current, err := r.run(ctx, "config", "--local", "--get", key)
-		switch {
-		case err == nil && strings.TrimRight(string(current), "\r\n") == value:
-			continue
-		case err == nil:
-			return wrote, fmt.Errorf("%s is set to something else in this clone, so it stays", key)
-		}
-		if _, err := r.run(ctx, "config", "--local", key, value); err != nil {
-			return wrote, fmt.Errorf("set %s: %w", key, err)
-		}
-		wrote = true
-	}
-	return wrote, nil
-}
-
-// WithLockDriver is r with the lock file's merge driver set for each command it runs, so a merge
-// sync tests or makes keeps one side whatever the clone's own config says.
-func (r Repo) WithLockDriver() Repo {
-	env := slices.Clone(r.env)
-	keys := []string{"merge.aqt-rig-lock.name", "merge.aqt-rig-lock.driver"}
-	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(keys)))
-	for i, key := range keys {
-		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, LockDriver[key]))
-	}
-	return Repo{Dir: r.Dir, env: env}
-}
-
 // ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
 // file the commit does not have is missing from the result.
 func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
@@ -693,6 +644,57 @@ func (r Repo) Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error) {
 	return entries, nil
 }
 
+// WriteFiles writes the entries of rev into dir with their bytes, executable ones executable. It
+// fails, having written only some, on an entry that is not a file, such as a link or a submodule,
+// or whose path is not a plain relative one.
+func (r Repo) WriteFiles(ctx context.Context, rev string, entries []TreeEntry, dir string) error {
+	var files []string
+	executable := map[string]bool{}
+	for _, e := range entries {
+		switch {
+		case !e.Regular():
+			return fmt.Errorf("%s is %s, not a file", e.Path, e.kind())
+		case strings.ContainsAny(e.Path, "\n\r"):
+			return fmt.Errorf("%q has a line break in its name", e.Path)
+		case !filepath.IsLocal(filepath.FromSlash(e.Path)):
+			return fmt.Errorf("%q is not a path inside the repo", e.Path)
+		}
+		files = append(files, e.Path)
+		executable[e.Path] = e.Mode == "100755"
+	}
+	contents, err := r.ReadAt(ctx, rev, files)
+	if err != nil {
+		return err
+	}
+	if len(contents) != len(files) {
+		return fmt.Errorf("read %d of the %d files of %s", len(contents), len(files), rev)
+	}
+	for file, data := range contents {
+		perm := os.FileMode(0o600)
+		if executable[file] {
+			perm = 0o700
+		}
+		path := filepath.Join(dir, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, perm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e TreeEntry) kind() string {
+	switch e.Mode {
+	case "120000":
+		return "a link"
+	case "160000":
+		return "a submodule"
+	}
+	return "git mode " + e.Mode
+}
+
 // GitPath is the absolute path git uses for name in the clone's git folder, such as hooks, which
 // core.hooksPath moves. The name "." is the git folder that worktrees share.
 func (r Repo) GitPath(ctx context.Context, name string) (string, error) {
@@ -750,14 +752,4 @@ func (r Repo) InIndex(ctx context.Context, path string) (bool, error) {
 		return false, nil
 	}
 	return index != "", err
-}
-
-// IndexMatchesHead says whether path is tracked and its index entry is the blob HEAD has.
-func (r Repo) IndexMatchesHead(ctx context.Context, path string) bool {
-	index, err := r.text(ctx, "rev-parse", "-q", "--verify", ":"+path)
-	if err != nil || index == "" {
-		return false
-	}
-	head, err := r.text(ctx, "rev-parse", "-q", "--verify", "HEAD:"+path)
-	return err == nil && head == index
 }

@@ -3,7 +3,6 @@ package config_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,7 +30,6 @@ func tsRepo(t *testing.T) string {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "config: ts\n")
 	write(t, root, "rig.ts", "export default rig({});\n")
-	write(t, root, ".gitattributes", config.LockAttribute+"\n")
 	write(t, root, "base/rig.ts", baseRig)
 	write(t, root, "base/a", "")
 	write(t, root, "base/z", "")
@@ -257,32 +255,16 @@ func TestRigYAMLMayDeclareModulesInline(t *testing.T) {
 	}
 }
 
-func TestALockFileOfAnotherFormat(t *testing.T) {
+// A lock file is built by the aqt-rig that reads it, so another format is stale, never read.
+func TestALockFileOfAnotherFormatIsStale(t *testing.T) {
 	current := "  format: " + strconv.Itoa(config.LockFormat) + "\n"
-	withFormat := func(format int) string {
+	for _, format := range []int{config.LockFormat - 1, config.LockFormat + 1} {
 		root := tsRepo(t)
-		data, err := os.ReadFile(filepath.Join(root, config.LockFile))
-		if err != nil || !strings.Contains(string(data), current) {
-			t.Fatalf("the lock file has no %q: %v", current, err)
+		data := mustReadFile(t, filepath.Join(root, config.LockFile))
+		write(t, root, config.LockFile, strings.Replace(data, current, "  format: "+strconv.Itoa(format)+"\n", 1))
+		if s := lockState(t, root); s.State != config.LockStale || !strings.Contains(s.Why, "built by another aqt-rig") {
+			t.Errorf("format %d: state = %s (%s)", format, s.State, s.Why)
 		}
-		write(t, root, config.LockFile, strings.Replace(string(data), current, "  format: "+strconv.Itoa(format)+"\n", 1))
-		return root
-	}
-	for _, c := range []struct {
-		format int
-		want   config.LockState
-	}{
-		{config.LockFormat - 1, config.LockFresh},
-		{config.LockFormat + 1, config.LockNewer},
-	} {
-		if s := lockState(t, withFormat(c.format)); s.State != c.want {
-			t.Errorf("format %d: state = %s (%s), want %s", c.format, s.State, s.Why, c.want)
-		}
-	}
-	_, err := config.Load(withFormat(config.LockFormat+1), "win", config.Windows)
-	want := fmt.Sprintf("written by a newer aqt-rig (format %d, this one reads up to %d); upgrade aqt-rig", config.LockFormat+1, config.LockFormat)
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("Load = %v", err)
 	}
 }
 
@@ -464,19 +446,6 @@ func TestALockFileThatRepeatsAKeyIsEdited(t *testing.T) {
 	}
 }
 
-func TestATypeScriptRepoWithoutTheMergeAttributeIsAProblem(t *testing.T) {
-	root := tsRepo(t)
-	if err := os.Remove(filepath.Join(root, ".gitattributes")); err != nil {
-		t.Fatal(err)
-	}
-	_, list := config.Check(root)
-	if !slices.ContainsFunc(list, func(e *config.Error) bool {
-		return strings.HasSuffix(e.Error(), ".gitattributes: has no line rig.lock.yaml merge=aqt-rig-lock, so two machines that build conflict in rig.lock.yaml")
-	}) {
-		t.Errorf("problems: %v", []*config.Error(list))
-	}
-}
-
 func TestALockFileBuiltWithOlderHelpersIsStale(t *testing.T) {
 	root := tsRepo(t)
 	data, err := os.ReadFile(filepath.Join(root, config.LockFile))
@@ -484,7 +453,7 @@ func TestALockFileBuiltWithOlderHelpersIsStale(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, config.LockFile, strings.Replace(string(data), "  helpers: "+strconv.Itoa(config.LockHelpers)+"\n", "  helpers: 1\n", 1))
-	if s := lockState(t, root); s.State != config.LockStale || !strings.Contains(s.Why, "helpers version 1") {
+	if s := lockState(t, root); s.State != config.LockStale || !strings.Contains(s.Why, "helpers 1") {
 		t.Errorf("state = %s (%s)", s.State, s.Why)
 	}
 }
@@ -512,80 +481,20 @@ func problemsOf(root string) []string {
 	return problems
 }
 
-func TestALocalLockFileLivesInTheRigFolderAndNeedsNoMergeAttribute(t *testing.T) {
+func TestALockFileAtTheRootIsAProblemThatSaysToRemoveIt(t *testing.T) {
 	root := tsRepo(t)
-	write(t, root, "rig.yaml", "config: ts\nlock: local\n")
-	if err := os.Remove(filepath.Join(root, ".gitattributes")); err != nil {
-		t.Fatal(err)
-	}
-	if s := lockState(t, root); s.State != config.LockMissing {
-		t.Errorf("with only a lock file at the root: %s (%s)", s.State, s.Why)
-	}
-	want := filepath.Join(root, config.LockFile) + ": is not read while rig.yaml says lock: local; remove it with git rm rig.lock.yaml, then commit"
-	if problems := problemsOf(root); !slices.Contains(problems, want) {
-		t.Errorf("problems: %q", problems)
-	}
-	write(t, root, config.LocalLockFile, mustReadFile(t, filepath.Join(root, config.LockFile)))
-	if err := os.Remove(filepath.Join(root, config.LockFile)); err != nil {
-		t.Fatal(err)
-	}
-	if s := lockState(t, root); s.State != config.LockFresh {
-		t.Errorf("the local lock file: %s (%s)", s.State, s.Why)
-	}
-	if problems := problemsOf(root); slices.ContainsFunc(problems, func(p string) bool {
-		return strings.Contains(p, "lock") || strings.Contains(p, ".gitattributes")
-	}) {
-		t.Errorf("problems: %q", problems)
-	}
-	write(t, root, "base/rig.ts", baseRig+"// edited\n")
-	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.HasSuffix(err.Error(), "is stale: base/rig.ts changed since it was generated; run aqt-rig build or aqt-rig apply") {
-		t.Errorf("a stale local lock file: %v", err)
-	}
-}
-
-func TestALeftoverLocalLockFileIsAProblemWhenTheLockIsCommitted(t *testing.T) {
-	root := tsRepo(t)
-	write(t, root, config.LocalLockFile, mustReadFile(t, filepath.Join(root, config.LockFile)))
-	want := filepath.Join(root, filepath.FromSlash(config.LocalLockFile)) + ": is not read while rig.yaml says lock: committed; delete it"
+	write(t, root, "rig.lock.yaml", mustReadFile(t, filepath.Join(root, config.LockFile)))
+	want := filepath.Join(root, "rig.lock.yaml") + ": is not read, since each machine builds .rig/rig.lock.yaml itself; remove it with git rm rig.lock.yaml, then commit"
 	if problems := problemsOf(root); !slices.Contains(problems, want) {
 		t.Errorf("problems: %q", problems)
 	}
 }
 
-func TestTheLockSettingIsCommittedOrLocalAndNeedsTypeScript(t *testing.T) {
-	root := t.TempDir()
-	for text, want := range map[string]string{
-		"config: ts\nlock: locall\n":    "lock: locall is neither committed nor local; did you mean local?",
-		"config: ts\nlock: committed\n": "",
-	} {
-		write(t, root, "rig.yaml", text)
-		_, err := config.LoadRig(root)
-		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-			t.Errorf("%q: %v", text, err)
-		}
-	}
-}
-
-// A YAML repo has no lock file, so lock there is a problem validate reports, and one that never
-// stops what reads rig.yaml, such as sync.
-func TestLockInAYAMLRepoIsAProblemOnlyValidateReports(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "rig.yaml", "lock: local\n"+rigProfiles)
-	if _, err := config.LoadRig(root); err != nil {
-		t.Errorf("LoadRig = %v", err)
-	}
-	want := filepath.Join(root, "rig.yaml") + ":1: lock: says where rig.lock.yaml lives, and a repo without config: ts has none; remove it"
-	if problems := problemsOf(root); !slices.Contains(problems, want) {
-		t.Errorf("problems: %q", problems)
-	}
-}
-
-func TestThePrePushHookNeedsACommittedLockFile(t *testing.T) {
+func TestThePrePushHookNeedsTypeScript(t *testing.T) {
 	root := tsRepo(t)
-	want := filepath.Join(root, "rig.yaml") + ":2: hooks: pre-push: checks a committed rig.lock.yaml, so it needs config: ts and lock: committed"
+	want := filepath.Join(root, "rig.yaml") + ":2: hooks: pre-push: checks that rig.ts builds, so it needs config: ts"
 	for text, problem := range map[string]bool{
 		"config: ts\nhooks: {pre-push: true}\n":                 false,
-		"config: ts\nhooks: {pre-push: true}\nlock: local\n":    true,
 		"config: yaml\nhooks: {pre-push: true}\n" + rigProfiles: true,
 	} {
 		write(t, root, "rig.yaml", text)

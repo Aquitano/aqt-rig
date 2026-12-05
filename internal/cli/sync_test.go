@@ -24,7 +24,7 @@ func (f *fixture) committed() {
 	f.write(filepath.Dir(config), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = true\n[gpg]\n program = false\n")
 	f.t.Setenv("GIT_CONFIG_GLOBAL", config)
 	f.t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	f.write(f.repo, ".gitignore", "out/\n")
+	f.write(f.repo, ".gitignore", "out/\n.rig/\n")
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},
 		{"add", "-A"},
@@ -205,17 +205,17 @@ func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 }
 
 // Without a remembered profile, sync chooses the default only when it applies, so profiles that
-// do not load, as with a stale lock file, stop only the apply.
+// do not load, as with a rig.ts that does not build, stop only the apply.
 func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	f := setup(t)
 	if err := os.RemoveAll(f.repo); err != nil {
 		t.Fatal(err)
 	}
 	f.expect(0, "new", f.repo, "--config", "ts")
-	f.writeIn(f.repo, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(f.repo, "base", "rig.ts")))
+	f.writeIn(f.repo, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
 	f.committed()
 	out := f.expect(0, "--repo", f.repo, "sync")
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "rig.lock.yaml is stale") {
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, ".rig/rig.lock.yaml is stale and could not be built here") {
 		t.Errorf("sync:\n%s%s", out, f.err.String())
 	}
 }

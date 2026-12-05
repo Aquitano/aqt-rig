@@ -18,8 +18,9 @@ import (
 )
 
 // writeExample builds the example repository in a new folder next to dir and moves it into
-// place, so a failure removes only what it built. dir must be missing or an empty folder.
-func writeExample(ctx context.Context, dir string, o newOptions) (branch string, err error) {
+// place, so a failure removes only what it built. dir must be missing or an empty folder. A
+// TypeScript repo gets its lock file, built with rt, so it validates and applies at once.
+func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtime) (branch string, err error) {
 	empty, err := emptyFolder(dir)
 	if err != nil {
 		return "", err
@@ -58,7 +59,7 @@ func writeExample(ctx context.Context, dir string, o newOptions) (branch string,
 		return "", err
 	}
 	if o.format == config.TypeScript {
-		if _, err := rigts.WriteHelper(ctx, build); err != nil {
+		if _, err := rt.Build(ctx, build); err != nil {
 			return "", err
 		}
 	}
@@ -68,8 +69,6 @@ func writeExample(ctx context.Context, dir string, o newOptions) (branch string,
 // The parts of the examples that the options replace, as the examples write them.
 const (
 	sopsHeader      = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
-	committedLock   = "lock: committed\n"
-	hooksBlock      = "# A git hook that refuses a push whose rig.lock.yaml is stale for its rig.ts.\nhooks:\n  pre-push: true\n"
 	defaultAgentsTS = "    agents: { claude: {}, agents: {} },\n"
 	defaultAgentsYM = "  agents:\n    claude: {}\n    agents: {}\n"
 	workflowFile    = ".github/workflows/aqt-rig.yml"
@@ -104,63 +103,27 @@ func (o newOptions) adjustTypeScript(build string) error {
 	if err := replaceIn(rigYAML, "install: auto", "install: "+string(o.install)); err != nil {
 		return err
 	}
-	switch o.lock {
-	case config.LockLocal:
-		if err := replaceIn(rigYAML, committedLock+hooksBlock, "lock: local\n"); err != nil {
+	if !o.prePush {
+		if err := replaceIn(rigYAML, "pre-push: true", "pre-push: false"); err != nil {
 			return err
 		}
-		for _, file := range []string{config.LockFile, ".gitattributes"} {
-			if err := os.Remove(filepath.Join(build, file)); err != nil {
-				return err
-			}
-		}
-	case config.LockCommitted:
-		if !o.prePush {
-			if err := replaceIn(rigYAML, "pre-push: true", "pre-push: false"); err != nil {
-				return err
-			}
-		}
 	}
-	agents := o.agentDirs()
-	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultAgentsTS, agentsTS(agents)); err != nil {
-		return err
-	}
-	if o.lock != config.LockCommitted {
-		return nil
-	}
-	lockPath := filepath.Join(build, config.LockFile)
-	lock, err := os.ReadFile(lockPath)
-	if err != nil {
-		return err
-	}
-	relocked, err := config.RelockAgents(lock, func(file string) ([]byte, error) {
-		return os.ReadFile(filepath.Join(build, filepath.FromSlash(file)))
-	}, agents)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(lockPath, relocked, 0o600)
+	return replaceIn(filepath.Join(build, config.EntryFile), defaultAgentsTS, agentsTS(o.agentDirs()))
 }
 
 // agentDirs are the chosen agents in the order new offers them, with their folders.
-func (o newOptions) agentDirs() []config.AgentDir {
-	var agents []config.AgentDir
-	for _, choice := range agentChoices {
-		if slices.Contains(o.agents, choice.name) {
-			agents = append(agents, config.AgentDir{Name: choice.name, Dir: choice.dir})
-		}
-	}
-	return agents
+func (o newOptions) agentDirs() []agentChoice {
+	return slices.DeleteFunc(slices.Clone(agentChoices), func(choice agentChoice) bool { return !slices.Contains(o.agents, choice.name) })
 }
 
 // agentsTS is the agents line of rig.ts, on one line while no agent names a folder.
-func agentsTS(agents []config.AgentDir) string {
+func agentsTS(agents []agentChoice) string {
 	entries := make([]string, len(agents))
 	withDir := false
 	for i, a := range agents {
-		entries[i] = a.Name + ": {}"
-		if a.Dir != "" {
-			entries[i] = fmt.Sprintf("%s: { dir: %q }", a.Name, a.Dir)
+		entries[i] = a.name + ": {}"
+		if a.dir != "" {
+			entries[i] = fmt.Sprintf("%s: { dir: %q }", a.name, a.dir)
 			withDir = true
 		}
 	}
@@ -174,17 +137,17 @@ func agentsTS(agents []config.AgentDir) string {
 }
 
 // agentsYAML is the agents block of a YAML repo's rig.yaml.
-func agentsYAML(agents []config.AgentDir) string {
+func agentsYAML(agents []agentChoice) string {
 	if len(agents) == 0 {
 		return "  agents: {}\n"
 	}
 	var b strings.Builder
 	b.WriteString("  agents:\n")
 	for _, a := range agents {
-		if a.Dir == "" {
-			fmt.Fprintf(&b, "    %s: {}\n", a.Name)
+		if a.dir == "" {
+			fmt.Fprintf(&b, "    %s: {}\n", a.name)
 		} else {
-			fmt.Fprintf(&b, "    %s: {dir: %s}\n", a.Name, a.Dir)
+			fmt.Fprintf(&b, "    %s: {dir: %s}\n", a.name, a.dir)
 		}
 	}
 	return b.String()
@@ -220,8 +183,8 @@ jobs:
           sudo install aqt-rig /usr/local/bin/aqt-rig
 `, o.release, archive)
 	if o.format == config.TypeScript {
-		b.WriteString(`      - run: aqt-rig build --check
-      # Writes .rig/aqt-rig.ts for tsc, and with lock: local the lock file validate reads.
+		b.WriteString(`      # Fails when rig.ts does not build, and writes the lock file validate reads and
+      # .rig/aqt-rig.ts for tsc.
       - run: aqt-rig build
 `)
 	}

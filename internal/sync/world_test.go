@@ -290,7 +290,7 @@ func (m *machine) applyEnv() apply.Env {
 			if m.duringBuild != nil {
 				m.duringBuild()
 			}
-			m.buildAt(system, config.LocalLockFile)
+			m.build(system)
 			return nil
 		},
 	}

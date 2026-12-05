@@ -25,12 +25,6 @@ func agentsOf(t *testing.T, dir string) []string {
 	return agents
 }
 
-func lockFresh(t *testing.T, dir string) bool {
-	t.Helper()
-	status, err := config.CheckLock(dir)
-	return err == nil && status.State == config.LockFresh
-}
-
 func exists(dir, file string) bool {
 	_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(file)))
 	return err == nil
@@ -43,16 +37,9 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 		args  []string
 		check func(t *testing.T, dir string)
 	}{
-		{"local lock", []string{"--lock", "local"}, func(t *testing.T, dir string) {
-			t.Helper()
-			rig := mustRead(t, filepath.Join(dir, "rig.yaml"))
-			if !strings.Contains(rig, "\nlock: local\n") || strings.Contains(rig, "hooks:") || exists(dir, config.LockFile) || exists(dir, ".gitattributes") {
-				t.Errorf("rig.yaml:\n%s\nrig.lock.yaml %v, .gitattributes %v", rig, exists(dir, config.LockFile), exists(dir, ".gitattributes"))
-			}
-		}},
 		{"no hook", []string{"--pre-push=false"}, func(t *testing.T, dir string) {
 			t.Helper()
-			if rig := mustRead(t, filepath.Join(dir, "rig.yaml")); !strings.Contains(rig, "  pre-push: false\n") || !lockFresh(t, dir) {
+			if rig := mustRead(t, filepath.Join(dir, "rig.yaml")); !strings.Contains(rig, "  pre-push: false\n") {
 				t.Errorf("rig.yaml:\n%s", rig)
 			}
 		}},
@@ -71,14 +58,14 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 		{"agents in TypeScript", []string{"--agents", "codex,opencode,claude"}, func(t *testing.T, dir string) {
 			t.Helper()
 			want := []string{"claude=~/.claude/skills", "codex=~/.codex/skills", "opencode=~/.config/opencode/skills"}
-			if got := agentsOf(t, dir); !slices.Equal(got, want) || !lockFresh(t, dir) {
-				t.Errorf("agents %v, lock fresh %v\n%s", got, lockFresh(t, dir), mustRead(t, filepath.Join(dir, "rig.ts")))
+			if got := agentsOf(t, dir); !slices.Equal(got, want) {
+				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.ts")))
 			}
 		}},
 		{"no agent", []string{"--agents="}, func(t *testing.T, dir string) {
 			t.Helper()
-			if got := agentsOf(t, dir); len(got) > 0 || !lockFresh(t, dir) || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "    agents: {},\n") {
-				t.Errorf("agents %v, lock fresh %v", got, lockFresh(t, dir))
+			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "    agents: {},\n") {
+				t.Errorf("agents %v", got)
 			}
 		}},
 		{"agents in YAML", []string{"--config", "yaml", "--agents", "agents,codex"}, func(t *testing.T, dir string) {
@@ -94,7 +81,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 			steps := []string{
 				"AQT_RIG_REPO: ${{ github.workspace }}", "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
 				"uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9", "releases/download/v1.2.3", `curl -fsSL "$url/checksums.txt" | grep ' aqt-rig_1.2.3_linux_amd64.tar.gz$' | sha256sum -c -`,
-				"run: aqt-rig build --check", "run: aqt-rig build\n", "run: aqt-rig validate", "run: mise exec -- tsc --noEmit",
+				"run: aqt-rig build\n", "run: aqt-rig validate", "run: mise exec -- tsc --noEmit",
 			}
 			at := 0
 			for _, step := range steps {
@@ -122,9 +109,8 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 	}
 }
 
-// The lock file new writes in Go for the chosen agents is what rig.ts builds, for every set of
-// agents.
-func TestTheLockFileNewWritesIsWhatRigTSBuildsForEveryChoiceOfAgents(t *testing.T) {
+// new builds the rig.ts it writes for the chosen agents, for every set of agents.
+func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 	f := setup(t)
 	names := []string{"claude", "agents", "opencode", "codex"}
 	for set := range 1 << len(names) {
@@ -136,18 +122,15 @@ func TestTheLockFileNewWritesIsWhatRigTSBuildsForEveryChoiceOfAgents(t *testing.
 		}
 		dir := filepath.Join(f.home, "config", strings.Join(append(agents, "none"), "-"))
 		f.expect(0, "new", dir, "--agents="+strings.Join(agents, ","))
-		f.expect(0, "--repo", dir, "build", "--check")
 	}
 }
 
 func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 	f := setup(t)
 	for _, args := range [][]string{
-		{"--config", "yaml", "--lock", "local"},
 		{"--config", "yaml", "--runtime-install", "never"},
-		{"--lock", "local", "--pre-push"},
+		{"--config", "yaml", "--pre-push"},
 		{"--agents", "cursor"},
-		{"--lock", "nearby"},
 	} {
 		dir := filepath.Join(f.home, "config")
 		f.expect(2, append([]string{"new", dir}, args...)...)
@@ -177,7 +160,7 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 			t.Errorf("new asked:\n%s%s", out, f.err.String())
 		}
 		rig := mustRead(t, filepath.Join(dir, "rig.yaml"))
-		if !strings.Contains(rig, "config: ts") || !strings.Contains(rig, "lock: committed") || !strings.Contains(rig, "pre-push: true") || !lockFresh(t, dir) || exists(dir, ".github") {
+		if !strings.Contains(rig, "config: ts") || !strings.Contains(rig, "pre-push: true") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
 		}
 	}
@@ -190,18 +173,17 @@ func TestNewRefusesAFlagTheFormsAnswersDoNotFit(t *testing.T) {
 	f.terminal = true
 	for _, test := range []struct {
 		format config.Format
-		lock   config.LockMode
 		flags  []string
 	}{
-		{config.YAML, config.LockCommitted, []string{"--runtime-install", "never"}},
-		{config.TypeScript, config.LockLocal, []string{"--pre-push=true"}},
+		{config.YAML, []string{"--runtime-install", "never"}},
+		{config.YAML, []string{"--pre-push=true"}},
 	} {
-		restore := cli.AnswerNewWith(test.format, test.lock)
+		restore := cli.AnswerNewWith(test.format)
 		dir := filepath.Join(f.home, "config")
 		f.expect(2, append([]string{"new", dir}, test.flags...)...)
 		restore()
 		if exists(dir, "rig.yaml") {
-			t.Errorf("new %v wrote the repo after the form chose %s and %s", test.flags, test.format, test.lock)
+			t.Errorf("new %v wrote the repo after the form chose %s", test.flags, test.format)
 		}
 	}
 }

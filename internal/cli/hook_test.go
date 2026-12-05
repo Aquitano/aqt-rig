@@ -40,7 +40,6 @@ type pushWorld struct {
 	pc, mac  string
 	gitOnly  string
 	withRig  string
-	system   config.OS
 	lastPush string
 }
 
@@ -64,7 +63,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 			path = append(path, dir)
 		}
 	}
-	w := &pushWorld{t: t, f: f, system: system, gitOnly: strings.Join(path, string(os.PathListSeparator))}
+	w := &pushWorld{t: t, f: f, gitOnly: strings.Join(path, string(os.PathListSeparator))}
 	w.withRig = bin + string(os.PathListSeparator) + w.gitOnly
 	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
 	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[init]\n defaultBranch = main\n")
@@ -79,12 +78,14 @@ func newPushWorld(t *testing.T) *pushWorld {
 	w.git(base, "init", "-q", "--bare", "-b", "main", remote)
 	w.git(base, "clone", "-q", remote, w.pc)
 	f.write(w.pc, "rig.yaml", "config: ts\nhooks: {pre-push: true}\nsync: {quiet: 0s}\n")
-	f.write(w.pc, ".gitattributes", config.LockAttribute+"\n")
 	f.write(w.pc, ".gitignore", ".rig/\n")
-	f.write(w.pc, "rig.ts", "// profiles\n")
-	f.write(w.pc, "mods/a.ts", "export const a = 1;\n")
+	f.write(w.pc, "rig.ts", fmt.Sprintf(`import { rig } from "./$rig.ts";
+import { a } from "./mods/a.ts";
+
+export default rig({ profiles: { main: { os: %q, use: [a] } }, default: { %s: "main" } });
+`, system, system))
+	f.write(w.pc, "mods/a.ts", moduleA)
 	f.write(w.pc, "mods/a.conf", "a\n")
-	w.build(w.pc)
 	w.commit(w.pc, "feat: config in TypeScript")
 	w.git(w.pc, "push", "-q", "-u", "origin", "main")
 	w.git(base, "clone", "-q", remote, w.mac)
@@ -110,21 +111,11 @@ func copyFile(t *testing.T, from, to string) {
 	}
 }
 
-// build writes rig.lock.yaml for the clone's sources, as aqt-rig build would.
-func (w *pushWorld) build(repo string) {
-	w.t.Helper()
-	files := map[string][]byte{}
-	for _, file := range []string{"rig.ts", "mods/a.ts"} {
-		files[file] = []byte(mustRead(w.t, filepath.Join(repo, filepath.FromSlash(file))))
-	}
-	evaluated := fmt.Sprintf(`{"profiles": {"main": {"os": %q, "include": ["mods/a.ts#a"]}}, "default": {%q: "main"},
-		"modules": {"mods/a.ts#a": {"dir": "mods", "link": {"~/a.conf": "a.conf"}}}}`, w.system, w.system)
-	lock, err := config.RenderLock(files, []byte(evaluated))
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.f.write(repo, config.LockFile, string(lock))
-}
+// moduleA is a module that builds, and throwing one that does not.
+const (
+	moduleA  = "import { module } from \"./$rig.ts\";\n\nexport const a = module(import.meta, { link: { \"~/a.conf\": \"a.conf\" } });\n"
+	throwing = "throw new Error(\"not yet\");\n"
+)
 
 func (w *pushWorld) git(dir string, args ...string) string {
 	w.t.Helper()
@@ -156,42 +147,72 @@ func (w *pushWorld) apply(repo string) string {
 	return w.f.expect(0, "--repo", repo, "apply")
 }
 
-func TestThePrePushHookRefusesAStaleLockFileAndPassesAFreshOne(t *testing.T) {
+func TestThePrePushHookRefusesACommitWhoseRigTSThrows(t *testing.T) {
 	w := newPushWorld(t)
 	if out := w.apply(w.pc); !strings.Contains(out, "installed") || !strings.Contains(mustRead(t, filepath.Join(w.pc, ".git", "hooks", "pre-push")), `aqt-rig hook pre-push "$@"`) {
 		t.Fatalf("apply did not install the hook:\n%s", out)
 	}
-	w.f.write(w.pc, "mods/a.ts", "export const a = 2;\n")
-	w.commit(w.pc, "feat: a without a build")
-	stale := w.git(w.pc, "rev-parse", "--short=7", "HEAD")
-	want := "aqt-rig: refused the push of refs/heads/main: rig.lock.yaml at " + stale + " is stale (mods/a.ts changed since it was generated), and the push changes mods/a.ts; run aqt-rig build, commit rig.lock.yaml, and push again"
-	if w.push(w.pc) || !strings.Contains(w.lastPush, want) {
-		t.Errorf("a stale lock file is refused:\n%s", w.lastPush)
+	w.f.write(w.pc, "mods/a.ts", throwing)
+	w.commit(w.pc, "feat: a module that throws")
+	commit := w.git(w.pc, "rev-parse", "--short=7", "HEAD")
+	want := "aqt-rig: refused the push of refs/heads/main: rig.ts at " + commit + " does not build: could not run rig.ts:\nError: not yet at mods/a.ts:1:7\n"
+	if w.push(w.pc) || !strings.Contains(w.lastPush, want) || strings.Contains(w.lastPush, "aqt-rig-pre-push") {
+		t.Errorf("a rig.ts that throws is refused:\n%s", w.lastPush)
 	}
-	w.build(w.pc)
-	w.commit(w.pc, "chore: build")
+	w.f.write(w.pc, "mods/a.ts", moduleA)
+	w.commit(w.pc, "fix: a module that builds")
 	if !w.push(w.pc) {
-		t.Errorf("a fresh lock file passes:\n%s", w.lastPush)
+		t.Errorf("a rig.ts that builds passes:\n%s", w.lastPush)
 	}
 }
 
-// An input the pushed commit has as a link is stale, even when the link's target text is the
-// content the lock file hashed.
-func TestThePrePushHookRefusesAnInputThatBecameALink(t *testing.T) {
+// The hook builds the commit that is pushed, so a fix nobody committed does not let it through.
+func TestThePrePushHookBuildsThePushedCommitNotTheWorkingTree(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.f.write(w.pc, "mods/a.ts", throwing)
+	w.commit(w.pc, "feat: a module that throws")
+	w.f.write(w.pc, "mods/a.ts", moduleA)
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "does not build") {
+		t.Errorf("a push of a commit that does not build, from a working tree that does:\n%s", w.lastPush)
+	}
+}
+
+// A rig.yaml that does not parse could hide config: ts, so it refuses the push.
+func TestThePrePushHookRefusesARigYAMLThatDoesNotParse(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.f.write(w.pc, "rig.yaml", "config: [ts\n")
+	w.commit(w.pc, "chore: a rig.yaml that does not parse")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "rig.yaml at") || !strings.Contains(w.lastPush, "does not parse") {
+		t.Errorf("a push of a rig.yaml that does not parse:\n%s", w.lastPush)
+	}
+}
+
+// Links in the pushed commit are not written for the build: one rig.ts never imports passes, and
+// an import through one is refused.
+func TestThePrePushHookBuildsWithoutTheLinksInTheCommit(t *testing.T) {
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	blob := w.git(w.pc, "hash-object", "-w", "mods/a.ts")
+	w.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+blob+",mods/b.ts")
+	w.git(w.pc, "commit", "-qm", "chore: mods/b.ts as a link")
+	if !w.push(w.pc) {
+		t.Errorf("a push of a link rig.ts never imports:\n%s", w.lastPush)
+	}
 	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+blob+",mods/a.ts")
 	w.git(w.pc, "commit", "-qm", "chore: mods/a.ts as a link")
-	if w.push(w.pc) || !strings.Contains(w.lastPush, "is stale (mods/a.ts changed since it was generated)") {
-		t.Errorf("a push whose input became a link:\n%s", w.lastPush)
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "does not build") || !strings.Contains(w.lastPush, "mods/a.ts") {
+		t.Errorf("a push of a link rig.ts imports:\n%s", w.lastPush)
 	}
 }
 
-func TestASkillsOnlyPushPassesWithAStaleLockFileInHistory(t *testing.T) {
+// Sync's push of own skills changes no file the build reads, so it passes without a build, also
+// over a rig.ts that does not build.
+func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 	w := newPushWorld(t)
-	w.f.write(w.pc, "mods/a.ts", "export const a = 3;\n")
-	w.commit(w.pc, "feat: a without a build")
+	w.f.write(w.pc, "mods/a.ts", throwing)
+	w.commit(w.pc, "feat: a module that throws")
 	if !w.push(w.pc, "--no-verify") {
 		t.Fatalf("push: %s", w.lastPush)
 	}
@@ -199,17 +220,17 @@ func TestASkillsOnlyPushPassesWithAStaleLockFileInHistory(t *testing.T) {
 	w.f.write(w.mac, "common/agents/skills/review/SKILL.md", "# review\n")
 	out := w.f.expect(0, "--repo", w.mac, "sync")
 	if !strings.Contains(out, "installed") || !strings.Contains(out, "pushed 1 commit of own skills") {
-		t.Errorf("sync's push of own skills over a stale lock file:\n%s", out)
+		t.Errorf("sync's push of own skills over a rig.ts that does not build:\n%s", out)
 	}
 }
 
 func TestAPushGoesAheadWhenAqtRigIsNotOnPath(t *testing.T) {
 	w := newPushWorld(t)
 	w.apply(w.pc)
-	w.f.write(w.pc, "mods/a.ts", "export const a = 4;\n")
-	w.commit(w.pc, "feat: a without a build")
+	w.f.write(w.pc, "mods/a.ts", throwing)
+	w.commit(w.pc, "feat: a module that throws")
 	t.Setenv("PATH", w.gitOnly)
-	if !w.push(w.pc) || !strings.Contains(w.lastPush, "aqt-rig: not on PATH, so this push goes ahead without a check of rig.lock.yaml") {
+	if !w.push(w.pc) || !strings.Contains(w.lastPush, "aqt-rig: not on PATH, so this push goes ahead without a check of rig.ts") {
 		t.Errorf("push without aqt-rig:\n%s", w.lastPush)
 	}
 }

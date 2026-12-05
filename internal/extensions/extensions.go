@@ -116,25 +116,6 @@ func helperIsCurrent(dir string) bool {
 // renames it to a new folder parent/<head>-<suffix>, whose name it returns. It never removes a
 // folder, so the install the state names stays whole whatever happens here.
 func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntry, parent string) (folder string, err error) {
-	var files []string
-	executable := map[string]bool{}
-	for _, e := range entries {
-		switch {
-		case !e.Regular() || !filepath.IsLocal(filepath.FromSlash(e.Path)):
-			return "", fmt.Errorf("%s is not a file but git mode %s; an extension holds only files", e.Path, e.Mode)
-		case strings.ContainsAny(e.Path, "\n\r"):
-			return "", fmt.Errorf("%q has a line break in its name, which an extension's file may not", e.Path)
-		}
-		files = append(files, e.Path)
-		executable[e.Path] = e.Mode == "100755"
-	}
-	contents, err := r.ReadAt(ctx, head, files)
-	if err != nil {
-		return "", err
-	}
-	if len(contents) != len(files) {
-		return "", fmt.Errorf("read %d of the %d files of %s", len(contents), len(files), config.ExtensionsDir)
-	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", err
 	}
@@ -147,14 +128,8 @@ func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntr
 			err = errors.Join(err, os.RemoveAll(temp))
 		}
 	}()
-	for file, data := range contents {
-		perm := os.FileMode(0o600)
-		if executable[file] {
-			perm = 0o700
-		}
-		if err := writeFile(filepath.Join(temp, filepath.FromSlash(file)), data, perm); err != nil {
-			return "", err
-		}
+	if err := r.WriteFiles(ctx, head, entries, temp); err != nil {
+		return "", err
 	}
 	helper, err := rigts.Helper(temp)
 	if err != nil {

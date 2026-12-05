@@ -5,7 +5,6 @@ package status
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -33,12 +32,10 @@ type Status struct {
 	Waiting       Waiting `json:"waiting"`
 	Apply         Apply   `json:"apply"`
 	Files         Files   `json:"files"`
-	// Lock says when HEAD's rig.lock.yaml was built from uncommitted files.
-	Lock    string  `json:"lock,omitempty"`
-	Skills  Skills  `json:"skills"`
-	Upgrade Upgrade `json:"upgrade"`
-	Timer   Timer   `json:"timer"`
-	Report  Report  `json:"report"`
+	Skills        Skills  `json:"skills"`
+	Upgrade       Upgrade `json:"upgrade"`
+	Timer         Timer   `json:"timer"`
+	Report        Report  `json:"report"`
 	// Extensions is the installed commit's extensions, and those whose last run failed.
 	Extensions Extensions `json:"extensions"`
 	Logs       Logs       `json:"logs"`
@@ -158,7 +155,7 @@ type Apply struct {
 	// which only a person at a terminal replaces.
 	InTheWay []string `json:"in_the_way"`
 	Error    string   `json:"error,omitempty"`
-	// Stale is why an unattended apply held back on a committed, stale rig.lock.yaml.
+	// Stale is why an unattended apply held back on a lock file it could not build.
 	Stale string `json:"stale,omitempty"`
 }
 
@@ -329,7 +326,6 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		s.Repo.Error = rigErr.Error()
 	}
 	if !env.Brief {
-		s.Lock = HeadLock(ctx, env.Repo)
 		plan, err := config.Load(env.Repo, env.Profile, env.OS)
 		switch {
 		case env.ProfileError != "":
@@ -367,9 +363,6 @@ func collectSync(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 func syncHint(last state.SyncResult) string {
 	switch last.State {
 	case state.SyncConflict:
-		if last.Reason != nil && slices.Equal(last.Reason.Files, []string{config.LockFile}) {
-			return state.LockConflictHint
-		}
 		return "this machine and the remote changed the same files; merge them with git, then the next sync continues"
 	case state.SyncBlocked:
 		return "sync changed nothing; fix what the reason names, then the next sync continues"

@@ -22,9 +22,6 @@ func Text(w io.Writer, s Status, home, user string, now time.Time) {
 	t.waiting(s.Waiting, s.Repo.Head == "")
 	t.line("apply", t.apply(s.Apply))
 	t.files(s.Files)
-	if s.Lock != "" {
-		t.line("lock", s.Lock)
-	}
 	t.skills(s.Skills)
 	t.line("upgrade", t.upgrade(s.Upgrade))
 	t.line("timer", t.timer(s.Timer))

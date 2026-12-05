@@ -1,6 +1,6 @@
 // Package hook keeps the clone's git pre-push hook in step with hooks.pre-push in rig.yaml, and
-// is the check that hook runs: a push that changes the TypeScript must carry a lock file that is
-// fresh for it.
+// is the check that hook runs: a push that changes the TypeScript must carry a rig.ts that
+// builds.
 package hook
 
 import (
@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,7 +28,7 @@ const marker = "# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig rep
 // stop every push.
 const Script = "#!/bin/sh\n" + marker + `
 if ! command -v aqt-rig >/dev/null 2>&1; then
-  echo "aqt-rig: not on PATH, so this push goes ahead without a check of rig.lock.yaml" >&2
+  echo "aqt-rig: not on PATH, so this push goes ahead without a check of rig.ts" >&2
   exit 0
 fi
 aqt-rig hook pre-push "$@"
@@ -67,7 +67,7 @@ type Result struct {
 func (r Result) Message() string {
 	switch r.Outcome {
 	case Installed:
-		return "installed " + r.Path + ", which refuses a push whose " + config.LockFile + " is stale"
+		return "installed " + r.Path + ", which refuses a push whose " + config.EntryFile + " does not build"
 	case Removed:
 		return "removed aqt-rig's " + r.Path + ", since rig.yaml does not ask for it"
 	case Foreign:
@@ -85,10 +85,9 @@ func (r Result) NeedsOwner() bool {
 	return r.Outcome == Foreign || r.Outcome == Outside
 }
 
-// Wanted says whether rig.yaml asks for the hook: a TypeScript repo that commits its lock file and
-// turns hooks.pre-push on.
+// Wanted says whether rig.yaml asks for the hook: a TypeScript repo that turns hooks.pre-push on.
 func Wanted(rig config.Rig) bool {
-	return rig.Config == config.TypeScript && rig.Lock == config.LockCommitted && rig.Hooks.PrePush
+	return rig.Config == config.TypeScript && rig.Hooks.PrePush
 }
 
 // Ensure makes the clone's pre-push hook match want: it writes aqt-rig's hook, or removes it, and
@@ -223,10 +222,12 @@ func zero(sha string) bool {
 	return strings.Trim(sha, "0") == ""
 }
 
+// Build fails when the repo in dir does not build: rig.ts does not parse or throws.
+type Build func(ctx context.Context, dir string) error
+
 // PrePush checks the refs a push sends, as git's pre-push hook gets them on standard input, and
-// fails for the first that carries a stale lock file while changing what the lock file is built
-// from.
-func PrePush(ctx context.Context, repo, remote string, refs io.Reader, out io.Writer) error {
+// fails for the first whose rig.ts does not build while the push changes what the build reads.
+func PrePush(ctx context.Context, repo, remote string, refs io.Reader, build Build) error {
 	r := git.Repo{Dir: repo}
 	lines := bufio.NewScanner(refs)
 	for lines.Scan() {
@@ -234,47 +235,44 @@ func PrePush(ctx context.Context, repo, remote string, refs io.Reader, out io.Wr
 		if len(fields) != 4 {
 			continue
 		}
-		if err := checkRef(ctx, r, remote, fields[0], fields[1], fields[3], out); err != nil {
+		if err := checkRef(ctx, r, remote, fields[0], fields[1], fields[3], build); err != nil {
 			return err
 		}
 	}
 	return lines.Err()
 }
 
-func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA string, out io.Writer) error {
+func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA string, build Build) error {
 	if zero(local) {
-		return nil
-	}
-	pushed, err := lockAt(ctx, r, local)
-	if err != nil {
-		return err
-	}
-	if pushed.Rig.Config != config.TypeScript || pushed.Rig.Lock != config.LockCommitted {
 		return nil
 	}
 	base, err := rangeStart(ctx, r, remote, local, remoteSHA)
 	if err != nil {
 		return err
 	}
-	changed, err := changedInputs(ctx, r, base, local, pushed)
-	if err != nil || len(changed) == 0 {
+	if changed, err := changesInput(ctx, r, base, local); err != nil || !changed {
 		return err
 	}
-	short := local[:min(7, len(local))]
-	switch pushed.Status.State {
-	case config.LockFresh:
-		return nil
-	case config.LockNewer:
-		fmt.Fprintf(out, "aqt-rig: %s at %s %s, so this push goes ahead unchecked\n", config.LockFile, short, pushed.Status.Why)
-		return nil
-	case config.LockStale, config.LockMissing, config.LockEdited:
+	top, err := r.ReadFilesAt(ctx, local, []string{"rig.yaml"})
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("refused the push of %s: %s at %s is %s (%s), and the push changes %s; run aqt-rig build, commit %s, and push again",
-		ref, config.LockFile, short, pushed.Status.State, pushed.Status.Why, strings.Join(changed, ", "), config.LockFile)
-}
-
-func lockAt(ctx context.Context, r git.Repo, rev string) (config.CommitLock, error) {
-	return config.LockAt(func(paths []string) (map[string][]byte, error) { return r.ReadFilesAt(ctx, rev, paths) })
+	data, ok := top["rig.yaml"]
+	if !ok {
+		return nil
+	}
+	short := local[:min(7, len(local))]
+	rig, err := config.ParseRig(data)
+	if err != nil {
+		return fmt.Errorf("refused the push of %s: rig.yaml at %s does not parse: %w", ref, short, err)
+	}
+	if rig.Config != config.TypeScript {
+		return nil
+	}
+	if err := buildAt(ctx, r, local, build); err != nil {
+		return fmt.Errorf("refused the push of %s: %s at %s does not build: %w", ref, config.EntryFile, short, err)
+	}
+	return nil
 }
 
 // rangeStart is the commit the push starts from: the remote's, or for a new branch or one this
@@ -289,23 +287,60 @@ func rangeStart(ctx context.Context, r git.Repo, remote, local, remoteSHA string
 	return r.MergeBase(ctx, local, "refs/remotes/"+remote+"/HEAD")
 }
 
-// changedInputs lists what the lock file is built from that differs between base and the pushed
-// commit: rig.ts, the lock file, and a file the lock file at either end lists. Without a base,
-// every one of them that the pushed commit has counts.
-func changedInputs(ctx context.Context, r git.Repo, base, local string, pushed config.CommitLock) ([]string, error) {
-	inputs := slices.Concat([]string{config.EntryFile, config.LockFile}, pushed.Inputs)
+// changesInput says whether the trees of base and the pushed commit differ in rig.yaml or a file
+// rig.ts may import. Without a base, every file counts as changed.
+func changesInput(ctx context.Context, r git.Repo, base, local string) (bool, error) {
 	if base == "" {
-		present, err := r.ReadAt(ctx, local, inputs)
-		return slices.Sorted(maps.Keys(present)), err
+		return true, nil
 	}
-	start, err := lockAt(ctx, r, base)
-	if err != nil {
-		return nil, err
-	}
-	inputs = append(inputs, start.Inputs...)
 	paths, err := r.ChangedPaths(ctx, base, local)
+	return slices.ContainsFunc(paths, func(file string) bool {
+		return file == "rig.yaml" || slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
+	}), err
+}
+
+// buildAt builds the files of commit rev, never the working tree's, in a temporary folder. Its
+// error names files by their paths in the repo.
+func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (err error) {
+	entries, err := r.Tree(ctx, rev, "")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return slices.DeleteFunc(paths, func(path string) bool { return !slices.Contains(inputs, path) }), nil
+	dir, err := os.MkdirTemp("", "aqt-rig-pre-push-*")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	// Links and submodules stay out: one rig.ts never imports changes nothing, and an import
+	// through one fails as a missing file.
+	files := slices.DeleteFunc(entries, func(e git.TreeEntry) bool { return !e.Regular() })
+	if err := r.WriteFiles(ctx, rev, files, dir); err != nil {
+		return err
+	}
+	if err := build(ctx, dir); err != nil {
+		text := err.Error()
+		for _, prefix := range folderSpellings(dir) {
+			text = strings.ReplaceAll(text, prefix+string(filepath.Separator), "")
+			text = strings.ReplaceAll(text, filepath.ToSlash(prefix)+"/", "")
+		}
+		return inRepoError{text: text, err: err}
+	}
+	return nil
+}
+
+// inRepoError is a build error whose text names files by their paths in the repo.
+type inRepoError struct {
+	text string
+	err  error
+}
+
+func (e inRepoError) Error() string { return e.text }
+func (e inRepoError) Unwrap() error { return e.err }
+
+// folderSpellings are dir and, where they differ, the path its links resolve to.
+func folderSpellings(dir string) []string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != dir {
+		return []string{resolved, dir}
+	}
+	return []string{dir}
 }

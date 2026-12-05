@@ -102,8 +102,8 @@ func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
 	f.git(dir, "checkout", "-q", "-b", "wip")
 	f.expect(3, "--repo", dir, "sync")
 	f.git(dir, "checkout", "-q", "main")
-	f.write(dir, "rig.lock.yaml", "not: [a lock file\n")
-	f.git(dir, "commit", "-qam", "break the lock file")
+	f.write(dir, "rig.ts", strings.Replace(mustRead(t, filepath.Join(dir, "rig.ts")), `os: "linux"`, `os: "bsd"`, 1))
+	f.git(dir, "commit", "-qam", "break the config")
 	f.expect(1, "--repo", dir, "sync")
 	if got, want := f.events(), "sync ok\nsync blocked not-on-branch\nsync error config-invalid\n"; got != want {
 		t.Errorf("events.log = %q, want %q", got, want)

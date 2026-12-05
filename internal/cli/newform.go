@@ -42,11 +42,6 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 			huh.NewOption("TypeScript (recommended, type-checked)", config.TypeScript),
 			huh.NewOption("YAML (no build step)", config.YAML),
 		).Value(&o.format)).WithHideFunc(skip("config", always)),
-		huh.NewGroup(huh.NewSelect[config.LockMode]().Title("Lock file").
-			Description("aqt-rig builds rig.ts into a lock file before applying.").Options(
-			huh.NewOption("Committed (recommended, reviewed in git)", config.LockCommitted),
-			huh.NewOption("Local (each machine builds its own)", config.LockLocal),
-		).Value(&o.lock)).WithHideFunc(skip("lock", ts)),
 		huh.NewGroup(huh.NewSelect[config.InstallPolicy]().Title("Install Node for extensions with mise").
 			Description("What to do when the Node version extensions run with is not installed.").Options(
 			huh.NewOption("Auto (default, install without asking)", config.InstallAuto),
@@ -62,9 +57,9 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 			Description("Folders where aqt-rig links your shared skills.").Options(agentOptions...).
 			Value(&o.agents)).WithHideFunc(skip("agents", always)),
 		huh.NewGroup(huh.NewConfirm().Title("Install pre-push hook?").
-			Description("Blocks git push if rig.ts changed without rebuilding rig.lock.yaml.").
+			Description("Blocks git push if the pushed rig.ts does not build.").
 			Affirmative("Yes (recommended)").Negative("No").
-			Value(&o.prePush)).WithHideFunc(skip("pre-push", func() bool { return ts() && o.lock == config.LockCommitted })),
+			Value(&o.prePush)).WithHideFunc(skip("pre-push", ts)),
 		huh.NewGroup(huh.NewConfirm().Title("Add GitHub Actions workflow?").
 			Description("Validates the config in CI with aqt-rig "+o.release+".").
 			Affirmative("Yes").Negative("No (default)").
