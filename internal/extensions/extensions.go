@@ -289,9 +289,9 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 // and closes the properties with a }, so for an error, uncaught or logged, this is its message,
 // and otherwise what the extension printed last.
 func lastMessage(stderr string) string {
-	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	lines := strings.Split(stderr, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimRight(lines[i], "\r")
+		line := strings.TrimRight(lines[i], " \t\r")
 		if line != "" && line != "}" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "Node.js v") {
 			return line
 		}
