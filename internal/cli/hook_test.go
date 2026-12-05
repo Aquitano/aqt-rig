@@ -213,6 +213,8 @@ func TestThePrePushHookWritesOnlyWhatTheBuildReads(t *testing.T) {
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	blob := w.git(w.pc, "hash-object", "-w", "mods/a.conf")
+	// Git for Windows refuses a name that Windows cannot hold unless core.protectNTFS is off.
+	w.git(w.pc, "config", "core.protectNTFS", "false")
 	w.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+blob+",notes/a\nb.md")
 	w.f.write(w.pc, "mods/a.ts", moduleA+"// changed\n")
 	w.git(w.pc, "add", "mods/a.ts")
