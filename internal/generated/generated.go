@@ -104,9 +104,11 @@ func Files(plan config.Plan) []File {
 type Outcome struct {
 	File
 	State State
-	// Content is written to the target when Write is set.
+	// Content is written to the target when Write is set. Written says Execute wrote it, which
+	// Err does not tell: remembering the base can fail after the write.
 	Content string
 	Write   bool
+	Written bool
 	// Base is remembered when SetBase is set. Secret says the template uses a secret value, or
 	// a merge kept the app's values beside a base that did, so the file may still hold one.
 	Base    string
@@ -388,7 +390,7 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 	done := make([]Outcome, 0, len(outcomes))
 	for _, o := range outcomes {
 		if o.Err == nil {
-			o.Moved, o.Err = execute(env, o)
+			o.Moved, o.Written, o.Err = execute(env, o)
 		}
 		var blocked *inTheWayError
 		if errors.As(o.Err, &blocked) {
@@ -399,6 +401,38 @@ func Execute(env Env, outcomes []Outcome) []Outcome {
 	return done
 }
 
+// Change is what executing the outcome changed at its target, if anything: the file it wrote, or
+// the folder it moved aside before a write that failed.
+func (o Outcome) Change(home string) (state.FileChange, bool) {
+	change := state.FileChange{Name: o.Name, Path: links.Absolute(config.ExpandHome(o.Target, home)), MovedTo: links.Absolute(o.Moved)}
+	switch {
+	case o.Written && !o.Changes:
+		change.Action = state.FileLinkReplaced
+	case o.Written:
+		change.Action = writtenAction(o.State)
+	case o.Moved != "":
+		change.Action = state.FileSetAside
+	default:
+		return state.FileChange{}, false
+	}
+	return change, true
+}
+
+// writtenAction is what a write that changed the content did in a state. Only a link the file
+// replaces is written in any other state, and that write changes no content.
+func writtenAction(s State) state.FileAction {
+	switch s {
+	case Created:
+		return state.FileCreated
+	case Merged:
+		return state.FileMerged
+	case Overwritten:
+		return state.FileOverwritten
+	case Updated, InStep, AppEdited, Waiting, BrokenLive, NeedsValues, BrokenTemplate, Unreadable, InTheWay:
+	}
+	return state.FileUpdated
+}
+
 // writeFile writes through a temporary file renamed into place; tests make it fail.
 var writeFile = state.ReplaceFile
 
@@ -407,32 +441,33 @@ type inTheWayError struct{ found links.Found }
 
 func (e *inTheWayError) Error() string { return e.found.String() + " is in the way" }
 
-func execute(env Env, o Outcome) (moved string, err error) {
+func execute(env Env, o Outcome) (moved string, written bool, err error) {
 	if o.Write {
 		dest := config.ExpandHome(o.Target, env.Home)
 		if links.InRepo(dest, env.Repo) {
-			return "", fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
+			return "", false, fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
 		}
 		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) {
 			if !approved(env, dest, found) {
-				return "", &inTheWayError{found}
+				return "", false, &inTheWayError{found}
 			}
 			// The rename into place replaces a link to a file, and a failed write leaves it.
 			// Only a folder, or a link to one, has to go first.
 			if info, err := os.Stat(dest); err == nil && info.IsDir() {
 				if moved, err = links.SetAside(dest, found, dest+".pre-aqt-rig"); err != nil {
-					return "", err
+					return "", false, err
 				}
 			}
 		}
 		if err := writeFile(dest, []byte(o.Content)); err != nil {
-			return moved, err
+			return moved, false, err
 		}
+		written = true
 	}
 	if o.SetBase {
-		return moved, env.Store.SetBase(o.Name, o.Base, o.Secret)
+		return moved, written, env.Store.SetBase(o.Name, o.Base, o.Secret)
 	}
-	return moved, nil
+	return moved, written, nil
 }
 
 // Names lists the values the files' templates use, in any branch. A template that cannot be

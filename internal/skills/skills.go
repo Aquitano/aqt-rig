@@ -207,18 +207,19 @@ func removals(dir, source string, selected map[string]bool, managed []string) []
 	return found
 }
 
-// Prune removes the links of skills an agent no longer gets and returns what failed. Package
-// links makes the links the plan wants.
-func Prune(plan Plan) []error {
-	var errs []error
+// Prune removes the links of skills an agent no longer gets and returns those it removed and
+// what failed. Package links makes the links the plan wants.
+func Prune(plan Plan) (removed []string, errs []error) {
 	for _, agent := range plan.Agents {
 		for _, r := range agent.Removals {
 			if err := os.Remove(r.Path); err != nil {
 				errs = append(errs, fmt.Errorf("remove %s: %w", r.Path, err))
+			} else {
+				removed = append(removed, r.Path)
 			}
 		}
 	}
-	return errs
+	return removed, errs
 }
 
 // insideHome says whether the folder that holds dir, with the links in the part of it that exists
@@ -245,10 +246,11 @@ func (p Plan) Layout(repo string) state.SkillLayout {
 // Retire removes the skill links an earlier layout made that this plan no longer wants: in a
 // folder that is no agent's any more, every link shaped like aqt-rig's into the old or the new
 // source, and in an agent's folder, those into an old source. Nothing else in such a folder is
-// touched. Without an earlier layout nothing is removed.
-func Retire(before *state.SkillLayout, plan Plan, home, repo string) []error {
+// touched. Without an earlier layout nothing is removed. It returns the links it removed and what
+// failed.
+func Retire(before *state.SkillLayout, plan Plan, home, repo string) (removed []string, errs []error) {
 	if before == nil {
-		return nil
+		return nil, nil
 	}
 	now := plan.Layout(repo)
 	// An older version may have recorded the source spelled through a junction.
@@ -257,7 +259,6 @@ func Retire(before *state.SkillLayout, plan Plan, home, repo string) []error {
 	if !links.SamePath(oldSource, now.Source) {
 		sources = append(sources, oldSource)
 	}
-	var errs []error
 	for _, dir := range before.Dirs {
 		from := sources
 		if !slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
@@ -270,9 +271,10 @@ func Retire(before *state.SkillLayout, plan Plan, home, repo string) []error {
 			errs = append(errs, fmt.Errorf("skills: %s held aqt-rig's skill links and is not cleaned: it or the folder above it is a link, or it leads out of the home folder", dir))
 			continue
 		}
-		errs = append(errs, removeShaped(dir, from)...)
+		gone, failed := removeShaped(dir, from)
+		removed, errs = append(removed, gone...), append(errs, failed...)
 	}
-	return errs
+	return removed, errs
 }
 
 // safeToClean says whether old skill links may be removed from a folder: it is inside the home
@@ -285,15 +287,14 @@ func safeToClean(home, dir string) bool {
 
 // removeShaped removes the links in dir that are named after the skill folder they point to in
 // one of sources.
-func removeShaped(dir string, sources []string) []error {
+func removeShaped(dir string, sources []string) (removed []string, errs []error) {
 	if len(sources) == 0 {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	var errs []error
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		target, isLink := links.Target(path)
@@ -303,10 +304,12 @@ func removeShaped(dir string, sources []string) []error {
 		if slices.ContainsFunc(sources, func(s string) bool { return links.SamePath(filepath.Dir(target), s) }) {
 			if err := os.Remove(path); err != nil {
 				errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
+			} else {
+				removed = append(removed, path)
 			}
 		}
 	}
-	return errs
+	return removed, errs
 }
 
 // sameRealFolder fails when two agents' folders are the same folder, or one inside the other,

@@ -10,11 +10,12 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/skills"
+	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
-func (r *run) steps(results []steps.Result) {
+func (r *run) steps(phase state.StepPhase, results []steps.Result) {
 	for _, result := range results {
 		name := result.Step.Name
 		switch result.Outcome {
@@ -22,13 +23,21 @@ func (r *run) steps(results []steps.Result) {
 			r.print(OK, "step", name+": present")
 		case steps.Installed:
 			r.print(OK, "step", name+": installed")
+			r.stepRan(phase, result, state.StepInstalled)
 		case steps.WouldRun:
 			r.print(Warn, "step", name+": would run "+result.Step.Run)
 		case steps.Failed:
 			r.print(Fail, "step", fmt.Sprintf("%s: failed: %v", name, result.Err))
 			r.fail(name)
+			if result.Started {
+				r.stepRan(phase, result, state.StepFailed)
+			}
 		}
 	}
+}
+
+func (r *run) stepRan(phase state.StepPhase, result steps.Result, outcome state.StepOutcome) {
+	r.changes.Steps = append(r.changes.Steps, state.StepChange{Name: result.Step.Name, Phase: phase, Outcome: outcome, DurationMS: result.Took.Milliseconds()})
 }
 
 func (r *run) generatedEnv() generated.Env {
@@ -69,6 +78,9 @@ func (r *run) generated() {
 		r.print(level, "file", o.Name+": "+text)
 		if level == Fail {
 			r.fail(o.Name)
+		}
+		if change, ok := o.Change(r.env.Home); ok {
+			r.changes.Files = append(r.changes.Files, change)
 		}
 	}
 }

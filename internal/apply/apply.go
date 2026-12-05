@@ -99,8 +99,9 @@ type run struct {
 	before state.State
 	// head is the commit the checkout was on before the plan was read, which is what this run
 	// applies even if the checkout moves while it runs.
-	head   string
-	report Report
+	head    string
+	report  Report
+	changes state.Changes
 
 	plan      config.Plan
 	values    values.Machine
@@ -121,6 +122,9 @@ type run struct {
 // or was interrupted, and is saved as the last apply's result; failures of single steps, files
 // or links are in the report.
 func Run(ctx context.Context, env Env, opts Options) (Report, error) {
+	started := env.Now()
+	// A checkout whose real path is unknown is saved as none, so no status shows the changes.
+	checkout, _ := links.Real(env.Repo)
 	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Found{}}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
@@ -131,7 +135,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		return r.report, err
 	}
 	result := &state.ApplyResult{
-		At: env.Now(), Unattended: opts.Unattended, Head: r.head,
+		StartedAt: started, At: env.Now(), Unattended: opts.Unattended, Head: r.head, Repo: checkout, Changes: r.changes,
 		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay, Stale: r.report.Stale,
 	}
 	if err != nil {
@@ -210,7 +214,7 @@ func (r *run) prepare() ([]func() error, error) {
 }
 
 func (r *run) install() error {
-	r.steps(r.runner.Run(r.ctx, r.plan.Install, r.opts.DryRun))
+	r.steps(state.InstallPhase, r.runner.Run(r.ctx, r.plan.Install, r.opts.DryRun))
 	return nil
 }
 
@@ -248,7 +252,7 @@ func (r *run) afterLink() error {
 		r.print(Warn, "after", "after-link steps skipped, linking failed")
 		return nil
 	}
-	r.steps(r.runner.Run(r.ctx, r.plan.AfterLink, r.opts.DryRun))
+	r.steps(state.AfterLinkPhase, r.runner.Run(r.ctx, r.plan.AfterLink, r.opts.DryRun))
 	return nil
 }
 

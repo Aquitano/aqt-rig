@@ -41,8 +41,14 @@ func full() status.Status {
 			Files: []status.WaitingFile{{Path: "/home/me/.dotfiles/zshrc", Why: state.WaitOutside}}, Hint: "h", Error: "e",
 		},
 		Apply: status.Apply{
-			State: status.ApplyFailed, At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
+			State: status.ApplyFailed, StartedAt: ago(time.Hour), At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
 			Failed: []string{"mise"}, HeldBack: []string{"x"}, InTheWay: []string{"/home/me/.toolrc"}, Error: "e",
+			Changes: state.Changes{
+				Steps:  []state.StepChange{{Name: "mise", Phase: state.InstallPhase, Outcome: state.StepFailed, DurationMS: 1200}},
+				Links:  []state.LinkChange{{Action: state.LinkMade, Path: "/home/me/.toolrc", Source: "/home/me/.dotfiles/toolrc", MovedTo: "/home/me/.toolrc.pre-aqt-rig"}},
+				Skills: []state.SkillChange{{Action: state.SkillLinked, Agent: "claude", Skill: "atlas", Path: "/d/atlas", MovedTo: "/d.pre-aqt-rig/atlas"}},
+				Files:  []state.FileChange{{Action: state.FileUpdated, Name: "npmrc", Path: "/home/me/.npmrc", MovedTo: "/home/me/.npmrc.pre-aqt-rig"}},
+			},
 		},
 		Files:  status.Files{Differ: []status.FileDifference{{Name: "npmrc", Path: "/home/me/.npmrc", Difference: status.Differs}}, Error: "e"},
 		Skills: status.Skills{Agents: []status.Agent{{Name: "claude", Dir: "/d", Linked: 1, NotLinked: []status.NotLinked{{Skill: "atlas", Why: status.CommandMissing, Command: "atlas"}}, Blocked: true}}, Error: "e"},
@@ -87,6 +93,12 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 	slices.Sort(got)
 	want := []string{
 		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended",
+		"apply.started_at", "apply.changes",
+		"apply.changes.steps", "apply.changes.steps.name", "apply.changes.steps.phase", "apply.changes.steps.outcome", "apply.changes.steps.duration_ms",
+		"apply.changes.links", "apply.changes.links.action", "apply.changes.links.path", "apply.changes.links.source", "apply.changes.links.moved_to",
+		"apply.changes.skills", "apply.changes.skills.action", "apply.changes.skills.agent", "apply.changes.skills.skill", "apply.changes.skills.path",
+		"apply.changes.skills.moved_to",
+		"apply.changes.files", "apply.changes.files.action", "apply.changes.files.name", "apply.changes.files.path", "apply.changes.files.moved_to",
 		"extensions", "extensions.commit", "extensions.failed", "extensions.failed.at", "extensions.failed.error", "extensions.failed.event", "extensions.failed.name", "extensions.off",
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",

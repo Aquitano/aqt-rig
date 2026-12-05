@@ -1003,3 +1003,242 @@ func TestAGeneratedFileKeepsItsModeWhenTheTemplateChanges(t *testing.T) {
 		t.Errorf("mode = %v, content = %q; want 0755 and the new rendering", info.Mode().Perm(), m.read("bin/tool.sh"))
 	}
 }
+
+// applied is the last apply as status --json shows it for this machine's repo.
+func (m *machine) applied() status.Apply {
+	m.t.Helper()
+	return m.appliedIn(m.repo)
+}
+
+// appliedIn is the last apply as status --json shows it for repo.
+func (m *machine) appliedIn(repo string) status.Apply {
+	m.t.Helper()
+	s, err := status.Collect(context.Background(), status.Env{Home: m.home, Repo: repo, OS: m.os, Profile: "main", Getenv: m.env("main").Getenv, Now: time.Now, Brief: true})
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return s.Apply
+}
+
+// describe lists changes as sorted lines, with paths under the home folder relative to it.
+func (m *machine) describe(c state.Changes) []string {
+	rel := func(path string) string {
+		if path == "" {
+			return ""
+		}
+		r, err := filepath.Rel(m.home, path)
+		if err != nil {
+			return path
+		}
+		return filepath.ToSlash(r)
+	}
+	var lines []string
+	for _, s := range c.Steps {
+		lines = append(lines, fmt.Sprintf("step %s %s %s", s.Name, s.Phase, s.Outcome))
+	}
+	for _, l := range c.Links {
+		lines = append(lines, strings.TrimSpace(fmt.Sprintf("link %s %s %s %s", l.Action, rel(l.Path), l.Source, rel(l.MovedTo))))
+	}
+	for _, s := range c.Skills {
+		lines = append(lines, fmt.Sprintf("skill %s %s/%s %s", s.Action, s.Agent, s.Skill, rel(s.Path)))
+	}
+	for _, f := range c.Files {
+		lines = append(lines, fmt.Sprintf("file %s %s %s", f.Action, f.Name, rel(f.Path)))
+	}
+	slices.Sort(lines)
+	return lines
+}
+
+func TestAnApplyRecordsWhatItChangedAndNoContent(t *testing.T) {
+	m := newMachine(t)
+	if err := os.WriteFile(filepath.Join(m.home, ".tool.conf"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.apply(apply.Options{ReplaceInTheWay: true})
+	got := m.applied()
+	want := []string{
+		"file created config-app-settings.json .config/app/settings.json",
+		"file created gitconfig .gitconfig",
+		"link made .tool.conf " + filepath.Join(m.repo, "common", "tool.conf") + " .tool.conf.pre-aqt-rig",
+		"skill linked agents/alpha .agents/skills/alpha",
+		"skill linked claude/alpha .claude/skills/alpha",
+		"step early install installed",
+		"step late after-link installed",
+	}
+	if lines := m.describe(got.Changes); !slices.Equal(lines, want) {
+		t.Errorf("changes:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	if got.StartedAt == nil || got.At == nil || got.StartedAt.After(*got.At) {
+		t.Errorf("started %v, ended %v", got.StartedAt, got.At)
+	}
+	out, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"tester", "opus", "echo"} {
+		if strings.Contains(string(out), content) {
+			t.Errorf("the apply status holds %q from a file or a step: %s", content, out)
+		}
+	}
+}
+
+func TestAQuietApplyRecordsNothingAndAHeldBackOneOnlyWhatItDid(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	quiet := rigtest.Module{
+		Dir:      "common",
+		Link:     rigtest.Paths{{"~/.tool.conf", "tool.conf"}},
+		Generate: rigtest.Paths{{"~/.gitconfig", "gitconfig.template"}},
+		Install:  []rigtest.Step{{Name: "early", Check: "true", Run: "false"}},
+	}
+	m.setModule(quiet)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.apply(apply.Options{})
+	if got := m.applied(); !reflect.DeepEqual(got.Changes, state.Changes{}) {
+		t.Errorf("a second apply of the same commit changed %v", m.describe(got.Changes))
+	}
+	m.write("common/gitconfig.template", "[user]\n  name = {{ user }}, edited\n")
+	m.git("commit", "-q", "-am", "edit the template")
+	quiet.Install = []rigtest.Step{{Name: "early", Check: "true", Run: "exit 1"}}
+	m.setModule(quiet)
+	m.apply(apply.Options{Unattended: true})
+	if got := m.applied(); got.State != status.ApplyHeldBack || !reflect.DeepEqual(got.Changes, state.Changes{}) {
+		t.Fatalf("a run that held back: state %s, changes %v", got.State, m.describe(got.Changes))
+	}
+	m.git("commit", "-q", "-am", "commit the module edit")
+	m.apply(apply.Options{})
+	if lines := m.describe(m.applied().Changes); !slices.Equal(lines, []string{"file updated gitconfig .gitconfig"}) {
+		t.Errorf("changes %v", lines)
+	}
+}
+
+func TestAnInterruptedApplyRecordsOnlyWhatRanBeforeIt(t *testing.T) {
+	m := newMachine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Print = func(_ apply.Level, label, _ string) {
+		if label == "links" {
+			cancel()
+		}
+	}
+	if _, err := apply.Run(ctx, env, apply.Options{}); err == nil {
+		t.Fatal("an interrupted apply succeeded")
+	}
+	want := []string{
+		"link made .tool.conf " + filepath.Join(m.repo, "common", "tool.conf"),
+		"skill linked agents/alpha .agents/skills/alpha",
+		"skill linked claude/alpha .claude/skills/alpha",
+		"step early install installed",
+	}
+	if lines := m.describe(m.applied().Changes); !slices.Equal(lines, want) {
+		t.Errorf("changes:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestTheStatusOfACheckoutLeavesOutTheChangesOfAnApplyOfAnotherEvenThroughAnAlias(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	if m.applied().Changes.Steps == nil {
+		t.Fatal("the first apply recorded no step")
+	}
+	other := newMachine(t)
+	other.home = m.home
+	other.config.Skills = nil
+	other.config.Profiles = map[string]rigtest.Profile{"main": {OS: other.os, Use: []string{"common"}}}
+	other.config.Modules = []rigtest.Module{{Dir: "common", Install: []rigtest.Step{{Name: "elsewhere", Check: "false", Run: "true"}}}}
+	rigtest.Write(t, other.repo, other.config)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(other.repo, alias); err != nil {
+		t.Fatal(err)
+	}
+	env := other.env("main")
+	env.Repo = alias
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if lines := m.describe(other.applied().Changes); !slices.Contains(lines, "step elsewhere install installed") {
+		t.Errorf("the status of the checkout that applied lost its changes: %v", lines)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(m.repo, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{m.repo, alias} {
+		if got := m.appliedIn(repo); !reflect.DeepEqual(got.Changes, state.Changes{}) {
+			t.Errorf("the status of %s shows what an apply of %s changed: %v", repo, other.repo, m.describe(got.Changes))
+		}
+	}
+}
+
+func TestChangesSavedUnderAPathThatDoesNotResolveAreNeverShown(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Open(m.home).Update(func(st *state.State) { st.Apply.Repo = alias }); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.appliedIn(alias); !reflect.DeepEqual(got.Changes, state.Changes{}) {
+		t.Errorf("the status of %s, which does not resolve, shows %v", alias, m.describe(got.Changes))
+	}
+	if err := state.Open(m.home).Update(func(st *state.State) { st.Apply.Repo = "" }); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.applied(); !reflect.DeepEqual(got.Changes, state.Changes{}) {
+		t.Errorf("a result without a checkout shows %v", m.describe(got.Changes))
+	}
+}
+
+func TestASkillLinkRemovedFromAFolderThatIsNoAgentsNamesNoAgent(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	skills := m.applied().Changes.Skills
+	if lines := m.describe(state.Changes{Skills: skills}); !slices.Equal(lines, []string{"skill unlinked /alpha .agents/skills/alpha"}) {
+		t.Fatalf("skill changes %v", lines)
+	}
+	out, err := json.Marshal(skills[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), `"agent"`) {
+		t.Errorf("the change names an agent: %s", out)
+	}
+}
+
+func TestALaterApplyRecordsWhatItRemovedMergedAndRanInVain(t *testing.T) {
+	m := newMachine(t)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.home, ".config", "app", "settings.json"), []byte(`{"model": "opus", "theme": "light"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.write("common/settings.json.template", `{"model": "sonnet", "theme": "dark"}`)
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {Exclude: []string{"alpha"}}}}
+	m.setModule(rigtest.Module{
+		Dir:      "common",
+		Clean:    []string{"~"},
+		Link:     rigtest.Paths{{"~/.tool.conf", "tool.conf"}},
+		Generate: rigtest.Paths{{"~/.gitconfig", "gitconfig.template"}, {"~/.config/app/settings.json", "settings.json.template"}},
+		Install:  []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1"}},
+	})
+	m.apply(apply.Options{})
+	want := []string{
+		"file merged config-app-settings.json .config/app/settings.json",
+		"link removed .extra.conf",
+		"skill unlinked claude/alpha .claude/skills/alpha",
+		"step broken install failed",
+	}
+	if lines := m.describe(m.applied().Changes); !slices.Equal(lines, want) {
+		t.Errorf("changes:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}

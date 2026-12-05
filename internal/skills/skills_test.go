@@ -59,7 +59,7 @@ func (f *fixture) links(plan skills.Plan) []links.Entry {
 func (f *fixture) apply(t *testing.T) skills.Plan {
 	t.Helper()
 	plan := f.plan(t)
-	if errs := skills.Prune(plan); len(errs) > 0 {
+	if _, errs := skills.Prune(plan); len(errs) > 0 {
 		t.Fatal(errs)
 	}
 	for _, r := range links.Execute(f.links(plan), false) {
@@ -244,7 +244,7 @@ func TestASkillLinkWhoseTargetCannotBeReadIsNotPruned(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
-	if errs := skills.Prune(f.plan(t)); len(errs) > 0 {
+	if _, errs := skills.Prune(f.plan(t)); len(errs) > 0 {
 		t.Fatal(errs)
 	}
 	if !links.Exists(f.link("claude", "gone")) {
@@ -359,7 +359,7 @@ func TestARetiredFolderThatIsALinkIsNotCleaned(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := &state.SkillLayout{Source: links.Canonical(f.source), Dirs: []string{retired}}
-	errs := skills.Retire(before, f.plan(t), f.home, f.repo)
+	_, errs := skills.Retire(before, f.plan(t), f.home, f.repo)
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
 		t.Errorf("Retire = %v", errs)
 	}
@@ -382,7 +382,7 @@ func TestAnAgentFolderThatBecameALinkIsNotCleanedOfAnOldSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := &state.SkillLayout{Source: links.Canonical(oldSource), Dirs: []string{agent}}
-	errs := skills.Retire(before, f.plan(t), f.home, f.repo)
+	_, errs := skills.Retire(before, f.plan(t), f.home, f.repo)
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
 		t.Errorf("Retire = %v", errs)
 	}

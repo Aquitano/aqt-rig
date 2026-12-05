@@ -34,6 +34,11 @@ type Result struct {
 	Step    config.Step
 	Outcome Outcome
 	Err     error
+	// Started says the step's command started, which a failed step's Err does not tell: an
+	// interrupt during the check fails the step before its command starts.
+	Started bool
+	// Took is how long the step's command ran.
+	Took time.Duration
 }
 
 // Runner runs steps with bash, the extended tool path and DOTFILES set to the repo.
@@ -71,7 +76,7 @@ func (r Runner) run(ctx context.Context, step config.Step, dryRun bool) Result {
 	if check == "" {
 		check = "command -v " + quote(step.Name)
 	}
-	err := r.shell(ctx, r.Limits.Check, check, step.Dir, io.Discard, io.Discard)
+	_, err := r.shell(ctx, r.Limits.Check, check, step.Dir, io.Discard, io.Discard)
 	switch {
 	case err == nil:
 		return Result{Step: step, Outcome: Present}
@@ -80,18 +85,20 @@ func (r Runner) run(ctx context.Context, step config.Step, dryRun bool) Result {
 	case dryRun:
 		return Result{Step: step, Outcome: WouldRun}
 	}
-	if err := r.shell(ctx, r.Limits.Step, step.Run, step.Dir, r.Stdout, r.Stderr); err != nil {
-		return Result{Step: step, Outcome: Failed, Err: err}
+	start := time.Now()
+	started, err := r.shell(ctx, r.Limits.Step, step.Run, step.Dir, r.Stdout, r.Stderr)
+	if err != nil {
+		return Result{Step: step, Outcome: Failed, Err: err, Started: started, Took: time.Since(start)}
 	}
-	return Result{Step: step, Outcome: Installed}
+	return Result{Step: step, Outcome: Installed, Started: true, Took: time.Since(start)}
 }
 
 var errNoBash = errors.New("bash is required to run install steps")
 
-func (r Runner) shell(ctx context.Context, limit time.Duration, script, dir string, stdout, stderr io.Writer) error {
+func (r Runner) shell(ctx context.Context, limit time.Duration, script, dir string, stdout, stderr io.Writer) (started bool, err error) {
 	bash, err := Bash()
 	if err != nil {
-		return errNoBash
+		return false, errNoBash
 	}
 	if limit > 0 {
 		var cancel context.CancelFunc
@@ -107,10 +114,11 @@ func (r Runner) shell(ctx context.Context, limit time.Duration, script, dir stri
 		"HOME":     r.Home,
 	})
 	err = command.Exec(ctx, cmd)
+	started = cmd.Process != nil
 	if err != nil && limit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
+		return started, fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
 	}
-	return err
+	return started, err
 }
 
 // Bash finds the shell steps run in. On Windows it is Git for Windows' bash beside git, because

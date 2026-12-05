@@ -536,7 +536,11 @@ func (r *run) apply() error {
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
 	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
-	r.result.Apply = report.Saved
+	if saved := report.Saved; saved != nil {
+		withoutChanges := *saved
+		withoutChanges.Changes = state.Changes{}
+		r.result.Apply = &withoutChanges
+	}
 	return err
 }
 
