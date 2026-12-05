@@ -42,6 +42,7 @@ internal/command   starting programs: the tool path, a deadline that ends the wh
 internal/lock      one run at a time
 internal/validate  reading the whole config and listing every problem in it
 internal/names     lists of names for people: a few, then how many more
+internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, with the lock file a build would write
 sim/sim.py         the Python model the sync and apply rules were proven on
 examples/config-repo  the example config repo that aqt-rig new writes out; config and cli tests load it
 examples/config-repo-ts the same repo written in TypeScript
