@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
@@ -156,6 +157,23 @@ func TestASourceOutsideTheRepoIsNamedRelativeToTheRepo(t *testing.T) {
 	})
 	_, err := config.Load(root, "lin", config.Linux)
 	if err == nil || !strings.HasPrefix(err.Error(), "base/rig.ts:") || !strings.HasSuffix(err.Error(), "link: ~/.a: ../outside is outside the repo") {
+		t.Errorf("Load = %v", err)
+	}
+}
+
+func TestASourceThatLeadsOutOfTheRepoThroughAFolderLinkIsOutside(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "out/file"}}}},
+	})
+	outside := t.TempDir()
+	write(t, outside, "file", "")
+	if err := links.Make(filepath.Join(root, "base", "out"), outside); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.HasSuffix(err.Error(), "link: ~/.a: base/out/file is outside the repo") {
 		t.Errorf("Load = %v", err)
 	}
 }

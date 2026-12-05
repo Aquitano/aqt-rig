@@ -13,6 +13,10 @@ func Resolve(path string) (string, error) {
 	return filepath.EvalSymlinks(path)
 }
 
+func linkable(string) error {
+	return nil
+}
+
 func noPrivilege(error) bool {
 	return false
 }

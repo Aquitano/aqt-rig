@@ -5,14 +5,53 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
 
+// linkable refuses a folder on a network drive, which a junction cannot point to: Windows makes
+// one, but nothing can open it.
+func linkable(source string) error {
+	if !onNetwork(source) {
+		return nil
+	}
+	if info, err := os.Stat(source); err == nil && info.IsDir() {
+		return ErrNetworkFolder
+	}
+	return nil
+}
+
+// onNetwork says whether path, or the folder its links lead to, is on a network share.
+func onNetwork(path string) bool {
+	return networkVolume(path) || networkVolume(Canonical(path))
+}
+
+// networkVolume says whether path is spelled as a network share or is on a mapped network drive.
+func networkVolume(path string) bool {
+	volume := filepath.VolumeName(path)
+	for _, prefix := range []string{`\\?\`, `\\.\`} {
+		if rest, ok := strings.CutPrefix(volume, prefix); ok {
+			if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
+				return true
+			}
+			volume = rest
+		}
+	}
+	if strings.HasPrefix(volume, `\\`) {
+		return true
+	}
+	root, err := windows.UTF16PtrFromString(volume + `\`)
+	return err == nil && windows.GetDriveType(root) == windows.DRIVE_REMOTE
+}
+
 // makeFolderLink makes a junction, which Windows lets every account make, unlike a symbolic link.
 func makeFolderLink(path, source string) error {
+	if onNetwork(source) {
+		return ErrNetworkFolder
+	}
 	if err := os.Mkdir(path, 0o750); err != nil {
 		return err
 	}

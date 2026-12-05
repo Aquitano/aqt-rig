@@ -145,6 +145,8 @@ func (r *run) reportLinks(results []links.Result) {
 		switch {
 		case errors.Is(result.Err, links.ErrInRepo):
 			level, text = Fail, links.ErrInRepo.Error()
+		case errors.Is(result.Err, links.ErrNetworkFolder):
+			level, text = Fail, links.ErrNetworkFolder.Error()
 		case result.Err != nil:
 			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
 		}

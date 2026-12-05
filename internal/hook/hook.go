@@ -18,6 +18,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/links"
 )
 
 // marker is the line that makes a pre-push hook aqt-rig's own.
@@ -98,7 +99,7 @@ func Ensure(ctx context.Context, repo string, want bool) (Result, error) {
 		return Result{}, err
 	}
 	switch {
-	case !want && found == oursOld || !want && found == oursCurrent:
+	case !want && inside && (found == oursOld || found == oursCurrent):
 		if err := os.Remove(path); err != nil {
 			return Result{}, fmt.Errorf("remove %s: %w", path, err)
 		}
@@ -184,31 +185,9 @@ func hooksDir(ctx context.Context, repo string) (dir string, inside bool, err er
 	if err != nil {
 		return "", false, err
 	}
-	realDir, err := resolve(dir)
-	if err != nil {
-		return "", false, err
-	}
-	realGitDir, err := resolve(gitDir)
-	if err != nil {
-		return "", false, err
-	}
-	rel, err := filepath.Rel(realGitDir, realDir)
+	rel, err := filepath.Rel(links.Canonical(gitDir), links.Canonical(dir))
 	inside = err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	return dir, inside, nil
-}
-
-// resolve follows the links in path, also when its last parts do not exist yet.
-func resolve(path string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if !errors.Is(err, fs.ErrNotExist) {
-		return resolved, err
-	}
-	parent := filepath.Dir(path)
-	if parent == path {
-		return path, nil
-	}
-	realParent, err := resolve(parent)
-	return filepath.Join(realParent, filepath.Base(path)), err
 }
 
 // zero is the object name git gives a ref that does not exist on one side of a push, in either
