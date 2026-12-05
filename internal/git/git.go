@@ -693,6 +693,57 @@ func (r Repo) Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error) {
 	return entries, nil
 }
 
+// WriteFiles writes the entries of rev into dir with their bytes, executable ones executable. It
+// fails, having written only some, on an entry that is not a file, such as a link or a submodule,
+// or whose path is not a plain relative one.
+func (r Repo) WriteFiles(ctx context.Context, rev string, entries []TreeEntry, dir string) error {
+	var files []string
+	executable := map[string]bool{}
+	for _, e := range entries {
+		switch {
+		case !e.Regular():
+			return fmt.Errorf("%s is %s, not a file", e.Path, e.kind())
+		case strings.ContainsAny(e.Path, "\n\r"):
+			return fmt.Errorf("%q has a line break in its name", e.Path)
+		case !filepath.IsLocal(filepath.FromSlash(e.Path)):
+			return fmt.Errorf("%q is not a path inside the repo", e.Path)
+		}
+		files = append(files, e.Path)
+		executable[e.Path] = e.Mode == "100755"
+	}
+	contents, err := r.ReadAt(ctx, rev, files)
+	if err != nil {
+		return err
+	}
+	if len(contents) != len(files) {
+		return fmt.Errorf("read %d of the %d files of %s", len(contents), len(files), rev)
+	}
+	for file, data := range contents {
+		perm := os.FileMode(0o600)
+		if executable[file] {
+			perm = 0o700
+		}
+		path := filepath.Join(dir, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, perm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e TreeEntry) kind() string {
+	switch e.Mode {
+	case "120000":
+		return "a link"
+	case "160000":
+		return "a submodule"
+	}
+	return "git mode " + e.Mode
+}
+
 // GitPath is the absolute path git uses for name in the clone's git folder, such as hooks, which
 // core.hooksPath moves. The name "." is the git folder that worktrees share.
 func (r Repo) GitPath(ctx context.Context, name string) (string, error) {
