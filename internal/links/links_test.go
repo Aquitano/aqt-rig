@@ -231,6 +231,85 @@ func TestHomeAndRepoReachedThroughLinks(t *testing.T) {
 	}
 }
 
+// An older version recorded sources spelled through a junction to the checkout, which it did
+// not follow.
+func TestLinksRecordedThroughALinkedCheckoutStayAqtRigs(t *testing.T) {
+	checked := links.Canonical(t.TempDir())
+	f := fixture{home: t.TempDir(), repo: filepath.Join(t.TempDir(), "checkout")}
+	if err := links.Make(f.repo, checked); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		f.file(t, filepath.Join(checked, name), name)
+	}
+	var recorded []state.Link
+	for name, source := range map[string]string{"x": "a", "y": "b", "z": "c"} {
+		path := filepath.Join(f.home, name)
+		symlink(t, filepath.Join(f.repo, source), path)
+		recorded = append(recorded, state.Link{Path: path, Source: filepath.Join(f.repo, source)})
+	}
+	// Someone pointed ~/z elsewhere by hand; it is no longer aqt-rig's link.
+	if err := os.Remove(filepath.Join(f.home, "z")); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "z"))
+	entries := f.plan([]links.Want{f.want("x", "a")}, nil, recorded)
+	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale}
+	if got := actions(entries); !reflect.DeepEqual(got, want) {
+		t.Errorf("plan = %v, want %v", got, want)
+	}
+	made := links.Made(links.Execute(entries, false), recorded)
+	if len(made) != 1 || made[0].Path != filepath.Join(f.home, "x") {
+		t.Errorf("made = %v, want only ~/x", made)
+	}
+}
+
+func TestALinkWhoseSourceFolderBecameAFileIsDead(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "dir", "file"), "source")
+	symlink(t, filepath.Join(f.repo, "dir", "file"), filepath.Join(f.home, "file"))
+	if err := os.RemoveAll(filepath.Join(f.repo, "dir")); err != nil {
+		t.Fatal(err)
+	}
+	f.file(t, filepath.Join(f.repo, "dir"), "now a file")
+	if got := actions(f.plan(nil, []string{f.home}, nil)); got["~/file"] != links.RemoveDead {
+		t.Errorf("plan = %v, want RemoveDead", got)
+	}
+}
+
+func TestCanonicalAppliesDotDotAfterTheLinkBeforeIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows applies .. to the name before it")
+	}
+	outside := links.Canonical(t.TempDir())
+	if err := os.Mkdir(filepath.Join(outside, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	symlink(t, filepath.Join(outside, "child"), filepath.Join(repo, "alias"))
+	sep := string(filepath.Separator)
+	if got, want := links.Canonical(repo+sep+"alias"+sep+".."+sep+"file"), filepath.Join(outside, "file"); got != want {
+		t.Errorf("Canonical = %s, want %s", got, want)
+	}
+}
+
+func TestALinkWhoseTargetCannotBeReadIsNotDead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot search")
+	}
+	f := setup(t)
+	locked := filepath.Join(f.repo, "locked")
+	f.file(t, filepath.Join(locked, "file"), "kept")
+	symlink(t, filepath.Join(locked, "file"), filepath.Join(f.home, "file"))
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if got := actions(f.plan(nil, []string{f.home}, nil)); len(got) != 0 {
+		t.Errorf("plan = %v, want nothing for a link whose target exists", got)
+	}
+}
+
 func TestAPathThatIsTheSourceThroughALinkedFolderIsNeverRemoved(t *testing.T) {
 	f := setup(t)
 	f.file(t, filepath.Join(f.repo, "dir", "file"), "repo copy")
@@ -275,6 +354,66 @@ func TestAJunctionIsALink(t *testing.T) {
 	links.Execute(entries, true)
 	if text, _ := os.ReadFile(filepath.Join(outside, "file")); string(text) != "old repo" {
 		t.Error("replacing a junction emptied the folder it pointed to")
+	}
+}
+
+// Windows reads a relative link's text from its folder as reached, through symbolic links but not
+// through junctions.
+func TestAFileLinkBelowAJunctionIsReadFromTheJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions exist only on Windows")
+	}
+	f := setup(t)
+	config := filepath.Join(f.home, ".config")
+	elsewhere := filepath.Join(t.TempDir(), "deeper", "config")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Make(config, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	old := state.Link{Path: filepath.Join(config, "old"), Source: filepath.Join(f.repo, "b")}
+	rel, err := filepath.Rel(config, old.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, rel, old.Path)
+	made := links.Made(links.Execute(f.plan([]links.Want{f.want(".config/new", "a")}, nil, nil), false), nil)
+	for path, want := range map[string]string{filepath.Join(config, "new"): "a", old.Path: "b"} {
+		if text, err := os.ReadFile(path); err != nil || string(text) != want {
+			t.Errorf("%s reads %q, %v; want %q", path, text, err, want)
+		}
+	}
+	got := actions(f.plan(nil, nil, append(made, old)))
+	want := map[string]links.Action{"~/.config/new": links.RemoveStale, "~/.config/old": links.RemoveStale}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("plan = %v, want %v", got, want)
+	}
+}
+
+func TestAFolderLinkOnWindowsIsAJunction(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "source")
+	wants := []links.Want{f.want("config/nvim", "nvim")}
+	for _, r := range links.Execute(f.plan(wants, nil, nil), false) {
+		if r.Failed() {
+			t.Fatalf("%s: %v", r.Target, r.Err)
+		}
+	}
+	path := filepath.Join(f.home, "config", "nvim")
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" && info.Mode()&os.ModeSymlink != 0 {
+		t.Error("a folder link on Windows is a symbolic link, which needs Developer Mode or admin rights")
+	}
+	f.file(t, filepath.Join(path, "after.lua"), "edited through the link")
+	if text, _ := os.ReadFile(filepath.Join(f.repo, "nvim", "after.lua")); string(text) != "edited through the link" {
+		t.Error("a file made through the folder link is not in the repo")
+	}
+	if got := actions(f.plan(wants, nil, nil)); got["~/config/nvim"] != links.InPlace {
+		t.Errorf("second plan = %v, want InPlace", got)
 	}
 }
 

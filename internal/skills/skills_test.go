@@ -201,6 +201,57 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	}
 }
 
+func TestAnExcludedSkillLosesALinkAnEarlierVersionMadeBelowAJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions exist only on Windows")
+	}
+	f := setup(t)
+	elsewhere := filepath.Join(f.home, "dotfiles", "deeper", "claude")
+	mkdir(t, filepath.Join(elsewhere, "skills"))
+	if err := links.Make(filepath.Join(f.home, ".claude"), elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	link := f.link("claude", "alpha")
+	rel, err := filepath.Rel(filepath.Dir(link), filepath.Join(f.source, "alpha"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(rel, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(link, "SKILL.md")); err != nil {
+		t.Fatalf("the link an earlier version made does not open: %v", err)
+	}
+	f.profiles.Agents[1].Exclude = []string{"synced", "alpha"}
+	f.apply(t)
+	if links.Exists(link) {
+		t.Error("the excluded skill kept its link")
+	}
+}
+
+func TestASkillLinkWhoseTargetCannotBeReadIsNotPruned(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot search")
+	}
+	f := setup(t)
+	locked := filepath.Join(f.home, ".agents", "skills")
+	mkdir(t, filepath.Join(locked, "gone"))
+	mkdir(t, filepath.Dir(f.link("claude", "gone")))
+	if err := os.Symlink(filepath.Join(locked, "gone"), f.link("claude", "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if errs := skills.Prune(f.plan(t)); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !links.Exists(f.link("claude", "gone")) {
+		t.Error("a link whose target exists but cannot be read was pruned as dangling")
+	}
+}
+
 func TestWhatIsInTheWayOfASkillLinkIsLeftToPackageLinks(t *testing.T) {
 	f := setup(t)
 	old := t.TempDir()
@@ -249,8 +300,8 @@ func TestAJunctionToTheSkillCountsAsLinked(t *testing.T) {
 func TestAnAgentFolderThatLeadsOutOfHomeThroughALinkIsRefused(t *testing.T) {
 	f := setup(t)
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(f.home, ".shared")); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
+	if err := links.Make(filepath.Join(f.home, ".shared"), outside); err != nil {
+		t.Fatal(err)
 	}
 	f.profiles.Agents[0].Dir = "~/.shared/skills"
 	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "leads out of the home folder") {
@@ -276,8 +327,8 @@ func TestCleanupLeavesALinkNamedOtherThanItsSkill(t *testing.T) {
 func TestAgentsWhoseFoldersMeetThroughALinkAreRefused(t *testing.T) {
 	f := setup(t)
 	mkdir(t, filepath.Join(f.home, ".a", "skills"))
-	if err := os.Symlink(filepath.Join(f.home, ".a"), filepath.Join(f.home, ".b")); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
+	if err := links.Make(filepath.Join(f.home, ".b"), filepath.Join(f.home, ".a")); err != nil {
+		t.Fatal(err)
 	}
 	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/.a/skills"}, {Name: "b", Dir: "~/.b/skills"}}
 	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "agents a and b link into the same folder") {

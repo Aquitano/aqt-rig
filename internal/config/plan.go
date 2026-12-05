@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/Aquitano/aqt-rig/internal/links"
 )
 
 // OS is the operating system a profile is written for.
@@ -447,30 +449,12 @@ func (b *builder) checkNesting() {
 // fromRepo turns a path into a slash path relative to the repo, following links as
 // Python's Path.resolve does. It is false for a path outside the repo.
 func (b *builder) fromRepo(path string) (string, bool) {
-	root := resolve(b.repo)
-	rel, err := filepath.Rel(root, resolve(path))
+	root := links.Canonical(b.repo)
+	rel, err := filepath.Rel(root, links.Canonical(path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
 	return filepath.ToSlash(rel), true
-}
-
-// resolve follows links in the longest part of path that exists and keeps the rest as it is.
-func resolve(path string) string {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	rest := ""
-	for dir := abs; ; dir = filepath.Dir(dir) {
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(resolved, rest)
-		}
-		if filepath.Dir(dir) == dir {
-			return abs
-		}
-		rest = filepath.Join(filepath.Base(dir), rest)
-	}
 }
 
 func upsert[T any](list []T, item T, key func(T) string) []T {

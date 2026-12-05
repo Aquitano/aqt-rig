@@ -198,7 +198,7 @@ func removals(dir, source string, selected map[string]bool, managed []string) []
 		}
 		into := filepath.Dir(target)
 		_, statErr := os.Stat(entryPath)
-		dangling := statErr != nil && slices.ContainsFunc(managed, func(m string) bool { return links.SamePath(into, m) })
+		dangling := links.Missing(statErr) && slices.ContainsFunc(managed, func(m string) bool { return links.SamePath(into, m) })
 		stale := links.SamePath(into, source)
 		if stale || dangling {
 			found = append(found, Removal{Path: entryPath, Dangling: dangling})
@@ -225,22 +225,8 @@ func Prune(plan Plan) []error {
 // followed, is inside the home folder, so no link on the way sends linking or cleanup elsewhere.
 // dir itself being a link is the blocked case the plan reports.
 func insideHome(home, dir string) bool {
-	rel, err := filepath.Rel(resolved(home), resolved(filepath.Dir(dir)))
+	rel, err := filepath.Rel(links.Canonical(home), links.Canonical(filepath.Dir(dir)))
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
-}
-
-// resolved follows the links in the longest part of path that exists.
-func resolved(path string) string {
-	rest := ""
-	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
-		if target, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(target, rest)
-		}
-		if filepath.Dir(dir) == dir {
-			return filepath.Clean(path)
-		}
-		rest = filepath.Join(filepath.Base(dir), rest)
-	}
 }
 
 // Layout is where the plan links skills from and into.
@@ -265,15 +251,17 @@ func Retire(before *state.SkillLayout, plan Plan, home, repo string) []error {
 		return nil
 	}
 	now := plan.Layout(repo)
+	// An older version may have recorded the source spelled through a junction.
+	oldSource := links.Canonical(before.Source)
 	var sources []string
-	if !links.SamePath(before.Source, now.Source) {
-		sources = append(sources, before.Source)
+	if !links.SamePath(oldSource, now.Source) {
+		sources = append(sources, oldSource)
 	}
 	var errs []error
 	for _, dir := range before.Dirs {
 		from := sources
 		if !slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
-			from = []string{before.Source, now.Source}
+			from = []string{oldSource, now.Source}
 		}
 		if len(from) == 0 {
 			continue
@@ -326,7 +314,7 @@ func removeShaped(dir string, sources []string) []error {
 func sameRealFolder(home string, agents []config.SkillAgent) error {
 	for i, a := range agents {
 		for _, b := range agents[i+1:] {
-			x, y := resolved(a.Path(home)), resolved(b.Path(home))
+			x, y := links.Canonical(a.Path(home)), links.Canonical(b.Path(home))
 			if links.SamePath(x, y) || inside(x, y) || inside(y, x) {
 				return fmt.Errorf("skills: agents %s and %s link into the same folder %s through a link; give each agent a folder of its own", a.Name, b.Name, x)
 			}

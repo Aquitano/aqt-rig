@@ -2,11 +2,13 @@ package links
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 // IsLink says whether a path is a symlink or, on Windows, a junction. Skill installers on
@@ -33,11 +35,11 @@ func Target(path string) (string, bool) {
 		target = strings.TrimPrefix(target, prefix)
 	}
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(Canonical(filepath.Dir(path)), target)
+		target = filepath.Join(readFrom(filepath.Dir(path)), target)
 	}
 	// Resolving the parent makes targets comparable with resolved repo paths, also when the
 	// target itself is gone.
-	return filepath.Join(Canonical(filepath.Dir(target)), filepath.Base(target)), true
+	return located(target), true
 }
 
 // SamePath compares two clean absolute paths, ignoring case where the file system does.
@@ -83,83 +85,166 @@ func InRepo(path, repo string) bool {
 }
 
 // physicalFolder is the folder that opening path reaches for its last name, up to the first name
-// that does not exist yet. It follows each link and junction name by name and applies .. after
-// it, as the system does, where cleaning path first would apply .. to the link's own name.
+// that does not exist yet.
 func physicalFolder(path string) string {
-	if !filepath.IsAbs(path) {
-		if wd, err := os.Getwd(); err == nil {
-			path = wd + string(filepath.Separator) + path
-		}
-	}
-	split := func(p string) (string, []string) {
-		volume := filepath.VolumeName(p)
-		return volume + string(filepath.Separator), strings.FieldsFunc(p[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator })
-	}
-	at, names := split(path)
+	at, names := split(absolute(path))
 	if len(names) > 0 {
 		names = names[:len(names)-1]
 	}
-	for hops := 0; len(names) > 0 && hops <= 64; {
+	at, _ = follow(at, names)
+	return at
+}
+
+// Canonical resolves the links and junctions in the longest part of path that exists and keeps
+// the rest as written, as Python's realpath does.
+func Canonical(path string) string {
+	at, rest := follow(split(absolute(path)))
+	if resolved, err := Resolve(at); err == nil {
+		at = resolved
+	}
+	return filepath.Join(append([]string{at}, rest...)...)
+}
+
+// follow walks names from the folder at, following each link and junction where it meets one and
+// applying .. after it, as the system does, where cleaning the path first would apply .. to the
+// link's own name. It stops at the first name that does not exist and returns the names left.
+func follow(at string, names []string) (string, []string) {
+	// reached is the folder as the system reaches it to read a relative link in it, which on
+	// Windows keeps the junctions on the way.
+	reached := at
+	for hops := 0; len(names) > 0; {
 		name := names[0]
-		names = names[1:]
 		switch name {
 		case ".":
+			names = names[1:]
 			continue
 		case "..":
-			at = filepath.Dir(at)
+			at, reached, names = filepath.Dir(at), filepath.Dir(reached), names[1:]
 			continue
 		}
 		next := filepath.Join(at, name)
 		info, err := os.Lstat(next)
 		if err != nil {
-			return at
+			return at, names
 		}
+		names = names[1:]
 		if !IsLink(info) {
-			at = next
+			at, reached = next, filepath.Join(reached, name)
 			continue
 		}
-		text, err := os.Readlink(next)
-		if err != nil {
-			return at
+		if info.Mode()&fs.ModeSymlink == 0 {
+			resolved, err := Resolve(next)
+			if err != nil {
+				return next, names
+			}
+			at, reached = resolved, filepath.Join(reached, name)
+			continue
 		}
-		for _, prefix := range []string{`\\?\`, `\??\`} {
-			text = strings.TrimPrefix(text, prefix)
+		text, ok := linkText(next)
+		if !ok {
+			resolved, err := Resolve(next)
+			if err != nil {
+				return next, names
+			}
+			at, reached = resolved, resolved
+			continue
 		}
-		if !filepath.IsAbs(text) {
-			text = at + string(filepath.Separator) + text
+		if hops == 64 {
+			return next, names
 		}
 		hops++
+		if !filepath.IsAbs(text) {
+			text = reached + string(filepath.Separator) + text
+		}
 		root, rest := split(text)
-		at, names = root, append(rest, names...)
+		at, reached, names = root, root, append(rest, names...)
 	}
-	return at
+	return at, nil
 }
 
-// Canonical resolves the links in a path that exists, as Python's realpath does.
-func Canonical(path string) string {
-	abs, err := filepath.Abs(path)
+// linkText is the path the symbolic link at path holds, and false when it holds none a path can be
+// built on, such as a device path to a volume without a drive letter, which only Windows follows.
+func linkText(path string) (string, bool) {
+	text, err := os.Readlink(path)
 	if err != nil {
-		return filepath.Clean(path)
+		return "", false
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+	for _, prefix := range []string{`\\?\`, `\??\`} {
+		if rest, ok := strings.CutPrefix(text, prefix); ok {
+			return rest, filepath.IsAbs(rest)
+		}
+	}
+	return text, true
+}
+
+// readFrom is the folder a relative link in dir is read from: dir with its symbolic links
+// followed. filepath.EvalSymlinks leaves junctions as they are, as Windows does here.
+func readFrom(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		return resolved
 	}
-	return abs
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return filepath.Clean(dir)
 }
 
-// Make links path to source with a path relative to the link's folder, creating the folder.
+func absolute(path string) string {
+	if !filepath.IsAbs(path) {
+		if wd, err := os.Getwd(); err == nil {
+			return wd + string(filepath.Separator) + path
+		}
+	}
+	return path
+}
+
+func split(path string) (string, []string) {
+	volume := filepath.VolumeName(path)
+	return volume + string(filepath.Separator), strings.FieldsFunc(path[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator })
+}
+
+// located is path with the links in its folder resolved, the spelling Target gives where a link
+// points, so a recorded source compares with it however the checkout was reached then.
+func located(path string) string {
+	return filepath.Join(Canonical(filepath.Dir(path)), filepath.Base(path))
+}
+
+// Make links path to source, creating the folder. On Windows a folder link is a junction, which
+// needs no privilege. Any other link is a symbolic link with a path relative to the link's folder.
 func Make(path, source string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	dir := Canonical(filepath.Dir(path))
+	at := filepath.Join(readFrom(filepath.Dir(path)), filepath.Base(path))
+	if info, err := os.Stat(source); err == nil && info.IsDir() {
+		return makeFolderLink(at, source)
+	}
+	return makeSymlink(at, source)
+}
+
+// ErrNetworkFolder is a folder source on a network share, which Windows links to only through a
+// junction, and a junction reaches only local drives.
+var ErrNetworkFolder = errors.New("its source is a folder on a network drive, and Windows links folders as junctions, which reach only local drives; keep the repo on a local drive")
+
+// errNoFileLinks is Windows refusing a symbolic link to an account without the privilege for it.
+var errNoFileLinks = errors.New("this Windows account may not make file links; turn on Developer Mode in Settings, System, For developers, or run aqt-rig as an administrator")
+
+func makeSymlink(path, source string) error {
 	target := source
-	if rel, err := filepath.Rel(dir, source); err == nil {
+	if rel, err := filepath.Rel(filepath.Dir(path), source); err == nil {
 		target = rel
 	}
-	// Naming the link through its real folder lets os.Symlink on Windows find the source and
-	// make a folder link for a folder; through a linked folder it would make a broken file link.
-	return os.Symlink(target, filepath.Join(dir, filepath.Base(path)))
+	err := os.Symlink(target, path)
+	if noPrivilege(err) {
+		return fmt.Errorf("link %s: %w", path, errNoFileLinks)
+	}
+	return err
+}
+
+// Missing says whether err means a path does not exist, also because a folder on its way is a
+// file. A path that cannot be read for lack of permission is not missing.
+func Missing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // Exists says whether something, a dead link included, is at path.

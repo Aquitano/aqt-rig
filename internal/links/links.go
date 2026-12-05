@@ -138,7 +138,7 @@ func Inspect(path, repo string, recorded map[string]bool) Found {
 	}
 	target, _ := Target(path)
 	_, statErr := os.Stat(path)
-	if recorded[filepath.Clean(path)] || errors.Is(statErr, fs.ErrNotExist) || Within(target, Canonical(repo)) {
+	if recorded[filepath.Clean(path)] || Missing(statErr) || Within(target, Canonical(repo)) {
 		return Found{Kind: Replaceable, Target: target}
 	}
 	return Found{Kind: OtherLink, Target: target}
@@ -187,7 +187,7 @@ func Plan(in Input) []Entry {
 	}
 	for _, link := range in.Recorded {
 		path := filepath.Clean(link.Path)
-		if target, ok := Target(path); ok && !wanted[path] && SamePath(target, link.Source) {
+		if target, ok := Target(path); ok && !wanted[path] && SamePath(target, located(link.Source)) {
 			add(Entry{Action: RemoveStale, Target: display(path, in.Home), Path: path})
 		}
 	}
@@ -238,7 +238,7 @@ func deadLinksInto(dir, repo string) []string {
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		target, isLink := Target(path)
-		if _, err := os.Stat(path); isLink && err != nil && Within(target, repo) {
+		if _, err := os.Stat(path); isLink && Missing(err) && Within(target, repo) {
 			dead = append(dead, path)
 		}
 	}
@@ -403,12 +403,18 @@ func replaceWithLink(e Entry) (string, error) {
 	return moved, nil
 }
 
-// Refused is why Execute makes no link for the entry: it is in the repo or holds it. No yes
-// changes that, so an entry in the way is refused too and never asked about. A dry run asks it
-// too, so it says what apply would do.
+// Refused is why Execute makes no link for the entry: it is in the repo or holds it, or its source
+// is a folder this system cannot link to. No yes changes that, so an entry in the way is refused
+// too and never asked about. A dry run asks it too, so it says what apply would do.
 func Refused(e Entry) error {
-	if (e.Action == Create || e.Action == Relink || e.Action == InTheWay) && InRepo(e.Path, e.repo) {
+	if e.Action != Create && e.Action != Relink && e.Action != InTheWay {
+		return nil
+	}
+	if InRepo(e.Path, e.repo) {
 		return fmt.Errorf("%s: %w", e.Target, ErrInRepo)
+	}
+	if err := linkable(e.Source); err != nil {
+		return fmt.Errorf("%s: %w", e.Target, err)
 	}
 	return nil
 }
@@ -438,7 +444,7 @@ func Made(results []Result, recorded []state.Link) []state.Link {
 			owned = r.Replaced
 		case InPlace:
 			source, ok := sources[r.Path]
-			owned = ok && SamePath(source, r.Source)
+			owned = ok && SamePath(located(source), located(r.Source))
 		case SourceMissing, RemoveDead, RemoveStale:
 		}
 		if owned && !r.Failed() {
