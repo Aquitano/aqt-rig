@@ -70,7 +70,7 @@ func noJSON(stderr string, runErr error) error {
 	for line := range strings.Lines(stderr) {
 		if line = strings.TrimSpace(line); line != "" {
 			if line == miseShim {
-				return fmt.Errorf("varlock could not load %s: %w; pin one, for example in a mise file the profile links", Schema, ErrNoMiseVersion)
+				return fmt.Errorf("varlock could not load %s: %w; %s, or pin a version in a mise file the profile links", Schema, ErrNoMiseVersion, DownloadHint)
 			}
 			break
 		}

@@ -33,6 +33,9 @@ const (
 	Node    Tool = "node"
 )
 
+// DownloadHint is the next step for a pinned tool this machine lacks.
+const DownloadHint = "aqt-rig init --install-tools=auto downloads one"
+
 // Packing is how a release asset holds its binary.
 type Packing int
 
