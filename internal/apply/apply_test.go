@@ -19,6 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -31,6 +32,8 @@ type machine struct {
 	repo  string
 	os    config.OS
 	lines []string
+	// config is what the repo's rig.ts declares.
+	config rigtest.Config
 }
 
 const settings = `{"model": "opus", "theme": "dark"}`
@@ -42,21 +45,46 @@ func newMachine(t *testing.T) *machine {
 		t.Fatal(err)
 	}
 	m := &machine{t: t, home: t.TempDir(), repo: links.Canonical(t.TempDir()), os: system}
-	m.write("rig.yaml", fmt.Sprintf("profiles:\n  main: {os: %[1]s, include: [common]}\n  other: {os: %[1]s, include: [common, extra]}\nskills: {agents: {agents: {}, claude: {}}}\n", system))
-	m.write("common/config.yaml", `clean: ['~']
-link: {~/.tool.conf: tool.conf}
-generate: {~/.gitconfig: gitconfig.template, ~/.config/app/settings.json: settings.json.template}
-install: [{name: early, check: 'false', run: 'echo install >> "$HOME/log"'}]
-after-link: [{name: late, check: 'false', run: 'test -e "$HOME/.tool.conf" && test -e "$HOME/.agents/skills/alpha" && echo after >> "$HOME/log"'}]
-`)
-	m.write("extra/config.yaml", "link: {~/.extra.conf: extra.conf}\n")
+	m.write("rig.yaml", "")
+	m.write(".gitignore", "out/\n")
+	m.config = rigtest.Config{
+		Profiles: map[string]rigtest.Profile{
+			"main":  {OS: system, Use: []string{"common"}},
+			"other": {OS: system, Use: []string{"common", "extra"}},
+		},
+		Skills: &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {}}},
+		Modules: []rigtest.Module{
+			{
+				Dir:       "common",
+				Clean:     []string{"~"},
+				Link:      rigtest.Paths{{"~/.tool.conf", "tool.conf"}},
+				Generate:  rigtest.Paths{{"~/.gitconfig", "gitconfig.template"}, {"~/.config/app/settings.json", "settings.json.template"}},
+				Install:   []rigtest.Step{{Name: "early", Check: "false", Run: `echo install >> "$HOME/log"`}},
+				AfterLink: []rigtest.Step{{Name: "late", Check: "false", Run: `test -e "$HOME/.tool.conf" && test -e "$HOME/.agents/skills/alpha" && echo after >> "$HOME/log"`}},
+			},
+			{Dir: "extra", Link: rigtest.Paths{{"~/.extra.conf", "extra.conf"}}},
+		},
+	}
+	rigtest.Write(t, m.repo, m.config)
 	m.write("extra/extra.conf", "extra\n")
 	m.write("common/tool.conf", "tool\n")
 	m.write("common/gitconfig.template", "[user]\n  name = {{ user }}\n")
 	m.write("common/settings.json.template", settings)
 	m.write("common/agents/skills/alpha/SKILL.md", "# alpha\n")
-	m.write(".gitignore", "out/\n")
 	return m
+}
+
+// setModule replaces the module of the same folder and writes the config again.
+func (m *machine) setModule(module rigtest.Module) {
+	m.t.Helper()
+	modules := slices.Clone(m.config.Modules)
+	for i := range modules {
+		if modules[i].Dir == module.Dir {
+			modules[i] = module
+		}
+	}
+	m.config.Modules = modules
+	rigtest.Write(m.t, m.repo, m.config)
 }
 
 func (m *machine) write(path, text string) {
@@ -153,9 +181,11 @@ func TestGeneratedFilesReadValuesThatAfterLinkStepsProvide(t *testing.T) {
 	m.withSchema()
 	m.write(values.Local, "")
 	m.write("common/gitconfig.template", "[user]\n  email = {{ GIT_EMAIL }}\n")
-	m.write("common/config.yaml", `generate: {~/.gitconfig: gitconfig.template}
-after-link: [{name: values, check: 'test -s "$DOTFILES/.env.local"', run: 'echo GIT_EMAIL=me@example.test > "$DOTFILES/.env.local"'}]
-`)
+	m.setModule(rigtest.Module{
+		Dir:       "common",
+		Generate:  rigtest.Paths{{"~/.gitconfig", "gitconfig.template"}},
+		AfterLink: []rigtest.Step{{Name: "values", Check: `test -s "$DOTFILES/.env.local"`, Run: `echo GIT_EMAIL=me@example.test > "$DOTFILES/.env.local"`}},
+	})
 	report := m.apply(apply.Options{})
 	if len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
 		t.Errorf("failed %v, gitconfig %q", report.Failed, m.read(".gitconfig"))
@@ -191,10 +221,10 @@ func TestADryRunWritesNothing(t *testing.T) {
 
 func TestAFailedStepDoesNotStopTheOthersAndIsRecorded(t *testing.T) {
 	m := newMachine(t)
-	m.write("common/config.yaml", `install:
-  - {name: broken, check: 'false', run: 'exit 1'}
-  - {name: fine, check: 'false', run: 'touch "$HOME/fine"'}
-`)
+	m.setModule(rigtest.Module{Dir: "common", Install: []rigtest.Step{
+		{Name: "broken", Check: "false", Run: "exit 1"},
+		{Name: "fine", Check: "false", Run: `touch "$HOME/fine"`},
+	}})
 	report := m.apply(apply.Options{})
 	if !reflect.DeepEqual(report.Failed, []string{"broken"}) || !fileExists(filepath.Join(m.home, "fine")) {
 		t.Errorf("failed %v, the next step ran: %v", report.Failed, fileExists(filepath.Join(m.home, "fine")))
@@ -504,12 +534,12 @@ func TestDraftConfig(t *testing.T) {
 	m.apply(apply.Options{})
 	m.write("common/settings.json.template", `{"model": "updated", "theme": "dark"}`)
 	m.git("commit", "-q", "-am", "feat: model")
-	m.write("common/config.yaml", "install: [half written")
+	m.write("common/rig.ts", "export const common = module(import.meta, { install: [half written")
 	report := m.apply(apply.Options{Unattended: true})
-	if !reflect.DeepEqual(report.HeldBack, []string{"common/config.yaml"}) || !strings.Contains(m.read(".config/app/settings.json"), `"opus"`) {
+	if !reflect.DeepEqual(report.HeldBack, []string{"common/rig.ts"}) || !strings.Contains(m.read(".config/app/settings.json"), `"opus"`) {
 		t.Errorf("held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
 	}
-	m.git("checkout", "--", "common/config.yaml")
+	m.git("checkout", "--", "common/rig.ts")
 	report = m.apply(apply.Options{Unattended: true})
 	if len(report.HeldBack) > 0 || !strings.Contains(m.read(".config/app/settings.json"), `"updated"`) {
 		t.Errorf("once the edit is gone: held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
@@ -528,7 +558,7 @@ func TestApplyRecordsTheCommitItRead(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	read := head()
-	m.write("extra/config.yaml", "link: {~/.later.conf: extra.conf}\n")
+	m.write("extra/extra.conf", "later\n")
 	m.git("commit", "-q", "-am", "a commit that arrives while apply runs")
 	m.git("switch", "-q", "--detach", "HEAD^")
 	env := m.env("main")
@@ -548,7 +578,8 @@ func TestApplyRecordsTheCommitItRead(t *testing.T) {
 func TestAnApplyThatStopsReplacesTheLastResult(t *testing.T) {
 	m := newMachine(t)
 	m.apply(apply.Options{})
-	m.write("rig.yaml", "profiles: {main: {os: [not an os]}}\n")
+	m.config.Profiles = map[string]rigtest.Profile{"main": {OS: "bsd", Use: []string{"common"}}}
+	rigtest.Write(t, m.repo, m.config)
 	if _, err := apply.Run(context.Background(), m.env("main"), apply.Options{}); err == nil {
 		t.Fatal("a broken profile applied")
 	}
@@ -862,35 +893,9 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 	}
 }
 
-// typeScript turns the machine's repo into one written in TypeScript, with a fresh lock file
-// that asks for what common/config.yaml asks for.
-func (m *machine) typeScript() {
-	m.t.Helper()
-	m.write("rig.yaml", "config: ts\n")
-	m.write("rig.ts", "export default rig({ profiles: { main: { os: \"linux\", use: [common] } } });\n")
-	m.write("common/rig.ts", "export const common = module(import.meta, { link: { \"~/.tool.conf\": \"tool.conf\" } });\n")
-	evaluated := fmt.Sprintf(`{"profiles": {"main": {"os": %q, "include": ["common/rig.ts#common"]}},
-		"modules": {"common/rig.ts#common": {"dir": "common", "link": {"~/.tool.conf": "tool.conf"},
-		"install": [{"name": "early", "check": "false", "run": "echo install >> \"$HOME/log\""}]}}}`, m.os)
-	files := map[string][]byte{}
-	for _, file := range []string{"rig.ts", "common/rig.ts"} {
-		data, err := os.ReadFile(filepath.Join(m.repo, filepath.FromSlash(file)))
-		if err != nil {
-			m.t.Fatal(err)
-		}
-		files[file] = data
-	}
-	lock, err := config.RenderLock(files, []byte(evaluated))
-	if err != nil {
-		m.t.Fatal(err)
-	}
-	m.write(config.LockFile, string(lock))
-}
-
 func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheTypeScript(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
-	m.typeScript()
 	m.commitAll()
 
 	m.write("common/rig.ts", "// an edit in progress\n")
@@ -909,11 +914,8 @@ func TestAnAgentTheConfigNoLongerNamesLosesItsSkillLinksAndNothingElse(t *testin
 	if err := os.WriteFile(filepath.Join(m.home, ".agents", "skills", "notes.md"), []byte("mine\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rig, err := os.ReadFile(filepath.Join(m.repo, "rig.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.write("rig.yaml", strings.Replace(string(rig), "skills: {agents: {agents: {}, claude: {}}}", "skills: {agents: {claude: {}}}", 1))
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
 	m.apply(apply.Options{})
 	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err == nil {
 		t.Error("the link of an agent the config no longer names stayed")
@@ -929,11 +931,9 @@ func TestAnAgentTheConfigNoLongerNamesLosesItsSkillLinksAndNothingElse(t *testin
 func TestNothingIsRetiredWhenTheSkillsAreRefused(t *testing.T) {
 	m := newMachine(t)
 	m.apply(apply.Options{})
-	rig, err := os.ReadFile(filepath.Join(m.repo, "rig.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.write("rig.yaml", strings.Replace(string(rig), "skills: {agents: {agents: {}, claude: {}}}", "skills: {source: elsewhere, agents: {claude: {}}}", 1))
+	m.write("rig.yaml", "skills: {source: elsewhere}\n")
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
 	_, _ = apply.Run(context.Background(), m.env("main"), apply.Options{})
 	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
 		t.Errorf("a refused skills phase retired a folder: %v", err)
@@ -942,7 +942,7 @@ func TestNothingIsRetiredWhenTheSkillsAreRefused(t *testing.T) {
 
 func TestOverwriteOfOneFileLeavesAnotherWhoseTargetGivesTheSameName(t *testing.T) {
 	m := newMachine(t)
-	m.write("common/config.yaml", "generate:\n  ~/.config/app/settings.json: a.json.template\n  ~/config-app-settings.json: b.json.template\n")
+	m.setModule(rigtest.Module{Dir: "common", Generate: rigtest.Paths{{"~/.config/app/settings.json", "a.json.template"}, {"~/config-app-settings.json", "b.json.template"}}})
 	m.write("common/a.json.template", `{"file": "a"}`)
 	m.write("common/b.json.template", `{"file": "b"}`)
 	m.apply(apply.Options{})
@@ -965,7 +965,7 @@ func TestAGeneratedFileKeepsItsModeWhenTheTemplateChanges(t *testing.T) {
 		t.Skip("Windows has no executable bit")
 	}
 	m := newMachine(t)
-	m.write("common/config.yaml", "generate: {~/bin/tool.sh: tool.sh.template}\n")
+	m.setModule(rigtest.Module{Dir: "common", Generate: rigtest.Paths{{"~/bin/tool.sh", "tool.sh.template"}}})
 	m.write("common/tool.sh.template", "#!/bin/sh\necho one\n")
 	m.apply(apply.Options{})
 	path := filepath.Join(m.home, "bin", "tool.sh")

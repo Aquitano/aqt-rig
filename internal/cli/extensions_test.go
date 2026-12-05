@@ -27,7 +27,7 @@ const { event, status } = await readEvent();
 appendFileSync(process.env.HOME + "/events.log", [event, status.sync.state, status.sync.reason?.code].join(" ").trim() + "\n");
 `
 
-// tsRepo is a TypeScript repo from new, committed with the extensions given by name and source,
+// tsRepo is a repo from new, committed with the extensions given by name and source,
 // and pushed to a bare remote. It needs Node 22.18 or later on PATH, so the test runs only with
 // AQT_RIG_TEST_NODE=1.
 func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
@@ -48,7 +48,7 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 		t.Skipf("the tool path finds %s before the Node of PATH, and it does not run .ts files; remove it or update it", first)
 	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
+	f.expect(0, "new", dir, "--secrets", "none")
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}

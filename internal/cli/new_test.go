@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
@@ -49,7 +48,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf(".env.schema:\n%s", schema)
 			}
 		}},
-		{"agents in TypeScript", []string{"--agents", "codex,opencode,claude"}, func(t *testing.T, dir string) {
+		{"agents", []string{"--agents", "codex,opencode,claude"}, func(t *testing.T, dir string) {
 			t.Helper()
 			want := []string{"claude=~/.claude/skills", "codex=~/.codex/skills", "opencode=~/.config/opencode/skills"}
 			if got := agentsOf(t, dir); !slices.Equal(got, want) {
@@ -60,13 +59,6 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 			t.Helper()
 			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "    agents: {},\n") {
 				t.Errorf("agents %v", got)
-			}
-		}},
-		{"agents in YAML", []string{"--config", "yaml", "--agents", "agents,codex"}, func(t *testing.T, dir string) {
-			t.Helper()
-			want := []string{"agents=~/.agents/skills", "codex=~/.codex/skills"}
-			if got := agentsOf(t, dir); !slices.Equal(got, want) {
-				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.yaml")))
 			}
 		}},
 		{"workflow", []string{"--workflow"}, func(t *testing.T, dir string) {
@@ -84,13 +76,6 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 					t.Fatalf("the workflow has no %q after the steps before it:\n%s", step, workflow)
 				}
 				at += next
-			}
-		}},
-		{"workflow for YAML", []string{"--config", "yaml", "--workflow"}, func(t *testing.T, dir string) {
-			t.Helper()
-			workflow := mustRead(t, filepath.Join(dir, ".github", "workflows", "aqt-rig.yml"))
-			if !strings.Contains(workflow, "run: aqt-rig validate") || strings.Contains(workflow, "mise") || strings.Contains(workflow, "build") {
-				t.Errorf("workflow:\n%s", workflow)
 			}
 		}},
 	}
@@ -122,7 +107,6 @@ func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 	f := setup(t)
 	for _, args := range [][]string{
-		{"--config", "yaml", "--pre-push"},
 		{"--agents", "cursor"},
 	} {
 		dir := filepath.Join(f.home, "config")
@@ -149,33 +133,12 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 			args = append(args, "--yes")
 		}
 		out := f.expect(0, args...)
-		if strings.Contains(out, "Config format") || strings.Contains(f.err.String(), "Config format") {
+		if strings.Contains(out, "Shared secrets") || strings.Contains(f.err.String(), "Shared secrets") {
 			t.Errorf("new asked:\n%s%s", out, f.err.String())
 		}
 		rig := mustRead(t, filepath.Join(dir, "rig.yaml"))
-		if !strings.Contains(rig, "config: ts") || !strings.Contains(rig, "pre-push: true") || exists(dir, ".github") {
+		if !strings.Contains(rig, "pre-push: true") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
-		}
-	}
-}
-
-// A flag the form's answers no longer fit is wrong usage after the form too, and nothing is
-// written.
-func TestNewRefusesAFlagTheFormsAnswersDoNotFit(t *testing.T) {
-	f := setup(t)
-	f.terminal = true
-	for _, test := range []struct {
-		format config.Format
-		flags  []string
-	}{
-		{config.YAML, []string{"--pre-push=true"}},
-	} {
-		restore := cli.AnswerNewWith(test.format)
-		dir := filepath.Join(f.home, "config")
-		f.expect(2, append([]string{"new", dir}, test.flags...)...)
-		restore()
-		if exists(dir, "rig.yaml") {
-			t.Errorf("new %v wrote the repo after the form chose %s", test.flags, test.format)
 		}
 	}
 }

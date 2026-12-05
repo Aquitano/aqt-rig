@@ -60,7 +60,7 @@ func read(t *testing.T, path string) string {
 // without extensions removes it.
 func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T) {
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
 	write(t, repo, "extensions/lib/format.ts", "export const format = 1;\n")
 	git(t, repo, "init", "-q", "-b", "main")
@@ -113,7 +113,7 @@ func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
 		t.Skip("Windows has no file modes")
 	}
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/notify/index.ts", "// starts send.sh\n")
 	write(t, repo, "extensions/notify/send.sh", "#!/bin/sh\n")
 	git(t, repo, "init", "-q", "-b", "main")
@@ -140,7 +140,7 @@ func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
 // in place before the state names it and only then removes the old one.
 func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
 	git(t, repo, "init", "-q", "-b", "main")
 	git(t, repo, "add", "-A")
@@ -168,7 +168,7 @@ func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
 		t.Skip("Windows file names cannot hold a line break")
 	}
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
 	git(t, repo, "init", "-q", "-b", "main")
 	git(t, repo, "add", "-A")
@@ -186,6 +186,50 @@ func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
 	}
 	if after := installedFolder(t, store); after != before {
 		t.Errorf("the install moved from %s to %s", before, after)
+	}
+}
+
+// A commit whose rig.yaml does not load fails the install, and the previous install stays, so a
+// broken commit runs none of its extensions.
+func TestACommitWhoseRigYAMLIsMissingOrDoesNotLoadKeepsThePreviousInstall(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		commit func(t *testing.T, repo string)
+		refuse bool
+	}{
+		{"a broken rig.yaml", func(t *testing.T, repo string) {
+			t.Helper()
+			write(t, repo, "rig.yaml", "sync:\n  every: soon\n")
+			git(t, repo, "commit", "-qam", "broken rig.yaml")
+		}, true},
+		{"no rig.yaml in the commit, one in the working tree", func(t *testing.T, repo string) {
+			t.Helper()
+			git(t, repo, "rm", "-q", "--cached", "rig.yaml")
+			git(t, repo, "commit", "-qam", "no rig.yaml")
+		}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, store := t.TempDir(), state.Open(t.TempDir())
+			write(t, repo, "rig.yaml", "")
+			write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+			git(t, repo, "init", "-q", "-b", "main")
+			git(t, repo, "add", "-A")
+			git(t, repo, "commit", "-qm", "extensions")
+			if err := extensions.Install(context.Background(), store, repo); err != nil {
+				t.Fatal(err)
+			}
+			before := installedFolder(t, store)
+			write(t, repo, "extensions/changelog/index.ts", "// changed\n")
+			tt.commit(t, repo)
+
+			err := extensions.Install(context.Background(), store, repo)
+			if refused := err != nil && strings.Contains(err.Error(), "rig.yaml"); refused != tt.refuse {
+				t.Errorf("Install = %v, want a refusal of rig.yaml: %v", err, tt.refuse)
+			}
+			if after := installedFolder(t, store); after != before || read(t, filepath.Join(after, "extensions", "changelog", "index.ts")) != "// committed\n" {
+				t.Errorf("the install moved from %s to %s", before, after)
+			}
+		})
 	}
 }
 
@@ -212,7 +256,7 @@ func nodeScript(t *testing.T, dir, sh, cmd string) string {
 // only one that does not run .ts files without a flag.
 func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
 	git(t, repo, "init", "-q", "-b", "main")
 	git(t, repo, "add", "-A")
@@ -251,7 +295,7 @@ func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
 // A node on the tool path that does not run .ts files leaves the extensions to aqt-rig's own Node.
 func TestAnOldNodeOnTheToolPathFallsBackToAqtRigsOwnNode(t *testing.T) {
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
 	git(t, repo, "init", "-q", "-b", "main")
 	git(t, repo, "add", "-A")
@@ -281,7 +325,7 @@ func TestAnOldNodeOnTheToolPathFallsBackToAqtRigsOwnNode(t *testing.T) {
 func installedExtension(t *testing.T) (string, state.Store) {
 	t.Helper()
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
 	git(t, repo, "init", "-q", "-b", "main")
 	git(t, repo, "add", "-A")

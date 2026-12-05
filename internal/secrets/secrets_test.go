@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -209,8 +211,11 @@ func TestCheckFindsUndeclaredUndefinedAndBrokenValues(t *testing.T) {
 	if err := tools.Set(ctx, "DB_PASSWORD", "long enough to pass the type check"); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base], vars: {editor: vim}}}\n")
-	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "generate: {~/.npmrc: npmrc.template}\n")
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "")
+	rigtest.Write(t, tools.Repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}, Vars: map[string]any{"editor": "vim"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}}}},
+	})
 	write(t, filepath.Join(tools.Repo, "base", "npmrc.template"), "{{ NPM_AUTH_TOKEN }} {{ editor }} {{ typo }} {{ user }}\n")
 	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "minLength=24", "minLength=99", 1))
 	report, err := tools.Check(ctx)
@@ -315,11 +320,16 @@ func TestSOPSSettingsFromTheShellDoNotChooseTheKeys(t *testing.T) {
 	}
 }
 
+var oneEmptyModule = rigtest.Config{
+	Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+	Modules:  []rigtest.Module{{Dir: "base"}},
+}
+
 func TestCheckFailsOnARuleVarlockCannotApply(t *testing.T) {
 	needTools(t)
 	tools := newTools(t)
-	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base]}}\n")
-	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "{}\n")
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "")
+	rigtest.Write(t, tools.Repo, oneEmptyModule)
 	write(t, filepath.Join(tools.Repo, secrets.Schema), schema+"# @type=numbr\nTIMEOUT_MS=\n")
 	report, err := tools.Check(context.Background())
 	if err != nil || !report.Failed() || report.Rules["TIMEOUT_MS"] != secrets.SensitiveProblem || len(report.Rules) != 1 {
@@ -337,8 +347,8 @@ func TestCheckWithoutAKeyFailsOnARuleForAStoredName(t *testing.T) {
 	if err := tools.Set(ctx, "DB_PASSWORD", "long enough to pass the type check"); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(tools.Repo, "rig.yaml"), "profiles: {lin: {os: linux, include: [base]}}\n")
-	write(t, filepath.Join(tools.Repo, "base", "config.yaml"), "{}\n")
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "")
+	rigtest.Write(t, tools.Repo, oneEmptyModule)
 	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "@type=string(minLength=24)", "@type=numbr", 1))
 	keyless := tools
 	keyless.Home = t.TempDir()

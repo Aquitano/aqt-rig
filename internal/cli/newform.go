@@ -7,7 +7,6 @@ import (
 
 	"charm.land/huh/v2"
 
-	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -20,7 +19,6 @@ var errNewCancelled = errors.New("cancelled, so nothing was written")
 // askNew asks, in one form, every question whose flag was not given and that the answers before
 // it make matter. Only a terminal gets here: huh draws its menu even without one.
 func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag string) bool) error {
-	ts := func() bool { return o.format == config.TypeScript }
 	skip := func(flag string, applies func() bool) func() bool {
 		return func() bool { return given(flag) || !applies() }
 	}
@@ -38,11 +36,6 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		agentOptions[i] = huh.NewOption(a.name+" ("+folder+")", a.name).Selected(chosen)
 	}
 	form := huh.NewForm(
-		huh.NewGroup(huh.NewSelect[config.Format]().Title("Config format").
-			Description("How you write profiles, links, and install steps.").Options(
-			huh.NewOption("TypeScript (recommended, type-checked)", config.TypeScript),
-			huh.NewOption("YAML (no build step)", config.YAML),
-		).Value(&o.format)).WithHideFunc(skip("config", always)),
 		huh.NewGroup(huh.NewSelect[secretsSource]().Title("Shared secrets").
 			Description("How to handle secrets needed by more than one machine.").Options(
 			huh.NewOption("SOPS (default, encrypted in git)", secretsSOPS),
@@ -61,7 +54,7 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		huh.NewGroup(huh.NewConfirm().Title("Install pre-push hook?").
 			Description("Blocks git push if the pushed rig.ts does not build.").
 			Affirmative("Yes (recommended)").Negative("No").
-			Value(&o.prePush)).WithHideFunc(skip("pre-push", ts)),
+			Value(&o.prePush)).WithHideFunc(skip("pre-push", always)),
 		huh.NewGroup(huh.NewConfirm().Title("Add GitHub Actions workflow?").
 			Description("Validates the config in CI with aqt-rig "+o.release+".").
 			Affirmative("Yes").Negative("No (default)").

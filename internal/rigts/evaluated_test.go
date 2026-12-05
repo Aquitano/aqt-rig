@@ -53,7 +53,7 @@ func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
 func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 	repo := t.TempDir()
 	for name, text := range map[string]string{
-		"rig.yaml":                          "config: ts\nsync: {commit: [shared, other]}\nskills: {source: shared}\n",
+		"rig.yaml":                          "sync: {commit: [shared, other]}\nskills: {source: shared}\n",
 		"shared/review/SKILL.md":            "# review\n",
 		"other/elsewhere/SKILL.md":          "# elsewhere\n",
 		"common/agents/skills/old/SKILL.md": "# old\n",

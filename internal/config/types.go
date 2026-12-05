@@ -1,6 +1,6 @@
 package config
 
-// TypesDir holds, for each folder of a TypeScript repo that holds TypeScript, the $rig.ts that
+// TypesDir holds, for each folder of the repo that holds TypeScript, the $rig.ts that
 // types the sources of that folder. tsconfig.json finds it through rootDirs.
 const TypesDir = ".rig/types"
 

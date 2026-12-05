@@ -13,22 +13,26 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
-// typeScript turns the world's repo into one written in TypeScript, with two modules in two
-// files. Nothing but the TypeScript is committed, and each machine's sync builds its own lock
-// file.
-func typeScript(t *testing.T) *world {
+// twoModules turns the world's config into two modules in two files, whose lock file each
+// machine's sync builds from the files it has.
+func twoModules(t *testing.T) *world {
 	t.Helper()
 	w := setup(t)
+	w.build = func(m *machine) {
+		system, _ := config.CurrentOS()
+		m.build(system)
+	}
+	for _, m := range w.all() {
+		m.remove(config.LockFile)
+	}
 	pc := w.pc
-	pc.write("rig.yaml", "config: ts\nsync:\n  branch: main\n  quiet: 10m\n")
-	if err := os.Remove(filepath.Join(pc.repo, "common", "config.yaml")); err != nil {
+	if err := os.Remove(filepath.Join(pc.repo, "common", "rig.ts")); err != nil {
 		t.Fatal(err)
 	}
-	pc.write(".gitignore", "out/\n.rig/\n")
 	pc.write("rig.ts", "// profiles\n\n\n\n// the end\n")
 	pc.write("mods/a.ts", "export const a = 1;\n")
 	pc.write("mods/b.ts", "export const b = 1;\n")
-	pc.commitAll("feat: config in TypeScript, built on each machine")
+	pc.commitAll("feat: two modules, built on each machine")
 	pc.git("push", "-q", "origin", "main")
 	return w
 }
@@ -59,13 +63,13 @@ func (m *machine) build(system config.OS) {
 // An edit git's status does not show, of a file marked assume-unchanged, still holds a local
 // build back: what decides is whether the bytes it was built from are HEAD's.
 func TestAnEditMarkedAssumeUnchangedHoldsALocalBuildBack(t *testing.T) {
-	w := typeScript(t)
+	w := twoModules(t)
 	for _, test := range []struct {
 		m          *machine
 		file, text string
 	}{
 		{w.mac, "rig.ts", "// profiles edited, not committed\n\n\n\n// the end\n"},
-		{w.devbox, "rig.yaml", "config: ts\nsync:\n  branch: main\n  quiet: 11m\n"},
+		{w.devbox, "rig.yaml", "sync:\n  branch: main\n  quiet: 11m\n"},
 	} {
 		m := test.m
 		m.sync()
@@ -88,7 +92,7 @@ func TestAnEditMarkedAssumeUnchangedHoldsALocalBuildBack(t *testing.T) {
 // An unattended build takes only committed inputs: a module that exists only as an
 // ignored local file holds the run back once the lock file lists it, and nothing applies.
 func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
-	w := typeScript(t)
+	w := twoModules(t)
 	w.mac.sync()
 	w.mac.write("mods/c.ts", "export const c = 1;\n")
 	w.mac.write(".git/info/exclude", "mods/c.ts\n")
@@ -110,7 +114,7 @@ func TestAnIgnoredLocalInputHoldsALocalBuildBack(t *testing.T) {
 // A commit made while the lock file builds is not the commit the run started on and records, so
 // the run holds back and the next one applies it.
 func TestACommitDuringALocalBuildHoldsTheRunBack(t *testing.T) {
-	w := typeScript(t)
+	w := twoModules(t)
 	m := w.mac
 	m.sync()
 	m.remove(config.LockFile)
@@ -140,19 +144,19 @@ func TestACommitDuringALocalBuildHoldsTheRunBack(t *testing.T) {
 // An uncommitted flip of hooks.pre-push does not change the hook on sync, in either direction:
 // sync follows the committed rig.yaml.
 func TestSyncIgnoresAnUncommittedHookSetting(t *testing.T) {
-	w := typeScript(t)
+	w := twoModules(t)
 	hookFile := filepath.Join(w.mac.repo, ".git", "hooks", "pre-push")
-	w.mac.write("rig.yaml", "config: ts\nhooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n")
+	w.mac.write("rig.yaml", "hooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n")
 	w.mac.sync()
 	if _, err := os.Stat(hookFile); err == nil {
 		t.Error("sync installed the hook from an edit of rig.yaml nobody committed")
 	}
 	w.mac.git("checkout", "-q", "--", "rig.yaml")
-	w.pc.write("rig.yaml", "config: ts\nhooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n")
+	w.pc.write("rig.yaml", "hooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n")
 	w.pc.commitAll("chore: the hook on")
 	w.pc.git("push", "-q", "origin", "main")
 	w.mac.sync()
-	w.mac.write("rig.yaml", "config: ts\nsync:\n  branch: main\n  quiet: 10m\n")
+	w.mac.write("rig.yaml", "sync:\n  branch: main\n  quiet: 10m\n")
 	w.mac.sync()
 	if _, err := os.Stat(hookFile); err != nil {
 		t.Error("sync removed the hook for an edit of rig.yaml nobody committed")
@@ -162,14 +166,14 @@ func TestSyncIgnoresAnUncommittedHookSetting(t *testing.T) {
 // Sync makes the hook match the rig.yaml its update brought, before it pushes: a commit that turns
 // the hook on installs it, and one that turns it off removes it.
 func TestSyncMakesTheHookMatchTheRigYAMLItTookIn(t *testing.T) {
-	w := typeScript(t)
+	w := twoModules(t)
 	hookFile := filepath.Join(w.mac.repo, ".git", "hooks", "pre-push")
 	for _, test := range []struct {
 		rig  string
 		want bool
 	}{
-		{"config: ts\nhooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n", true},
-		{"config: ts\nhooks: {pre-push: false}\nsync:\n  branch: main\n  quiet: 10m\n", false},
+		{"hooks: {pre-push: true}\nsync:\n  branch: main\n  quiet: 10m\n", true},
+		{"hooks: {pre-push: false}\nsync:\n  branch: main\n  quiet: 10m\n", false},
 	} {
 		w.pc.write("rig.yaml", test.rig)
 		w.pc.commitAll("chore: rig.yaml")

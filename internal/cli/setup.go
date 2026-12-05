@@ -179,9 +179,9 @@ func (g *globals) profileNeedsName(sys *System) error {
 		return fail(ExitFailed, err)
 	}
 	if len(profiles.Named) == 0 {
-		return fail(ExitUsage, fmt.Errorf("--profile needs a name, and %s declares no profile yet", filepath.Join(repo, profiles.File)))
+		return fail(ExitUsage, fmt.Errorf("--profile needs a name, and %s declares no profile yet", filepath.Join(repo, config.EntryFile)))
 	}
-	return fail(ExitUsage, fmt.Errorf("--profile needs a name; the profiles in %s are:\n%s", filepath.Join(repo, profiles.File), profiles.Describe()))
+	return fail(ExitUsage, fmt.Errorf("--profile needs a name; the profiles in %s are:\n%s", filepath.Join(repo, config.EntryFile), profiles.Describe()))
 }
 
 // initTarget is the repo init works on. A URL names where to clone, which need not exist yet, so

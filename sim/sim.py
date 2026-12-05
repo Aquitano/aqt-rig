@@ -132,7 +132,7 @@ def manual_commit(machine: Machine, message: str) -> None:
 
 GENERATED = {"settings.json": "settings.template.json", "gitconfig": "gitconfig.template"}
 # Everything apply reads to decide what a machine gets.
-INPUTS = {*GENERATED.values(), "config.yaml"}
+INPUTS = {*GENERATED.values(), "rig.yaml", SOURCE, MODULE}
 MISSING = object()
 
 
@@ -160,13 +160,13 @@ def canonical(value) -> str:
     return json.dumps(value, sort_keys=True)
 
 
-def typescript(repo: Path) -> bool:
-    rig = repo / "rig.yaml"
-    return rig.exists() and "config: ts" in rig.read_text()
+def builds(repo: Path) -> bool:
+    """Whether the repo has a rig.ts to build; the scenarios about other rules leave it out."""
+    return (repo / SOURCE).exists()
 
 
 def build_lock(machine: Machine) -> str:
-    """An unattended apply in a TypeScript repo builds its own lock file; "" when it is fresh after."""
+    """An unattended apply builds its own lock file; "" when it is fresh after."""
     lock = machine.repo / LOCK
     if lock.exists() and lock.read_text() == built_lock(machine.repo):
         return ""
@@ -180,8 +180,8 @@ def build_lock(machine: Machine) -> str:
 def apply(machine: Machine, unattended: bool = False) -> dict:
     report: dict = {"generated": {}, "failed": []}
     bases = dict(machine.state.get("bases", {}))
-    drafts = sorted(dirty_paths(machine) & (INPUTS | {"rig.yaml", SOURCE, MODULE})) if unattended else []
-    if unattended and typescript(machine.repo) and not drafts:
+    drafts = sorted(dirty_paths(machine) & INPUTS) if unattended else []
+    if unattended and builds(machine.repo) and not drafts:
         unbuilt = build_lock(machine)
         if unbuilt:
             # Held back: nothing of the config applies from a lock file that is not fresh.
@@ -356,7 +356,7 @@ def run_sync(machine: Machine) -> dict:
             result["held"] = unpushed
 
     # 5. apply when the checkout moved or a step failed last time
-    lock_wanted = typescript(repo) and machine.read(LOCK) != built_lock(repo)
+    lock_wanted = builds(repo) and machine.read(LOCK) != built_lock(repo)
     if machine.state.get("applied_head") != machine.head() or machine.state.get("apply_failed") or machine.state.get("apply_pending") or lock_wanted:
         result["applied"] = apply(machine, unattended=True)
     machine.save(sync=result)
@@ -756,14 +756,14 @@ def s27_busy_index():
 def s28_draft_config():
     m = setup("s28")
     pc, mac = m["pc"], m["mac"]
-    pc.write("config.yaml", "install: [half written", age=0)
+    pc.write(MODULE, "export const half = module(", age=0)
     mac.write("settings.template.json", json.dumps({"model": "updated", "env": {"TIMEOUT": "120000"}, "theme": "dark"}, indent=1))
     manual_commit(mac, "feat: model")
     git(mac.repo, "push", "-q", "origin", "main")
     result = sync(pc)
     live = lambda: json.loads((pc.home / "settings.json").read_text())["model"]
-    check("28 draft config", "while a config file is half edited, a timer run renders nothing", live() == "opus" and "config.yaml" in result["applied"]["generated"]["settings.json"])
-    (pc.repo / "config.yaml").unlink()
+    check("28 draft config", "while a config file is half edited, a timer run renders nothing", live() == "opus" and MODULE in result["applied"]["generated"]["settings.json"])
+    (pc.repo / MODULE).unlink()
     again = sync(pc)
     check("28 draft config", "once the edit is gone, the next run catches up although nothing new arrived", again["applied"] is not None and live() == "updated")
 
@@ -807,7 +807,6 @@ def s31_local_lock():
     machines = setup("s31")
     pc, mac, dev = machines["pc"], machines["mac"], machines["devbox"]
     (dev.home / "BUILD_FAILS").write_text("")
-    pc.write("rig.yaml", "config: ts\n")
     pc.write(".gitignore", ".rig/\n")
     pc.write(SOURCE, "profile line 1\n\n\n\nprofile line 5\n")
     pc.write(MODULE, "module v1\n")

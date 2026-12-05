@@ -67,7 +67,7 @@ type Env struct {
 	Prompter values.Prompter
 	Print    Printer
 	Now      func() time.Time
-	// BuildLock builds a TypeScript repo's lock file without asking anything. An unattended run
+	// BuildLock builds the repo's lock file without asking anything. An unattended run
 	// calls it when the lock file is not fresh; nil means it cannot build.
 	BuildLock func(ctx context.Context) error
 }
@@ -389,13 +389,12 @@ func (r *run) fail(name string) {
 	r.report.Failed = append(r.report.Failed, name)
 }
 
-// buildLock builds a TypeScript repo's lock file when an unattended run finds it not fresh while
+// buildLock builds the lock file when an unattended run finds it not fresh while
 // rig.yaml, rig.ts and the files it lists are committed. When the build fails, the run holds
 // back: it links skills from a stale lock file, and nothing from a missing or edited one, which
 // says nothing about skills.
 func (r *run) buildLock() (phases []func() error, held bool, err error) {
-	rig, err := config.LoadRig(r.env.Repo)
-	if !r.opts.Unattended || err != nil || rig.Config != config.TypeScript {
+	if _, err := config.LoadRig(r.env.Repo); !r.opts.Unattended || err != nil {
 		return nil, false, nil //nolint:nilerr // The plan reports a rig.yaml that does not load.
 	}
 	status, err := config.CheckLock(r.env.Repo)

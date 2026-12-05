@@ -1,7 +1,7 @@
 // Each block holds one mistake. errors.txt is what `tsc -p . --pretty false` prints for this
-// file, against the helpers of examples/config-repo-ts.
-import { module, rig } from "../../../../examples/config-repo-ts/.rig/aqt-rig.ts";
-import { module as baseModule, type Source } from "../../../../examples/config-repo-ts/.rig/types/base/$rig.ts";
+// file, against the helpers of examples/config-repo.
+import { module, rig } from "../../../../examples/config-repo/.rig/aqt-rig.ts";
+import { module as baseModule, type Source } from "../../../../examples/config-repo/.rig/types/base/$rig.ts";
 
 const base = module(import.meta, {});
 
@@ -51,7 +51,7 @@ rig({ profiles: {}, skills: { requires: { "pdf-tool": "pdftotext" } } });
 
 // TypeScript that Node cannot run by removing its types, and a type imported as a value.
 enum Shell { Zsh }
-import { Step } from "../../../../examples/config-repo-ts/.rig/aqt-rig.ts";
+import { Step } from "../../../../examples/config-repo/.rig/aqt-rig.ts";
 
 // What tsc does not see: a key that arrives through a variable. aqt-rig build writes it into
 // the lock file, and validate and apply report it there, on the line that exports the module.

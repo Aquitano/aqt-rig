@@ -18,8 +18,8 @@ import (
 )
 
 // writeExample builds the example repository in a new folder next to dir and moves it into
-// place, so a failure removes only what it built. dir must be missing or an empty folder. A
-// TypeScript repo gets its lock file, built with rt, so it validates and applies at once.
+// place, so a failure removes only what it built. dir must be missing or an empty folder. The repo
+// gets its lock file, built with rt, so it validates and applies at once.
 func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtime) (branch string, err error) {
 	empty, err := emptyFolder(dir)
 	if err != nil {
@@ -37,11 +37,7 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 			err = errors.Join(err, os.RemoveAll(build))
 		}
 	}()
-	source := "config-repo"
-	if o.format == config.TypeScript {
-		source = "config-repo-ts"
-	}
-	example, err := fs.Sub(examples.ConfigRepo, source)
+	example, err := fs.Sub(examples.ConfigRepo, "config-repo")
 	if err != nil {
 		return "", err
 	}
@@ -58,29 +54,27 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 	if err := git.Init(ctx, build, rig.Sync.Branch); err != nil {
 		return "", err
 	}
-	if o.format == config.TypeScript {
-		if _, err := rt.Build(ctx, build); err != nil {
-			return "", err
-		}
+	if _, err := rt.Build(ctx, build); err != nil {
+		return "", err
 	}
 	return rig.Sync.Branch, moveInto(build, dir, empty)
 }
 
 // The parts of the examples that the options replace, as the examples write them.
 const (
-	sopsHeader      = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
-	defaultAgentsTS = "    agents: { claude: {}, agents: {} },\n"
-	defaultAgentsYM = "  agents:\n    claude: {}\n    agents: {}\n"
-	workflowFile    = ".github/workflows/aqt-rig.yml"
+	sopsHeader    = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
+	defaultAgents = "    agents: { claude: {}, agents: {} },\n"
+	workflowFile  = ".github/workflows/aqt-rig.yml"
 )
 
 // adjust writes the options into the example the build folder holds.
 func (o newOptions) adjust(build string) error {
-	if o.format == config.TypeScript {
-		if err := o.adjustTypeScript(build); err != nil {
+	if !o.prePush {
+		if err := replaceIn(filepath.Join(build, "rig.yaml"), "pre-push: true", "pre-push: false"); err != nil {
 			return err
 		}
-	} else if err := replaceIn(filepath.Join(build, "rig.yaml"), defaultAgentsYM, agentsYAML(o.agentDirs())); err != nil {
+	}
+	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultAgents, agentsTS(o.agentDirs())); err != nil {
 		return err
 	}
 	switch o.secrets {
@@ -108,15 +102,6 @@ func (o newOptions) adjust(build string) error {
 	return os.WriteFile(path, []byte(o.workflowYAML()), 0o600)
 }
 
-func (o newOptions) adjustTypeScript(build string) error {
-	if !o.prePush {
-		if err := replaceIn(filepath.Join(build, "rig.yaml"), "pre-push: true", "pre-push: false"); err != nil {
-			return err
-		}
-	}
-	return replaceIn(filepath.Join(build, config.EntryFile), defaultAgentsTS, agentsTS(o.agentDirs()))
-}
-
 // agentDirs are the chosen agents in the order new offers them, with their folders.
 func (o newOptions) agentDirs() []agentChoice {
 	return slices.DeleteFunc(slices.Clone(agentChoices), func(choice agentChoice) bool { return !slices.Contains(o.agents, choice.name) })
@@ -142,29 +127,11 @@ func agentsTS(agents []agentChoice) string {
 	return "    agents: {\n      " + strings.Join(entries, ",\n      ") + ",\n    },\n"
 }
 
-// agentsYAML is the agents block of a YAML repo's rig.yaml.
-func agentsYAML(agents []agentChoice) string {
-	if len(agents) == 0 {
-		return "  agents: {}\n"
-	}
-	var b strings.Builder
-	b.WriteString("  agents:\n")
-	for _, a := range agents {
-		if a.dir == "" {
-			fmt.Fprintf(&b, "    %s: {}\n", a.name)
-		} else {
-			fmt.Fprintf(&b, "    %s: {dir: %s}\n", a.name, a.dir)
-		}
-	}
-	return b.String()
-}
-
 // workflowYAML is a GitHub Actions workflow that checks the config with this aqt-rig's release,
 // downloaded and checked against the release's checksums.
 func (o newOptions) workflowYAML() string {
 	archive := fmt.Sprintf("aqt-rig_%s_linux_amd64.tar.gz", o.release)
-	var b strings.Builder
-	fmt.Fprintf(&b, `# Checks the config on every push and pull request with aqt-rig %[1]s, the release that wrote it.
+	return fmt.Sprintf(`# Checks the config on every push and pull request with aqt-rig %[1]s, the release that wrote it.
 name: aqt-rig
 on: [push, pull_request]
 permissions:
@@ -176,29 +143,21 @@ jobs:
       AQT_RIG_REPO: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-`, o.release)
-	if o.format == config.TypeScript {
-		b.WriteString("      # Node and TypeScript as mise.toml pins them.\n      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9\n")
-	}
-	fmt.Fprintf(&b, `      - name: Install aqt-rig %[1]s
+      # Node and TypeScript as mise.toml pins them.
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - name: Install aqt-rig %[1]s
         run: |
           url=https://github.com/Aquitano/aqt-rig/releases/download/v%[1]s
           curl -fsSLO "$url/%[2]s"
           curl -fsSL "$url/checksums.txt" | grep ' %[2]s$' | sha256sum -c -
           tar -xzf %[2]s aqt-rig
           sudo install aqt-rig /usr/local/bin/aqt-rig
-`, o.release, archive)
-	if o.format == config.TypeScript {
-		b.WriteString(`      # Fails when rig.ts does not build, and writes the lock file validate reads and
+      # Fails when rig.ts does not build, and writes the lock file validate reads and
       # .rig/aqt-rig.ts for tsc.
       - run: aqt-rig build
-`)
-	}
-	b.WriteString("      - run: aqt-rig validate\n")
-	if o.format == config.TypeScript {
-		b.WriteString("      - run: mise exec -- tsc --noEmit\n")
-	}
-	return b.String()
+      - run: aqt-rig validate
+      - run: mise exec -- tsc --noEmit
+`, o.release, archive)
 }
 
 // moveInto renames build to dir, or moves its entries into dir when dir is an existing folder,

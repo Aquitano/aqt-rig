@@ -477,15 +477,15 @@ func Test_s27_busy_index(t *testing.T) {
 func Test_s28_draft_config(t *testing.T) {
 	m := setup(t)
 	pc, mac := m.pc, m.mac
-	pc.writeAged("common/config.yaml", "install: [half written", 0)
+	pc.writeAged("common/rig.ts", "export const common = module(import.meta, { install: [half written", 0)
 	mac.write(template, `{"model": "updated", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`)
 	mac.commitAll("feat: model")
 	mac.git("push", "-q", "origin", "main")
 	result := pc.sync()
-	if pc.setting("model") != "opus" || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "common/config.yaml") {
+	if pc.setting("model") != "opus" || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "common/rig.ts") {
 		t.Errorf("while a config file is half edited, a timer run renders nothing: %+v", result.Apply)
 	}
-	pc.git("checkout", "--", "common/config.yaml")
+	pc.git("checkout", "--", "common/rig.ts")
 	again := pc.sync()
 	if again.Apply == nil || pc.setting("model") != "updated" {
 		t.Error("once the edit is gone, the next run catches up although nothing new arrived")
@@ -524,7 +524,7 @@ func Test_s29_local_only(t *testing.T) {
 }
 
 func Test_s31_local_lock(t *testing.T) {
-	w := typeScript(t)
+	w := twoModules(t)
 	pc, mac, dev := w.pc, w.mac, w.devbox
 	dev.buildFails = true
 	system, _ := config.CurrentOS()

@@ -1,8 +1,0 @@
-{
-  "sources": [
-    {
-      "repo": "https://github.com/example/agent-skills",
-      "skills": {"pdf-tools": "skills/pdf-tools"}
-    }
-  ]
-}

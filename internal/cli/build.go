@@ -49,9 +49,8 @@ func runtimeFor(sys *System) rigts.Runtime {
 	return rigts.Runtime{Home: sys.Home, Stderr: sys.Stderr}
 }
 
-// builtMachine is g.machine after building the lock file again when a TypeScript repo's is not
-// fresh. With write false, as for a dry run or diff, the build stays in memory until stop is
-// called.
+// builtMachine is g.machine after building the lock file again when it is not fresh. With
+// write false, as for a dry run or diff, the build stays in memory until stop is called.
 func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (m machine, stop func(), err error) {
 	stop = func() {}
 	p := g.printer(sys)
@@ -68,8 +67,7 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (m 
 
 func rebuild(ctx context.Context, sys *System, p printer, repo string, write bool) (stop func(), err error) {
 	stop = func() {}
-	rig, err := config.LoadRig(repo)
-	if err != nil || rig.Config != config.TypeScript {
+	if _, err := config.LoadRig(repo); err != nil {
 		return stop, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
 	}
 	if write {
@@ -99,10 +97,10 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	return stop, nil
 }
 
-// prepareClone makes the clone's pre-push hook match rig.yaml in a TypeScript repo.
+// prepareClone makes the clone's pre-push hook match rig.yaml.
 func prepareClone(ctx context.Context, p printer, repo string) {
 	rig, err := config.LoadRig(repo)
-	if err != nil || rig.Config != config.TypeScript {
+	if err != nil {
 		return
 	}
 	ensureHook(ctx, p.line, repo, rig)
@@ -113,7 +111,7 @@ func ensureHook(ctx context.Context, say apply.Printer, repo string, rig config.
 	if !isGitRepo(repo) {
 		return
 	}
-	result, err := hook.Ensure(ctx, repo, hook.Wanted(rig))
+	result, err := hook.Ensure(ctx, repo, rig.Hooks.PrePush)
 	switch {
 	case err != nil:
 		say(apply.Warn, "hook", err.Error())

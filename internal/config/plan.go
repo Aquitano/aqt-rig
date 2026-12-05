@@ -1,5 +1,5 @@
-// Package config reads the config repository: profiles, folder config.yaml files,
-// rig.yaml, and the machine's own machine.yaml.
+// Package config reads the config repository: rig.yaml, the profiles and modules of the lock file
+// rig.ts builds, and the machine's own machine.yaml.
 package config
 
 import (
@@ -44,22 +44,20 @@ func validOS(os OS) bool {
 
 var osNames = []string{string(Linux), string(Mac), string(Windows)}
 
-// Profile is one entry of rig.yaml's profiles: an OS and the folders it includes, in order.
+// Profile is one profile of rig.ts: an OS and the modules it includes, in order.
 type Profile struct {
 	OS      OS
 	Include []string
 	Vars    map[string]string
 }
 
-// Profiles are the profiles rig.yaml declares, and the one each OS uses by default.
+// Profiles are the profiles rig.ts declares, and the one each OS uses by default.
 type Profiles struct {
 	Named   map[string]Profile
 	Default map[OS]string
-	// File is where the profiles are written: rig.ts in a TypeScript repo, else rig.yaml.
-	File string
 	// Skills is the skills block, the same for every profile.
 	Skills Skills
-	// modules are the modules rig.yaml or rig.lock.yaml declare inline, by name.
+	// modules are the modules of the lock file, by name.
 	modules map[string]moduleSource
 	// skillProblems are the problems of the skills block alone.
 	skillProblems Errors
@@ -68,16 +66,16 @@ type Profiles struct {
 	leftover Errors
 }
 
-// moduleSource is a module written inline: what config.yaml would hold, the folder its paths
-// are relative to, and the file to name in a problem.
+// moduleSource is a module of the lock file: what it declares, the folder its paths are relative
+// to, and the file to name in a problem.
 type moduleSource struct {
 	node *yaml.Node
 	dir  string
 	file string
 }
 
-// LoadProfiles reads the profiles and the defaults in rig.yaml, or in rig.lock.yaml for a repo
-// that writes them in TypeScript. A repo without rig.yaml has none.
+// LoadProfiles reads the profiles and the defaults from the lock file rig.ts builds. A repo
+// without rig.yaml has none.
 func LoadProfiles(repo string) (Profiles, error) {
 	var list Errors
 	profiles := readProfiles(repo, &list)
@@ -89,42 +87,32 @@ func LoadProfiles(repo string) (Profiles, error) {
 
 func readProfiles(repo string, list *Errors) Profiles {
 	profiles := Profiles{
-		Named: map[string]Profile{}, Default: map[OS]string{}, File: rigFile, modules: map[string]moduleSource{},
+		Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{},
 		Skills: Skills{Source: DefaultSkillSource, Requires: map[string]string{}},
 	}
-	path := filepath.Join(repo, rigFile)
-	if !isFile(path) {
+	if !HasRig(repo) {
 		return profiles
 	}
-	top, p := readMapping(path, list, rigKeys...)
+	rig := readRig(repo, list)
+	top := readLock(repo, list)
 	entry := filepath.Join(repo, EntryFile)
-	format, _ := p.text(top["config"])
-	if Format(format) == TypeScript {
-		top = readLock(repo, list)
-		p = problems{path: entry, list: list}
-		entryText, _ := readIfExists(entry)
-		for _, e := range p.pairs(top["profiles"]) {
-			setLine(e.value, keyLine(entryText, e.key))
-		}
-		setLine(top["default"], keyLine(entryText, "default"))
-		setLine(top["skills"], keyLine(entryText, "skills"))
+	p := problems{path: entry, list: list}
+	entryText, _ := readIfExists(entry)
+	for _, e := range p.pairs(top["profiles"]) {
+		setLine(e.value, keyLine(entryText, e.key))
 	}
+	setLine(top["default"], keyLine(entryText, "default"))
+	setLine(top["skills"], keyLine(entryText, "skills"))
 	for _, e := range p.in("modules").pairs(top["modules"]) {
 		profiles.modules[e.key] = readModuleSource(repo, p, e)
 	}
 	for _, e := range p.in("profiles").pairs(top["profiles"]) {
-		profiles.Named[e.key] = readProfile(repo, p.in("profile "+e.key), e.value, profiles.modules)
+		profiles.Named[e.key] = readProfile(p.in("profile "+e.key), e.value, profiles.modules)
 	}
 	readDefaults(p.in("default"), top["default"], profiles)
-	writtenIn := rigFile
-	if Format(format) == TypeScript {
-		writtenIn = EntryFile
-	}
-	profiles.File = writtenIn
-	var ignored Errors
-	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"], readRig(repo, &ignored))
+	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"], rig)
 	*list = append(*list, profiles.skillProblems...)
-	legacy(repo, writtenIn, &profiles.leftover)
+	legacy(repo, &profiles.leftover)
 	return profiles
 }
 
@@ -182,7 +170,7 @@ func firstLine(text string, pattern *regexp.Regexp) int {
 }
 
 // readProfile reads one profile. Its OS is empty when it is missing or none of the OSes.
-func readProfile(repo string, p problems, node *yaml.Node, modules map[string]moduleSource) Profile {
+func readProfile(p problems, node *yaml.Node, modules map[string]moduleSource) Profile {
 	spec := p.mapping(node, "os", "include", "vars")
 	var profile Profile
 	if absent(spec["os"]) {
@@ -192,17 +180,12 @@ func readProfile(repo string, p problems, node *yaml.Node, modules map[string]mo
 	} else if ok {
 		p.in("os").add(spec["os"], "%s is none of linux, mac, windows%s", os, Suggest(os, osNames))
 	}
-	for _, folder := range p.in("include").items(spec["include"]) {
-		dir := filepath.Join(repo, filepath.FromSlash(folder.text))
-		_, isModule := modules[folder.text]
-		switch {
-		case isModule:
-		case !isDir(dir):
-			p.in("include").add(folder.node, "%s does not exist%s", folder.text, Suggest(folder.text, siblings(repo, folder.text)))
-		case !isFile(filepath.Join(dir, configFile)):
-			p.in("include").add(folder.node, "%s has no %s", folder.text, configFile)
+	for _, module := range p.in("include").items(spec["include"]) {
+		if _, ok := modules[module.text]; !ok {
+			p.in("include").add(module.node, "no module is called %s", module.text)
+			continue
 		}
-		profile.Include = append(profile.Include, folder.text)
+		profile.Include = append(profile.Include, module.text)
 	}
 	profile.Vars = p.in("vars").stringMap(spec["vars"])
 	return profile
@@ -253,7 +236,7 @@ type Step struct {
 	Dir   string
 }
 
-// Plan is what a profile asks of a machine, with every folder it includes merged in order.
+// Plan is what a profile asks of a machine, with every module it includes merged in order.
 type Plan struct {
 	Profile   string
 	OS        OS
@@ -267,8 +250,6 @@ type Plan struct {
 	Inputs []string
 }
 
-const configFile = "config.yaml"
-
 // Load resolves a profile into the plan for a machine running os. An empty os takes the one
 // the profile is for.
 func Load(repo, profile string, os OS) (Plan, error) {
@@ -276,10 +257,10 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	path := filepath.Join(repo, rigFile)
 	if !HasRig(repo) {
 		return Plan{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
 	}
+	path := filepath.Join(repo, EntryFile)
 	if profile == "" {
 		return Plan{}, profiles.noDefault(repo, os)
 	}
@@ -296,8 +277,8 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	}
 	var list Errors
 	b := newBuilder(repo, &list, profile, spec)
-	for _, folder := range spec.Include {
-		b.add(profiles.part(repo, folder, &list))
+	for _, module := range spec.Include {
+		b.add(profiles.part(module, &list))
 	}
 	b.checkNesting()
 	if len(list) > 0 {
@@ -332,9 +313,9 @@ func (b *builder) input(path string) {
 	}
 }
 
-// add merges a folder's config.yaml into the plan. A target a later folder declares again
-// keeps its place with the later source.
-func (b *builder) add(f folderConfig) {
+// add merges a module into the plan. A target a later module declares again keeps its place with
+// the later source.
+func (b *builder) add(f part) {
 	b.input(f.path)
 	b.plan.Clean = append(b.plan.Clean, f.clean...)
 	p := problems{path: f.path, prefix: f.prefix, list: b.list}
@@ -373,7 +354,7 @@ func (b *builder) add(f folderConfig) {
 }
 
 // once adds a problem unless the list holds it already, since every profile that includes a
-// folder reads it again.
+// module reads it again.
 func (b *builder) once(p problems, line int, format string, args ...any) {
 	problem := &Error{Path: p.path, Line: line, Message: p.prefix + fmt.Sprintf(format, args...)}
 	if !slices.ContainsFunc(*b.list, func(e *Error) bool { return *e == *problem }) {
@@ -491,22 +472,17 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func isDir(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
-}
-
 // noDefault is the error of a machine that needs the default profile for os when the repo has
 // none, or has no profile at all.
 func (p Profiles) noDefault(repo string, os OS) error {
-	path := filepath.Join(repo, p.File)
+	path := filepath.Join(repo, EntryFile)
 	if len(p.Named) == 0 {
-		return &Error{Path: path, Message: "declares no profile; add one under profiles in " + p.File}
+		return &Error{Path: path, Message: "declares no profile; add one under profiles in " + EntryFile}
 	}
 	if len(p.For(os)) == 0 {
-		return &Error{Path: path, Message: fmt.Sprintf("no profile is for %s; the profiles are:\n%s\nadd a profile for %s under profiles in %s", os, p.Describe(), os, p.File)}
+		return &Error{Path: path, Message: fmt.Sprintf("no profile is for %s; the profiles are:\n%s\nadd a profile for %s under profiles in %s", os, p.Describe(), os, EntryFile)}
 	}
-	return &Error{Path: path, Message: fmt.Sprintf("no profile is the default for %s; the profiles are:\n%s\nrun aqt-rig init --profile <name>, or add %s: <name> under default in %s", os, p.Describe(), os, p.File)}
+	return &Error{Path: path, Message: fmt.Sprintf("no profile is the default for %s; the profiles are:\n%s\nrun aqt-rig init --profile <name>, or add %s: <name> under default in %s", os, p.Describe(), os, EntryFile)}
 }
 
 // Describe lists the profiles, one per line with the OS each is for.

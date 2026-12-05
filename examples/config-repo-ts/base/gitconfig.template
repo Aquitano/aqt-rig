@@ -1,9 +1,0 @@
-[user]
-	name = {{ user }}
-	email = {{ GIT_EMAIL }}
-[init]
-	defaultBranch = main
-{{ if os == "windows" }}
-[core]
-	autocrlf = true
-{{ end }}
