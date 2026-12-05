@@ -103,12 +103,16 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 }
 
 // HasExtension says the commit HEAD of repo is on has an extension, extensions/<name>/index.ts.
-// A folder that is no checkout, and a checkout with no commit yet, have none.
+// A folder without its own .git, even inside another checkout, and a checkout with no commit yet,
+// have none.
 func HasExtension(ctx context.Context, repo string) (bool, error) {
+	if _, err := os.Lstat(filepath.Join(repo, ".git")); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
 	r := git.Repo{Dir: repo}
 	head, err := r.Resolve(ctx, "HEAD")
 	if err != nil {
-		if _, statErr := os.Lstat(filepath.Join(repo, ".git")); git.ExitCode(err) == 1 || errors.Is(statErr, fs.ErrNotExist) {
+		if unborn, unbornErr := r.Unborn(ctx); unborn && unbornErr == nil {
 			return false, nil
 		}
 		return false, fmt.Errorf("read the commit %s is on: %w", repo, err)

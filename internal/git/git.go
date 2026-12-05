@@ -226,6 +226,23 @@ func Head(ctx context.Context, repo string) string {
 	return head
 }
 
+// Unborn says HEAD names a branch that does not exist yet, as before the first commit. A branch
+// whose commit is missing exists.
+func (r Repo) Unborn(ctx context.Context) (bool, error) {
+	ref, err := r.text(ctx, "symbolic-ref", "-q", "HEAD")
+	if ExitCode(err) == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", ref)
+	if ExitCode(err) == 1 {
+		return true, nil
+	}
+	return false, err
+}
+
 // Branch is the branch HEAD is on, or "" for a detached HEAD.
 func (r Repo) Branch(ctx context.Context) (string, error) {
 	branch, err := r.text(ctx, "symbolic-ref", "-q", "--short", "HEAD")

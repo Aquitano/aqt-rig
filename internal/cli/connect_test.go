@@ -295,13 +295,44 @@ func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
 // A checkout whose commit git cannot read may have extensions, so tools fails instead of saying
 // nothing is missing.
 func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
-	f := setup(t)
-	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
-	f.committed()
-	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "missing"))
-	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
-	if strings.Contains(out, "every tool the repo needs") || !strings.Contains(f.err.String(), "read the commit") {
-		t.Errorf("tools did not report the unreadable checkout:\n%s%s", out, f.err.String())
+	for name, breakIt := range map[string]func(*fixture){
+		"GIT_DIR names a missing folder": func(f *fixture) {
+			f.t.Setenv("GIT_DIR", filepath.Join(f.t.TempDir(), "missing"))
+		},
+		"the branch's commit is missing": func(f *fixture) {
+			head, err := exec.Command("git", "-C", f.repo, "rev-parse", "HEAD").Output()
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			commit := strings.TrimSpace(string(head))
+			if err := os.Remove(filepath.Join(f.repo, ".git", "objects", commit[:2], commit[2:])); err != nil {
+				f.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
+			f.committed()
+			breakIt(f)
+			out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
+			if strings.Contains(out, "every tool the repo needs") || !strings.Contains(f.err.String(), "read the commit") {
+				t.Errorf("tools did not report the unreadable checkout:\n%s%s", out, f.err.String())
+			}
+		})
+	}
+}
+
+// A config folder without its own .git has no extensions, even inside a checkout that has some.
+func TestToolsTakesNoExtensionsFromAParentCheckout(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	f.configure = func(sys *cli.System) {
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
+	}
+	inner := filepath.Join(f.repo, "inner")
+	f.write(inner, "rig.yaml", "")
+	if out := f.expect(0, "--repo", inner, "tools", "--install-tools=never"); !strings.Contains(out, "every tool the repo needs") {
+		t.Errorf("tools took the parent checkout's extension:\n%s", out)
 	}
 }
 
