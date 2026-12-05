@@ -140,7 +140,7 @@ func CopiedSkills(repo string, rig Rig) (map[string]bool, error) {
 	}
 	copied, err := ParseCopiedSkills(path, data)
 	if problem := (*Error)(nil); errors.As(err, &problem) {
-		problem.inRepo(repo)
+		problem.Path = relativeTo(repo, problem.Path)
 	}
 	return copied, err
 }

@@ -345,7 +345,7 @@ func (b *builder) add(f part) {
 		}
 		rel, ok := b.fromRepo(link.path)
 		if !ok {
-			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %s is outside the repo", link.target, link.written)
+			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %s is outside the repo", link.target, relativeTo(b.repo, link.path))
 			continue
 		}
 		b.plan.Links = upsert(b.plan.Links, Link{link.target, rel}, func(l Link) string { return l.Target })

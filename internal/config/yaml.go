@@ -42,19 +42,21 @@ func (e Errors) Error() string {
 	return fmt.Sprintf("%s (and %d more; aqt-rig validate lists them)", e[0], len(e)-1)
 }
 
-// InRepo names the file of each problem as a slash path relative to repo. A file outside repo,
-// such as machine.yaml, keeps its path.
+// InRepo names the file of each problem as a slash path relative to repo, one outside it with
+// "..". A file on another drive or share keeps its absolute path.
 func (e Errors) InRepo(repo string) Errors {
 	for _, problem := range e {
-		problem.inRepo(repo)
+		problem.Path = relativeTo(repo, problem.Path)
 	}
 	return e
 }
 
-func (e *Error) inRepo(repo string) {
-	if rel, err := filepath.Rel(repo, e.Path); err == nil && filepath.IsLocal(rel) {
-		e.Path = filepath.ToSlash(rel)
+func relativeTo(repo, path string) string {
+	rel, err := filepath.Rel(repo, path)
+	if err != nil {
+		return path
 	}
+	return filepath.ToSlash(rel)
 }
 
 func (e Errors) Unwrap() []error {

@@ -139,7 +139,8 @@ func (t tree) siblings(base, written string) []string {
 // missing says that a source a module writes in dir does not exist, and suggests a close name
 // beside it.
 func (t tree) missing(dir, written string) string {
-	return written + " does not exist" + Suggest(written, t.siblings(dir, written))
+	slashed := filepath.ToSlash(written)
+	return written + " does not exist" + Suggest(slashed, t.siblings(dir, slashed))
 }
 
 // Check reads rig.yaml, every profile, and once each every module a profile includes. It returns

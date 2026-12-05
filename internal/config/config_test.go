@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +147,7 @@ func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
 	}
 }
 
-func TestASourceOutsideTheRepoIsNamedAsWritten(t *testing.T) {
+func TestASourceOutsideTheRepoIsNamedRelativeToTheRepo(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	rigtest.Write(t, root, rigtest.Config{
@@ -153,7 +155,7 @@ func TestASourceOutsideTheRepoIsNamedAsWritten(t *testing.T) {
 		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "../../outside"}}}},
 	})
 	_, err := config.Load(root, "lin", config.Linux)
-	if err == nil || !strings.HasPrefix(err.Error(), "base/rig.ts:") || !strings.HasSuffix(err.Error(), "link: ~/.a: ../../outside is outside the repo") {
+	if err == nil || !strings.HasPrefix(err.Error(), "base/rig.ts:") || !strings.HasSuffix(err.Error(), "link: ~/.a: ../outside is outside the repo") {
 		t.Errorf("Load = %v", err)
 	}
 }
@@ -164,13 +166,32 @@ func TestAManifestProblemNamesTheFileAsTheRepoResolvesIt(t *testing.T) {
 	write(t, filepath.Dir(root), "manifest.json", "{")
 	for written, want := range map[string]string{
 		"./nested/manifest.json": "nested/manifest.json: ",
-		"../manifest.json":       filepath.Join(filepath.Dir(root), "manifest.json") + ": ",
+		"../manifest.json":       "../manifest.json: ",
 	} {
 		rig := config.DefaultRig()
 		rig.Sync.Manifest = written
 		if _, err := config.CopiedSkills(root, rig); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v, want it to start with %s", written, err, want)
 		}
+	}
+}
+
+func TestASourceWrittenWithBackslashesGetsTheSuggestion(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a backslash separates folders only on Windows")
+	}
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "base/nested/ab", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"win": {OS: config.Windows, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", `nested\xb`}}}},
+	})
+	_, list := config.Check(root)
+	if !slices.ContainsFunc(list, func(e *config.Error) bool {
+		return strings.HasSuffix(e.Error(), `link: ~/.a: nested\xb does not exist; did you mean nested/ab?`)
+	}) {
+		t.Errorf("problems: %v", []*config.Error(list))
 	}
 }
 
