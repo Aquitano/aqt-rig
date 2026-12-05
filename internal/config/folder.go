@@ -2,7 +2,6 @@ package config
 
 import (
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -128,15 +127,11 @@ func (p problems) texts(node *yaml.Node) []string {
 
 // siblings lists what is in the folder that holds the slash path written relative to base,
 // written the same way, so a misspelt name can be matched against them.
-func siblings(base, written string) []string {
+func (t tree) siblings(base, written string) []string {
 	parent := path.Dir(strings.TrimSuffix(written, "/"))
-	entries, err := os.ReadDir(filepath.Join(base, filepath.FromSlash(parent)))
-	if err != nil {
-		return nil
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, path.Join(parent, e.Name()))
+	names := t.names(filepath.Join(base, filepath.FromSlash(parent)))
+	for i, name := range names {
+		names[i] = path.Join(parent, name)
 	}
 	return names
 }
@@ -145,8 +140,23 @@ func siblings(base, written string) []string {
 // the plan of each profile whose OS is known, and every problem it found, link sources and
 // templates that do not exist and templates that do not parse included.
 func Check(repo string) (map[string]Plan, Errors) {
+	return check(tree{repo: repo})
+}
+
+// CheckCommit is Check for a folder that holds only the build's inputs of a commit, as the
+// pre-push hook writes it, with files the slash paths of everything the commit holds. It finds
+// link sources, templates and skills in that listing, and so leaves out the syntax of templates
+// and the files the folder does not hold: machines.yaml, a rig.lock.yaml at the root and
+// skill-profiles.json.
+func CheckCommit(dir string, files []string) Errors {
+	_, list := check(listedTree(dir, files))
+	return list
+}
+
+func check(files tree) (map[string]Plan, Errors) {
+	repo := files.repo
 	var list Errors
-	profiles := readProfiles(repo, &list)
+	profiles := readProfiles(repo, files, &list)
 	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, filepath.FromSlash(LockFile)) })
 	switch {
 	case !HasRig(repo):
@@ -163,7 +173,7 @@ func Check(repo string) (map[string]Plan, Errors) {
 			m, read := modules[module]
 			if !read {
 				m = profiles.part(module, &list)
-				checkSources(m, &list)
+				files.checkSources(m, &list)
 				modules[module] = m
 			}
 			b.add(m)
@@ -180,22 +190,22 @@ func Check(repo string) (map[string]Plan, Errors) {
 	return plans, list
 }
 
-func checkSources(f part, list *Errors) {
+func (t tree) checkSources(f part, list *Errors) {
 	p := problems{path: f.path, prefix: f.prefix, list: list}
 	dir := f.dir
 	for _, link := range f.links {
-		if _, err := os.Stat(link.path); err != nil {
-			p.at(link.line, "link: %s: %s does not exist%s", link.target, link.written, Suggest(link.written, siblings(dir, link.written)))
+		if !t.exists(link.path) {
+			p.at(link.line, "link: %s: %s does not exist%s", link.target, link.written, Suggest(link.written, t.siblings(dir, link.written)))
 		}
 	}
-	for _, t := range f.templates {
-		if !isFile(t.path) {
-			p.at(t.line, "generate: %s: %s does not exist%s", t.target, t.written, Suggest(t.written, siblings(dir, t.written)))
+	for _, entry := range f.templates {
+		if !t.isFile(entry.path) {
+			p.at(entry.line, "generate: %s: %s does not exist%s", entry.target, entry.written, Suggest(entry.written, t.siblings(dir, entry.written)))
 			continue
 		}
-		if text, err := template.ReadFile(t.path); err == nil {
+		if text, ok := t.template(entry.path); ok {
 			if _, _, err := template.Render(text, nil, nil); err != nil {
-				*list = append(*list, &Error{Path: t.path, Message: err.Error()})
+				*list = append(*list, &Error{Path: entry.path, Message: err.Error()})
 			}
 		}
 	}

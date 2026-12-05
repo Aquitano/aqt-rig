@@ -52,7 +52,7 @@ func (a SkillAgent) Path(home string) string { return ExpandHome(a.Dir, home) }
 // so a run that holds back still links skills from the last build.
 func LoadSkills(repo string) (Skills, error) {
 	var ignored Errors
-	profiles := readProfiles(repo, &ignored)
+	profiles := readProfiles(repo, tree{repo: repo}, &ignored)
 	var list Errors
 	for _, e := range ignored {
 		lockProblem := e.Path == filepath.Join(repo, filepath.FromSlash(LockFile)) && !strings.HasPrefix(e.Message, "is stale")
@@ -71,7 +71,8 @@ var skillKeys = []string{"source", "agents", "requires"}
 
 // readSkills reads the skills block, and reports a leftover skill-profiles.json, whose content
 // belongs in it now.
-func readSkills(repo string, p problems, node *yaml.Node, rig Rig) (Skills, Errors) {
+func readSkills(files tree, p problems, node *yaml.Node, rig Rig) (Skills, Errors) {
+	repo := files.repo
 	var list Errors
 	p.list = &list
 	skills := Skills{Source: rig.SkillSource, Requires: map[string]string{}, file: p.path, sourceLine: rig.skillSourceLine}
@@ -99,7 +100,7 @@ func readSkills(repo string, p problems, node *yaml.Node, rig Rig) (Skills, Erro
 	slices.SortFunc(skills.Agents, func(a, b SkillAgent) int { return strings.Compare(a.Name, b.Name) })
 	overlappingAgents(p.in("agents"), skills.Agents)
 	checkSource(repo, skills, rig, &list)
-	known := SkillNames(filepath.Join(repo, filepath.FromSlash(skills.Source)))
+	known := files.skillNames(filepath.Join(repo, filepath.FromSlash(skills.Source)))
 	for _, e := range p.in("requires").pairs(m["requires"]) {
 		command, ok := p.in("requires").in(e.key).text(e.value)
 		if !ok {

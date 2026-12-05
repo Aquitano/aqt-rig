@@ -78,14 +78,14 @@ type moduleSource struct {
 // without rig.yaml has none.
 func LoadProfiles(repo string) (Profiles, error) {
 	var list Errors
-	profiles := readProfiles(repo, &list)
+	profiles := readProfiles(repo, tree{repo: repo}, &list)
 	if len(list) > 0 {
 		return Profiles{}, list
 	}
 	return profiles, nil
 }
 
-func readProfiles(repo string, list *Errors) Profiles {
+func readProfiles(repo string, files tree, list *Errors) Profiles {
 	profiles := Profiles{
 		Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{},
 		Skills: Skills{Source: DefaultSkillSource, Requires: map[string]string{}},
@@ -110,7 +110,7 @@ func readProfiles(repo string, list *Errors) Profiles {
 		profiles.Named[e.key] = readProfile(p.in("profile "+e.key), e.value, profiles.modules)
 	}
 	readDefaults(p.in("default"), top["default"], profiles)
-	profiles.Skills, profiles.skillProblems = readSkills(repo, p.in("skills"), top["skills"], rig)
+	profiles.Skills, profiles.skillProblems = readSkills(files, p.in("skills"), top["skills"], rig)
 	*list = append(*list, profiles.skillProblems...)
 	legacy(repo, &profiles.leftover)
 	return profiles

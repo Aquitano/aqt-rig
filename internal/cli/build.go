@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -12,12 +13,13 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/hook"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
 func buildCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "build",
-		Short: "Run rig.ts and write .rig/rig.lock.yaml and .rig/aqt-rig.ts",
+		Short: "Run rig.ts, write .rig/rig.lock.yaml and .rig/aqt-rig.ts, and report the problems validate finds without tools",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
@@ -39,6 +41,13 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 				p.line(apply.OK, "built", config.LockFile+" from "+config.EntryFile)
 			} else {
 				p.line(apply.OK, "built", config.LockFile+" is up to date")
+			}
+			problems := validate.Check(repo)
+			for _, problem := range problems {
+				fmt.Fprintln(sys.Stdout, problem)
+			}
+			if len(problems) > 0 {
+				return fail(ExitFailed, errQuiet)
 			}
 			return nil
 		},

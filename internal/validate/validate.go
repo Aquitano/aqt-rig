@@ -59,6 +59,23 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 	return report, nil
 }
 
+// Check is what Run reports without Varlock, so it needs no tool: every problem config.Check
+// finds.
+func Check(repo string) []Problem {
+	_, list := config.Check(repo)
+	var report Report
+	report.add(repo, list)
+	return report.Problems
+}
+
+// CheckCommit is Check for a folder that holds only the build's inputs of a commit whose files
+// are listed; see config.CheckCommit.
+func CheckCommit(dir string, files []string) []Problem {
+	var report Report
+	report.add(dir, config.CheckCommit(dir, files))
+	return report.Problems
+}
+
 func (r *Report) add(repo string, list config.Errors) {
 	for _, e := range list {
 		file := e.Path

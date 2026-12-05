@@ -58,7 +58,7 @@ export const base = module(import.meta, {
 `)
 	f.write(f.repo, "base/gitconfig.template", "[user]\n\tname = {{ user }}\n\temail = {{ GIT_EMAIL }}\n\tformat = {{ GIT_SIGNING_FORMT }}\n")
 	f.write(f.repo, "machines.yaml", "m-7f3a: lin\nm 2: lin\nm-91bc: lni\n")
-	f.expect(0, "--repo", f.repo, "build")
+	f.expect(1, "--repo", f.repo, "build")
 	return f
 }
 
@@ -157,7 +157,7 @@ export const extra = module(import.meta, {
 	f.write(f.repo, "base/gitconfig.template", "{{ if os == \"mac\" }}\n[user]\n")
 	f.write(f.repo, "extra/gitconfig.template", "[user]\n")
 	f.write(f.repo, "extra/other.template", "{{ end }}\n")
-	f.expect(0, "--repo", f.repo, "build")
+	f.expect(1, "--repo", f.repo, "build")
 	f.run("--repo", f.repo, "validate")
 	for _, want := range []string{
 		"base/gitconfig.template: template syntax: unclosed if block\n",
@@ -177,7 +177,7 @@ func TestValidateReadsTheLockFileWhenRigYAMLHasAProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.repo, "base/rig.ts", strings.Replace(string(module), `"editorconfig" }`, `"editorconfg" }`, 1))
-	f.expect(0, "--repo", f.repo, "build")
+	f.expect(1, "--repo", f.repo, "build")
 	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +211,7 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 `, 1))
 	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
 	f.write(f.repo, "common/agents/skill-profiles.json", `{"claude": {"exclude": []}, "agents": {"exclude": ["pdf-*"]}, "requires": {}}`)
-	f.expect(0, "--repo", f.repo, "build")
+	f.expect(1, "--repo", f.repo, "build")
 	want := []string{
 		"common/agents/skill-profiles.json: is not read any more; move agents and requires (agents, claude, requires) into skills in rig.ts and remove the file",
 		"rig.ts:15: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
@@ -225,7 +225,7 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	}
 	f.write(f.repo, "rig.yaml", string(rig))
 	f.write(f.repo, "rig.ts", string(entry))
-	f.expect(0, "--repo", f.repo, "build")
+	f.expect(1, "--repo", f.repo, "build")
 	if _, err := skills.Load(f.home, f.repo, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "skill-profiles.json: is not read any more") {
 		t.Errorf("the loader accepts a leftover skill-profiles.json: %v", err)
 	}
@@ -238,6 +238,22 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 	f.write(f.repo, ".env.local", "GIT_EMAIL=not-an-email\n")
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.HasPrefix(f.out.String(), ".env.local:1: GIT_EMAIL: ") {
 		t.Errorf("exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
+	}
+}
+
+// build reports what validate finds without tools, so a typo never reaches a push.
+func TestBuildReportsTheProblemsOfWhatItBuilt(t *testing.T) {
+	f := exampleRepo(t)
+	module := mustRead(t, filepath.Join(f.repo, "base", "rig.ts"))
+	module = strings.Replace(module, "install:", "instal:", 1)
+	f.write(f.repo, "base/rig.ts", strings.Replace(module, `"editorconfig" }`, `"editorconig" }`, 1))
+	want := "base/rig.ts:4: module base/rig.ts#base: link: ~/.editorconfig: editorconig does not exist; did you mean editorconfig?\n" +
+		"base/rig.ts:4: module base/rig.ts#base: unknown key instal; did you mean install?\n"
+	if code := f.run("--repo", f.repo, "build"); code != 1 || !strings.HasSuffix(f.out.String(), want) {
+		t.Errorf("exit %d, printed:\n%s\nwant it to end in:\n%s", code, f.out.String(), want)
+	}
+	if _, err := os.Stat(filepath.Join(f.repo, ".rig", "rig.lock.yaml")); err != nil {
+		t.Errorf("the lock file is not written: %v", err)
 	}
 }
 

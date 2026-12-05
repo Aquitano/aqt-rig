@@ -1,6 +1,6 @@
 // Package hook keeps the clone's git pre-push hook in step with hooks.pre-push in rig.yaml, and
 // is the check that hook runs: a push that changes the TypeScript must carry a rig.ts that
-// builds.
+// builds a config without problems.
 package hook
 
 import (
@@ -217,11 +217,13 @@ func zero(sha string) bool {
 	return strings.Trim(sha, "0") == ""
 }
 
-// Build fails when the repo in dir does not build: rig.ts does not parse or throws.
-type Build func(ctx context.Context, dir string) error
+// Build builds the repo in dir, which holds only the build's inputs of a commit that holds files,
+// and returns the problems of what it built. It fails when rig.ts does not parse or throws.
+type Build func(ctx context.Context, dir string, files []string) (problems []string, err error)
 
 // PrePush checks the refs a push sends, as git's pre-push hook gets them on standard input, and
-// fails for the first whose rig.ts does not build while the push changes what the build reads.
+// fails for the first whose rig.ts does not build, or builds a config with problems, while the push
+// changes what the build reads.
 func PrePush(ctx context.Context, repo, remote string, refs io.Reader, build Build) error {
 	r := git.Repo{Dir: repo}
 	lines := bufio.NewScanner(refs)
@@ -260,8 +262,12 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if _, err := config.ParseRig(data); err != nil {
 		return fmt.Errorf("refused the push of %s: rig.yaml at %s does not parse: %w", ref, short, err)
 	}
-	if err := buildAt(ctx, r, local, build); err != nil {
+	problems, err := buildAt(ctx, r, local, build)
+	if err != nil {
 		return fmt.Errorf("refused the push of %s: %s at %s does not build: %w", ref, config.EntryFile, short, err)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("refused the push of %s: the config at %s has problems:\n%s", ref, short, strings.Join(problems, "\n"))
 	}
 	return nil
 }
@@ -298,31 +304,36 @@ func buildInput(file string) bool {
 
 // buildAt builds the inputs of commit rev, never the working tree's, in a temporary folder. Its
 // error names files by their paths in the repo.
-func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (err error) {
+func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (problems []string, err error) {
 	entries, err := r.Tree(ctx, rev, "")
 	if err != nil {
-		return err
+		return nil, err
+	}
+	listed := make([]string, 0, len(entries))
+	for _, e := range entries {
+		listed = append(listed, e.Path)
 	}
 	dir, err := os.MkdirTemp("", "aqt-rig-pre-push-*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	// Links and submodules stay out: one rig.ts never imports changes nothing, and an import
 	// through one fails as a missing file.
 	files := slices.DeleteFunc(entries, func(e git.TreeEntry) bool { return !e.Regular() || !buildInput(e.Path) })
 	if err := r.WriteFiles(ctx, rev, files, dir); err != nil {
-		return err
+		return nil, err
 	}
-	if err := build(ctx, dir); err != nil {
+	problems, err = build(ctx, dir, listed)
+	if err != nil {
 		text := err.Error()
 		for _, prefix := range folderSpellings(dir) {
 			text = strings.ReplaceAll(text, prefix+string(filepath.Separator), "")
 			text = strings.ReplaceAll(text, filepath.ToSlash(prefix)+"/", "")
 		}
-		return inRepoError{text: text, err: err}
+		return nil, inRepoError{text: text, err: err}
 	}
-	return nil
+	return problems, nil
 }
 
 // inRepoError is a build error whose text names files by their paths in the repo.

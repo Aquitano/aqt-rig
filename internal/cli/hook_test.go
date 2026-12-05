@@ -166,6 +166,21 @@ func TestThePrePushHookRefusesACommitWhoseRigTSThrows(t *testing.T) {
 	}
 }
 
+// A config that builds but that every machine's sync would refuse is refused too.
+func TestThePrePushHookRefusesAConfigWithProblems(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	w.f.write(w.pc, "mods/a.ts", strings.Replace(moduleA, `{ link: { "~/a.conf": "a.conf" } }`, `{ instal: [], link: { "~/a.conf": "a.cnf" } }`, 1))
+	w.commit(w.pc, "feat: a module with typos")
+	commit := w.git(w.pc, "rev-parse", "--short=7", "HEAD")
+	want := "aqt-rig: refused the push of refs/heads/main: the config at " + commit + " has problems:\n" +
+		"mods/a.ts:3: module mods/a.ts#a: link: ~/a.conf: a.cnf does not exist; did you mean a.conf?\n" +
+		"mods/a.ts:3: module mods/a.ts#a: unknown key instal; did you mean install?\n"
+	if w.push(w.pc) || !strings.Contains(w.lastPush, want) {
+		t.Errorf("a config with problems is refused:\n%s", w.lastPush)
+	}
+}
+
 // The hook builds the commit that is pushed, so a fix nobody committed does not let it through.
 func TestThePrePushHookBuildsThePushedCommitNotTheWorkingTree(t *testing.T) {
 	w := newPushWorld(t)
