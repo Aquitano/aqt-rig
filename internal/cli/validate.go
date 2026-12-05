@@ -2,11 +2,13 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
@@ -22,9 +24,20 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			report, err := validate.Run(cmd.Context(), secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
-			if err != nil {
+			stop, err := rebuild(cmd.Context(), sys, newPrinter(sys.Stderr, false), repo, false)
+			defer stop()
+			var report validate.Report
+			var unbuilt unbuiltError
+			switch {
+			case errors.As(err, &unbuilt):
+				report.Problems = []validate.Problem{{File: config.EntryFile, Message: "does not build: " + unbuilt.err.Error()}}
+			case err != nil:
 				return fail(ExitFailed, err)
+			default:
+				report, err = validate.Run(cmd.Context(), secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
+				if err != nil {
+					return fail(ExitFailed, err)
+				}
 			}
 			if report.Unchecked != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)

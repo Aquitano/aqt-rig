@@ -94,7 +94,7 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	if !write {
 		built, err := rt.Evaluate(ctx, repo)
 		if err != nil {
-			return stop, errors.Join(errors.New(why+" and could not be built"), err)
+			return stop, unbuiltError{why: why, err: err}
 		}
 		p.line(apply.Warn, "built", why+"; planned from "+config.EntryFile+" as it is, and the next apply or aqt-rig build writes it")
 		return config.UseLock(repo, built), nil
@@ -105,6 +105,15 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 	p.line(apply.Warn, "built", config.LockFile+" was "+string(status.State)+" ("+status.Why+"); built it again from "+config.EntryFile)
 	return stop, nil
 }
+
+// unbuiltError is a lock file that is not fresh, from a rig.ts that does not build.
+type unbuiltError struct {
+	why string
+	err error
+}
+
+func (e unbuiltError) Error() string { return e.why + " and could not be built\n" + e.err.Error() }
+func (e unbuiltError) Unwrap() error { return e.err }
 
 // prepareClone makes the clone's pre-push hook match rig.yaml.
 func prepareClone(ctx context.Context, p printer, repo string) {

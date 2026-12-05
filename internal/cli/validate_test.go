@@ -241,6 +241,23 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 	}
 }
 
+// validate checks rig.ts as it is, so a fix needs no build first.
+func TestValidateChecksRigTSWhenTheLockFileIsStale(t *testing.T) {
+	f := exampleRepo(t)
+	module := mustRead(t, filepath.Join(f.repo, "base", "rig.ts"))
+	f.write(f.repo, "base/rig.ts", strings.Replace(module, "install:", "instal:", 1))
+	f.expect(1, "--repo", f.repo, "build")
+	f.write(f.repo, "base/rig.ts", module)
+	if code := f.run("--repo", f.repo, "validate"); code != 0 || !strings.Contains(f.err.String(), "planned from rig.ts as it is") {
+		t.Errorf("exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
+	}
+	f.write(f.repo, "base/rig.ts", throwing)
+	want := "rig.ts: does not build: could not run rig.ts:\nError: not yet at base/rig.ts:1:7\n"
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
+		t.Errorf("a rig.ts that throws: exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
+	}
+}
+
 // build reports what validate finds without tools, so a typo never reaches a push.
 func TestBuildReportsTheProblemsOfWhatItBuilt(t *testing.T) {
 	f := exampleRepo(t)

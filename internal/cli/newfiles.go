@@ -152,10 +152,9 @@ jobs:
           curl -fsSL "$url/checksums.txt" | grep ' %[2]s$' | sha256sum -c -
           tar -xzf %[2]s aqt-rig
           sudo install aqt-rig /usr/local/bin/aqt-rig
-      # Fails when rig.ts does not build, and writes the lock file validate reads and
-      # .rig/aqt-rig.ts for tsc.
-      - run: aqt-rig build
       - run: aqt-rig validate
+      # Writes .rig/aqt-rig.ts and the source types for tsc.
+      - run: aqt-rig build
       - run: mise exec -- tsc --noEmit
 `, o.release, archive)
 }
