@@ -40,11 +40,12 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 		f.env[name] = os.Getenv(name)
 	}
 	linkNode(t, f.home)
-	// The installers' folders come before PATH on the tool path, so an older Node in one of them,
-	// such as Homebrew's, would run the extensions instead of the one linked above.
+	// The installers' folders come before PATH on the tool path, so a Node in one of them, such as
+	// Homebrew's, runs the extensions instead of the one linked above.
 	getenv := func(name string) string { return f.env[name] }
-	if first, _ := command.Find("node", command.ToolPath(f.home, getenv), getenv); filepath.Dir(first) != filepath.Join(f.home, ".local", "bin") {
-		t.Skipf("the tool path finds %s before the Node of PATH; remove it or put a newer Node there", first)
+	first, _ := command.Find("node", command.ToolPath(f.home, getenv), getenv)
+	if err := exec.CommandContext(t.Context(), first, "-e", "process.exit(process.features.typescript ? 0 : 1)").Run(); err != nil {
+		t.Skipf("the tool path finds %s before the Node of PATH, and it does not run .ts files; remove it or update it", first)
 	}
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
