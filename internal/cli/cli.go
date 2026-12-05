@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -56,9 +58,9 @@ type System struct {
 	// Prompter reads answers when Terminal is set.
 	Prompter values.Prompter
 	Now      func() time.Time
-	// Runner runs the scheduler and the package managers from a home folder, the one --home
-	// names once the flags are read. Without it, timer and upgrade fail and status reports the
-	// timer as unknown.
+	// Runner runs the scheduler and the package managers from a home folder, the one --home or
+	// AQT_RIG_HOME names once the flags are read. Without it, timer and upgrade fail and status
+	// reports the timer as unknown.
 	Runner func(home string) command.Runner
 	// Executable is the absolute path of this binary, which the scheduled job runs.
 	Executable string
@@ -113,6 +115,12 @@ func Run(ctx context.Context, args []string, sys System) int {
 		}
 		return exit.code
 	}
+	var invalid *pflag.InvalidValueError
+	if errors.As(err, &invalid) {
+		if _, folder := invalid.GetFlag().Value.(folderFlag); folder {
+			err = invalid.Unwrap()
+		}
+	}
 	newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
 	return ExitUsage
 }
@@ -140,8 +148,8 @@ func newRoot(sys *System) *cobra.Command {
 	root.SetIn(sys.Stdin)
 	root.SetOut(sys.Stdout)
 	root.SetErr(sys.Stderr)
-	root.PersistentFlags().StringVar(&g.repo, "repo", "", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
-	root.PersistentFlags().StringVar(&g.home, "home", "", "the home folder to work on (default: your own)")
+	root.PersistentFlags().Var(folderFlag{"repo", &g.repo}, "repo", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
+	root.PersistentFlags().Var(folderFlag{"home", &g.home}, "home", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
 		return g.applyHome(sys)
@@ -161,11 +169,36 @@ type machine struct {
 	os      config.OS
 }
 
+// folderFlag is the value of --home or --repo. pflag takes the argument after a flag as its value
+// even when that is another flag, as in apply --home --dry-run, so Set refuses any value that
+// starts with -. It runs for every occurrence, before cobra acts on --help or --version.
+type folderFlag struct {
+	name   string
+	folder *string
+}
+
+func (f folderFlag) String() string { return *f.folder }
+
+func (f folderFlag) Type() string { return "string" }
+
+func (f folderFlag) Set(value string) error {
+	switch {
+	case value == "":
+		return fmt.Errorf("--%s needs a folder", f.name)
+	case strings.HasPrefix(value, "-"):
+		return fmt.Errorf("--%s needs a folder, and got %s, which reads as a flag; write ./%[2]s for a folder of that name", f.name, value)
+	}
+	*f.folder = value
+	return nil
+}
+
+// applyHome sets the home --home or AQT_RIG_HOME names.
 func (g *globals) applyHome(sys *System) error {
-	if g.home == "" {
+	home := cmp.Or(g.home, sys.Getenv("AQT_RIG_HOME"))
+	if home == "" {
 		return nil
 	}
-	home, err := filepath.Abs(g.home)
+	home, err := filepath.Abs(home)
 	if err != nil {
 		return err
 	}

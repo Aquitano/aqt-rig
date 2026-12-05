@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
@@ -141,5 +143,61 @@ func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
 	f.expect(1, "init", remote, "--no-timer")
 	if got, _ := config.LoadMachine(f.home); got.Profile != "work" || !strings.Contains(f.out.String(), "step     broken: failed") {
 		t.Errorf("init <git-url> into the remembered checkout chose %q:\n%s", got.Profile, f.out.String())
+	}
+}
+
+func TestAFolderFlagWithoutAFolderIsWrongUsageAndTouchesNothing(t *testing.T) {
+	f := setup(t)
+	f.dir = f.repo
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--home", "", "apply"}, "--home needs a folder"},
+		{[]string{"--home=", "apply"}, "--home needs a folder"},
+		{[]string{"--repo", "", "apply"}, "--repo needs a folder"},
+		{[]string{"apply", "--home"}, "flag needs an argument: --home"},
+		{[]string{"apply", "--home=", "--help"}, "--home needs a folder"},
+		{[]string{"--repo=", "--version"}, "--repo needs a folder"},
+		{[]string{"init", "--repo=", "--repo", f.repo, "--profile"}, "--repo needs a folder"},
+		{[]string{"apply", "--repo", "--dry-run", "--repo", f.repo}, "--repo needs a folder, and got --dry-run, which reads as a flag; write ./--dry-run for a folder of that name"},
+		{[]string{"apply", "--home", "--dry-run"}, "--home needs a folder, and got --dry-run, which reads as a flag; write ./--dry-run for a folder of that name"},
+		{[]string{"apply", "--home", "-h"}, "--home needs a folder, and got -h, which reads as a flag; write ./-h for a folder of that name"},
+		{[]string{"apply", "--home", "--version"}, "--home needs a folder, and got --version, which reads as a flag; write ./--version for a folder of that name"},
+		{[]string{"apply", "--overwrite", "--", "--home=", "--repo=", "--dry-run"}, "--home needs a folder"},
+		{[]string{"apply", "--home", "--"}, "--home needs a folder, and got --, which reads as a flag; write ./-- for a folder of that name"},
+	} {
+		if f.expect(2, c.args...); f.err.String() != "error    "+c.want+"\n" {
+			t.Errorf("%q printed:\n%s", c.args, f.err.String())
+		}
+	}
+	if out := f.expect(0, "apply", "--overwrite", "--home", "--help"); !strings.Contains(out, "Usage:") {
+		t.Errorf("--home as the value of --overwrite, then --help, printed:\n%s", out)
+	}
+	for _, home := range []string{f.home, "--dry-run", "-h", "--version", "--"} {
+		if _, err := os.Stat(state.Open(home).Dir()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a refused command kept state in %s: %v", home, err)
+		}
+	}
+	if _, err := os.Stat(config.MachineFile(f.home)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused init wrote machine.yaml: %v", err)
+	}
+}
+
+func TestAQTRigHomeNamesTheHomeUnlessTheHomeFlagDoes(t *testing.T) {
+	f := setup(t)
+	sandbox, other := t.TempDir(), t.TempDir()
+	f.env["AQT_RIG_HOME"] = sandbox
+	f.expect(0, "--repo", f.repo, "apply")
+	f.expect(0, "--home", other, "--repo", f.repo, "apply")
+	for home, want := range map[string]bool{sandbox: true, other: true, f.home: false} {
+		if _, err := os.Stat(state.Open(home).Dir()); (err == nil) != want {
+			t.Errorf("state in %s: %v, want it there: %v", home, err, want)
+		}
+	}
+	f.env["AQT_RIG_HOME"] = ""
+	f.expect(0, "--repo", f.repo, "apply")
+	if _, err := os.Stat(state.Open(f.home).Dir()); err != nil {
+		t.Errorf("an empty AQT_RIG_HOME did not fall back to the own home: %v", err)
 	}
 }

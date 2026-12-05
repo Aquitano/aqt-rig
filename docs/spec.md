@@ -29,9 +29,9 @@ aqt-rig validate [--json]
 aqt-rig build
 ```
 
-Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH`, `--no-color`.
+Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH` (also `AQT_RIG_HOME`), `--no-color`. A `--repo` or `--home` whose value is empty or starts with `-` is wrong usage, refused before anything else, `--help` and `--version` included, since the parser takes the argument after the flag as its value even when it is another flag, as in `apply --home --dry-run`. A folder whose name starts with `-` is given as `./-x`.
 
-`--home` names the home folder `aqt-rig` works on: `machine.yaml`, the state folder, links. It defaults to the user's own. The scheduled job passes it, because a scheduler cannot set environment variables per job.
+`--home` names the home folder `aqt-rig` works on: `machine.yaml`, the state folder, links. `$AQT_RIG_HOME` names it when `--home` does not, so a sandbox shell sets it once, and an empty one counts as unset. Without either, it is the user's own. The scheduled job passes it, because a scheduler cannot set environment variables per job.
 
 `--version` prints the version, commit and build date a release stamps in. A `go install` of a tag prints the module version, and a build in a checkout prints `dev` with the commit and its commit time.
 
