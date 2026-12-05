@@ -587,8 +587,12 @@ func keepCopy(e Entry) (CopyChange, error) {
 }
 
 // removeCopy removes a copy that still holds its base and forgets the base. A copy that changed
-// since aqt-rig wrote it stays, as the owner's file.
+// since aqt-rig wrote it stays, as the owner's file, and so does a path a folder link now leads
+// into the repo, where the file is the repo's own.
 func removeCopy(e Entry) (kept bool, err error) {
+	if InRepo(e.Path, e.repo) {
+		return true, e.store.RemoveCopyBase(e.Path)
+	}
 	copied, err := os.ReadFile(e.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, e.store.RemoveCopyBase(e.Path)

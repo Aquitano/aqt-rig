@@ -500,6 +500,26 @@ func TestACopyTheProfileDropsIsRemovedUnlessItChanged(t *testing.T) {
 	}
 }
 
+func TestADroppedCopyNeverDeletesAFileInTheRepo(t *testing.T) {
+	links.RefuseFileLinks(t)
+	f := setup(t)
+	store := state.Open(t.TempDir())
+	source := filepath.Join(f.repo, "cfg", "a")
+	f.file(t, source, "a")
+	_, recorded := f.copyRun(t, store, []links.Want{f.want("cfg/a", "cfg/a")}, nil)
+	folder := filepath.Join(f.home, "cfg")
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Make(folder, filepath.Join(f.repo, "cfg")); err != nil {
+		t.Fatal(err)
+	}
+	f.copyRun(t, store, nil, recorded)
+	if !links.Exists(source) {
+		t.Error("removing the dropped copy deleted the repo's file through the linked folder")
+	}
+}
+
 func TestACopyStaysRecordedWhileItsSourceIsGone(t *testing.T) {
 	links.RefuseFileLinks(t)
 	f := setup(t)
