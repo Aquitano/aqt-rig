@@ -124,6 +124,11 @@ func secretConnectCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
 			provider, managed, err := secrets.LoadOnePassword(repo)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -131,11 +136,6 @@ func secretConnectCommand(sys *System, g *globals) *cobra.Command {
 			if !managed {
 				return fail(ExitUsage, errors.New("this repo does not declare the aqt-rig 1Password preset"))
 			}
-			held, err := takeRunLock(sys)
-			if err != nil {
-				return fail(ExitFailed, err)
-			}
-			defer func() { _ = held.Release() }()
 			p := g.printer(sys)
 			tools := secretTools(sys, repo)
 			available, err := installVarlock(cmd.Context(), sys, p, tools, varlockAsk, true)
@@ -183,14 +183,6 @@ func verifyScheduledSecrets(ctx context.Context, sys *System, say apply.Printer,
 	if dryRun {
 		return
 	}
-	provider, managed, err := secrets.LoadOnePassword(repo)
-	if err != nil {
-		say(apply.Warn, "secrets", err.Error())
-		return
-	}
-	if !managed {
-		return
-	}
 	held, err := takeRunLock(sys)
 	if err != nil {
 		if !errors.Is(err, errRunning) {
@@ -199,6 +191,14 @@ func verifyScheduledSecrets(ctx context.Context, sys *System, say apply.Printer,
 		return
 	}
 	defer func() { _ = held.Release() }()
+	provider, managed, err := secrets.LoadOnePassword(repo)
+	if err != nil {
+		say(apply.Warn, "secrets", err.Error())
+		return
+	}
+	if !managed {
+		return
+	}
 	checked, err := secretTools(sys, repo).VerifyScheduledOnePassword(ctx, provider)
 	if err != nil {
 		say(apply.Warn, "secrets", "scheduled 1Password access not verified: "+err.Error())

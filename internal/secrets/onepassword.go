@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -127,7 +128,11 @@ func (t Tools) HasVarlock(ctx context.Context, pinned bool) bool {
 func (t Tools) version(ctx context.Context, tool string) string {
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	env := command.WithEnv(t.Environ, map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false"})
+	withoutToken := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, OnePasswordToken)
+	})
+	env := command.WithEnv(withoutToken, map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false"})
 	out, err := command.Real(t.Repo, t.Getenv, env)(probe, tool, "--version")
 	if err != nil {
 		return ""

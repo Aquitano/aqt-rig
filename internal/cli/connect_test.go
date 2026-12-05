@@ -57,7 +57,10 @@ func (p *setupAnswers) ReadSecret(context.Context, string) (string, error) {
 const fakeVarlock = `package main
 import("encoding/json"; "fmt"; "os"; "strings")
 func main(){
- if len(os.Args)>1 && os.Args[1]=="--version" { fmt.Println("1.25.0"); return }
+ if len(os.Args)>1 && os.Args[1]=="--version" {
+  if _,given:=os.LookupEnv("OP_SERVICE_ACCOUNT_TOKEN"); given { os.Exit(1) }
+  fmt.Println("1.25.0"); return
+ }
  schema,err:=os.ReadFile(".env.schema")
  if err!=nil { os.Exit(1) }
  token:=os.Getenv("OP_SERVICE_ACCOUNT_TOKEN")
