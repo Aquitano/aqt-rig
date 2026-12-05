@@ -119,14 +119,21 @@ func HasExtension(ctx context.Context, repo string) (bool, error) {
 }
 
 // checkedOut is the checkout in repo itself and the commit HEAD is on there, or "" when repo has
-// no .git of its own or its branch no commit yet.
+// no .git of its own or its branch no commit yet. A commit HEAD names that is not in the repo is
+// an error.
 func checkedOut(ctx context.Context, repo string) (git.Repo, string, error) {
 	r, own, err := git.Own(repo)
 	if !own || err != nil {
 		return r, "", readFailed(repo, err)
 	}
 	head, err := r.HeadCommit(ctx)
-	return r, head, readFailed(repo, err)
+	if head == "" || err != nil {
+		return r, "", readFailed(repo, err)
+	}
+	if _, err := r.Resolve(ctx, head); err != nil {
+		return r, "", readFailed(repo, fmt.Errorf("commit %s is not in the repo: %w", head, err))
+	}
+	return r, head, nil
 }
 
 func readFailed(repo string, err error) error {

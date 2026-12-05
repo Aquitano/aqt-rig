@@ -384,6 +384,16 @@ func TestToolsIgnoresAGitCommonDirFromTheEnvironment(t *testing.T) {
 	}
 }
 
+// Git's trace output on standard error does not make a healthy branch look broken.
+func TestToolsReadsAHealthyCheckoutUnderGitTrace(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	t.Setenv("GIT_TRACE", "1")
+	if out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
+		t.Errorf("tools did not read the checkout's extension under GIT_TRACE:\n%s%s", out, f.err.String())
+	}
+}
+
 // What keeps tools from looking for a node, such as a file where the extensions folder goes, is an
 // error, not a missing Node.
 func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {

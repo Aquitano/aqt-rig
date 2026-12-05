@@ -96,13 +96,6 @@ func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, args ...string) ([]byte, error) {
-	stdout, _, err := r.capture(ctx, limit, extra, args...)
-	return stdout, err
-}
-
-// capture is runWith that also returns what git printed on standard error, which holds its
-// warnings when it succeeds.
-func (r Repo) capture(ctx context.Context, limit time.Duration, extra []string, args ...string) ([]byte, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
@@ -116,12 +109,12 @@ func (r Repo) capture(ctx context.Context, limit time.Duration, extra []string, 
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if err == nil {
-		return stdout.Bytes(), stderr.String(), nil
+		return stdout.Bytes(), nil
 	}
 	if ctx.Err() != nil {
 		err = fmt.Errorf("stopped after %s: %w", limit, ctx.Err())
 	}
-	return stdout.Bytes(), stderr.String(), command.NewError("git", args, stderr.String(), err)
+	return stdout.Bytes(), command.NewError("git", args, stderr.String(), err)
 }
 
 func (r Repo) text(ctx context.Context, args ...string) (string, error) {
@@ -253,8 +246,8 @@ func Own(repo string) (Repo, bool, error) {
 }
 
 // HeadCommit is the commit HEAD names, looked up by the exact name of its branch, or "" on a
-// branch with no ref yet. A branch whose commit is missing still names it, and a broken ref is an
-// error.
+// branch with no ref yet. A branch whose commit is missing still names it, and a ref git cannot
+// read is an error.
 func (r Repo) HeadCommit(ctx context.Context) (string, error) {
 	ref, err := r.text(ctx, "symbolic-ref", "-q", "HEAD")
 	if ExitCode(err) == 1 {
@@ -265,21 +258,25 @@ func (r Repo) HeadCommit(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// for-each-ref passes over a broken ref with only a warning, which would make the branch
-	// look unborn.
-	out, warning, err := r.capture(ctx, timeout, nil, "for-each-ref", "--format=%(refname) %(objectname)", ref)
+	out, err := r.text(ctx, "for-each-ref", "--format=%(refname) %(objectname)", ref)
 	if err != nil {
 		return "", err
 	}
-	if warning = strings.TrimSpace(warning); warning != "" {
-		return "", fmt.Errorf("read %s: %s", ref, warning)
-	}
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(out) {
 		if name, commit, ok := strings.Cut(strings.TrimSpace(line), " "); ok && name == ref {
 			return commit, nil
 		}
 	}
-	return "", nil
+	// for-each-ref passes over a broken ref, so only show-ref --exists tells it from no ref. Git
+	// before 2.43 has no --exists and exits 129, and the branch counts as unborn there.
+	_, err = r.run(ctx, "show-ref", "--exists", ref)
+	switch {
+	case err == nil:
+		return "", fmt.Errorf("git cannot read %s", ref)
+	case ExitCode(err) == 2, ExitCode(err) == 129:
+		return "", nil
+	}
+	return "", err
 }
 
 // Branch is the branch HEAD is on, or "" for a detached HEAD.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -124,6 +125,33 @@ func TestAFolderInsideAnotherCheckoutInstallsNoExtensions(t *testing.T) {
 	}
 	if _, err := os.Stat(extensions.Dir(other)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("made %s: %v", extensions.Dir(other), err)
+	}
+}
+
+// A branch whose commit is not in the repo fails the install, whether that commit is installed
+// already or not, and the previous install stays.
+func TestABranchWhoseCommitIsMissingFailsTheInstall(t *testing.T) {
+	for name, installed := range map[string]bool{"installed already": true, "not installed yet": false} {
+		t.Run(name, func(t *testing.T) {
+			repo, store := installedExtension(t)
+			if !installed {
+				store = state.Open(t.TempDir())
+			}
+			before, err := store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit := git(t, repo, "rev-parse", "HEAD")
+			if err := os.Remove(filepath.Join(repo, ".git", "objects", commit[:2], commit[2:])); err != nil {
+				t.Fatal(err)
+			}
+			if err := extensions.Install(context.Background(), store, repo); err == nil || !strings.Contains(err.Error(), commit) {
+				t.Errorf("Install = %v, want an error that names %s", err, commit)
+			}
+			if after, err := store.Load(); err != nil || !reflect.DeepEqual(after.Extensions, before.Extensions) {
+				t.Errorf("the install changed from %+v to %+v, %v", before.Extensions, after.Extensions, err)
+			}
+		})
 	}
 }
 
