@@ -43,7 +43,8 @@ const (
 	TypeScript Format = "ts"
 )
 
-// Runtime is the Node that runs the repo's extensions, which aqt-rig starts through mise exec.
+// Runtime is the Node that runs the repo's extensions, which aqt-rig finds with mise where and
+// starts directly.
 type Runtime struct {
 	// Use is the tool and its version, as mise names them.
 	Use     string        `json:"use"`
@@ -54,7 +55,7 @@ type Runtime struct {
 type InstallPolicy string
 
 const (
-	// InstallAuto lets mise exec install it.
+	// InstallAuto lets aqt-rig install it with mise install.
 	InstallAuto InstallPolicy = "auto"
 	// InstallAsk asks once at a terminal, and acts as InstallNever without one.
 	InstallAsk InstallPolicy = "ask"

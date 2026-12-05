@@ -207,6 +207,29 @@ func TestThePrePushHookBuildsWithoutTheLinksInTheCommit(t *testing.T) {
 	}
 }
 
+// The hook writes only the files the build reads, so one it never reads cannot fail the push, even
+// with a name no folder can hold, and a $rig.tsx, which fails the build, counts as one it reads.
+func TestThePrePushHookWritesOnlyWhatTheBuildReads(t *testing.T) {
+	w := newPushWorld(t)
+	w.apply(w.pc)
+	blob := w.git(w.pc, "hash-object", "-w", "mods/a.conf")
+	// Git for Windows refuses a name that Windows cannot hold unless core.protectNTFS is off.
+	w.git(w.pc, "config", "core.protectNTFS", "false")
+	w.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+blob+",notes/a\nb.md")
+	w.f.write(w.pc, "mods/a.ts", moduleA+"// changed\n")
+	w.git(w.pc, "add", "mods/a.ts")
+	w.git(w.pc, "commit", "-qm", "feat: a module and a note")
+	if !w.push(w.pc) {
+		t.Errorf("a push with a file the build never reads:\n%s", w.lastPush)
+	}
+	w.f.write(w.pc, "mods/$rig.tsx", "export {};\n")
+	w.git(w.pc, "add", "mods/$rig.tsx")
+	w.git(w.pc, "commit", "-qm", "feat: a $rig.tsx")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "mods/$rig.tsx is a file of the repo") {
+		t.Errorf("a push of a $rig.tsx:\n%s", w.lastPush)
+	}
+}
+
 // Sync's push of own skills changes no file the build reads, so it passes without a build, also
 // over a rig.ts that does not build.
 func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {

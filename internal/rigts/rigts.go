@@ -321,7 +321,7 @@ func evaluatedFiles(repo string, files map[string][]byte) error {
 	for file, ran := range files {
 		disk, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
 		if err != nil {
-			return err
+			return fmt.Errorf("read %s again after rig.ts ran: %w", file, err)
 		}
 		if !bytes.Equal(normalize(ran), normalize(disk)) {
 			return fmt.Errorf("%s changed while rig.ts ran; build again", file)
