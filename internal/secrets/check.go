@@ -61,7 +61,8 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 			report.Undeclared = append(report.Undeclared, name)
 		}
 	}
-	if report.Undefined, err = undefined(t.Repo, loaded.Names); err != nil {
+	templateNames := slices.DeleteFunc(slices.Clone(loaded.Names), func(name string) bool { return slices.Contains(loaded.Internal, name) })
+	if report.Undefined, err = undefined(t.Repo, templateNames); err != nil {
 		return Report{}, err
 	}
 	if loaded.Names != nil && len(stored) > 0 {

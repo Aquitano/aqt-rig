@@ -28,6 +28,7 @@ type Loaded struct {
 	Broken map[string]string
 	// Public are the names Varlock reports as not sensitive, whose messages may be shown.
 	Public     []string
+	Internal   []string
 	RootFailed bool
 }
 
@@ -40,6 +41,7 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 	var doc struct {
 		Config map[string]struct {
 			IsSensitive *bool `json:"isSensitive"`
+			IsInternal  bool  `json:"isInternal"`
 		} `json:"config"`
 		Errors struct {
 			Root        []string          `json:"root"`
@@ -55,6 +57,9 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 		RootFailed: len(doc.Errors.Root) > 0,
 	}
 	for _, name := range loaded.Names {
+		if doc.Config[name].IsInternal || name == OnePasswordToken {
+			loaded.Internal = append(loaded.Internal, name)
+		}
 		if sensitive := doc.Config[name].IsSensitive; sensitive != nil && !*sensitive {
 			loaded.Public = append(loaded.Public, name)
 		}
@@ -144,7 +149,7 @@ func (t Tools) checkStored(ctx context.Context, name, value string) error {
 // reserved are names the tools read from their environment, where Validate puts the values.
 func reserved(name string) bool {
 	upper := strings.ToUpper(name)
-	return slices.Contains([]string{"PATH", "PATHEXT", "DO_NOT_TRACK"}, upper) ||
+	return slices.Contains([]string{"PATH", "PATHEXT", "DO_NOT_TRACK", OnePasswordToken}, upper) ||
 		strings.HasPrefix(upper, "SOPS_") || strings.HasPrefix(upper, "VARLOCK_")
 }
 

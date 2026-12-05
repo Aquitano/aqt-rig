@@ -129,17 +129,30 @@ type Tools struct {
 	Getenv  func(string) string
 	Environ []string
 	// hide are variables left out of the tools' environment, and add are variables set in it.
-	hide []string
-	add  map[string]string
+	hide    []string
+	add     map[string]string
+	varlock string
+	token   string
+}
+
+func (t Tools) toolPath() string {
+	return strings.Join(append([]string{t.Getenv("PATH")}, command.ToolDirs(t.Home, t.Getenv)...), string(os.PathListSeparator))
 }
 
 // run returns what the program wrote. Callers decide whether its stderr may be shown.
 // The tools come from PATH first, so the versions a terminal runs win over mise's shims, which
 // fail in a folder that pins no version; the timer's short PATH still finds the shims.
 func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...string) (stdout []byte, stderr string, err error) {
-	path := strings.Join(append([]string{t.Getenv("PATH")}, command.ToolDirs(t.Home, t.Getenv)...), string(os.PathListSeparator))
-	program, ok := command.Find(name, path, t.Getenv)
-	if !ok {
+	path := t.toolPath()
+	program, _ := command.Find(name, path, t.Getenv)
+	var token string
+	if name == "varlock" {
+		program, token, err = t.resolveVarlock(ctx, path, program)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	if program == "" {
 		return nil, "", fmt.Errorf("%s is not on the tool path: %w", name, command.ErrNotFound)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -153,10 +166,12 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = t.Repo
 	set := map[string]string{
-		"PATH":                       path,
-		"SOPS_AGE_KEY_FILE":          KeyFile(t.Home),
-		"VARLOCK_TELEMETRY_DISABLED": "true",
-		"DO_NOT_TRACK":               "1",
+		"PATH":                        path,
+		"SOPS_AGE_KEY_FILE":           KeyFile(t.Home),
+		"VARLOCK_TELEMETRY_DISABLED":  "true",
+		"DO_NOT_TRACK":                "1",
+		"MISE_AUTO_INSTALL":           "false",
+		"MISE_NOT_FOUND_AUTO_INSTALL": "false",
 		// Varlock colours its text when it sees CI, which breaks reading lines such as Description:.
 		"NO_COLOR":    "1",
 		"FORCE_COLOR": "0",
@@ -165,6 +180,9 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 		if !reserved(name) {
 			set[name] = value
 		}
+	}
+	if token != "" && name == "varlock" {
+		set[OnePasswordToken] = token
 	}
 	cmd.Env = command.WithEnv(environ, set)
 	cmd.Stdin = stdin

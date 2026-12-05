@@ -40,7 +40,8 @@ type fixture struct {
 	terminal bool
 	version  string
 	// ctx ends a run as an interrupt does. Without it, nothing interrupts a run.
-	ctx context.Context
+	ctx       context.Context
+	configure func(*cli.System)
 }
 
 func setup(t *testing.T) *fixture {
@@ -101,6 +102,9 @@ func (f *fixture) run(args ...string) int {
 			f.machine.home = home
 			return f.machine.run
 		}
+	}
+	if f.configure != nil {
+		f.configure(&sys)
 	}
 	return cli.Run(cmp.Or(f.ctx, f.t.Context()), args, sys)
 }
