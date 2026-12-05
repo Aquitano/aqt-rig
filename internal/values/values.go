@@ -23,8 +23,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
-// Local is the gitignored file with this machine's own values, which Varlock reads by itself.
-const Local = ".env.local"
+const Local = secrets.Local
 
 // Machine is what this machine's templates render with.
 type Machine struct {

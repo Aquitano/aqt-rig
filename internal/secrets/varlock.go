@@ -62,16 +62,14 @@ func (e UnreadFileError) Error() string {
 	return "varlock could not read " + e.File + "; run varlock load in the repo to see why"
 }
 
-// rootError is why Varlock loaded nothing: the first root message that starts with the name of a
-// file in the repo and a colon names that file, and any other is ErrNoSchema.
-func (t Tools) rootError(messages []string) error {
+// rootError is why Varlock loaded nothing: the first root message that starts with .env.schema
+// or .env.local and a colon names that file, and any other is ErrNoSchema.
+func rootError(messages []string) error {
 	for _, message := range messages {
-		file, _, ok := strings.Cut(message, ":")
-		if !ok || strings.ContainsAny(file, `/\`) {
-			continue
-		}
-		if info, err := os.Stat(filepath.Join(t.Repo, file)); err == nil && info.Mode().IsRegular() {
-			return UnreadFileError{File: file}
+		for _, file := range []string{Schema, Local} {
+			if strings.HasPrefix(message, file+":") {
+				return UnreadFileError{File: file}
+			}
 		}
 	}
 	return ErrNoSchema
@@ -156,7 +154,7 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 		values.Unread = noJSON(stderr, runErr, t.InstallHint(Varlock))
 		return values, nil
 	case len(doc.Errors.Root) > 0:
-		values.Unread = t.rootError(doc.Errors.Root)
+		values.Unread = rootError(doc.Errors.Root)
 		return values, nil
 	}
 	for name, item := range doc.Config {

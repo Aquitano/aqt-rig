@@ -26,7 +26,9 @@ import (
 const (
 	File   = "secrets.sops.json"
 	Schema = ".env.schema"
-	Rules  = ".sops.yaml"
+	// Local is the gitignored file with this machine's own values, which Varlock reads by itself.
+	Local = ".env.local"
+	Rules = ".sops.yaml"
 )
 
 const timeout = 2 * time.Minute

@@ -306,6 +306,14 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 			"a loader that fails", `Loader failed: ` + secret, ".env.schema",
 			"varlock could not load .env.schema; run varlock load in the repo to see why",
 		},
+		{
+			"a Windows path", `C:\\repo\\.env.local: ` + secret, ".env.schema",
+			"varlock could not load .env.schema; run varlock load in the repo to see why",
+		},
+		{
+			"a label that is another repo file", `rig.yaml: ` + secret, ".env.schema",
+			"varlock could not load .env.schema; run varlock load in the repo to see why",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -315,6 +323,7 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 			f.env["PATH"] = bin
 			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 			f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=\"\""+secret+"\"\"\n")
+			f.write(f.repo, "C", "")
 			f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
 			for args, want := range map[string]string{"apply": test.want, "validate": test.file + ": " + test.want} {
 				f.run("--repo", f.repo, args)
