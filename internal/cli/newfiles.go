@@ -83,7 +83,17 @@ func (o newOptions) adjust(build string) error {
 	} else if err := replaceIn(filepath.Join(build, "rig.yaml"), defaultAgentsYM, agentsYAML(o.agentDirs())); err != nil {
 		return err
 	}
-	if o.secrets == secretsNone {
+	switch o.secrets {
+	case secretsSOPS:
+	case secretsOnePassword:
+		provider, err := secrets.OnePasswordReference(o.onePasswordRef)
+		if err != nil {
+			return err
+		}
+		if err := replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, provider.Header()); err != nil {
+			return err
+		}
+	case secretsNone:
 		if err := replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, ""); err != nil {
 			return err
 		}

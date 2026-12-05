@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -123,6 +124,8 @@ func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	env.Getenv = func(name string) string {
 		return map[string]string{"USER": "tester", "PATH": empty, "PATHEXT": os.Getenv("PATHEXT")}[name]
 	}
+	// mise would otherwise find a Varlock this machine installed.
+	env.Environ = command.WithEnv(os.Environ(), map[string]string{"MISE_DATA_DIR": t.TempDir()})
 	report, err := apply.Run(context.Background(), env, apply.Options{})
 	if err != nil {
 		t.Fatal(err)

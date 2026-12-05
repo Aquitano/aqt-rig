@@ -108,10 +108,14 @@ func TestASetValueIsEncryptedAndReadBack(t *testing.T) {
 	if err != nil || loaded.Unread != nil {
 		t.Fatalf("values: %v %v", loaded.Unread, err)
 	}
-	for name, want := range map[string]string{"NPM_AUTH_TOKEN": "npm_fake", "DB_PASSWORD": `fake "quoted" password, long`} {
-		if got := loaded.Items[name]; got.Value != want || !got.Set || !got.Sensitive || got.Problem != "" {
-			t.Errorf("%s: %+v", name, got)
-		}
+	if got := loaded.Items["NPM_AUTH_TOKEN"]; got.Value != "npm_fake" || !got.Set || !got.Sensitive || got.Problem != "" {
+		t.Errorf("NPM_AUTH_TOKEN: %+v", got)
+	}
+	if _, present := loaded.Items["DB_PASSWORD"]; present {
+		t.Error("an internal value reached the template values")
+	}
+	if decrypted, err := tools.Decrypt(ctx); err != nil || decrypted["DB_PASSWORD"] != `fake "quoted" password, long` {
+		t.Fatalf("the internal value was not stored: %v", err)
 	}
 }
 

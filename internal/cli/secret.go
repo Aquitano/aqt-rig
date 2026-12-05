@@ -55,6 +55,7 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 	}
 	set.Flags().BoolVar(&fromStdin, "stdin", false, "read the value from standard input")
 	cmd.AddCommand(
+		secretConnectCommand(sys, g),
 		&cobra.Command{
 			Use:   "key",
 			Short: "Print this machine's public key, and make the key first when there is none",
@@ -147,11 +148,7 @@ func readValue(cmd *cobra.Command, sys *System, name string, fromStdin bool) (st
 	var value string
 	switch {
 	case fromStdin:
-		data, err := io.ReadAll(sys.Stdin)
-		if err != nil {
-			return "", err
-		}
-		value = strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+		return readStdinSecret(sys.Stdin)
 	case sys.Terminal && sys.Prompter != nil:
 		answer, err := sys.Prompter.ReadSecret(cmd.Context(), name+": ")
 		if err != nil {
@@ -161,6 +158,18 @@ func readValue(cmd *cobra.Command, sys *System, name string, fromStdin bool) (st
 	default:
 		return "", errNoTerminal
 	}
+	if value == "" {
+		return "", errNoValue
+	}
+	return value, nil
+}
+
+func readStdinSecret(input io.Reader) (string, error) {
+	data, err := io.ReadAll(input)
+	if err != nil {
+		return "", err
+	}
+	value := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
 	if value == "" {
 		return "", errNoValue
 	}

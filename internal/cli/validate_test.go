@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 )
@@ -100,6 +101,11 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 	getenv := func(name string) string { return f.env[name] }
 	if _, found := command.Find("varlock", strings.Join(command.ToolDirs(f.home, getenv), string(os.PathListSeparator)), getenv); found {
 		t.Skip("varlock is in a folder the tool path always holds")
+	}
+	// mise would otherwise find a Varlock this machine installed.
+	miseData := t.TempDir()
+	f.configure = func(sys *cli.System) {
+		sys.Environ = command.WithEnv(os.Environ(), map[string]string{"MISE_DATA_DIR": miseData})
 	}
 	f.write(f.repo, "base/gitconfig.template", "[user]\n\temail = {{ GIT_EMAIL }}\n")
 	f.run("--repo", f.repo, "validate")

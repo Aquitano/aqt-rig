@@ -8,6 +8,7 @@ import (
 	"charm.land/huh/v2"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
 // askForm is askNew; tests replace it, since they never drive the form.
@@ -51,8 +52,15 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		huh.NewGroup(huh.NewSelect[secretsSource]().Title("Shared secrets").
 			Description("How to handle secrets needed by more than one machine.").Options(
 			huh.NewOption("SOPS (default, encrypted in git)", secretsSOPS),
+			huh.NewOption("1Password (service account on each machine)", secretsOnePassword),
 			huh.NewOption("None (local .env.local per machine)", secretsNone),
 		).Value(&o.secrets)).WithHideFunc(skip("secrets", always)),
+		huh.NewGroup(huh.NewInput().Title("1Password field reference").
+			Description("Copy a Secret Reference for a field this repo may read. Do not paste the field's value.").
+			Placeholder("op://vault/item/field").Value(&o.onePasswordRef).Validate(func(ref string) error {
+			_, err := secrets.OnePasswordReference(ref)
+			return err
+		})).WithHideFunc(skip("onepassword-probe", func() bool { return o.secrets == secretsOnePassword })),
 		huh.NewGroup(huh.NewMultiSelect[string]().Title("Agent skill folders").
 			Description("Folders where aqt-rig links your shared skills.").Options(agentOptions...).
 			Value(&o.agents)).WithHideFunc(skip("agents", always)),

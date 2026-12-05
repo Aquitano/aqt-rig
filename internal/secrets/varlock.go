@@ -101,11 +101,12 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 	t.hide, t.add = hide, vars
 	// Never --agent, which redacts the values, and never Varlock's other output, which shows the
 	// first characters of sensitive ones.
-	out, stderr, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--skip-cache", "--include-internal")
+	out, stderr, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--skip-cache")
 	var doc struct {
 		Config map[string]struct {
 			Value       json.RawMessage `json:"value"`
 			IsSensitive bool            `json:"isSensitive"`
+			IsInternal  bool            `json:"isInternal"`
 		} `json:"config"`
 		Errors struct {
 			Root        []string          `json:"root"`
@@ -127,6 +128,9 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 		return values, nil
 	}
 	for name, item := range doc.Config {
+		if item.IsInternal || name == OnePasswordToken {
+			continue
+		}
 		value := Value{Sensitive: item.IsSensitive, Problem: doc.Errors.ConfigItems[name]}
 		if len(item.Value) > 0 {
 			value.Value, value.Set = text(item.Value), true
