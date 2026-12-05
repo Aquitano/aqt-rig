@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/extensions"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -39,6 +40,12 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 		f.env[name] = os.Getenv(name)
 	}
 	linkNode(t, f.home)
+	// The installers' folders come before PATH on the tool path, so an older Node in one of them,
+	// such as Homebrew's, would run the extensions instead of the one linked above.
+	getenv := func(name string) string { return f.env[name] }
+	if first, _ := command.Find("node", command.ToolPath(f.home, getenv), getenv); filepath.Dir(first) != filepath.Join(f.home, ".local", "bin") {
+		t.Skipf("the tool path finds %s before the Node of PATH; remove it or put a newer Node there", first)
+	}
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
 	for i := 0; i+1 < len(extensions); i += 2 {
