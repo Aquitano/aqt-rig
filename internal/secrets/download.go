@@ -48,6 +48,19 @@ func installHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
 	return "aqt-rig init downloads one when it sets up this checkout"
 }
 
+// MissingHint is how to get a pinned tool that is not on the tool path at all: init's download
+// where there is one, and otherwise another way to put it there.
+func (t Tools) MissingHint(tool Tool) string {
+	return missingHint(tool, t.needs(tool), Downloads(HostOS(), runtime.GOARCH))
+}
+
+func missingHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
+	if hint := installHint(tool, needed, downloads); hint != "" || !needed {
+		return hint
+	}
+	return "aqt-rig has no download of " + string(tool) + " for this machine, so install one on the tool path, for example with mise"
+}
+
 // needs follows the rule init uses to decide which tools to offer.
 func (t Tools) needs(tool Tool) bool {
 	switch tool {

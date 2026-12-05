@@ -115,7 +115,7 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 		return false
 	case errors.Is(why, command.ErrNotFound):
 		r.Unchecked = "varlock is not on the tool path, so the values and the variables templates use went unchecked"
-		if hint := tools.InstallHint(secrets.Varlock); hint != "" {
+		if hint := tools.MissingHint(secrets.Varlock); hint != "" {
 			r.Unchecked += "; " + hint
 		}
 	case errors.Is(why, secrets.ErrNoMiseVersion):

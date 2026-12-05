@@ -206,7 +206,7 @@ func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...st
 	}
 	if program == "" {
 		err := fmt.Errorf("%s is not on the tool path: %w", name, command.ErrNotFound)
-		if hint := t.InstallHint(Tool(name)); hint != "" {
+		if hint := t.MissingHint(Tool(name)); hint != "" {
 			err = fmt.Errorf("%w; %s", err, hint)
 		}
 		return nil, "", err
