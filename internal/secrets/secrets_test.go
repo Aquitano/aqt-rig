@@ -410,6 +410,10 @@ func TestAMiseShimForSopsWithoutAVersionSaysHowToGetOne(t *testing.T) {
 		return os.Getenv(name)
 	}
 	_, err := tools.Decrypt(t.Context())
+	_, downloadable := secrets.Downloads(secrets.HostOS(), runtime.GOARCH)[secrets.Sops]
+	if err == nil || strings.Contains(err.Error(), "aqt-rig init downloads one when it sets up this checkout, or ") != downloadable {
+		t.Errorf("Decrypt with a sops download for this machine %t: %v", downloadable, err)
+	}
 	if err == nil || !strings.Contains(err.Error(), "mise has no version of sops for this folder; ") ||
 		!strings.HasSuffix(err.Error(), "pin a version in a mise file the profile links") || strings.Contains(err.Error(), "Version: 2026") {
 		t.Errorf("Decrypt: %v", err)

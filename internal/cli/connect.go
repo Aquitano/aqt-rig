@@ -149,7 +149,7 @@ func installTools(ctx context.Context, sys *System, p printer, tools secrets.Too
 	case installNever:
 	}
 	if !install {
-		p.line(apply.Warn, "tools", listed+" not found; run aqt-rig init --install-tools=auto to download")
+		p.line(apply.Warn, "tools", listed+" not found; run this init again with --install-tools=auto to download")
 		return append(missing, offered...), nil
 	}
 	for _, tool := range offered {
