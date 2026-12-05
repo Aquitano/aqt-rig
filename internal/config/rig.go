@@ -3,28 +3,27 @@ package config
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v4"
 )
 
-// Rig is the repo-wide rig.yaml. Every key is optional.
+// Rig is the repo-wide rig.yaml: the settings aqt-rig reads before or without a build of rig.ts.
+// Every key is optional.
 type Rig struct {
-	// Config says where the profiles and modules come from: rig.yaml, or rig.ts by way of the
-	// rig.lock.yaml it generates.
-	Config  Format
 	Hooks   HookSettings
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
 	// SkillSource is skills.source: the folder whose folders with a SKILL.md are the shared
-	// skills. It is in rig.yaml in both formats, so the types rig.ts imports can name them.
+	// skills. It is in rig.yaml, so the types rig.ts imports can name them.
 	SkillSource string
 
 	skillSourceLine int
-	prePushLine     int
 }
 
 // HookSettings are the git hooks aqt-rig keeps in the clone.
@@ -32,14 +31,6 @@ type HookSettings struct {
 	// PrePush refuses a push whose rig.ts does not build.
 	PrePush bool
 }
-
-// Format is the language a repo writes its profiles and modules in.
-type Format string
-
-const (
-	YAML       Format = "yaml"
-	TypeScript Format = "ts"
-)
 
 type SyncSettings struct {
 	Branch string
@@ -86,7 +77,6 @@ const (
 // DefaultRig is what a repo without rig.yaml gets.
 func DefaultRig() Rig {
 	return Rig{
-		Config:      YAML,
 		SkillSource: DefaultSkillSource,
 		Sync: SyncSettings{
 			Branch:   "main",
@@ -101,9 +91,16 @@ func DefaultRig() Rig {
 
 const rigFile = "rig.yaml"
 
-// rigKeys are the keys rig.yaml may hold. LoadRig leaves profiles, default and modules to
-// LoadProfiles, so a broken profile stops only what needs a profile.
-var rigKeys = []string{"config", "hooks", "sync", "upgrade", "profiles", "default", "modules", "skills"}
+// rigKeys are the keys rig.yaml may hold.
+var rigKeys = []string{"hooks", "sync", "upgrade", "skills"}
+
+// movedToEntry are keys an earlier rig.yaml held, and where each belongs now.
+var movedToEntry = map[string]string{
+	"config":   "is not read any more, since every repo writes its config in " + EntryFile + "; remove this key",
+	"profiles": "belongs in " + EntryFile + " now: write it in rig({ profiles })",
+	"default":  "belongs in " + EntryFile + " now: write it in rig({ default })",
+	"modules":  "belongs in " + EntryFile + " now: declare each with module() in a file " + EntryFile + " imports",
+}
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
 // missing key.
@@ -121,7 +118,7 @@ func readRig(repo string, list *Errors) Rig {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return DefaultRig()
 	}
-	top, p := readMapping(path, list, rigKeys...)
+	top, p := readOneDocument(path, list)
 	return rigFrom(top, p)
 }
 
@@ -132,7 +129,8 @@ func ParseRig(data []byte) (Rig, error) {
 		return DefaultRig(), nil
 	}
 	var list Errors
-	top, p := parseMapping(rigFile, data, &list, rigKeys...)
+	top, p := parsePlain(rigFile, data, &list)
+	p.oneDocument(data)
 	rig := rigFrom(top, p)
 	if len(list) > 0 {
 		return rig, list
@@ -140,24 +138,20 @@ func ParseRig(data []byte) (Rig, error) {
 	return rig, nil
 }
 
-func rigFrom(top mapping, p problems) Rig {
+func rigFrom(node *yaml.Node, p problems) Rig {
 	rig := DefaultRig()
-	if format, ok := p.in("config").text(top["config"]); ok {
-		rig.Config = Format(format)
-		if rig.Config != YAML && rig.Config != TypeScript {
-			p.in("config").add(top["config"], "%s is neither %s nor %s%s", format, YAML, TypeScript, Suggest(format, []string{string(YAML), string(TypeScript)}))
+	p.writtenOnce(node)
+	if node != nil && node.Kind == yaml.MappingNode {
+		for _, e := range p.pairs(node) {
+			if where, moved := movedToEntry[e.key]; moved {
+				p.in(e.key).add(e.keyNode, "%s", where)
+			}
 		}
 	}
-	if rig.Config == TypeScript {
-		for _, key := range []string{"profiles", "default", "modules"} {
-			if top[key] != nil {
-				p.in(key).add(top[key], "belongs in %s when config is ts", EntryFile)
-			}
-		}
-		for _, e := range p.in("skills").pairs(top["skills"]) {
-			if e.key != "source" {
-				p.in("skills").in(e.key).add(e.keyNode, "belongs in %s when config is ts; rig.yaml holds only skills.source", EntryFile)
-			}
+	top := p.mapping(node, slices.Concat(rigKeys, slices.Collect(maps.Keys(movedToEntry)))...)
+	for _, e := range p.in("skills").pairs(top["skills"]) {
+		if e.key != "source" {
+			p.in("skills").in(e.key).add(e.keyNode, "belongs in %s now: write it in rig({ skills }); rig.yaml holds only skills.source", EntryFile)
 		}
 	}
 	if source, ok := p.in("skills").in("source").text(lookupOrNil(top["skills"], "source")); ok {
@@ -168,7 +162,6 @@ func rigFrom(top mapping, p problems) Rig {
 		if err := node.Decode(&rig.Hooks.PrePush); err != nil {
 			p.in("hooks").in("pre-push").add(node, "%s is neither true nor false", node.Value)
 		}
-		rig.prePushLine = node.Line
 	}
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)

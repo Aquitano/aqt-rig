@@ -56,7 +56,7 @@ func LoadSkills(repo string) (Skills, error) {
 	var list Errors
 	for _, e := range ignored {
 		lockProblem := e.Path == filepath.Join(repo, filepath.FromSlash(LockFile)) && !strings.HasPrefix(e.Message, "is stale")
-		if lockProblem || slices.Contains(profiles.skillProblems, e) {
+		if lockProblem || e.Path == filepath.Join(repo, rigFile) || slices.Contains(profiles.skillProblems, e) {
 			list = append(list, e)
 		}
 	}
@@ -75,11 +75,7 @@ func readSkills(repo string, p problems, node *yaml.Node, rig Rig) (Skills, Erro
 	var list Errors
 	p.list = &list
 	skills := Skills{Source: rig.SkillSource, Requires: map[string]string{}, file: p.path, sourceLine: rig.skillSourceLine}
-	keys := skillKeys
-	if rig.Config == TypeScript {
-		keys = []string{"agents", "requires"}
-	}
-	m := p.mapping(node, keys...)
+	m := p.mapping(node, "agents", "requires")
 	for _, e := range p.in("agents").pairs(m["agents"]) {
 		ap := p.in("agents").in(e.key)
 		fields := ap.mapping(e.value, "dir", "exclude")
@@ -118,7 +114,7 @@ func readSkills(repo string, p problems, node *yaml.Node, rig Rig) (Skills, Erro
 }
 
 // legacy reports a skill-profiles.json with the keys it holds, which belong in skills now.
-func legacy(repo, writtenIn string, list *Errors) {
+func legacy(repo string, list *Errors) {
 	file := filepath.Join(repo, filepath.FromSlash(LegacySkillProfiles))
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
@@ -139,7 +135,7 @@ func legacy(repo, writtenIn string, list *Errors) {
 	if len(agents) > 0 {
 		what = "agents and requires (" + strings.Join(agents, ", ") + ")"
 	}
-	*list = append(*list, &Error{Path: file, Message: fmt.Sprintf("is not read any more; move %s into skills in %s and remove the file", what, writtenIn)})
+	*list = append(*list, &Error{Path: file, Message: fmt.Sprintf("is not read any more; move %s into skills in %s and remove the file", what, EntryFile)})
 }
 
 // SkillNames lists the skills in a folder: the folders in it that hold a regular SKILL.md.

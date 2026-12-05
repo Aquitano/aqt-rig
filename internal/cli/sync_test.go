@@ -211,7 +211,7 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	if err := os.RemoveAll(f.repo); err != nil {
 		t.Fatal(err)
 	}
-	f.expect(0, "new", f.repo, "--config", "ts")
+	f.expect(0, "new", f.repo)
 	f.writeIn(f.repo, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
 	f.committed()
 	out := f.expect(0, "--repo", f.repo, "sync")
@@ -225,7 +225,7 @@ func TestSyncAppliesNoProfileWhenTheRememberedOneCannotBeRead(t *testing.T) {
 	if err := os.RemoveAll(f.repo); err != nil {
 		t.Fatal(err)
 	}
-	f.expect(0, "new", f.repo, "--config", "yaml")
+	f.expect(0, "new", f.repo)
 	f.committed()
 	if err := os.Mkdir(filepath.Join(f.repo, "profile.local"), 0o755); err != nil {
 		t.Fatal(err)

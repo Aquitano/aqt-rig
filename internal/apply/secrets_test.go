@@ -12,6 +12,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -142,9 +143,11 @@ func TestVarlockThatAnAfterLinkStepInstallsRendersTheFirstRun(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write("common/gitconfig.template", "[user]\n  email = {{ GIT_EMAIL }}\n")
-	m.write("common/config.yaml", `generate: {~/.gitconfig: gitconfig.template}
-after-link: [{name: varlock, check: 'test -e "$HOME/installed"', run: ': > "$HOME/installed"'}]
-`)
+	m.setModule(rigtest.Module{
+		Dir:       "common",
+		Generate:  rigtest.Paths{{"~/.gitconfig", "gitconfig.template"}},
+		AfterLink: []rigtest.Step{{Name: "varlock", Check: `test -e "$HOME/installed"`, Run: `: > "$HOME/installed"`}},
+	})
 	empty := t.TempDir()
 	env := m.env("main")
 	env.Getenv = func(name string) string {

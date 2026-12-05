@@ -54,8 +54,9 @@ func LockFile(store state.Store) string {
 }
 
 // Install makes the install match the commit HEAD of repo is on, read from git objects and never
-// from the working tree, and records the commit. A commit whose rig.yaml does not say config: ts,
-// or without extensions, removes the install. A failed install leaves the previous one whole.
+// from the working tree, and records the commit. A commit without extensions removes the
+// install. A commit without rig.yaml, or whose rig.yaml does not load, or a failed install, leaves
+// the previous one whole.
 func Install(ctx context.Context, store state.Store, repo string) error {
 	head := git.Head(ctx, repo)
 	if head == "" {
@@ -69,19 +70,16 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 		return nil
 	}
 	r := git.Repo{Dir: repo}
-	data, _, err := r.Show(ctx, head, "rig.yaml")
-	if err != nil {
+	data, committed, err := r.Show(ctx, head, "rig.yaml")
+	if err != nil || !committed {
 		return err
 	}
-	rig, err := config.ParseRig(data)
-	if err != nil {
+	if _, err := config.ParseRig(data); err != nil {
 		return fmt.Errorf("rig.yaml at %s: %w", head, err)
 	}
-	var entries []git.TreeEntry
-	if rig.Config == config.TypeScript {
-		if entries, err = r.Tree(ctx, head, config.ExtensionsDir); err != nil {
-			return err
-		}
+	entries, err := r.Tree(ctx, head, config.ExtensionsDir)
+	if err != nil {
+		return err
 	}
 	if len(entries) == 0 {
 		return remove(store, st)

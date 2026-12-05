@@ -85,11 +85,6 @@ func (r Result) NeedsOwner() bool {
 	return r.Outcome == Foreign || r.Outcome == Outside
 }
 
-// Wanted says whether rig.yaml asks for the hook: a TypeScript repo that turns hooks.pre-push on.
-func Wanted(rig config.Rig) bool {
-	return rig.Config == config.TypeScript && rig.Hooks.PrePush
-}
-
 // Ensure makes the clone's pre-push hook match want: it writes aqt-rig's hook, or removes it, and
 // leaves a hook someone else wrote alone.
 func Ensure(ctx context.Context, repo string, want bool) (Result, error) {
@@ -262,12 +257,8 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 		return nil
 	}
 	short := local[:min(7, len(local))]
-	rig, err := config.ParseRig(data)
-	if err != nil {
+	if _, err := config.ParseRig(data); err != nil {
 		return fmt.Errorf("refused the push of %s: rig.yaml at %s does not parse: %w", ref, short, err)
-	}
-	if rig.Config != config.TypeScript {
-		return nil
 	}
 	if err := buildAt(ctx, r, local, build); err != nil {
 		return fmt.Errorf("refused the push of %s: %s at %s does not build: %w", ref, config.EntryFile, short, err)

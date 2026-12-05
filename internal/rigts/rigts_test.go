@@ -48,7 +48,7 @@ func buildWithin(ctx context.Context, t *testing.T, body, leak string, extra ...
 	parent := filepath.Join(t.TempDir(), "home folder")
 	root := filepath.Join(parent, "repo")
 	write(t, parent, "outside.ts", "export const outside = 1;\n")
-	write(t, root, "rig.yaml", "config: ts\n")
+	write(t, root, "rig.yaml", "")
 	write(t, root, "base/rig.ts", "import { module } from \"../.rig/aqt-rig.ts\";\n\nexport const base = module(import.meta, { link: { \"~/.a\": \"a\" } });\n")
 	write(t, root, "base/a", "")
 	if leak == "" {
@@ -345,7 +345,7 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "repo")
 	outside := filepath.Join(parent, "outside")
-	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "rig.yaml", "")
 	if err := os.MkdirAll(outside, 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestTypeScriptReportsEachMistake(t *testing.T) {
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
 		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc on testdata/mistakes")
 	}
-	if _, err := rigts.WriteHelper(t.Context(), filepath.Join("..", "..", "examples", "config-repo-ts")); err != nil {
+	if _, err := rigts.WriteHelper(t.Context(), filepath.Join("..", "..", "examples", "config-repo")); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join("testdata", "mistakes")

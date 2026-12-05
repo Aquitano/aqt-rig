@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
 
 const evaluated = `{"profiles":{"win":{"os":"windows","include":["base/rig.ts#base"],"vars":{"FLAG":"yes","N":600000}},
@@ -24,11 +25,11 @@ const evaluated = `{"profiles":{"win":{"os":"windows","include":["base/rig.ts#ba
 
 const baseRig = "import { module } from \"../.rig/aqt-rig.ts\";\n\nexport const base = module(import.meta, {});\n\nexport const extra = module(import.meta, {});\n"
 
-// tsRepo writes a TypeScript repo whose rig.lock.yaml is fresh.
+// tsRepo writes a repo whose rig.lock.yaml is fresh.
 func tsRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	write(t, root, "rig.yaml", "config: ts\n")
+	write(t, root, "rig.yaml", "")
 	write(t, root, "rig.ts", "export default rig({});\n")
 	write(t, root, "base/rig.ts", baseRig)
 	write(t, root, "base/a", "")
@@ -121,7 +122,7 @@ modules:
 	}
 }
 
-func TestAFreshLockFileLoadsLikeRigYAML(t *testing.T) {
+func TestAFreshLockFileLoads(t *testing.T) {
 	root := tsRepo(t)
 	if s := lockState(t, root); s.State != config.LockFresh {
 		t.Fatalf("state = %s (%s)", s.State, s.Why)
@@ -139,15 +140,6 @@ func TestAFreshLockFileLoadsLikeRigYAML(t *testing.T) {
 	}
 	if !reflect.DeepEqual(plan.Install, []config.Step{{Name: "one", Run: "echo one\necho two", Dir: filepath.Join(root, "base")}}) {
 		t.Errorf("install = %v", plan.Install)
-	}
-}
-
-func TestATypeScriptRepoWithoutAProfileForThisOSNamesRigTS(t *testing.T) {
-	root := tsRepo(t)
-	_, err := config.Load(root, "", config.Mac)
-	want := filepath.Join(root, "rig.ts") + ": no profile is for mac; the profiles are:\n  lin  linux\n  win  windows\nadd a profile for mac under profiles in rig.ts"
-	if err == nil || err.Error() != want {
-		t.Errorf("error = %v\nwant %s", err, want)
 	}
 }
 
@@ -230,28 +222,26 @@ func TestAProblemInAModuleIsOnTheLineThatExportsIt(t *testing.T) {
 	}
 }
 
-func TestOnlyConfigTSInRigYAMLMakesARepoTypeScript(t *testing.T) {
-	root := repo(t)
-	write(t, root, "rig.ts", "an unrelated file\n")
-	if _, err := config.Load(root, "dev", config.Linux); err != nil {
-		t.Errorf("a YAML repo with an unrelated rig.ts: %v", err)
-	}
-	write(t, root, "rig.yaml", "config: ts\n"+rigProfiles)
-	if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), "profiles: belongs in rig.ts when config is ts") {
-		t.Errorf("LoadRig = %v", err)
-	}
-}
-
-func TestRigYAMLMayDeclareModulesInline(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "files/a", "")
-	write(t, root, "rig.yaml", "modules:\n  shell: {dir: files, link: {~/.a: a}}\nprofiles:\n  lin: {os: linux, include: [shell]}\n")
-	plan, err := config.Load(root, "lin", config.Linux)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(plan.Links, []config.Link{{"~/.a", "files/a"}}) {
-		t.Errorf("links = %v", plan.Links)
+// What an earlier rig.yaml held besides its settings belongs in rig.ts, and each key says so.
+func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
+	root := tsRepo(t)
+	for text, problem := range map[string]string{
+		"config: ts\n":                     "config: is not read any more, since every repo writes its config in rig.ts; remove this key",
+		"profiles: {lin: {os: linux}}\n":   "profiles: belongs in rig.ts now: write it in rig({ profiles })",
+		"default: {linux: lin}\n":          "default: belongs in rig.ts now: write it in rig({ default })",
+		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: declare each with module() in a file rig.ts imports",
+		"skills: {agents: {claude: {}}}\n": "skills: agents: belongs in rig.ts now: write it in rig({ skills }); rig.yaml holds only skills.source",
+		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
+		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",
+		"sync: {}\n---\nprofiles: {}\n":    "a second YAML document, which rig.yaml does not take",
+	} {
+		write(t, root, "rig.yaml", text)
+		if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("%q: LoadRig = %v, want %s", text, err, problem)
+		}
+		if _, err := config.ParseRig([]byte(text)); err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("%q: ParseRig = %v, want %s", text, err, problem)
+		}
 	}
 }
 
@@ -318,7 +308,10 @@ func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 	if err != nil || len(settings.Agents) != 0 || settings.Source != config.DefaultSkillSource {
 		t.Errorf("without a skills block: %+v %v", settings, err)
 	}
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    opencode: {dir: ~/.config/opencode/skills}\n    claude: {exclude: [pdf-*]}\n  requires: {review: gh}\n")
+	withSkills(t, root, rigtest.Skills{
+		Agents:   map[string]rigtest.Agent{"opencode": {Dir: "~/.config/opencode/skills"}, "claude": {Exclude: []string{"pdf-*"}}},
+		Requires: map[string]string{"review": "gh"},
+	})
 	settings, err = config.LoadSkills(root)
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +328,7 @@ func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 
 func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
 	root := repo(t)
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    shared: {dir: ~/../shared}\n")
+	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"shared": {Dir: "~/../shared"}}})
 	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "~/../shared is not in the home folder") {
 		t.Errorf("LoadSkills = %v", err)
 	}
@@ -343,7 +336,7 @@ func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
 
 func TestAMalformedExcludePatternIsAProblem(t *testing.T) {
 	root := repo(t)
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    claude: {exclude: ['review[']}\n")
+	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"review["}}}})
 	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "review[ is not a glob pattern") {
 		t.Errorf("LoadSkills = %v", err)
 	}
@@ -362,7 +355,7 @@ func TestTheLockFileKeepsASkillsBlockTheLoaderMustReject(t *testing.T) {
 
 func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
 	root := repo(t)
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/skills}\n    b: {dir: ~/skills/inner}\n    c: {dir: ~/skills/}\n")
+	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/skills"}, "b": {Dir: "~/skills/inner"}, "c": {Dir: "~/skills/"}}})
 	_, err := config.LoadSkills(root)
 	if err == nil || !strings.Contains(err.Error(), "b: ~/skills/inner overlaps ~/skills of agent a") {
 		t.Errorf("LoadSkills = %v", err)
@@ -383,7 +376,8 @@ func TestALeftoverSkillProfilesFileFailsOnlyTheSkills(t *testing.T) {
 func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
 	root := repo(t)
 	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
-	write(t, root, "rig.yaml", rigProfiles+"sync: {commit: [shared]}\nskills:\n  source: shared/skills\n  agents: {claude: {}}\n")
+	write(t, root, "rig.yaml", "sync: {commit: [shared]}\nskills:\n  source: shared/skills\n")
+	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}})
 	_, list := config.Check(root)
 	if !slices.ContainsFunc(list, func(e *config.Error) bool {
 		return strings.HasSuffix(e.Error(), "skills: source: shared/skills is not one of the sync.commit folders (shared), where sync looks for skills")
@@ -392,24 +386,16 @@ func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
 	}
 }
 
-func TestATypeScriptRepoKeepsOnlyTheSkillSourceInRigYAML(t *testing.T) {
-	root := tsRepo(t)
-	write(t, root, "rig.yaml", "config: ts\nskills:\n  source: common/agents/skills\n  agents: {claude: {}}\n")
-	if _, err := config.LoadRig(root); err == nil || !strings.Contains(err.Error(), "skills: agents: belongs in rig.ts when config is ts; rig.yaml holds only skills.source") {
-		t.Errorf("LoadRig = %v", err)
-	}
-}
-
 func TestAgentFoldersThatDifferOnlyInCaseOverlapWhereCaseIsIgnored(t *testing.T) {
 	root := repo(t)
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/Skills}\n    b: {dir: ~/skills/inner}\n")
+	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Skills"}, "b": {Dir: "~/skills/inner"}}})
 	_, err := config.LoadSkills(root)
 	ignoresCase := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
 		t.Errorf("LoadSkills = %v", err)
 	}
 	// The two small sigmas and the capital one are one letter to such a file system.
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  agents:\n    a: {dir: ~/Σ}\n    b: {dir: ~/ς/inner}\n")
+	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Σ"}, "b": {Dir: "~/ς/inner"}}})
 	_, err = config.LoadSkills(root)
 	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
 		t.Errorf("LoadSkills with sigmas = %v", err)
@@ -419,11 +405,11 @@ func TestAgentFoldersThatDifferOnlyInCaseOverlapWhereCaseIsIgnored(t *testing.T)
 func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
 	root := repo(t)
 	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n")
+	write(t, root, "rig.yaml", "skills:\n  source: shared/skills\n")
 	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "source: shared/skills is not one of the sync.commit folders") {
 		t.Errorf("LoadSkills without agents = %v", err)
 	}
-	write(t, root, "rig.yaml", rigProfiles+"skills:\n  source: shared/skills\n  agents: {claude: {}}\n")
+	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}})
 	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
 		t.Errorf("LoadSkills with an agent = %v", err)
 	}
@@ -487,20 +473,6 @@ func TestALockFileAtTheRootIsAProblemThatSaysToRemoveIt(t *testing.T) {
 	want := filepath.Join(root, "rig.lock.yaml") + ": is not read, since each machine builds .rig/rig.lock.yaml itself; remove it with git rm rig.lock.yaml, then commit"
 	if problems := problemsOf(root); !slices.Contains(problems, want) {
 		t.Errorf("problems: %q", problems)
-	}
-}
-
-func TestThePrePushHookNeedsTypeScript(t *testing.T) {
-	root := tsRepo(t)
-	want := filepath.Join(root, "rig.yaml") + ":2: hooks: pre-push: checks that rig.ts builds, so it needs config: ts"
-	for text, problem := range map[string]bool{
-		"config: ts\nhooks: {pre-push: true}\n":                 false,
-		"config: yaml\nhooks: {pre-push: true}\n" + rigProfiles: true,
-	} {
-		write(t, root, "rig.yaml", text)
-		if got := slices.Contains(problemsOf(root), want); got != problem {
-			t.Errorf("%q: problem %v, want %v: %q", text, got, problem, problemsOf(root))
-		}
 	}
 }
 

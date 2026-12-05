@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
-// pushWorld is a TypeScript repo with hooks.pre-push on, in a bare remote and two clones, and a
+// pushWorld is a repo with hooks.pre-push on, in a bare remote and two clones, and a
 // PATH that holds git and this test binary as aqt-rig, and no other aqt-rig.
 type pushWorld struct {
 	t        *testing.T
@@ -77,7 +77,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 	w.pc, w.mac = filepath.Join(base, "pc"), filepath.Join(base, "mac")
 	w.git(base, "init", "-q", "--bare", "-b", "main", remote)
 	w.git(base, "clone", "-q", remote, w.pc)
-	f.write(w.pc, "rig.yaml", "config: ts\nhooks: {pre-push: true}\nsync: {quiet: 0s}\n")
+	f.write(w.pc, "rig.yaml", "hooks: {pre-push: true}\nsync: {quiet: 0s}\n")
 	f.write(w.pc, ".gitignore", ".rig/\n")
 	f.write(w.pc, "rig.ts", fmt.Sprintf(`import { rig } from "./$rig.ts";
 import { a } from "./mods/a.ts";
@@ -178,11 +178,11 @@ func TestThePrePushHookBuildsThePushedCommitNotTheWorkingTree(t *testing.T) {
 	}
 }
 
-// A rig.yaml that does not parse could hide config: ts, so it refuses the push.
+// A rig.yaml that does not parse stops every machine that pulls it, so the hook refuses the push.
 func TestThePrePushHookRefusesARigYAMLThatDoesNotParse(t *testing.T) {
 	w := newPushWorld(t)
 	w.apply(w.pc)
-	w.f.write(w.pc, "rig.yaml", "config: [ts\n")
+	w.f.write(w.pc, "rig.yaml", "sync: [\n")
 	w.commit(w.pc, "chore: a rig.yaml that does not parse")
 	if w.push(w.pc) || !strings.Contains(w.lastPush, "rig.yaml at") || !strings.Contains(w.lastPush, "does not parse") {
 		t.Errorf("a push of a rig.yaml that does not parse:\n%s", w.lastPush)
@@ -269,13 +269,13 @@ func TestAnOwnersPrePushHookStaysAndTurningTheSettingOffRemovesOnlyOurs(t *testi
 	if mustRead(t, filepath.Join(w.mac, ".git", "hooks", "pre-push")) != own {
 		t.Error("apply changed the owner's hook")
 	}
-	w.f.write(w.mac, "rig.yaml", "config: ts\nsync: {quiet: 0s}\n")
+	w.f.write(w.mac, "rig.yaml", "sync: {quiet: 0s}\n")
 	w.apply(w.mac)
 	if mustRead(t, filepath.Join(w.mac, ".git", "hooks", "pre-push")) != own {
 		t.Error("turning the setting off removed the owner's hook")
 	}
 	w.apply(w.pc)
-	w.f.write(w.pc, "rig.yaml", "config: ts\nsync: {quiet: 0s}\n")
+	w.f.write(w.pc, "rig.yaml", "sync: {quiet: 0s}\n")
 	if out := w.apply(w.pc); !strings.Contains(out, "removed aqt-rig's") {
 		t.Errorf("turning the setting off:\n%s", out)
 	}

@@ -13,8 +13,8 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/template"
 )
 
-// folderConfig is one folder's config.yaml.
-type folderConfig struct {
+// part is one module of a plan.
+type part struct {
 	path      string
 	dir       string
 	prefix    string
@@ -25,8 +25,8 @@ type folderConfig struct {
 	afterLink []Step
 }
 
-// entry is a target in the home folder and the file it comes from: as config.yaml writes it,
-// as an absolute path, and the line that names it.
+// entry is a target in the home folder and the file it comes from: as the module writes it, as an
+// absolute path, and the line that names it.
 type entry struct {
 	target  string
 	written string
@@ -34,32 +34,20 @@ type entry struct {
 	line    int
 }
 
-// part reads what a profile includes: a module declared inline, else a folder's config.yaml.
-func (profiles Profiles) part(repo, name string, list *Errors) folderConfig {
-	if m, ok := profiles.modules[name]; ok {
-		p := problems{path: m.file, prefix: "module " + name + ": ", list: list}
-		return readPart(p.mapping(m.node, moduleKeys...), p, m.file, m.dir)
-	}
-	return readFolder(repo, name, list)
-}
-
-func readFolder(repo, folder string, list *Errors) folderConfig {
-	dir := filepath.Join(repo, filepath.FromSlash(folder))
-	file := filepath.Join(dir, configFile)
-	part, p := readMapping(file, list, "clean", "link", "generate", "install", "after-link")
-	return readPart(part, p, file, dir)
-}
-
-func readPart(part mapping, p problems, file, dir string) folderConfig {
-	return folderConfig{
-		path:      file,
-		dir:       dir,
+// part reads a module of the lock file.
+func (profiles Profiles) part(name string, list *Errors) part {
+	m := profiles.modules[name]
+	p := problems{path: m.file, prefix: "module " + name + ": ", list: list}
+	fields := p.mapping(m.node, moduleKeys...)
+	return part{
+		path:      m.file,
+		dir:       m.dir,
 		prefix:    p.prefix,
-		clean:     p.in("clean").texts(part["clean"]),
-		links:     readEntries(p.in("link"), part["link"], dir),
-		templates: readEntries(p.in("generate"), part["generate"], dir),
-		install:   readSteps(p.in("install"), part["install"], dir),
-		afterLink: readSteps(p.in("after-link"), part["after-link"], dir),
+		clean:     p.in("clean").texts(fields["clean"]),
+		links:     readEntries(p.in("link"), fields["link"], m.dir),
+		templates: readEntries(p.in("generate"), fields["generate"], m.dir),
+		install:   readSteps(p.in("install"), fields["install"], m.dir),
+		afterLink: readSteps(p.in("after-link"), fields["after-link"], m.dir),
 	}
 }
 
@@ -153,37 +141,32 @@ func siblings(base, written string) []string {
 	return names
 }
 
-// Check reads rig.yaml, every profile, and once each the config.yaml of every folder a profile
-// includes. It returns the plan of each profile whose OS is known, and every problem it found,
-// link sources and templates that do not exist and templates that do not parse included.
+// Check reads rig.yaml, every profile, and once each every module a profile includes. It returns
+// the plan of each profile whose OS is known, and every problem it found, link sources and
+// templates that do not exist and templates that do not parse included.
 func Check(repo string) (map[string]Plan, Errors) {
 	var list Errors
-	rig := readRig(repo, &list)
 	profiles := readProfiles(repo, &list)
 	lockProblem := slices.ContainsFunc(list, func(e *Error) bool { return e.Path == filepath.Join(repo, filepath.FromSlash(LockFile)) })
 	switch {
 	case !HasRig(repo):
 		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Message: "does not exist, and every config repository has one at its root"})
 	case len(profiles.Named) == 0 && !lockProblem:
-		list = append(list, &Error{Path: filepath.Join(repo, profiles.File), Message: "declares no profile; add one under profiles in " + profiles.File})
+		list = append(list, &Error{Path: filepath.Join(repo, EntryFile), Message: "declares no profile; add one under profiles in " + EntryFile})
 	}
-	folders := map[string]folderConfig{}
+	modules := map[string]part{}
 	plans := map[string]Plan{}
 	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
 		profile := profiles.Named[name]
 		b := newBuilder(repo, &list, name, profile)
-		for _, folder := range profile.Include {
-			f, read := folders[folder]
+		for _, module := range profile.Include {
+			m, read := modules[module]
 			if !read {
-				_, isModule := profiles.modules[folder]
-				if !isModule && !isFile(filepath.Join(repo, filepath.FromSlash(folder), configFile)) {
-					continue
-				}
-				f = profiles.part(repo, folder, &list)
-				checkSources(f, &list)
-				folders[folder] = f
+				m = profiles.part(module, &list)
+				checkSources(m, &list)
+				modules[module] = m
 			}
-			b.add(f)
+			b.add(m)
 		}
 		b.checkNesting()
 		if profile.OS != "" {
@@ -193,17 +176,11 @@ func Check(repo string) (map[string]Plan, Errors) {
 	checkSkills(profiles.Skills, plans, &list)
 	list = append(list, profiles.leftover...)
 	checkMachinesFile(repo, profiles, !lockProblem, &list)
-	if rig.Config == TypeScript {
-		checkRootLock(repo, &list)
-	}
-	checkExtensionsFolder(repo, rig, &list)
-	if rig.Hooks.PrePush && rig.Config != TypeScript {
-		list = append(list, &Error{Path: filepath.Join(repo, rigFile), Line: rig.prePushLine, Message: "hooks: pre-push: checks that " + EntryFile + " builds, so it needs config: ts"})
-	}
+	checkRootLock(repo, &list)
 	return plans, list
 }
 
-func checkSources(f folderConfig, list *Errors) {
+func checkSources(f part, list *Errors) {
 	p := problems{path: f.path, prefix: f.prefix, list: list}
 	dir := f.dir
 	for _, link := range f.links {

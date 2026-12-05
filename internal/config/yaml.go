@@ -73,13 +73,8 @@ func (p problems) at(line int, format string, args ...any) {
 	*p.list = append(*p.list, &Error{Path: p.path, Line: line, Message: p.prefix + fmt.Sprintf(format, args...)})
 }
 
-// readFile reads a YAML file with its anchors and merge keys resolved. It is nil for an empty
-// file, or one that cannot be read or parsed, which it adds to the problems.
-func readFile(path string, list *Errors) (*yaml.Node, problems) {
-	return resolveAnchors(readPlain(path, list))
-}
-
-// readPlain reads a YAML file as it is written, with its anchors and merge keys left alone.
+// readPlain reads a YAML file as it is written. It is nil for an empty file, or one that cannot
+// be read or parsed, which it adds to the problems.
 func readPlain(path string, list *Errors) (*yaml.Node, problems) {
 	p := problems{path: path, list: list}
 	data, err := readSource(path)
@@ -94,9 +89,14 @@ func readPlain(path string, list *Errors) (*yaml.Node, problems) {
 	return parsePlain(path, data, list)
 }
 
-// parseFile parses data, read from path, with its anchors and merge keys resolved.
-func parseFile(path string, data []byte, list *Errors) (*yaml.Node, problems) {
-	return resolveAnchors(parsePlain(path, data, list))
+// readOneDocument is readPlain of a file that takes one YAML document, with a second one added to
+// the problems.
+func readOneDocument(path string, list *Errors) (*yaml.Node, problems) {
+	top, p := readPlain(path, list)
+	if data, err := readSource(path); err == nil {
+		p.oneDocument(data)
+	}
+	return top, p
 }
 
 func parsePlain(path string, data []byte, list *Errors) (*yaml.Node, problems) {
@@ -117,41 +117,18 @@ func parsePlain(path string, data []byte, list *Errors) (*yaml.Node, problems) {
 	return doc.Content[0], p
 }
 
-func resolveAnchors(node *yaml.Node, p problems) (*yaml.Node, problems) {
-	if node == nil {
-		return nil, p
-	}
-	top, failure := expand(node)
-	if failure != nil {
-		p.at(failure.line, "%s", failure.message)
-		return nil, p
-	}
-	return top, p
-}
-
 type mapping map[string]*yaml.Node
 
-// readMapping reads a YAML file whose top level is a mapping with only the allowed keys and keys
-// that start with x-, which may hold anchors for the others. An empty file is an empty mapping.
-func readMapping(path string, list *Errors, allowed ...string) (mapping, problems) {
-	top, p := readFile(path, list)
-	return topMapping(top, p, allowed)
-}
-
-// parseMapping is readMapping of bytes already read from path.
+// parseMapping reads data, read from path, as a mapping with only the allowed keys. Empty data is
+// an empty mapping.
 func parseMapping(path string, data []byte, list *Errors, allowed ...string) (mapping, problems) {
-	top, p := parseFile(path, data, list)
+	top, p := parsePlain(path, data, list)
 	return topMapping(top, p, allowed)
 }
 
 func topMapping(top *yaml.Node, p problems, allowed []string) (mapping, problems) {
 	if top == nil {
 		return mapping{}, p
-	}
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		if key := top.Content[i].Value; strings.HasPrefix(key, "x-") {
-			allowed = append(allowed, key)
-		}
 	}
 	return p.mapping(top, allowed...), p
 }

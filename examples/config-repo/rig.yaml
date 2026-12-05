@@ -1,16 +1,9 @@
-# Each profile picks an OS and the folders it includes, in order.
-profiles:
-  lin: {os: linux, include: [base]}
-  mac: {os: mac, include: [base]}
-  win: {os: windows, include: [base]}
-# The profile a machine uses until aqt-rig init --profile picks another.
-default: {linux: lin, mac: mac, windows: win}
-# Each agent gets a link per skill in common/agents/skills, in ~/.<agent>/skills unless dir says
-# otherwise. exclude leaves skills out by pattern; requires names a command a skill needs.
-skills:
-  agents:
-    claude: {}
-    agents: {}
+# The settings aqt-rig reads without building rig.ts. The profiles, modules and skills are in
+# rig.ts, which aqt-rig builds on each machine into .rig/rig.lock.yaml.
+
+# A git hook that refuses a push whose rig.ts does not build.
+hooks:
+  pre-push: true
 
 # Every key below and its default. A repository without them gets these values.
 sync:
