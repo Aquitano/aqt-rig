@@ -28,13 +28,16 @@ func TestTheInstallHintNamesInitOnlyWhereInitDownloadsTheTool(t *testing.T) {
 
 func TestAMissingToolWithoutADownloadSaysToInstallItAnotherWay(t *testing.T) {
 	downloads := Downloads("windows", "arm64")
-	if got := missingHint(Varlock, true, downloads); !strings.Contains(got, "no download of varlock for this machine") || !strings.Contains(got, "with mise") {
+	if got := missingHint(Varlock, true, false, downloads); !strings.Contains(got, "no download of varlock for this machine") || !strings.Contains(got, "with mise") {
 		t.Errorf("varlock on windows arm64: %q", got)
 	}
-	if got := missingHint(Sops, true, downloads); got != "aqt-rig init downloads one when it sets up this checkout" {
+	if got := missingHint(Sops, true, false, downloads); got != "aqt-rig init downloads one when it sets up this checkout" {
 		t.Errorf("sops on windows arm64: %q", got)
 	}
-	if got := missingHint(Varlock, false, downloads); got != "" {
+	if got := missingHint(Varlock, false, false, downloads); got != "" {
 		t.Errorf("varlock for a repo that does not need it: %q", got)
+	}
+	if got := missingHint(Varlock, true, true, downloads); !strings.Contains(got, "put varlock "+varlockVersion+" itself on the tool path") || strings.Contains(got, "with mise") {
+		t.Errorf("varlock for a 1Password repo on windows arm64: %q", got)
 	}
 }

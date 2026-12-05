@@ -51,14 +51,19 @@ func installHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
 // MissingHint is how to get a pinned tool that is not on the tool path at all: init's download
 // where there is one, and otherwise another way to put it there.
 func (t Tools) MissingHint(tool Tool) string {
-	return missingHint(tool, t.needs(tool), Downloads(HostOS(), runtime.GOARCH))
+	_, managed, _ := LoadOnePassword(t.Repo)
+	return missingHint(tool, t.needs(tool), managed, Downloads(HostOS(), runtime.GOARCH))
 }
 
-func missingHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
-	if hint := installHint(tool, needed, downloads); hint != "" || !needed {
+func missingHint(tool Tool, needed, onePassword bool, downloads map[Tool]Asset) string {
+	switch hint := installHint(tool, needed, downloads); {
+	case hint != "" || !needed:
 		return hint
+	case tool == Varlock && onePassword:
+		return "aqt-rig has no download of varlock for this machine, so put varlock " + varlockVersion + " itself on the tool path; the 1Password preset passes over a mise shim and any other version"
+	default:
+		return "aqt-rig has no download of " + string(tool) + " for this machine, so install one on the tool path, for example with mise"
 	}
-	return "aqt-rig has no download of " + string(tool) + " for this machine, so install one on the tool path, for example with mise"
 }
 
 // needs follows the rule init uses to decide which tools to offer.
