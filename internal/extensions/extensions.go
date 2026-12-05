@@ -316,6 +316,10 @@ const (
 	downloadNode = "aqt-rig tools downloads one for this checkout"
 )
 
+// ErrNoNode is why Node found no node that runs .ts files, as opposed to an error that kept it
+// from looking.
+var ErrNoNode = errors.New(needNode)
+
 // nodeVersion is a Node version as node --version prints it: major, minor and patch.
 type nodeVersion [3]int
 
@@ -367,7 +371,7 @@ func (env Env) Node(ctx context.Context) (string, error) {
 func (env Env) pathNode(ctx context.Context, dir string) (string, error) {
 	onPath, ok := command.Find("node", env.Path, env.Getenv)
 	if !ok {
-		return "", errors.New(needNode + "; found none")
+		return "", fmt.Errorf("%w; found none", ErrNoNode)
 	}
 	// A relative folder on the tool path finds a node relative to this folder, not to the
 	// extension folders node starts in.
@@ -389,11 +393,11 @@ func (env Env) runsTypeScript(ctx context.Context, dir, program string) error {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := command.Exec(limited, cmd); err != nil {
-		return fmt.Errorf("%s: %w", needNode, command.NewError(program, []string{"--version"}, stderr.String(), err))
+		return fmt.Errorf("%w: %w", ErrNoNode, command.NewError(program, []string{"--version"}, stderr.String(), err))
 	}
 	found := strings.TrimSpace(stdout.String())
 	if version, ok := parseNodeVersion(found); !ok || !version.runsTypeScript() {
-		return fmt.Errorf("%s; found %s at %s", needNode, found, program)
+		return fmt.Errorf("%w; found %s at %s", ErrNoNode, found, program)
 	}
 	return nil
 }

@@ -76,6 +76,8 @@ type Repo struct {
 	Dir string
 	// env is added to every command's environment.
 	env []string
+	// own drops the variables of the environment that point git at another repository.
+	own bool
 }
 
 // Scratch is a copy of r whose commands write new objects into dir and read the checkout's
@@ -98,7 +100,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
 	inherited := os.Environ()
-	if ctx.Value(scaffold{}) != nil {
+	if r.own || ctx.Value(scaffold{}) != nil {
 		inherited = withoutRepoLocation(inherited)
 	}
 	cmd.Env = append(append(append(inherited, quietEnv...), r.env...), extra...)
@@ -228,34 +230,19 @@ func Head(ctx context.Context, repo string) string {
 }
 
 // Own is the checkout in repo itself, or false when repo has no .git. Its commands read the git
-// dir that .git names and never one of a checkout around repo, and they fetch no object a partial
-// clone left out, so reading changes nothing.
+// dir that .git is or names, never one of a checkout around repo or one the environment points
+// at, and they fetch no object a partial clone left out, so reading changes nothing.
 func Own(repo string) (Repo, bool, error) {
 	dot := filepath.Join(repo, ".git")
-	if _, err := os.Lstat(dot); errors.Is(err, fs.ErrNotExist) {
+	_, err := os.Lstat(dot)
+	if errors.Is(err, fs.ErrNotExist) {
 		return Repo{}, false, nil
 	}
-	info, err := os.Stat(dot)
 	if err != nil {
 		return Repo{}, false, err
 	}
-	dir := dot
-	if !info.IsDir() {
-		text, err := os.ReadFile(dot)
-		if err != nil {
-			return Repo{}, false, err
-		}
-		target, found := strings.CutPrefix(strings.TrimSpace(string(text)), "gitdir: ")
-		if !found {
-			return Repo{}, false, fmt.Errorf("%s names no git dir", dot)
-		}
-		dir = target
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(repo, dir)
-		}
-	}
-	env := []string{"GIT_DIR=" + dir, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
-	return Repo{Dir: repo, env: env}, true, nil
+	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
+	return Repo{Dir: repo, env: env, own: true}, true, nil
 }
 
 // HeadCommit is the commit HEAD names, looked up by the exact name of its branch, or "" on a
@@ -585,8 +572,8 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 }
 
 // repoLocation are the variables `git rev-parse --local-env-vars` lists. Each one can point a
-// command at another repository, so Init and the commands in a Scaffold remove them, in any case
-// since Windows ignores it.
+// command at another repository, so Init, Own and the commands in a Scaffold remove them, in any
+// case since Windows ignores it.
 var repoLocation = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
 	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",

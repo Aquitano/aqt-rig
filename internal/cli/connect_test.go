@@ -358,13 +358,63 @@ func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
 // does not stand in for it.
 func TestToolsReadsHeadByItsExactBranch(t *testing.T) {
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
-	f.configure = func(sys *cli.System) {
-		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
-	}
+	offerNode(f)
 	f.git(f.repo, "update-ref", "refs/tags/refs/heads/future", "HEAD")
 	f.git(f.repo, "symbolic-ref", "HEAD", "refs/heads/future")
 	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "every tool the repo needs") {
 		t.Errorf("tools read the tag for a branch with no commit:\n%s", out)
+	}
+}
+
+// The checkout's own git dir wins over GIT_COMMON_DIR in the environment, which would read
+// another checkout's branches and objects.
+func TestToolsIgnoresAGitCommonDirFromTheEnvironment(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	other := t.TempDir()
+	f.git(other, "init", "-q", "-b", "main")
+	f.git(other, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "no extension")
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
+	if out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
+		t.Errorf("tools did not read the checkout's own extension:\n%s%s", out, f.err.String())
+	}
+}
+
+// What keeps tools from looking for a node, such as a file where the extensions folder goes, is an
+// error, not a missing Node.
+func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	f.write(filepath.Join(f.home, ".local", "state", "aqt-rig"), "extensions", "a file\n")
+	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
+	if strings.Contains(out, secrets.Node.String()+" not found") || !strings.Contains(f.err.String(), "extensions") {
+		t.Errorf("tools took the folder error for a missing Node:\n%s%s", out, f.err.String())
+	}
+}
+
+// git takes a gitdir that starts at the drive's root, as Windows tools write it, and so does tools.
+func TestToolsFollowsAGitfileWithADriveRootedGitdir(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a path rooted at the drive is a Windows path")
+	}
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	offerNode(f)
+	worktree := filepath.Join(t.TempDir(), "worktree")
+	f.git(f.repo, "worktree", "add", "-q", worktree)
+	gitdir := gitOutput(f, worktree, "rev-parse", "--absolute-git-dir")
+	if filepath.VolumeName(gitdir) != filepath.VolumeName(worktree) {
+		t.Skip("the worktree and its git dir are on different drives")
+	}
+	f.write(worktree, ".git", "gitdir: "+filepath.ToSlash(strings.TrimPrefix(gitdir, filepath.VolumeName(gitdir)))+"\n")
+	if out := f.expect(1, "--repo", worktree, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
+		t.Errorf("tools did not read the worktree's extension:\n%s%s", out, f.err.String())
+	}
+}
+
+// offerNode gives Node a download for this machine, so tools names it when the repo needs it.
+func offerNode(f *fixture) {
+	f.configure = func(sys *cli.System) {
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
 	}
 }
 
@@ -391,9 +441,7 @@ func gitAtLeast(version string, major, minor int) bool {
 // A config folder without its own .git has no extensions, even inside a checkout that has some.
 func TestToolsTakesNoExtensionsFromAParentCheckout(t *testing.T) {
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
-	f.configure = func(sys *cli.System) {
-		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
-	}
+	offerNode(f)
 	inner := filepath.Join(f.repo, "inner")
 	f.write(inner, "rig.yaml", "")
 	if out := f.expect(0, "--repo", inner, "tools", "--install-tools=never"); !strings.Contains(out, "every tool the repo needs") {

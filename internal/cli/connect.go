@@ -88,7 +88,10 @@ func needsNode(ctx context.Context, sys *System, repo string) (bool, error) {
 		return false, err
 	}
 	_, err = extensionEnv(sys, state.Open(sys.Home), repo).Node(ctx)
-	return err != nil, nil
+	if errors.Is(err, extensions.ErrNoNode) && ctx.Err() == nil {
+		return true, nil
+	}
+	return false, err
 }
 
 func offerOnePassword(ctx context.Context, sys *System, p printer, tools secrets.Tools, provider secrets.OnePassword) error {
