@@ -19,7 +19,6 @@ import (
 // a terminal the form asks for the rest.
 type newOptions struct {
 	format         config.Format
-	install        config.InstallPolicy
 	secrets        secretsSource
 	onePasswordRef string
 	// agents get the shared skills, as names of agentChoices.
@@ -51,7 +50,7 @@ var agentChoices = []agentChoice{
 
 func defaultNewOptions(release string) newOptions {
 	return newOptions{
-		format: config.TypeScript, install: config.InstallAuto, secrets: secretsSOPS,
+		format: config.TypeScript, secrets: secretsSOPS,
 		agents: []string{"claude", "agents"}, prePush: true, release: release,
 	}
 }
@@ -68,9 +67,9 @@ func releaseVersion(described string) string {
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
-	format, install, secrets, onePasswordRef string
-	agents                                   []string
-	prePush, workflow, yes                   bool
+	format, secrets, onePasswordRef string
+	agents                          []string
+	prePush, workflow, yes          bool
 }
 
 func newCommand(sys *System, g *globals) *cobra.Command {
@@ -111,7 +110,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			} else if cmd.Flags().Changed("onepassword-probe") {
 				return fail(ExitUsage, errors.New("--onepassword-probe is for --secrets 1password"))
 			}
-			branch, err := writeExample(cmd.Context(), dir, o, runtimeFor(cmd.Context(), sys))
+			branch, err := writeExample(cmd.Context(), dir, o, runtimeFor(sys))
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -125,7 +124,6 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&f.format, "config", "", "write the profiles in ts or yaml (default ts)")
-	flags.StringVar(&f.install, "runtime-install", "", "for ts: may mise install the Node extensions run with, auto, ask or never (default auto)")
 	flags.StringVar(&f.secrets, "secrets", "", "where shared secrets come from, sops, 1password or none (default sops)")
 	flags.StringVar(&f.onePasswordRef, "onepassword-probe", "", "existing op://vault/item/field to check when connecting; never a secret value")
 	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents, opencode and codex (default claude,agents)")
@@ -141,9 +139,6 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 	given := cmd.Flags().Changed
 	if err := choose(&o.format, f.format, config.TypeScript, config.YAML); err != nil {
 		return o, fmt.Errorf("--config: %w", err)
-	}
-	if err := choose(&o.install, f.install, config.InstallAuto, config.InstallAsk, config.InstallNever); err != nil {
-		return o, fmt.Errorf("--runtime-install: %w", err)
 	}
 	if err := choose(&o.secrets, f.secrets, secretsSOPS, secretsOnePassword, secretsNone); err != nil {
 		return o, fmt.Errorf("--secrets: %w", err)
@@ -164,10 +159,8 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 
 // together refuses flags that do not go with the other choices.
 func (o newOptions) together(given func(flag string) bool) error {
-	for _, flag := range []string{"runtime-install", "pre-push"} {
-		if given(flag) && o.format != config.TypeScript {
-			return fmt.Errorf("--%s is for --config ts", flag)
-		}
+	if given("pre-push") && o.format != config.TypeScript {
+		return errors.New("--pre-push is for --config ts")
 	}
 	if o.workflow && o.release == "" {
 		return errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")

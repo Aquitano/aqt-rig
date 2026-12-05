@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,9 +54,8 @@ func LockFile(store state.Store) string {
 }
 
 // Install makes the install match the commit HEAD of repo is on, read from git objects and never
-// from the working tree, and records the commit and the runtime its rig.yaml names. A commit whose
-// rig.yaml does not say config: ts, or without extensions, removes the install. A failed install
-// leaves the previous one whole.
+// from the working tree, and records the commit. A commit whose rig.yaml does not say config: ts,
+// or without extensions, removes the install. A failed install leaves the previous one whole.
 func Install(ctx context.Context, store state.Store, repo string) error {
 	head := git.Head(ctx, repo)
 	if head == "" {
@@ -89,7 +91,7 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 		return fmt.Errorf("install the extensions of %s: %w", head, err)
 	}
 	err = store.Update(func(st *state.State) {
-		installed := &state.Extensions{Commit: head, Folder: folder, Runtime: rig.Runtime}
+		installed := &state.Extensions{Commit: head, Folder: folder}
 		if st.Extensions != nil {
 			installed.Failed = st.Extensions.Failed
 		}
@@ -176,9 +178,11 @@ func removeOthers(dir, folder string) error {
 
 // Env is what extensions run with.
 type Env struct {
-	Store   state.Store
-	Home    string
-	Repo    string
+	Store state.Store
+	Home  string
+	Repo  string
+	// Path is the tool path, where node is found and which extensions get as PATH.
+	Path    string
 	Getenv  func(string) string
 	Environ []string
 	Stdout  io.Writer
@@ -188,8 +192,6 @@ type Env struct {
 	// Status is what status --json prints, which an extension reads on standard input.
 	Status []byte
 	Now    func() time.Time
-	// Node finds the node program of a runtime, after installing it when the runtime allows.
-	Node func(context.Context, config.Runtime) (string, error)
 }
 
 var (
@@ -214,7 +216,7 @@ func Run(ctx context.Context, env Env) ([]state.ExtensionFailure, error) {
 	}
 	var failed []state.ExtensionFailure
 	if len(names) > 0 {
-		node, nodeErr := env.Node(ctx, installed.Runtime)
+		node, nodeErr := env.node(ctx, dir)
 		for _, event := range env.Events {
 			for _, name := range names {
 				err := nodeErr
@@ -263,12 +265,7 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 	var stderr bytes.Buffer
 	cmd.Stdout = env.Stdout
 	cmd.Stderr = io.MultiWriter(env.Stderr, &stderr)
-	cmd.Env = command.WithEnv(env.Environ, map[string]string{
-		"PATH":        command.ToolPath(env.Home, env.Getenv),
-		"HOME":        env.Home,
-		"DOTFILES":    env.Repo,
-		EventVariable: string(event),
-	})
+	cmd.Env = env.variables(map[string]string{EventVariable: string(event)})
 	err := command.Exec(limited, cmd)
 	switch {
 	case err == nil:
@@ -282,6 +279,72 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 		return fmt.Errorf("%w: %s", err, why)
 	}
 	return err
+}
+
+const needNode = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path"
+
+// nodeVersion is a Node version as node --version prints it: major, minor and patch.
+type nodeVersion [3]int
+
+func (v nodeVersion) runsTypeScript() bool {
+	if v[0] == 23 {
+		return v[1] >= 6
+	}
+	return slices.Compare(v[:], []int{22, 18, 0}) >= 0
+}
+
+func parseNodeVersion(text string) (nodeVersion, bool) {
+	fields := strings.Split(strings.TrimPrefix(text, "v"), ".")
+	var v nodeVersion
+	if len(fields) != len(v) {
+		return v, false
+	}
+	for i, field := range fields {
+		n, err := strconv.Atoi(field)
+		if err != nil {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+// node finds node on the tool path and checks that it runs .ts files. It asks for the version
+// in the install folder, with the variables extensions get, so a version manager's shim answers
+// for the node the extensions will run.
+func (env Env) node(ctx context.Context, dir string) (string, error) {
+	onPath, ok := command.Find("node", env.Path, env.Getenv)
+	if !ok {
+		return "", errors.New(needNode + "; found none")
+	}
+	// A relative folder on the tool path finds a node relative to this folder, not to the
+	// extension folders node starts in.
+	program, err := filepath.Abs(onPath)
+	if err != nil {
+		return "", err
+	}
+	limited, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(limited, program, "--version")
+	cmd.Dir = dir
+	cmd.Env = env.variables(nil)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := command.Exec(limited, cmd); err != nil {
+		return "", fmt.Errorf("%s: %w", needNode, command.NewError(program, []string{"--version"}, stderr.String(), err))
+	}
+	found := strings.TrimSpace(stdout.String())
+	if version, ok := parseNodeVersion(found); !ok || !version.runsTypeScript() {
+		return "", fmt.Errorf("%s; found %s at %s", needNode, found, program)
+	}
+	return program, nil
+}
+
+// variables are the environment node runs with, with set added.
+func (env Env) variables(set map[string]string) []string {
+	all := map[string]string{"PATH": env.Path, "HOME": env.Home, "DOTFILES": env.Repo}
+	maps.Copy(all, set)
+	return command.WithEnv(env.Environ, all)
 }
 
 // lastMessage is why Node stopped: the last line that is not indented, a lone } or Node's version.

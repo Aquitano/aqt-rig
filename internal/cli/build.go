@@ -31,7 +31,7 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 			}
 			defer func() { _ = held.Release() }()
 			prepareClone(cmd.Context(), p, repo)
-			changed, err := runtimeFor(cmd.Context(), sys).Build(cmd.Context(), repo)
+			changed, err := runtimeFor(sys).Build(cmd.Context(), repo)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -45,12 +45,8 @@ func buildCommand(sys *System, g *globals) *cobra.Command {
 	}
 }
 
-func runtimeFor(ctx context.Context, sys *System) rigts.Runtime {
-	rt := rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
-	if sys.Terminal && sys.Prompter != nil {
-		rt.Ask = func(question string) (bool, error) { return sys.Prompter.Confirm(ctx, question) }
-	}
-	return rt
+func runtimeFor(sys *System) rigts.Runtime {
+	return rigts.Runtime{Home: sys.Home, Stderr: sys.Stderr}
 }
 
 // builtMachine is g.machine after building the lock file again when a TypeScript repo's is not
@@ -87,7 +83,7 @@ func rebuild(ctx context.Context, sys *System, p printer, repo string, write boo
 		return stop, err
 	}
 	why := config.LockFile + " is " + string(status.State) + " (" + status.Why + ")"
-	rt := runtimeFor(ctx, sys)
+	rt := runtimeFor(sys)
 	if !write {
 		built, err := rt.Evaluate(ctx, repo)
 		if err != nil {

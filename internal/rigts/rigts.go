@@ -1,7 +1,7 @@
 // Package rigts turns a repo's rig.ts into its lock file. It runs rig.ts in a JavaScript engine
 // built into aqt-rig, in a child process of its own, where only the files of the repo can be
 // imported and nothing reads the clock, the environment or the network. Every other command
-// reads the lock file. It also finds the Node that extensions run with, through mise.
+// reads the lock file.
 package rigts
 
 import (
@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,22 +20,17 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
-// Timeout bounds each run of rig.ts, and each run of mise.
+// Timeout bounds each run of rig.ts.
 const Timeout = 3 * time.Minute
 
-// Runtime runs rig.ts, and finds the Node that extensions run with through mise.
+// Runtime runs rig.ts.
 type Runtime struct {
-	Home    string
-	Getenv  func(string) string
-	Environ []string
-	// Stderr receives what rig.ts prints, and what mise prints while it installs Node.
+	Home string
+	// Stderr receives what rig.ts prints.
 	Stderr io.Writer
-	// Ask asks a yes or no question. It is nil without a terminal.
-	Ask func(question string) (bool, error)
 }
 
 // ErrNotTypeScript is a repo whose rig.yaml does not say config: ts.
@@ -119,114 +113,6 @@ func writeIfChanged(path string, data []byte) (bool, error) {
 		return false, errors.Join(fmt.Errorf("write %s: %w", path, err), os.Remove(temp.Name()))
 	}
 	return true, nil
-}
-
-// node runs one pinned version of Node through mise exec.
-type node struct {
-	rt         Runtime
-	mise       string
-	use        string
-	env        []string
-	mayInstall bool
-}
-
-// prepare finds mise, and asks whether to install a runtime that is missing.
-func (rt Runtime) prepare(ctx context.Context, want config.Runtime) (node, error) {
-	tool, _, _ := strings.Cut(want.Use, "@")
-	if tool != "node" {
-		return node{}, fmt.Errorf("rig.yaml: runtime: use: %s is not supported; aqt-rig runs extensions with node, such as %s", want.Use, config.DefaultRuntime)
-	}
-	path := command.ToolPath(rt.Home, rt.Getenv)
-	mise, ok := command.Find("mise", path, rt.Getenv)
-	if !ok {
-		return node{}, errors.New("aqt-rig runs extensions with node through mise, and mise is not on the tool path; install mise from https://mise.jdx.dev")
-	}
-	n := node{rt: rt, mise: mise, use: want.Use, env: command.WithEnv(rt.Environ, map[string]string{"PATH": path, "NO_COLOR": "1", "MISE_QUIET": "1"})}
-	if want.Install == config.InstallAuto {
-		n.mayInstall = true
-		return n, nil
-	}
-	installed, err := n.installed(ctx)
-	if err != nil || installed {
-		return n, err
-	}
-	yes := false
-	if want.Install == config.InstallAsk && rt.Ask != nil {
-		if yes, err = rt.Ask(fmt.Sprintf("Extensions run with %s, which is not installed. Install it with mise?", want.Use)); err != nil {
-			return node{}, err
-		}
-	}
-	if !yes {
-		return node{}, notInstalled(want.Use)
-	}
-	n.mayInstall = true
-	return n, nil
-}
-
-// NodeBinary is the path of the node program of the runtime want names, as mise where finds it,
-// after mise installs it when want allows. Extensions run it directly: mise exec would fall back
-// to the node on PATH when the version is missing.
-func (rt Runtime) NodeBinary(ctx context.Context, want config.Runtime) (string, error) {
-	n, err := rt.prepare(ctx, want)
-	if err != nil {
-		return "", err
-	}
-	out, err := n.call(ctx, nil, "where", n.use)
-	if command.Exited(err) {
-		if !n.mayInstall {
-			return "", notInstalled(n.use)
-		}
-		if _, err := n.call(ctx, rt.Stderr, "install", n.use); err != nil {
-			return "", err
-		}
-		out, err = n.call(ctx, nil, "where", n.use)
-	}
-	if err != nil {
-		return "", err
-	}
-	dir := strings.TrimSpace(string(out))
-	if runtime.GOOS == "windows" {
-		return filepath.Join(dir, "node.exe"), nil
-	}
-	return filepath.Join(dir, "bin", "node"), nil
-}
-
-func notInstalled(use string) error {
-	return fmt.Errorf("%s is not installed; run mise install %s, or set runtime: install: auto in rig.yaml", use, use)
-}
-
-func (n node) installed(ctx context.Context) (bool, error) {
-	_, err := n.call(ctx, nil, "where", n.use)
-	if command.Exited(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// call runs mise from the home folder, or the temporary folder when the home folder does not
-// exist yet, so a mise.toml in the repo plays no part.
-func (n node) call(ctx context.Context, stderr io.Writer, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, n.mise, args...)
-	cmd.Dir = n.rt.Home
-	if info, err := os.Stat(cmd.Dir); err != nil || !info.IsDir() {
-		cmd.Dir = os.TempDir()
-	}
-	cmd.Env = n.env
-	var stdout, captured bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &captured
-	if stderr != nil {
-		cmd.Stderr = io.MultiWriter(&captured, stderr)
-	}
-	if err := command.Exec(ctx, cmd); err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("mise %s: stopped after %s", strings.Join(args, " "), Timeout)
-		}
-		return stdout.Bytes(), command.NewError("mise", args, captured.String(), err)
-	}
-	return stdout.Bytes(), nil
 }
 
 // relative shortens the paths and file URLs of the repo in text to slash paths relative to it,

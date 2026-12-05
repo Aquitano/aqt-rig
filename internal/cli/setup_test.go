@@ -495,11 +495,7 @@ func TestNewFillsTheEmptyFolderItRunsIn(t *testing.T) {
 func TestNewWritesATypeScriptRepoThatAppliesWithoutARuntime(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--runtime-install", "never", "--secrets", "none")
-	rig, err := os.ReadFile(filepath.Join(dir, "rig.yaml"))
-	if err != nil || !strings.Contains(string(rig), "install: never") {
-		t.Errorf("rig.yaml: %s %v", rig, err)
-	}
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
 	if schema, err := os.ReadFile(filepath.Join(dir, ".env.schema")); err != nil || strings.Contains(string(schema), "@setValuesBulk") {
 		t.Errorf(".env.schema: %s %v", schema, err)
 	}

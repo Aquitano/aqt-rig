@@ -109,12 +109,8 @@ func (o newOptions) adjust(build string) error {
 }
 
 func (o newOptions) adjustTypeScript(build string) error {
-	rigYAML := filepath.Join(build, "rig.yaml")
-	if err := replaceIn(rigYAML, "install: auto", "install: "+string(o.install)); err != nil {
-		return err
-	}
 	if !o.prePush {
-		if err := replaceIn(rigYAML, "pre-push: true", "pre-push: false"); err != nil {
+		if err := replaceIn(filepath.Join(build, "rig.yaml"), "pre-push: true", "pre-push: false"); err != nil {
 			return err
 		}
 	}

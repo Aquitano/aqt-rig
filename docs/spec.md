@@ -15,7 +15,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>] [--config ts|yaml] [--runtime-install auto|ask|never] [--secrets sops|1password|none]
+aqt-rig new [<dir>] [--config ts|yaml] [--secrets sops|1password|none]
             [--onepassword-probe REF] [--agents claude,agents,opencode,codex] [--pre-push=false] [--workflow] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer] [--install-varlock ask|auto|never]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
@@ -141,10 +141,10 @@ A problem in a config file names the file and the line, as in `rig.yaml:12: prof
 
 ## The config in TypeScript
 
-TypeScript is the default format, and an authoring layer only: `aqt-rig build` runs it once and writes the lock file, `.rig/rig.lock.yaml`, which git ignores and each machine builds for itself, and every other command reads that file with the same loader and rules as YAML. No command but `build`, and the commands below that rebuild a lock file that is not fresh, runs rig.ts, and aqt-rig runs it itself, so no machine needs Node or mise to build or apply (see Building and keeping it deterministic). Extensions are programs of their own, which run with Node after `sync`, `apply` and `upgrade` when the repo has any (see Extensions).
+TypeScript is the default format, and an authoring layer only: `aqt-rig build` runs it once and writes the lock file, `.rig/rig.lock.yaml`, which git ignores and each machine builds for itself, and every other command reads that file with the same loader and rules as YAML. No command but `build`, and the commands below that rebuild a lock file that is not fresh, runs rig.ts, and aqt-rig runs it itself, so no machine needs Node or mise to build or apply (see Building and keeping it deterministic). Extensions are programs of their own, which run with the `node` on the tool path after `sync`, `apply` and `upgrade` when the repo has any (see Extensions).
 
 ```
-rig.yaml           config: ts, hooks, sync, upgrade, the runtime of extensions; no profiles, default or modules
+rig.yaml           config: ts, hooks, sync, upgrade; no profiles, default or modules
 rig.ts             export default rig({profiles, default, skills}); imports the modules
 <any>/<file>.ts    import { module } from "./$rig.ts";
                    export const name = module(import.meta, {use, install, link, generate, clean, afterLink})
@@ -162,10 +162,7 @@ extensions/<name>/index.ts  an extension, which runs on machines after sync, app
 ```yaml
 # rig.yaml
 config: ts
-runtime: {use: node@26.14.0, install: auto}   # the Node extensions run with; auto, ask or never
 ```
-
-`runtime` matters only to extensions (see Extensions): `aqt-rig build` does not use it.
 
 `sync` and `upgrade` stay in `rig.yaml`, because sync reads them before and after it pulls, and `status --brief` reads them at every login; neither may depend on rig.ts.
 
@@ -361,19 +358,17 @@ It asks these questions at a terminal, in this order, each one only when its fla
 | Question | Flag | Default | Asked when |
 |---|---|---|---|
 | Config format: TypeScript or YAML | `--config ts\|yaml` | `ts` | always |
-| May mise install the Node extensions run with | `--runtime-install auto\|ask\|never` | `auto` | TypeScript |
 | Where shared secrets come from: SOPS, 1Password or nowhere | `--secrets sops\|1password\|none` | `sops` | always |
 | Existing 1Password field to test a connection with | `--onepassword-probe REF` | no default | 1Password |
 | Which agents get the shared skills | `--agents claude,agents,opencode,codex` | `claude,agents` | always |
 | A pre-push hook that refuses a push whose rig.ts does not build | `--pre-push=true\|false` | `true` | TypeScript |
 | A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
 
-Without a terminal no question is asked and the flags and defaults decide; `--yes` does the same at a terminal. The form is drawn with `huh`, which draws its menu even when standard input is not a terminal, so `new` checks for a terminal itself, as every other question does. A flag that is not for the chosen format, such as `--runtime-install` with `--config yaml`, is wrong usage, also when the form chose that format: `new` checks the flags again after the form and writes nothing.
+Without a terminal no question is asked and the flags and defaults decide; `--yes` does the same at a terminal. The form is drawn with `huh`, which draws its menu even when standard input is not a terminal, so `new` checks for a terminal itself, as every other question does. A flag that is not for the chosen format, such as `--pre-push` with `--config yaml`, is wrong usage, also when the form chose that format: `new` checks the flags again after the form and writes nothing.
 
 What each answer writes:
 
 - `ts` writes `examples/config-repo-ts`, `yaml` writes `examples/config-repo`. For `ts`, `new` then builds `.rig/rig.lock.yaml` from the `rig.ts` it wrote, so the new repo validates and applies at once.
-- `runtime.install` is written into `rig.yaml`.
 - `none` leaves the `@setValuesBulk` header out of `.env.schema`.
 - `1password` replaces that header with the pinned Varlock 1Password plugin and a first-line `# aqt-rig: 1password op://vault/item/field` comment. The reference is to an existing field a service account should be able to read, not the value of the field. The preset does not write a token or a secret. Add `NAME=op("op://vault/item/field")` to the schema for each value a template needs.
 - The agents are the `skills.agents` block of `rig.ts` or `rig.yaml`: `claude` and `agents` in their default folders, `opencode` with `dir: ~/.config/opencode/skills`, and `codex` with `dir: ~/.codex/skills`. No agent leaves the block empty, so no skill is linked.
@@ -536,8 +531,9 @@ if (event === "upgrade") {
 `.rig/aqt-rig.ts` gives `type Event = "sync" | "apply" | "upgrade"`, the `Status` type of what `status --json` prints, and `readEvent()`, which reads the status from standard input and the event from `AQT_RIG_EVENT`. `Status` is generated from the Go types in `internal/status`: their fields and json names, a closed string type as the union of its constants, a pointer, slice or map as `| null`, since Go writes an empty one as `null`, and an `omitempty` field as optional. A test fails when the committed type and the generated one differ. The `tsconfig.json` that `new` writes includes `extensions/**/*.ts`, so `tsc --noEmit` checks extensions too. A YAML repo has no extensions: an `extensions/` folder there is a `validate` problem and is otherwise ignored.
 
 - Checkout: extensions belong to the checkout a report describes (see Report): the one `machine.yaml` remembers. A command that works on another repo neither installs nor runs any, since a machine has one install. A remembered checkout that lost its `rig.yaml` installs nothing and runs what is installed.
-- Install: after every run that is not a dry run, when the commit the checkout is on differs from the installed one, aqt-rig installs that commit's `extensions/` tree, read from git objects and never from the working tree, into a new folder `~/.local/state/aqt-rig/extensions/<commit>-<n>/`, with a fresh `.rig/aqt-rig.ts` beside it. The install keeps the repo's layout, `extensions/<name>/index.ts` and `.rig/aqt-rig.ts`, so relative imports resolve as in an editor. It records the commit and the runtime that commit's `rig.yaml` names (`runtime.use` and `runtime.install`) in the state. It writes a temporary folder and renames it into place, then records it, then removes older installs, so a run that is cut off leaves the previous install whole. A commit without `extensions/`, or whose `rig.yaml` does not say `config: ts`, removes the install. An install holding another aqt-rig's helper is installed again. An entry that is not a file, such as a link or a submodule, fails the install, and the previous install runs.
-- Run: before the report, aqt-rig runs each installed extension in name order with the recorded runtime. A sync the timer started that also upgraded runs them twice, for `sync` and then for `upgrade`, so an extension that waits for `upgrade` sees every upgrade. `mise where <runtime>` finds it. When it is missing, `runtime.install: auto` lets aqt-rig run `mise install <runtime>`, `ask` asks at a terminal, and `never`, or `ask` without a terminal, fails every extension with `<runtime> is not installed`. It never uses `mise exec`, which falls back to the `node` on `PATH` without a word. It runs `<runtime dir>/bin/node --disable-warning=ExperimentalWarning index.ts` (on Windows `<runtime dir>/node.exe`) in the extension's installed folder, with the status JSON on standard input, collected as `status` collects it after the run, with the minute a report's collecting gets; the environment of `aqt-rig` with `AQT_RIG_EVENT` set to the event, `DOTFILES` to the repo, `HOME` to the home folder and `PATH` to the extended tool path; its output on aqt-rig's; and a 2 minute limit that ends its whole process tree.
+- Install: after every run that is not a dry run, when the commit the checkout is on differs from the installed one, aqt-rig installs that commit's `extensions/` tree, read from git objects and never from the working tree, into a new folder `~/.local/state/aqt-rig/extensions/<commit>-<n>/`, with a fresh `.rig/aqt-rig.ts` beside it. The install keeps the repo's layout, `extensions/<name>/index.ts` and `.rig/aqt-rig.ts`, so relative imports resolve as in an editor. It records the commit in the state. It writes a temporary folder and renames it into place, then records it, then removes older installs, so a run that is cut off leaves the previous install whole. A commit without `extensions/`, or whose `rig.yaml` does not say `config: ts`, removes the install. An install holding another aqt-rig's helper is installed again. An entry that is not a file, such as a link or a submodule, fails the install, and the previous install runs.
+- Node: extensions run with the first `node` on the extended tool path, the one install steps get. aqt-rig installs no Node and pins no version. Before the first extension of a run, it runs `node --version` once, in the install's folder with the environment extensions get, so a version manager's shim answers as it does for the install. A version file inside one extension's folder is not consulted by that check. Node runs a `.ts` file without a flag from 22.18.0 on Node 22 and from 23.6.0 on Node 23, so when `node` is missing, its `--version` fails, or it is older than those, every extension fails with one reason that names the minimum and what was found: `extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found none`, or `...; found v20.11.0 at /usr/local/bin/node`.
+- Run: before the report, aqt-rig runs each installed extension in name order. A sync the timer started that also upgraded runs them twice, for `sync` and then for `upgrade`, so an extension that waits for `upgrade` sees every upgrade. It runs `node --disable-warning=ExperimentalWarning index.ts` in the extension's installed folder, with the status JSON on standard input, collected as `status` collects it after the run, with the minute a report's collecting gets; the environment of `aqt-rig` with `AQT_RIG_EVENT` set to the event, `DOTFILES` to the repo, `HOME` to the home folder and `PATH` to the extended tool path; its output on aqt-rig's; and a 2 minute limit that ends its whole process tree.
 - Extensions run in every state: after a blocked sync, a config that does not load, and uncommitted config edits, since the installed copy does not depend on the working tree. A dry run and a run that found another run's lock held run none.
 - At a terminal an interrupt (Ctrl+C, or a stop request such as SIGTERM) stops the extensions, so Ctrl+C never waits out their limit. It ends the whole tree of the extension that runs, and no extension starts after it, for any event of the run. An interrupt that came before the extensions also installs nothing, and none of those already installed starts. The extension it stopped fails with `stopped by an interrupt`, and each one that did not start with `interrupted before it started`. The report still goes out and carries them. Without a terminal an interrupt does not reach the extensions: those of an interrupted run install and run as after any other run, each within its limit, and see how it ended.
 - One run at a time installs and runs extensions, under `~/.local/state/aqt-rig/extensions.lock`, so no run removes an install that another run's extension is running from. A run holds it until its report is sent, so the report carries its own extensions' failures. A run that finds it held skips the extensions, says so in one line, and still reports. It is a lock of its own because extensions run after the run lock is released, so an extension may start an `aqt-rig` command; that command runs no extensions and never takes this lock.

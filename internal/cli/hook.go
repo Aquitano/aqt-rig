@@ -42,7 +42,7 @@ func hookCommand(sys *System) *cobra.Command {
 // machines have; CI validates.
 func buildOnly(sys *System) hook.Build {
 	return func(ctx context.Context, dir string) error {
-		_, err := runtimeFor(ctx, sys).Evaluate(ctx, dir)
+		_, err := runtimeFor(sys).Evaluate(ctx, dir)
 		return err
 	}
 }

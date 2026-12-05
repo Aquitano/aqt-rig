@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/report"
 )
@@ -30,15 +29,14 @@ type State struct {
 	Extensions *Extensions `json:"extensions,omitempty"`
 }
 
-// Extensions is the commit whose extensions are installed, the runtime its rig.yaml names, and
-// the extensions that failed in their last run.
+// Extensions is the commit whose extensions are installed, and the extensions that failed in
+// their last run.
 type Extensions struct {
 	Commit string `json:"commit"`
 	// Folder is the install's folder under the extensions folder. Each install gets a new one, so
 	// the live install is never removed before the next one is in place.
-	Folder  string             `json:"folder"`
-	Runtime config.Runtime     `json:"runtime"`
-	Failed  []ExtensionFailure `json:"failed,omitempty"`
+	Folder string             `json:"folder"`
+	Failed []ExtensionFailure `json:"failed,omitempty"`
 }
 
 // ExtensionFailure is an extension whose last run failed, after which command, and why.
