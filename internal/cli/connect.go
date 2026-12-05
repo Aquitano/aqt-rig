@@ -12,7 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/extensions"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 type toolInstall string
@@ -27,7 +29,9 @@ func secretTools(sys *System, repo string) secrets.Tools {
 	return secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ}
 }
 
-func prepareSecrets(ctx context.Context, sys *System, p printer, repo string, policy toolInstall) (bool, error) {
+// prepareTools offers the tools the repo needs in one question, and says whether the repo uses
+// 1Password.
+func prepareTools(ctx context.Context, sys *System, p printer, repo string, extensionsOff bool, policy toolInstall) (bool, error) {
 	provider, managed, err := secrets.LoadOnePassword(repo)
 	if err != nil {
 		return false, err
@@ -43,6 +47,15 @@ func prepareSecrets(ctx context.Context, sys *System, p printer, repo string, po
 	if tools.UsesSops() && !tools.HasSops(ctx) {
 		needed = append(needed, secrets.Sops)
 	}
+	if !extensionsOff {
+		node, err := needsNode(ctx, sys, repo)
+		if err != nil {
+			return managed, err
+		}
+		if node {
+			needed = append(needed, secrets.Node)
+		}
+	}
 	missing, err := installTools(ctx, sys, p, tools, policy, needed)
 	if err != nil {
 		return managed, err
@@ -54,6 +67,17 @@ func prepareSecrets(ctx context.Context, sys *System, p printer, repo string, po
 		p.line(apply.Warn, "secrets", "1Password values may wait; run aqt-rig secret connect when ready")
 	}
 	return managed, nil
+}
+
+// needsNode says the commit the checkout is on has an extension, and no node is there to run it,
+// as extensions look for one.
+func needsNode(ctx context.Context, sys *System, repo string) (bool, error) {
+	has, err := extensions.HasExtension(ctx, repo)
+	if err != nil || !has {
+		return false, err
+	}
+	_, err = extensionEnv(sys, state.Open(sys.Home), repo).Node(ctx)
+	return err != nil, nil
 }
 
 func offerOnePassword(ctx context.Context, sys *System, p printer, tools secrets.Tools, provider secrets.OnePassword) error {

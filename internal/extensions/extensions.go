@@ -103,6 +103,22 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	return removeOthers(Dir(store), folder)
 }
 
+// HasExtension says the commit HEAD of repo is on has an extension, extensions/<name>/index.ts.
+func HasExtension(ctx context.Context, repo string) (bool, error) {
+	head := git.Head(ctx, repo)
+	if head == "" {
+		return false, nil
+	}
+	entries, err := git.Repo{Dir: repo}.Tree(ctx, head, config.ExtensionsDir)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(e git.TreeEntry) bool {
+		name, file, _ := strings.Cut(strings.TrimPrefix(e.Path, config.ExtensionsDir+"/"), "/")
+		return file == Entry && namePattern.MatchString(name) && e.Regular()
+	}), nil
+}
+
 // helperIsCurrent says whether the install in dir holds the helper this aqt-rig writes, so a new
 // aqt-rig installs its own helper again.
 func helperIsCurrent(dir string) bool {
@@ -182,7 +198,10 @@ type Env struct {
 	Home  string
 	Repo  string
 	// Path is the tool path, where node is found and which extensions get as PATH.
-	Path    string
+	Path string
+	// OwnNode is aqt-rig's own Node, which runs the extensions when Path has no node that runs
+	// .ts files. It is empty where aqt-rig has no Node to download.
+	OwnNode string
 	Getenv  func(string) string
 	Environ []string
 	Stdout  io.Writer
@@ -216,7 +235,7 @@ func Run(ctx context.Context, env Env) ([]state.ExtensionFailure, error) {
 	}
 	var failed []state.ExtensionFailure
 	if len(names) > 0 {
-		node, nodeErr := env.node(ctx, dir)
+		node, nodeErr := env.Node(ctx)
 		for _, event := range env.Events {
 			for _, name := range names {
 				err := nodeErr
@@ -281,7 +300,10 @@ func (env Env) run(ctx context.Context, node string, event report.Event, dir str
 	return err
 }
 
-const needNode = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path"
+const (
+	needNode     = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path"
+	downloadNode = "aqt-rig init --install-tools=auto downloads one"
+)
 
 // nodeVersion is a Node version as node --version prints it: major, minor and patch.
 type nodeVersion [3]int
@@ -309,10 +331,29 @@ func parseNodeVersion(text string) (nodeVersion, bool) {
 	return v, true
 }
 
-// node finds node on the tool path and checks that it runs .ts files. It asks for the version
-// in the install folder, with the variables extensions get, so a version manager's shim answers
-// for the node the extensions will run.
-func (env Env) node(ctx context.Context, dir string) (string, error) {
+// Node is the node extensions run with: the first node on the tool path when it runs .ts files,
+// else aqt-rig's own Node when it does. It asks each for its version in Dir, with the variables
+// extensions get, so a version manager's shim answers as it does for the installs there, and init
+// asks the same before there is one.
+func (env Env) Node(ctx context.Context) (string, error) {
+	dir := Dir(env.Store)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	program, err := env.pathNode(ctx, dir)
+	if err == nil {
+		return program, nil
+	}
+	if env.OwnNode == "" {
+		return "", err
+	}
+	if env.runsTypeScript(ctx, dir, env.OwnNode) == nil {
+		return env.OwnNode, nil
+	}
+	return "", fmt.Errorf("%w; %s", err, downloadNode)
+}
+
+func (env Env) pathNode(ctx context.Context, dir string) (string, error) {
 	onPath, ok := command.Find("node", env.Path, env.Getenv)
 	if !ok {
 		return "", errors.New(needNode + "; found none")
@@ -323,21 +364,27 @@ func (env Env) node(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return program, env.runsTypeScript(ctx, dir, program)
+}
+
+// runsTypeScript asks program for its version in dir, where no mise auto-install starts, and
+// says why it cannot run .ts files.
+func (env Env) runsTypeScript(ctx context.Context, dir, program string) error {
 	limited, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(limited, program, "--version")
 	cmd.Dir = dir
-	cmd.Env = env.variables(nil)
+	cmd.Env = env.variables(map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false"})
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := command.Exec(limited, cmd); err != nil {
-		return "", fmt.Errorf("%s: %w", needNode, command.NewError(program, []string{"--version"}, stderr.String(), err))
+		return fmt.Errorf("%s: %w", needNode, command.NewError(program, []string{"--version"}, stderr.String(), err))
 	}
 	found := strings.TrimSpace(stdout.String())
 	if version, ok := parseNodeVersion(found); !ok || !version.runsTypeScript() {
-		return "", fmt.Errorf("%s; found %s at %s", needNode, found, program)
+		return fmt.Errorf("%s; found %s at %s", needNode, found, program)
 	}
-	return program, nil
+	return nil
 }
 
 // variables are the environment node runs with, with set added.

@@ -10,6 +10,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/extensions"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/report"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
@@ -90,14 +91,22 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 		failed(err)
 		return
 	}
-	failures, err := extensions.Run(ctx, extensions.Env{
-		Store: store, Home: sys.Home, Repo: repo, Path: command.ToolPath(sys.Home, sys.Getenv), Getenv: sys.Getenv, Environ: sys.Environ,
-		Stdout: sys.Stdout, Stderr: sys.Stderr, Events: events, Status: body, Now: sys.Now,
-	})
+	run := extensionEnv(sys, store, repo)
+	run.Stdout, run.Stderr, run.Events, run.Status, run.Now = sys.Stdout, sys.Stderr, events, body, sys.Now
+	failures, err := extensions.Run(ctx, run)
 	for _, f := range failures {
 		say(apply.Fail, "extension", f.Name+" failed after "+string(f.Event)+": "+f.Error)
 	}
 	if err != nil {
 		failed(err)
 	}
+}
+
+// extensionEnv is where extensions find node, which init's check for one shares.
+func extensionEnv(sys *System, store state.Store, repo string) extensions.Env {
+	env := extensions.Env{Store: store, Home: sys.Home, Repo: repo, Path: command.ToolPath(sys.Home, sys.Getenv), Getenv: sys.Getenv, Environ: sys.Environ}
+	if _, ok := sys.Downloads[secrets.Node]; ok {
+		env.OwnNode = secretTools(sys, repo).Own(secrets.Node)
+	}
+	return env
 }
