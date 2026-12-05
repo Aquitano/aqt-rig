@@ -1,5 +1,4 @@
-// Package git runs git without prompts, without optional locks, without an fsmonitor daemon and with a
-// timeout.
+// Package git runs git without prompts, without optional locks and with a timeout.
 package git
 
 import (
@@ -77,9 +76,7 @@ func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
 func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	// A core.fsmonitor daemon started here outlives aqt-rig, and one started in the folder new
-	// builds in and renames can no longer be stopped through git.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "--no-optional-locks"}, args...)...)
 	cmd.Env = append(append(append(os.Environ(), quietEnv...), r.env...), extra...)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
@@ -507,6 +504,19 @@ func Init(ctx context.Context, dir, branch string) error {
 		return command.NewError("git", args, stderr.String(), err)
 	}
 	return nil
+}
+
+// WithoutFSMonitor runs fn with core.fsmonitor off in the config of the repository Init made in
+// Dir, and takes the setting out again afterwards. A daemon started in a folder that is then
+// renamed or deleted can no longer be stopped through git and lives on until logoff.
+func (r Repo) WithoutFSMonitor(ctx context.Context, fn func() error) error {
+	config := filepath.Join(".git", "config")
+	if _, err := r.run(ctx, "config", "--file", config, "core.fsmonitor", "false"); err != nil {
+		return err
+	}
+	err := fn()
+	_, unset := r.run(ctx, "config", "--file", config, "--unset", "core.fsmonitor")
+	return errors.Join(err, unset)
 }
 
 // Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
