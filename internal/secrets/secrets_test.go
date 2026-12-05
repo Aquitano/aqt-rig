@@ -3,6 +3,7 @@ package secrets_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -333,6 +334,19 @@ func TestCheckFailsOnARuleVarlockCannotApply(t *testing.T) {
 	write(t, filepath.Join(tools.Repo, secrets.Schema), schema+"# @type=numbr\nTIMEOUT_MS=\n")
 	report, err := tools.Check(context.Background())
 	if err != nil || !report.Failed() || report.Rules["TIMEOUT_MS"] != secrets.SensitiveProblem || len(report.Rules) != 1 {
+		t.Errorf("report %+v, %v", report, err)
+	}
+}
+
+func TestCheckFailsOnASchemaThatDoesNotParse(t *testing.T) {
+	needTools(t)
+	const secret = "npm_sentinel_value"
+	tools := newTools(t)
+	write(t, filepath.Join(tools.Repo, "rig.yaml"), "")
+	rigtest.Write(t, tools.Repo, oneEmptyModule)
+	write(t, filepath.Join(tools.Repo, secrets.Schema), `NPM_AUTH_TOKEN=""`+secret+`""`+"\n")
+	report, err := tools.Check(context.Background())
+	if err != nil || !report.Failed() || len(report.Problems) != 1 || strings.Contains(fmt.Sprint(report), secret) {
 		t.Errorf("report %+v, %v", report, err)
 	}
 }

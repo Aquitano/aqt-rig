@@ -65,7 +65,10 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 	if report.Undefined, err = undefined(t.Repo, templateNames); err != nil {
 		return Report{}, err
 	}
-	if loaded.Names != nil && len(stored) > 0 {
+	switch {
+	case loaded.RootFailed:
+		report.Problems = []string{errSchemaAlone.Error()}
+	case loaded.Names != nil && len(stored) > 0:
 		err = t.checkValues(ctx, &report, loaded.Names, stored)
 	}
 	report.rules(loaded)
