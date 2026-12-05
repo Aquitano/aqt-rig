@@ -68,7 +68,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 			steps := []string{
 				"AQT_RIG_REPO: ${{ github.workspace }}", "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
 				"uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9", "releases/download/v1.2.3", `curl -fsSL "$url/checksums.txt" | grep ' aqt-rig_1.2.3_linux_amd64.tar.gz$' | sha256sum -c -`,
-				"run: aqt-rig build\n", "run: aqt-rig validate", "run: mise exec -- tsc --noEmit",
+				"run: aqt-rig validate", "run: aqt-rig build\n", "run: mise exec -- tsc --noEmit",
 			}
 			at := 0
 			for _, step := range steps {
