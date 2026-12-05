@@ -124,11 +124,11 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 		var list Errors
 		assignments := readAssignments(repo, &list)
 		if len(list) > 0 {
-			return Choice{}, list
+			return Choice{}, list.InRepo(repo)
 		}
 		if i := slices.IndexFunc(assignments, func(a assignment) bool { return a.id == id }); i >= 0 {
 			if problems := assignments[i].problems; len(problems) > 0 {
-				return Choice{}, problems
+				return Choice{}, problems.InRepo(repo)
 			}
 			profiles, err := LoadProfiles(repo)
 			if err != nil {
@@ -136,7 +136,7 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 			}
 			checkAssignments(repo, assignments[i:i+1], profiles, &list)
 			if len(list) > 0 {
-				return Choice{}, list
+				return Choice{}, list.InRepo(repo)
 			}
 			return Choice{assignments[i].profile, ProfileAssigned}, nil
 		}

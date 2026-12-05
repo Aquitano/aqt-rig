@@ -80,7 +80,7 @@ func LoadProfiles(repo string) (Profiles, error) {
 	var list Errors
 	profiles := readProfiles(repo, tree{repo: repo}, &list)
 	if len(list) > 0 {
-		return Profiles{}, list
+		return Profiles{}, list.InRepo(repo)
 	}
 	return profiles, nil
 }
@@ -260,9 +260,9 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	if !HasRig(repo) {
 		return Plan{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
 	}
-	path := filepath.Join(repo, EntryFile)
+	path := EntryFile
 	if profile == "" {
-		return Plan{}, profiles.noDefault(repo, os)
+		return Plan{}, profiles.noDefault(os)
 	}
 	spec, ok := profiles.Named[profile]
 	if !ok {
@@ -282,7 +282,7 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	}
 	b.checkNesting()
 	if len(list) > 0 {
-		return Plan{}, list
+		return Plan{}, list.InRepo(repo)
 	}
 	return b.plan, nil
 }
@@ -474,8 +474,8 @@ func isFile(path string) bool {
 
 // noDefault is the error of a machine that needs the default profile for os when the repo has
 // none, or has no profile at all.
-func (p Profiles) noDefault(repo string, os OS) error {
-	path := filepath.Join(repo, EntryFile)
+func (p Profiles) noDefault(os OS) error {
+	path := EntryFile
 	if len(p.Named) == 0 {
 		return &Error{Path: path, Message: "declares no profile; add one under profiles in " + EntryFile}
 	}

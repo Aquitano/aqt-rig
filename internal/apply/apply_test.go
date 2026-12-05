@@ -327,6 +327,15 @@ func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
 	}
 }
 
+func TestAProblemInAModuleNamesItsFileRelativeToTheRepo(t *testing.T) {
+	m := newMachine(t)
+	m.setModule(rigtest.Module{Dir: "extra", Link: rigtest.Paths{{"~", "extra.conf"}}})
+	_, err := apply.Run(context.Background(), m.env("other"), apply.Options{})
+	if err == nil || !strings.HasPrefix(err.Error(), "extra/rig.ts:") || !strings.Contains(err.Error(), "link: ~: is the home folder") {
+		t.Errorf("apply = %v, want the problem on extra/rig.ts", err)
+	}
+}
+
 func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)

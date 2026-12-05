@@ -219,7 +219,7 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 			if !errors.As(err, &configErr) {
 				t.Fatalf("error = %v, want a *config.Error", err)
 			}
-			want := config.Error{Path: filepath.Join(root, filepath.FromSlash(test.file)), Line: test.line, Message: test.message}
+			want := config.Error{Path: test.file, Line: test.line, Message: test.message}
 			got := *configErr
 			got.Cause = nil
 			if got != want {
@@ -251,7 +251,7 @@ func TestChooseProfile(t *testing.T) {
 
 	write(t, root, "machines.yaml", "m-1: dve\n")
 	_, err := config.ChooseProfile(config.Machine{Profile: "dev", ID: "m-1"}, root, config.Linux)
-	want := filepath.Join(root, "machines.yaml") + ":1: m-1: no profile is called dve; did you mean dev?"
+	want := "machines.yaml:1: m-1: no profile is called dve; did you mean dev?"
 	if !errors.Is(err, config.ErrUnknownProfile) || err.Error() != want {
 		t.Errorf("an unknown assigned profile: %v; want %s", err, want)
 	}

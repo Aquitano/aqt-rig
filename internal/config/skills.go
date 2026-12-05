@@ -62,7 +62,7 @@ func LoadSkills(repo string) (Skills, error) {
 	}
 	list = append(list, profiles.leftover...)
 	if len(list) > 0 {
-		return Skills{}, list
+		return Skills{}, list.InRepo(repo)
 	}
 	return profiles.Skills, nil
 }

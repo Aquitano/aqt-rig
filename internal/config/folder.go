@@ -187,7 +187,7 @@ func check(files tree) (map[string]Plan, Errors) {
 	list = append(list, profiles.leftover...)
 	checkMachinesFile(repo, profiles, !lockProblem, &list)
 	checkRootLock(repo, &list)
-	return plans, list
+	return plans, list.InRepo(repo)
 }
 
 func (t tree) checkSources(f part, list *Errors) {

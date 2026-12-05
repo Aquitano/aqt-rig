@@ -77,12 +77,8 @@ func CheckCommit(dir string, files []config.CommitFile) []Problem {
 }
 
 func (r *Report) add(repo string, list config.Errors) {
-	for _, e := range list {
-		file := e.Path
-		if rel, err := filepath.Rel(repo, e.Path); err == nil {
-			file = filepath.ToSlash(rel)
-		}
-		problem := Problem{File: file, Line: e.Line, Message: e.Message}
+	for _, e := range list.InRepo(repo) {
+		problem := Problem{File: e.Path, Line: e.Line, Message: e.Message}
 		if !slices.Contains(r.Problems, problem) {
 			r.Problems = append(r.Problems, problem)
 		}

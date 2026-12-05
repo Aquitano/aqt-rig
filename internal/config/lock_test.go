@@ -214,8 +214,8 @@ func TestAProblemInAModuleIsOnTheLineThatExportsIt(t *testing.T) {
 		got = append(got, e.Error())
 	}
 	want := []string{
-		filepath.Join(root, "base", "rig.ts") + ":5: module base/rig.ts#extra: unknown key afterLink; did you mean after-link?",
-		filepath.Join(root, "base", "rig.ts") + ":5: module base/rig.ts#extra: link: ~/.b: b does not exist; did you mean a?",
+		"base/rig.ts:5: module base/rig.ts#extra: unknown key afterLink; did you mean after-link?",
+		"base/rig.ts:5: module base/rig.ts#extra: link: ~/.b: b does not exist; did you mean a?",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -268,7 +268,7 @@ func TestALockFileThatCannotBeReadIsReportedOnItsPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := config.Load(root, "win", config.Windows)
-	if err == nil || !strings.Contains(err.Error(), path+": cannot be read") {
+	if err == nil || !strings.Contains(err.Error(), config.LockFile+": cannot be read") {
 		t.Errorf("Load = %v", err)
 	}
 }
@@ -470,7 +470,7 @@ func problemsOf(root string) []string {
 func TestALockFileAtTheRootIsAProblemThatSaysToRemoveIt(t *testing.T) {
 	root := tsRepo(t)
 	write(t, root, "rig.lock.yaml", mustReadFile(t, filepath.Join(root, config.LockFile)))
-	want := filepath.Join(root, "rig.lock.yaml") + ": is not read, since each machine builds .rig/rig.lock.yaml itself; remove it with git rm rig.lock.yaml, then commit"
+	want := "rig.lock.yaml: is not read, since each machine builds .rig/rig.lock.yaml itself; remove it with git rm rig.lock.yaml, then commit"
 	if problems := problemsOf(root); !slices.Contains(problems, want) {
 		t.Errorf("problems: %q", problems)
 	}

@@ -138,7 +138,7 @@ func CopiedSkills(repo string, rig Rig) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseCopiedSkills(path, data)
+	return ParseCopiedSkills(rig.Sync.Manifest, data)
 }
 
 // ParseCopiedSkills reads the names of copied skills from a manifest's content. Path names the
