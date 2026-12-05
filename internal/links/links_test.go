@@ -520,6 +520,20 @@ func TestADroppedCopyNeverDeletesAFileInTheRepo(t *testing.T) {
 	}
 }
 
+func TestACopyIsInTheWayOfANewSourceThatWasMissing(t *testing.T) {
+	links.RefuseFileLinks(t)
+	f := setup(t)
+	store := state.Open(t.TempDir())
+	_, recorded := f.copyRun(t, store, []links.Want{f.want("a", "a")}, nil)
+	moved := []links.Want{f.want("a", "later")}
+	made := links.Made(links.Execute(links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: moved, Recorded: recorded, Store: store}), false), recorded)
+	f.file(t, filepath.Join(f.repo, "later"), "later")
+	planned := links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: moved, Recorded: made, Store: store})
+	if planned[0].Action != links.InTheWay {
+		t.Errorf("the copy of a is %v for its new source, want InTheWay", planned[0].Action)
+	}
+}
+
 func TestACopyStaysRecordedWhileItsSourceIsGone(t *testing.T) {
 	links.RefuseFileLinks(t)
 	f := setup(t)

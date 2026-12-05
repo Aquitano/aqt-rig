@@ -650,10 +650,10 @@ func owned(r Result, before state.Link, wasRecorded bool) (state.Link, bool) {
 		link.Copy = true
 		return link, true
 	case SourceMissing:
-		// A copy stays recorded while its source is gone, so it is still aqt-rig's when the
-		// source comes back; a link that points at nothing heals as a dead link instead.
-		link.Copy = true
-		return link, wasRecorded && before.Copy && isRealFile(r.Path)
+		// A copy stays recorded with its old source while the wanted source is gone: it is
+		// aqt-rig's again when that source comes back, and in the way of a new source the profile
+		// gave its path. A link that points at nothing heals as a dead link instead.
+		return before, wasRecorded && before.Copy && isRealFile(r.Path)
 	case RemoveDead, RemoveStale, RemoveCopy:
 	}
 	return link, false
