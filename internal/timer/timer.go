@@ -7,7 +7,7 @@ package timer
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -88,9 +88,8 @@ type Scheduler struct {
 	base    string
 	backend backend
 	linger  string
-	// idFile and home are set for a home that is not the user's own.
+	// idFile is set for a home that is not the user's own.
 	idFile string
-	home   string
 }
 
 var (
@@ -125,19 +124,32 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	if !host.OtherHome {
 		return s, nil
 	}
-	s.idFile, s.home = filepath.Join(host.StateDir, "timer", "job-id"), host.Home
-	id, err := os.ReadFile(s.idFile)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		s.job = ""
-	case err != nil:
+	s.idFile = filepath.Join(host.StateDir, "timer", "job-id")
+	id, err := readJobID(s.idFile)
+	if err != nil {
 		return nil, err
-	case !validID.Match(bytes.TrimSpace(id)):
-		return nil, fmt.Errorf("%s holds no job id; remove it and run aqt-rig timer on again", s.idFile)
-	default:
-		s.job += "-" + string(bytes.TrimSpace(id))
+	}
+	s.job = ""
+	if id != "" {
+		s.job = s.base + "-" + id
 	}
 	return s, nil
+}
+
+// readJobID is the id stored at path, or "" when there is none yet.
+func readJobID(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	id := string(bytes.TrimSpace(data))
+	if !validID.MatchString(id) {
+		return "", fmt.Errorf("%s holds no job id; remove it and run aqt-rig timer on again", path)
+	}
+	return id, nil
 }
 
 // Job is the scheduler's name for the job, or "" for another home's job that was never on.
@@ -145,11 +157,32 @@ func (s *Scheduler) Job() string {
 	return s.job
 }
 
-// nameJob gives another home's job its id and stores it before anything is scheduled under it.
+// nameJob gives another home's job a random id and stores it before anything is scheduled under
+// it. The file appears with its content in one step, so of two first runs at once the later one
+// reads the id the earlier one stored.
 func (s *Scheduler) nameJob() error {
-	sum := sha256.Sum256([]byte(filepath.Clean(s.home)))
-	id := hex.EncodeToString(sum[:4])
-	if err := write(file{s.idFile, []byte(id + "\n")}); err != nil {
+	random := make([]byte, 4)
+	if _, err := rand.Read(random); err != nil {
+		return err
+	}
+	id := hex.EncodeToString(random)
+	if err := os.MkdirAll(filepath.Dir(s.idFile), 0o700); err != nil {
+		return err
+	}
+	draft, err := os.CreateTemp(filepath.Dir(s.idFile), "job-id-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(draft.Name()) }()
+	_, err = draft.WriteString(id + "\n")
+	if err := errors.Join(err, draft.Close()); err != nil {
+		return err
+	}
+	err = os.Link(draft.Name(), s.idFile)
+	if errors.Is(err, fs.ErrExist) {
+		id, err = readJobID(s.idFile)
+	}
+	if err != nil {
 		return err
 	}
 	s.job = s.base + "-" + id

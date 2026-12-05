@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,6 +57,12 @@ func shellArg(arg string) string {
 		return arg
 	}
 	return "'" + quote.Replace(arg) + "'"
+}
+
+// copyable says the paths survive in a command to copy. Output indents the line after a line
+// break, which would change a path that holds one.
+func copyable(paths ...string) bool {
+	return !slices.ContainsFunc(paths, func(path string) bool { return strings.ContainsAny(path, "\r\n") })
 }
 
 // homeFlag is the --home a command to copy needs to work on this home in the same shell, or ""

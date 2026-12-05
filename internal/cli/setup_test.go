@@ -168,7 +168,7 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 		t.Errorf("status after init:\n%s", out)
 	}
 	f.expect(0, "timer", "off")
-	if out := f.expect(0, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on\n") {
+	if out := f.expect(0, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on --repo "+printed(checkout)+"\n") {
 		t.Errorf("status after timer off:\n%s", out)
 	}
 }
@@ -244,7 +244,7 @@ func TestTheHomeFlagAndTheTimerNameReachAJobOfThatHomesOwn(t *testing.T) {
 	f.env["AQT_RIG_TIMER_NAME"] = "rig-TEST"
 	other := t.TempDir()
 	f.expect(0, "--repo", f.repo, "timer", "on")
-	if out := f.expect(0, "--home", other, "--repo", f.repo, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on --home "+printed(other)+"\n") {
+	if out := f.expect(0, "--home", other, "--repo", f.repo, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on --repo "+printed(f.repo)+" --home "+printed(other)+"\n") {
 		t.Errorf("status of the other home before timer on:\n%s", out)
 	}
 	if out := f.expect(0, "--home", other, "--repo", f.repo, "timer", "on"); strings.Contains(out, "until you log out") != (runtime.GOOS == "darwin") {
@@ -316,13 +316,24 @@ func TestARealApplyForAnotherHomeWarnsThatStepsRunOnThisMachine(t *testing.T) {
 	}
 }
 
+// Typed in another checkout, a bare timer on would schedule that one instead.
+func TestStatusAdvisesTimerOnForTheRepoItShows(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.dir = t.TempDir()
+	rigtest.Write(t, f.dir, f.config)
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on --repo "+printed(f.repo)+"\n") {
+		t.Errorf("status of another checkout:\n%s", out)
+	}
+}
+
 func TestStatusSaysTheJobIsOutdatedUntilTimerOnSchedulesThisBinary(t *testing.T) {
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.executable = "/opt/aqt-rig/1.0.0/aqt-rig"
 	f.expect(0, "--repo", f.repo, "timer", "on")
 	f.executable = binary
-	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     outdated: aqt-rig timer on\n") {
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     outdated: aqt-rig timer on --repo "+printed(f.repo)+"\n") {
 		t.Errorf("status after the binary moved:\n%s", out)
 	}
 	f.expect(0, "--repo", f.repo, "timer", "on")

@@ -181,3 +181,14 @@ func TestNewRepeatsAnOwnHomeFlagWhileAQTRIGHOMEIsSet(t *testing.T) {
 		t.Errorf("the next steps leave out --home %s:\n%s", f.home, out)
 	}
 }
+
+func TestNewPrintsNoCommandToCopyForAPathWithALineBreak(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows allows no line break in a file name")
+	}
+	f := setup(t)
+	out := f.expect(0, "new", filepath.Join(f.home, "a\nb"))
+	if !strings.Contains(out, "a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo\n") || strings.Contains(out, "--repo '") {
+		t.Errorf("new with a line break in the path:\n%s", out)
+	}
+}

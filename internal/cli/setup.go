@@ -358,12 +358,15 @@ func jobSpec(sys *System, m machine) (timer.Spec, error) {
 	return timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}, nil
 }
 
-// timerAdvice is what status suggests for a job that is off or outdated.
-func timerAdvice(sys *System, g *globals, system config.OS) string {
-	if timerUsable(sys, system) != nil {
+// timerAdvice is what status suggests for the job of repo when it is off or outdated.
+func timerAdvice(sys *System, g *globals, system config.OS, repo string) string {
+	switch {
+	case timerUsable(sys, system) != nil:
 		return "systemd runs no timer for a home that is not your own"
+	case !copyable(repo, sys.Home):
+		return "aqt-rig timer on, typed by hand with --repo" + pick(g.homeFlag(sys) == "", "", " and --home") + ", since a path holds a line break"
 	}
-	return "aqt-rig timer on" + g.homeFlag(sys)
+	return "aqt-rig timer on --repo " + shellArg(repo) + g.homeFlag(sys)
 }
 
 // timerUsable refuses a timer systemd would never load: it reads user units only from the

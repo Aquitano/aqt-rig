@@ -371,3 +371,38 @@ func TestTwoOtherHomesGetTwoJobsAndNeitherIsTheUsersOwn(t *testing.T) {
 		t.Errorf("jobs %v", jobs)
 	}
 }
+
+func TestAHomeMadeAgainWhereAnotherWasGetsAJobOfItsOwn(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	home := filepath.Join(t.TempDir(), "scratch")
+	spec := timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}
+	first := otherHome(t, home, fake)
+	if err := first.On(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(home, home+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	second := otherHome(t, home, fake)
+	if err := second.On(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if first.Job() == second.Job() {
+		t.Errorf("the new home took the old one's job %s", first.Job())
+	}
+}
+
+func TestTwoFirstOnsForOneHomeAgreeOnTheJob(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	home := t.TempDir()
+	spec := timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}
+	a, b := otherHome(t, home, fake), otherHome(t, home, fake)
+	for _, s := range []*timer.Scheduler{a, b} {
+		if err := s.On(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.Job() == "" || a.Job() != b.Job() || otherHome(t, home, fake).Job() != a.Job() {
+		t.Errorf("jobs %q and %q", a.Job(), b.Job())
+	}
+}

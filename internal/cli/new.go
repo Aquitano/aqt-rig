@@ -172,6 +172,10 @@ func choose[T ~string](choice *T, value string, options ...T) error {
 // nextSteps are the commands to type after new. Each names the repo, and the home whenever --home
 // or AQT_RIG_HOME chose it, so they work from any folder of the same shell.
 func nextSteps(sys *System, g *globals, dir string) []string {
+	const last = "the first commit is yours to make, and a remote is optional"
+	if !copyable(dir, sys.Home) {
+		return []string{"a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo" + pick(g.homeFlag(sys) == "", "", " and --home"), last}
+	}
 	flags := " --repo " + shellArg(dir) + g.homeFlag(sys)
 	setUp := [2]string{"aqt-rig init" + flags, "sets this machine up, remembers this repo, and turns the hourly timer on"}
 	if system, err := config.CurrentOS(); err == nil && timerUsable(sys, system) != nil {
@@ -189,5 +193,5 @@ func nextSteps(sys *System, g *globals, dir string) []string {
 	if runtime.GOOS == "windows" {
 		lines = append(lines, "these commands are for PowerShell")
 	}
-	return append(lines, "the first commit is yours to make, and a remote is optional")
+	return append(lines, last)
 }
