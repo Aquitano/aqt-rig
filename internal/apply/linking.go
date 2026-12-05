@@ -148,6 +148,9 @@ func (r *run) reportLinks(results []links.Result) {
 		case result.Err != nil:
 			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
 		}
+		if result.Action == links.SourceMissing {
+			text = r.plan.SourceMissing(result.Target)
+		}
 		if result.Failed() {
 			level = Fail
 			r.linkFailed = true

@@ -115,8 +115,8 @@ func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
 	}, nil)
 
 	f.expect(1, "--repo", f.repo, "init", "--no-timer")
-	want := fmt.Sprintf("error    %s: no profile is the default for %s; the profiles are:\n           away  %s\n           main  %[2]s\n           work  %[2]s\n"+
-		"         run aqt-rig init --profile <name>, or add %[2]s: <name> under default in rig.ts\n", filepath.Join(f.repo, "rig.ts"), system, other)
+	want := fmt.Sprintf("error    rig.ts: no profile is the default for %s; the profiles are:\n           away  %s\n           main  %[1]s\n           work  %[1]s\n"+
+		"         run aqt-rig init --profile <name>, or add %[1]s: <name> under default in rig.ts\n", system, other)
 	if f.err.String() != want {
 		t.Errorf("without a terminal:\n%s\nwant:\n%s", f.err.String(), want)
 	}

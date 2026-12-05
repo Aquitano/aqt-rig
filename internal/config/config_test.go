@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +147,54 @@ func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
 	}
 }
 
+func TestASourceOutsideTheRepoIsNamedRelativeToTheRepo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "../../outside"}}}},
+	})
+	_, err := config.Load(root, "lin", config.Linux)
+	if err == nil || !strings.HasPrefix(err.Error(), "base/rig.ts:") || !strings.HasSuffix(err.Error(), "link: ~/.a: ../outside is outside the repo") {
+		t.Errorf("Load = %v", err)
+	}
+}
+
+func TestAManifestProblemNamesTheFileAsTheRepoResolvesIt(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "nested/manifest.json", "{")
+	write(t, filepath.Dir(root), "manifest.json", "{")
+	for written, want := range map[string]string{
+		"./nested/manifest.json": "nested/manifest.json: ",
+		"../manifest.json":       "../manifest.json: ",
+	} {
+		rig := config.DefaultRig()
+		rig.Sync.Manifest = written
+		if _, err := config.CopiedSkills(root, rig); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v, want it to start with %s", written, err, want)
+		}
+	}
+}
+
+func TestASourceWrittenWithBackslashesGetsTheSuggestion(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a backslash separates folders only on Windows")
+	}
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "base/nested/ab", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"win": {OS: config.Windows, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", `nested\xb`}}}},
+	})
+	_, list := config.Check(root)
+	if !slices.ContainsFunc(list, func(e *config.Error) bool {
+		return strings.HasSuffix(e.Error(), `link: ~/.a: nested\xb does not exist; did you mean nested/ab?`)
+	}) {
+		t.Errorf("problems: %v", []*config.Error(list))
+	}
+}
+
 func TestVarsReadAsPythonPrintsThem(t *testing.T) {
 	plan, err := config.Load(repo(t), "dev", config.Linux)
 	if err != nil {
@@ -219,7 +269,7 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 			if !errors.As(err, &configErr) {
 				t.Fatalf("error = %v, want a *config.Error", err)
 			}
-			want := config.Error{Path: filepath.Join(root, filepath.FromSlash(test.file)), Line: test.line, Message: test.message}
+			want := config.Error{Path: test.file, Line: test.line, Message: test.message}
 			got := *configErr
 			got.Cause = nil
 			if got != want {
@@ -251,7 +301,7 @@ func TestChooseProfile(t *testing.T) {
 
 	write(t, root, "machines.yaml", "m-1: dve\n")
 	_, err := config.ChooseProfile(config.Machine{Profile: "dev", ID: "m-1"}, root, config.Linux)
-	want := filepath.Join(root, "machines.yaml") + ":1: m-1: no profile is called dve; did you mean dev?"
+	want := "machines.yaml:1: m-1: no profile is called dve; did you mean dev?"
 	if !errors.Is(err, config.ErrUnknownProfile) || err.Error() != want {
 		t.Errorf("an unknown assigned profile: %v; want %s", err, want)
 	}

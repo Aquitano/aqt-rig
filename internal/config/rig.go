@@ -108,7 +108,7 @@ func LoadRig(repo string) (Rig, error) {
 	var list Errors
 	rig := readRig(repo, &list)
 	if len(list) > 0 {
-		return Rig{}, list
+		return Rig{}, list.InRepo(repo)
 	}
 	return rig, nil
 }

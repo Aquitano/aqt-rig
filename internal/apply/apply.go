@@ -329,9 +329,7 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
 	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema, config.MachinesFile}, config.LockInputs(r.env.Repo))
 	var configErr *config.Error
 	if errors.As(loadErr, &configErr) {
-		if rel, err := filepath.Rel(r.env.Repo, configErr.Path); err == nil {
-			inputs = append(inputs, filepath.ToSlash(rel))
-		}
+		inputs = append(inputs, configErr.Path)
 	}
 	var held []string
 	for _, input := range inputs {

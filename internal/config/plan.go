@@ -80,7 +80,7 @@ func LoadProfiles(repo string) (Profiles, error) {
 	var list Errors
 	profiles := readProfiles(repo, tree{repo: repo}, &list)
 	if len(list) > 0 {
-		return Profiles{}, list
+		return Profiles{}, list.InRepo(repo)
 	}
 	return profiles, nil
 }
@@ -248,6 +248,21 @@ type Plan struct {
 	AfterLink []Step
 	// Inputs are the files the plan was read from, as slash paths relative to the repo.
 	Inputs []string
+
+	// written is the source of each link target as its module writes it, and that module's folder.
+	written map[string]writtenSource
+}
+
+type writtenSource struct{ dir, source string }
+
+// SourceMissing says that the source of the link to target does not exist, naming it as its
+// module writes it, with the close name validate would suggest.
+func (p Plan) SourceMissing(target string) string {
+	written, ok := p.written[target]
+	if !ok {
+		return "its source is missing from the repo"
+	}
+	return tree{}.missing(written.dir, written.source)
 }
 
 // Load resolves a profile into the plan for a machine running os. An empty os takes the one
@@ -260,9 +275,9 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	if !HasRig(repo) {
 		return Plan{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
 	}
-	path := filepath.Join(repo, EntryFile)
+	path := EntryFile
 	if profile == "" {
-		return Plan{}, profiles.noDefault(repo, os)
+		return Plan{}, profiles.noDefault(os)
 	}
 	spec, ok := profiles.Named[profile]
 	if !ok {
@@ -282,7 +297,7 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	}
 	b.checkNesting()
 	if len(list) > 0 {
-		return Plan{}, list
+		return Plan{}, list.InRepo(repo)
 	}
 	return b.plan, nil
 }
@@ -302,7 +317,7 @@ type declared struct {
 }
 
 func newBuilder(repo string, list *Errors, name string, profile Profile) *builder {
-	b := &builder{repo: repo, list: list, plan: Plan{Profile: name, OS: profile.OS, Vars: profile.Vars}, declared: map[string]declared{}}
+	b := &builder{repo: repo, list: list, plan: Plan{Profile: name, OS: profile.OS, Vars: profile.Vars, written: map[string]writtenSource{}}, declared: map[string]declared{}}
 	b.input(filepath.Join(repo, rigFile))
 	return b
 }
@@ -328,12 +343,13 @@ func (b *builder) add(f part) {
 			b.once(p, link.line, "link: %s: names .. after a name, which a link to a folder there can lead into the repo; write the path without it", link.target)
 			continue
 		}
-		rel, err := b.fromRepo(link.path)
-		if err != nil {
-			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %v", link.target, err)
+		rel, ok := b.fromRepo(link.path)
+		if !ok {
+			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %s is outside the repo", link.target, relativeTo(b.repo, link.path))
 			continue
 		}
 		b.plan.Links = upsert(b.plan.Links, Link{link.target, rel}, func(l Link) string { return l.Target })
+		b.plan.written[link.target] = writtenSource{f.dir, link.written}
 		b.declared["link "+link.target] = declared{p.in("link"), link.line}
 	}
 	for _, t := range f.templates {
@@ -429,14 +445,14 @@ func (b *builder) checkNesting() {
 }
 
 // fromRepo turns a path into a slash path relative to the repo, following links as
-// Python's Path.resolve does.
-func (b *builder) fromRepo(path string) (string, error) {
+// Python's Path.resolve does. It is false for a path outside the repo.
+func (b *builder) fromRepo(path string) (string, bool) {
 	root := resolve(b.repo)
 	rel, err := filepath.Rel(root, resolve(path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s is outside the repo", path)
+		return "", false
 	}
-	return filepath.ToSlash(rel), nil
+	return filepath.ToSlash(rel), true
 }
 
 // resolve follows links in the longest part of path that exists and keeps the rest as it is.
@@ -474,8 +490,8 @@ func isFile(path string) bool {
 
 // noDefault is the error of a machine that needs the default profile for os when the repo has
 // none, or has no profile at all.
-func (p Profiles) noDefault(repo string, os OS) error {
-	path := filepath.Join(repo, EntryFile)
+func (p Profiles) noDefault(os OS) error {
+	path := EntryFile
 	if len(p.Named) == 0 {
 		return &Error{Path: path, Message: "declares no profile; add one under profiles in " + EntryFile}
 	}

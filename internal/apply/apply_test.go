@@ -327,6 +327,27 @@ func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
 	}
 }
 
+func TestAProblemInAModuleNamesItsFileRelativeToTheRepo(t *testing.T) {
+	m := newMachine(t)
+	m.setModule(rigtest.Module{Dir: "extra", Link: rigtest.Paths{{"~", "extra.conf"}}})
+	_, err := apply.Run(context.Background(), m.env("other"), apply.Options{})
+	if err == nil || !strings.HasPrefix(err.Error(), "extra/rig.ts:") || !strings.Contains(err.Error(), "link: ~: is the home folder") {
+		t.Errorf("apply = %v, want the problem on extra/rig.ts", err)
+	}
+}
+
+func TestAMissingLinkSourceIsNamedAsWrittenWithTheNameValidateSuggests(t *testing.T) {
+	m := newMachine(t)
+	m.write("extra/nested/ab", "ab\n")
+	m.setModule(rigtest.Module{Dir: "extra", Link: rigtest.Paths{{"~/.extra.conf", "nested/xb"}}})
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "link ~/.extra.conf: nested/xb does not exist; did you mean nested/ab?"; !slices.Contains(m.lines, want) {
+		t.Errorf("printed:\n%s\nwant %s", strings.Join(m.lines, "\n"), want)
+	}
+}
+
 func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)

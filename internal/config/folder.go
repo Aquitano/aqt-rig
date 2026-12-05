@@ -136,6 +136,13 @@ func (t tree) siblings(base, written string) []string {
 	return names
 }
 
+// missing says that a source a module writes in dir does not exist, and suggests a close name
+// beside it.
+func (t tree) missing(dir, written string) string {
+	slashed := filepath.ToSlash(written)
+	return written + " does not exist" + Suggest(slashed, t.siblings(dir, slashed))
+}
+
 // Check reads rig.yaml, every profile, and once each every module a profile includes. It returns
 // the plan of each profile whose OS is known, and every problem it found, link sources and
 // templates that do not exist and templates that do not parse included.
@@ -187,7 +194,7 @@ func check(files tree) (map[string]Plan, Errors) {
 	list = append(list, profiles.leftover...)
 	checkMachinesFile(repo, profiles, !lockProblem, &list)
 	checkRootLock(repo, &list)
-	return plans, list
+	return plans, list.InRepo(repo)
 }
 
 func (t tree) checkSources(f part, list *Errors) {
@@ -195,12 +202,12 @@ func (t tree) checkSources(f part, list *Errors) {
 	dir := f.dir
 	for _, link := range f.links {
 		if !t.exists(link.path) {
-			p.at(link.line, "link: %s: %s does not exist%s", link.target, link.written, Suggest(link.written, t.siblings(dir, link.written)))
+			p.at(link.line, "link: %s: %s", link.target, t.missing(dir, link.written))
 		}
 	}
 	for _, entry := range f.templates {
 		if !t.isFile(entry.path) {
-			p.at(entry.line, "generate: %s: %s does not exist%s", entry.target, entry.written, Suggest(entry.written, t.siblings(dir, entry.written)))
+			p.at(entry.line, "generate: %s: %s", entry.target, t.missing(dir, entry.written))
 			continue
 		}
 		if text, ok := t.template(entry.path); ok {

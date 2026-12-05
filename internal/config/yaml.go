@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,8 +13,9 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Error is one problem in a config file. Path names the file, and Line is 0 for a problem with
-// the whole file. Cause, when set, is a sentinel such as ErrUnknownProfile.
+// Error is one problem in a config file. Path names the file, as a slash path relative to the
+// repo once it leaves this package, and Line is 0 for a problem with the whole file. Cause, when
+// set, is a sentinel such as ErrUnknownProfile.
 type Error struct {
 	Path    string
 	Line    int
@@ -38,6 +40,23 @@ func (e Errors) Error() string {
 		return e[0].Error()
 	}
 	return fmt.Sprintf("%s (and %d more; aqt-rig validate lists them)", e[0], len(e)-1)
+}
+
+// InRepo names the file of each problem as a slash path relative to repo, one outside it with
+// "..". A file on another drive or share keeps its absolute path.
+func (e Errors) InRepo(repo string) Errors {
+	for _, problem := range e {
+		problem.Path = relativeTo(repo, problem.Path)
+	}
+	return e
+}
+
+func relativeTo(repo, path string) string {
+	rel, err := filepath.Rel(repo, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(rel)
 }
 
 func (e Errors) Unwrap() []error {
