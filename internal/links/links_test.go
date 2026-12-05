@@ -278,6 +278,32 @@ func TestAJunctionIsALink(t *testing.T) {
 	}
 }
 
+func TestAFolderLinkOnWindowsIsAJunction(t *testing.T) {
+	f := setup(t)
+	f.file(t, filepath.Join(f.repo, "nvim", "init.lua"), "source")
+	wants := []links.Want{f.want("config/nvim", "nvim")}
+	for _, r := range links.Execute(f.plan(wants, nil, nil), false) {
+		if r.Failed() {
+			t.Fatalf("%s: %v", r.Target, r.Err)
+		}
+	}
+	path := filepath.Join(f.home, "config", "nvim")
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" && info.Mode()&os.ModeSymlink != 0 {
+		t.Error("a folder link on Windows is a symbolic link, which needs Developer Mode or admin rights")
+	}
+	f.file(t, filepath.Join(path, "after.lua"), "edited through the link")
+	if text, _ := os.ReadFile(filepath.Join(f.repo, "nvim", "after.lua")); string(text) != "edited through the link" {
+		t.Error("a file made through the folder link is not in the repo")
+	}
+	if got := actions(f.plan(wants, nil, nil)); got["~/config/nvim"] != links.InPlace {
+		t.Errorf("second plan = %v, want InPlace", got)
+	}
+}
+
 func snapshot(t *testing.T, root string) map[string]string {
 	t.Helper()
 	found := map[string]string{}
