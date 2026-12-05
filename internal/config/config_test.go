@@ -145,6 +145,22 @@ func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
 	}
 }
 
+func TestAManifestProblemNamesTheFileAsTheRepoResolvesIt(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "nested/manifest.json", "{")
+	write(t, filepath.Dir(root), "manifest.json", "{")
+	for written, want := range map[string]string{
+		"./nested/manifest.json": "nested/manifest.json: ",
+		"../manifest.json":       filepath.Join(filepath.Dir(root), "manifest.json") + ": ",
+	} {
+		rig := config.DefaultRig()
+		rig.Sync.Manifest = written
+		if _, err := config.CopiedSkills(root, rig); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v, want it to start with %s", written, err, want)
+		}
+	}
+}
+
 func TestVarsReadAsPythonPrintsThem(t *testing.T) {
 	plan, err := config.Load(repo(t), "dev", config.Linux)
 	if err != nil {

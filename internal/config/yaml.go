@@ -14,7 +14,8 @@ import (
 )
 
 // Error is one problem in a config file. Path names the file, as a slash path relative to the
-// repo once it leaves this package, and Line is 0 for a problem with the whole file. Cause, when set, is a sentinel such as ErrUnknownProfile.
+// repo once it leaves this package, and Line is 0 for a problem with the whole file. Cause, when
+// set, is a sentinel such as ErrUnknownProfile.
 type Error struct {
 	Path    string
 	Line    int
@@ -45,11 +46,15 @@ func (e Errors) Error() string {
 // such as machine.yaml, keeps its path.
 func (e Errors) InRepo(repo string) Errors {
 	for _, problem := range e {
-		if rel, err := filepath.Rel(repo, problem.Path); err == nil && filepath.IsLocal(rel) {
-			problem.Path = filepath.ToSlash(rel)
-		}
+		problem.inRepo(repo)
 	}
 	return e
+}
+
+func (e *Error) inRepo(repo string) {
+	if rel, err := filepath.Rel(repo, e.Path); err == nil && filepath.IsLocal(rel) {
+		e.Path = filepath.ToSlash(rel)
+	}
 }
 
 func (e Errors) Unwrap() []error {

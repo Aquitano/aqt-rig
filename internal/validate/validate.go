@@ -53,9 +53,9 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 		return Report{}, err
 	}
 	if declared != nil {
-		list = append(list, undefined(plans, declared)...)
+		list = append(list, undefined(plans, declared).InRepo(tools.Repo)...)
 	}
-	report.add(tools.Repo, list)
+	report.add(list)
 	return report, nil
 }
 
@@ -64,7 +64,7 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 func Check(repo string) []Problem {
 	_, list := config.Check(repo)
 	var report Report
-	report.add(repo, list)
+	report.add(list)
 	return report.Problems
 }
 
@@ -72,12 +72,12 @@ func Check(repo string) []Problem {
 // are listed; see config.CheckCommit.
 func CheckCommit(dir string, files []config.CommitFile) []Problem {
 	var report Report
-	report.add(dir, config.CheckCommit(dir, files))
+	report.add(config.CheckCommit(dir, files))
 	return report.Problems
 }
 
-func (r *Report) add(repo string, list config.Errors) {
-	for _, e := range list.InRepo(repo) {
+func (r *Report) add(list config.Errors) {
+	for _, e := range list {
 		problem := Problem{File: e.Path, Line: e.Line, Message: e.Message}
 		if !slices.Contains(r.Problems, problem) {
 			r.Problems = append(r.Problems, problem)
@@ -117,7 +117,7 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 		}
 		list = append(list, valueError(tools.Repo, name, message))
 	}
-	r.add(tools.Repo, list)
+	r.add(list.InRepo(tools.Repo))
 	return slices.Collect(maps.Keys(loaded.Items)), nil
 }
 
@@ -138,7 +138,7 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 		if unread, ok := errors.AsType[secrets.UnreadFileError](why); ok {
 			file = unread.File
 		}
-		r.add(tools.Repo, config.Errors{{Path: filepath.Join(tools.Repo, file), Message: why.Error()}})
+		r.add(config.Errors{{Path: file, Message: why.Error()}})
 	}
 	return true
 }
