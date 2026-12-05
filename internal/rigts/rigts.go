@@ -79,7 +79,7 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
 		return nil, err
 	}
 	if leak := machinePath(result.Config, repo, rt.Home); leak != "" {
-		return nil, fmt.Errorf("rig.ts put %q, a path of this machine, into its result, so the lock file would differ on every machine; write paths relative to the module, or under ~/", leak)
+		return nil, fmt.Errorf("rig.ts put %q, a path of this machine, into its result, which goes stale when the checkout moves, since the hashes stay the same and the lock file still counts as fresh; write paths relative to the module, or under ~/", leak)
 	}
 	if err := evaluatedFiles(repo, result.Files); err != nil {
 		return nil, err
