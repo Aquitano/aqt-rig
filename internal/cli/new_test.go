@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -134,6 +135,22 @@ func TestNewNeverMovesOverAFileThatAppearedAtTheTarget(t *testing.T) {
 	}
 	if _, err := os.Stat(built); err != nil {
 		t.Errorf("what new built is gone: %v", err)
+	}
+}
+
+func TestNewKeepsTheCoreFSMonitorOfTheGitTemplate(t *testing.T) {
+	f := setup(t)
+	template := t.TempDir()
+	f.write(template, "config", "[core]\n\tfsmonitor = false\n")
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[init]\n templateDir = "+filepath.ToSlash(template)+"\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	dir := filepath.Join(f.home, "config")
+
+	f.expect(0, "new", dir, "--secrets", "none")
+	out, err := exec.Command("git", "-C", dir, "config", "--local", "--get", "core.fsmonitor").Output()
+	if got := strings.TrimSpace(string(out)); err != nil || got != "false" {
+		t.Errorf("the new repo's core.fsmonitor is %q, %v; the template's is false", got, err)
 	}
 }
 

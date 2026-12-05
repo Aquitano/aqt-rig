@@ -51,6 +51,24 @@ var quietEnv = []string{
 	"GIT_OPTIONAL_LOCKS=0",
 }
 
+type fsMonitorOff struct{}
+
+// WithoutFSMonitor makes the git commands that run with the context it returns start no
+// core.fsmonitor daemon, whatever any config says. new uses it in the folder it builds in and
+// then renames, where a daemon could no longer be stopped through git and lives on until logoff.
+func WithoutFSMonitor(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fsMonitorOff{}, true)
+}
+
+// scoped is the config a command run with ctx gets on its command line, where it wins over
+// GIT_CONFIG_COUNT and every config file.
+func scoped(ctx context.Context) []string {
+	if ctx.Value(fsMonitorOff{}) != nil {
+		return []string{"-c", "core.fsmonitor=false"}
+	}
+	return nil
+}
+
 // Repo is a checkout that git commands run in.
 type Repo struct {
 	Dir string
@@ -76,7 +94,7 @@ func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
 func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "--no-optional-locks"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
 	cmd.Env = append(append(append(os.Environ(), quietEnv...), r.env...), extra...)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
@@ -492,7 +510,7 @@ func Init(ctx context.Context, dir, branch string) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	args := []string{"init", "-q", "--initial-branch=" + branch, "--end-of-options", dir}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append(scoped(ctx), args...)...)
 	cmd.Env = slices.DeleteFunc(append(os.Environ(), quietEnv...), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 		return slices.Contains(repoLocation, strings.ToUpper(name))
@@ -504,19 +522,6 @@ func Init(ctx context.Context, dir, branch string) error {
 		return command.NewError("git", args, stderr.String(), err)
 	}
 	return nil
-}
-
-// WithoutFSMonitor runs fn with core.fsmonitor off in the config of the repository Init made in
-// Dir, and takes the setting out again afterwards. A daemon started in a folder that is then
-// renamed or deleted can no longer be stopped through git and lives on until logoff.
-func (r Repo) WithoutFSMonitor(ctx context.Context, fn func() error) error {
-	config := filepath.Join(".git", "config")
-	if _, err := r.run(ctx, "config", "--file", config, "core.fsmonitor", "false"); err != nil {
-		return err
-	}
-	err := fn()
-	_, unset := r.run(ctx, "config", "--file", config, "--unset", "core.fsmonitor")
-	return errors.Join(err, unset)
 }
 
 // Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key

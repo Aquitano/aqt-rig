@@ -51,13 +51,11 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 	if err != nil {
 		return "", err
 	}
-	if err := git.Init(ctx, build, rig.Sync.Branch); err != nil {
+	inBuild := git.WithoutFSMonitor(ctx)
+	if err := git.Init(inBuild, build, rig.Sync.Branch); err != nil {
 		return "", err
 	}
-	if err := (git.Repo{Dir: build}).WithoutFSMonitor(ctx, func() error {
-		_, err := rt.Build(ctx, build)
-		return err
-	}); err != nil {
+	if _, err := rt.Build(inBuild, build); err != nil {
 		return "", err
 	}
 	return rig.Sync.Branch, moveInto(build, dir, empty)
