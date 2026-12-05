@@ -136,6 +136,13 @@ func (t tree) siblings(base, written string) []string {
 	return names
 }
 
+// SuggestFile returns Suggest's "did you mean" for a file that does not exist, among the names in
+// its folder.
+func SuggestFile(file string) string {
+	name := filepath.Base(file)
+	return Suggest(name, tree{}.siblings(filepath.Dir(file), name))
+}
+
 // Check reads rig.yaml, every profile, and once each every module a profile includes. It returns
 // the plan of each profile whose OS is known, and every problem it found, link sources and
 // templates that do not exist and templates that do not parse included.

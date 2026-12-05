@@ -336,6 +336,19 @@ func TestAProblemInAModuleNamesItsFileRelativeToTheRepo(t *testing.T) {
 	}
 }
 
+func TestAMissingLinkSourceSuggestsACloseName(t *testing.T) {
+	m := newMachine(t)
+	m.setModule(rigtest.Module{Dir: "extra", Link: rigtest.Paths{{"~/.extra.conf", "extra.cnf"}}})
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(m.lines, func(line string) bool {
+		return strings.HasPrefix(line, "link ~/.extra.conf: its source is missing from the repo") && strings.HasSuffix(line, "; did you mean extra.conf?")
+	}) {
+		t.Errorf("printed:\n%s\nwant the missing source of ~/.extra.conf to suggest extra.conf", strings.Join(m.lines, "\n"))
+	}
+}
+
 func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
