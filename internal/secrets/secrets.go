@@ -26,7 +26,9 @@ import (
 const (
 	File   = "secrets.sops.json"
 	Schema = ".env.schema"
-	Rules  = ".sops.yaml"
+	// Local is the gitignored file with this machine's own values, which Varlock reads by itself.
+	Local = ".env.local"
+	Rules = ".sops.yaml"
 )
 
 const timeout = 2 * time.Minute
@@ -292,7 +294,7 @@ func noKey(failed *command.Error) bool {
 func (t Tools) Decrypt(ctx context.Context) (map[string]string, error) {
 	out, err := t.sops(ctx, nil, "decrypt", "--output-type", "json", File)
 	if failed, ok := errors.AsType[*command.Error](err); ok && noKey(failed) {
-		return nil, fmt.Errorf("%w: %w", ErrCannotDecrypt, err)
+		return nil, fmt.Errorf("%w with the key in %s: %w", ErrCannotDecrypt, KeyFile(t.Home), err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", File, err)

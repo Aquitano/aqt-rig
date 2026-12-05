@@ -257,7 +257,7 @@ func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir)
 	bin := t.TempDir()
-	failingTool(t, bin, "varlock", "", "mise ERROR No version is set for shim: varlock\nmise ERROR Version: 2026.9.18\n")
+	failingVarlock(t, bin, "", "mise ERROR No version is set for shim: varlock\nmise ERROR Version: 2026.9.18\n")
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)

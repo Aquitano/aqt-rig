@@ -71,6 +71,10 @@ func (t Tools) Load(ctx context.Context) (Loaded, error) {
 // since it can quote what the schema's loader printed.
 var errSchema = errors.New("varlock could not load " + Schema + " with the stored values; check its plugins and loader")
 
+// errSchemaAlone is a schema Varlock could not load without the .env files beside it. Its own
+// message is not shown, since it can quote the schema's source line or what its loader printed.
+var errSchemaAlone = errors.New("varlock could not load " + Schema + "; run varlock load --path " + Schema + " in the repo to see why")
+
 // Validate checks values, as SOPS decrypted them, against the schema that declares names.
 // Varlock gets them in its environment, which wins over what the schema loads and over .env
 // files, with every other declared name left out of it, so it checks exactly these values.
