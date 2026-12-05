@@ -135,8 +135,50 @@ type Tools struct {
 	token   string
 }
 
+// toolPath ends with aqt-rig's own copies, so the sops a Varlock loader runs is found there too.
 func (t Tools) toolPath() string {
-	return strings.Join(append([]string{t.Getenv("PATH")}, command.ToolDirs(t.Home, t.Getenv)...), string(os.PathListSeparator))
+	dirs := append([]string{t.Getenv("PATH")}, command.ToolDirs(t.Home, t.Getenv)...)
+	dirs = append(dirs, filepath.Dir(t.own(Varlock)), filepath.Dir(t.own(Sops)))
+	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
+// findIn is name in one folder of the tool path, made absolute, since the tools run in the repo
+// and a relative folder names one relative to where aqt-rig started.
+func (t Tools) findIn(dir, name string) (string, bool) {
+	tool, ok := command.Find(name, dir, t.Getenv)
+	if !ok {
+		return "", false
+	}
+	abs, err := filepath.Abs(tool)
+	return abs, err == nil
+}
+
+func isShim(tool string) bool {
+	return filepath.Base(filepath.Dir(tool)) == "shims"
+}
+
+// find is the program run starts for name, and whether it can run: the first on the tool path
+// that answers --version in the repo's folder, which a mise shim with no version there does not,
+// else aqt-rig's own copy. With neither, the first that failed is still returned, since what it
+// prints says why.
+func (t Tools) find(ctx context.Context, name, path string) (string, bool) {
+	var failed string
+	for _, dir := range filepath.SplitList(path) {
+		tool, ok := t.findIn(dir, name)
+		if !ok {
+			continue
+		}
+		if t.version(ctx, tool) != "" {
+			return tool, true
+		}
+		if failed == "" {
+			failed = tool
+		}
+	}
+	if t.hasOwn(ctx, Tool(name)) {
+		return t.own(Tool(name)), true
+	}
+	return failed, false
 }
 
 // run returns what the program wrote. Callers decide whether its stderr may be shown.
@@ -144,12 +186,21 @@ func (t Tools) toolPath() string {
 // fail in a folder that pins no version; the timer's short PATH still finds the shims.
 func (t Tools) run(ctx context.Context, stdin io.Reader, name string, args ...string) (stdout []byte, stderr string, err error) {
 	path := t.toolPath()
-	program, _ := command.Find(name, path, t.Getenv)
+	program, _ := t.find(ctx, name, path)
 	var token string
 	if name == "varlock" {
 		program, token, err = t.resolveVarlock(ctx, path, program)
 		if err != nil {
 			return nil, "", err
+		}
+		// Varlock's loader runs the first sops on PATH, which may be a failing shim that find
+		// passed over.
+		if t.UsesSops() {
+			if sops, ok := t.find(ctx, string(Sops), path); ok {
+				if first, _ := command.Find(string(Sops), path, t.Getenv); first != sops {
+					path = filepath.Dir(sops) + string(os.PathListSeparator) + path
+				}
+			}
 		}
 	}
 	if program == "" {

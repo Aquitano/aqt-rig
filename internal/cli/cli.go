@@ -21,6 +21,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -66,8 +67,11 @@ type System struct {
 	// LingerDir has a file for each user whose systemd starts at boot rather than at login.
 	// Without it, nothing says whether the timer runs without a login.
 	LingerDir string
-	// HTTP sends the report machine.yaml asks for. Without it, a report fails.
+	// HTTP sends the report machine.yaml asks for and downloads tools. Without it, both fail.
 	HTTP *http.Client
+	// Downloads are the pinned tools init and secret connect may install on this OS and
+	// architecture. A tool left out has no download here.
+	Downloads map[secrets.Tool]secrets.Asset
 }
 
 // exitError ends a command with a code other than 0 or 2.

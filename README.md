@@ -54,7 +54,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 |---|---|
 | `aqt-rig new [<dir>]` | Asks a few questions, each with a flag and a default, writes the example config repo into an empty folder, and runs `git init`. TypeScript unless `--config yaml`. |
 | `aqt-rig build` | Runs `rig.ts` and writes `.rig/rig.lock.yaml`. |
-| `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to install Varlock and connect 1Password when needed, applies the profile, and turns the timer on. |
+| `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock and sops and to connect 1Password when needed, applies the profile, and turns the timer on. |
 | `aqt-rig apply [--dry-run]` | Runs install steps, links files and skills, runs after-link steps, then renders templates. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills, pulls remote changes, pushes own skills, and applies. |
 | `aqt-rig status [--json \| --brief]` | Prints local state without fetching. |
@@ -65,7 +65,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | `aqt-rig secret key\|allow\|set\|check` | Keeps shared secrets encrypted in the repo with SOPS, typed by a Varlock schema. |
 | `aqt-rig secret connect` | Connects this checkout to its configured 1Password vault, or replaces its service-account token. |
 
-For 1Password, choose it in `aqt-rig new` and give an existing field's `op://` reference to test the connection. Create a read-only service account for the intended vault, then paste its token at the hidden `init` prompt on each machine. Keep only the references in Git. For automation, `init --install-varlock=auto` installs the pinned Varlock without prompting; pass the token through the scheduled job's credential environment as `OP_SERVICE_ACCOUNT_TOKEN`. See [the secrets spec](docs/spec.md#aqt-rig-secret).
+For 1Password, choose it in `aqt-rig new` and give an existing field's `op://` reference to test the connection. Create a read-only service account for the intended vault, then paste its token at the hidden `init` prompt on each machine. Keep only the references in Git. For automation, `init --install-tools=auto` downloads the pinned Varlock without prompting; pass the token through the scheduled job's credential environment as `OP_SERVICE_ACCOUNT_TOKEN`. See [the secrets spec](docs/spec.md#aqt-rig-secret).
 
 Add `aqt-rig status --brief` to your shell profile. It prints nothing while the machine is healthy and prints one line when a sync stops, an apply fails, or a problem lasts three sync intervals.
 
