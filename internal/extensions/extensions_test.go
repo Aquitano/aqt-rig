@@ -2,15 +2,17 @@ package extensions_test
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/extensions"
+	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
@@ -58,7 +60,7 @@ func read(t *testing.T, path string) string {
 // without extensions removes it.
 func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T) {
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\nruntime: {use: node@26.14.0, install: never}\n")
+	write(t, repo, "rig.yaml", "config: ts\n")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
 	write(t, repo, "extensions/lib/format.ts", "export const format = 1;\n")
 	git(t, repo, "init", "-q", "-b", "main")
@@ -88,8 +90,8 @@ func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (config.Runtime{Use: "node@26.14.0", Install: config.InstallNever}); st.Extensions == nil || st.Extensions.Commit != head || st.Extensions.Runtime != want {
-		t.Errorf("state: %+v, want commit %s and runtime %+v", st.Extensions, head, want)
+	if st.Extensions == nil || st.Extensions.Commit != head {
+		t.Errorf("state: %+v, want commit %s", st.Extensions, head)
 	}
 
 	git(t, repo, "rm", "-rqf", "extensions")
@@ -111,7 +113,7 @@ func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
 		t.Skip("Windows has no file modes")
 	}
 	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "config: ts\nruntime: {use: node@26.14.0, install: never}\n")
+	write(t, repo, "rig.yaml", "config: ts\n")
 	write(t, repo, "extensions/notify/index.ts", "// starts send.sh\n")
 	write(t, repo, "extensions/notify/send.sh", "#!/bin/sh\n")
 	git(t, repo, "init", "-q", "-b", "main")
@@ -184,5 +186,57 @@ func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
 	}
 	if after := installedFolder(t, store); after != before {
 		t.Errorf("the install moved from %s to %s", before, after)
+	}
+}
+
+// fakeNode is a node in dir that prints version for any arguments and exits 0.
+func fakeNode(t *testing.T, dir, version string) {
+	t.Helper()
+	name, text := "node", "#!/bin/sh\necho "+version+"\n"
+	if runtime.GOOS == "windows" {
+		name, text = "node.cmd", "@echo "+version+"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every extension fails, naming the minimum and what was found, when the tool path has no node or
+// only one that does not run .ts files without a flag.
+func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
+	repo, store := t.TempDir(), state.Open(t.TempDir())
+	write(t, repo, "rig.yaml", "config: ts\n")
+	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "extensions")
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	for found, want := range map[string]string{
+		"":         "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found none",
+		"v22.17.1": "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found v22.17.1 at ",
+		"v22.18.0": "",
+		"v23.5.0":  "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found v23.5.0 at ",
+		"v23.6.0":  "",
+	} {
+		bin := t.TempDir()
+		if found != "" {
+			fakeNode(t, bin, found)
+		}
+		failed, err := extensions.Run(context.Background(), extensions.Env{
+			Store: store, Home: t.TempDir(), Repo: repo, Path: bin, Getenv: os.Getenv, Environ: os.Environ(),
+			Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if len(failed) > 0 {
+			got = failed[0].Error
+		}
+		if len(failed) > 1 || !strings.HasPrefix(got, want) || (want == "") != (got == "") {
+			t.Errorf("node %q: failed %+v, want %q", found, failed, want)
+		}
 	}
 }

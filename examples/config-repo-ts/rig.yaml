@@ -1,10 +1,6 @@
 # The profiles and modules are in rig.ts. aqt-rig runs it itself on each machine and writes
 # .rig/rig.lock.yaml, which every other command reads.
 config: ts
-# The Node that extensions run with, which mise finds or installs. rig.ts does not use it.
-runtime:
-  use: node@26.14.0
-  install: auto     # auto, ask or never: may aqt-rig let mise install it?
 # A git hook that refuses a push whose rig.ts does not build.
 hooks:
   pre-push: true

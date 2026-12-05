@@ -43,12 +43,6 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("rig.yaml:\n%s", rig)
 			}
 		}},
-		{"ask for the runtime", []string{"--runtime-install", "ask"}, func(t *testing.T, dir string) {
-			t.Helper()
-			if rig := mustRead(t, filepath.Join(dir, "rig.yaml")); !strings.Contains(rig, "install: ask") {
-				t.Errorf("rig.yaml:\n%s", rig)
-			}
-		}},
 		{"no shared secrets", []string{"--secrets", "none"}, func(t *testing.T, dir string) {
 			t.Helper()
 			if schema := mustRead(t, filepath.Join(dir, ".env.schema")); strings.Contains(schema, "@setValuesBulk") {
@@ -128,7 +122,6 @@ func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 	f := setup(t)
 	for _, args := range [][]string{
-		{"--config", "yaml", "--runtime-install", "never"},
 		{"--config", "yaml", "--pre-push"},
 		{"--agents", "cursor"},
 	} {
@@ -175,7 +168,6 @@ func TestNewRefusesAFlagTheFormsAnswersDoNotFit(t *testing.T) {
 		format config.Format
 		flags  []string
 	}{
-		{config.YAML, []string{"--runtime-install", "never"}},
 		{config.YAML, []string{"--pre-push=true"}},
 	} {
 		restore := cli.AnswerNewWith(test.format)

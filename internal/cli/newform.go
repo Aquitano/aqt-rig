@@ -43,12 +43,6 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 			huh.NewOption("TypeScript (recommended, type-checked)", config.TypeScript),
 			huh.NewOption("YAML (no build step)", config.YAML),
 		).Value(&o.format)).WithHideFunc(skip("config", always)),
-		huh.NewGroup(huh.NewSelect[config.InstallPolicy]().Title("Install Node for extensions with mise").
-			Description("What to do when the Node version extensions run with is not installed.").Options(
-			huh.NewOption("Auto (default, install without asking)", config.InstallAuto),
-			huh.NewOption("Ask (prompt at a terminal only)", config.InstallAsk),
-			huh.NewOption("Never (use installed Node only)", config.InstallNever),
-		).Value(&o.install)).WithHideFunc(skip("runtime-install", ts)),
 		huh.NewGroup(huh.NewSelect[secretsSource]().Title("Shared secrets").
 			Description("How to handle secrets needed by more than one machine.").Options(
 			huh.NewOption("SOPS (default, encrypted in git)", secretsSOPS),

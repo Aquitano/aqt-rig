@@ -6,10 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/extensions"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -25,19 +28,27 @@ appendFileSync(process.env.HOME + "/events.log", [event, status.sync.state, stat
 `
 
 // tsRepo is a TypeScript repo from new, committed with the extensions given by name and source,
-// and pushed to a bare remote, with runtime.install never. It needs mise and Node, so the test runs only with
+// and pushed to a bare remote. It needs Node 22.18 or later on PATH, so the test runs only with
 // AQT_RIG_TEST_NODE=1.
 func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 	t.Helper()
 	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
-		t.Skip("set AQT_RIG_TEST_NODE=1 to run extensions with Node through mise")
+		t.Skip("set AQT_RIG_TEST_NODE=1 to run extensions with the Node on PATH")
 	}
 	f := setup(t)
-	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME", "MISE_DATA_DIR", "MISE_CACHE_DIR"} {
+	for _, name := range []string{"SYSTEMROOT", "LOCALAPPDATA", "USERPROFILE", "HOME"} {
 		f.env[name] = os.Getenv(name)
 	}
+	linkNode(t, f.home)
+	// The installers' folders come before PATH on the tool path, so a Node in one of them, such as
+	// Homebrew's, runs the extensions instead of the one linked above.
+	getenv := func(name string) string { return f.env[name] }
+	first, _ := command.Find("node", command.ToolPath(f.home, getenv), getenv)
+	if err := exec.CommandContext(t.Context(), first, "-e", "process.exit(process.features.typescript ? 0 : 1)").Run(); err != nil {
+		t.Skipf("the tool path finds %s before the Node of PATH, and it does not run .ts files; remove it or update it", first)
+	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none", "--runtime-install", "never")
+	f.expect(0, "new", dir, "--config", "ts", "--secrets", "none")
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}
@@ -53,6 +64,35 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 	f.git(dir, "push", "-q", "-u", "origin", "main")
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\n")
 	return f, dir
+}
+
+// linkNode puts the Node of PATH into ~/.local/bin, which the tool path searches before
+// /usr/local/bin, where a CI runner keeps an older Node of its own.
+func linkNode(t *testing.T, home string) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "node", "-p", "process.execPath").Output()
+	if err != nil {
+		t.Fatalf("find the Node on PATH: %v", err)
+	}
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	target := strings.TrimSpace(string(out))
+	if runtime.GOOS == "windows" {
+		// A hard link cannot cross drives, and Node may sit on another drive than the temp folder.
+		if err = os.Link(target, filepath.Join(bin, "node.exe")); err != nil {
+			var program []byte
+			if program, err = os.ReadFile(target); err == nil {
+				err = os.WriteFile(filepath.Join(bin, "node.exe"), program, 0o700)
+			}
+		}
+	} else {
+		err = os.Symlink(target, filepath.Join(bin, "node"))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *fixture) events() string {
@@ -163,21 +203,6 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 		if out := f.expect(0, "--repo", dir, "apply"); !strings.Contains(out, "extension fail failed after apply: "+want) {
 			t.Errorf("apply with an extension that exits after printing why:\n%s", out)
 		}
-	}
-}
-
-// With runtime.install: never and the runtime missing, every extension fails with the reason and
-// no Node runs.
-func TestAMissingRuntimeFailsTheExtensionsWithoutRunningNode(t *testing.T) {
-	f, dir := tsRepo(t, "record", recorder)
-	t.Setenv("MISE_DATA_DIR", t.TempDir())
-	f.expect(0, "--repo", dir, "apply")
-	if got := f.events(); got != "" {
-		t.Errorf("an extension ran without its runtime: %q", got)
-	}
-	s := f.extensionsStatus(dir)
-	if len(s.Extensions.Failed) != 1 || !strings.Contains(s.Extensions.Failed[0].Error, "node@26.14.0 is not installed") {
-		t.Errorf("status --json: %+v", s.Extensions)
 	}
 }
 

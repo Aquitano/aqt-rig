@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
 // A save while rig.ts runs must not give the old result the new file's hash.
@@ -21,21 +19,6 @@ func TestAFileSavedWhileRigTSRanFailsTheBuild(t *testing.T) {
 	}
 	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("saved after the run\r\n")}); err != nil {
 		t.Errorf("the same bytes with CRLF: %v", err)
-	}
-}
-
-// CI installs the Node of mise.toml for the tests that run extensions, and a config repo's tsc
-// runs with the Node of its mise.toml; both must be the one extensions run with by default.
-func TestMiseTomlPinsTheNodeExtensionsRunWith(t *testing.T) {
-	want := `node = "` + strings.TrimPrefix(config.DefaultRuntime, "node@") + `"`
-	for _, file := range []string{"mise.toml", "examples/config-repo-ts/mise.toml"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), want) {
-			t.Errorf("%s does not pin %s", file, want)
-		}
 	}
 }
 

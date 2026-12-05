@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/extensions"
 	"github.com/Aquitano/aqt-rig/internal/lock"
@@ -90,11 +91,8 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 		return
 	}
 	failures, err := extensions.Run(ctx, extensions.Env{
-		Store: store, Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ,
+		Store: store, Home: sys.Home, Repo: repo, Path: command.ToolPath(sys.Home, sys.Getenv), Getenv: sys.Getenv, Environ: sys.Environ,
 		Stdout: sys.Stdout, Stderr: sys.Stderr, Events: events, Status: body, Now: sys.Now,
-		Node: func(ctx context.Context, want config.Runtime) (string, error) {
-			return runtimeFor(ctx, sys).NodeBinary(ctx, want)
-		},
 	})
 	for _, f := range failures {
 		say(apply.Fail, "extension", f.Name+" failed after "+string(f.Event)+": "+f.Error)

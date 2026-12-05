@@ -1,5 +1,5 @@
-# The Node and TypeScript that check the types: mise exec -- tsc --noEmit. aqt-rig build runs
-# rig.ts with the runtime in rig.yaml and never reads this file; node matches it.
+# The Node and TypeScript that check the types: mise exec -- tsc --noEmit. aqt-rig never reads
+# this file: aqt-rig build runs rig.ts in the engine built into aqt-rig.
 [tools]
 node = "26.14.0"
 "npm:typescript" = "6.0.3"

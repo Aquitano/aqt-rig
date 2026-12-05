@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +16,6 @@ type Rig struct {
 	// Config says where the profiles and modules come from: rig.yaml, or rig.ts by way of the
 	// rig.lock.yaml it generates.
 	Config  Format
-	Runtime Runtime
 	Hooks   HookSettings
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
@@ -42,29 +40,6 @@ const (
 	YAML       Format = "yaml"
 	TypeScript Format = "ts"
 )
-
-// Runtime is the Node that runs the repo's extensions, which aqt-rig finds with mise where and
-// starts directly.
-type Runtime struct {
-	// Use is the tool and its version, as mise names them.
-	Use     string        `json:"use"`
-	Install InstallPolicy `json:"install"`
-}
-
-// InstallPolicy says how aqt-rig gets the runtime when it is not installed yet.
-type InstallPolicy string
-
-const (
-	// InstallAuto lets aqt-rig install it with mise install.
-	InstallAuto InstallPolicy = "auto"
-	// InstallAsk asks once at a terminal, and acts as InstallNever without one.
-	InstallAsk InstallPolicy = "ask"
-	// InstallNever uses only a runtime that is installed.
-	InstallNever InstallPolicy = "never"
-)
-
-// DefaultRuntime is the runtime a TypeScript repo that names none uses.
-const DefaultRuntime = "node@26.14.0"
 
 type SyncSettings struct {
 	Branch string
@@ -113,7 +88,6 @@ func DefaultRig() Rig {
 	return Rig{
 		Config:      YAML,
 		SkillSource: DefaultSkillSource,
-		Runtime:     Runtime{Use: DefaultRuntime, Install: InstallAuto},
 		Sync: SyncSettings{
 			Branch:   "main",
 			Every:    time.Hour,
@@ -129,7 +103,7 @@ const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold. LoadRig leaves profiles, default and modules to
 // LoadProfiles, so a broken profile stops only what needs a profile.
-var rigKeys = []string{"config", "runtime", "hooks", "sync", "upgrade", "profiles", "default", "modules", "skills"}
+var rigKeys = []string{"config", "hooks", "sync", "upgrade", "profiles", "default", "modules", "skills"}
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
 // missing key.
@@ -174,7 +148,6 @@ func rigFrom(top mapping, p problems) Rig {
 			p.in("config").add(top["config"], "%s is neither %s nor %s%s", format, YAML, TypeScript, Suggest(format, []string{string(YAML), string(TypeScript)}))
 		}
 	}
-	readRuntime(p.in("runtime"), top["runtime"], &rig.Runtime)
 	if rig.Config == TypeScript {
 		for _, key := range []string{"profiles", "default", "modules"} {
 			if top[key] != nil {
@@ -200,20 +173,6 @@ func rigFrom(top mapping, p problems) Rig {
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)
 	return rig
-}
-
-func readRuntime(p problems, node *yaml.Node, runtime *Runtime) {
-	m := p.mapping(node, "use", "install")
-	if use, ok := p.in("use").text(m["use"]); ok {
-		runtime.Use = use
-	}
-	if install, ok := p.in("install").text(m["install"]); ok {
-		runtime.Install = InstallPolicy(install)
-		known := []string{string(InstallAuto), string(InstallAsk), string(InstallNever)}
-		if !slices.Contains(known, install) {
-			p.in("install").add(m["install"], "%s is none of %s%s", install, strings.Join(known, ", "), Suggest(install, known))
-		}
-	}
 }
 
 func readSync(p problems, node *yaml.Node, sync *SyncSettings) {
