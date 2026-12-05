@@ -149,7 +149,7 @@ func (r *run) reportLinks(results []links.Result) {
 			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
 		}
 		if result.Action == links.SourceMissing {
-			text += config.SuggestFile(result.Source)
+			text = r.plan.SourceMissing(result.Target)
 		}
 		if result.Failed() {
 			level = Fail

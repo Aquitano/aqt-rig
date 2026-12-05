@@ -136,11 +136,10 @@ func (t tree) siblings(base, written string) []string {
 	return names
 }
 
-// SuggestFile returns Suggest's "did you mean" for a file that does not exist, among the names in
-// its folder.
-func SuggestFile(file string) string {
-	name := filepath.Base(file)
-	return Suggest(name, tree{}.siblings(filepath.Dir(file), name))
+// missing says that a source a module writes in dir does not exist, and suggests a close name
+// beside it.
+func (t tree) missing(dir, written string) string {
+	return written + " does not exist" + Suggest(written, t.siblings(dir, written))
 }
 
 // Check reads rig.yaml, every profile, and once each every module a profile includes. It returns
@@ -202,12 +201,12 @@ func (t tree) checkSources(f part, list *Errors) {
 	dir := f.dir
 	for _, link := range f.links {
 		if !t.exists(link.path) {
-			p.at(link.line, "link: %s: %s does not exist%s", link.target, link.written, Suggest(link.written, t.siblings(dir, link.written)))
+			p.at(link.line, "link: %s: %s", link.target, t.missing(dir, link.written))
 		}
 	}
 	for _, entry := range f.templates {
 		if !t.isFile(entry.path) {
-			p.at(entry.line, "generate: %s: %s does not exist%s", entry.target, entry.written, Suggest(entry.written, t.siblings(dir, entry.written)))
+			p.at(entry.line, "generate: %s: %s", entry.target, t.missing(dir, entry.written))
 			continue
 		}
 		if text, ok := t.template(entry.path); ok {

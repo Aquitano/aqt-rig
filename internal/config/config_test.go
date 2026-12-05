@@ -145,6 +145,19 @@ func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
 	}
 }
 
+func TestASourceOutsideTheRepoIsNamedAsWritten(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "../../outside"}}}},
+	})
+	_, err := config.Load(root, "lin", config.Linux)
+	if err == nil || !strings.HasPrefix(err.Error(), "base/rig.ts:") || !strings.HasSuffix(err.Error(), "link: ~/.a: ../../outside is outside the repo") {
+		t.Errorf("Load = %v", err)
+	}
+}
+
 func TestAManifestProblemNamesTheFileAsTheRepoResolvesIt(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "nested/manifest.json", "{")
