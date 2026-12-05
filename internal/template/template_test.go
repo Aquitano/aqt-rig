@@ -86,3 +86,23 @@ func TestNamesReadsLineByLineAsRenderDoes(t *testing.T) {
 		t.Errorf("Names = %v, missing = %v, %v; a default left open must not hide the next line's variable", names, missing, err)
 	}
 }
+
+func TestNamesAndLineIgnoreBlockDirectives(t *testing.T) {
+	const input = "{{ if os == \"linux\" }}\n{{ a }}\n{{ else }}\n{{ b }}\n{{ end }}\n"
+	if got := template.Names(input); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("Names = %q; want [a b]", got)
+	}
+	if line := template.Line(input, "else"); line != 0 {
+		t.Errorf("Line(else) = %d; want 0", line)
+	}
+	if line := template.Line(input, "end"); line != 0 {
+		t.Errorf("Line(end) = %d; want 0", line)
+	}
+	const inline = input + "x={{ else }}\n"
+	if got := template.Names(inline); !slices.Equal(got, []string{"a", "b", "else"}) {
+		t.Errorf("Names with inline variable = %q; want [a b else]", got)
+	}
+	if line := template.Line(inline, "else"); line != 6 {
+		t.Errorf("Line(else) with inline variable = %d; want 6", line)
+	}
+}

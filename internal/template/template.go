@@ -112,11 +112,18 @@ func (r *renderer) substitute(match string) string {
 	return match
 }
 
+func isDirective(line string) bool {
+	return condition.MatchString(line) || elseLine.MatchString(line) || endLine.MatchString(line)
+}
+
 // Names lists the variables a template uses, in any branch.
 func Names(text string) []string {
 	var names []string
 	// Line by line, as Render reads: a default that is not closed must not swallow the next line.
 	for _, line := range lines(text) {
+		if isDirective(line) {
+			continue
+		}
 		for _, m := range variable.FindAllStringSubmatch(line, -1) {
 			if !slices.Contains(names, m[1]) {
 				names = append(names, m[1])
@@ -129,6 +136,9 @@ func Names(text string) []string {
 // Line is the number of the first line that uses the variable name, or 0 when none does.
 func Line(text, name string) int {
 	for i, line := range lines(text) {
+		if isDirective(line) {
+			continue
+		}
 		for _, m := range variable.FindAllStringSubmatch(line, -1) {
 			if m[1] == name {
 				return i + 1
