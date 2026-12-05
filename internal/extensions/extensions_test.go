@@ -2,7 +2,9 @@ package extensions_test
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,6 +110,23 @@ func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T
 }
 
 // A file git records as executable, such as a script an extension starts, stays executable.
+// A config folder without its own .git takes nothing from the checkout around it, as tools says.
+func TestAFolderInsideAnotherCheckoutInstallsNoExtensions(t *testing.T) {
+	parent, _ := installedExtension(t)
+	inner := filepath.Join(parent, "inner")
+	write(t, inner, "rig.yaml", "")
+	other := state.Open(t.TempDir())
+	if err := extensions.Install(context.Background(), other, inner); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := other.Load(); err != nil || st.Extensions != nil {
+		t.Errorf("installed %+v from the parent checkout, %v", st.Extensions, err)
+	}
+	if _, err := os.Stat(extensions.Dir(other)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("made %s: %v", extensions.Dir(other), err)
+	}
+}
+
 func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no file modes")

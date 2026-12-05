@@ -304,6 +304,10 @@ func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
 			}
 			return f.repo
 		},
+		"the branch's ref is broken": func(f *fixture) string {
+			f.write(filepath.Join(f.repo, ".git", "refs", "heads"), "main", strings.Repeat("0", 40)+"\n")
+			return f.repo
+		},
 		"an empty .git inside a checkout with an extension": func(f *fixture) string {
 			inner := filepath.Join(f.repo, "inner")
 			f.write(inner, "rig.yaml", "")
