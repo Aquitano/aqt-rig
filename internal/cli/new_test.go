@@ -3,10 +3,13 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
@@ -101,6 +104,36 @@ func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 		}
 		dir := filepath.Join(f.home, "config", strings.Join(append(agents, "none"), "-"))
 		f.expect(0, "new", dir, "--agents="+strings.Join(agents, ","))
+	}
+}
+
+// A file that appears at the target after new looked survives, also when it is read-only at
+// first, which new waits out as it waits out a scanner.
+func TestNewNeverMovesOverAFileThatAppearedAtTheTarget(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only the Windows rename retries, and new checks the target just before it")
+	}
+	dir := t.TempDir()
+	built, theirs := filepath.Join(dir, "built"), filepath.Join(dir, "theirs")
+	for file, text := range map[string]string{built: "built\n", theirs: "theirs\n"} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(theirs, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	writable := time.AfterFunc(50*time.Millisecond, func() { _ = os.Chmod(theirs, 0o644) })
+	defer writable.Stop()
+
+	if err := cli.Rename(built, theirs); err == nil {
+		t.Error("the move into place replaced a file that was there")
+	}
+	if got, err := os.ReadFile(theirs); err != nil || string(got) != "theirs\n" {
+		t.Errorf("the file at the target reads %q, %v", got, err)
+	}
+	if _, err := os.Stat(built); err != nil {
+		t.Errorf("what new built is gone: %v", err)
 	}
 }
 

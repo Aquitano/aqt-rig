@@ -7,10 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Aquitano/aqt-rig/examples"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -197,17 +195,6 @@ func moveInto(build, dir string, existing bool) error {
 	}
 	_ = os.Remove(build)
 	return nil
-}
-
-// rename retries for about a second on Windows, where a virus scanner or indexer that opened a
-// file new just wrote denies the rename until it closes the file.
-func rename(from, to string) error {
-	err := os.Rename(from, to)
-	for wait := 10 * time.Millisecond; err != nil && runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission) && wait < time.Second; wait *= 2 {
-		time.Sleep(wait)
-		err = os.Rename(from, to)
-	}
-	return err
 }
 
 // emptyFolder says whether dir is an empty folder, and fails when it is anything else that
