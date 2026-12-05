@@ -58,6 +58,7 @@ export interface Status {
   };
   readonly apply: {
     readonly state: "ok" | "failed" | "held-back" | "error" | "never";
+    readonly started_at: string | null;
     readonly at: string | null;
     readonly unattended: boolean;
     readonly head: string;
@@ -66,6 +67,33 @@ export interface Status {
     readonly in_the_way: readonly string[] | null;
     readonly error?: string;
     readonly stale?: string;
+    readonly changes: {
+      readonly steps?: readonly {
+        readonly name: string;
+        readonly phase: "install" | "after-link";
+        readonly outcome: "installed" | "failed";
+        readonly duration_ms: number;
+      }[];
+      readonly links?: readonly {
+        readonly action: "made" | "removed";
+        readonly path: string;
+        readonly source?: string;
+        readonly moved_to?: string;
+      }[];
+      readonly skills?: readonly {
+        readonly action: "linked" | "unlinked";
+        readonly agent?: string;
+        readonly skill: string;
+        readonly path: string;
+        readonly moved_to?: string;
+      }[];
+      readonly files?: readonly {
+        readonly action: "created" | "updated" | "merged" | "overwritten" | "link-replaced" | "set-aside";
+        readonly name: string;
+        readonly path: string;
+        readonly moved_to?: string;
+      }[];
+    };
   };
   readonly files: {
     readonly differ: readonly {

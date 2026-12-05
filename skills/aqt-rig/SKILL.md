@@ -22,6 +22,7 @@ It never fetches and changes nothing. Read these keys:
 - `repo.local_only`: the repo has no remote, so nothing travels to other machines. That is no fault.
 - `waiting.files`: changed files sync leaves alone, each with `why`.
 - `apply.state`, `timer.state`, `upgrade.state`.
+- `apply.changes`: what the last apply changed, when it applied this checkout, as `steps`, `links`, `skills` and `files`. It covers that one run, so a quiet run after a busy one shows none.
 
 `hint` fields are for people. Act on `state` and `reason.code`.
 

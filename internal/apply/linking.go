@@ -32,14 +32,29 @@ func (r *run) skillPlan() *skills.Plan {
 		return nil
 	}
 	if !r.opts.DryRun {
-		for _, err := range slices.Concat(skills.Retire(r.before.Skills, plan, r.env.Home, r.env.Repo), skills.Prune(plan)) {
+		retired, retireErrs := skills.Retire(r.before.Skills, plan, r.env.Home, r.env.Repo)
+		pruned, pruneErrs := skills.Prune(plan)
+		for _, err := range slices.Concat(retireErrs, pruneErrs) {
 			r.print(Fail, "skills", err.Error())
 			r.fail("skills")
+		}
+		for _, path := range slices.Concat(retired, pruned) {
+			r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: state.SkillUnlinked, Agent: agentOf(plan, path), Skill: filepath.Base(path), Path: path})
 		}
 		layout := plan.Layout(r.env.Repo)
 		r.layout = &layout
 	}
 	return &plan
+}
+
+// agentOf names the agent whose skills folder holds path, or none.
+func agentOf(plan skills.Plan, path string) string {
+	for _, agent := range plan.Agents {
+		if links.SamePath(agent.Dir, filepath.Dir(path)) {
+			return agent.Name
+		}
+	}
+	return ""
 }
 
 // planLinks plans links. Only a run that cleans removes dead links from the config's clean
@@ -128,6 +143,9 @@ func (r *run) reportLinks(results []links.Result) {
 		ours[link.Path] = true
 	}
 	for _, result := range results {
+		if change, ok := result.Change(); ok {
+			r.changes.Links = append(r.changes.Links, change)
+		}
 		if result.Action == links.InPlace {
 			inPlace++
 			if !ours[result.Path] {
@@ -205,6 +223,18 @@ type agentLinks struct {
 	inTheWay, notLinked  []string
 }
 
+func (r *run) skillChanged(agent, skill string, result links.Result) {
+	change, ok := result.Change()
+	if !ok {
+		return
+	}
+	action := state.SkillLinked
+	if change.Action == state.LinkRemoved {
+		action = state.SkillUnlinked
+	}
+	r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: action, Agent: agent, Skill: skill, Path: change.Path, MovedTo: change.MovedTo})
+}
+
 func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) agentLinks {
 	var c agentLinks
 	for _, s := range agent.Skills {
@@ -216,7 +246,10 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 			continue
 		case skills.Link:
 		}
-		result := results[filepath.Clean(s.Path)]
+		result, found := results[filepath.Clean(s.Path)]
+		if found {
+			r.skillChanged(agent.Name, s.Name, result)
+		}
 		switch {
 		case result.Err != nil:
 			r.print(Fail, "skills", fmt.Sprintf("%s/%s: %v", agent.Name, s.Name, result.Err))

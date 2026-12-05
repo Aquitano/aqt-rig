@@ -253,12 +253,26 @@ func display(path, home string) string {
 }
 
 // Result is an entry after execution. Replaced is set when someone agreed to replace what was
-// in the way, and Moved to where a real file or folder that was in the way went.
+// in the way, Moved to where a real file or folder that was in the way went, and Removed when
+// the link at the path was removed, also when a new one then failed.
 type Result struct {
 	Entry
 	Replaced bool
 	Moved    string
+	Removed  bool
 	Err      error
+}
+
+// Change is what executing the entry changed at its path, if anything.
+func (r Result) Change() (state.LinkChange, bool) {
+	made := r.Err == nil && (r.Action == Create || r.Action == Relink || r.Action == InTheWay && r.Replaced)
+	switch {
+	case made:
+		return state.LinkChange{Action: state.LinkMade, Path: Absolute(r.Path), Source: Absolute(r.Source), MovedTo: Absolute(r.Moved)}, true
+	case r.Removed:
+		return state.LinkChange{Action: state.LinkRemoved, Path: Absolute(r.Path)}, true
+	}
+	return state.LinkChange{}, false
 }
 
 // Failed says whether the path does not end up as the plan wanted.
@@ -306,7 +320,9 @@ func Execute(entries []Entry, replace bool) []Result {
 		case Create:
 			result.Err = link(e)
 		case Relink:
-			result.Err = errors.Join(os.Remove(e.Path), link(e))
+			removeErr := os.Remove(e.Path)
+			result.Removed = removeErr == nil
+			result.Err = errors.Join(removeErr, link(e))
 		case InTheWay:
 			if !replace || e.changed {
 				break
@@ -319,6 +335,7 @@ func Execute(entries []Entry, replace bool) []Result {
 			result.Moved, result.Err = replaceWithLink(e)
 		case RemoveDead, RemoveStale:
 			result.Err = os.Remove(e.Path)
+			result.Removed = result.Err == nil
 		}
 		results = append(results, result)
 	}

@@ -77,10 +77,17 @@ func (s State) LinkPaths() map[string]bool {
 
 // ApplyResult is how the last apply ended.
 type ApplyResult struct {
+	StartedAt  time.Time `json:"started_at,omitzero"`
 	At         time.Time `json:"at"`
 	Unattended bool      `json:"unattended"`
 	// Head is the commit the checkout was on, or empty when it is not a git checkout.
 	Head string `json:"head,omitempty"`
+	// Repo is the real path of the checkout when the run started, empty when it could not be
+	// resolved, so a status of another checkout, or of one an alias leads to later, leaves
+	// Changes out.
+	Repo string `json:"repo,omitempty"`
+	// Changes is what the run changed on the machine.
+	Changes Changes `json:"changes,omitzero"`
 	// Failed names what failed: steps, files, links, skills.
 	Failed []string `json:"failed,omitempty"`
 	// HeldBack lists the uncommitted files that made an unattended apply hold back.
@@ -93,6 +100,103 @@ type ApplyResult struct {
 	Error string `json:"error,omitempty"`
 	// Stale is why an unattended apply held back on a lock file it could not build.
 	Stale string `json:"stale,omitempty"`
+}
+
+// Changes is what an apply changed on the machine, by kind, in the order it ran. Each names
+// paths and never content, since generated files hold secrets. A run that changed nothing has
+// none.
+type Changes struct {
+	Steps  []StepChange  `json:"steps,omitempty"`
+	Links  []LinkChange  `json:"links,omitempty"`
+	Skills []SkillChange `json:"skills,omitempty"`
+	Files  []FileChange  `json:"files,omitempty"`
+}
+
+// StepPhase is when a step runs: before the links or after them.
+type StepPhase string
+
+const (
+	InstallPhase   StepPhase = "install"
+	AfterLinkPhase StepPhase = "after-link"
+)
+
+// StepOutcome is how a step whose check failed ended.
+type StepOutcome string
+
+const (
+	StepInstalled StepOutcome = "installed"
+	StepFailed    StepOutcome = "failed"
+)
+
+// StepChange is a step that ran because its check failed.
+type StepChange struct {
+	Name       string      `json:"name"`
+	Phase      StepPhase   `json:"phase"`
+	Outcome    StepOutcome `json:"outcome"`
+	DurationMS int64       `json:"duration_ms"`
+}
+
+// LinkAction is what an apply did to a link from the home folder into the repo.
+type LinkAction string
+
+const (
+	// LinkMade is a link created where nothing was, or put in place of another link or of what
+	// someone agreed to replace.
+	LinkMade LinkAction = "made"
+	// LinkRemoved is a dead link, or one the profile no longer asks for, removed.
+	LinkRemoved LinkAction = "removed"
+)
+
+// LinkChange is a link made or removed. Paths are absolute.
+type LinkChange struct {
+	Action LinkAction `json:"action"`
+	Path   string     `json:"path"`
+	// Source is where a made link points, empty for a removed one.
+	Source string `json:"source,omitempty"`
+	// MovedTo is where a real file or folder that was in the way went.
+	MovedTo string `json:"moved_to,omitempty"`
+}
+
+// SkillAction is what an apply did to a skill link in an agent's folder.
+type SkillAction string
+
+const (
+	SkillLinked   SkillAction = "linked"
+	SkillUnlinked SkillAction = "unlinked"
+)
+
+// SkillChange is a skill link made or removed. Agent is empty for a folder that is no agent's any
+// more.
+type SkillChange struct {
+	Action  SkillAction `json:"action"`
+	Agent   string      `json:"agent,omitempty"`
+	Skill   string      `json:"skill"`
+	Path    string      `json:"path"`
+	MovedTo string      `json:"moved_to,omitempty"`
+}
+
+// FileAction is how an apply wrote a generated file.
+type FileAction string
+
+const (
+	FileCreated     FileAction = "created"
+	FileUpdated     FileAction = "updated"
+	FileMerged      FileAction = "merged"
+	FileOverwritten FileAction = "overwritten"
+	// FileLinkReplaced is a link at the target that became a real file with the content it
+	// pointed to.
+	FileLinkReplaced FileAction = "link-replaced"
+	// FileSetAside is a folder in the way moved aside for a write that then failed.
+	FileSetAside FileAction = "set-aside"
+)
+
+// FileChange is a generated file written to its target, or a folder moved aside for one.
+type FileChange struct {
+	Action FileAction `json:"action"`
+	Name   string     `json:"name"`
+	Path   string     `json:"path"`
+	// MovedTo is where a folder that was in the way went.
+	MovedTo string `json:"moved_to,omitempty"`
 }
 
 // SyncState is how a sync ended. Never is a machine where sync has not run.

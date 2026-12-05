@@ -441,6 +441,54 @@ func TestAnApprovedFolderAtATargetMovesAside(t *testing.T) {
 	}
 }
 
+func TestAFolderMovedAsideForAWriteThatFailsIsAChange(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
+		m.replace[e.Path] = e.Found
+	}
+	generated.FailWrites(t, errors.New("disk full"))
+	got := m.apply()["gitconfig"]
+	change, ok := got.Change(m.home)
+	want := state.FileChange{Action: state.FileSetAside, Name: "gitconfig", Path: home, MovedTo: home + ".pre-aqt-rig"}
+	if got.Err == nil || !ok || change != want || !links.Exists(home+".pre-aqt-rig") {
+		t.Errorf("error %v, change %+v (%v); want %+v", got.Err, change, ok, want)
+	}
+}
+
+func TestAMergeThatKeepsTheAppsFileAndReplacesALinkIsALinkReplaced(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	live := `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "light"}`
+	inRepo := filepath.Join(m.repo, "out", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(inRepo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inRepo, []byte(live), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("claude-settings.json")
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inRepo, home); err != nil {
+		t.Fatal(err)
+	}
+	m.recorded[home] = true
+	m.template("settings.json.template", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`)
+	got := m.apply()["claude-settings.json"]
+	change, ok := got.Change(m.home)
+	if got.State != generated.Merged || !ok || change.Action != state.FileLinkReplaced {
+		t.Errorf("state %v, change %+v (%v); want a merge recorded as link-replaced", got.State, change, ok)
+	}
+	if _, isLink := links.Target(home); isLink || m.live("claude-settings.json") != live {
+		t.Errorf("link kept %v, file %q", isLink, m.live("claude-settings.json"))
+	}
+}
+
 func TestFilesComeFromThePlan(t *testing.T) {
 	plan := config.Plan{Templates: []config.Template{{Target: "~/.npmrc", Path: "/repo/npmrc.template"}}}
 	want := []generated.File{{Target: "~/.npmrc", Name: "npmrc", Template: "/repo/npmrc.template"}}

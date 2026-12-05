@@ -209,6 +209,28 @@ func located(path string) string {
 	return filepath.Join(Canonical(filepath.Dir(path)), filepath.Base(path))
 }
 
+// Real is the path of what path leads to with every link resolved. Unlike Canonical it never
+// falls back to the path as written, so it can name what a path is.
+func Real(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return realPath(abs)
+}
+
+// Absolute is path made absolute against the current folder without resolving links, and empty
+// when path is.
+func Absolute(path string) string {
+	if path == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
 // Make links path to source, creating the folder. On Windows a folder link is a junction, which
 // needs no privilege. Any other link is a symbolic link with a path relative to the link's folder.
 func Make(path, source string) error {
@@ -234,7 +256,7 @@ func makeSymlink(path, source string) error {
 	if rel, err := filepath.Rel(filepath.Dir(path), source); err == nil {
 		target = rel
 	}
-	err := os.Symlink(target, path)
+	err := symlink(target, path)
 	if noPrivilege(err) {
 		return fmt.Errorf("link %s: %w", path, errNoFileLinks)
 	}
@@ -246,6 +268,9 @@ func makeSymlink(path, source string) error {
 func Missing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
+
+// symlink makes a link; tests make it fail.
+var symlink = os.Symlink
 
 // Exists says whether something, a dead link included, is at path.
 func Exists(path string) bool {

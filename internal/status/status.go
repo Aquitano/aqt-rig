@@ -146,6 +146,7 @@ const (
 
 type Apply struct {
 	State      ApplyState `json:"state"`
+	StartedAt  *time.Time `json:"started_at"`
 	At         *time.Time `json:"at"`
 	Unattended bool       `json:"unattended"`
 	Head       string     `json:"head"`
@@ -157,6 +158,9 @@ type Apply struct {
 	Error    string   `json:"error,omitempty"`
 	// Stale is why an unattended apply held back on a lock file it could not build.
 	Stale string `json:"stale,omitempty"`
+	// Changes is what the apply changed on the machine. A run that changed nothing, and an apply
+	// of another checkout, have none.
+	Changes state.Changes `json:"changes"`
 }
 
 // Files lists the generated files that differ from their templates.
@@ -399,7 +403,13 @@ func collectApply(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
-	a := Apply{State: ApplyOK, At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head, Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, Error: last.Error, Stale: last.Stale}
+	a := Apply{
+		State: ApplyOK, StartedAt: timeOrNil(last.StartedAt), At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head,
+		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, Error: last.Error, Stale: last.Stale,
+	}
+	if resolved, err := links.Real(repo); err == nil && last.Repo != "" && links.SamePath(last.Repo, resolved) {
+		a.Changes = last.Changes
+	}
 	switch {
 	case last.Error != "":
 		a.State = ApplyError

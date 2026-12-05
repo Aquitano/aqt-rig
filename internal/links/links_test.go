@@ -1,6 +1,7 @@
 package links_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -507,5 +508,31 @@ func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
 		if got := links.InRepo(path, f.repo); got != want {
 			t.Errorf("InRepo(%s) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+func TestARelinkWhoseNewLinkFailsStillCountsTheRemovedLink(t *testing.T) {
+	f := setup(t)
+	path := filepath.Join(f.home, "elsewhere")
+	symlink(t, filepath.Join(f.repo, "b"), path)
+	links.FailLinks(t, errors.New("no symlink privilege"))
+	results := links.Execute(f.plan([]links.Want{f.want("elsewhere", "a")}, nil, nil), false)
+	change, ok := results[0].Change()
+	if results[0].Err == nil || links.Exists(path) || !ok || change != (state.LinkChange{Action: state.LinkRemoved, Path: path}) {
+		t.Errorf("error %v, link left %v, change %+v (%v); want the old link removed and recorded", results[0].Err, links.Exists(path), change, ok)
+	}
+}
+
+func TestRealResolvesAnAliasAndNeverFallsBackToTheSpelling(t *testing.T) {
+	f := setup(t)
+	alias := filepath.Join(f.home, "alias")
+	symlink(t, f.repo, alias)
+	viaAlias, err := links.Real(alias)
+	direct, directErr := links.Real(f.repo)
+	if err != nil || directErr != nil || !links.SamePath(viaAlias, direct) {
+		t.Errorf("Real(alias) = %q (%v), Real(repo) = %q (%v)", viaAlias, err, direct, directErr)
+	}
+	if got, err := links.Real(filepath.Join(f.home, "missing")); err == nil {
+		t.Errorf("Real of a missing path = %q, want an error", got)
 	}
 }

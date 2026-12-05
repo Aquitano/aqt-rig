@@ -57,6 +57,16 @@ func TestDryRunOnlyChecks(t *testing.T) {
 	}
 }
 
+func TestAStepWhoseCheckAnInterruptStoppedFailsWithoutStarting(t *testing.T) {
+	r, dir := runner(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result := r.Run(ctx, []config.Step{{Name: "x", Check: "false", Run: "touch ran", Dir: dir}}, false)[0]
+	if result.Outcome != steps.Failed || result.Started || exists(filepath.Join(dir, "ran")) {
+		t.Errorf("outcome %v, started %v, ran %v", result.Outcome, result.Started, exists(filepath.Join(dir, "ran")))
+	}
+}
+
 func TestAStepOrCheckThatHangsFailsAtItsDeadline(t *testing.T) {
 	r, dir := runner(t)
 	r.Limits = steps.Limits{Check: 200 * time.Millisecond, Step: 200 * time.Millisecond}
