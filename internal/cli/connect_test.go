@@ -248,9 +248,20 @@ func TestInitDownloadsVarlockIntoTheStateFolder(t *testing.T) {
 	}
 }
 
+// skipWithInstalledVarlock skips a test that needs Varlock missing when one is in a folder the
+// tool path holds whatever PATH says.
+func skipWithInstalledVarlock(f *fixture) {
+	f.t.Helper()
+	getenv := func(name string) string { return f.env[name] }
+	if _, found := command.Find("varlock", strings.Join(command.ToolDirs(f.home, getenv), string(os.PathListSeparator)), getenv); found {
+		f.t.Skip("varlock is in a folder the tool path always holds")
+	}
+}
+
 func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
 	f := greetingRepo(t)
 	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	skipWithInstalledVarlock(f)
 	out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=auto")
 	if !strings.Contains(out, "installed varlock 1.25.0") || !exists(ownTool(f, secrets.Varlock), "") {
 		t.Fatalf("tools did not install Varlock into the state folder:\n%s", out)
@@ -274,9 +285,23 @@ func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
 func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
 	f := greetingRepo(t)
 	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	skipWithInstalledVarlock(f)
 	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
 	if !strings.Contains(out, "varlock 1.25.0 not found; run this tools command again with --install-tools=auto to download") || exists(ownTool(f, secrets.Varlock), "") {
 		t.Errorf("tools --install-tools=never did not just name the missing Varlock:\n%s", out)
+	}
+}
+
+// A checkout whose commit git cannot read may have extensions, so tools fails instead of saying
+// nothing is missing.
+func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
+	f.committed()
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "missing"))
+	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
+	if strings.Contains(out, "every tool the repo needs") || !strings.Contains(f.err.String(), "read the commit") {
+		t.Errorf("tools did not report the unreadable checkout:\n%s%s", out, f.err.String())
 	}
 }
 
