@@ -352,14 +352,32 @@ func (r Repo) ChangedPaths(ctx context.Context, from, to string) ([]string, erro
 	return splitZ(out), nil
 }
 
-// RemovedPaths lists every path from holds that to does not hold as the same kind of entry: a
-// file deleted, moved, or turned into a link, a folder or a submodule.
-func (r Repo) RemovedPaths(ctx context.Context, from, to string) ([]string, error) {
-	out, err := r.run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=DT", "--name-only", "--no-commit-id", "--end-of-options", from, to)
+// TreeChange is a path that differs between two commits: git's status letter, such as M, A, D or T
+// for a change of kind, and the mode the second commit gives it.
+type TreeChange struct {
+	Status string
+	Mode   string
+	Path   string
+}
+
+// Changes lists every path that differs between two commits. A rename counts as a deletion and an
+// addition.
+func (r Repo) Changes(ctx context.Context, from, to string) ([]TreeChange, error) {
+	out, err := r.run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--raw", "--no-commit-id", "--end-of-options", from, to)
 	if err != nil {
 		return nil, err
 	}
-	return splitZ(out), nil
+	fields := splitZ(out)
+	changes := make([]TreeChange, 0, len(fields)/2)
+	for i := 0; i+1 < len(fields); i += 2 {
+		// :<old mode> <new mode> <old object> <new object> <status>
+		raw := strings.Fields(fields[i])
+		if len(raw) != 5 {
+			return nil, fmt.Errorf("git diff-tree: %q is not a raw diff line", fields[i])
+		}
+		changes = append(changes, TreeChange{Status: raw[4], Mode: raw[1], Path: fields[i+1]})
+	}
+	return changes, nil
 }
 
 // Show reads a file as it is in a commit or tree. ok is false when there is no such file.

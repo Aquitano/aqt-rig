@@ -209,6 +209,16 @@ func TestThePrePushHookFollowsLinksAndSubmodulesAsAClone(t *testing.T) {
 	if !w.push(w.pc) {
 		t.Errorf("a link to a file as a source passes:\n%s", w.lastPush)
 	}
+	// Each target is the only change of its push, and a Linux checkout cannot resolve it.
+	for _, target := range []string{"missing.conf", "missing-dir/../b.conf", "b.conf/"} {
+		w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob(target)+",mods/a.conf")
+		w.git(w.pc, "commit", "-qm", "chore: a.conf as a link to "+target)
+		if w.push(w.pc) || !strings.Contains(w.lastPush, "link: ~/a.conf: a.conf does not exist") {
+			t.Errorf("a link pointed at %s is refused:\n%s", target, w.lastPush)
+		}
+		w.git(w.pc, "reset", "-q", "--soft", "HEAD~1")
+	}
+	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("b.conf")+",mods/a.conf")
 	w.git(w.pc, "update-index", "--add", "--cacheinfo", "160000,"+w.git(w.pc, "rev-parse", "HEAD")+",mods/sub")
 	w.f.write(w.pc, "mods/a.ts", strings.Replace(moduleA, `{ link: { "~/a.conf": "a.conf" } }`, `{ link: { "~/a.conf": "a.conf" }, generate: { "~/sub": "sub" } }`, 1))
 	w.git(w.pc, "add", "mods/a.ts")

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -80,19 +79,30 @@ func (t tree) relative(p string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// resolve follows the links in p through the listing, as the file system would in a clone, and
-// returns the listed path it ends at. A link to a path outside the repo leads nowhere.
+// resolve follows the links in p through the listing one name at a time, as a checkout that
+// holds links resolves them, and returns the listed path it ends at. A link to a path outside
+// the repo leads nowhere.
 func (t tree) resolve(p string) (string, entryKind, bool) {
 	rel, ok := t.relative(p)
 	if !ok {
 		return "", 0, false
 	}
 	rest := strings.Split(rel, "/")
-	at := "."
+	at, kind := ".", folderEntry
 	for hops := 0; len(rest) > 0; {
 		name := rest[0]
 		rest = rest[1:]
-		if name == "." {
+		folder := kind == folderEntry || kind == submoduleEntry
+		switch {
+		case !folder:
+			return "", 0, false
+		case name == "" || name == ".":
+			continue
+		case name == "..":
+			if at == "." {
+				return "", 0, false
+			}
+			at, kind = path.Dir(at), folderEntry
 			continue
 		}
 		next := path.Join(at, name)
@@ -102,17 +112,15 @@ func (t tree) resolve(p string) (string, entryKind, bool) {
 			return "", 0, false
 		case e.kind == linkEntry:
 			hops++
-			target := path.Join(at, e.target)
-			if hops > maxLinks || path.IsAbs(e.target) || !fs.ValidPath(target) {
+			if hops > maxLinks || e.target == "" || path.IsAbs(e.target) {
 				return "", 0, false
 			}
-			rest = append(strings.Split(target, "/"), rest...)
-			at = "."
+			rest = append(strings.Split(e.target, "/"), rest...)
 		default:
-			at = next
+			at, kind = next, e.kind
 		}
 	}
-	return at, t.listed[at].kind, true
+	return at, kind, true
 }
 
 func (t tree) exists(p string) bool {

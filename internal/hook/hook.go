@@ -285,18 +285,16 @@ func rangeStart(ctx context.Context, r git.Repo, remote, local, remoteSHA string
 }
 
 // changesInput says whether the trees of base and the pushed commit differ in a build input, or
-// the pushed commit no longer holds a path base holds, which a link or a template may name.
-// Without a base, every file counts as changed.
+// in what a link or a template may name: a path deleted or turned into another kind of entry, or
+// a link added or pointed elsewhere. Without a base, every file counts as changed.
 func changesInput(ctx context.Context, r git.Repo, base, local string) (bool, error) {
 	if base == "" {
 		return true, nil
 	}
-	removed, err := r.RemovedPaths(ctx, base, local)
-	if err != nil || len(removed) > 0 {
-		return len(removed) > 0, err
-	}
-	paths, err := r.ChangedPaths(ctx, base, local)
-	return slices.ContainsFunc(paths, buildInput), err
+	changes, err := r.Changes(ctx, base, local)
+	return slices.ContainsFunc(changes, func(c git.TreeChange) bool {
+		return c.Status == "D" || c.Status == "T" || c.Mode == linkMode || buildInput(c.Path)
+	}), err
 }
 
 // buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, a $rig.tsx,
@@ -341,11 +339,14 @@ func buildAt(ctx context.Context, r git.Repo, rev string, build Build) (problems
 	return problems, nil
 }
 
+// linkMode is git's mode for a symbolic link.
+const linkMode = "120000"
+
 // commitFiles is the tree of rev with the target of each link, so a check can follow it.
 func commitFiles(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntry) ([]config.CommitFile, error) {
 	var links []string
 	for _, e := range entries {
-		if e.Mode == "120000" {
+		if e.Mode == linkMode {
 			links = append(links, e.Path)
 		}
 	}
