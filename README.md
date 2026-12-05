@@ -10,8 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/reference.md">Reference</a> ·
-  <a href="docs/design.md">Design</a> ·
+  <a href="docs/spec.md">Spec</a> ·
   <a href="examples/config-repo-ts">Example config</a> ·
   <a href="skills/aqt-rig/SKILL.md">Agent skill</a>
 </p>
@@ -74,7 +73,7 @@ Paste this prompt into Claude Code, Codex, or another coding agent:
 ```text
 Read skills/aqt-rig/SKILL.md from github.com/Aquitano/aqt-rig and run
 `aqt-rig status --json`. If this machine is not set up yet, read
-docs/reference.md and examples/config-repo-ts, then help me build a config
+docs/spec.md and examples/config-repo-ts, then help me build a config
 repository and run `aqt-rig apply --dry-run` before changing anything.
 If a sync stopped, follow the skill to inspect the reason and resolve any
 conflict without rebasing or force-pushing.
@@ -82,8 +81,7 @@ conflict without rebasing or force-pushing.
 
 ## Learn more
 
-- [Reference](docs/reference.md) covers `rig.ts` and `rig.yaml`, every template rule, scheduler detail, sync state, and exit code.
-- [Design](docs/design.md) shows how `apply` and `sync` work, in diagrams. [Spec](docs/spec.md) holds every rule.
+- [Spec](docs/spec.md) holds every rule: `rig.ts` and `rig.yaml`, templates, the scheduler, sync states, and exit codes.
 - [Example config](examples/config-repo-ts) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, a template, and two skills. [The same repository in YAML](examples/config-repo) needs no runtime.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and handle each sync state.
 
