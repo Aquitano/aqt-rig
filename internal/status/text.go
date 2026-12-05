@@ -13,9 +13,9 @@ import (
 )
 
 // Text writes the status for people, one labelled line per part. user is the account the
-// timer's advice names.
-func Text(w io.Writer, s Status, home, user string, now time.Time) {
-	t := text{w: w, home: home, user: user, repoPath: s.Repo.Path, now: now}
+// timer's advice names, and timerAdvice is what to do about a job that is off or outdated.
+func Text(w io.Writer, s Status, home, user, timerAdvice string, now time.Time) {
+	t := text{w: w, home: home, user: user, timerAdvice: timerAdvice, repoPath: s.Repo.Path, now: now}
 	t.line("machine", fmt.Sprintf("%s (profile %s, %s)", s.Machine.Name, s.Machine.Profile, s.Machine.OS))
 	t.line("repo", t.repo(s.Repo))
 	t.syncLines(s.Sync)
@@ -38,11 +38,12 @@ func Text(w io.Writer, s Status, home, user string, now time.Time) {
 }
 
 type text struct {
-	w        io.Writer
-	home     string
-	user     string
-	repoPath string
-	now      time.Time
+	w           io.Writer
+	home        string
+	user        string
+	timerAdvice string
+	repoPath    string
+	now         time.Time
 }
 
 func (t text) line(label, text string) {
@@ -325,9 +326,9 @@ func (t text) timer(timer Timer) string {
 	case TimerOn:
 		text = "on"
 	case TimerOutdated:
-		text = "outdated: aqt-rig timer on"
+		text = "outdated: " + t.timerAdvice
 	case TimerOff:
-		text = "off: aqt-rig timer on"
+		text = "off: " + t.timerAdvice
 	case TimerUnknown:
 		if timer.Error != "" {
 			text = "unknown: " + timer.Error

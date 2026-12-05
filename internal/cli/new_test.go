@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -140,5 +141,54 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 		if !strings.Contains(rig, "pre-push: true") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
 		}
+	}
+}
+
+// The next steps name the repo and the other home in a form PowerShell, or sh off Windows, reads
+// back as written: no wildcard, variable or quote in a path changes it.
+func TestNewNamesTheRepoAndAnotherHomeInTheNextStepsAsWritten(t *testing.T) {
+	f := setup(t)
+	other := t.TempDir()
+	dir := filepath.Join(f.home, "[x] $a 'b’c")
+	out := f.expect(0, "--home", other, "new", dir)
+	repo := "'" + f.home + `/[x] $a '\''b’c'`
+	if runtime.GOOS == "windows" {
+		repo = "'" + f.home + `\[x] $a ''b’’c'`
+	}
+	flags := " --repo " + repo + " --home " + printed(other)
+	setUp := "aqt-rig init" + flags
+	if runtime.GOOS == "linux" {
+		setUp += " --no-timer"
+	}
+	for _, want := range []string{"aqt-rig apply --dry-run" + flags + "  ", setUp + "  "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the next steps do not say %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, " cd ") || strings.Contains(out, "these commands are for PowerShell") != (runtime.GOOS == "windows") {
+		t.Errorf("the next steps:\n%s", out)
+	}
+}
+
+// A shell with AQT_RIG_HOME set would send the next steps to that home without --home.
+func TestNewRepeatsAnOwnHomeFlagWhileAQTRIGHOMEIsSet(t *testing.T) {
+	f := setup(t)
+	f.env["AQT_RIG_HOME"] = t.TempDir()
+	dir := filepath.Join(f.home, "config")
+	out := f.expect(0, "--home", f.home, "new", dir)
+	flags := " --repo " + printed(dir) + " --home " + printed(f.home) + "  "
+	if !strings.Contains(out, "aqt-rig apply --dry-run"+flags) || !strings.Contains(out, "aqt-rig init"+flags) {
+		t.Errorf("the next steps leave out --home %s:\n%s", f.home, out)
+	}
+}
+
+func TestNewPrintsNoCommandToCopyForAPathWithALineBreak(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows allows no line break in a file name")
+	}
+	f := setup(t)
+	out := f.expect(0, "new", filepath.Join(f.home, "a\nb"))
+	if !strings.Contains(out, "a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo\n") || strings.Contains(out, "--repo '") {
+		t.Errorf("new with a line break in the path:\n%s", out)
 	}
 }

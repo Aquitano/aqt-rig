@@ -129,7 +129,7 @@ func TestTheTextMatchesTheDesign(t *testing.T) {
 		Logs:    status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
 	}
 	var out bytes.Buffer
-	status.Text(&out, s, "/home/me", "me", now)
+	status.Text(&out, s, "/home/me", "me", "aqt-rig timer on", now)
 	want := `machine   pc (profile win, windows)
 repo      ~/.dotfiles on main, 2 commits not pushed (all skills, the next sync pushes them)
 sync      never ran here
@@ -154,7 +154,7 @@ func TestBeforeTheFirstCommitNoLineSaysSyncCommits(t *testing.T) {
 		Waiting: status.Waiting{OwnSkillsNestedRepo: 2, OwnSkillsQuiet: 1, OwnSkillsReady: []string{"review"}},
 	}
 	var out bytes.Buffer
-	status.Text(&out, s, "/home/me", "me", now)
+	status.Text(&out, s, "/home/me", "me", "aqt-rig timer on", now)
 	want := "waiting   2 files in own skills that hold a git repository of their own, 1 file in own skills changed within the quiet period, review ready\n" +
 		"          sync commits nothing before the first commit, which is yours\n"
 	if !strings.Contains(out.String(), want) {
@@ -185,7 +185,7 @@ func TestTheTextOfTheMainSyncStates(t *testing.T) {
 	}
 	for _, test := range tests {
 		var out bytes.Buffer
-		status.Text(&out, status.Status{Sync: test.sync}, "/home/me", "me", now)
+		status.Text(&out, status.Status{Sync: test.sync}, "/home/me", "me", "aqt-rig timer on", now)
 		for _, want := range test.want {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("%s: no %q in:\n%s", test.sync.State, want, out.String())
@@ -253,7 +253,7 @@ func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
 		{Manager: "brew-formulae", Outcome: state.UpgradeSkipped, Message: "brew is not installed"},
 	}}
 	var out bytes.Buffer
-	status.Text(&out, status.Status{Upgrade: upgrade, Timer: status.Timer{State: status.TimerUnknown, Error: "Failed to connect to bus: No medium found"}}, "/home/me", "me", now)
+	status.Text(&out, status.Status{Upgrade: upgrade, Timer: status.Timer{State: status.TimerUnknown, Error: "Failed to connect to bus: No medium found"}}, "/home/me", "me", "aqt-rig timer on", now)
 	for _, want := range []string{
 		"upgrade   ok, 3 hours ago; 2 tools changed; brew-formulae skipped (brew is not installed)\n",
 		"timer     unknown: Failed to connect to bus: No medium found\n",
@@ -271,7 +271,7 @@ func TestALongListOfSkillsStaysShort(t *testing.T) {
 	}
 	s := status.Status{Skills: status.Skills{Agents: []status.Agent{{Name: "claude", NotLinked: notLinked}}}}
 	var out bytes.Buffer
-	status.Text(&out, s, "/home/me", "me", now)
+	status.Text(&out, s, "/home/me", "me", "aqt-rig timer on", now)
 	want := "          not linked: skill-000 for claude (something else is in the way), skill-001 for claude (something else is in the way), skill-002 for claude (something else is in the way) and 110 more"
 	if !slices.Contains(strings.Split(out.String(), "\n"), want) {
 		t.Errorf("got:\n%s", out.String())
@@ -295,7 +295,7 @@ func TestFilesThatWaitForValuesAreNotCalledDifferent(t *testing.T) {
 	}
 	for _, test := range tests {
 		var out bytes.Buffer
-		status.Text(&out, test.status, "/home/me", "me", now)
+		status.Text(&out, test.status, "/home/me", "me", "aqt-rig timer on", now)
 		if !strings.Contains(out.String(), test.want) {
 			t.Errorf("got:\n%s\nwant it to hold:\n%s", out.String(), test.want)
 		}

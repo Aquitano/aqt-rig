@@ -204,7 +204,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 					fmt.Fprintln(sys.Stdout, line)
 				}
 			default:
-				status.Text(sys.Stdout, s, sys.Home, values.User(sys.Getenv), sys.Now())
+				status.Text(sys.Stdout, s, sys.Home, values.User(sys.Getenv), timerAdvice(sys, g, env.OS, env.Repo), sys.Now())
 			}
 			return nil
 		},

@@ -7,6 +7,8 @@ package timer
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
@@ -55,6 +58,9 @@ type Host struct {
 	LingerDir string
 	// User is the account the job runs as.
 	User string
+	// OtherHome says Home is not the user's own, so the job gets a name of its own and never
+	// replaces the user's. The first On stores its id in StateDir.
+	OtherHome bool
 }
 
 // file is one file of the job's definition.
@@ -78,14 +84,23 @@ type backend interface {
 
 // Scheduler turns the job on and off and reads whether it is on.
 type Scheduler struct {
+	// job is "" for another home's job that On has not named yet.
 	job     string
+	base    string
 	backend backend
 	linger  string
+	// idFile is set for a home that is not the user's own.
+	idFile string
 }
 
-var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var (
+	validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	validID   = regexp.MustCompile(`^[0-9a-f]{16}$`)
+)
 
-// New returns the scheduler of host, which names its job name-sync.
+// New returns the scheduler of host, which names its job name-sync. The job of a home that is not
+// the user's own is name-sync-<id>, with a random id the first On stores in that home's state
+// folder, so every spelling of the folder reads the same id. On Linux such a home has no job.
 func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q cannot name a scheduled job: use letters, digits, dots, dashes and underscores", name)
@@ -95,7 +110,7 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	switch host.OS {
 	case config.Linux:
 		b = systemd{run: run, dir: filepath.Join(host.Home, ".config", "systemd", "user")}
-		if host.LingerDir != "" && host.User != "" {
+		if host.LingerDir != "" && host.User != "" && !host.OtherHome {
 			linger = filepath.Join(host.LingerDir, host.User)
 		}
 	case config.Mac:
@@ -106,17 +121,99 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	default:
 		return nil, fmt.Errorf("no scheduler for %s", host.OS)
 	}
-	return &Scheduler{job: name + "-sync", backend: b, linger: linger}, nil
+	s := &Scheduler{job: name + "-sync", base: name + "-sync", backend: b, linger: linger}
+	switch {
+	case !host.OtherHome:
+		return s, nil
+	case host.OS == config.Linux:
+		// systemd loads user units only from the user's own home, so another home has no job,
+		// whatever id a copy of it carries.
+		s.job = ""
+		return s, nil
+	}
+	s.idFile = filepath.Join(host.StateDir, "timer", "job-id")
+	id, err := readJobID(s.idFile)
+	if err != nil {
+		return nil, err
+	}
+	s.job = ""
+	if id != "" {
+		s.job = s.base + "-" + id
+	}
+	return s, nil
 }
 
-// Job is the scheduler's name for the job.
+// readJobID is the id stored at path, or "" when there is none yet.
+func readJobID(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	id := string(bytes.TrimSpace(data))
+	if !validID.MatchString(id) {
+		return "", fmt.Errorf("%s holds no job id; remove it and run aqt-rig timer on again", path)
+	}
+	return id, nil
+}
+
+// Job is the scheduler's name for the job, or "" for another home's job that was never on.
 func (s *Scheduler) Job() string {
 	return s.job
+}
+
+// nameJob gives another home's job a random id and stores it before anything is scheduled under
+// it. It holds a lock while it reads and writes, so two first runs at once agree on one id.
+func (s *Scheduler) nameJob() (err error) {
+	held, err := lock.Wait(s.idFile + ".lock")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, held.Release()) }()
+	id, err := readJobID(s.idFile)
+	if err == nil && id == "" {
+		id, err = storeNewJobID(s.idFile)
+	}
+	if err != nil {
+		return err
+	}
+	s.job = s.base + "-" + id
+	return nil
+}
+
+// storeNewJobID writes 16 random hex digits to path through a temporary file, so a reader never
+// sees half of them.
+func storeNewJobID(path string) (string, error) {
+	random := make([]byte, 8)
+	if _, err := rand.Read(random); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(random)
+	draft, err := os.CreateTemp(filepath.Dir(path), "job-id-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(draft.Name()) }()
+	_, err = draft.WriteString(id + "\n")
+	if err := errors.Join(err, draft.Close()); err != nil {
+		return "", err
+	}
+	return id, os.Rename(draft.Name(), path)
 }
 
 // On writes the job's definition and registers it, replacing a loaded version, so the
 // scheduler runs what the files say however an earlier On ended.
 func (s *Scheduler) On(ctx context.Context, spec Spec) error {
+	if s.job == "" && s.idFile == "" {
+		return errors.New("systemd runs no timer for a home that is not your own")
+	}
+	if s.job == "" {
+		if err := s.nameJob(); err != nil {
+			return err
+		}
+	}
 	files := s.backend.files(s.job, spec)
 	loaded, err := s.backend.registered(ctx, s.job)
 	if err != nil {
@@ -136,6 +233,9 @@ func (s *Scheduler) On(ctx context.Context, spec Spec) error {
 // Off removes the job and its files and says whether that changed anything. A job that does
 // not exist is fine.
 func (s *Scheduler) Off(ctx context.Context) (bool, error) {
+	if s.job == "" {
+		return false, nil
+	}
 	loaded, err := s.backend.registered(ctx, s.job)
 	if err != nil {
 		return false, err
@@ -163,6 +263,9 @@ func (s *Scheduler) Off(ctx context.Context) (bool, error) {
 // State is off when the job is not scheduled, outdated when it is but its files differ from
 // what On(want) would write, and on otherwise. A nil want is not compared.
 func (s *Scheduler) State(ctx context.Context, want *Spec) (status.TimerState, error) {
+	if s.job == "" {
+		return status.TimerOff, nil
+	}
 	loaded, err := s.backend.registered(ctx, s.job)
 	switch {
 	case err != nil:

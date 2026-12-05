@@ -313,3 +313,121 @@ func TestAJobNameMustBeSafeForEveryScheduler(t *testing.T) {
 		}
 	}
 }
+
+// otherHome is the scheduler of a home that is not the user's own, as path spells it, with the
+// state folder aqt-rig keeps inside it.
+func otherHome(t *testing.T, path string, fake *scheduler) *timer.Scheduler {
+	t.Helper()
+	host := timer.Host{OS: config.Windows, Home: path, SystemRoot: `C:/Windows`, StateDir: filepath.Join(path, ".local", "state", "aqt-rig"), OtherHome: true}
+	s, err := timer.New("test-rig", host, fake.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestTheFirstOnNamesTheJobOfAnotherHomeAndEverySpellingOfItFindsTheJob(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	home := filepath.Join(t.TempDir(), "not", "there")
+	first := otherHome(t, home, fake)
+	if got, err := first.State(context.Background(), nil); first.Job() != "" || got != status.TimerOff || err != nil || len(fake.ran) > 0 {
+		t.Fatalf("before the first on: job %q, state %s, %v, ran %v", first.Job(), got, err, fake.ran)
+	}
+	spec := timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}
+	if err := first.On(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	job := first.Job()
+	if !regexp.MustCompile(`^test-rig-sync-[0-9a-f]{16}$`).MatchString(job) {
+		t.Fatalf("job %q", job)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, spelling := range []string{home + string(filepath.Separator) + ".", alias} {
+		if got := otherHome(t, spelling, fake).Job(); got != job {
+			t.Errorf("%s names the job %q, not %q", spelling, got, job)
+		}
+	}
+	fake.ran = nil
+	if changed, err := otherHome(t, alias, fake).Off(context.Background()); !changed || err != nil || !slices.Contains(fake.ran, "schtasks /Delete /TN "+job+" /F") {
+		t.Errorf("off through the alias: %v, %v, ran %v", changed, err, fake.ran)
+	}
+}
+
+func TestTwoOtherHomesGetTwoJobsAndNeitherIsTheUsersOwn(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	var jobs []string
+	for range 2 {
+		home := t.TempDir()
+		s := otherHome(t, home, fake)
+		if err := s.On(context.Background(), timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}); err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, s.Job())
+	}
+	if jobs[0] == jobs[1] || slices.Contains(jobs, "test-rig-sync") {
+		t.Errorf("jobs %v", jobs)
+	}
+}
+
+func TestAHomeMadeAgainWhereAnotherWasGetsAJobOfItsOwn(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	home := filepath.Join(t.TempDir(), "scratch")
+	spec := timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}
+	first := otherHome(t, home, fake)
+	if err := first.On(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(home, home+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	second := otherHome(t, home, fake)
+	if err := second.On(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if first.Job() == second.Job() {
+		t.Errorf("the new home took the old one's job %s", first.Job())
+	}
+}
+
+func TestTwoFirstOnsForOneHomeAgreeOnTheJob(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	home := t.TempDir()
+	spec := timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}
+	a, b := otherHome(t, home, fake), otherHome(t, home, fake)
+	for _, s := range []*timer.Scheduler{a, b} {
+		if err := s.On(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.Job() == "" || a.Job() != b.Job() || otherHome(t, home, fake).Job() != a.Job() {
+		t.Errorf("jobs %q and %q", a.Job(), b.Job())
+	}
+}
+
+// A home copied from another OS may carry a job id; systemd still has no job for it.
+func TestOnLinuxAnotherHomeHasNoJobWhateverItsStateSays(t *testing.T) {
+	fake := &scheduler{loaded: map[string]bool{}}
+	home := t.TempDir()
+	state := filepath.Join(home, ".local", "state", "aqt-rig")
+	if err := os.MkdirAll(filepath.Join(state, "timer"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "timer", "job-id"), []byte("0123456789abcdef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := timer.New("test-rig", timer.Host{OS: config.Linux, Home: home, StateDir: state, OtherHome: true}, fake.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.State(context.Background(), nil)
+	changed, offErr := s.Off(context.Background())
+	if got != status.TimerOff || err != nil || changed || offErr != nil || len(fake.ran) > 0 {
+		t.Errorf("state %s, %v; off %v, %v; ran %v", got, err, changed, offErr, fake.ran)
+	}
+	if err := s.On(context.Background(), timer.Spec{Binary: "/opt/aqt-rig", Home: home, Repo: "/repo", SyncEvery: time.Hour}); err == nil || len(fake.ran) > 0 {
+		t.Errorf("on: %v, ran %v", err, fake.ran)
+	}
+}

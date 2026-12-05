@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +37,41 @@ func (p printer) line(level apply.Level, label, text string) {
 		padded = "\033[" + colors[level] + "m" + padded + "\033[0m"
 	}
 	fmt.Fprintln(p.w, padded, strings.ReplaceAll(text, "\n", "\n"+strings.Repeat(" ", 9)))
+}
+
+// shellArg is arg as a command to copy shows it, so the shell reads it back unchanged: PowerShell
+// on Windows, POSIX sh elsewhere. An arg with anything but ASCII letters, digits and -_./: (and \
+// on Windows) goes in single quotes.
+func shellArg(arg string) string {
+	safe := "-_./:"
+	quote := strings.NewReplacer("'", `'\''`)
+	if runtime.GOOS == "windows" {
+		// PowerShell ends a single-quoted string at any of these, and reads two in a row as one.
+		safe, quote = safe+`\`, strings.NewReplacer("'", "''", "’", "’’", "‘", "‘‘", "‚", "‚‚", "‛", "‛‛")
+	}
+	plain := arg != "" && !strings.ContainsFunc(arg, func(r rune) bool {
+		letterOrDigit := 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9'
+		return !letterOrDigit && !strings.ContainsRune(safe, r)
+	})
+	if plain {
+		return arg
+	}
+	return "'" + quote.Replace(arg) + "'"
+}
+
+// copyable says the paths survive in a command to copy. Output indents the line after a line
+// break, which would change a path that holds one.
+func copyable(paths ...string) bool {
+	return !slices.ContainsFunc(paths, func(path string) bool { return strings.ContainsAny(path, "\r\n") })
+}
+
+// homeFlag is the --home a command to copy needs to work on this home in the same shell, or ""
+// when neither --home nor AQT_RIG_HOME chose it.
+func (g *globals) homeFlag(sys *System) string {
+	if g.home == "" && sys.Getenv("AQT_RIG_HOME") == "" {
+		return ""
+	}
+	return " --home " + shellArg(sys.Home)
 }
 
 func joinNames(names []string) string {
