@@ -55,6 +55,10 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), dir: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, executable: binary}
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[init]\n defaultBranch = main\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.write(f.repo, "rig.yaml", "")
 	registry := map[string]any{"REGISTRY": "registry.example.test"}
 	f.config = rigtest.Config{
@@ -189,14 +193,20 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 	}
 }
 
-// needVarlock skips a test without varlock, except in CI, where it must be there.
+// needVarlock skips a test without a varlock that runs outside this repo, whose mise.toml pins
+// one, except in CI, where it must be there. It runs varlock with the settings aqt-rig gives it.
 func needVarlock(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("varlock"); err != nil {
+	cmd := exec.CommandContext(t.Context(), "varlock", "--version")
+	cmd.Dir = t.TempDir()
+	cmd.Env = command.WithEnv(os.Environ(), map[string]string{
+		"VARLOCK_TELEMETRY_DISABLED": "true", "DO_NOT_TRACK": "1", "MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false",
+	})
+	if out, err := cmd.CombinedOutput(); err != nil {
 		if os.Getenv("CI") != "" {
-			t.Fatal("varlock is not installed")
+			t.Fatalf("varlock does not run: %v\n%s", err, out)
 		}
-		t.Skip("varlock is not installed")
+		t.Skipf("varlock does not run outside this repo: %v", err)
 	}
 }
 

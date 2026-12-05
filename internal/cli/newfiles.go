@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/examples"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
@@ -51,10 +52,11 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 	if err != nil {
 		return "", err
 	}
-	if err := git.Init(ctx, build, rig.Sync.Branch); err != nil {
+	inBuild := git.Scaffold(ctx)
+	if err := git.Init(inBuild, build, rig.Sync.Branch); err != nil {
 		return "", err
 	}
-	if _, err := rt.Build(ctx, build); err != nil {
+	if _, err := rt.Build(inBuild, build); err != nil {
 		return "", err
 	}
 	return rig.Sync.Branch, moveInto(build, dir, empty)
@@ -165,7 +167,7 @@ jobs:
 // build folder may stay behind, since the repository is in place by then.
 func moveInto(build, dir string, existing bool) error {
 	if !existing {
-		return os.Rename(build, dir)
+		return rename(build, dir)
 	}
 	entries, err := os.ReadDir(build)
 	if err != nil {
@@ -178,19 +180,32 @@ func moveInto(build, dir string, existing bool) error {
 		if err == nil {
 			err = fmt.Errorf("%s appeared while the example was written", target)
 		} else if errors.Is(err, fs.ErrNotExist) {
-			err = os.Rename(filepath.Join(build, entry.Name()), target)
+			err = rename(filepath.Join(build, entry.Name()), target)
 		}
 		if err != nil {
-			var errs []error
-			for _, name := range moved {
-				errs = append(errs, os.Rename(filepath.Join(dir, name), filepath.Join(build, name)))
-			}
-			return errors.Join(append(errs, err)...)
+			return errors.Join(err, takeBack(build, dir, moved))
 		}
 		moved = append(moved, entry.Name())
 	}
 	_ = os.Remove(build)
 	return nil
+}
+
+// takeBack moves the entries moveInto moved into dir back to build, and names those that stay in
+// dir.
+func takeBack(build, dir string, moved []string) error {
+	var left []string
+	var errs []error
+	for _, name := range moved {
+		if err := rename(filepath.Join(dir, name), filepath.Join(build, name)); err != nil {
+			left = append(left, name)
+			errs = append(errs, err)
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	return fmt.Errorf("could not take back %s, which stay in %s: %w", names.List(left), dir, errors.Join(errs...))
 }
 
 // emptyFolder says whether dir is an empty folder, and fails when it is anything else that

@@ -12,3 +12,6 @@ func AnswerProfileWith(name string, offered *[]string) (restore func()) {
 	}
 	return func() { askProfile = old }
 }
+
+// Rename is how new moves what it built into place.
+var Rename = rename
