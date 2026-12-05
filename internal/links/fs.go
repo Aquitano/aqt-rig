@@ -159,7 +159,7 @@ func Make(path, source string) error {
 	if info, err := os.Stat(source); err == nil && info.IsDir() {
 		return makeFolderLink(at, source)
 	}
-	return makeSymlink(at, source)
+	return makeSymlink(at, source, symlink)
 }
 
 // errNoFileLinks is Windows refusing a symbolic link to an account without the privilege for it.
@@ -168,12 +168,12 @@ var errNoFileLinks = errors.New("this Windows account may not make file links; t
 // symlink is os.Symlink, which tests replace to refuse file links as Windows does.
 var symlink = os.Symlink
 
-func makeSymlink(path, source string) error {
+func makeSymlink(path, source string, link func(oldname, newname string) error) error {
 	target := source
 	if rel, err := filepath.Rel(filepath.Dir(path), source); err == nil {
 		target = rel
 	}
-	err := symlink(target, path)
+	err := link(target, path)
 	if noPrivilege(err) {
 		return fmt.Errorf("link %s: %w", path, errNoFileLinks)
 	}

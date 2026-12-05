@@ -499,3 +499,24 @@ func TestACopyTheProfileDropsIsRemovedUnlessItChanged(t *testing.T) {
 		t.Errorf("recorded %v, want nothing", made)
 	}
 }
+
+func TestACopyStaysRecordedWhileItsSourceIsGone(t *testing.T) {
+	links.RefuseFileLinks(t)
+	f := setup(t)
+	store := state.Open(t.TempDir())
+	wants := []links.Want{f.want("a", "a")}
+	_, recorded := f.copyRun(t, store, wants, nil)
+	source := filepath.Join(f.repo, "a")
+	if err := os.Remove(source); err != nil {
+		t.Fatal(err)
+	}
+	gone := links.Made(links.Execute(links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: wants, Recorded: recorded, Store: store}), false), recorded)
+	if !reflect.DeepEqual(gone, recorded) {
+		t.Errorf("recorded %v while the source was gone, want %v", gone, recorded)
+	}
+	f.file(t, source, "back")
+	results, _ := f.copyRun(t, store, wants, gone)
+	if results[0].Action != links.KeepCopy || results[0].Change != links.FromRepo {
+		t.Errorf("action %v, change %v; want the copy updated from the repo", results[0].Action, results[0].Change)
+	}
+}

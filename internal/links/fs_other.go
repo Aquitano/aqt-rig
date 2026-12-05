@@ -2,10 +2,13 @@
 
 package links
 
-import "path/filepath"
+import (
+	"os"
+	"path/filepath"
+)
 
 func makeFolderLink(path, source string) error {
-	return makeSymlink(path, source)
+	return makeSymlink(path, source, os.Symlink)
 }
 
 // Resolve follows every link in a path that exists.

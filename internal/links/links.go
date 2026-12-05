@@ -617,29 +617,40 @@ func isRealFile(path string) bool {
 // or replaced, and the recorded ones still in place with their recorded source. A link found in
 // place that aqt-rig did not make stays unrecorded, so a later run never removes it.
 func Made(results []Result, recorded []state.Link) []state.Link {
-	sources := map[string]string{}
+	byPath := map[string]state.Link{}
 	for _, link := range recorded {
-		sources[filepath.Clean(link.Path)] = link.Source
+		byPath[filepath.Clean(link.Path)] = link
 	}
 	var made []state.Link
 	for _, r := range results {
-		owned := false
-		switch r.Action {
-		case Create, Relink:
-			owned = true
-		case InTheWay:
-			owned = r.Replaced
-		case InPlace:
-			source, ok := sources[r.Path]
-			owned = ok && SamePath(source, r.Source)
-		case KeepCopy:
-			owned = true
-		case SourceMissing, RemoveDead, RemoveStale, RemoveCopy:
-		}
-		// A copy stays recorded when keeping it in step fails, so the next run tries again.
-		if owned && (!r.Failed() || r.Action == KeepCopy) {
-			made = append(made, state.Link{Path: r.Path, Source: r.Source, Copy: r.Copied || r.Action == KeepCopy})
+		before, wasRecorded := byPath[r.Path]
+		if link, ok := owned(r, before, wasRecorded); ok {
+			made = append(made, link)
 		}
 	}
 	return made
+}
+
+// owned is the record of a result that is aqt-rig's after execution. A copy stays recorded when
+// keeping it in step fails, so the next run tries again.
+func owned(r Result, before state.Link, wasRecorded bool) (state.Link, bool) {
+	link := state.Link{Path: r.Path, Source: r.Source, Copy: r.Copied}
+	switch r.Action {
+	case Create, Relink:
+		return link, !r.Failed()
+	case InTheWay:
+		return link, r.Replaced && !r.Failed()
+	case InPlace:
+		return link, wasRecorded && SamePath(before.Source, r.Source)
+	case KeepCopy:
+		link.Copy = true
+		return link, true
+	case SourceMissing:
+		// A copy stays recorded while its source is gone, so it is still aqt-rig's when the
+		// source comes back; a link that points at nothing heals as a dead link instead.
+		link.Copy = true
+		return link, wasRecorded && before.Copy && isRealFile(r.Path)
+	case RemoveDead, RemoveStale, RemoveCopy:
+	}
+	return link, false
 }
