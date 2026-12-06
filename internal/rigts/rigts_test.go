@@ -460,3 +460,19 @@ func TestACommandKeepsItsTextByteForByte(t *testing.T) {
 		t.Errorf("steps = %+v", steps)
 	}
 }
+
+// The two escapes TypeScript needs in a template, \${ and \`, reach the shell without their backslash.
+func TestACommandLosesOnlyTheBackslashesTypeScriptNeeds(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"\\${VALUE}\" \\`true\\``, run: pwsh`Write-Output \"a\\`tb \\${env:VALUE} \\.\"` });\n}) } });\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "win", config.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := plan.Of(config.StepCall)
+	if len(steps) != 1 || steps[0].Check.Arg != "grep -q '\\.json$' \"${VALUE}\" `true`" || steps[0].Run.Arg != "Write-Output \"a`tb ${env:VALUE} \\.\"" {
+		t.Errorf("steps = %+v", steps)
+	}
+}

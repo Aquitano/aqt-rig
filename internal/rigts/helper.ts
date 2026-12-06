@@ -302,14 +302,16 @@ function check(encoded: { [key: string]: Encoded }): object {
 }
 
 function command(kind: "shell" | "pwsh") {
+  // The text as written, but for \${ and \`, whose backslash only TypeScript needs.
+  const written = (raw: string | undefined) => (raw ?? "").replace(/\\(`|\$\{)/g, "$1");
   return (strings: TemplateStringsArray, ...values: unknown[]) => {
     const where = `${kind}\`...\``;
-    let text = strings.raw[0] ?? "";
+    let text = written(strings.raw[0]);
     for (let i = 0; i < values.length; i++) {
       const value = values[i];
       if (refOf(value)) fail(`${where} cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: vars.NAME }, and read "$NAME"`);
       if (typeof value !== "string" && (typeof value !== "number" || !Number.isFinite(value))) fail(`${where} takes a string or a number between its texts`);
-      text += String(value) + strings.raw[i + 1];
+      text += String(value) + written(strings.raw[i + 1]);
     }
     if (text.includes(OPEN) || text.includes(CLOSE)) fail(`${where} holds a value of the machine in a string, which only apply knows: name it in the step's env, and read "$NAME"`);
     return check({ [kind]: text });
