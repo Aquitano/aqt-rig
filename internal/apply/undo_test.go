@@ -155,6 +155,26 @@ func TestALinkInTheWayOfAnAppsFileKeepsWhereTheRealFileWent(t *testing.T) {
 	}
 }
 
+// A second yes moves the app's file to -2, and the record keeps the first copy, the owner's file
+// from before the link.
+func TestASecondYesKeepsWhereTheFirstRealFileWent(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	if err := os.Remove(filepath.Join(m.home, ".tool.conf")); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".tool.conf", "app\n")
+	m.applyAtTerminal("main")
+	common := m.config.Modules[0]
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" || m.read(".tool.conf.pre-aqt-rig-2") != "app\n" {
+		t.Errorf("~/.tool.conf %q, ~/.tool.conf.pre-aqt-rig-2 %q\n%s", m.read(".tool.conf"), m.read(".tool.conf.pre-aqt-rig-2"), strings.Join(m.lines, "\n"))
+	}
+}
+
 func TestATargetThatDiffersOnlyInDotsAndSlashesKeepsAFileAndItsRecords(t *testing.T) {
 	m := newMachine(t)
 	common := m.config.Modules[0]

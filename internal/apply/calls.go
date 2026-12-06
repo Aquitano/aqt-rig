@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -272,11 +273,16 @@ func (r *run) link(e links.Entry) {
 }
 
 // claimLink saves the record of a link that replaces a real file or folder before the move, with
-// where it moves, so a run cut off after the move still knows where to move it back from.
+// where it moves, so a run cut off after the move still knows where to move it back from. A record
+// that already names a copy keeps it, since that copy is what the link replaced first.
 func (r *run) claimLink(e links.Entry) error {
 	return r.store.Update(func(st *state.State) {
-		st.Links = slices.DeleteFunc(st.Links, func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path })
-		st.Links = append(st.Links, state.Link{Path: e.Path, Source: e.Source, MovedTo: e.Backup})
+		same := func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path }
+		movedTo := e.Backup
+		if i := slices.IndexFunc(st.Links, same); i >= 0 {
+			movedTo = cmp.Or(st.Links[i].MovedTo, movedTo)
+		}
+		st.Links = append(slices.DeleteFunc(st.Links, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
 	})
 }
 
