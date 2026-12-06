@@ -312,3 +312,13 @@ func shimAdvice(where string) string {
 	}
 	return "pin a version " + where
 }
+
+func TestValidateNamesAMissingScriptOfAStepsCheck(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/install.sh", "exit 0\n")
+	f.write(f.repo, "base/rig.ts", "import { script, type Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n"+
+		"  m.step(\"local\", { check: script(\"base/check.sh\"), run: script(\"base/install.sh\") });\n}\n")
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "base/rig.ts:4: step local: script(): base/check.sh does not exist") {
+		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
+	}
+}

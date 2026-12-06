@@ -279,21 +279,22 @@ func planOf(repo, name string, profile Profile, loaded []string) Plan {
 func checkSources(files tree, profile Profile, list *Errors) {
 	repo := files.repo
 	for _, c := range profile.Calls {
-		paths := map[string]string{}
+		type source struct{ label, path string }
+		var sources []source
 		switch c.Kind {
 		case LinkCall:
-			paths[""] = c.Source
+			sources = append(sources, source{"", c.Source})
 		case StepCall:
 			for _, action := range []Action{c.Check, c.Run} {
 				if action.Kind == Script || action.Kind == Unchanged {
-					paths[string(action.Kind)+"(): "] = action.Arg
+					sources = append(sources, source{string(action.Kind) + "(): ", action.Arg})
 				}
 			}
 		case FileCall, CleanCall:
 		}
-		for _, label := range slices.Sorted(maps.Keys(paths)) {
-			if path := paths[label]; inRepo(repo, path) && !files.exists(filepath.Join(repo, filepath.FromSlash(path))) {
-				at(repo, list, c.At, "%s: %s%s", c.What(), label, files.missing(repo, path))
+		for _, s := range sources {
+			if inRepo(repo, s.path) && !files.exists(filepath.Join(repo, filepath.FromSlash(s.path))) {
+				at(repo, list, c.At, "%s: %s%s", c.What(), s.label, files.missing(repo, s.path))
 			}
 		}
 	}
