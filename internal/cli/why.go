@@ -90,7 +90,8 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 			for i, c := range declared {
 				report.Declared[i] = describeCall(c, known)
 				if c.Kind == config.FileCall {
-					markHeld(state.Open(sys.Home), c, report.Declared[i].Leaves)
+					holds, _, _ := known.Decide(c.When)
+					markHeld(state.Open(sys.Home), c, holds == config.Holds, report.Declared[i].Leaves)
 				}
 			}
 			if asJSON {
@@ -263,13 +264,14 @@ func printWhy(w io.Writer, report whyReport) {
 	}
 }
 
-// markHeld says for each leaf of a file part whether aqt-rig holds it, from the file's records.
-func markHeld(store state.Store, c config.Call, leaves []whyLeaf) {
+// markHeld says for each leaf of a file part whether aqt-rig holds it, from the file's records. A
+// file written whole holds the leaves of a part only while the part holds here.
+func markHeld(store state.Store, c config.Call, holds bool, leaves []whyLeaf) {
 	stored, ok, _ := store.Records(c.Target)
 	format, keyWise := c.Format.KeyWise()
 	for j := range leaves {
 		leaves[j].Held = heldNotYet
-		if !ok {
+		if !ok || !keyWise && !holds {
 			continue
 		}
 		path := leaves[j].path
