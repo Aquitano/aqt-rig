@@ -560,6 +560,40 @@ func TestAFolderMovedAsideByARunCutOffMovesBackWhenTheLineGoes(t *testing.T) {
 	}
 }
 
+// A second yes for a folder someone put in place of the file keeps the first folder as what was
+// there before: the second one moves aside and stays where it went.
+func TestASecondFolderMovedAsideKeepsWhereTheFirstWent(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	files := m.files()[1:]
+	for _, name := range []string{"first", "second"} {
+		if err := os.RemoveAll(home); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, name), []byte("kept\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range generated.InTheWayOf(m.env(), files) {
+			m.replace[e.Path] = e
+		}
+		generated.Apply(m.env(), files)
+	}
+	released, err := generated.Released(m.env(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated.Apply(m.env(), released)
+	if kept, err := os.ReadFile(filepath.Join(home, "first")); err != nil || string(kept) != "kept\n" {
+		t.Errorf("the first folder did not move back: %q, %v", kept, err)
+	}
+	if kept, err := os.ReadFile(filepath.Join(home+".pre-aqt-rig-2", "second")); err != nil || string(kept) != "kept\n" {
+		t.Errorf("the second folder is not where it was moved: %q, %v", kept, err)
+	}
+}
+
 func TestAFileThatKeepsTheAppsVersionAndReplacesALinkIsALinkReplaced(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
