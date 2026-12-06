@@ -155,6 +155,36 @@ func TestALinkInTheWayOfAnAppsFileKeepsWhereTheRealFileWent(t *testing.T) {
 	}
 }
 
+// The link's source changes while an app's file is in its way: nothing was replaced, so the record
+// keeps the old source, and the old link, once back, is still aqt-rig's to remove.
+func TestALinkInTheWayKeepsItsRecordedSourceWhenTheSourceChanges(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	path := filepath.Join(m.home, ".tool.conf")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".tool.conf", "app\n")
+	m.write("common/tool2.conf", "tool2\n")
+	common := m.config.Modules[0]
+	common.Link = rigtest.Paths{{"~/.tool.conf", "tool2.conf"}}
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(m.repo, "common", "tool.conf"), path); err != nil {
+		t.Fatal(err)
+	}
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" {
+		t.Errorf("the real file is not back: %q, ~/.tool.conf.pre-aqt-rig %q\n%s", m.read(".tool.conf"), m.read(".tool.conf.pre-aqt-rig"), strings.Join(m.lines, "\n"))
+	}
+}
+
 // A second yes moves the app's file to -2, and the record keeps the first copy, the owner's file
 // from before the link.
 func TestASecondYesKeepsWhereTheFirstRealFileWent(t *testing.T) {
