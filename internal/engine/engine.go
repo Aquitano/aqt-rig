@@ -49,9 +49,10 @@ func (w Want[V]) Released() bool { return w.state == released }
 
 // Consent is what the owner agreed to for one address. Yes answers the one question and only
 // ever replaces a value that becomes before. Overwrite names the store and may replace a value
-// nothing keeps.
+// nothing keeps. Gone says the whole store does not exist: it is written as with Overwrite, and a
+// record keeps its before.
 type Consent struct {
-	Yes, Overwrite bool
+	Yes, Overwrite, Gone bool
 }
 
 // Outcome is what the rule decided for an address, or what became of that decision.
@@ -180,7 +181,7 @@ func declare[V any](r rules, kind Kind[V], record *Record[V], live, want V, cons
 	}
 	// A record aqt-rig changed nothing under takes the value found as its before at its first
 	// write, since that value is what was there before aqt-rig.
-	untouched := r.reclaim && kind.Equal(record.Before, record.Base)
+	untouched := r.reclaim && !consent.Gone && kind.Equal(record.Before, record.Base)
 	if untouched {
 		write.Claim = &Record[V]{Before: live, Base: live}
 	}

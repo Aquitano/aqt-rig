@@ -701,6 +701,26 @@ func TestAFileThatChangesDuringTheRunIsNotWritten(t *testing.T) {
 	}
 }
 
+// A file aqt-rig found as wanted, which the owner then deleted and apply wrote again, keeps its
+// before: removing the line leaves the owner's file.
+func TestADeletedFileWrittenAgainKeepsWhatWasThereBefore(t *testing.T) {
+	m := newMachine(t)
+	m.edit("~/.gitconfig", gitconfig)
+	files := m.files()[1:]
+	generated.Apply(m.env(), files)
+	if err := os.Remove(m.target("~/.gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	generated.Apply(m.env(), files)
+	released, err := generated.Released(m.env(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := generated.Apply(m.env(), released)[0]; o.Removed || m.live("~/.gitconfig") != gitconfig {
+		t.Errorf("removing the line removed the owner's file: %v", o.State)
+	}
+}
+
 // A link into the repo whose file an app changes during the run stays a link: the content read
 // before the change is not written in its place.
 func TestALinkIntoTheRepoThatChangesDuringTheRunStaysALink(t *testing.T) {
