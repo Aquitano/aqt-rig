@@ -666,6 +666,39 @@ func TestAFileThatChangesDuringTheRunIsNotWritten(t *testing.T) {
 	}
 }
 
+// A link into the repo whose file an app changes during the run stays a link: the content read
+// before the change is not written in its place.
+func TestALinkIntoTheRepoThatChangesDuringTheRunStaysALink(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	old := filepath.Join(m.repo, "out", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte(`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "old"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("~/.claude/settings.json")
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, home); err != nil {
+		t.Fatal(err)
+	}
+	m.recorded[home] = true
+	m.template("settings.json.template", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`)
+	raced := `{"model": "app", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "new"}`
+	generated.BeforeWrite(t, func() {
+		if err := os.WriteFile(old, []byte(raced), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := m.apply()["~/.claude/settings.json"]
+	if _, isLink := links.Target(home); got.State != generated.Raced || got.Written || !isLink || m.live("~/.claude/settings.json") != raced {
+		t.Errorf("state %v, written %v, link kept %v, file %s", got.State, got.Written, isLink, m.live("~/.claude/settings.json"))
+	}
+}
+
 // A run cut off after each of its three saves, on a real file that held another value where the
 // owner said yes: the next run converges, before stays what the file held, and removing the line
 // then gives that value back.

@@ -450,14 +450,21 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 		d.Err = result.Err
 	}
 	d.Written, d.Removed, d.Moved = t.written, t.removed, t.moved
-	if (d.Found.Kind == links.Replaceable || d.Found.Kind == links.OtherLink) && src.hasLive && !t.written && d.Err == nil {
-		// A link the file replaces holds the live version: it becomes a real file with that
-		// content, whatever the rule decided.
-		if err := t.put([]byte(src.live)); err != nil {
-			d.Err = err
-		}
-		d.Written, d.Moved = t.written, t.moved
+	if !errors.Is(result.Err, engine.ErrChanged) {
+		d.replaceLink(src, t)
 	}
+}
+
+// replaceLink makes a link the file replaces a real file with the live version it holds, whatever
+// the rule decided.
+func (d *decided) replaceLink(src source, t *target) {
+	if (d.Found.Kind != links.Replaceable && d.Found.Kind != links.OtherLink) || !src.hasLive || t.written || d.Err != nil {
+		return
+	}
+	if err := t.put([]byte(src.live)); err != nil {
+		d.Err = err
+	}
+	d.Written, d.Moved = t.written, t.moved
 }
 
 // moveBack gives back a folder a yes moved aside for the file once the file is given back, by
