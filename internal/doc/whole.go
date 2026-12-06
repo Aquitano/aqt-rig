@@ -157,7 +157,8 @@ func isQuoted(s string) bool {
 }
 
 // iniText writes a value so that iniUnquote reads it back: as it is when npm reads it the same,
-// otherwise as a JSON string. JavaScript ends a line at U+2028 and U+2029, which JSON escapes.
+// otherwise as a JSON string. JavaScript ends a line at U+2028 and U+2029, which JSON escapes,
+// and trims U+FEFF, which Go keeps.
 func iniText(v *Value) (string, error) {
 	if v == nil || v.Kind != String {
 		return "", errINIValue
@@ -169,7 +170,7 @@ func iniText(v *Value) (string, error) {
 }
 
 func iniPlain(s string) bool {
-	return iniUnquote(s) == s && !strings.ContainsAny(s, "\r\n  ")
+	return iniUnquote(s) == s && !strings.ContainsAny(s, "\r\n\u2028\u2029\uFEFF")
 }
 
 func iniQuote(s string) (string, error) {

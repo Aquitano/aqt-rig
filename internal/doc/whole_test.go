@@ -67,7 +67,8 @@ func TestGitReadsTheGitconfigWriteGitconfigWrites(t *testing.T) {
 }
 
 // WriteINI writes the keys at the top first and quotes only what npm would not read back as it
-// is. A section name may hold an equals sign, since npm reads a section's name whole.
+// is, such as a leading U+FEFF, which JavaScript trims and Go does not. A section name may hold
+// an equals sign, since npm reads a section's name whole.
 func TestWriteINIWritesTheShapeOfNpmrc(t *testing.T) {
 	t.Parallel()
 	out, err := WriteINI(leavesOf(t, `{
@@ -76,12 +77,13 @@ func TestWriteINIWritesTheShapeOfNpmrc(t *testing.T) {
 		"fund": false,
 		"[odd": "x",
 		"s": {"n": 1, "padded": " p "},
-		"update-notifier": "false"
+		"update-notifier": "false",
+		"bom": "\ufeffv"
 	}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "//registry.npmjs.org/:_authToken=\"tok;en\"\nfund=false\n\"[odd\"=x\nupdate-notifier=false\n\n[a=b]\nk=v\n\n[s]\nn=1\npadded=\" p \"\n"
+	want := "//registry.npmjs.org/:_authToken=\"tok;en\"\nfund=false\n\"[odd\"=x\nupdate-notifier=false\nbom=\"\ufeffv\"\n\n[a=b]\nk=v\n\n[s]\nn=1\npadded=\" p \"\n"
 	if string(out) != want {
 		t.Errorf("WriteINI =\n%s\nwant\n%s", out, want)
 	}
