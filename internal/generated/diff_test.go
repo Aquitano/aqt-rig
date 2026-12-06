@@ -241,3 +241,66 @@ func TestAnOldSecretKeptAsTheAppsStaysHiddenAfterOtherKeysChange(t *testing.T) {
 		t.Errorf("once the old secret is gone, the mark stays: %+v", c)
 	}
 }
+
+// An app moved the secret from its leaf into the parent key, so the leaf's release finds nothing
+// there: the file keeps its mark, as the secret may be anywhere in it.
+func TestASecretAnAppMovedOutOfItsLeafStaysHidden(t *testing.T) {
+	repo, home := t.TempDir(), t.TempDir()
+	part := func(text string) config.Value {
+		v, err := config.ParseValue([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": {"token": {"$rig": {"secret": "service_token"}}}, "other": "a"}`))})
+	if err := os.WriteFile(filepath.Join(home, ".settings.json"), []byte(`{"auth": "Bearer fixture-old-token", "other": "a"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.Known = config.Known{}
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"other": "a"}`))})
+	c := generated.Compare(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": "public", "other": "a"}`))}, nil)[0]
+	if len(c.Leaves) == 0 {
+		t.Fatalf("comparison = %+v", c)
+	}
+	for _, leaf := range c.Leaves {
+		if !leaf.Hidden {
+			t.Errorf("%s may be shown, though the file may still hold the old secret", leaf.Path)
+		}
+	}
+}
+
+// The marks of a text file's records hold for the file of another format that takes its target.
+func TestASecretWrittenAsTextStaysHiddenOnceTheTargetIsJSON(t *testing.T) {
+	repo, home := t.TempDir(), t.TempDir()
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(config.Text(`{"token": "Bearer `), ref(config.RefSecret, "service_token"), config.Text("\"}\n")))})
+	if err := os.WriteFile(filepath.Join(home, ".settings.json"), []byte(`{"token": "Bearer fixture-old-token", "app": 1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.Known = config.Known{}
+	public, err := config.ParseValue([]byte(`{"token": "public"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []generated.File{jsonFile("~/.settings.json", public)}
+	for _, applied := range []bool{false, true} {
+		if applied {
+			released, err := generated.Released(env, files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			generated.Apply(env, append(released, files...))
+		}
+		c := generated.Compare(env, files, nil)[0]
+		if len(c.Leaves) == 0 {
+			t.Fatalf("applied %v: comparison = %+v", applied, c)
+		}
+		for _, leaf := range c.Leaves {
+			if !leaf.Hidden {
+				t.Errorf("applied %v: %s may be shown, though the file may still hold the old secret", applied, leaf.Path)
+			}
+		}
+	}
+}
