@@ -51,9 +51,13 @@ func (t *target) put(content []byte) error {
 			return &inTheWayError{found}
 		}
 		// The rename into place replaces a link to a file, and a failed write leaves it. Only a
-		// folder, or a link to one, has to go first.
+		// folder, or a link to one, has to go first. A folder moves only to where the records
+		// already say it went.
 		if info, err := os.Stat(t.path); err == nil && info.IsDir() {
-			moved, err := links.SetAside(t.path, found, cmp.Or(t.aside, t.path+".pre-aqt-rig"))
+			if found.Kind == links.RealFolder && links.Exists(t.aside) {
+				return fmt.Errorf("%s: %s is taken, so the folder in the way stays", t.path, t.aside)
+			}
+			moved, err := links.SetAside(t.path, found, t.aside)
 			if err != nil {
 				return err
 			}
