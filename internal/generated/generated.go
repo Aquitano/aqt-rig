@@ -509,7 +509,9 @@ func (d *decided) secretPaths() [][]string {
 
 // sensitiveAfter are the addresses that may hold a value aqt-rig wrote from a secret once the
 // decisions are made: those the parts set from a secret, and those that held one and are neither
-// what aqt-rig wrote from public values, nor given back, nor gone.
+// what aqt-rig wrote from public values, nor given back, nor in a file that is gone. A secret
+// released and left as it is, or whose address now holds nothing, may have moved anywhere in the
+// file, so its mark becomes the whole file's, the empty path.
 func (d *decided) sensitiveAfter() [][]string {
 	paths := d.secretPaths()
 	format, keyWise := d.Format.KeyWise()
@@ -520,25 +522,20 @@ func (d *decided) sensitiveAfter() [][]string {
 		}
 		if i := slices.IndexFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool { return x.Key == key }); i >= 0 {
 			switch d.decisions[i].Outcome {
-			case engine.Wrote, engine.FoundAsDeclared, engine.Settled, engine.GaveBack, engine.Released:
+			case engine.Wrote, engine.FoundAsDeclared, engine.Settled, engine.GaveBack:
 				continue
+			case engine.Released:
+				p = nil
 			case engine.InTheWay, engine.ChangedOutside, engine.Conflict, engine.ChangedSince, engine.Waiting, engine.Failed, engine.Raced:
 			}
-		} else if !d.mayHold(format, keyWise, p) {
+		} else if !d.hasLive || d.Removes {
 			continue
+		} else if keyWise && doc.Lookup(format, d.tree, p) == nil {
+			p = nil
 		}
 		paths = withPath(paths, p)
 	}
 	return paths
-}
-
-// mayHold says whether the live file holds anything at an address no decision covers.
-func (d *decided) mayHold(format doc.Format, keyWise bool, p []string) bool {
-	if !keyWise {
-		return d.hasLive
-	}
-	held, _ := doc.Look(format, d.tree, p)
-	return held != nil
 }
 
 func withPath(paths [][]string, p []string) [][]string {
@@ -629,14 +626,21 @@ func stateOf(seen map[engine.Outcome]bool, hasLive, keyWise, overwrite bool) Sta
 
 // records reads the records of a file, also when they were kept under another target that is
 // the same file, such as ~/.Foo for ~/.foo where names ignore case. Records made for another
-// format belong to another file, so they are none.
+// format belong to another file, so they are none, but for their marks.
 func records(env Env, file File) (state.StoreRecords, error) {
 	stored, ok, err := env.Store.Records(file.Target)
 	if err == nil && !ok {
 		stored, ok = respelled(env, file)
 	}
-	if err != nil || !ok || stored.Format != string(file.Format) {
+	if err != nil || !ok {
 		return state.StoreRecords{}, err
+	}
+	if stored.Format != string(file.Format) {
+		// A mark of another format names no address of this one, so it marks the whole file.
+		if len(stored.Sensitive) > 0 {
+			return state.StoreRecords{Sensitive: [][]string{nil}}, nil
+		}
+		return state.StoreRecords{}, nil
 	}
 	return stored, nil
 }
