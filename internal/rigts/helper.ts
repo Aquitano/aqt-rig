@@ -430,9 +430,17 @@ const engine = globalThis as { [key: symbol]: unknown };
 let sites: () => string[] = (engine[Symbol.for("aqt-rig.sites")] as (() => string[]) | undefined) ?? (() => []);
 delete engine[Symbol.for("aqt-rig.sites")];
 
+// late is the first call made after its profile was read. A promise would swallow the error such a
+// call throws, so the plan reports it once the promises have run.
+let late: string | undefined;
+
 function record(recorder: Recorder, what: string, id: string, call: Call) {
-  if (!recorder.open) fail(`${what} was called after its profile was read; a profile's calls happen while its function runs`);
   const [at = "", ...via] = sites();
+  if (!recorder.open) {
+    const message = `${what} was called after its profile was read; a profile's calls happen while its function runs`;
+    late ??= `${message} at ${at}`;
+    fail(message);
+  }
   const entry: Call = { id, at, via, ...call };
   if (recorder.conditions.length > 0) entry.when = [...recorder.conditions];
   recorder.calls.push(entry);
@@ -567,7 +575,8 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
   readonly skills?: Skills;
 }): Rig {
-  // The engine calls this once rig.ts has run, with what names the place of a call.
+  // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
+  // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {
     sites = engineSites;
     const profiles: { [name: string]: Encoded } = Object.create(null);
@@ -584,7 +593,10 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
     }
     const result: { [key: string]: Encoded } = { profiles, default: (spec.default ?? {}) as Encoded };
     if (spec.skills) result.skills = spec.skills as unknown as Encoded;
-    return result;
+    return () => {
+      if (late) fail(late);
+      return result;
+    };
   };
   return Object.freeze({ [RIG]: describe }) as unknown as Rig;
 }
