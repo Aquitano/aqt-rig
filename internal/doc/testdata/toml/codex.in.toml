@@ -1,0 +1,25 @@
+# Codex config, edited by hand and by the app
+model   =   "o3"   # the model
+approval_policy = 'never'
+
+[tools]
+web_search = true
+# keep this comment
+
+[mcp_servers.docs]
+command = "npx"
+args = [
+  "-y",   # yes
+  "docs-mcp",
+]
+env = { KEY = "x", OTHER = 'y' }
+
+[profiles.fast]
+  model = "o4-mini"
+  site.name = "dotted"
+
+[only]
+key = 1
+
+[[history]]
+path = "a"

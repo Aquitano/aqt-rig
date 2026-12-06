@@ -1,0 +1,5 @@
+[
+  {"path": ["top"], "value": "first"},
+  {"path": ["a", "b", "y"], "value": 2},
+  {"path": ["a", "b", "c", "x"], "value": 3}
+]

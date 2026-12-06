@@ -1,0 +1,7 @@
+[
+  {"path": ["env", "GIT_AUTHOR_EMAIL"], "value": "new@example.com"},
+  {"path": ["env", "DROP"]},
+  {"path": ["permissions", "allow"], "value": ["Bash(ls)", "Read"]},
+  {"path": ["hooks", "Stop", "command"], "value": "notify"},
+  {"path": ["theme"]}
+]
