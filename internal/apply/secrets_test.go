@@ -67,7 +67,7 @@ func TestASharedValueRendersAndIsMarkedSensitive(t *testing.T) {
 	if len(report.Failed) > 0 || m.read(".gitconfig") != "[npm]\n  token = fake-shared-token\n" {
 		t.Fatalf("failed %v, gitconfig %q, printed %v", report.Failed, m.read(".gitconfig"), m.lines)
 	}
-	if records, ok, _ := state.Open(m.home).Records("~/.gitconfig"); !ok || len(records.Sensitive) == 0 {
+	if records, ok, _ := state.Open(m.home).Records("~/.gitconfig"); !ok || !records.Secret {
 		t.Error("the records are not marked as holding a sensitive value")
 	}
 }

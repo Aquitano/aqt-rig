@@ -451,9 +451,10 @@ func (s Store) Save(st State) error {
 type StoreRecords struct {
 	Target string `json:"target"`
 	Format string `json:"format"`
-	// Sensitive are the addresses that may hold a value aqt-rig wrote from a secret, also one no
-	// part uses any more and one the app keeps. While there is one, the store is marked.
-	Sensitive [][]string `json:"sensitive,omitempty"`
+	// Secret marks the store: a run wrote a value that comes from a secret into it, or was about
+	// to. An app may have moved the value anywhere in the store since, so the mark stays until the
+	// store is gone.
+	Secret bool `json:"secret,omitempty"`
 	// Created is the record of the store itself: it did not exist before aqt-rig first wrote it,
 	// so it goes when everything aqt-rig wrote is given back and nothing else is in it.
 	Created bool `json:"created,omitempty"`
@@ -488,7 +489,7 @@ func (s Store) Records(target string) (StoreRecords, bool, error) {
 // renamed into place with mode 600. A store without records and without a mark has no file.
 func (s Store) SaveRecords(records StoreRecords) error {
 	path := s.recordsPath(records.Target)
-	if len(records.Records) == 0 && len(records.Sensitive) == 0 && records.MovedTo == "" {
+	if len(records.Records) == 0 && !records.Secret && records.MovedTo == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

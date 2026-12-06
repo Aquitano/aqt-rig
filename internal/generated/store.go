@@ -22,6 +22,8 @@ type target struct {
 	env   Env
 	path  string
 	found links.Found
+	// secret says the run writes a value that comes from a secret into the file.
+	secret bool
 	// aside is where a folder in the way goes, chosen before the records are saved so they name
 	// it, and tried says the write began. moved is where the folder went, and written says the
 	// write happened.
@@ -39,6 +41,14 @@ func (t *target) movedTo() string {
 		return t.moved
 	}
 	return cmp.Or(t.moved, t.aside)
+}
+
+// marks says whether the records mark the file, given whether they did before the run. A run
+// that writes a value from a secret marks it in the save before the write, so a run cut off
+// there leaves the mark, and a write that failed takes it back. A file the run removed is gone,
+// and its mark with it.
+func (t *target) marks(marked bool) bool {
+	return marked && !t.removed || t.secret && (!t.tried || t.written)
 }
 
 // put writes content to the target, replacing what someone agreed to replace there.
