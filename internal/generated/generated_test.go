@@ -620,6 +620,35 @@ func TestAFolderInTheWayStaysWhenItsSavedPathIsTakenBeforeTheMove(t *testing.T) 
 	}
 }
 
+// The folder moves to exactly the path its records name. When something takes that path after
+// the last look at it, the move fails: no other free path is searched for, which no record names.
+func TestAFolderInTheWayMovesOnlyToItsSavedPath(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := m.files()[1:]
+	for _, e := range generated.InTheWayOf(m.env(), files) {
+		m.replace[e.Path] = e
+	}
+	generated.BeforeMove(t, func() {
+		if err := os.MkdirAll(filepath.Join(home+".pre-aqt-rig", "unrelated"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	o := generated.Apply(m.env(), files)[0]
+	if info, err := os.Stat(home); o.Err == nil || o.Written || o.Moved != "" || err != nil || !info.IsDir() {
+		t.Errorf("the folder did not stay: written %v, moved %q, %v, %v", o.Written, o.Moved, o.Err, err)
+	}
+	if moved, err := filepath.Glob(home + ".pre-aqt-rig-*"); err != nil || len(moved) > 0 {
+		t.Errorf("the folder moved elsewhere: %v, %v", moved, err)
+	}
+	if !links.Exists(filepath.Join(home+".pre-aqt-rig", "unrelated")) {
+		t.Error("what took the saved path is gone")
+	}
+}
+
 func TestAFileThatKeepsTheAppsVersionAndReplacesALinkIsALinkReplaced(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
