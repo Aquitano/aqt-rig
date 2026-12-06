@@ -374,3 +374,35 @@ func TestAMarkedFileThatDoesNotParseHidesItsParsersMessage(t *testing.T) {
 		})
 	}
 }
+
+// A file no line declares keeps only its mark once the app changed it. When apply finds the file
+// gone, the mark goes, so a file an app makes there later shows its diff.
+func TestTheMarkOfAReleasedFileGoesWhenApplyFindsItGone(t *testing.T) {
+	repo, home := t.TempDir(), t.TempDir()
+	live := filepath.Join(home, ".settings")
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+	generated.Apply(env, []generated.File{textFile("~/.settings", fmtOf(ref(config.RefSecret, "service_token"), config.Text("\n")))})
+	env.Known = config.Known{}
+	applyReleased := func() {
+		t.Helper()
+		released, err := generated.Released(env, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		generated.Apply(env, released)
+	}
+	if err := os.WriteFile(live, []byte("edited by an app: fixture-old-token\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	applyReleased()
+	if err := os.Remove(live); err != nil {
+		t.Fatal(err)
+	}
+	applyReleased()
+	if err := os.WriteFile(live, []byte("another app's file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := generated.Compare(env, []generated.File{textFile("~/.settings", config.Text("wanted\n"))}, nil)[0]; c.Hidden || c.Diff == "" {
+		t.Errorf("comparison = %+v", c)
+	}
+}
