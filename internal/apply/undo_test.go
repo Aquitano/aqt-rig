@@ -130,6 +130,31 @@ func TestRemovingALinkLineBringsBackTheRealFileItReplaced(t *testing.T) {
 	}
 }
 
+// An app saves a real file in place of the link: the record stays while the file is in the way,
+// so once the link is back, removing its line still brings back the owner's file.
+func TestALinkInTheWayOfAnAppsFileKeepsWhereTheRealFileWent(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	path := filepath.Join(m.home, ".tool.conf")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".tool.conf", "app\n")
+	m.apply(apply.Options{})
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.apply(apply.Options{})
+	common := m.config.Modules[0]
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" {
+		t.Errorf("the real file is not back: %q, ~/.tool.conf.pre-aqt-rig %q\n%s", m.read(".tool.conf"), m.read(".tool.conf.pre-aqt-rig"), strings.Join(m.lines, "\n"))
+	}
+}
+
 func TestATargetThatDiffersOnlyInDotsAndSlashesKeepsAFileAndItsRecords(t *testing.T) {
 	m := newMachine(t)
 	common := m.config.Modules[0]
