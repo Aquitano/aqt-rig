@@ -579,7 +579,8 @@ func Made(results []Result, recorded []state.Link) []state.Link {
 		case InTheWay:
 			_, owned = before[r.Path]
 			if r.Replaced {
-				owned, movedTo = true, r.Moved
+				owned = true
+				movedTo = cmp.Or(movedTo, r.Moved)
 			}
 		case InPlace:
 			_, isLink := Target(r.Path)
