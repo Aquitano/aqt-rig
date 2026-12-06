@@ -145,6 +145,9 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default and skills, not defaut at rig.ts:2:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}) }, defaut: { linux: \"lin\" } } as never);\n",
 		}},
+		{name: "a config of the older language", want: `cannot find $rig.ts, which rig.ts imports; aqt-rig 0.3 wrote that file`, extra: []string{
+			"rig.ts", "import { rig } from \"./$rig.ts\";\nexport default rig({ profiles: {} });\n",
+		}},
 		{name: "an async profile", want: "profile lin got an async function", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
 		}},

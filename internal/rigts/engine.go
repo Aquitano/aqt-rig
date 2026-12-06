@@ -320,7 +320,11 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 		g.missing = append(g.missing, g.relative(wanted))
 	}
 	if err != nil {
-		return "", fmt.Errorf("cannot find %s, which %s imports", g.relative(wanted), g.relative(from))
+		older := ""
+		if path.Base(u.Path) == "$rig.ts" {
+			older = `; aqt-rig 0.3 wrote that file. This version imports from "aqt-rig", and a profile is profile(os, (m) => { ... })`
+		}
+		return "", fmt.Errorf("cannot find %s, which %s imports%s", g.relative(wanted), g.relative(from), older)
 	}
 	if resolved := fileURL(onDisk); resolved != wanted {
 		if !g.inside(resolved) {
