@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -183,12 +184,18 @@ func holdsPath(text, path string) bool {
 	}
 }
 
+// absent says whether err, from following a path, means nothing is there: the path, or what a link
+// on it points to, does not exist, or a folder on its way is a file.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // evaluatedFiles fails when a file on disk no longer has the bytes rig.ts ran, or a file rig.ts
 // did not find is there now, since an unattended run decides from the files on disk whether what
 // it applies is committed.
 func evaluatedFiles(repo string, files map[string][]byte, missing []string) error {
 	for _, file := range missing {
-		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(file))); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(file))); !absent(err) {
 			return fmt.Errorf("%s changed while rig.ts ran; build again", file)
 		}
 	}
