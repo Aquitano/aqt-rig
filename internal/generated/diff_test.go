@@ -228,7 +228,7 @@ func TestAnOldSecretKeptAsTheAppsStaysHiddenAfterOtherKeysChange(t *testing.T) {
 	if len(c.Leaves) == 0 {
 		t.Fatalf("comparison = %+v", c)
 	}
-	if err := os.WriteFile(live, []byte(`{"other": "b"}`), 0o644); err != nil {
+	if err := os.Remove(live); err != nil {
 		t.Fatal(err)
 	}
 	public := jsonFile("~/.settings.json", part(`{"token": "public", "other": "b"}`))
@@ -302,5 +302,39 @@ func TestASecretWrittenAsTextStaysHiddenOnceTheTargetIsJSON(t *testing.T) {
 				t.Errorf("applied %v: %s may be shown, though the file may still hold the old secret", applied, leaf.Path)
 			}
 		}
+	}
+}
+
+// An app moved the secret to another key and put something else in its leaf. Writing that leaf
+// again, from a public value, does not trace the secret, so the file keeps its mark.
+func TestASecretAnAppMovedStaysHiddenWhenItsLeafIsWrittenAgain(t *testing.T) {
+	part := func(text string) config.Value {
+		v, err := config.ParseValue([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for name, appLeaf := range map[string]string{"overwritten": `"app"`, "found as declared": `"public"`} {
+		t.Run(name, func(t *testing.T) {
+			repo, home := t.TempDir(), t.TempDir()
+			env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+			generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": {"$rig": {"secret": "service_token"}}}`))})
+			if err := os.WriteFile(filepath.Join(home, ".settings.json"), []byte(`{"auth": `+appLeaf+`, "moved": "fixture-old-token"}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env.Known, env.Overwrite = config.Known{}, map[string]bool{"~/.settings.json": true}
+			generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": "public"}`))})
+			env.Overwrite = nil
+			c := generated.Compare(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": "public", "moved": "other"}`))}, nil)[0]
+			if len(c.Leaves) == 0 {
+				t.Fatalf("comparison = %+v", c)
+			}
+			for _, leaf := range c.Leaves {
+				if !leaf.Hidden {
+					t.Errorf("%s may be shown, though the file may still hold the old secret", leaf.Path)
+				}
+			}
+		})
 	}
 }
