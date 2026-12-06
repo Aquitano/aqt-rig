@@ -331,7 +331,7 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 	}
 	// A target that does not exist is created from what the profile wants, whatever the records
 	// say: the owner deleted the file.
-	opts := engine.Options{Overwrite: d.Overwrite || !src.hasLive}
+	opts := engine.Options{Overwrite: d.Overwrite, Gone: !src.hasLive}
 	if !d.plan(src, addresses, opts) {
 		return d
 	}

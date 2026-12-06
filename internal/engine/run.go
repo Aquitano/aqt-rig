@@ -48,9 +48,9 @@ const (
 	Based
 )
 
-// Options are what the owner asked of the run for one store.
+// Options are what the owner asked of the run for one store, and whether the store is gone.
 type Options struct {
-	Overwrite bool
+	Overwrite, Gone bool
 }
 
 // Records is the records of one store by address.
@@ -181,7 +181,7 @@ func decideAll[V any](r rules, store Store[V], addresses []Address[V], opts Opti
 				decided = append(decided, d)
 				continue
 			}
-			consent := Consent{Yes: a.Yes != nil && store.Equal(*a.Yes, live), Overwrite: opts.Overwrite}
+			consent := Consent{Yes: a.Yes != nil && store.Equal(*a.Yes, live), Overwrite: opts.Overwrite || opts.Gone, Gone: opts.Gone}
 			d.Decision = decide(r, Kind[V](store), a.Record, live, a.Want, consent)
 			if d.Writes {
 				store.Stage(a.Key, d.Write)
