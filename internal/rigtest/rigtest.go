@@ -318,7 +318,7 @@ func (b *builder) module(m Module) {
 		if check == "" {
 			check = "false"
 		}
-		args := fmt.Sprintf("%s, { check: shell`%s`, run: shell`%s` }", js(s.Name), templateText(check), templateText(s.Run))
+		args := fmt.Sprintf("%s, { check: shell`%s`, run: shell`%s` }", js(s.Name), commandText(check), commandText(s.Run))
 		command := func(text string) ordered {
 			return ordered{{"shell", text}}
 		}
@@ -412,6 +412,12 @@ func propertyKey(name string) string {
 // templateText is text inside a template literal that cooks back to text, on one line.
 func templateText(text string) string {
 	return strings.NewReplacer(`\`, `\\`, "`", "\\`", "${", `\${`, "\n", `\n`, "\r", `\r`).Replace(text)
+}
+
+// commandText is text inside a shell template literal, which keeps its text as written, so what
+// the text cannot hold as written goes in as a string, and it stays on one line.
+func commandText(text string) string {
+	return strings.NewReplacer(`\`, `${"\\"}`, "`", "${\"`\"}", "${", `${"$"}{`, "\n", `${"\n"}`, "\r", `${"\r"}`).Replace(text)
 }
 
 // source is a JSON value as TypeScript, with each Ref as rig.ts names it.

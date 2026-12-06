@@ -391,3 +391,19 @@ func TestBuildRefusesAnImportThroughALink(t *testing.T) {
 		t.Errorf("Build = %v", err)
 	}
 }
+
+// A backslash in a command reaches the shell as the owner wrote it, not as JavaScript reads it.
+func TestACommandKeepsItsTextByteForByte(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"${\"$\"}HOME/list\"\\n`, run: pwsh`Write-Output \"a\\tb\"` });\n}) } });\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "win", config.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := plan.Of(config.StepCall)
+	if len(steps) != 1 || steps[0].Check.Arg != `grep -q '\.json$' "$HOME/list"\n` || steps[0].Run.Arg != `Write-Output "a\tb"` {
+		t.Errorf("steps = %+v", steps)
+	}
+}
