@@ -435,6 +435,9 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 	for _, p := range d.secretPaths() {
 		during = withPath(during, p)
 	}
+	if info, err := os.Stat(src.path); err == nil && info.IsDir() {
+		t.aside = links.FreeBackup(src.path + ".pre-aqt-rig")
+	}
 	cut := &points{Store: store}
 	result := engine.Run(cut, addresses, opts, cut.saving(saver(env, d.File, addresses, d.meta, during, created, t)))
 	d.decisions = result.Decided
@@ -774,7 +777,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 		profiles[doc.Key(doc.Format(file.Format), r.Address)] = r.Profile
 	}
 	return func(records engine.Records[*doc.Value]) error {
-		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Sensitive: sensitive, Created: created, MovedTo: cmp.Or(t.moved, stored.MovedTo)}
+		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Sensitive: sensitive, Created: created, MovedTo: cmp.Or(t.movedTo(), stored.MovedTo)}
 		for _, a := range addresses {
 			record, ok := records[a.Key]
 			if !ok {

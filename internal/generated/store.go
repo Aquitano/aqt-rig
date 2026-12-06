@@ -2,6 +2,7 @@ package generated
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -21,10 +22,23 @@ type target struct {
 	env   Env
 	path  string
 	found links.Found
-	// moved is where a folder in the way went, and written says the write happened.
+	// aside is where a folder in the way goes, chosen before the records are saved so they name
+	// it, and tried says the write began. moved is where the folder went, and written says the
+	// write happened.
+	aside   string
+	tried   bool
 	moved   string
 	written bool
 	removed bool
+}
+
+// movedTo is where the records say a folder in the way went: where it went, or, before the write
+// began, where it will go.
+func (t *target) movedTo() string {
+	if t.tried {
+		return t.moved
+	}
+	return cmp.Or(t.moved, t.aside)
 }
 
 // put writes content to the target, replacing what someone agreed to replace there.
@@ -39,7 +53,7 @@ func (t *target) put(content []byte) error {
 		// The rename into place replaces a link to a file, and a failed write leaves it. Only a
 		// folder, or a link to one, has to go first.
 		if info, err := os.Stat(t.path); err == nil && info.IsDir() {
-			moved, err := links.SetAside(t.path, found, t.path+".pre-aqt-rig")
+			moved, err := links.SetAside(t.path, found, cmp.Or(t.aside, t.path+".pre-aqt-rig"))
 			if err != nil {
 				return err
 			}
@@ -103,6 +117,7 @@ var beforeWrite = func() {}
 
 // reread is the target's content now, for the second compare before a write.
 func (t *target) reread() ([]byte, bool, error) {
+	t.tried = true
 	beforeWrite()
 	if info, err := os.Stat(t.path); err == nil && info.IsDir() {
 		return nil, false, nil
