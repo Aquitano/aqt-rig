@@ -34,7 +34,7 @@ func full() status.Status {
 		Sync: status.Sync{
 			State: state.SyncConflict, LastAttemptAt: ago(time.Hour), LastOKAt: ago(2 * time.Hour), FirstAttemptAt: ago(9 * time.Hour),
 			PushFailingSince: ago(time.Hour), HeldSince: ago(time.Hour), IntervalSeconds: 3600, Reason: &state.Reason{Code: state.ReasonConflict, Message: "m", Files: []string{"f"}},
-			Committed: []status.Commit{{Skill: "own-a", Hash: strings.Repeat("b", 40)}}, Pushed: 1, Held: 1, Hint: "h",
+			Committed: []status.Commit{{Skill: "own-a", Hash: strings.Repeat("b", 40)}, {File: "git/gitconfig", Hash: strings.Repeat("c", 40)}}, Pushed: 1, Held: 1, Hint: "h",
 		},
 		Waiting: status.Waiting{
 			CopiedSkills: 1, OwnSkillsQuiet: 1, OwnSkillsStaged: 1, OutsideSkills: 1, OwnSkillsReady: []string{"own-b"},
@@ -44,7 +44,7 @@ func full() status.Status {
 			State: status.ApplyFailed, StartedAt: ago(time.Hour), At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
 			Failed: []string{"mise"}, HeldBack: []string{"x"}, InTheWay: []string{"/home/me/.toolrc"}, Error: "e",
 			Changes: state.Changes{
-				Steps:  []state.StepChange{{Name: "mise", Phase: state.InstallPhase, Outcome: state.StepFailed, DurationMS: 1200}},
+				Steps:  []state.StepChange{{Name: "mise", Outcome: state.StepFailed, DurationMS: 1200}},
 				Links:  []state.LinkChange{{Action: state.LinkMade, Path: "/home/me/.toolrc", Source: "/home/me/.dotfiles/toolrc", MovedTo: "/home/me/.toolrc.pre-aqt-rig"}},
 				Skills: []state.SkillChange{{Action: state.SkillLinked, Agent: "claude", Skill: "atlas", Path: "/d/atlas", MovedTo: "/d.pre-aqt-rig/atlas"}},
 				Files:  []state.FileChange{{Action: state.FileUpdated, Name: "npmrc", Path: "/home/me/.npmrc", MovedTo: "/home/me/.npmrc.pre-aqt-rig"}},
@@ -72,8 +72,12 @@ func keys(prefix string, value any) []string {
 			found = append(found, keys(prefix+key+".", child)...)
 		}
 	case []any:
-		for _, child := range v[:min(1, len(v))] {
-			found = append(found, keys(prefix, child)...)
+		for _, child := range v {
+			for _, key := range keys(prefix, child) {
+				if !slices.Contains(found, key) {
+					found = append(found, key)
+				}
+			}
 		}
 	}
 	return found
@@ -94,7 +98,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 	want := []string{
 		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended",
 		"apply.started_at", "apply.changes",
-		"apply.changes.steps", "apply.changes.steps.name", "apply.changes.steps.phase", "apply.changes.steps.outcome", "apply.changes.steps.duration_ms",
+		"apply.changes.steps", "apply.changes.steps.name", "apply.changes.steps.outcome", "apply.changes.steps.duration_ms",
 		"apply.changes.links", "apply.changes.links.action", "apply.changes.links.path", "apply.changes.links.source", "apply.changes.links.moved_to",
 		"apply.changes.skills", "apply.changes.skills.action", "apply.changes.skills.agent", "apply.changes.skills.skill", "apply.changes.skills.path",
 		"apply.changes.skills.moved_to",
@@ -108,7 +112,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"schema_version",
 		"skills", "skills.agents", "skills.agents.blocked", "skills.agents.dir", "skills.agents.linked", "skills.agents.name",
 		"skills.agents.not_linked", "skills.agents.not_linked.command", "skills.agents.not_linked.skill", "skills.agents.not_linked.why", "skills.error",
-		"sync", "sync.committed", "sync.committed.hash", "sync.committed.skill", "sync.first_attempt_at", "sync.held", "sync.held_since", "sync.hint",
+		"sync", "sync.committed", "sync.committed.file", "sync.committed.hash", "sync.committed.skill", "sync.first_attempt_at", "sync.held", "sync.held_since", "sync.hint",
 		"sync.interval_seconds", "sync.last_attempt_at", "sync.last_ok_at", "sync.push_failing_since", "sync.pushed",
 		"sync.reason", "sync.reason.code", "sync.reason.files", "sync.reason.message", "sync.state",
 		"timer", "timer.error", "timer.linger", "timer.state",
@@ -116,6 +120,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"upgrade.managers", "upgrade.managers.changed", "upgrade.managers.changed.from", "upgrade.managers.changed.to", "upgrade.managers.changed.tool",
 		"upgrade.managers.manager", "upgrade.managers.message", "upgrade.managers.outcome",
 		"waiting", "waiting.copied_skills", "waiting.error", "waiting.files", "waiting.files.path", "waiting.files.why", "waiting.hint",
+		"waiting.marked_files_nested_repo", "waiting.marked_files_quiet", "waiting.marked_files_staged",
 		"waiting.outside_skills", "waiting.own_skills_nested_repo", "waiting.own_skills_quiet", "waiting.own_skills_ready", "waiting.own_skills_staged",
 	}
 	slices.Sort(want)
@@ -148,7 +153,7 @@ sync      never ran here
 waiting   12 files in skills copied from other repos, 4 files outside skills
           sync never commits these, commit them yourself
 apply     ok, 2 days ago
-files     all generated files match their templates
+files     all generated files hold what the profile wants
 skills    40 linked into claude, 40 into agents
           not linked: atlas (command atlas not on PATH)
 upgrade   never ran here
@@ -221,9 +226,6 @@ func TestBriefSpeaksOnlyInItsFiveCases(t *testing.T) {
 		{"all well", with(func(*status.Status) {}), ""},
 		{"never ran", with(func(s *status.Status) { s.Sync = status.Sync{State: state.SyncNever, IntervalSeconds: 3600} }), ""},
 		{"held back", with(func(s *status.Status) { s.Apply.State = status.ApplyHeldBack }), ""},
-		{"held back on a stale lock file", with(func(s *status.Status) {
-			s.Apply.State, s.Apply.Stale = status.ApplyHeldBack, ".rig/rig.lock.yaml is stale and could not be built here: could not run rig.ts: Error: not yet at rig.ts:1:7"
-		}), "aqt-rig: .rig/rig.lock.yaml is stale and could not be built here: could not run rig.ts: Error: not yet at rig.ts:1:7"},
 		{"offline for one interval", with(func(s *status.Status) { s.Sync.State = state.SyncOffline }), ""},
 		{"push failing for one interval", with(func(s *status.Status) {
 			s.Sync.State, s.Sync.PushFailingSince, s.Sync.LastOKAt = state.SyncPushFailed, ago(time.Hour), ago(2*time.Hour)
@@ -303,7 +305,7 @@ func TestFilesThatWaitForValuesAreNotCalledDifferent(t *testing.T) {
 		want   string
 	}{
 		{files(status.WaitsForValues), "files     1 wait for values: file0\nskills"},
-		{files(status.Differs, status.WaitsForValues), "files     1 differ from their templates: file0 (differs)\n          aqt-rig diff shows how\n          1 wait for values: file1\n"},
+		{files(status.Differs, status.WaitsForValues), "files     1 differ from what the profile wants: file0 (differs)\n          aqt-rig diff shows how\n          1 wait for values: file1\n"},
 	}
 	for _, test := range tests {
 		var out bytes.Buffer

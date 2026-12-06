@@ -1,9 +1,10 @@
 // Package rigtest writes a config repo for tests: rig.ts and a rig.ts module per folder from Go
-// data, and the lock file aqt-rig build would write from them, without running rig.ts.
+// data, and what running them would give, without running rig.ts.
 package rigtest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,32 +28,85 @@ type Config struct {
 	Modules  []Module
 }
 
-// Profile uses modules by their Dir. Vars hold what JSON holds: text, numbers, booleans, null.
+// Profile calls the modules it uses by their Dir, each after the modules that one uses, and
+// each once.
 type Profile struct {
-	OS   config.OS
-	Use  []string
-	Vars map[string]any
+	OS  config.OS
+	Use []string
 }
 
-// Module is written to Dir/rig.ts as an export named after the last folder of Dir. Use names
-// other modules by their Dir.
+// Module is written to Dir/rig.ts as a function named after the last folder of Dir. Use names
+// other modules by their Dir, which a profile calls before this one. The module makes its calls
+// in the order of its fields: the steps of Install, the links, the clean, the steps of AfterLink,
+// and the files.
 type Module struct {
-	Dir       string
-	Use       []string
-	Install   []Step
-	Link      Paths
-	Generate  Paths
+	Dir     string
+	Use     []string
+	Install []Step
+	// Link maps targets in the home folder to sources relative to Dir, each under LinkWhen when
+	// it is set.
+	Link     Paths
+	LinkWhen *Cond
+	// LinkSync marks each link with sync: true.
+	LinkSync  bool
 	Clean     []string
 	AfterLink []Step
+	Files     []File
 }
 
 // Paths are targets in the home folder and their sources, in the order written.
 type Paths [][2]string
 
+// Step runs Run, a command for sh, when Check, another, fails. A step without a Check always
+// runs.
 type Step struct {
-	Name  string `json:"name"`
-	Run   string `json:"run"`
-	Check string `json:"check,omitempty"`
+	Name  string
+	Run   string
+	Check string
+	When  *Cond
+}
+
+// File is m.json when JSON is set, or the call Format names with JSON as its data, else m.text
+// with the Text parts joined: strings, and Refs. A map of JSON is written with its keys sorted.
+type File struct {
+	Target string
+	Format string
+	JSON   any
+	Text   []any
+	When   *Cond
+}
+
+// Ref is a value of the machine: vars.NAME, secret.NAME or m.fact, as Var, Secret and Fact make
+// them.
+type Ref struct {
+	kind, name string
+	or         any
+}
+
+func Var(name string) Ref    { return Ref{kind: "var", name: name} }
+func Secret(name string) Ref { return Ref{kind: "secret", name: name} }
+func Fact(name string) Ref   { return Ref{kind: "fact", name: name} }
+
+// Or is vars.NAME.or(fallback).
+func (r Ref) Or(fallback any) Ref {
+	r.or = fallback
+	return r
+}
+
+// Cond is m.when(vars.Var.is(Is), ...), or m.when(On.is(Is), ...) for any other value of the
+// machine, such as Fact("home"), when Var is empty.
+type Cond struct {
+	Var string
+	On  Ref
+	Is  any
+}
+
+// ref is what the condition compares, as rig.ts writes it and as the plan holds it.
+func (c Cond) ref() Ref {
+	if c.Var != "" {
+		return Var(c.Var)
+	}
+	return c.On
 }
 
 type Skills struct {
@@ -64,17 +119,18 @@ type Agent struct {
 	Exclude []string `json:"exclude,omitempty"`
 }
 
-// Write writes rig.ts, the modules and .rig/rig.lock.yaml into repo, and keeps .rig/ out of git.
+// Write writes rig.ts and the modules into repo, makes this process read what a build of them
+// gives until the test ends, and keeps .rig/ out of git.
 func Write(tb testing.TB, repo string, c Config) {
 	tb.Helper()
-	files, lock, err := Files(c)
+	files, built, err := Files(c)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	for name, data := range files {
 		write(tb, repo, name, data)
 	}
-	write(tb, repo, config.LockFile, lock)
+	tb.Cleanup(config.UsePlan(repo, built))
 	ignore, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
 	if err != nil && !os.IsNotExist(err) {
 		tb.Fatal(err)
@@ -95,25 +151,33 @@ func write(tb testing.TB, repo, name string, data []byte) {
 	}
 }
 
-// Files are the TypeScript files of c by slash path, and the lock file aqt-rig build writes
-// from them.
-func Files(c Config) (map[string][]byte, []byte, error) {
-	files := map[string][]byte{config.EntryFile: entry(c)}
-	for _, m := range c.Modules {
-		files[file(m.Dir)] = moduleFile(m)
-	}
-	evaluated, err := Evaluated(c)
+// Files are the TypeScript files of c by slash path, and what a build of them gives.
+func Files(c Config) (map[string][]byte, config.Built, error) {
+	b, err := newBuilder(c)
 	if err != nil {
-		return nil, nil, err
+		return nil, config.Built{}, err
 	}
-	lock, err := config.RenderLock(files, evaluated)
-	return files, lock, err
+	files := map[string][]byte{config.EntryFile: b.entry.Bytes()}
+	for _, m := range c.Modules {
+		files[file(m.Dir)] = b.modules[m.Dir].Bytes()
+	}
+	plan, err := json.Marshal(b.result)
+	if err != nil {
+		return nil, config.Built{}, err
+	}
+	return files, config.Built{Plan: plan, Files: slices.Sorted(maps.Keys(files))}, nil
+}
+
+// Plan is the plan rig.ts builds, as JSON.
+func Plan(c Config) ([]byte, error) {
+	b, err := newBuilder(c)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(b.result)
 }
 
 func file(dir string) string { return dir + "/" + config.EntryFile }
-
-// name is the module's name in the lock file.
-func name(dir string) string { return file(dir) + "#" + export(dir) }
 
 var notIdentifier = regexp.MustCompile(`[^A-Za-z0-9_$]`)
 
@@ -125,127 +189,39 @@ func export(dir string) string {
 	return id
 }
 
-// imports writes one import per module of dirs, as m0, m1 and so on in the order of all, from a
-// file in the folder from.
-func imports(out *bytes.Buffer, from string, dirs []string) map[string]string {
-	alias := map[string]string{}
-	for i, dir := range dirs {
-		alias[dir] = fmt.Sprintf("m%d", i)
-		rel, _ := filepath.Rel(filepath.FromSlash(from), filepath.FromSlash(file(dir)))
-		rel = filepath.ToSlash(rel)
-		if !strings.HasPrefix(rel, ".") {
-			rel = "./" + rel
-		}
-		fmt.Fprintf(out, "import { %s as %s } from %q;\n", export(dir), alias[dir], rel)
-	}
-	return alias
+// text is TypeScript source that counts its lines, so a call knows the site the engine records.
+type text struct {
+	bytes.Buffer
+	name string
+	line int
 }
 
-func uses(alias map[string]string, dirs []string) string {
-	names := make([]string, len(dirs))
-	for i, dir := range dirs {
-		names[i] = alias[dir]
-	}
-	return "[" + strings.Join(names, ", ") + "]"
+func (t *text) add(format string, args ...any) {
+	fmt.Fprintf(t, format+"\n", args...)
+	t.line++
 }
 
-func entry(c Config) []byte {
-	var out bytes.Buffer
-	out.WriteString("import { rig } from \"./$rig.ts\";\n")
-	dirs := make([]string, len(c.Modules))
-	for i, m := range c.Modules {
-		dirs[i] = m.Dir
-	}
-	alias := imports(&out, ".", dirs)
-	out.WriteString("\nexport default rig({\n  profiles: {\n")
-	for _, profileName := range slices.Sorted(maps.Keys(c.Profiles)) {
-		p := c.Profiles[profileName]
-		fmt.Fprintf(&out, "    %s: { os: %s, use: %s", propertyKey(profileName), js(p.OS), uses(alias, p.Use))
-		if p.Vars != nil {
-			fmt.Fprintf(&out, ", vars: %s", js(p.Vars))
-		}
-		out.WriteString(" },\n")
-	}
-	out.WriteString("  },\n")
-	if c.Default != nil {
-		fmt.Fprintf(&out, "  default: %s,\n", js(c.Default))
-	}
-	if c.Skills != nil {
-		fmt.Fprintf(&out, "  skills: %s,\n", js(c.Skills))
-	}
-	out.WriteString("});\n")
-	return out.Bytes()
+// site is where a call on the line just added stands: its opening paren, as the engine names it.
+func (t *text) site(source string, call string) string {
+	return fmt.Sprintf("%s:%d:%d", t.name, t.line, strings.Index(source, call+"(")+len(call)+1)
 }
 
-// propertyKey is name as the key of an object literal. A literal __proto__ key sets the
-// prototype instead of a property, so that one name is computed.
-func propertyKey(name string) string {
-	if name == "__proto__" {
-		return "[" + js(name) + "]"
-	}
-	return js(name)
+type builder struct {
+	entry   *text
+	modules map[string]*text
+	// calls are a module's calls as the plan holds them, each with its site and the m.when site
+	// around it, if any.
+	calls  map[string][]moduleCall
+	result ordered
 }
 
-func moduleFile(m Module) []byte {
-	var out bytes.Buffer
-	out.WriteString("import { module } from \"./$rig.ts\";\n")
-	alias := imports(&out, m.Dir, m.Use)
-	fmt.Fprintf(&out, "\nexport const %s = module(import.meta, {\n", export(m.Dir))
-	if m.Use != nil {
-		fmt.Fprintf(&out, "  use: %s,\n", uses(alias, m.Use))
-	}
-	for _, field := range spec(m) {
-		fmt.Fprintf(&out, "  %s: %s,\n", field.key, field.value)
-	}
-	out.WriteString("});\n")
-	return out.Bytes()
+type moduleCall struct {
+	at, when string
+	call     ordered
 }
 
-type field struct{ key, value string }
-
-// spec is what a module declares besides use, in the order written, with the keys rig.ts writes.
-func spec(m Module) []field {
-	var fields []field
-	add := func(key string, value any, present bool) {
-		if present {
-			fields = append(fields, field{key, js(value)})
-		}
-	}
-	add("install", m.Install, m.Install != nil)
-	add("link", m.Link, m.Link != nil)
-	add("generate", m.Generate, m.Generate != nil)
-	add("clean", m.Clean, m.Clean != nil)
-	add("afterLink", m.AfterLink, m.AfterLink != nil)
-	return fields
-}
-
-// MarshalJSON writes the paths as an object, in the order written.
-func (p Paths) MarshalJSON() ([]byte, error) {
-	var out bytes.Buffer
-	out.WriteByte('{')
-	for i, pair := range p {
-		if i > 0 {
-			out.WriteByte(',')
-		}
-		fmt.Fprintf(&out, "%s:%s", js(pair[0]), js(pair[1]))
-	}
-	out.WriteByte('}')
-	return out.Bytes(), nil
-}
-
-func js(value any) string {
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(value); err != nil {
-		panic(err)
-	}
-	return strings.TrimSuffix(out.String(), "\n")
-}
-
-// Evaluated is the JSON rig.ts evaluates to: each profile with the modules it uses flattened
-// depth first, each once and after the modules it uses, and only the modules a profile reaches.
-func Evaluated(c Config) ([]byte, error) {
+func newBuilder(c Config) (*builder, error) {
+	b := &builder{modules: map[string]*text{}, calls: map[string][]moduleCall{}}
 	modules := map[string]Module{}
 	for _, m := range c.Modules {
 		modules[m.Dir] = m
@@ -256,34 +232,152 @@ func Evaluated(c Config) ([]byte, error) {
 				return nil, fmt.Errorf("module %s uses %s, which is no module", m.Dir, used)
 			}
 		}
+		b.module(m)
 	}
-	profiles := map[string]any{}
-	reached := map[string]any{}
-	for profileName, p := range c.Profiles {
+	b.entry = &text{name: config.EntryFile}
+	b.entry.add(`import { profile, rig } from "aqt-rig";`)
+	for i, m := range c.Modules {
+		b.entry.add("import { %s as m%d } from %q;", export(m.Dir), i, "./"+file(m.Dir))
+	}
+	b.entry.add("")
+	b.entry.add("export default rig({")
+	b.entry.add("  profiles: {")
+	var profiles ordered
+	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
+		p := c.Profiles[name]
 		order, err := flatten(modules, p.Use, map[string]bool{})
 		if err != nil {
-			return nil, fmt.Errorf("profile %s: %w", profileName, err)
+			return nil, fmt.Errorf("profile %s: %w", name, err)
 		}
-		include := []string{}
+		source := fmt.Sprintf("    %s: profile(%s, (m) => {", propertyKey(name), js(p.OS))
+		b.entry.add("%s", source)
+		at := b.entry.site(source, "profile")
+		calls := []any{}
 		for _, m := range order {
-			include = append(include, name(m.Dir))
-			reached[name(m.Dir)] = locked(m)
+			index := slices.IndexFunc(c.Modules, func(other Module) bool { return other.Dir == m.Dir })
+			source := fmt.Sprintf("      m%d(m);", index)
+			b.entry.add("%s", source)
+			via := b.entry.site(source, fmt.Sprintf("m%d", index))
+			for _, mc := range b.calls[m.Dir] {
+				sites := []string{via}
+				if mc.when != "" {
+					sites = []string{mc.when, via}
+				}
+				id := mc.call[0].value
+				if id == cleanID {
+					id = cleanID + strconv.Itoa(len(calls))
+				}
+				calls = append(calls, slices.Concat(ordered{{"id", id}, {"at", mc.at}, {"via", sites}}, mc.call[1:]))
+			}
 		}
-		profile := map[string]any{"os": p.OS, "include": include}
-		if p.Vars != nil {
-			profile["vars"] = p.Vars
-		}
-		profiles[profileName] = profile
+		b.entry.add("    }),")
+		profiles = append(profiles, pair{name, ordered{{"os", p.OS}, {"at", at}, {"calls", calls}}})
 	}
-	result := map[string]any{"profiles": profiles, "modules": reached}
+	b.entry.add("  },")
+	def := map[config.OS]string{}
 	if c.Default != nil {
-		result["default"] = c.Default
+		def = c.Default
+		b.entry.add("  default: %s,", js(c.Default))
 	}
+	b.result = ordered{{"profiles", profiles}, {"default", def}}
 	if c.Skills != nil {
-		result["skills"] = c.Skills
+		b.entry.add("  skills: %s,", js(c.Skills))
+		b.result = append(b.result, pair{"skills", c.Skills})
 	}
-	return []byte(js(result)), nil
+	b.entry.add("});")
+	return b, nil
 }
+
+func (b *builder) module(m Module) {
+	t := &text{name: file(m.Dir)}
+	b.modules[m.Dir] = t
+	t.add(`import { fmt, secret, shell, vars, type Machine } from "aqt-rig";`)
+	t.add("")
+	t.add("export function %s(m: Machine) {", export(m.Dir))
+	var calls []moduleCall
+	add := func(when *Cond, call string, args string, plan ordered) {
+		indent := "  "
+		at := moduleCall{call: plan}
+		if when != nil {
+			source := fmt.Sprintf("  m.when(%s.is(%s), () => {", when.ref().source(), js(when.Is))
+			t.add("%s", source)
+			at.when = t.site(source, "m.when")
+			at.call = append(at.call, pair{"when", []any{ordered{{"is", []any{when.ref().encode(), when.Is}}}}})
+			indent = "    "
+		}
+		source := indent + call + "(" + args + ");"
+		t.add("%s", source)
+		at.at = t.site(source, call)
+		if when != nil {
+			t.add("  });")
+		}
+		calls = append(calls, at)
+	}
+	step := func(s Step) {
+		check := s.Check
+		if check == "" {
+			check = "false"
+		}
+		args := fmt.Sprintf("%s, { check: shell`%s`, run: shell`%s` }", js(s.Name), templateText(check), templateText(s.Run))
+		command := func(text string) ordered {
+			return ordered{{"shell", text}}
+		}
+		add(s.When, "m.step", args, ordered{
+			{"id", "step:" + s.Name},
+			{"kind", "step"},
+			{"name", s.Name},
+			{"check", command(check)},
+			{"run", command(s.Run)},
+		})
+	}
+	for _, s := range m.Install {
+		step(s)
+	}
+	for _, link := range m.Link {
+		args, plan := linkCall(m, link)
+		add(m.LinkWhen, "m.link", args, plan)
+	}
+	if m.Clean != nil {
+		folders := make([]string, len(m.Clean))
+		for i, folder := range m.Clean {
+			folders[i] = js(folder)
+		}
+		// The id counts the calls the profile made before; the profile fills it in.
+		add(nil, "m.clean", strings.Join(folders, ", "), ordered{{"id", cleanID}, {"kind", "clean"}, {"folders", m.Clean}})
+	}
+	for _, s := range m.AfterLink {
+		step(s)
+	}
+	for _, f := range m.Files {
+		call, args, plan := fileCall(f)
+		add(f.When, call, args, plan)
+	}
+	t.add("}")
+	b.calls[m.Dir] = calls
+}
+
+// fileCall is the call that writes a file, its arguments, and what the plan records of it.
+func fileCall(f File) (string, string, ordered) {
+	format, doc, ts := "text", textDoc(f.Text), textSource(f.Text)
+	if f.JSON != nil {
+		format, doc, ts = cmp.Or(f.Format, "json"), encode(f.JSON), source(f.JSON)
+	}
+	args, plan := js(f.Target)+", "+ts, ordered{{"id", "file:" + f.Target}, {"kind", "file"}, {"format", format}, {"target", f.Target}, {"doc", doc}}
+	return "m." + format, args, plan
+}
+
+// linkCall is the arguments of m.link for a link of a module, and what the plan records of it.
+func linkCall(m Module, link [2]string) (string, ordered) {
+	source := path.Join(m.Dir, link[1])
+	args, plan := js(link[0])+", "+js(source), ordered{{"id", "link:" + link[0]}, {"kind", "link"}, {"target", link[0]}, {"source", source}}
+	if m.LinkSync {
+		args, plan = args+", { sync: true }", append(plan, pair{"sync", true})
+	}
+	return args, plan
+}
+
+// cleanID stands for the id of a clean call until the profile knows how many calls came first.
+const cleanID = "clean:"
 
 // flatten is the modules dirs use, depth first, each after the modules it uses and only once.
 func flatten(modules map[string]Module, dirs []string, done map[string]bool) ([]Module, error) {
@@ -306,15 +400,163 @@ func flatten(modules map[string]Module, dirs []string, done map[string]bool) ([]
 	return order, nil
 }
 
-// locked is a module as the lock file holds it, with the folder it is in.
-func locked(m Module) map[string]json.RawMessage {
-	body := map[string]json.RawMessage{"dir": json.RawMessage(js(m.Dir))}
-	for _, f := range spec(m) {
-		key := f.key
-		if key == "afterLink" {
-			key = "after-link"
-		}
-		body[key] = json.RawMessage(f.value)
+// propertyKey is name as the key of an object literal. A literal __proto__ key sets the
+// prototype instead of a property, so that one name is computed.
+func propertyKey(name string) string {
+	if name == "__proto__" {
+		return "[" + js(name) + "]"
 	}
-	return body
+	return js(name)
+}
+
+// templateText is text inside a template literal that cooks back to text, on one line.
+func templateText(text string) string {
+	return strings.NewReplacer(`\`, `\\`, "`", "\\`", "${", `\${`, "\n", `\n`, "\r", `\r`).Replace(text)
+}
+
+// source is a JSON value as TypeScript, with each Ref as rig.ts names it.
+func source(value any) string {
+	switch v := value.(type) {
+	case Ref:
+		return v.source()
+	case []any:
+		items := make([]string, len(v))
+		for i, item := range v {
+			items[i] = source(item)
+		}
+		return "[" + strings.Join(items, ", ") + "]"
+	case map[string]any:
+		members := make([]string, 0, len(v))
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			members = append(members, propertyKey(key)+": "+source(v[key]))
+		}
+		return "{ " + strings.Join(members, ", ") + " }"
+	}
+	return js(value)
+}
+
+func (r Ref) source() string {
+	switch r.kind {
+	case "var":
+		if r.or != nil {
+			return "vars." + r.name + ".or(" + source(r.or) + ")"
+		}
+		return "vars." + r.name
+	case "secret":
+		return "secret." + r.name
+	}
+	return "m." + r.name
+}
+
+// encode is a JSON value as the plan holds it.
+func encode(value any) any {
+	switch v := value.(type) {
+	case Ref:
+		return v.encode()
+	case []any:
+		items := make([]any, len(v))
+		for i, item := range v {
+			items[i] = encode(item)
+		}
+		return items
+	case map[string]any:
+		var members ordered
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			members = append(members, pair{key, encode(v[key])})
+		}
+		return members
+	}
+	return value
+}
+
+func (r Ref) encode() ordered {
+	if r.or != nil {
+		return ordered{{"$rig", ordered{{"var", r.name}, {"or", encode(r.or)}}}}
+	}
+	return ordered{{"$rig", ordered{{r.kind, r.name}}}}
+}
+
+func textSource(parts []any) string {
+	if len(parts) == 1 {
+		return source(parts[0])
+	}
+	var out strings.Builder
+	out.WriteString("fmt`")
+	for _, part := range parts {
+		if ref, ok := part.(Ref); ok {
+			out.WriteString("${" + ref.source() + "}")
+		} else {
+			out.WriteString(templateText(part.(string)))
+		}
+	}
+	return out.String() + "`"
+}
+
+// textDoc is what fmt makes of the parts: a text before and after each value, empty or not.
+func textDoc(parts []any) any {
+	if len(parts) == 1 {
+		return encode(parts[0])
+	}
+	encoded := []any{}
+	textNext := true
+	for _, part := range parts {
+		ref, isRef := part.(Ref)
+		switch {
+		case !isRef:
+			encoded = append(encoded, part)
+		case textNext:
+			encoded = append(encoded, "", ref.encode())
+		default:
+			encoded = append(encoded, ref.encode())
+		}
+		textNext = isRef
+	}
+	if textNext {
+		encoded = append(encoded, "")
+	}
+	return ordered{{"$rig", ordered{{"fmt", encoded}}}}
+}
+
+// ordered is a JSON object that keeps the order of its keys, as the helper writes them.
+type ordered []pair
+
+type pair struct {
+	key   string
+	value any
+}
+
+func (o ordered) MarshalJSON() ([]byte, error) {
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, p := range o {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		value, err := marshal(p.value)
+		if err != nil {
+			return nil, err
+		}
+		out.WriteString(js(p.key) + ":")
+		out.Write(value)
+	}
+	out.WriteByte('}')
+	return out.Bytes(), nil
+}
+
+func marshal(value any) ([]byte, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+func js(value any) string {
+	out, err := marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return string(out)
 }

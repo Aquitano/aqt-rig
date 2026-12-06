@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -195,5 +197,68 @@ func TestInIndexReportsAnIndexItCannotRead(t *testing.T) {
 	}
 	if in, err := repo.InIndex(context.Background(), "a"); err == nil {
 		t.Errorf("InIndex of a broken index = %v, nil; want an error", in)
+	}
+}
+
+// Git reads a path from standard input differently when it starts with a quote, ends in a
+// carriage return or holds a line break: each must still name its own file.
+func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows allows none of these names")
+	}
+	names := []string{"plain", `"plain"`, "plain\r", "pla\nin", ` plain `, `pl\ain`, "plä-in"}
+	repo := newRepo(t, "")
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(repo.Dir, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "--no-gpg-sign", "-m", "odd names"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if departed, err := repo.Departures(context.Background(), names); err != nil || len(departed) != 0 {
+		t.Fatalf("a clean checkout: %v, %v", departed, err)
+	}
+	for _, name := range names[1:] {
+		path := filepath.Join(repo.Dir, name)
+		if err := os.WriteFile(path, []byte("changed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		departed, err := repo.Departures(context.Background(), names)
+		if err != nil || len(departed) != 1 || departed[0].File != name {
+			t.Errorf("with %q changed: %v, %v", name, departed, err)
+		}
+		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A folder input may hold more files than one command line takes.
+func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the long paths that fill a command line here are longer than Windows allows a path to be")
+	}
+	repo := newRepo(t, "")
+	folder := filepath.Join(repo.Dir, "conf", strings.Repeat("d", 120))
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 9000 {
+		name := filepath.Join(folder, strings.Repeat("f", 120)+"-"+strconv.Itoa(i))
+		if err := os.WriteFile(name, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "many files"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	departed, err := repo.Departures(context.Background(), []string{"conf"})
+	if err != nil || len(departed) != 0 {
+		t.Fatalf("a clean folder of 9,000 files: %d departed, %v", len(departed), err)
 	}
 }

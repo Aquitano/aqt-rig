@@ -45,7 +45,7 @@ type agentChoice struct {
 }
 
 var agentChoices = []agentChoice{
-	{"claude", ""}, {"agents", ""}, {"opencode", "~/.config/opencode/skills"}, {"codex", "~/.codex/skills"},
+	{"claude", ""}, {"agents", ""}, {"opencode", "~/.config/opencode/skills"},
 }
 
 func defaultNewOptions(release string) newOptions {
@@ -122,7 +122,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&f.secrets, "secrets", "", "where shared secrets come from, sops, 1password or none (default sops)")
 	flags.StringVar(&f.onePasswordRef, "onepassword-probe", "", "existing op://vault/item/field to check when connecting; never a secret value")
-	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents, opencode and codex (default claude,agents)")
+	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents and opencode (default claude,agents)")
 	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
@@ -141,7 +141,7 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 		o.agents = nil
 		for _, name := range f.agents {
 			if !slices.ContainsFunc(agentChoices, func(a agentChoice) bool { return a.name == name }) {
-				return o, fmt.Errorf("--agents: %s is none of claude, agents, opencode, codex", name)
+				return o, fmt.Errorf("--agents: %s is none of claude, agents, opencode", name)
 			}
 			o.agents = append(o.agents, name)
 		}

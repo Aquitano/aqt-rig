@@ -66,19 +66,42 @@ func TestStoreRoundTripsAndIsPrivate(t *testing.T) {
 	if err := store.Save(want); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetBase("gitconfig", "rendered\n", false); err != nil {
+	saved := state.StoreRecords{Target: "~/.npmrc", Format: "ini", Records: []state.Record{
+		{Address: []string{"registry"}, Before: []byte(`"https://mine"`), Base: []byte(`"https://r"`), Profile: "lin"},
+		{Address: []string{"nothing"}, Base: []byte(`null`), Profile: "lin"},
+	}}
+	if err := store.SaveRecords(saved); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.Load()
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("loaded %+v, %v", got, err)
 	}
-	base, ok, err := store.Base("gitconfig")
-	if err != nil || !ok || base != "rendered\n" {
-		t.Errorf("base = %q, %v, %v", base, ok, err)
+	records, ok, err := store.Records("~/.npmrc")
+	if err != nil || !ok || !reflect.DeepEqual(records, saved) {
+		t.Errorf("records = %+v, %v, %v", records, ok, err)
 	}
-	if _, ok, _ := store.Base("npmrc"); ok {
-		t.Error("a base that was never saved exists")
+	if records.Records[1].Before != nil || string(records.Records[1].Base) != "null" {
+		t.Errorf("nothing and null read back as %q and %q", records.Records[1].Before, records.Records[1].Base)
+	}
+	if all, _ := store.AllRecords(); !reflect.DeepEqual(all, []state.StoreRecords{saved}) {
+		t.Errorf("all records = %v", all)
+	}
+	if _, ok, _ := store.Records("~/.gitconfig"); ok {
+		t.Error("records that were never saved exist")
+	}
+	if runtime.GOOS != "windows" {
+		entries, _ := os.ReadDir(filepath.Join(store.Dir(), "records"))
+		info, _ := entries[0].Info()
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("records mode = %v, want 0600", info.Mode().Perm())
+		}
+	}
+	if err := store.SaveRecords(state.StoreRecords{Target: "~/.npmrc", Format: "ini"}); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := store.AllRecords(); len(all) != 0 {
+		t.Errorf("a store without records keeps its file: %v", all)
 	}
 	if runtime.GOOS != "windows" {
 		info, _ := os.Stat(store.Dir())

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +21,8 @@ type Scope struct {
 	// Skills are the slash paths of the folders that hold SkillFile in the working tree, or at a
 	// revision whose folders were added with AddSkills.
 	Skills map[string]bool
+	// Marks are the repo files calls mark with sync: true, which sync commits and pushes too.
+	Marks []Mark
 }
 
 // NewScope reads the manifest and the skill folders in the working tree.
@@ -29,14 +31,19 @@ func NewScope(repo string, rig Rig) (Scope, error) {
 	if err != nil {
 		return Scope{}, err
 	}
-	scope := Scope{Copied: copied, Skills: map[string]bool{}}
+	scope := Scope{Copied: copied, Skills: map[string]bool{}, Marks: Marks(repo)}
 	for _, dir := range rig.Sync.Commit {
-		dir = path.Clean(strings.Trim(dir, "/"))
+		dir = commitFolder(dir)
 		scope.Dirs = append(scope.Dirs, dir)
 		if err := scope.addWorkingTreeSkills(repo, dir); err != nil {
 			return Scope{}, err
 		}
 	}
+	// The build refuses a mark that overlaps a sync.commit folder, so a plan that holds one anyway
+	// marks nothing there.
+	scope.Marks = slices.DeleteFunc(scope.Marks, func(m Mark) bool {
+		return slices.ContainsFunc(scope.Dirs, func(dir string) bool { return nested(m.Path, dir) })
+	})
 	return scope, nil
 }
 
@@ -110,10 +117,22 @@ func (s Scope) SkillOf(file string) (Skill, bool) {
 	return Skill{}, false
 }
 
-// Own says whether a slash path is a file of an own skill.
+// MarkOf finds the marked file or folder a slash path is.
+func (s Scope) MarkOf(file string) (Mark, bool) {
+	i := slices.IndexFunc(s.Marks, func(m Mark) bool { return m.Within(file) })
+	if i < 0 {
+		return Mark{}, false
+	}
+	return s.Marks[i], true
+}
+
+// Own says whether a slash path is a file of an own skill, or one a call marks with sync: true.
 func (s Scope) Own(file string) bool {
-	skill, ok := s.SkillOf(file)
-	return ok && !s.Copied[skill.Name]
+	if skill, ok := s.SkillOf(file); ok {
+		return !s.Copied[skill.Name]
+	}
+	_, marked := s.MarkOf(strings.TrimSuffix(file, "/"))
+	return marked
 }
 
 // Outside lists the paths that are not files of own skills.

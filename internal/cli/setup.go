@@ -94,12 +94,12 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.tokenFile, "report-token-file", "", "a file whose token the report sends, copied to report.token (default: the token there)")
-	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+	cmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		var missing *pflag.ValueRequiredError
 		if !errors.As(err, &missing) || missing.GetFlag().Name != "profile" {
 			return err
 		}
-		return g.profileNeedsName(sys)
+		return g.profileNeedsName(cmd.Context(), sys)
 	})
 	return cmd
 }
@@ -182,13 +182,16 @@ func (f fleetFlags) save(sys *System, p printer) (config.Machine, error) {
 
 // profileNeedsName is the error of --profile without a name. It lists the profiles of the repo
 // init works on without a URL, unless that repo cannot be found or read.
-func (g *globals) profileNeedsName(sys *System) error {
+func (g *globals) profileNeedsName(ctx context.Context, sys *System) error {
 	// pflag stops before --home is applied.
 	if err := g.applyHome(sys); err != nil {
 		return fail(ExitFailed, err)
 	}
 	repo, _, err := g.repoPath(sys)
 	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	if err := runRig(ctx, sys, repo, false); err != nil {
 		return fail(ExitFailed, err)
 	}
 	profiles, err := config.LoadProfiles(repo)
@@ -269,7 +272,8 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
 		return apply.Report{}, err
 	}
-	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
+	prepareClone(ctx, p, m.repo)
+	if err := runRig(ctx, sys, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
 	var assigned bool

@@ -3,6 +3,7 @@ package sync
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,25 +15,44 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// Pending is how sync sorts the uncommitted changes: own skills ready to commit, and every
-// other changed file with the reason it waits.
+// Pending is how sync sorts the uncommitted changes: own skills and marked files ready to
+// commit, and every other changed file with the reason it waits.
 type Pending struct {
 	Ready   []config.Skill
+	Files   []config.Mark
 	Waiting []state.Waiting
 }
 
 // Sort sorts the uncommitted changes. A skill is ready when it is not copied, nothing of it is
-// staged, and no file or folder of it changed within quiet before now.
+// staged, and no file or folder of it changed within quiet before now. A file a link marks with
+// sync: true is ready by the same guards.
 func Sort(repo string, changes []git.Change, scope config.Scope, quiet time.Duration, now time.Time) (Pending, error) {
 	var pending Pending
 	bySkill := map[config.Skill][]git.Change{}
+	byMark := map[config.Mark][]git.Change{}
 	for _, c := range changes {
-		skill, ok := scope.SkillOf(c.Path)
-		if !ok {
-			pending.Waiting = append(pending.Waiting, state.Waiting{Path: c.Path, Why: state.WaitOutside})
+		if skill, ok := scope.SkillOf(c.Path); ok {
+			bySkill[skill] = append(bySkill[skill], c)
 			continue
 		}
-		bySkill[skill] = append(bySkill[skill], c)
+		if mark, ok := scope.MarkOf(c.Path); ok {
+			byMark[mark] = append(byMark[mark], c)
+			continue
+		}
+		pending.Waiting = append(pending.Waiting, state.Waiting{Path: c.Path, Why: state.WaitOutside})
+	}
+	for _, mark := range slices.SortedFunc(maps.Keys(byMark), func(a, b config.Mark) int { return strings.Compare(a.Path, b.Path) }) {
+		why, err := markWaits(repo, mark, byMark[mark], quiet, now)
+		if err != nil {
+			return Pending{}, err
+		}
+		if why == "" {
+			pending.Files = append(pending.Files, mark)
+			continue
+		}
+		for _, c := range byMark[mark] {
+			pending.Waiting = append(pending.Waiting, state.Waiting{Path: c.Path, Why: why})
+		}
 	}
 	skills := make([]config.Skill, 0, len(bySkill))
 	for skill := range bySkill {
@@ -53,6 +73,29 @@ func Sort(repo string, changes []git.Change, scope config.Scope, quiet time.Dura
 		}
 	}
 	return pending, nil
+}
+
+// markWaits says why a marked file waits, as a skill does.
+func markWaits(repo string, mark config.Mark, changes []git.Change, quiet time.Duration, now time.Time) (state.WaitReason, error) {
+	if slices.ContainsFunc(changes, func(c git.Change) bool { return c.Staged }) {
+		return state.WaitStaged, nil
+	}
+	path := filepath.Join(repo, filepath.FromSlash(mark.Path))
+	nested, err := holdsRepo(path)
+	if err != nil {
+		return "", err
+	}
+	if nested {
+		return state.WaitNestedRepo, nil
+	}
+	changed, err := lastChange(path)
+	if err != nil {
+		return "", err
+	}
+	if now.Sub(changed) < quiet {
+		return state.WaitQuiet, nil
+	}
+	return "", nil
 }
 
 func waits(repo string, skill config.Skill, changes []git.Change, scope config.Scope, quiet time.Duration, now time.Time) (state.WaitReason, error) {

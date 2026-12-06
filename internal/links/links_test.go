@@ -187,26 +187,108 @@ func TestLinksTheOldProfileMadeAreRemoved(t *testing.T) {
 	}
 	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "z"))
 	got := actions(f.plan([]links.Want{f.want("x", "a")}, nil, recorded))
-	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale}
+	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale, "~/z": links.Forget}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("plan = %v, want %v", got, want)
 	}
 }
 
-func TestOnlyLinksApplyMadeAreItsOwn(t *testing.T) {
+// A link into the repo found in place is aqt-rig's, with nothing to give back, so removing its
+// line removes it. One someone pointed elsewhere since is no longer aqt-rig's.
+func TestALinkIntoTheRepoFoundInPlaceIsAqtRigs(t *testing.T) {
 	f := setup(t)
 	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "by-hand"))
 	recorded := links.Made(links.Execute(f.plan([]links.Want{f.want("by-hand", "a"), f.want("made", "b")}, nil, nil), false), nil)
-	if got := actions(f.plan(nil, nil, recorded)); !reflect.DeepEqual(got, map[string]links.Action{"~/made": links.RemoveStale}) {
-		t.Errorf("after the profile drops both links: %v; a link found in place is not apply's to remove", got)
+	if got := actions(f.plan(nil, nil, recorded)); !reflect.DeepEqual(got, map[string]links.Action{"~/by-hand": links.RemoveStale, "~/made": links.RemoveStale}) {
+		t.Errorf("after the profile drops both links: %v", got)
 	}
 	if err := os.Remove(filepath.Join(f.home, "made")); err != nil {
 		t.Fatal(err)
 	}
-	symlink(t, filepath.Join(f.repo, "c"), filepath.Join(f.home, "made"))
-	recorded = links.Made(links.Execute(f.plan([]links.Want{f.want("made", "c")}, nil, recorded), false), recorded)
-	if len(recorded) != 0 {
-		t.Errorf("recorded %v; a link someone pointed elsewhere by hand is no longer apply's", recorded)
+	other := filepath.Join(t.TempDir(), "elsewhere")
+	f.file(t, other, "elsewhere")
+	symlink(t, other, filepath.Join(f.home, "made"))
+	entries := f.plan(nil, nil, recorded)
+	if got := actions(entries); got["~/made"] != links.Forget {
+		t.Errorf("a link someone pointed elsewhere: %v, want forget", got)
+	}
+	if made := links.Made(links.Execute(entries, false), recorded); len(made) != 0 || !links.Exists(filepath.Join(f.home, "made")) {
+		t.Errorf("recorded %v; a link someone pointed elsewhere is left and forgotten", made)
+	}
+}
+
+// A real file a yes moved aside comes back when the link goes; when the copy is gone, the link
+// goes and the result says so.
+func TestARemovedLinkGivesBackWhatItReplaced(t *testing.T) {
+	f := setup(t)
+	for _, name := range []string{"x", "y"} {
+		f.file(t, filepath.Join(f.home, name), "mine "+name)
+	}
+	recorded := links.Made(links.Execute(f.plan([]links.Want{f.want("x", "a"), f.want("y", "b")}, nil, nil), true), nil)
+	if len(recorded) != 2 || recorded[0].MovedTo == "" {
+		t.Fatalf("recorded %v, want both with where the real file went", recorded)
+	}
+	if err := os.Remove(filepath.Join(f.home, "y.pre-aqt-rig")); err != nil {
+		t.Fatal(err)
+	}
+	results := links.Execute(f.plan(nil, nil, recorded), false)
+	byPath := map[string]links.Result{}
+	for _, r := range results {
+		byPath[r.Target] = r
+	}
+	if data, _ := os.ReadFile(filepath.Join(f.home, "x")); string(data) != "mine x" || !byPath["~/x"].Restored {
+		t.Errorf("x reads %q after the link went, result %+v", data, byPath["~/x"])
+	}
+	if links.Exists(filepath.Join(f.home, "y")) || !byPath["~/y"].CopyGone || !byPath["~/y"].Removed {
+		t.Errorf("y: the link with its copy gone: %+v", byPath["~/y"])
+	}
+}
+
+func TestAGoneLinkKeepsItsRecordWhileItsCopyCannotBeLookedAt(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a folder nobody can read needs file modes that hold for the user")
+	}
+	f := setup(t)
+	aside := filepath.Join(f.home, "aside")
+	f.file(t, filepath.Join(aside, "x"), "mine x")
+	recorded := []state.Link{{Path: filepath.Join(f.home, "x"), Source: filepath.Join(f.repo, "a"), MovedTo: filepath.Join(aside, "x")}}
+	if err := os.Chmod(aside, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(aside, 0o755) })
+	if made := links.Made(links.Execute(f.plan(nil, nil, recorded), false), recorded); !reflect.DeepEqual(made, recorded) {
+		t.Fatalf("recorded %v while the copy's folder could not be read", made)
+	}
+	if err := os.Chmod(aside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	links.Execute(f.plan(nil, nil, recorded), false)
+	if data, _ := os.ReadFile(filepath.Join(f.home, "x")); string(data) != "mine x" {
+		t.Errorf("x reads %q once the copy's folder could be read", data)
+	}
+}
+
+func TestAGoneLinkKeepsItsRecordWhileAFolderOnItsWayIsALink(t *testing.T) {
+	f := setup(t)
+	cfg := filepath.Join(f.home, "cfg")
+	f.file(t, filepath.Join(cfg, "x"), "mine x")
+	recorded := links.Made(links.Execute(f.plan([]links.Want{f.want("cfg/x", "a")}, nil, nil), true), nil)
+	if err := os.Rename(cfg, cfg+"-real"); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, t.TempDir(), cfg)
+	if made := links.Made(links.Execute(f.plan(nil, nil, recorded), false), recorded); !reflect.DeepEqual(made, recorded) {
+		t.Fatalf("recorded %v while ~/cfg led to an empty folder", made)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(cfg+"-real", cfg); err != nil {
+		t.Fatal(err)
+	}
+	links.Execute(f.plan(nil, nil, recorded), false)
+	if data, _ := os.ReadFile(filepath.Join(cfg, "x")); string(data) != "mine x" {
+		t.Errorf("~/cfg/x reads %q once ~/cfg was back", data)
 	}
 }
 
@@ -255,7 +337,7 @@ func TestLinksRecordedThroughALinkedCheckoutStayAqtRigs(t *testing.T) {
 	}
 	symlink(t, filepath.Join(f.repo, "a"), filepath.Join(f.home, "z"))
 	entries := f.plan([]links.Want{f.want("x", "a")}, nil, recorded)
-	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale}
+	want := map[string]links.Action{"~/x": links.InPlace, "~/y": links.RemoveStale, "~/z": links.Forget}
 	if got := actions(entries); !reflect.DeepEqual(got, want) {
 		t.Errorf("plan = %v, want %v", got, want)
 	}
@@ -520,6 +602,21 @@ func TestARelinkWhoseNewLinkFailsStillCountsTheRemovedLink(t *testing.T) {
 	change, ok := results[0].Change()
 	if results[0].Err == nil || links.Exists(path) || !ok || change != (state.LinkChange{Action: state.LinkRemoved, Path: path}) {
 		t.Errorf("error %v, link left %v, change %+v (%v); want the old link removed and recorded", results[0].Err, links.Exists(path), change, ok)
+	}
+}
+
+func TestARelinkWhoseSourceWentMissingAfterThePlanRemovesNothing(t *testing.T) {
+	f := setup(t)
+	path := filepath.Join(f.home, "elsewhere")
+	symlink(t, filepath.Join(f.repo, "b"), path)
+	entries := f.plan([]links.Want{f.want("elsewhere", "a")}, nil, nil)
+	if err := os.Remove(filepath.Join(f.repo, "a")); err != nil {
+		t.Fatal(err)
+	}
+	results := links.Execute(entries, false)
+	target, isLink := links.Target(path)
+	if len(results) != 1 || results[0].Action != links.SourceMissing || !results[0].Failed() || !isLink || target != filepath.Join(f.repo, "b") {
+		t.Errorf("results %+v, link to %q (%v); want the source reported missing and the link to b kept", results, target, isLink)
 	}
 }
 

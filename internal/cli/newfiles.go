@@ -20,7 +20,8 @@ import (
 
 // writeExample builds the example repository in a new folder next to dir and moves it into
 // place, so a failure removes only what it built. dir must be missing or an empty folder. The repo
-// gets its lock file, built with rt, so it validates and applies at once.
+// gets .rig/aqt-rig.ts, and its rig.ts runs once with rt, so a repo that does not build is never
+// moved into place.
 func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtime) (branch string, err error) {
 	empty, err := emptyFolder(dir)
 	if err != nil {
@@ -154,9 +155,8 @@ jobs:
           curl -fsSL "$url/checksums.txt" | grep ' %[2]s$' | sha256sum -c -
           tar -xzf %[2]s aqt-rig
           sudo install aqt-rig /usr/local/bin/aqt-rig
+      # Also writes .rig/aqt-rig.ts and the source types for tsc.
       - run: aqt-rig validate
-      # Writes .rig/aqt-rig.ts and the source types for tsc.
-      - run: aqt-rig build
       - run: mise exec -- tsc --noEmit
 `, o.release, archive)
 }

@@ -184,7 +184,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			env, err := statusEnv(sys, repo, remembered, brief)
+			env, err := statusEnv(cmd.Context(), sys, repo, remembered, brief)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -218,9 +218,12 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 // statusEnv is the machine status describes. A profile that cannot be chosen, such as an
 // assigned one the repo does not declare, leaves the one machine.yaml remembers, so status still
 // says everything else.
-func statusEnv(sys *System, repo string, remembered config.Machine, brief bool) (status.Env, error) {
+func statusEnv(ctx context.Context, sys *System, repo string, remembered config.Machine, brief bool) (status.Env, error) {
 	system, err := config.CurrentOS()
 	if err != nil {
+		return status.Env{}, err
+	}
+	if err := runRig(ctx, sys, repo, false); err != nil {
 		return status.Env{}, err
 	}
 	m := machine{repo: repo, os: system, profile: remembered.Profile}

@@ -2,49 +2,168 @@
 export type OS = "linux" | "mac" | "windows";
 
 /** A path in the home folder, such as ~/.gitconfig. */
-export type HomePath = "~" | `~/${string}`;
+export type HomePath = `~/${string}`;
 
-/** A shell command that runs when its check fails. Without a check, `command -v <name>` is the check. */
-export interface Step {
-  readonly name: string;
-  readonly run: string;
-  readonly check?: string;
+declare const holds: unique symbol;
+declare const sensitivity: unique symbol;
+
+/** A value aqt-rig fills in on the machine when it applies. The build never sees it. */
+export interface Ref<T, S extends "public" | "secret"> {
+  readonly [holds]: T;
+  readonly [sensitivity]: S;
 }
 
-/** What a module asks of a machine. Paths on the right are relative to the folder of the file that calls module(). */
-export interface ModuleSpec<Source extends string = string> {
-  /** Modules this one builds on. They apply first, and a profile applies each module once. */
-  readonly use?: readonly Module[];
-  /** Steps that run before linking. */
-  readonly install?: readonly Step[];
-  /** Links in the home folder to files in the repo. */
-  readonly link?: { readonly [target: `~/${string}`]: Source };
-  /** Files in the home folder rendered from templates in the repo. */
-  readonly generate?: { readonly [target: `~/${string}`]: Source };
-  /** Folders whose dead links into the repo are removed. */
-  readonly clean?: readonly HomePath[];
-  /** Steps that run after linking. */
-  readonly afterLink?: readonly Step[];
+/** A value of this machine that may be shown: from .env.schema, .env.local, or a fact such as m.home. */
+export interface Var<T> extends Ref<T, "public"> {
+  /** Holds on a machine whose value is `value`. m.when decides it at apply. */
+  is(value: T): Condition;
 }
 
-declare const moduleBrand: unique symbol;
-
-/** A module made by module(). Export it, so it is named after its export in rig.lock.yaml. */
-export interface Module {
-  readonly [moduleBrand]: true;
+/** A value .env.schema lets a machine leave unset. Give it a fallback before it goes into a file. */
+export interface OptionalVar<T> {
+  or(fallback: Val<T>): Var<T>;
+  is(value: T): Condition;
 }
 
-/** A profile: the OS it is for, the modules it applies in order, and values for templates. */
-export interface Profile {
-  readonly os: OS;
-  readonly use: readonly Module[];
-  readonly vars?: Vars;
+/** A sensitive value. It goes into the content of a file and nowhere else: not a command, not a comparison. */
+export type Secret<T = string> = Ref<T, "secret">;
+
+/** A literal, or a public value of the machine. */
+export type Val<T> = T | Var<T>;
+
+declare const conditionBrand: unique symbol;
+
+/** Something only the machine can decide, such as vars.GIT_SIGNING_FORMAT.is("ssh"). */
+export interface Condition {
+  readonly [conditionBrand]: true;
+}
+
+declare const checkBrand: unique symbol;
+declare const shellBrand: unique symbol;
+
+/** What a step asks before it runs. The step runs when the check fails. */
+export interface Check<Sh extends "sh" | "pwsh" = "sh" | "pwsh"> {
+  readonly [checkBrand]: true;
+  readonly [shellBrand]: Sh;
+}
+
+/** A command. As a check it passes when it exits 0. */
+export interface Command<Sh extends "sh" | "pwsh" = "sh" | "pwsh"> extends Check<Sh> {
+  readonly command: true;
+}
+
+/** The step a profile runs when `check` fails. */
+export interface Step<O extends OS> {
+  /** Public values of the machine its check and command get in their environment, as "$NAME" in sh and $env:NAME in PowerShell. */
+  readonly env?: { readonly [name: string]: Val<string | number | boolean> };
+  readonly check: Check<ShellOf<O>>;
+  readonly run: Command<ShellOf<O>>;
+}
+
+type ShellOf<O extends OS> = O extends "windows" ? "sh" | "pwsh" : "sh";
+
+/** What a file aqt-rig writes may hold: literals, and values of the machine. */
+export type DocValue =
+  | Val<string>
+  | Val<number>
+  | Val<boolean>
+  | Secret<string>
+  | null
+  | readonly DocValue[]
+  | { readonly [key: string]: DocValue };
+
+/** T, with a value of the machine allowed wherever T has a string, a number or a boolean. */
+export type Doc<T> = T extends string | number | boolean
+  ? Val<T> | (T extends string ? Secret<T> : never)
+  : T extends null
+    ? null
+    : T extends readonly (infer E)[]
+      ? readonly Doc<E>[]
+      : T extends object
+        ? { readonly [K in keyof T]: Doc<T[K]> }
+        : never;
+
+/**
+ * The type of a JSON file by its path. A repo adds its own:
+ * declare module "aqt-rig" { interface JsonFiles { "~/.config/app/settings.json": AppSettings } }
+ */
+export interface JsonFiles {}
+
+/** A value of a file that holds only text, INI and git config. A number or a boolean is written as its text. */
+type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string>;
+
+/** What a TOML file may hold: what JSON may, but null. A list, a list of tables included, is one value. */
+export type TomlValue = Scalar | readonly TomlValue[] | { readonly [key: string]: TomlValue };
+
+/** An INI file in the shape of .npmrc: keys at the top, and [section]s of keys. */
+export type IniDoc = { readonly [key: string]: Scalar | { readonly [key: string]: Scalar } };
+
+/** A git config variable: a value, or a list for a variable set once per item. An empty list writes no variable. */
+export type GitVariable = Scalar | readonly Scalar[];
+
+/** A git config file: [section]s that hold variables, and [section "subsection"]s that hold variables. */
+export type GitConfigDoc = {
+  readonly [section: string]: { readonly [name: string]: GitVariable | { readonly [name: string]: GitVariable } };
+};
+
+type JsonDoc<P extends HomePath> = P extends keyof JsonFiles ? Doc<JsonFiles[P]> : { readonly [key: string]: DocValue };
+
+/** A link whose source sync commits by itself when it changes. */
+export interface LinkOptions {
+  readonly sync?: boolean;
+}
+
+interface Common<O extends OS> {
+  /** The OS of the profile. A plain value: rig.ts may branch on it. */
+  readonly os: O;
+  /** The home folder on the machine, as an absolute path. */
+  readonly home: Var<string>;
+  /** The name of the user aqt-rig runs as. */
+  readonly user: Var<string>;
+  readonly hostname: Var<string>;
+  readonly arch: Var<"amd64" | "arm64">;
+
+  /** Makes `target` a link to a file or folder of the repo, so an edit of either is an edit of the repo. */
+  link(target: HomePath, source: RepoPath, options?: LinkOptions): void;
+  /** Removes dead links into the repo from these folders. */
+  clean(...folders: ("~" | HomePath)[]): void;
+  /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
+  json<P extends HomePath>(target: P, doc: JsonDoc<P>): void;
+  /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
+  toml(target: HomePath, doc: { readonly [key: string]: TomlValue }): void;
+  /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
+  ini(target: HomePath, doc: IniDoc): void;
+  /** Writes a whole git config file from these variables. aqt-rig owns the file, as with m.text; include it from a hand-written one. */
+  gitconfig(target: HomePath, doc: GitConfigDoc): void;
+  /** Writes a whole file. For a format aqt-rig cannot write key by key. */
+  text(target: HomePath, content: Val<string> | Secret<string>): void;
+  /** Runs a command when its check fails. A name is used once in a profile. */
+  step(name: string, step: Step<O>): void;
+  /** Makes the calls of `body` hold only on a machine where `condition` does. Decided at apply. */
+  when(condition: Condition, body: () => void): void;
+}
+
+export interface Linux extends Common<"linux"> {
+  /** Whether this Linux runs inside Windows, as WSL. */
+  readonly wsl: Var<boolean>;
+}
+export interface Mac extends Common<"mac"> {}
+export interface Windows extends Common<"windows"> {}
+
+/** The machine a module sets up. Take Mac, Windows or Linux instead to use what only that OS has. */
+export type Machine = Linux | Mac | Windows;
+
+declare const profileBrand: unique symbol;
+
+/** A profile made by profile(). */
+export interface Profile<O extends OS> {
+  readonly [profileBrand]: O;
 }
 
 /** An agent that gets the shared skills, one link per skill in its folder. */
 export interface SkillAgent {
   /** Its skills folder; ~/.<name>/skills when left out. */
-  readonly dir?: `~/${string}`;
+  readonly dir?: HomePath;
   /** Glob patterns of skill names it leaves out. */
   readonly exclude?: readonly string[];
 }
@@ -63,24 +182,408 @@ export interface Rig {
   readonly [rigBrand]: true;
 }
 
-const MODULE = Symbol.for("aqt-rig.module");
-const RIG = Symbol.for("aqt-rig.rig");
-const counts = new Map<string, number>();
+// ---- What runs. Everything above is types, which the build removes. ----
 
-/** Declares a module. Pass import.meta, so its paths are relative to this file's folder. */
-export function module(meta: ImportMeta, spec: ModuleSpec): Module {
-  const index = (counts.get(meta.url) ?? 0) + 1;
-  counts.set(meta.url, index);
-  return { [MODULE]: { url: meta.url, index, spec } } as unknown as Module;
+type Encoded = string | number | boolean | null | Encoded[] | { [key: string]: Encoded };
+
+interface RefData {
+  readonly sensitive: boolean;
+  readonly encoded: { [key: string]: Encoded };
+}
+
+const REF = Symbol("aqt-rig.ref");
+const CONDITION = Symbol("aqt-rig.condition");
+const CHECK = Symbol("aqt-rig.check");
+const PROFILE = Symbol("aqt-rig.profile");
+const RIG = Symbol.for("aqt-rig.rig");
+
+// A public value that lands in a plain string, as in `${vars.EDITOR_PATH} --wait`, leaves a mark
+// there, which encode() turns back into the value. The marks are private-use characters.
+const OPEN = "";
+const CLOSE = "";
+const marked: RefData[] = [];
+
+function fail(message: string): never {
+  throw new Error(`aqt-rig: ${message}`);
+}
+
+function refOf(value: unknown): RefData | undefined {
+  return typeof value === "object" && value !== null ? (value as { [REF]?: RefData })[REF] : undefined;
+}
+
+function makeRef(what: string, sensitive: boolean, encoded: { [key: string]: Encoded }, more: object = {}): object {
+  const data: RefData = { sensitive, encoded };
+  const asText = sensitive
+    ? () => fail(`${what} is a secret, so it cannot become part of a plain string; write fmt\`...\${${what}}\` where a file's content takes it`)
+    : () => {
+        marked.push(data);
+        return `${OPEN}${marked.length - 1}${CLOSE}`;
+      };
+  return Object.freeze({
+    [REF]: data,
+    toString: asText,
+    toJSON: () => fail(`${what} is known only on the machine, so JSON.stringify cannot read it`),
+    ...more,
+  });
+}
+
+function isCondition(what: string, encoded: { [key: string]: Encoded }) {
+  return (value: unknown) => {
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+      fail(`${what}.is() compares with a string, a number or a boolean`);
+    }
+    return Object.freeze({ [CONDITION]: { is: [{ $rig: encoded }, value] } });
+  };
+}
+
+function publicRef(what: string, encoded: { [key: string]: Encoded }): object {
+  return makeRef(what, false, encoded, { is: isCondition(what, encoded) });
+}
+
+function named(kind: "var" | "secret", make: (name: string) => object): object {
+  const made = new Map<string, object>();
+  return new Proxy(Object.create(null), {
+    get(_, name) {
+      if (typeof name !== "string") return undefined;
+      if (!made.has(name)) made.set(name, make(name));
+      return made.get(name);
+    },
+    set: () => fail(`${kind === "var" ? "vars" : "secret"} is read only: .env.schema declares the values, and .env.local sets them`),
+  });
+}
+
+/** The public values .env.schema declares, by name. */
+export const vars = named("var", (name) => {
+  const what = `vars.${name}`;
+  return makeRef(what, false, { var: name }, {
+    is: isCondition(what, { var: name }),
+    or: (fallback: unknown) => publicRef(`${what}.or(...)`, { var: name, or: encode(fallback, `the fallback of ${what}`, false) }),
+  });
+}) as { readonly [K in keyof Vars]-?: undefined extends Vars[K] ? OptionalVar<NonNullable<Vars[K]>> : Var<Vars[K]> };
+
+/** The sensitive values .env.schema declares, by name. */
+export const secret = named("secret", (name) => makeRef(`secret.${name}`, true, { secret: name })) as {
+  readonly [K in keyof Secrets]-?: Secret<NonNullable<Secrets[K]>>;
+};
+
+function template(strings: readonly string[], values: readonly unknown[], where: string, secrets: boolean) {
+  let sensitive = false;
+  const parts: Encoded[] = [];
+  strings.forEach((text, i) => {
+    for (const part of splitMarks(text, where)) parts.push(part);
+    if (i < values.length) {
+      const value = values[i];
+      if (refOf(value)?.sensitive) sensitive = true;
+      if (typeof value !== "string" && typeof value !== "number" && !refOf(value)) {
+        fail(`${where} takes a string, a number or a value of the machine between its texts`);
+      }
+      parts.push(encode(value, where, secrets));
+    }
+  });
+  return { sensitive, parts };
+}
+
+/**
+ * Text with values of the machine in it. With a secret in it the whole text is a secret.
+ * fmt`Bearer ${secret.TOKEN}`
+ */
+export function fmt(strings: TemplateStringsArray, ...values: Val<string | number>[]): Var<string>;
+export function fmt(strings: TemplateStringsArray, ...values: (Val<string | number> | Secret<string | number>)[]): Secret<string>;
+export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknown {
+  const { sensitive, parts } = template(strings, values, "fmt`...`", true);
+  return sensitive ? makeRef("fmt`...`", true, { fmt: parts }) : publicRef("fmt`...`", { fmt: parts });
+}
+
+function check(encoded: { [key: string]: Encoded }): object {
+  return Object.freeze({ [CHECK]: encoded });
+}
+
+function command(kind: "shell" | "pwsh") {
+  return (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const where = `${kind}\`...\``;
+    let text = strings[0] ?? "";
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      if (refOf(value)) fail(`${where} cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: vars.NAME }, and read "$NAME"`);
+      if (typeof value !== "string" && (typeof value !== "number" || !Number.isFinite(value))) fail(`${where} takes a string or a number between its texts`);
+      text += String(value) + strings[i + 1];
+    }
+    if (text.includes(OPEN) || text.includes(CLOSE)) fail(`${where} holds a value of the machine in a string, which only apply knows: name it in the step's env, and read "$NAME"`);
+    return check({ [kind]: text });
+  };
+}
+
+/** A command for sh. On Windows it runs in Git Bash. A string or a number of rig.ts becomes its text; a value of the machine goes in the step's env. */
+export const shell = command("shell") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"sh">;
+/** A command for PowerShell. A Windows profile's steps take it. */
+export const pwsh = command("pwsh") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"pwsh">;
+
+/** A script of the repo, run with sh from the repo root. */
+export function script(path: RepoPath): Command<"sh"> {
+  return check({ script: text(path, "script()") }) as Command<"sh">;
+}
+
+/** An installer from the web, downloaded over HTTPS and run with sh. */
+export function installer(url: `https://${string}`): Command<"sh"> {
+  if (!text(url, "installer()").startsWith("https://")) fail(`installer() takes an https:// URL, not ${url}`);
+  return check({ installer: url }) as Command<"sh">;
+}
+
+/** Passes when `path` is a link. */
+export function isLink(path: HomePath): Check<"sh"> {
+  return check({ isLink: text(path, "isLink()") }) as Check<"sh">;
+}
+
+/** Passes when `path` exists. */
+export function exists(path: HomePath): Check<"sh"> {
+  return check({ exists: text(path, "exists()") }) as Check<"sh">;
+}
+
+/** Passes when `command` is on the tool path. */
+export function onPath(command: string): Check<"sh"> {
+  return check({ onPath: text(command, "onPath()") }) as Check<"sh">;
+}
+
+/** Passes while this file or folder of the repo is as it was when the step last succeeded. */
+export function unchanged(path: RepoPath): Check<"sh"> {
+  return check({ unchanged: text(path, "unchanged()") }) as Check<"sh">;
+}
+
+function text(value: unknown, where: string): string {
+  if (typeof value !== "string" || value === "") fail(`${where} takes a text that is not empty`);
+  if (value.includes(OPEN) || value.includes(CLOSE)) fail(`${where} takes a text the build knows, not a value of the machine`);
+  return value;
+}
+
+function splitMarks(value: string, where: string): Encoded[] {
+  const parts: Encoded[] = [];
+  let rest = value;
+  for (;;) {
+    const open = rest.indexOf(OPEN);
+    if (open < 0) break;
+    const close = rest.indexOf(CLOSE, open);
+    const data = close < 0 ? undefined : marked[Number(rest.slice(open + 1, close))];
+    if (!data || !/^\d+$/.test(rest.slice(open + 1, close))) {
+      fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
+    }
+    if (open > 0) parts.push(rest.slice(0, open));
+    parts.push({ $rig: data.encoded });
+    rest = rest.slice(close + 1);
+  }
+  if (rest.includes(CLOSE)) fail(`${where} holds a value of the machine that was changed as text; only \`\${...}\` and fmt can place one`);
+  if (rest !== "" || parts.length === 0) parts.push(rest);
+  return parts;
+}
+
+// encode turns what rig.ts passed into what the plan holds: JSON, with {"$rig": ...} for a value
+// of the machine.
+function encode(value: unknown, where: string, secrets: boolean): Encoded {
+  const ref = refOf(value);
+  if (ref) {
+    if (ref.sensitive && !secrets) fail(`${where} cannot take a secret`);
+    return { $rig: ref.encoded };
+  }
+  switch (typeof value) {
+    case "string": {
+      const parts = splitMarks(value, where);
+      return parts.length === 1 && typeof parts[0] === "string" ? parts[0] : { $rig: { fmt: parts } };
+    }
+    case "number":
+      if (!Number.isFinite(value)) fail(`${where} holds ${value}, which no file can hold`);
+      return value;
+    case "boolean":
+      return value;
+    case "object": {
+      if (value === null) return null;
+      if (Array.isArray(value)) return value.map((item, i) => encode(item, `${where}[${i}]`, secrets));
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== null) fail(`${where} holds an object that is not plain data`);
+      const out: { [key: string]: Encoded } = Object.create(null);
+      for (const [key, item] of Object.entries(value)) {
+        if (key === "$rig") fail(`${where} has a key named $rig, which aqt-rig keeps for itself`);
+        if (key.includes(OPEN) || key.includes(CLOSE)) fail(`${where} has a key that holds a value of the machine, which only apply knows; a key is text the build knows`);
+        if (item === undefined) continue;
+        out[key] = encode(item, `${where}.${key}`, secrets);
+      }
+      return out;
+    }
+  }
+  return fail(`${where} holds a ${typeof value}, which no file can hold`);
+}
+
+type Call = { [key: string]: Encoded };
+
+interface Recorder {
+  readonly os: OS;
+  readonly calls: Call[];
+  readonly conditions: Encoded[];
+  open: boolean;
+}
+
+// sites() names where rig.ts stands, innermost call first, as file:line:column in the repo, without
+// the frames of this file. The engine sets it before rig.ts runs, so profile() can record its own.
+// The helper takes it off globalThis, so rig.ts has only the globals of the language.
+const engine = globalThis as { [key: symbol]: unknown };
+let sites: () => string[] = (engine[Symbol.for("aqt-rig.sites")] as (() => string[]) | undefined) ?? (() => []);
+delete engine[Symbol.for("aqt-rig.sites")];
+
+function record(recorder: Recorder, what: string, id: string, call: Call) {
+  if (!recorder.open) fail(`${what} was called after its profile was read; a profile's calls happen while its function runs`);
+  const [at = "", ...via] = sites();
+  const entry: Call = { id, at, via, ...call };
+  if (recorder.conditions.length > 0) entry.when = [...recorder.conditions];
+  recorder.calls.push(entry);
+}
+
+function homePath(value: unknown, where: string, allowHome = false): string {
+  const path = text(value, where);
+  if (path !== "~" || !allowHome) {
+    if (!path.startsWith("~/") || path === "~/") fail(`${where} takes a path under ~/, not ${path}`);
+  }
+  return path;
+}
+
+function checkOf(value: unknown, where: string, os: OS): { [key: string]: Encoded } {
+  const encoded = typeof value === "object" && value !== null ? (value as { [CHECK]?: { [key: string]: Encoded } })[CHECK] : undefined;
+  if (!encoded) fail(`${where} takes isLink(), exists(), onPath(), unchanged(), shell\`...\`, script() and their like, not a bare ${typeof value}`);
+  if ("pwsh" in encoded && os !== "windows") fail(`${where} is PowerShell, which only a Windows profile's steps run`);
+  return encoded;
+}
+
+function envOf(env: unknown, where: string): { [name: string]: Encoded } {
+  if (typeof env !== "object" || env === null || Array.isArray(env)) fail(`${where}: env is an object of names and values`);
+  const out: { [name: string]: Encoded } = Object.create(null);
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (typeof value === "object" && !refOf(value)) fail(`${where}: env.${name} is a string, a number, a boolean or a public value of the machine`);
+    out[name] = encode(value, `${where}: env.${name}`, false);
+  }
+  return out;
+}
+
+function machine(recorder: Recorder): Machine {
+  const fact = (name: string) => publicRef(`m.${name}`, { fact: name });
+  const file = (format: string) => (target: unknown, doc: unknown) => {
+    const where = `m.${format}()`;
+    const path = homePath(target, where);
+    record(recorder, where, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, true) });
+  };
+  const m = {
+    os: recorder.os,
+    home: fact("home"),
+    user: fact("user"),
+    hostname: fact("hostname"),
+    arch: fact("arch"),
+    ...(recorder.os === "linux" && { wsl: fact("wsl") }),
+    link(target: unknown, source: unknown, options?: unknown) {
+      const path = homePath(target, "m.link()");
+      const call: Call = { kind: "link", target: path, source: text(source, "m.link()") };
+      if (options !== undefined) {
+        const sync = syncOf(options);
+        if (sync !== undefined) call.sync = sync;
+      }
+      record(recorder, "m.link()", `link:${path}`, call);
+    },
+    clean(...folders: unknown[]) {
+      record(recorder, "m.clean()", `clean:${recorder.calls.length}`, {
+        kind: "clean",
+        folders: folders.map((folder) => homePath(folder, "m.clean()", true)),
+      });
+    },
+    json: file("json"),
+    toml: file("toml"),
+    ini: file("ini"),
+    gitconfig: file("gitconfig"),
+    text: file("text"),
+    step(name: unknown, step: { env?: unknown; check?: unknown; run?: unknown }) {
+      const where = `m.step(${JSON.stringify(name)})`;
+      for (const key of typeof step === "object" && step !== null ? Object.keys(step) : []) {
+        if (key !== "env" && key !== "check" && key !== "run") fail(`${where} takes env, check and run, not ${key}`);
+      }
+      const run = checkOf(step?.run, `${where}: run`, recorder.os);
+      if ("isLink" in run || "exists" in run || "onPath" in run || "unchanged" in run) fail(`${where}: run takes a command, not a check`);
+      record(recorder, where, `step:${text(name, "m.step()")}`, {
+        kind: "step",
+        name: name as string,
+        ...(step.env !== undefined && { env: envOf(step.env, where) }),
+        check: checkOf(step.check, `${where}: check`, recorder.os),
+        run,
+      });
+    },
+    when(condition: unknown, body: unknown) {
+      const encoded = typeof condition === "object" && condition !== null ? (condition as { [CONDITION]?: Encoded })[CONDITION] : undefined;
+      if (!encoded) fail("m.when() takes a condition such as vars.NAME.is(value)");
+      if (typeof body !== "function") fail("m.when() takes a function as its second argument");
+      recorder.conditions.push(encoded);
+      try {
+        notAsync(body(), "m.when()");
+      } finally {
+        recorder.conditions.pop();
+      }
+    },
+  };
+  // The build does not check types, and JavaScript drops an argument a function does not take.
+  for (const [key, call] of Object.entries(m)) {
+    if (typeof call !== "function" || key === "clean") continue;
+    (m as { [key: string]: unknown })[key] = (...args: unknown[]) => {
+      if (args.length > call.length) fail(`m.${key}() takes ${call.length} arguments, not ${args.length}`);
+      return call(...args);
+    };
+  }
+  return Object.freeze(m) as unknown as Machine;
+}
+
+function syncOf(options: unknown): boolean | undefined {
+  if (typeof options !== "object" || options === null || Array.isArray(options)) fail("m.link() takes its options as an object");
+  let sync: boolean | undefined;
+  for (const [key, value] of Object.entries(options)) {
+    if (key !== "sync") fail(`m.link() takes sync as its one option, not ${key}`);
+    if (value !== undefined && typeof value !== "boolean") fail("m.link(): sync is true or false");
+    sync = value;
+  }
+  return sync;
+}
+
+function notAsync(result: unknown, what: string) {
+  if (typeof result === "object" && result !== null && typeof (result as { then?: unknown }).then === "function") {
+    fail(`${what} got an async function; its calls must all happen before it returns`);
+  }
+}
+
+/** Declares a profile: the OS it is for, and a function that sets up a machine of that OS by calling modules. */
+export function profile<O extends OS>(os: O, body: (m: Extract<Machine, { readonly os: O }>) => void): Profile<O> {
+  if (os !== "linux" && os !== "mac" && os !== "windows") fail(`profile(): os: ${String(os)} is none of linux, mac, windows`);
+  if (typeof body !== "function") fail("profile() takes a function as its second argument");
+  const [at = ""] = sites();
+  return Object.freeze({ [PROFILE]: { os, body, at } }) as unknown as Profile<O>;
 }
 
 /** Declares the profiles, and the one each OS uses until aqt-rig init --profile picks another. */
-export function rig<const O extends Record<string, OS>>(spec: {
-  readonly profiles: { readonly [K in keyof O]: Profile & { readonly os: O[K] } };
-  readonly default?: { readonly [S in OS]?: { [K in keyof O]: O[K] extends S ? K : never }[keyof O] };
+export function rig<const P extends { readonly [name: string]: Profile<OS> }>(spec: {
+  readonly profiles: P;
+  readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
   readonly skills?: Skills;
 }): Rig {
-  return { [RIG]: true, ...spec } as unknown as Rig;
+  // The engine calls this once rig.ts has run, with what names the place of a call.
+  const describe = (engineSites: () => string[]) => {
+    sites = engineSites;
+    const profiles: { [name: string]: Encoded } = Object.create(null);
+    for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
+      const made = (declared as { [PROFILE]?: { os: OS; body: (m: Machine) => unknown; at: string } } | null)?.[PROFILE];
+      if (!made) fail(`profile ${name} is not a profile(os, (m) => { ... })`);
+      const recorder: Recorder = { os: made.os, calls: [], conditions: [], open: true };
+      try {
+        notAsync(made.body(machine(recorder)), `profile ${name}`);
+      } finally {
+        recorder.open = false;
+      }
+      profiles[name] = { os: made.os, at: made.at, calls: recorder.calls };
+    }
+    const result: { [key: string]: Encoded } = { profiles, default: (spec.default ?? {}) as Encoded };
+    if (spec.skills) result.skills = spec.skills as unknown as Encoded;
+    return result;
+  };
+  return Object.freeze({ [RIG]: describe }) as unknown as Rig;
 }
 
 /** The command whose run an extension follows. */

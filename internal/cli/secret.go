@@ -94,6 +94,9 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
+				if err := runRig(cmd.Context(), sys, t.Repo, false); err != nil {
+					return fail(ExitFailed, err)
+				}
 				report, err := t.Check(cmd.Context())
 				if err != nil {
 					return fail(ExitFailed, err)
@@ -181,7 +184,7 @@ func printCheck(p printer, r secrets.Report) {
 		p.line(apply.Fail, "secrets", name+" is in "+secrets.File+" but not declared in "+secrets.Schema)
 	}
 	for _, u := range r.Undefined {
-		p.line(apply.Fail, "profile", u.Profile+": templates use "+joinNames(u.Names)+", which nothing defines")
+		p.line(apply.Fail, "profile", u.Profile+" uses "+joinNames(u.Names)+", which nothing defines")
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.Rules)) {
 		p.line(apply.Fail, "schema", name+": "+r.Rules[name])

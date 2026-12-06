@@ -286,3 +286,77 @@ func Within(path, dir string) bool {
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
+
+// ErrWayChanged is a copy aqt-rig moved aside that it no longer moves back, since the way to it
+// or to where it goes back is not the one it was moved along.
+var ErrWayChanged = errors.New("a link now lies on the way to it, or it goes back into the repo, so it stays; move it back by hand")
+
+// movesBack says whether the copy aqt-rig moved aside from path may move back: the copy is no
+// link, no folder between home and it is one now, and aqt-rig may act on path (see Reach).
+func movesBack(copied, path, home, repo string) error {
+	if info, err := os.Lstat(copied); err == nil && IsLink(info) || OnTheWay(copied, home) != nil || Reach(path, home, repo) != nil {
+		return fmt.Errorf("%s: %w", copied, ErrWayChanged)
+	}
+	return nil
+}
+
+// GiveBack moves the copy aqt-rig moved aside from path back, once the line that moved it is gone.
+// First the way to path and to the copy must be the one the copy was moved along, or nothing seen
+// through it decides anything. While path holds anything, the owner's, nothing moves and the copy
+// stays. The copy is gone only when looking for it found nothing. Any other error, a way that
+// changed included, is returned, and the caller keeps its record of the copy.
+func GiveBack(copied, path, home, repo string) (restored, gone bool, err error) {
+	if OnTheWay(copied, home) != nil || Reach(path, home, repo) != nil {
+		return false, false, fmt.Errorf("%s: %w", copied, ErrWayChanged)
+	}
+	switch _, err := os.Lstat(path); {
+	case err == nil || errors.Is(err, syscall.ENOTDIR):
+		return false, false, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, false, err
+	}
+	switch _, err := os.Lstat(copied); {
+	case Missing(err):
+		return false, true, nil
+	case err != nil:
+		return false, false, err
+	}
+	if err := movesBack(copied, path, home, repo); err != nil {
+		return false, false, err
+	}
+	if err := os.Rename(copied, path); err != nil {
+		return false, false, fmt.Errorf("move %s back: %w", copied, err)
+	}
+	return true, false, nil
+}
+
+// LinkOnTheWayError is why aqt-rig does not act on a target: Folder, between the home folder and the
+// target, is a link, so what lies behind it is not where the target's path shows.
+type LinkOnTheWayError struct{ Folder string }
+
+func (e *LinkOnTheWayError) Error() string {
+	return "in the way: " + e.Folder + " is a link, and aqt-rig acts on no target behind one"
+}
+
+// Reach says why aqt-rig may not act on path: it lies in the repo (see InRepo), or a folder on
+// its way is a link (see OnTheWay).
+func Reach(path, from, repo string) error {
+	if InRepo(path, repo) {
+		return ErrInRepo
+	}
+	return OnTheWay(path, from)
+}
+
+// OnTheWay is a *LinkOnTheWayError when a folder between from and path is a link. The folders that
+// lead to from itself do not count, and neither do those of a path outside from.
+func OnTheWay(path, from string) error {
+	if !Within(path, from) {
+		return nil
+	}
+	for dir := filepath.Dir(path); !SamePath(dir, from) && filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(dir); err == nil && IsLink(info) {
+			return &LinkOnTheWayError{Folder: display(dir, from)}
+		}
+	}
+	return nil
+}

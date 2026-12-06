@@ -338,3 +338,15 @@ func TestASkillThatHoldsAGitRepositoryWaitsUntilItsGitFolderIsGone(t *testing.T)
 		t.Errorf("without its .git the skill travels with its files: %s", strings.Join(pc.lines, "; "))
 	}
 }
+
+func TestASyncWithNothingToApplySaysWhenRigTsDoesNotBuild(t *testing.T) {
+	pc := setup(t).pc
+	if result := pc.sync(); result.State != state.SyncOK {
+		t.Fatalf("the first sync: %s", reason(result))
+	}
+	pc.buildFails = true
+	result := pc.sync()
+	if result.State != state.SyncError || result.Reason == nil || result.Reason.Code != state.ReasonConfigInvalid {
+		t.Errorf("a rig.ts that does not build, with nothing to apply, is a config that is not valid: %s\n%s", reason(result), strings.Join(pc.lines, "\n"))
+	}
+}

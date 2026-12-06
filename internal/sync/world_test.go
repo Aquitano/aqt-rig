@@ -21,6 +21,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
@@ -32,13 +33,16 @@ const (
 	quiet    = 10 * time.Minute
 	skills   = "common/agents/skills"
 	manifest = "common/agents/upstream-skills.json"
-	template = "common/settings.template.json"
+	module   = "common/rig.ts"
 	ownA     = skills + "/own-a/SKILL.md"
 	ownB     = skills + "/own-b/SKILL.md"
 	copied   = skills + "/copied/SKILL.md"
 )
 
-const settings = `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`
+const (
+	settings  = `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`
+	gitconfig = "[user]\n  name = me\n"
+)
 
 type world struct {
 	t      *testing.T
@@ -50,7 +54,8 @@ type world struct {
 	// clock is the one time every fixture date is counted back from.
 	clock  time.Time
 	writes int
-	// build writes a machine's lock file, as aqt-rig build would from its rig.ts.
+	// build runs a machine's rig.ts, as aqt-rig would, and makes what it gives the plan the
+	// machine's runs read.
 	build func(m *machine)
 }
 
@@ -60,10 +65,8 @@ type machine struct {
 	repo  string
 	home  string
 	lines []string
-	// buildFails makes an unattended build of a local lock file fail, as one that runs out of time.
+	// buildFails makes an unattended run of rig.ts fail, as one that runs out of time.
 	buildFails bool
-	// duringBuild runs while an unattended build of a local lock file is under way.
-	duringBuild func()
 }
 
 func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
@@ -72,6 +75,9 @@ func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
 // that sets the environment cannot run in parallel. Signing is required but impossible, as on a
 // timer without a key agent, so any commit sync makes proves it needs no key.
 func TestMain(m *testing.M) {
+	if code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr); child {
+		os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
+	}
 	dir, err := os.MkdirTemp("", "aqt-rig-sync-git-")
 	if err != nil {
 		panic(err)
@@ -96,18 +102,39 @@ func rigYAML(sync string) string {
 	return "sync:\n  branch: main\n" + sync
 }
 
-// worldConfig is the world's rig.ts: one profile, main, for this OS.
-func worldConfig() rigtest.Config {
+// worldConfig is the world's rig.ts: one profile, main, for this OS, whose module writes
+// ~/settings.json and ~/gitconfig, and the files of more.
+func worldConfig(t *testing.T, settings, gitconfig string, more ...rigtest.File) rigtest.Config {
+	t.Helper()
+	var data any
+	if err := json.Unmarshal([]byte(settings), &data); err != nil {
+		t.Fatal(err)
+	}
 	system, _ := config.CurrentOS()
 	return rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"main": {OS: system, Use: []string{"common"}}},
 		Skills:   &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}}},
 		Modules: []rigtest.Module{{
-			Dir:      "common",
-			Install:  []rigtest.Step{{Name: "flaky", Check: `test ! -e "$HOME/FAIL_STEP"`, Run: "exit 1"}},
-			Generate: rigtest.Paths{{"~/settings.json", "settings.template.json"}, {"~/gitconfig", "gitconfig.template"}},
+			Dir:     "common",
+			Install: []rigtest.Step{{Name: "flaky", Check: `test ! -e "$HOME/FAIL_STEP"`, Run: "exit 1"}},
+			Files:   append([]rigtest.File{{Target: "~/settings.json", JSON: data}, {Target: "~/gitconfig", Text: []any{gitconfig}}}, more...),
 		}},
 	}
+}
+
+// declare writes the module's rig.ts with the content of the files it declares.
+func (m *machine) declare(settings, gitconfig string, more ...rigtest.File) {
+	m.w.t.Helper()
+	m.declareAged(2*quiet, settings, gitconfig, more...)
+}
+
+func (m *machine) declareAged(age time.Duration, settings, gitconfig string, more ...rigtest.File) {
+	m.w.t.Helper()
+	files, _, err := rigtest.Files(worldConfig(m.w.t, settings, gitconfig, more...))
+	if err != nil {
+		m.w.t.Fatal(err)
+	}
+	m.writeAged(module, string(files[module]), age)
 }
 
 // setup makes a world in a folder of its own, so the test runs in parallel with the others.
@@ -131,18 +158,14 @@ func setup(t *testing.T) *world {
 	}
 	pc := w.pc
 	pc.write("rig.yaml", rigYAML("  quiet: 10m\n"))
-	rigtest.Write(t, pc.repo, worldConfig())
+	rigtest.Write(t, pc.repo, worldConfig(t, settings, gitconfig))
 	w.build = func(m *machine) {
-		_, lock, err := rigtest.Files(worldConfig())
-		if err != nil {
-			t.Fatal(err)
-		}
-		m.write(config.LockFile, string(lock))
+		built, err := rigts.Runtime{Home: m.home}.Build(context.Background(), m.repo)
+		built.Err = err
+		t.Cleanup(config.UsePlan(m.repo, built))
 	}
-	pc.write(template, settings)
-	pc.write("common/gitconfig.template", "[user]\n  name = me\n")
 	pc.write("zshrc", "alias v1\n")
-	pc.write(".gitignore", "out/\n.rig/\n")
+	pc.write(".gitignore", "out/\n.rig/\n.env.local\n")
 	pc.write(manifest, `{"sources": [{"skills": {"copied": "skills/copied"}}]}`)
 	for _, skill := range []string{"own-a", "own-b", "copied"} {
 		pc.write(skills+"/"+skill+"/SKILL.md", fmt.Sprintf("line1\nline2 %s v1\nline3\n", skill))
@@ -279,11 +302,16 @@ func (m *machine) writeHome(path, text string) {
 
 func (m *machine) setting(key string) any {
 	m.w.t.Helper()
+	return m.homeJSON("settings.json")[key]
+}
+
+func (m *machine) homeJSON(path string) map[string]any {
+	m.w.t.Helper()
 	var data map[string]any
-	if err := json.Unmarshal([]byte(m.readHome("settings.json")), &data); err != nil {
-		m.w.t.Fatalf("settings.json on %s: %v", m.name, err)
+	if err := json.Unmarshal([]byte(m.readHome(path)), &data); err != nil {
+		m.w.t.Fatalf("%s on %s: %v", path, m.name, err)
 	}
-	return data[key]
+	return data
 }
 
 func (m *machine) head() string { return m.git("rev-parse", "HEAD") }
@@ -305,28 +333,31 @@ func (m *machine) applyEnv() apply.Env {
 		Environ: os.Environ(), Stdout: io.Discard, Stderr: io.Discard,
 		Print: func(_ apply.Level, label, text string) { m.lines = append(m.lines, label+" "+text) },
 		Now:   func() time.Time { return m.w.clock },
-		BuildLock: func(context.Context) error {
-			if m.buildFails {
-				return errors.New("could not run rig.ts: stopped after 3m0s")
+		Build: func(ctx context.Context) {
+			built := config.Built{Err: errors.New("could not run rig.ts: stopped after 3m0s")}
+			if !m.buildFails {
+				var err error
+				built, err = rigts.Runtime{Home: m.home}.Evaluate(ctx, m.repo)
+				built.Err = err
 			}
-			if m.duringBuild != nil {
-				m.duringBuild()
-			}
-			m.w.build(m)
-			return nil
+			config.UsePlan(m.repo, built)
 		},
 	}
 }
 
-// apply runs apply as from a terminal.
-func (m *machine) apply() apply.Report {
+// apply runs apply as from a terminal, which first runs rig.ts.
+func (m *machine) apply() {
+	m.w.t.Helper()
+	m.applyWith(apply.Options{})
+}
+
+func (m *machine) applyWith(opts apply.Options) {
 	m.w.t.Helper()
 	m.lines = nil
-	report, err := apply.Run(context.Background(), m.applyEnv(), apply.Options{})
-	if err != nil {
+	m.w.build(m)
+	if _, err := apply.Run(context.Background(), m.applyEnv(), opts); err != nil {
 		m.w.t.Fatalf("apply on %s: %v", m.name, err)
 	}
-	return report
 }
 
 func (m *machine) sync() state.SyncResult {

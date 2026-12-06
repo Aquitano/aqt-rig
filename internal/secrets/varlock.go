@@ -17,7 +17,9 @@ import (
 
 // Value is what Varlock resolved for one name on this machine.
 type Value struct {
-	Value     string
+	Value string
+	// Raw is the value as Varlock's JSON holds it, so a number stays a number.
+	Raw       json.RawMessage
 	Set       bool
 	Sensitive bool
 	// Problem is Varlock's message when the value breaks its type or is required and unset.
@@ -163,14 +165,14 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 		}
 		value := Value{Sensitive: item.IsSensitive, Problem: doc.Errors.ConfigItems[name]}
 		if len(item.Value) > 0 {
-			value.Value, value.Set = text(item.Value), true
+			value.Value, value.Raw, value.Set = text(item.Value), item.Value, true
 		}
 		values.Items[name] = value
 	}
 	return values, nil
 }
 
-// text is a JSON value as a template shows it: a string as it is, a number or boolean as written.
+// text is a JSON value as a rendering shows it: a string as it is, a number or boolean as written.
 func text(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {

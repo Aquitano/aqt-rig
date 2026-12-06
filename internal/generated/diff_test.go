@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -22,24 +24,26 @@ func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 		}
 	}
 	var files []generated.File
-	for _, f := range []struct{ name, template, live string }{
-		{"same", "same\n", "same\n"},
-		{"tmux.conf", "line one\nline two\n", "line one\nedited by an app\n"},
-		{"bunfig.toml", "same\n", ""},
-		{"waiting", "{{ token }}\n", "whatever\n"},
-		{"npmrc", "token={{ npm_auth_token }}\n", "token=old-token\n"},
+	for _, f := range []struct {
+		name string
+		doc  config.Value
+		live string
+	}{
+		{"same", config.Text("same\n"), "same\n"},
+		{"tmux.conf", config.Text("line one\nline two\n"), "line one\nedited by an app\n"},
+		{"bunfig.toml", config.Text("same\n"), ""},
+		{"waiting", fmtOf(ref(config.RefVar, "token"), config.Text("\n")), "whatever\n"},
+		{"npmrc", fmtOf(config.Text("token="), ref(config.RefSecret, "npm_auth_token"), config.Text("\n")), "token=old-token\n"},
 	} {
-		template := filepath.Join(repo, f.name+".template")
-		write(template, f.template)
 		if f.live != "" {
 			write(filepath.Join(home, "."+f.name), f.live)
 		}
-		files = append(files, generated.File{Target: "~/." + f.name, Name: f.name, Template: template})
+		files = append(files, textFile("~/."+f.name, f.doc))
 	}
-	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"npm_auth_token": "new-token"}}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"npm_auth_token": "new-token"}, Sensitive: []string{"npm_auth_token"}}}
 	got := map[string]generated.Comparison{}
 	for _, c := range generated.Compare(env, files, []string{"new-token"}) {
-		got[c.Name] = c
+		got[strings.TrimPrefix(c.Target, "~/.")] = c
 	}
 	want := map[string]generated.Difference{
 		"same": generated.Same, "tmux.conf": generated.Differs, "bunfig.toml": generated.NotGenerated,
@@ -62,60 +66,178 @@ func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 	}
 }
 
-func TestASecretRemovedFromTemplateAndValuesStaysHidden(t *testing.T) {
+func TestASecretRemovedFromThePartsAndValuesStaysHidden(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
-	template := filepath.Join(repo, "settings.template")
-	if err := os.WriteFile(template, []byte("{{ service_token }}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	files := []generated.File{{Target: "~/.settings", Name: "settings", Template: template}}
-	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}, Secrets: []string{"service_token"}}
-	generated.Execute(env, generated.Plan(env, files))
-	if err := os.WriteFile(template, []byte("token is no longer needed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	env.Variables = nil
+	files := []generated.File{textFile("~/.settings", fmtOf(ref(config.RefSecret, "service_token"), config.Text("\n")))}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+	generated.Apply(env, files)
+	files = []generated.File{textFile("~/.settings", config.Text("token is no longer needed\n"))}
+	env.Known = config.Known{}
 	if c := generated.Compare(env, files, nil)[0]; !c.Hidden || strings.Contains(c.Diff, "fixture-old-token") {
 		t.Errorf("comparison = %+v", c)
 	}
 }
 
-func TestAMergeThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
+func TestAFileThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
-	template, live := filepath.Join(repo, "settings.template"), filepath.Join(home, ".settings.json")
-	write := func(path, text string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	live := filepath.Join(home, ".settings.json")
+	withToken, _ := config.ParseValue([]byte(`{"token": {"$rig": {"secret": "service_token"}}, "theme": "light"}`))
+	dark, _ := config.ParseValue([]byte(`{"theme": "dark"}`))
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", withToken)})
+	if err := os.WriteFile(live, []byte(`{"token": "Bearer fixture-old-token", "theme": "light"}`), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	files := []generated.File{{Target: "~/.settings.json", Name: "settings.json", Template: template}}
-	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Variables: map[string]string{"service_token": "fixture-old-token"}, Secrets: []string{"service_token"}}
-	write(template, `{"token": "{{ service_token }}", "theme": "light"}`)
-	generated.Execute(env, generated.Plan(env, files))
-	write(live, `{"token": "Bearer fixture-old-token", "theme": "light"}`)
-	write(template, `{"theme": "dark"}`)
-	env.Variables = nil
-	if o := generated.Execute(env, generated.Plan(env, files))[0]; o.State != generated.Merged || o.Err != nil {
+	files := []generated.File{jsonFile("~/.settings.json", dark)}
+	env.Known = config.Known{}
+	if o := generated.Apply(env, files)[0]; o.State != generated.Updated || o.Err != nil {
 		t.Fatalf("outcome = %+v", o)
 	}
-	if c := generated.Compare(env, files, nil)[0]; !c.Hidden || strings.Contains(c.Diff, "fixture-old-token") {
+	if err := os.WriteFile(live, []byte(`{"token": "Bearer fixture-old-token", "theme": "blue"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := generated.Compare(env, files, nil)[0]
+	if c.Difference != generated.Differs || len(c.Leaves) == 0 {
+		t.Fatalf("comparison = %+v", c)
+	}
+	for _, leaf := range c.Leaves {
+		if !leaf.Hidden {
+			t.Errorf("%s may be shown beside records that held a secret", leaf.Path)
+		}
+	}
+}
+
+// apply skips a file no part of which holds here, so it is no difference either.
+func TestAFileNoPartOfWhichHoldsIsNoDifference(t *testing.T) {
+	home := t.TempDir()
+	file := textFile("~/.signing", config.Text("[gpg]\n  format = ssh\n"))
+	file.Parts[0].When = []config.Condition{{Ref: config.Ref{Kind: config.RefVar, Name: "GIT_SIGNING_FORMAT"}, Is: config.Text("ssh")}}
+	env := generated.Env{Repo: t.TempDir(), Home: home, Store: state.Open(home), Known: config.Known{Unset: []string{"GIT_SIGNING_FORMAT"}}}
+	if got := generated.Compare(env, []generated.File{file}, nil); got[0].Difference != generated.Same {
+		t.Errorf("difference %v, want none", got[0].Difference)
+	}
+}
+
+// A secret that holds a newline, a quote and a backslash is escaped in JSON text, so it is looked
+// for in the decoded strings of each value, inside a list too.
+func TestALeafThatHoldsASecretInAListIsHidden(t *testing.T) {
+	secret := "line one\nse\"cret\\x"
+	for _, f := range []struct {
+		format     config.FileFormat
+		live, want string
+	}{
+		{config.JSONFile, `{"tokens": ["a", "line one\nse\"cret\\x"]}`, `{"tokens": ["public"]}`},
+		{config.TOMLFile, `tokens = ["a", "line one\nse\"cret\\x"]` + "\n", `{"tokens": ["public"]}`},
+	} {
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, ".tool"), []byte(f.live), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want, err := config.ParseValue([]byte(f.want))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := generated.Env{Repo: t.TempDir(), Home: home, Store: state.Open(home)}
+		c := generated.Compare(env, []generated.File{fileOf("~/.tool", f.format, []config.Value{want})}, []string{secret})[0]
+		if c.Err != nil || len(c.Leaves) == 0 {
+			t.Fatalf("%s: comparison = %+v", f.format, c)
+		}
+		for _, leaf := range c.Leaves {
+			if !leaf.Hidden {
+				t.Errorf("%s: %s holds a secret and may be shown", f.format, leaf.Path)
+			}
+		}
+	}
+}
+
+func TestALeafWhoseWholeTextAsDiffPrintsItIsASecretIsHidden(t *testing.T) {
+	list, err := doc.FromJSON([]byte(`["a", "b"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed, err := list.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".tool"), []byte(`{"tokens": ["a", "b"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := config.ParseValue([]byte(`{"tokens": ["public"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := generated.Env{Repo: t.TempDir(), Home: home, Store: state.Open(home)}
+	c := generated.Compare(env, []generated.File{fileOf("~/.tool", config.JSONFile, []config.Value{want})}, []string{string(printed)})[0]
+	if c.Err != nil || len(c.Leaves) != 1 || !c.Leaves[0].Hidden {
 		t.Errorf("comparison = %+v", c)
 	}
 }
 
-func TestAFileWithAnOldSecretHidesItsDiff(t *testing.T) {
+// diff and apply decide a file written key by key the same way, so diff never says that apply
+// would write a file it cannot write, with a live file and without one.
+func TestDiffAndApplyAgreeOnAFileApplyCannotWrite(t *testing.T) {
+	part, err := config.ParseValue([]byte(`{"a=b": "x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, live := range []string{"", "registry=x\n"} {
+		home := t.TempDir()
+		if live != "" {
+			if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte(live), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env := generated.Env{Repo: t.TempDir(), Home: home, Store: state.Open(home)}
+		files := []generated.File{fileOf("~/.npmrc", config.INIFile, []config.Value{part})}
+		if o := generated.Plan(env, files)[0]; o.State != generated.BrokenRendering {
+			t.Errorf("live %q: apply %v, want what its parts want cannot be written", live, o.State)
+		}
+		if c := generated.Compare(env, files, nil)[0]; c.Difference != generated.CannotRender || c.Err == nil {
+			t.Errorf("live %q: diff %v, want cannot render", live, c.Difference)
+		}
+	}
+}
+
+// A leaf that held a secret and was kept as the app's keeps the file's mark through later runs
+// that change other keys, so diff never shows what it holds.
+func TestAnOldSecretKeptAsTheAppsStaysHiddenAfterOtherKeysChange(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
-	template := filepath.Join(repo, "npmrc.template")
-	if err := os.WriteFile(template, []byte("token={{ npm_auth_token|none }}\n"), 0o644); err != nil {
+	live := filepath.Join(home, ".settings.json")
+	part := func(text string) config.Value {
+		v, err := config.ParseValue([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"token": {"$rig": {"secret": "service_token"}}, "other": "a"}`))})
+	if err := os.WriteFile(live, []byte(`{"token": "Bearer fixture-old-token", "other": "a"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte("token=old-token\n"), 0o644); err != nil {
+	env.Known = config.Known{}
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"other": "a"}`))})
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"other": "b"}`))})
+	c := generated.Compare(env, []generated.File{jsonFile("~/.settings.json", part(`{"token": "public", "other": "b"}`))}, nil)[0]
+	for _, leaf := range c.Leaves {
+		if !leaf.Hidden {
+			t.Errorf("%s may be shown, though the file may still hold the old secret", leaf.Path)
+		}
+	}
+	if len(c.Leaves) == 0 {
+		t.Fatalf("comparison = %+v", c)
+	}
+	if err := os.WriteFile(live, []byte(`{"other": "b"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Secrets: []string{"npm_auth_token"}}
-	c := generated.Compare(env, []generated.File{{Target: "~/.npmrc", Name: "npmrc", Template: template}}, nil)[0]
-	if !c.Hidden || strings.Contains(c.Diff, "old-token") {
-		t.Errorf("comparison = %+v", c)
+	public := jsonFile("~/.settings.json", part(`{"token": "public", "other": "b"}`))
+	generated.Apply(env, []generated.File{public})
+	if err := os.WriteFile(live, []byte(`{"token": "public", "other": "c"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c = generated.Compare(env, []generated.File{public}, nil)[0]
+	if len(c.Leaves) != 1 || c.Leaves[0].Hidden {
+		t.Errorf("once the old secret is gone, the mark stays: %+v", c)
 	}
 }

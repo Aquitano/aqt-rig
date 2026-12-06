@@ -4,11 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
+	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -96,7 +94,7 @@ func (p problems) at(line int, format string, args ...any) {
 // be read or parsed, which it adds to the problems.
 func readPlain(path string, list *Errors) (*yaml.Node, problems) {
 	p := problems{path: path, list: list}
-	data, err := readSource(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
@@ -112,7 +110,7 @@ func readPlain(path string, list *Errors) (*yaml.Node, problems) {
 // the problems.
 func readOneDocument(path string, list *Errors) (*yaml.Node, problems) {
 	top, p := readPlain(path, list)
-	if data, err := readSource(path); err == nil {
+	if data, err := os.ReadFile(path); err == nil {
 		p.oneDocument(data)
 	}
 	return top, p
@@ -204,83 +202,55 @@ func (p problems) text(node *yaml.Node) (string, bool) {
 	return node.Value, true
 }
 
-// Python's PyYAML reads YAML 1.1, where these plain words are booleans.
-var yaml11Bools = map[string]bool{
-	"yes": true, "Yes": true, "YES": true, "on": true, "On": true, "ON": true,
-	"no": false, "No": false, "NO": false, "off": false, "Off": false, "OFF": false,
+func lookup(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
 }
 
-// Stringify turns a scalar into the text Python's str() gives the value PyYAML reads,
-// so templates render the same bytes as the Python installer.
-func Stringify(node *yaml.Node) (string, error) {
-	if node.Kind != yaml.ScalarNode {
-		return "", errors.New("expected a single value")
-	}
-	switch node.ShortTag() {
-	case "!!null":
-		return "None", nil
-	case "!!bool":
-		var b bool
-		if err := node.Decode(&b); err != nil {
-			return "", err
-		}
-		return pythonBool(b), nil
-	case "!!int":
-		var i int64
-		if err := node.Decode(&i); err != nil {
-			return "", err
-		}
-		return strconv.FormatInt(i, 10), nil
-	case "!!float":
-		var f float64
-		if err := node.Decode(&f); err != nil {
-			return "", err
-		}
-		return pythonFloat(f), nil
-	}
-	if b, ok := yaml11Bools[node.Value]; ok && node.Style == 0 {
-		return pythonBool(b), nil
-	}
-	return node.Value, nil
+type item struct {
+	text string
+	node *yaml.Node
 }
 
-func pythonBool(b bool) string {
-	if b {
-		return "True"
+// items reads a list of single values with their nodes.
+func (p problems) items(node *yaml.Node) []item {
+	if absent(node) {
+		return nil
 	}
-	return "False"
-}
-
-func pythonFloat(f float64) string {
-	switch {
-	case math.IsInf(f, 1):
-		return "inf"
-	case math.IsInf(f, -1):
-		return "-inf"
-	case math.IsNaN(f):
-		return "nan"
+	if node.Kind != yaml.SequenceNode {
+		p.add(node, "expected a list")
+		return nil
 	}
-	if abs := math.Abs(f); abs != 0 && (abs < 1e-4 || abs >= 1e16) {
-		return strconv.FormatFloat(f, 'e', -1, 64)
-	}
-	s := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.Contains(s, ".") {
-		s += ".0"
-	}
-	return s
-}
-
-// stringMap reads a mapping of scalars into text.
-func (p problems) stringMap(node *yaml.Node) map[string]string {
-	entries := p.pairs(node)
-	values := make(map[string]string, len(entries))
-	for _, entry := range entries {
-		text, err := Stringify(entry.value)
-		if err != nil {
-			p.in(entry.key).add(entry.value, "%v", err)
-			continue
+	items := make([]item, 0, len(node.Content))
+	for _, child := range node.Content {
+		if text, ok := p.text(child); ok {
+			items = append(items, item{text, child})
 		}
-		values[entry.key] = text
 	}
-	return values
+	return items
+}
+
+func (p problems) texts(node *yaml.Node) []string {
+	var texts []string
+	for _, item := range p.items(node) {
+		texts = append(texts, item.text)
+	}
+	return texts
+}
+
+// siblings lists what is in the folder that holds the slash path written relative to base,
+// written the same way, so a misspelt name can be matched against them.
+
+func lookupOrNil(node *yaml.Node, key string) *yaml.Node {
+	if absent(node) {
+		return nil
+	}
+	return lookup(node, key)
 }
