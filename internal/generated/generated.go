@@ -777,7 +777,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 		profiles[doc.Key(doc.Format(file.Format), r.Address)] = r.Profile
 	}
 	return func(records engine.Records[*doc.Value]) error {
-		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Sensitive: sensitive, Created: created, MovedTo: cmp.Or(t.movedTo(), stored.MovedTo)}
+		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Sensitive: sensitive, Created: created, MovedTo: cmp.Or(stored.MovedTo, t.movedTo())}
 		for _, a := range addresses {
 			record, ok := records[a.Key]
 			if !ok {
