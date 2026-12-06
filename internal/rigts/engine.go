@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
@@ -40,10 +41,12 @@ var (
 )
 
 // evaluated is what a run of rig.ts gives: the bytes of each file of the repo it loaded, by
-// slash path, as they ran, and the config its default export describes.
+// slash path, as they ran, the files of the repo it tried to import and did not find, and the
+// config its default export describes.
 type evaluated struct {
-	Files  map[string][]byte `json:"files"`
-	Config json.RawMessage   `json:"config"`
+	Files   map[string][]byte `json:"files"`
+	Missing []string          `json:"missing"`
+	Config  json.RawMessage   `json:"config"`
 }
 
 // graph is one run of rig.ts: the modules it parsed, by file URL, and the bytes of each file of
@@ -56,6 +59,7 @@ type graph struct {
 	records map[string]sobek.ModuleRecord
 	urls    map[sobek.ModuleRecord]string
 	loaded  map[string][]byte
+	missing []string
 	jobs    []func()
 }
 
@@ -80,7 +84,7 @@ func evaluate(repo string, printed io.Writer) (result evaluated, err error) {
 	for wanted, data := range g.loaded {
 		files[g.relative(wanted)] = data
 	}
-	return evaluated{Files: files, Config: described}, nil
+	return evaluated{Files: files, Missing: g.missing, Config: described}, nil
 }
 
 func (g *graph) run() (json.RawMessage, error) {
@@ -312,6 +316,9 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 		return "", g.refused(wanted)
 	}
 	onDisk, err := filepath.EvalSymlinks(filePath(wanted))
+	if errors.Is(err, fs.ErrNotExist) {
+		g.missing = append(g.missing, g.relative(wanted))
+	}
 	if err != nil {
 		return "", fmt.Errorf("cannot find %s, which %s imports", g.relative(wanted), g.relative(from))
 	}
