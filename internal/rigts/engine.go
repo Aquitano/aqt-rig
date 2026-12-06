@@ -134,12 +134,8 @@ func (g *graph) run() (json.RawMessage, error) {
 	if err := g.call(func() { done = entry.Evaluate(vm) }); err != nil {
 		return nil, uncaught(err)
 	}
-	for len(g.jobs) > 0 {
-		job := g.jobs[0]
-		g.jobs = g.jobs[1:]
-		if err := g.call(job); err != nil {
-			return nil, uncaught(err)
-		}
+	if err := g.runJobs(); err != nil {
+		return nil, err
 	}
 	switch done.State() {
 	case sobek.PromiseStateRejected:
@@ -167,6 +163,9 @@ func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 	described, err := describeRig(sobek.Undefined(), vm.NamespaceObjectFor(entry), vm.ToValue(g.sites))
 	if err != nil {
 		return nil, uncaught(err)
+	}
+	if err := g.runJobs(); err != nil {
+		return nil, err
 	}
 	plan, ok := sobek.AssertFunction(described)
 	if !ok {
@@ -197,6 +196,18 @@ func (g *graph) sites(sobek.FunctionCall) sobek.Value {
 		sites = append(sites, fmt.Sprintf("%s:%d:%d", path.Join(path.Dir(name), path.Base(at.Filename)), at.Line, at.Column))
 	}
 	return g.vm.NewArray(sites...)
+}
+
+// runJobs loads the modules that import() asked for, until no job is left.
+func (g *graph) runJobs() error {
+	for len(g.jobs) > 0 {
+		job := g.jobs[0]
+		g.jobs = g.jobs[1:]
+		if err := g.call(job); err != nil {
+			return uncaught(err)
+		}
+	}
+	return nil
 }
 
 // call calls f as the engine calls a function, so the promise jobs it queues run before it

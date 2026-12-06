@@ -142,6 +142,16 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a call from a promise", want: "aqt-rig: m.text() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.text(\"~/late\", \"late\"));\n}) } });\n",
 		}},
+		{name: "a call after a dynamic import", want: "aqt-rig: m.text() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void import(\"./base/later.ts\").then(() => m.text(\"~/late\", \"late\"));\n}) } });\n",
+			"base/later.ts", "export {};\n",
+		}},
+		{name: "a late m.when() that calls nothing", want: "aqt-rig: m.when() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.when(vars.A.is(\"a\"), () => {}));\n}) } });\n",
+		}},
+		{name: "a late call with an argument it refuses", want: "aqt-rig: m.link() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.link(\"/etc/a\" as never, \"base/a\"));\n}) } });\n",
+		}},
 		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default and skills, not defaut at rig.ts:2:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}) }, defaut: { linux: \"lin\" } } as never);\n",
 		}},

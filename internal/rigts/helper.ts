@@ -434,13 +434,8 @@ delete engine[Symbol.for("aqt-rig.sites")];
 // call throws, so the plan reports it once the promises have run.
 let late: string | undefined;
 
-function record(recorder: Recorder, what: string, id: string, call: Call) {
+function record(recorder: Recorder, id: string, call: Call) {
   const [at = "", ...via] = sites();
-  if (!recorder.open) {
-    const message = `${what} was called after its profile was read; a profile's calls happen while its function runs`;
-    late ??= `${message} at ${at}`;
-    fail(message);
-  }
   const entry: Call = { id, at, via, ...call };
   if (recorder.conditions.length > 0) entry.when = [...recorder.conditions];
   recorder.calls.push(entry);
@@ -477,7 +472,7 @@ function machine(recorder: Recorder): Machine {
   const file = (format: string) => (target: unknown, doc: unknown) => {
     const where = `m.${format}()`;
     const path = homePath(target, where);
-    record(recorder, where, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, true) });
+    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, true) });
   };
   const m = {
     os: recorder.os,
@@ -493,10 +488,10 @@ function machine(recorder: Recorder): Machine {
         const sync = syncOf(options);
         if (sync !== undefined) call.sync = sync;
       }
-      record(recorder, "m.link()", `link:${path}`, call);
+      record(recorder, `link:${path}`, call);
     },
     clean(...folders: unknown[]) {
-      record(recorder, "m.clean()", `clean:${recorder.calls.length}`, {
+      record(recorder, `clean:${recorder.calls.length}`, {
         kind: "clean",
         folders: folders.map((folder) => homePath(folder, "m.clean()", true)),
       });
@@ -513,7 +508,7 @@ function machine(recorder: Recorder): Machine {
       }
       const run = checkOf(step?.run, `${where}: run`, recorder.os);
       if ("isLink" in run || "exists" in run || "onPath" in run || "unchanged" in run) fail(`${where}: run takes a command, not a check`);
-      record(recorder, where, `step:${text(name, "m.step()")}`, {
+      record(recorder, `step:${text(name, "m.step()")}`, {
         kind: "step",
         name: name as string,
         ...(step.env !== undefined && { env: envOf(step.env, where) }),
@@ -535,9 +530,14 @@ function machine(recorder: Recorder): Machine {
   };
   // The build does not check types, and JavaScript drops an argument a function does not take.
   for (const [key, call] of Object.entries(m)) {
-    if (typeof call !== "function" || key === "clean") continue;
+    if (typeof call !== "function") continue;
     (m as { [key: string]: unknown })[key] = (...args: unknown[]) => {
-      if (args.length > call.length) fail(`m.${key}() takes ${call.length} arguments, not ${args.length}`);
+      if (!recorder.open) {
+        const message = `m.${key}() was called after its profile was read; a profile's calls happen while its function runs`;
+        late ??= `${message} at ${sites()[0] ?? ""}`;
+        fail(message);
+      }
+      if (key !== "clean" && args.length > call.length) fail(`m.${key}() takes ${call.length} arguments, not ${args.length}`);
       return call(...args);
     };
   }
