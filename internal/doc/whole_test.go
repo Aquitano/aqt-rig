@@ -98,3 +98,13 @@ func TestWriteGitconfigRefusesAValueWithANUL(t *testing.T) {
 		t.Errorf("WriteGitconfig = %q, %v; want an error that names the key and not the value", out, err)
 	}
 }
+
+// npm's ini drops a key or a section named __proto__, so WriteINI refuses both.
+func TestWriteINIRefusesProto(t *testing.T) {
+	t.Parallel()
+	for _, desired := range []string{`{"__proto__": "v"}`, `{"__proto__": {"k": "v"}}`} {
+		if out, err := WriteINI(leavesOf(t, desired)); err == nil {
+			t.Errorf("WriteINI(%s) = %q; want an error", desired, out)
+		}
+	}
+}

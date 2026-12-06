@@ -179,10 +179,10 @@ func iniQuote(s string) (string, error) {
 }
 
 // iniKey writes a key so that npm reads it back, quoted when a line that starts with it could be
-// read as a [section]. npm ends a key at the first =, and reads a key that ends in [] as a list,
-// so such keys cannot be written.
+// read as a [section]. npm ends a key at the first =, reads a key that ends in [] as a list, and
+// drops a key or a section named __proto__, so such keys cannot be written.
 func iniKey(key string) (string, error) {
-	if key == "" || strings.ContainsAny(key, "=\r\n") || len(key) > 2 && strings.HasSuffix(key, "[]") {
+	if key == "" || key == "__proto__" || strings.ContainsAny(key, "=\r\n") || len(key) > 2 && strings.HasSuffix(key, "[]") {
 		return "", fmt.Errorf("%q: %w", key, errINIKey)
 	}
 	if iniPlain(key) && !strings.HasPrefix(key, "[") {
@@ -195,7 +195,7 @@ func iniKey(key string) (string, error) {
 // npm ends a key at the first = and reads a section's name whole, so a name may hold one. It
 // reads a dot in a name as a section inside a section, which this package does not write.
 func iniSectionName(name string) (string, error) {
-	if name == "" || strings.ContainsAny(name, "].\r\n") {
+	if name == "" || name == "__proto__" || strings.ContainsAny(name, "].\r\n") {
 		return "", fmt.Errorf("[%s]: %w", name, errINIKey)
 	}
 	if iniPlain(name) {
