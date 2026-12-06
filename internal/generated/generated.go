@@ -238,7 +238,7 @@ func Apply(env Env, files []File) []Outcome {
 
 // Released lists the files that have records but are not among files, or are among them in
 // another format: the plan no longer declares that file, so apply gives back what it wrote
-// there.
+// there. Records that hold only a mark are listed once their file is gone, so apply clears it.
 //
 // A record file that cannot be read is named in the error, and the files of every other record
 // file are listed beside it.
@@ -249,7 +249,7 @@ func Released(env Env, files []File) ([]File, error) {
 	}
 	var released []File
 	for _, records := range all {
-		if len(records.Records) == 0 && records.MovedTo == "" || slices.ContainsFunc(files, func(f File) bool {
+		if len(records.Records) == 0 && records.MovedTo == "" && !gone(env, records.Target) || slices.ContainsFunc(files, func(f File) bool {
 			return string(f.Format) == records.Format && (f.Target == records.Target || sameFile(env, f.Target, records.Target))
 		}) {
 			continue
@@ -257,6 +257,11 @@ func Released(env Env, files []File) ([]File, error) {
 		released = append(released, File{Target: records.Target, Format: config.FileFormat(records.Format)})
 	}
 	return released, err
+}
+
+func gone(env Env, target string) bool {
+	_, err := os.Lstat(config.ExpandHome(target, env.Home))
+	return links.Missing(err)
 }
 
 // decided is a file as the rule decided it, with what diff shows of it.
