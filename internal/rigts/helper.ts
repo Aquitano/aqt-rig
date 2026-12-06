@@ -67,14 +67,14 @@ export type DocValue =
   | Val<string>
   | Val<number>
   | Val<boolean>
-  | Secret<string>
+  | Secret<string | number | boolean>
   | null
   | readonly DocValue[]
   | { readonly [key: string]: DocValue };
 
 /** T, with a value of the machine allowed wherever T has a string, a number or a boolean. */
 export type Doc<T> = T extends string | number | boolean
-  ? Val<T> | (T extends string ? Secret<T> : never)
+  ? Val<T> | Secret<T>
   : T extends null
     ? null
     : T extends readonly (infer E)[]
@@ -93,7 +93,7 @@ export interface JsonFiles {}
 export interface TomlFiles {}
 
 /** A value of a file that holds only text, INI and git config. A number or a boolean is written as its text. */
-type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string>;
+type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string | number | boolean>;
 
 /** What a TOML file may hold: what JSON may, but null. A list, a list of tables included, is one value. */
 export type TomlValue = Scalar | readonly TomlValue[] | { readonly [key: string]: TomlValue };

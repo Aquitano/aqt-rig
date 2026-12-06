@@ -138,4 +138,7 @@ export function fine() {
   any.json("~/.claude/settings.json", { includeGitInstructions: lin.wsl, cleanupPeriodDays: vars.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: secret.NPM_AUTH_TOKEN, env: { TOKEN: secret.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } });
   any.json("~/.claude/settings.json", { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" });
   any.toml("~/.codex/config.toml", { model: 5 });
+  any.json("~/.x.json", { retries: secret.NPM_RETRIES, strict: secret.NPM_STRICT });
+  any.toml("~/.x.toml", { retries: secret.NPM_RETRIES, strict: [secret.NPM_STRICT] });
+  any.ini("~/.npmrc", { retries: secret.NPM_RETRIES, sec: { strict: secret.NPM_STRICT } });
 }
