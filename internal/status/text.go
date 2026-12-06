@@ -151,12 +151,17 @@ func (t text) waiting(w Waiting, noCommit bool) {
 	add(w.CopiedSkills, "in skills copied from other repos")
 	add(w.OutsideSkills, "outside skills")
 	add(w.OwnSkillsStaged, "in own skills with staged changes")
+	add(w.MarkedFilesStaged, "marked sync: true with staged changes")
 	if noCommit {
 		add(w.OwnSkillsNestedRepo, "in own skills that hold a git repository of their own")
 		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period")
+		add(w.MarkedFilesNestedRepo, "marked sync: true in a folder that holds a git repository of its own")
+		add(w.MarkedFilesQuiet, "marked sync: true and changed within the quiet period")
 	} else {
 		add(w.OwnSkillsNestedRepo, "in own skills that hold a git repository of their own, which sync commits once its .git is removed")
 		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period, the next sync after it commits them")
+		add(w.MarkedFilesNestedRepo, "marked sync: true in a folder that holds a git repository of its own, which sync commits once its .git is removed")
+		add(w.MarkedFilesQuiet, "marked sync: true and changed within the quiet period, the next sync after it commits them")
 	}
 	if n := len(w.OwnSkillsReady); n > 0 {
 		ready := names.List(w.OwnSkillsReady) + " ready"
@@ -198,7 +203,7 @@ func (t text) extensions(failed []ExtensionFailure) string {
 	return fmt.Sprintf("%s failed%s, %s; status --json says why", names.List(failedNames), after, t.ago(&failed[0].At))
 }
 
-func pick(first bool, a, b string) string {
+func pick[T any](first bool, a, b T) T {
 	if first {
 		return a
 	}
@@ -215,10 +220,7 @@ func (t text) apply(a Apply) string {
 	case ApplyFailed:
 		return fmt.Sprintf("failed, %s: %s", when, names.List(a.Failed))
 	case ApplyHeldBack:
-		if a.Stale != "" {
-			return fmt.Sprintf("held back, %s: %s", when, a.Stale)
-		}
-		return fmt.Sprintf("held back, %s: uncommitted changes in %s; the next sync catches up", when, names.List(inRepo(t.repoPath, a.HeldBack)))
+		return fmt.Sprintf("held back, %s: %s not as HEAD holds; the next sync catches up", when, names.List(inRepo(t.repoPath, a.HeldBack)))
 	case ApplyError:
 		return fmt.Sprintf("stopped, %s: %s", when, a.Error)
 	}
@@ -230,7 +232,7 @@ func (t text) files(f Files) {
 	case f.Error != "":
 		t.line("files", "unknown: "+f.Error)
 	case len(f.Differ) == 0:
-		t.line("files", "all generated files match their templates")
+		t.line("files", "all generated files hold what the profile wants")
 		return
 	}
 	var waiting, differ []string
@@ -243,7 +245,7 @@ func (t text) files(f Files) {
 	}
 	label := "files"
 	if len(differ) > 0 {
-		t.line(label, fmt.Sprintf("%d differ from their templates: %s", len(differ), names.List(differ)))
+		t.line(label, fmt.Sprintf("%d differ from what the profile wants: %s", len(differ), names.List(differ)))
 		t.more("aqt-rig diff shows how")
 		label = ""
 	}
@@ -378,8 +380,6 @@ func Brief(s Status, now time.Time) string {
 		return "aqt-rig: apply failed: " + names.List(s.Apply.Failed) + suffix
 	case s.Apply.State == ApplyError:
 		return "aqt-rig: apply stopped: " + s.Apply.Error + suffix
-	case s.Apply.State == ApplyHeldBack && s.Apply.Stale != "":
-		return "aqt-rig: " + s.Apply.Stale
 	}
 	if text := overdue(s, now); text != "" {
 		return text + suffix

@@ -51,7 +51,8 @@ func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error
 
 func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
 
-// repo writes a repo with the schema and a template that uses names, and returns its tools.
+// repo writes a repo with the schema, and a plan whose one text file reads names as vars, or as
+// secret when the schema marks them sensitive.
 func repo(t *testing.T, names ...string) (secrets.Tools, config.Plan) {
 	t.Helper()
 	for _, tool := range []string{"sops", "varlock"} {
@@ -64,13 +65,20 @@ func repo(t *testing.T, names ...string) (secrets.Tools, config.Plan) {
 	}
 	tools := secrets.Tools{Home: t.TempDir(), Repo: t.TempDir(), Getenv: os.Getenv, Environ: os.Environ()}
 	write(t, tools.Repo, secrets.Schema, schema)
-	var text strings.Builder
+	return tools, fileUsing(names...)
+}
+
+func fileUsing(names ...string) config.Plan {
+	parts := []config.Value{config.Text("")}
 	for _, name := range names {
-		text.WriteString("{{ " + name + " }}\n")
+		kind := config.RefVar
+		if name == "NPM_AUTH_TOKEN" || name == "TIMEOUT_MS" {
+			kind = config.RefSecret
+		}
+		parts = append(parts, config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: kind, Name: name}}, config.Text("\n"))
 	}
-	write(t, tools.Repo, "file.template", text.String())
-	plan := config.Plan{OS: config.Linux, Templates: []config.Template{{Target: "~/.file", Path: filepath.Join(tools.Repo, "file.template")}}}
-	return tools, plan
+	doc := config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: config.RefFmt, Parts: parts}}
+	return config.Plan{OS: config.Linux, Calls: []config.Call{{ID: "file:~/.file", Kind: config.FileCall, Target: "~/.file", Format: config.TextFile, Doc: doc}}}
 }
 
 func write(t *testing.T, dir, name, text string) {
@@ -80,44 +88,47 @@ func write(t *testing.T, dir, name, text string) {
 	}
 }
 
-func TestProfileVarsWinAndOnesTheSchemaDoesNotDeclareArePublic(t *testing.T) {
-	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "EDITOR", "GIT_EMAIL", "NPM_AUTH_TOKEN")
-	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=openpgp\nGIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=npm_fake\n")
+var facts = map[config.Fact]string{config.FactUser: "me"}
+
+// The plan's names are left out of Varlock's environment, so a shell and the timer read the same
+// values.
+func TestValuesComeFromTheFilesAndNotFromTheShell(t *testing.T) {
+	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "GIT_EMAIL", "NPM_AUTH_TOKEN")
+	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=ssh\nGIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=npm_fake\n")
 	tools.Environ = append(slices.Clone(tools.Environ), "GIT_EMAIL=from-the-shell@example.test")
-	plan.Vars = map[string]string{"GIT_SIGNING_FORMAT": "ssh", "EDITOR": "vim"}
-	m, err := values.Load(context.Background(), tools, plan, "me")
+	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{
-		"os": "linux", "user": "me", "GIT_SIGNING_FORMAT": "ssh", "EDITOR": "vim",
-		"GIT_EMAIL": "me@example.test", "NPM_AUTH_TOKEN": "npm_fake",
-	}
+	want := map[string]string{"GIT_SIGNING_FORMAT": "ssh", "GIT_EMAIL": "me@example.test", "NPM_AUTH_TOKEN": "npm_fake"}
 	if !reflect.DeepEqual(m.Variables, want) || len(m.Unavailable)+len(m.Problems) > 0 {
 		t.Errorf("variables %v, unavailable %v, problems %v", m.Variables, m.Unavailable, m.Problems)
 	}
 	if !slices.Equal(m.Sensitive, []string{"NPM_AUTH_TOKEN"}) || !slices.Equal(m.Hidden(), []string{"npm_fake"}) {
 		t.Errorf("sensitive %v, hidden %v", m.Sensitive, m.Hidden())
 	}
+	if known := m.Known(); known.Facts[config.FactUser] != "me" {
+		t.Errorf("facts %v", known.Facts)
+	}
 }
 
 func TestARequiredValueWithoutOneWaitsAndIsAskedFor(t *testing.T) {
 	tools, plan := repo(t, "GIT_EMAIL", "UNDECLARED")
-	m, err := values.Load(context.Background(), tools, plan, "me")
+	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(m.Unavailable, "GIT_EMAIL") || !slices.Equal(m.Problems, []string{"GIT_EMAIL is required and has no value"}) {
 		t.Errorf("unavailable %v, problems %v", m.Unavailable, m.Problems)
 	}
-	if got := m.Missing(nil); !slices.Equal(got, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}) {
-		t.Errorf("missing without templates %v", got)
+	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}) {
+		t.Errorf("missing without calls %v", got)
 	}
 	write(t, tools.Repo, secrets.File, `{"NPM_AUTH_TOKEN": "ENC[...]", "sops": {}}`)
-	if m, err = values.Load(context.Background(), tools, plan, "me"); err != nil {
+	if m, err = values.Load(context.Background(), tools, plan, facts); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.Missing(nil); !slices.Equal(got, []string{"GIT_EMAIL"}) {
+	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"GIT_EMAIL"}) {
 		t.Errorf("a name the shared file holds was asked for: %v", got)
 	}
 }
@@ -125,7 +136,7 @@ func TestARequiredValueWithoutOneWaitsAndIsAskedFor(t *testing.T) {
 func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
 	tools, plan := repo(t, "GIT_EMAIL", "NPM_AUTH_TOKEN")
 	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=ssh")
-	m, err := values.Load(context.Background(), tools, plan, "me")
+	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +149,7 @@ func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
 	if out.String() != "Your email for git commits\n" || !slices.Equal(p.secret, []string{"NPM_AUTH_TOKEN: "}) {
 		t.Errorf("descriptions %q, hidden prompts %v", out.String(), p.secret)
 	}
-	if m, err = values.Load(context.Background(), tools, plan, "me"); err != nil {
+	if m, err = values.Load(context.Background(), tools, plan, facts); err != nil {
 		t.Fatal(err)
 	}
 	if m.Variables["NPM_AUTH_TOKEN"] != typed || m.Variables["GIT_EMAIL"] != "me@example.test" || m.Variables["GIT_SIGNING_FORMAT"] != "ssh" {
@@ -153,7 +164,7 @@ func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
 
 func TestCancellingSavesNothing(t *testing.T) {
 	tools, plan := repo(t)
-	m, err := values.Load(context.Background(), tools, plan, "me")
+	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,9 +180,8 @@ func TestCancellingSavesNothing(t *testing.T) {
 func TestWithoutASchemaVarlockDoesNotRun(t *testing.T) {
 	repo := t.TempDir()
 	tools := secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}
-	m, err := values.Load(context.Background(), tools, config.Plan{OS: config.Mac, Vars: map[string]string{"EDITOR": "vim"}}, "me")
-	want := map[string]string{"os": "mac", "user": "me", "EDITOR": "vim"}
-	if err != nil || !reflect.DeepEqual(m.Variables, want) || len(m.Problems) > 0 {
+	m, err := values.Load(context.Background(), tools, fileUsing("EDITOR"), facts)
+	if err != nil || len(m.Variables) > 0 || len(m.Problems) > 0 {
 		t.Errorf("variables %v, problems %v: %v", m.Variables, m.Problems, err)
 	}
 }
@@ -187,7 +197,7 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 	tools, plan := repo(t, "TIMEOUT_MS", "PORT", "GIT_EMAIL")
 	write(t, tools.Repo, secrets.Schema, schema+"# @type=number(isInt=true, min=1)\nTIMEOUT_MS=\n# @sensitive=false @type=port\nPORT=\n")
 	write(t, tools.Repo, values.Local, "TIMEOUT_MS='abc'\nPORT='99999999'\nGIT_EMAIL=\n")
-	m, err := values.Load(context.Background(), tools, plan, "me")
+	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +209,7 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 	if !slices.Equal(m.Problems, want) {
 		t.Errorf("problems %q", m.Problems)
 	}
-	if got := m.Missing(nil); !slices.Equal(got, []string{"NPM_AUTH_TOKEN"}) {
+	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"NPM_AUTH_TOKEN"}) {
 		t.Errorf("asked for %v; an invalid value and a name .env.local sets are never asked for", got)
 	}
 	if hint := m.Hint([]string{"GIT_EMAIL", "TIMEOUT_MS"}); !strings.Contains(hint, "fix them in .env.local") {

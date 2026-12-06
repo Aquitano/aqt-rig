@@ -1,7 +1,6 @@
 package sync_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,9 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/status"
+	"github.com/Aquitano/aqt-rig/internal/validate"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // Each test is the scenario of sim/sim.py with the same name, and each check is one of its
@@ -206,21 +207,20 @@ func Test_s11_generated_files(t *testing.T) {
 	dev.writeHome("gitconfig", "[user]\n  name = me\n[credential]\n  helper = gh\n")
 	dev.apply()
 	if !dev.printed("settings.json: changed by an app, kept") || dev.setting("model") != "sonnet" {
-		t.Errorf("an app edit with an unchanged template is kept:\n%s", strings.Join(dev.lines, "\n"))
+		t.Errorf("an app edit with an unchanged declaration is kept:\n%s", strings.Join(dev.lines, "\n"))
 	}
-	pc.write(template, `{"model": "opus", "env": {"TIMEOUT": "600000", "NEW": "1"}, "theme": "dim"}`)
-	pc.write("common/gitconfig.template", "[user]\n  name = me\n[pull]\n  rebase = true\n")
+	pc.declare(`{"model": "opus", "env": {"TIMEOUT": "600000", "NEW": "1"}, "theme": "dim"}`, "[user]\n  name = me\n[pull]\n  rebase = true\n")
 	pc.commitAll("feat: settings")
 	pc.git("push", "-q", "origin", "main")
 	dev.sync()
 	env, _ := dev.setting("env").(map[string]any)
 	if !reflect.DeepEqual(env, map[string]any{"TIMEOUT": "600000", "NEW": "1"}) || dev.setting("model") != "sonnet" {
-		t.Errorf("template change arrives on a machine whose file an app edited: %s", dev.readHome("settings.json"))
+		t.Errorf("a changed declaration arrives on a machine whose file an app edited: %s", dev.readHome("settings.json"))
 	}
-	if dev.setting("theme") != "light" || !dev.printed("both changed theme") {
+	if dev.setting("theme") != "light" || !dev.printed("keeps the app's theme, changed outside aqt-rig and in the config") {
 		t.Errorf("a key both changed keeps the app value and is reported:\n%s", strings.Join(dev.lines, "\n"))
 	}
-	waiting := "gitconfig: changed outside aqt-rig, kept; a template update waits"
+	waiting := "gitconfig: changed outside aqt-rig, kept; an update waits"
 	if !dev.printed(waiting) || !strings.Contains(dev.readHome("gitconfig"), "credential") {
 		t.Errorf("a non-JSON file both changed is kept and reported as waiting:\n%s", strings.Join(dev.lines, "\n"))
 	}
@@ -231,7 +231,7 @@ func Test_s11_generated_files(t *testing.T) {
 	}
 	m.mac.sync()
 	if m.mac.setting("theme") != "dim" || !strings.Contains(m.mac.readHome("gitconfig"), "rebase") {
-		t.Error("a machine with untouched files just gets the new template")
+		t.Error("a machine with untouched files just gets the new content")
 	}
 }
 
@@ -408,17 +408,17 @@ func Test_s23_push_keeps_failing(t *testing.T) {
 	}
 }
 
-func Test_s24_draft_template(t *testing.T) {
+func Test_s24_draft_declaration(t *testing.T) {
 	pc := setup(t).pc
-	pc.writeAged(template, `{"model": "draft"}`, 0)
+	pc.declareAged(0, `{"model": "draft"}`, gitconfig)
 	pc.write(ownA, "own skill edit\n")
 	result := pc.sync()
-	if pc.setting("model") != "opus" || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, template) || !pc.printed("uncommitted") {
-		t.Errorf("a timer run does not render a template with uncommitted changes: %+v\n%s", result.Apply, strings.Join(pc.lines, "\n"))
+	if pc.setting("model") != "opus" || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, module) || !pc.printed("common/rig.ts differs from HEAD") {
+		t.Errorf("a timer run does not write a file whose declaration has uncommitted changes: %+v\n%s", result.Apply, strings.Join(pc.lines, "\n"))
 	}
 	pc.apply()
 	if pc.setting("model") != "draft" {
-		t.Error("a run from the terminal does render it")
+		t.Error("a run from the terminal does write it")
 	}
 }
 
@@ -426,8 +426,8 @@ func Test_s25_broken_live_json(t *testing.T) {
 	m := setup(t)
 	pc, mac := m.pc, m.mac
 	mac.writeHome("settings.json", `{"model":`)
-	pc.write(template, `{"model": "updated"}`)
-	pc.commitAll("feat: update template")
+	pc.declare(`{"model": "updated"}`, gitconfig)
+	pc.commitAll("feat: update settings")
 	pc.git("push", "-q", "origin", "main")
 	mac.sync()
 	if mac.readHome("settings.json") != `{"model":` || mac.state().Apply == nil || len(mac.state().Apply.Failed) == 0 {
@@ -436,17 +436,17 @@ func Test_s25_broken_live_json(t *testing.T) {
 	mac.writeHome("settings.json", settings)
 	again := mac.sync()
 	if again.Apply == nil || mac.setting("model") != "updated" {
-		t.Error("once the file is valid again the next run applies the template")
+		t.Error("once the file is valid again the next run writes the new content")
 	}
 }
 
 func Test_s26_json_types(t *testing.T) {
 	pc := setup(t).pc
-	pc.write(template, `{"value": 1}`)
+	pc.declare(`{"value": 1}`, gitconfig)
 	pc.commitAll("feat: value 1")
 	pc.sync()
 	pc.writeHome("settings.json", `{"value": true}`)
-	pc.write(template, `{"value": 2}`)
+	pc.declare(`{"value": 2}`, gitconfig)
 	pc.commitAll("feat: value 2")
 	pc.sync()
 	if pc.setting("value") != true {
@@ -477,15 +477,15 @@ func Test_s27_busy_index(t *testing.T) {
 func Test_s28_draft_config(t *testing.T) {
 	m := setup(t)
 	pc, mac := m.pc, m.mac
-	pc.writeAged("common/rig.ts", "export const common = module(import.meta, { install: [half written", 0)
-	mac.write(template, `{"model": "updated", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`)
+	pc.writeAged("rig.ts", "export default rig({ half written", 0)
+	mac.declare(`{"model": "updated", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`, gitconfig)
 	mac.commitAll("feat: model")
 	mac.git("push", "-q", "origin", "main")
 	result := pc.sync()
-	if pc.setting("model") != "opus" || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "common/rig.ts") {
+	if pc.setting("model") != "opus" || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "rig.ts") {
 		t.Errorf("while a config file is half edited, a timer run renders nothing: %+v", result.Apply)
 	}
-	pc.git("checkout", "--", "common/rig.ts")
+	pc.git("checkout", "--", "rig.ts")
 	again := pc.sync()
 	if again.Apply == nil || pc.setting("model") != "updated" {
 		t.Error("once the edit is gone, the next run catches up although nothing new arrived")
@@ -523,76 +523,443 @@ func Test_s29_local_only(t *testing.T) {
 	}
 }
 
-func Test_s31_local_lock(t *testing.T) {
-	w := twoModules(t)
+func Test_s31_local_build(t *testing.T) {
+	w := setup(t)
 	pc, mac, dev := w.pc, w.mac, w.devbox
 	dev.buildFails = true
-	system, _ := config.CurrentOS()
-	fresh := func(m *machine) bool {
-		status, err := config.CheckLock(m.repo)
-		return err == nil && status.State == config.LockFresh
+	if mac.setting("model") != "opus" {
+		t.Errorf("each machine runs rig.ts itself and applies: %v", mac.setting("model"))
 	}
-	linked := func(m *machine) bool {
-		_, err := os.Lstat(m.homeFile("a.conf"))
-		return err == nil
-	}
-	pc.sync()
-	mac.sync()
-	if !fresh(mac) || !mac.exists(config.LockFile) || !linked(mac) || len(mac.state().Apply.HeldBack) > 0 {
-		t.Errorf("a machine builds its own lock file and applies: %+v\n%s", mac.state().Apply, strings.Join(mac.lines, "\n"))
-	}
-	if tracked := pc.git("ls-files", "--", config.LockFile, "rig.lock.yaml"); tracked != "" {
-		t.Errorf("the lock file is never tracked: %s", tracked)
-	}
-
-	pc.write("rig.ts", "// profiles from pc\n\n\n\n// the end\n")
+	sonnet, haiku := strings.Replace(settings, "opus", "sonnet", 1), strings.Replace(settings, "opus", "haiku", 1)
+	pc.write("rig.ts", pc.read("rig.ts")+"// from pc\n")
 	pc.commitAll("feat: rig.ts on pc")
 	pc.git("push", "-q", "origin", "main")
-	mac.write("mods/b.ts", "export const b = 2;\n")
+	mac.declare(sonnet, gitconfig)
 	mac.commitAll("feat: module on mac")
 	result := mac.sync()
-	if result.State != state.SyncOK || !strings.Contains(mac.read("rig.ts"), "from pc") || !strings.Contains(mac.read("mods/b.ts"), "b = 2") {
+	if result.State != state.SyncOK || !strings.Contains(mac.read("rig.ts"), "from pc") {
 		t.Errorf("config edits on two machines merge with plain git: %s", reason(result))
 	}
-	if !fresh(mac) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
+	if result.Apply == nil || len(result.Apply.HeldBack) > 0 || mac.setting("model") != "sonnet" {
 		t.Errorf("the merged sources are built and applied: %+v", result.Apply)
 	}
 	mac.git("push", "-q", "origin", "main")
-	result = pc.sync()
-	if !fresh(pc) || pc.read(config.LockFile) != mac.read(config.LockFile) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
-		t.Errorf("the other machine takes the merge and builds the same lock file: %+v", result.Apply)
+	if result = pc.sync(); result.Apply == nil || pc.setting("model") != "sonnet" {
+		t.Errorf("the other machine takes the merge and applies it: %+v", result.Apply)
 	}
 
 	result = dev.sync()
-	want := ".rig/rig.lock.yaml is missing and could not be built here: could not run rig.ts: stopped after 3m0s"
-	if result.Apply == nil || result.Apply.Stale != want || !slices.Equal(result.Apply.HeldBack, []string{config.LockFile}) || linked(dev) || len(result.Apply.Failed) > 0 {
-		t.Errorf("a build that fails holds the apply back with the reason and applies nothing: %+v", result.Apply)
+	if result.State != state.SyncError || result.Reason == nil || result.Reason.Code != state.ReasonConfigInvalid || dev.setting("model") != "opus" {
+		t.Errorf("a rig.ts that does not build applies nothing and is a config that is not valid: %s", reason(result))
 	}
-	collected, err := status.Collect(context.Background(), status.Env{Home: dev.home, Repo: dev.repo, OS: system, Profile: "main", Getenv: os.Getenv, Now: time.Now, Brief: true})
-	if line := status.Brief(collected, time.Now()); err != nil || line != "aqt-rig: "+want {
-		t.Errorf("status --brief says why: %q %v", line, err)
-	}
-	if again := dev.sync(); again.Apply == nil || again.Apply.Stale != want {
-		t.Errorf("every sync tries the build again: %+v", again.Apply)
+	if again := dev.sync(); again.Reason == nil || again.Reason.Code != state.ReasonConfigInvalid {
+		t.Errorf("every sync runs rig.ts again: %s", reason(again))
 	}
 	dev.buildFails = false
-	if result := dev.sync(); !fresh(dev) || !linked(dev) || result.Apply == nil || len(result.Apply.HeldBack) > 0 {
-		t.Errorf("once the build succeeds, the next sync applies: %+v", result.Apply)
+	if result := dev.sync(); result.Apply == nil || dev.setting("model") != "sonnet" {
+		t.Errorf("once rig.ts builds, the next sync applies: %+v", result.Apply)
 	}
 
-	mac.sync()
-	mac.remove(config.LockFile)
-	if result := mac.sync(); result.Apply == nil || !fresh(mac) {
-		t.Errorf("a local lock file that is gone makes the next sync apply and build it: %+v", result.Apply)
-	}
-
-	stale := mac.read(config.LockFile)
-	mac.write("mods/b.ts", "export const b = 3; // half edited\n")
-	pc.write("rig.ts", "// profiles from pc again\n\n\n\n// the end\n")
+	mac.declare(haiku, gitconfig)
+	pc.write("rig.ts", pc.read("rig.ts")+"// from pc again\n")
 	pc.commitAll("feat: rig.ts on pc again")
 	pc.git("push", "-q", "origin", "main")
 	result = mac.sync()
-	if mac.read(config.LockFile) != stale || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "mods/b.ts") {
-		t.Errorf("an uncommitted edit of the TypeScript holds back without a build: %+v", result.Apply)
+	if result.Apply == nil || !slices.Contains(result.Apply.HeldBack, module) || mac.setting("model") != "sonnet" {
+		t.Errorf("an uncommitted edit of a file rig.ts loads holds the run back: %+v\n%s", result.Apply, strings.Join(mac.lines, "\n"))
+	}
+}
+
+const signingConfig = "[gpg]\n  format = ssh\n"
+
+// signingWorld is a world where pc declares ~/signing, which holds where GIT_SIGNING_FORMAT is
+// ssh, and pushes it. It returns mac, which has not pulled it yet.
+func signingWorld(t *testing.T, required string) *machine {
+	t.Helper()
+	w := setup(t)
+	pc := w.pc
+	pc.write(".env.schema", "# ---\n\n# @sensitive=false "+required+" @type=enum(ssh, gpg)\nGIT_SIGNING_FORMAT=\n")
+	pc.declare(settings, gitconfig, rigtest.File{Target: "~/signing", Text: []any{signingConfig}, When: &rigtest.Cond{Var: "GIT_SIGNING_FORMAT", Is: "ssh"}})
+	pc.commitAll("feat: ssh signing")
+	pc.git("push", "-q", "origin", "main")
+	return w.mac
+}
+
+func Test_s32_when_holds(t *testing.T) {
+	mac := signingWorld(t, "@optional")
+	mac.write(values.Local, "GIT_SIGNING_FORMAT=ssh\n")
+	result := mac.sync()
+	if result.Apply == nil || mac.readHome("signing") != signingConfig {
+		t.Errorf("a file whose condition holds here is written: %+v\n%s", result.Apply, strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s33_when_does_not_hold(t *testing.T) {
+	mac := signingWorld(t, "@optional")
+	mac.write(values.Local, "GIT_SIGNING_FORMAT=gpg\n")
+	result := mac.sync()
+	if _, err := os.Lstat(mac.homeFile("signing")); err == nil || result.Apply == nil || len(result.Apply.Failed) > 0 || !mac.printed("skipped, since") {
+		t.Errorf("a file whose condition does not hold here is skipped, and nothing fails: %+v\n%s", result.Apply, strings.Join(mac.lines, "\n"))
+	}
+	if again := mac.sync(); again.Apply != nil {
+		t.Errorf("a skipped file makes no later run apply again: %+v", again.Apply)
+	}
+}
+
+func Test_s34_when_undecided(t *testing.T) {
+	mac := signingWorld(t, "@required")
+	result := mac.sync()
+	if _, err := os.Lstat(mac.homeFile("signing")); err == nil || result.Apply == nil || len(result.Apply.Failed) > 0 || !mac.printed("waits for GIT_SIGNING_FORMAT") {
+		t.Errorf("a condition whose value this machine lacks waits for it: %+v\n%s", result.Apply, strings.Join(mac.lines, "\n"))
+	}
+	mac.write(values.Local, "GIT_SIGNING_FORMAT=ssh\n")
+	if again := mac.sync(); again.Apply == nil || mac.readHome("signing") != signingConfig {
+		t.Errorf("once the value is there, the next run writes the file although nothing new arrived: %+v\n%s", again.Apply, strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s35_when_optional_unset(t *testing.T) {
+	mac := signingWorld(t, "@optional")
+	result := mac.sync()
+	if _, err := os.Lstat(mac.homeFile("signing")); err == nil || result.Apply == nil || len(result.Apply.Failed) > 0 || !mac.printed("skipped, since") || mac.printed("waits for") {
+		t.Errorf("a condition on an optional value left unset does not hold, and nothing waits: %+v\n%s", result.Apply, strings.Join(mac.lines, "\n"))
+	}
+	if again := mac.sync(); again.Apply != nil {
+		t.Errorf("an unset optional value makes no later run apply again: %+v", again.Apply)
+	}
+}
+
+func Test_s36_when_after_step(t *testing.T) {
+	w := setup(t)
+	pc, mac := w.pc, w.mac
+	pc.write(".env.schema", "# ---\n\n# @sensitive=false @required @type=enum(ssh, gpg)\nGIT_SIGNING_FORMAT=\n")
+	declared := worldConfig(t, settings, gitconfig, rigtest.File{Target: "~/signing", Text: []any{signingConfig}, When: &rigtest.Cond{Var: "GIT_SIGNING_FORMAT", Is: "ssh"}})
+	declared.Modules[0].Install = append(declared.Modules[0].Install, rigtest.Step{
+		Name: "signing-format", Check: `grep -qs GIT_SIGNING_FORMAT "$DOTFILES/.env.local"`, Run: `echo GIT_SIGNING_FORMAT=ssh >> "$DOTFILES/.env.local"`,
+	})
+	files, _, err := rigtest.Files(declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.writeAged(module, string(files[module]), 2*quiet)
+	pc.commitAll("feat: a step writes how this machine signs")
+	pc.git("push", "-q", "origin", "main")
+	result := mac.sync()
+	if _, err := os.Lstat(mac.homeFile("signing")); err == nil || result.Apply == nil || !mac.printed("waits for GIT_SIGNING_FORMAT") {
+		t.Errorf("a condition whose value a step writes waits on the run that writes it: %+v\n%s", result.Apply, strings.Join(mac.lines, "\n"))
+	}
+	if again := mac.sync(); again.Apply == nil || mac.readHome("signing") != signingConfig || len(again.Apply.Waiting) > 0 {
+		t.Errorf("the next run reads the value the step wrote and holds: %+v\n%s", again.Apply, strings.Join(mac.lines, "\n"))
+	}
+}
+
+func (m *machine) declareTool(tool map[string]any) {
+	m.w.t.Helper()
+	m.declare(settings, gitconfig, rigtest.File{Target: "~/tool.json", JSON: tool})
+	m.commitAll("feat: tool settings")
+	m.git("push", "-q", "origin", "main")
+}
+
+func Test_s40_first_apply_keeps_app_keys(t *testing.T) {
+	m := setup(t)
+	pc, mac := m.pc, m.mac
+	mac.writeHome("tool.json", `{"app": {"window": 3}, "telemetry": false}`)
+	pc.declareTool(map[string]any{"telemetry": false, "editor": map[string]any{"tab": 2}})
+	mac.sync()
+	want := map[string]any{"app": map[string]any{"window": 3.0}, "telemetry": false, "editor": map[string]any{"tab": 2.0}}
+	if got := mac.homeJSON("tool.json"); !reflect.DeepEqual(got, want) {
+		t.Errorf("the first apply on a file that exists adds the profile's keys and touches nothing else: %v", got)
+	}
+	before := mac.readHome("tool.json")
+	mac.apply()
+	if mac.readHome("tool.json") != before || !mac.printed("tool.json: in step") {
+		t.Errorf("a second apply changes nothing:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s41_leaf_in_the_way(t *testing.T) {
+	m := setup(t)
+	pc, mac := m.pc, m.mac
+	mac.writeHome("tool.json", `{"app": 1, "model": "sonnet"}`)
+	pc.declareTool(map[string]any{"model": "opus", "added": 1})
+	mac.sync()
+	want := map[string]any{"app": 1.0, "model": "sonnet", "added": 1.0}
+	if got := mac.homeJSON("tool.json"); !reflect.DeepEqual(got, want) || !mac.printed("tool.json: keeps the file's own model") {
+		t.Errorf("a leaf the file holds with another value is kept and reported, the others are written: %v\n%s", got, strings.Join(mac.lines, "\n"))
+	}
+	before := mac.readHome("tool.json")
+	mac.apply()
+	if mac.readHome("tool.json") != before || !mac.printed("tool.json: keeps the file's own model") || mac.printed("wrote the other keys") {
+		t.Errorf("a second apply changes nothing and still reports the kept leaf:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s42_app_changes_owned_leaf(t *testing.T) {
+	m := setup(t)
+	pc, dev := m.pc, m.devbox
+	dev.writeHome("settings.json", `{"model": "opus", "env": {"TIMEOUT": "1"}, "theme": "dark", "app": "mine"}`)
+	pc.declare(`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dim"}`, gitconfig)
+	pc.commitAll("feat: dim theme")
+	pc.git("push", "-q", "origin", "main")
+	dev.sync()
+	env, _ := dev.setting("env").(map[string]any)
+	if env["TIMEOUT"] != "1" || dev.setting("theme") != "dim" || !dev.printed("settings.json: changed by an app, kept: env.TIMEOUT") {
+		t.Errorf("the app's change to a leaf aqt-rig wrote is kept and reported, the profile's change arrives: %s\n%s", dev.readHome("settings.json"), strings.Join(dev.lines, "\n"))
+	}
+	if dev.setting("app") != "mine" {
+		t.Error("the app's own key is never touched")
+	}
+}
+
+func Test_s43_removed_line(t *testing.T) {
+	m := setup(t)
+	pc, mac := m.pc, m.mac
+	mac.writeHome("settings.json", `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "light"}`)
+	pc.declare(`{"model": "opus", "env": {"TIMEOUT": "120000"}}`, gitconfig)
+	pc.commitAll("feat: no theme")
+	pc.git("push", "-q", "origin", "main")
+	pc.sync()
+	if _, ok := pc.homeJSON("settings.json")["theme"]; ok {
+		t.Errorf("a leaf the profile no longer sets is given back while it is as aqt-rig wrote it: removed, since nothing was there: %s", pc.readHome("settings.json"))
+	}
+	mac.sync()
+	if mac.setting("theme") != "light" || !mac.printed("settings.json: in step; kept theme, changed since aqt-rig wrote it") {
+		t.Errorf("one the app changed since is kept and reported, and is the app's from then on: %s\n%s", mac.readHome("settings.json"), strings.Join(mac.lines, "\n"))
+	}
+	mac.apply()
+	if mac.printed("theme") {
+		t.Errorf("a second apply still reports the app's theme:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s44_overwrite(t *testing.T) {
+	pc := setup(t).pc
+	pc.writeHome("settings.json", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "light", "app": "mine"}`)
+	pc.declare(`{"model": "opus", "env": {"TIMEOUT": "120000"}}`, gitconfig)
+	pc.apply()
+	if pc.setting("model") != "sonnet" {
+		t.Error("without --overwrite the app's values stay")
+	}
+	pc.applyWith(apply.Options{Overwrite: []string{"~/settings.json"}})
+	want := map[string]any{"model": "opus", "env": map[string]any{"TIMEOUT": "120000"}, "theme": "light", "app": "mine"}
+	if got := pc.homeJSON("settings.json"); !reflect.DeepEqual(got, want) {
+		t.Errorf("--overwrite takes the profile's value for every leaf it sets and touches no other key; a leaf the app changed after its line went is the app's: %v", got)
+	}
+}
+
+func Test_s45_overwrite_keeps_what_is_in_the_way(t *testing.T) {
+	pc := setup(t).pc
+	pc.writeHome("settings.json", `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": {"appPreference": 1}}`)
+	pc.applyWith(apply.Options{Overwrite: []string{"~/settings.json"}})
+	want := map[string]any{"appPreference": 1.0}
+	if got := pc.setting("theme"); !reflect.DeepEqual(got, want) || !pc.printed("settings.json: keeps what is in the way of theme; clear it by hand") {
+		t.Errorf("--overwrite never removes a leaf at another path: the app's object where the profile sets a leaf stays and is reported: %v\n%s", got, strings.Join(pc.lines, "\n"))
+	}
+}
+
+func Test_s46_deleted_file(t *testing.T) {
+	pc := setup(t).pc
+	if err := os.Remove(pc.homeFile("settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	pc.apply()
+	want := map[string]any{"model": "opus", "env": map[string]any{"TIMEOUT": "120000"}, "theme": "dark"}
+	if got := pc.homeJSON("settings.json"); !reflect.DeepEqual(got, want) || !pc.printed("settings.json: created") {
+		t.Errorf("a file aqt-rig wrote key by key that the owner deleted is created again from what the profile wants: %v\n%s", got, strings.Join(pc.lines, "\n"))
+	}
+}
+
+func Test_s49_created_file_goes(t *testing.T) {
+	m := setup(t)
+	pc, mac := m.pc, m.mac
+	mac.writeHome("other.json", `{"app": 1}`)
+	pc.declare(settings, gitconfig, rigtest.File{Target: "~/tool.json", JSON: map[string]any{"added": 1}}, rigtest.File{Target: "~/other.json", JSON: map[string]any{"added": 1}})
+	pc.commitAll("feat: tool settings")
+	pc.git("push", "-q", "origin", "main")
+	mac.sync()
+	if got := mac.homeJSON("tool.json"); !reflect.DeepEqual(got, map[string]any{"added": 1.0}) {
+		t.Fatalf("a file written key by key that did not exist is created: %v\n%s", got, strings.Join(mac.lines, "\n"))
+	}
+	pc.declare(settings, gitconfig)
+	pc.commitAll("feat: no tool settings")
+	pc.git("push", "-q", "origin", "main")
+	mac.sync()
+	if _, err := os.Lstat(filepath.Join(mac.home, "tool.json")); err == nil || !mac.printed("tool.json: gave back added, since the line that set it is gone; removed the file, which aqt-rig created") {
+		t.Errorf("a file aqt-rig created goes when every key it wrote is given back and nothing else is in it: %q\n%s", mac.readHome("tool.json"), strings.Join(mac.lines, "\n"))
+	}
+	if got := mac.homeJSON("other.json"); !reflect.DeepEqual(got, map[string]any{"app": 1.0}) {
+		t.Errorf("a file that existed before stays with what it held: %v", got)
+	}
+}
+
+func Test_s47_sync_gives_back(t *testing.T) {
+	m := setup(t)
+	pc, mac := m.pc, m.mac
+	mac.writeHome("tool.json", `{"app": 1, "cache": "~/mine"}`)
+	pc.declareTool(map[string]any{"cache": "~/new", "added": 1})
+	mac.sync()
+	want := map[string]any{"app": 1.0, "cache": "~/mine", "added": 1.0}
+	if got := mac.homeJSON("tool.json"); !reflect.DeepEqual(got, want) {
+		t.Errorf("an unattended sync writes what nothing holds and keeps a value in the way: %v", got)
+	}
+	pc.declare(settings, gitconfig)
+	pc.commitAll("feat: no tool settings")
+	pc.git("push", "-q", "origin", "main")
+	result := mac.sync()
+	want = map[string]any{"app": 1.0, "cache": "~/mine"}
+	if got := mac.homeJSON("tool.json"); !reflect.DeepEqual(got, want) || result.State != state.SyncOK || !mac.printed("tool.json: gave back added, since the line that set it is gone") {
+		t.Errorf("after a pull removed the lines, an unattended sync gives back: the key it added goes, the app's keys stay: %v, %s\n%s", got, reason(result), strings.Join(mac.lines, "\n"))
+	}
+	if _, ok, _ := state.Open(mac.home).Records("~/tool.json"); ok {
+		t.Error("and no record is left")
+	}
+}
+
+const toolDoc = "{\n  \"editor\": {\n    \"tab\": 2\n  },\n  \"theme\": \"dark\"\n}\n"
+
+// twowayWorld is a world where pc links ~/zshrc to common/zshrc, marked sync: true, and every
+// machine has synced it.
+func twowayWorld(t *testing.T) *world {
+	t.Helper()
+	w := setup(t)
+	pc := w.pc
+	pc.write("common/zshrc", "alias v1\n")
+	declared := worldConfig(t, settings, gitconfig)
+	declared.Modules[0].Link, declared.Modules[0].LinkSync = rigtest.Paths{{"~/zshrc", "zshrc"}}, true
+	files, _, err := rigtest.Files(declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.write(module, string(files[module]))
+	pc.commitAll("feat: files that travel")
+	pc.git("push", "-q", "origin", "main")
+	for _, m := range w.all() {
+		m.sync()
+	}
+	return w
+}
+
+func committedFile(result state.SyncResult, path string) bool {
+	return slices.ContainsFunc(result.Committed, func(c state.Commit) bool { return c.File == path })
+}
+
+func Test_s51_marked_link_travels(t *testing.T) {
+	w := twowayWorld(t)
+	pc, mac := w.pc, w.mac
+	pc.write("common/zshrc", "alias v2 from pc\n")
+	result := pc.sync()
+	if !committedFile(result, "common/zshrc") || result.Pushed == 0 || pc.git("log", "-1", "--format=%s") != "chore(files): sync common/zshrc from pc" {
+		t.Errorf("a change to a marked link's source is committed after the quiet period and pushed: %+v, %s\n%s", result.Committed, reason(result), strings.Join(pc.lines, "\n"))
+	}
+	mac.sync()
+	if got := mac.readHome("zshrc"); got != "alias v2 from pc\n" {
+		t.Errorf("and reaches the other machine through its link: %q", got)
+	}
+}
+
+func Test_s52_marked_link_quiet(t *testing.T) {
+	w := twowayWorld(t)
+	pc := w.pc
+	pc.writeAged("common/zshrc", "alias half typed\n", 0)
+	result := pc.sync()
+	waits := slices.Contains(result.Waiting, state.Waiting{Path: "common/zshrc", Why: state.WaitQuiet})
+	if committedFile(result, "common/zshrc") || !waits || result.Pushed != 0 {
+		t.Errorf("a marked file changed within the quiet period is not committed: %+v, %+v", result.Committed, result.Waiting)
+	}
+}
+
+// markedFolderWorld is a world where pc links ~/gitdir to the folder common/git, marked sync:
+// true, and, when inside is set, ~/tool.json to common/git/tool.json, marked too, and every
+// machine has synced it.
+func markedFolderWorld(t *testing.T, inside bool) *world {
+	t.Helper()
+	w := setup(t)
+	pc := w.pc
+	pc.write("common/git/tool.json", toolDoc)
+	pc.write("common/git/ignore", "*.log\n")
+	declared := worldConfig(t, settings, gitconfig)
+	declared.Modules[0].Link, declared.Modules[0].LinkSync = rigtest.Paths{{"~/gitdir", "git"}}, true
+	if inside {
+		declared.Modules[0].Link = append(declared.Modules[0].Link, [2]string{"~/tool.json", "git/tool.json"})
+	}
+	files, _, err := rigtest.Files(declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.write(module, string(files[module]))
+	pc.commitAll("feat: a marked folder")
+	pc.git("push", "-q", "origin", "main")
+	for _, m := range w.all() {
+		m.sync()
+	}
+	return w
+}
+
+func Test_s60_one_mark_per_path(t *testing.T) {
+	w := markedFolderWorld(t, true)
+	pc := w.pc
+	if problems := validate.Check(pc.repo); !slices.ContainsFunc(problems, func(p validate.Problem) bool {
+		return strings.Contains(p.String(), "link ~/tool.json: marks common/git/tool.json with sync: true, and link ~/gitdir")
+	}) {
+		t.Errorf("the build refuses a repo path under two marks: %v", problems)
+	}
+	pc.write("common/git/ignore", "*.log\n*.tmp\n")
+	result := pc.sync()
+	if committedFile(result, "common/git") || !slices.ContainsFunc(result.Waiting, func(w state.Waiting) bool { return w.Path == "common/git/ignore" }) || result.Pushed != 0 {
+		t.Errorf("a repo path under two marks is under neither, so sync commits nothing of it: %+v, %+v\n%s", result.Committed, result.Waiting, strings.Join(pc.lines, "\n"))
+	}
+}
+
+// A marked folder that holds a staged file with a change on top waits, and sync leaves the
+// index as the owner left it.
+func TestAMarkedFolderWithAStagedFileWaits(t *testing.T) {
+	w := markedFolderWorld(t, false)
+	pc := w.pc
+	pc.write("common/git/tool.json", strings.Replace(toolDoc, "dark", "staged", 1))
+	pc.git("add", "common/git/tool.json")
+	pc.write("common/git/tool.json", strings.Replace(toolDoc, "dark", "unfinished", 1))
+	pc.write("common/git/ignore", "*.log\n*.tmp\n")
+	index := pc.git("ls-files", "--stage")
+	head := pc.head()
+	result := pc.sync()
+	waits := slices.Contains(result.Waiting, state.Waiting{Path: "common/git/tool.json", Why: state.WaitStaged}) && slices.Contains(result.Waiting, state.Waiting{Path: "common/git/ignore", Why: state.WaitStaged})
+	if committedFile(result, "common/git") || !waits || pc.head() != head {
+		t.Errorf("a marked folder with a staged file waits and commits nothing: %+v, %+v", result.Committed, result.Waiting)
+	}
+	if got := pc.git("ls-files", "--stage"); got != index {
+		t.Errorf("and the index is as the owner left it:\n%s\nwant\n%s", got, index)
+	}
+}
+
+// A link marked sync: true around the skills folder would commit a copied skill, or a staged one
+// with the change on top, under the mark's guards, so it is refused and marks nothing.
+func TestAMarkAroundTheSkillsFolderCommitsNoSkill(t *testing.T) {
+	w := setup(t)
+	pc := w.pc
+	pc.write("common/agents/README.md", "agents\n")
+	declared := worldConfig(t, settings, gitconfig)
+	declared.Modules[0].Link, declared.Modules[0].LinkSync = rigtest.Paths{{"~/agentsdir", "agents"}}, true
+	files, _, err := rigtest.Files(declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.write(module, string(files[module]))
+	pc.commitAll("feat: a marked folder around the skills")
+	pc.git("push", "-q", "origin", "main")
+	pc.sync()
+	if problems := validate.Check(pc.repo); !slices.ContainsFunc(problems, func(p validate.Problem) bool {
+		return strings.Contains(p.String(), "marks common/agents with sync: true, and "+skills+" is a sync.commit folder")
+	}) {
+		t.Errorf("the build refuses a mark around a sync.commit folder: %v", problems)
+	}
+	pc.write("common/agents/README.md", "agents v2\n")
+	pc.write(skills+"/own-a/SKILL.md", "staged\n")
+	pc.git("add", skills+"/own-a/SKILL.md")
+	pc.write(skills+"/own-a/SKILL.md", "staged\nunfinished\n")
+	pc.write(skills+"/copied/SKILL.md", "a local edit of a copied skill\n")
+	head := pc.head()
+	result := pc.sync()
+	if len(result.Committed) > 0 || pc.head() != head {
+		t.Errorf("sync commits no skill under the mark's guards: %+v\n%s", result.Committed, strings.Join(pc.lines, "\n"))
 	}
 }

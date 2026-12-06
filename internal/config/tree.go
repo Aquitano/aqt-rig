@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/Aquitano/aqt-rig/internal/template"
 )
 
 // CommitFile is an entry of a commit's tree as git lists it: its slash path, its git mode, and
@@ -181,13 +179,4 @@ func (t tree) skillNames(dir string) []string {
 		}
 	}
 	return names
-}
-
-// template reads a template, and is false where only the listing is known.
-func (t tree) template(p string) (string, bool) {
-	if t.listed != nil {
-		return "", false
-	}
-	text, err := template.ReadFile(p)
-	return text, err == nil
 }

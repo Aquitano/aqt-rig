@@ -92,7 +92,7 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(run(0, "status", "--json")), &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.SchemaVersion != 1 || s.Sync.State != "ok" || s.Repo.Path != f.repo || len(s.Repo.Head) != 40 {
+	if s.SchemaVersion != 4 || s.Sync.State != "ok" || s.Repo.Path != f.repo || len(s.Repo.Head) != 40 {
 		t.Errorf("status --json: %+v", s)
 	}
 
@@ -205,7 +205,8 @@ func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 }
 
 // Without a remembered profile, sync chooses the default only when it applies, so profiles that
-// do not load, as with a rig.ts that does not build, stop only the apply.
+// do not load, as with a rig.ts that does not build, stop only the apply, which is the error the
+// run ends with.
 func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	f := setup(t)
 	if err := os.RemoveAll(f.repo); err != nil {
@@ -214,8 +215,8 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	f.expect(0, "new", f.repo)
 	f.writeIn(f.repo, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
 	f.committed()
-	out := f.expect(0, "--repo", f.repo, "sync")
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, ".rig/rig.lock.yaml is stale and could not be built here") {
+	out := f.expect(1, "--repo", f.repo, "sync")
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "rig.ts: does not build: could not run rig.ts: Error: not yet at rig.ts:1:7") {
 		t.Errorf("sync:\n%s%s", out, f.err.String())
 	}
 }
@@ -233,5 +234,25 @@ func TestSyncAppliesNoProfileWhenTheRememberedOneCannotBeRead(t *testing.T) {
 	out := f.expect(1, "--repo", f.repo, "sync") + f.err.String()
 	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "profile.local") || strings.Contains(out, "profile  ") {
 		t.Errorf("sync:\n%s", out)
+	}
+}
+
+// A file a call marks with sync: true that waits for its quiet period is counted as such, not as
+// a file of an own skill.
+func TestStatusNamesAMarkedFileThatWaitsForItsQuietPeriod(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/zshrc", "alias a=b\n")
+	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.link("~/.zshrc", "base/zshrc", { sync: true });
+}
+`)
+	f.expect(0, "--repo", f.repo, "validate")
+	f.committed()
+	f.write(f.repo, "base/zshrc", "alias a=c\n")
+	out := f.expect(0, "--repo", f.repo, "status")
+	if !strings.Contains(out, "1 file marked sync: true and changed within the quiet period") || strings.Contains(out, "own skills") {
+		t.Errorf("status:\n%s", out)
 	}
 }

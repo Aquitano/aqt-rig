@@ -66,7 +66,7 @@ func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	text, err := Helper(repo)
+	text, err := Helper(t.Context(), repo)
 	if err != nil || !strings.Contains(text, `export type SkillName = "review";`) {
 		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillName"):])
 	}

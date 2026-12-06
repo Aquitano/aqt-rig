@@ -41,7 +41,7 @@ func (g *globals) sendReport(ctx context.Context, sys *System, event report.Even
 // statusOf collects what status --json prints about the checkout repo.
 func statusOf(sys *System, repo string, remembered config.Machine) func(context.Context) ([]byte, error) {
 	return func(ctx context.Context) ([]byte, error) {
-		env, err := statusEnv(sys, repo, remembered, false)
+		env, err := statusEnv(ctx, sys, repo, remembered, false)
 		if err != nil {
 			return nil, err
 		}

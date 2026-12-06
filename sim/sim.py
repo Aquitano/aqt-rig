@@ -19,11 +19,19 @@ ROOT = Path(__file__).resolve().parent / "work"
 SCOPE = "skills"
 MANIFEST = "manifest.json"
 SOURCE = "rig.ts"
-# A module rig.ts imports, hashed into the lock file when it exists.
+# A module rig.ts imports.
 MODULE = "mods.ts"
-# The lock file each machine builds from the TypeScript, ignored by git: here a hash of the
-# source files.
-LOCK = ".rig/rig.lock.yaml"
+# The module whose m.json and m.text calls declare the generated files, modelled as JSON:
+# {"files": {target: content}, "when": {target: [NAME, literal, content]}, "steps": {NAME: value}},
+# where a file under "when" holds only on a machine whose NAME is literal, and each step, which
+# comes before the files, writes its NAME into .env.local when the machine has no value for it.
+# "links": {target: [NAME, literal, source]} declares a link target once, under m.when when NAME
+# is set.
+DECLARED = "common/rig.ts"
+SETTINGS = {"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark"}
+GITCONFIG = "[user]\n  name = me\n"
+# The machine's own values, which git ignores.
+LOCAL = ".env.local"
 QUIET = 600
 ENV = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 RESULTS: list[tuple[str, str, bool, str]] = []
@@ -110,9 +118,9 @@ def setup(name: str) -> dict[str, Machine]:
     for skill in ("own-a", "own-b", "copied"):
         pc.write(f"{SCOPE}/{skill}/SKILL.md", f"line1\nline2 {skill} v1\nline3\n")
     pc.write(MANIFEST, json.dumps(["copied"]))
-    pc.write("settings.template.json", json.dumps({"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark"}, indent=1))
-    pc.write("gitconfig.template", "[user]\n  name = me\n")
+    declare(pc)
     pc.write("zshrc", "alias v1\n")
+    pc.write(".gitignore", f"{LOCAL}\n")
     git(pc.repo, "add", "-A")
     git(pc.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "base")
     git(pc.repo, "push", "-q", "origin", "main")
@@ -123,6 +131,22 @@ def setup(name: str) -> dict[str, Machine]:
     return machines
 
 
+def declare(machine: Machine, settings: dict = SETTINGS, gitconfig: str = GITCONFIG, when: dict | None = None, age: int = QUIET * 2, steps: dict | None = None, links: dict | None = None, more: dict | None = None, synced: list | None = None) -> None:
+    """synced lists the sources of links marked sync: true."""
+    files = {"settings.json": json.dumps(settings, indent=1), "gitconfig": gitconfig, **{target: json.dumps(doc) for target, doc in (more or {}).items()}}
+    machine.write(DECLARED, json.dumps({"files": files, "when": when or {}, "steps": steps or {}, "links": links or {}, "synced": synced or []}, indent=1), age=age)
+
+
+def set_value(machine: Machine, name: str, value: str) -> None:
+    (machine.repo / LOCAL).write_text(f"{name}={value}\n", encoding="utf-8")
+
+
+def values(machine: Machine) -> dict[str, str]:
+    local = machine.repo / LOCAL
+    lines = local.read_text(encoding="utf-8").splitlines() if local.exists() else []
+    return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
 def manual_commit(machine: Machine, message: str) -> None:
     git(machine.repo, "add", "-A")
     git(machine.repo, "-c", "commit.gpgsign=false", "commit", "-qm", message)
@@ -130,29 +154,127 @@ def manual_commit(machine: Machine, message: str) -> None:
 
 # ---- apply -----------------------------------------------------------------
 
-GENERATED = {"settings.json": "settings.template.json", "gitconfig": "gitconfig.template"}
 # Everything apply reads to decide what a machine gets.
-INPUTS = {*GENERATED.values(), "rig.yaml", SOURCE, MODULE}
+INPUTS = {DECLARED, "rig.yaml", SOURCE, MODULE}
 MISSING = object()
+def declared_of(repo: Path) -> dict:
+    file = repo / DECLARED
+    return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
 
 
-def merge_keys(base, disk, new, path=""):
-    if isinstance(base, dict) and isinstance(disk, dict) and isinstance(new, dict):
-        merged, conflicts = {}, []
-        for key in dict.fromkeys([*disk, *new, *base]):
-            value, sub = merge_keys(base.get(key, MISSING), disk.get(key, MISSING), new.get(key, MISSING), f"{path}.{key}" if path else key)
-            conflicts += sub
-            if value is not MISSING:
-                merged[key] = value
-        return merged, conflicts
-    def eq(a, b) -> bool:
-        return (a is MISSING) == (b is MISSING) and (a is MISSING or canonical(a) == canonical(b))
+def leaves(value, path: tuple = ()) -> dict:
+    """The leaves of a value by the keys that lead to them: anything that is not an object."""
+    if not isinstance(value, dict):
+        return {path: value}
+    out: dict = {}
+    for key, child in value.items():
+        out.update(leaves(child, (*path, key)))
+    return out
 
-    if eq(disk, base):
-        return new, []
-    if eq(new, base) or eq(new, disk):
-        return disk, []
-    return disk, [path]
+
+def at(tree, path: tuple):
+    for key in path:
+        if not isinstance(tree, dict) or key not in tree:
+            return MISSING
+        tree = tree[key]
+    return tree
+
+
+def put(tree: dict, path: tuple, value) -> None:
+    """Sets a leaf, or removes it for MISSING with the objects the removal leaves empty."""
+    if value is MISSING:
+        if not isinstance(at(tree, path[:-1]), dict):
+            return
+        at(tree, path[:-1]).pop(path[-1], None)
+        for depth in range(len(path) - 1, 0, -1):
+            if at(tree, path[:depth]) == {}:
+                at(tree, path[: depth - 1]).pop(path[depth - 1])
+        return
+    for key in path[:-1]:
+        if not isinstance(tree.get(key), dict):
+            tree[key] = {}
+        tree = tree[key]
+    tree[path[-1]] = value
+
+
+def same_value(a, b) -> bool:
+    return (a is MISSING) == (b is MISSING) and (a is MISSING or canonical(a) == canonical(b))
+
+
+def in_the_way(tree, path: tuple) -> bool:
+    """Whether an object that holds anything stands at the path, or a value that is not an object on the way."""
+    for key in path:
+        if not isinstance(tree, dict):
+            return True
+        if key not in tree:
+            return False
+        tree = tree[key]
+    return isinstance(tree, dict) and tree != {}
+
+
+RELEASE = object()
+
+
+def decide_leaf(record: tuple | None, live, want, overwrite: bool) -> tuple:
+    """The undo rule of internal/engine for one leaf of a file, unattended. record is (before, base)
+    or None. Returns what to write (MISSING to remove, None for nothing), the record after (None
+    when dropped) and why a value is kept, or ""."""
+
+    same = same_value
+    if want is not RELEASE:
+        if same(live, want):
+            return None, (live, live) if record is None else (record[0], want), ""
+        if record is None:
+            if live is MISSING:
+                return want, (MISSING, want), ""
+            if overwrite:
+                return want, (live, want), ""
+            return None, None, "own"
+        before, base = record
+        if same(live, base):
+            return want, (before, want), ""
+        untouched = same(before, base)
+        kept = (live, live) if untouched else record
+        if same(want, base):
+            return (want, (kept[0], want), "") if overwrite else (None, record, "app")
+        if overwrite:
+            return want, (kept[0], want), ""
+        return None, record, "own" if untouched else "both"
+    before, base = record
+    if same(live, base):
+        return (None, None, "") if same(live, before) else (before, None, "")
+    if same(live, before) or same(before, base):
+        return None, None, ""
+    return None, None, "since"
+
+
+def decide(records: list, live: dict, desired: dict, overwrite: bool = False) -> tuple[dict, list, dict]:
+    """K. The undo rule of internal/engine, leaf by leaf, for every leaf the records or the profile
+    name; the app's other keys are never touched. records is a list of [path, before, base], with
+    a missing before or base for nothing. Returns the file after, the new records and the kept
+    leaves with why: "app" when the app changed what aqt-rig wrote, "own" when the file holds its
+    own value, "both" when the app and the profile changed it, "since" when the app changed a
+    leaf the profile no longer sets, which stays, and "way" when the app's keys are in the way of
+    the leaf, which even --overwrite never removes. Unattended, so no yes is given."""
+    after, kept = json.loads(json.dumps(live)), {}
+    held = {tuple(r["path"]): (r.get("before", MISSING), r.get("base", MISSING)) for r in records}
+    want = leaves(desired)
+    # Leaves no longer declared go first, so a leaf that becomes an object, or the reverse, finds its place free.
+    for path in [p for p in held if p not in want] + list(want):
+        if path in want and in_the_way(after, path):
+            kept[".".join(path)] = "way"
+            continue
+        write, record, why = decide_leaf(held.get(path), at(after, path), want.get(path, RELEASE), overwrite)
+        if write is not None:
+            put(after, path, write)
+        if record is None:
+            held.pop(path, None)
+        else:
+            held[path] = record
+        if why:
+            kept[".".join(path)] = why
+    saved = [{"path": list(path), **({} if before is MISSING else {"before": before}), **({} if base is MISSING else {"base": base})} for path, (before, base) in held.items()]
+    return after, saved, kept
 
 
 def canonical(value) -> str:
@@ -165,78 +287,129 @@ def builds(repo: Path) -> bool:
     return (repo / SOURCE).exists()
 
 
-def build_lock(machine: Machine) -> str:
-    """An unattended apply builds its own lock file; "" when it is fresh after."""
-    lock = machine.repo / LOCK
-    if lock.exists() and lock.read_text() == built_lock(machine.repo):
-        return ""
-    if (machine.home / "BUILD_FAILS").exists():
-        return f"{LOCK} could not be built here: rig.ts ran out of time"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    lock.write_text(built_lock(machine.repo))
-    return ""
-
-
-def apply(machine: Machine, unattended: bool = False) -> dict:
-    report: dict = {"generated": {}, "failed": []}
+def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> dict:
+    report: dict = {"generated": {}, "failed": [], "waiting": []}
     bases = dict(machine.state.get("bases", {}))
+    records = dict(machine.state.get("records", {}))
+    # The record of the file itself: a file written key by key that was absent before aqt-rig first wrote it.
+    created = set(machine.state.get("created", []))
     drafts = sorted(dirty_paths(machine) & INPUTS) if unattended else []
-    if unattended and builds(machine.repo) and not drafts:
-        unbuilt = build_lock(machine)
-        if unbuilt:
-            # Held back: nothing of the config applies from a lock file that is not fresh.
-            report["held"] = unbuilt
-            machine.save(applied_head=machine.head(), apply_failed=False, apply_pending=True)
-            return report
-    for target, template in GENERATED.items():
+    if builds(machine.repo) and not drafts and (machine.home / "BUILD_FAILS").exists():
+        # N. Every apply runs rig.ts. One that does not build applies nothing, and sync records it as a config that is not valid.
+        machine.save(applied_head=machine.head(), apply_failed=True)
+        raise RuntimeError("config-invalid: rig.ts does not build: it ran out of time")
+    declared = json.loads((machine.repo / DECLARED).read_text(encoding="utf-8"))
+    files = dict(declared["files"])
+    profile = (machine.home / "PROFILE").read_text().strip() if (machine.home / "PROFILE").exists() else ""
+    files.update({target: json.dumps(doc) for target, doc in declared.get("profiles", {}).get(profile, {}).items()})
+    listed = machine.repo / OPTIONAL
+    optional = listed.read_text(encoding="utf-8").split() if listed.exists() else []
+    # M. The values are read once, before the first call, and every condition is decided then, so a value a step writes decides it on the next run.
+    known = values(machine)
+    for name, value in declared.get("steps", {}).items():
+        if not drafts and name not in known:
+            set_value(machine, name, value)
+    for target, (name, literal, content) in declared["when"].items():
+        value = known.get(name)
+        if drafts:
+            files[target] = content
+        elif value is None and name in optional:
+            # M. A condition on an optional value left unset does not hold: no machine waits for a value it may leave out.
+            report["generated"][target] = f"skipped, since {name} is {literal} does not hold here"
+        elif value is None:
+            # M. A condition that needs a value this machine does not have waits, like a file that waits for values.
+            report["generated"][target] = f"waits for {name}"
+            report["waiting"].append(target)
+        elif value != literal:
+            # M. A file whose condition does not hold here is skipped, and nothing fails.
+            report["generated"][target] = f"skipped, since {name} is {literal} does not hold here"
+        else:
+            files[target] = content
+    # A file the plan no longer declares at all, by a removed line or another profile, is decided with nothing wanted: aqt-rig gives back what it wrote there.
+    released = {} if drafts else {target: "{}" for target in records if target not in files}
+    def settle(target: str, rendered: str) -> None:
         if drafts:
             report["generated"][target] = f"skipped, config has uncommitted changes: {', '.join(drafts)}"
-            continue
-        rendered = (machine.repo / template).read_text(encoding="utf-8")
+            return
         dest = machine.home / target
         disk = dest.read_text(encoding="utf-8") if dest.exists() else None
         base = bases.get(target)
-        is_json = target.endswith(".json")
-        same = (lambda a, b: canonical(json.loads(a)) == canonical(json.loads(b))) if is_json else (lambda a, b: a == b)
-        if is_json and disk is not None:
+        if target.endswith(".json"):
+            # K. A file written key by key: each leaf is decided on its own, so the app keeps its keys.
             try:
-                json.loads(disk)
+                live = json.loads(disk) if disk is not None else {}
             except json.JSONDecodeError as error:
-                # G. A half-written settings file is kept; the problem is recorded and retried.
+                # G. A file that does not parse is kept; the problem is recorded and retried.
                 report["generated"][target] = f"kept, not valid JSON: {error.msg}"
                 report["failed"].append(target)
-                continue
-        if disk is None or (base is not None and same(disk, base)):
-            if disk is None or not same(disk, rendered):
+                return
+            if disk is None and target in released:
+                records.pop(target, None)
+                return
+            if disk is None and not records.get(target):
+                created.add(target)
+            # A target that does not exist is created from what the profile wants, whatever the records say.
+            after, records[target], kept = decide(records.get(target, []), live, json.loads(rendered), target in overwrite or disk is None)
+            if not records[target]:
+                del records[target]
+                if target in created and after == {} and disk is not None and canonical(after) != canonical(live):
+                    # Every key aqt-rig wrote is given back and nothing else is in the file it created.
+                    created.discard(target)
+                    dest.unlink()
+                    report["generated"][target] = "removed"
+                    return
+                created.discard(target)
+            status = []
+            if disk is None or canonical(after) != canonical(live):
+                dest.write_text(json.dumps(after, indent=1), encoding="utf-8", newline="\n")
+                status.append("written")
+            if kept:
+                status.append("kept " + ", ".join(f"{path} ({why})" for path, why in kept.items()))
+            if status:
+                report["generated"][target] = "; ".join(status)
+            return
+        if disk is None or (base is not None and disk == base):
+            if disk is None or disk != rendered:
                 dest.write_text(rendered, encoding="utf-8", newline="\n")
                 report["generated"][target] = "written"
             bases[target] = rendered
-        elif same(disk, rendered):
+        elif disk == rendered:
             bases[target] = rendered
-        elif base is not None and same(rendered, base):
+        elif base is not None and rendered == base:
             report["generated"][target] = "app-edited, kept"
-        elif is_json and base is not None:
-            merged, conflicts = merge_keys(json.loads(base), json.loads(disk), json.loads(rendered))
-            dest.write_text(json.dumps(merged, indent=1), encoding="utf-8", newline="\n")
-            bases[target] = rendered
-            report["generated"][target] = f"merged, both changed: {conflicts}" if conflicts else "merged"
         else:
-            report["generated"][target] = "kept, template update waiting"
+            report["generated"][target] = "kept, update waiting"
+
+    # K. A target the profile declares as a link now: the record of the file it was is settled first, before the link is made.
+    for target in [t for t in released if t in declared.get("links", {})]:
+        settle(target, released.pop(target))
+    made = list(machine.state.get("made", []))
+    for target, (name, literal, source) in ({} if drafts else declared.get("links", {})).items():
+        # L. A profile declares a link target once; the build refuses a second m.link for it.
+        value = known.get(name) if name else literal
+        dest = machine.home / target
+        if value is None and name not in optional:
+            # L. A link whose condition cannot be decided waits, and a link made for it stays.
+            report["waiting"].append(target)
+        elif value == literal:
+            if not dest.is_symlink():
+                dest.symlink_to(machine.repo / source)
+            made = sorted(set(made) | {target})
+        else:
+            # L. A link whose condition does not hold is removed, as one the profile no longer declares.
+            if target in made and dest.is_symlink():
+                dest.unlink()
+            made = [t for t in made if t != target]
+    for target, rendered in {**files, **released}.items():
+        settle(target, rendered)
     links = sorted(p.name for p in (machine.repo / SCOPE).iterdir() if p.is_dir()) if (machine.repo / SCOPE).is_dir() else []
     if (machine.home / "FAIL_STEP").exists():
         report["failed"].append("step")
-    machine.save(bases=bases, links=links, applied_head=machine.head(), apply_failed=bool(report["failed"]), apply_pending=bool(drafts))
+    machine.save(bases=bases, records=records, created=sorted(created), links=links, made=made, applied_head=machine.head(), apply_failed=bool(report["failed"]), apply_pending=bool(drafts), apply_waiting=bool(report["waiting"]))
     return report
 
 
 # ---- sync ------------------------------------------------------------------
-
-
-def built_lock(repo: Path) -> str:
-    digest = hashlib.sha1((repo / SOURCE).read_bytes())
-    if (repo / MODULE).exists():
-        digest.update((repo / MODULE).read_bytes())
-    return "built from " + digest.hexdigest()[:12] + "\n"
 
 
 def dirty_paths(machine: Machine) -> set[str]:
@@ -252,6 +425,17 @@ def sync(machine: Machine) -> dict:
         result = {"state": "error", "committed": [], "waiting": [], "pushed": False, "held": 0, "applied": None, "why": " ".join(str(error).split())[:300]}
         machine.save(sync=result)
         return result
+
+
+def marks(declared: dict) -> list[str]:
+    """T. The repo paths links mark with sync: true. The build refuses a path inside another marked
+    path, so sync marks neither."""
+    listed = set(declared.get("synced", []))
+
+    def inside(a: str, b: str) -> bool:
+        return a.startswith(b + "/")
+
+    return sorted(path for path in listed if not any(inside(path, other) or inside(other, path) for other in listed))
 
 
 def run_sync(machine: Machine) -> dict:
@@ -276,16 +460,27 @@ def run_sync(machine: Machine) -> dict:
     if (git_dir / "MERGE_HEAD").exists() or (git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists():
         return stop("blocked", "a merge or rebase is in progress")
 
-    # 1. commit own skills that have been quiet
+    # 1. commit own skills and the repo files calls mark with sync: true that have been quiet
+    now = time.time()
+    declared = declared_of(repo)
+    marked = marks(declared)
+    quiet = {path: not (repo / path).exists() or now - (repo / path).stat().st_mtime >= QUIET for path in marked}
     manifest = set(json.loads((repo / MANIFEST).read_text())) if (repo / MANIFEST).exists() else set()
     changed: dict[str, list[str]] = {}
+    files_ready: list[str] = []
     for path in dirty_paths(machine):
         parts = path.split("/")
-        if parts[0] == SCOPE and len(parts) > 1:
+        owner = next((m for m in marked if path == m or path.startswith(m.rstrip("/") + "/")), None)
+        if owner is not None:
+            staged = out(repo, "diff", "--cached", "--name-only", "--", owner)
+            if quiet[owner] and not staged:
+                files_ready.append(owner)
+            else:
+                result["waiting"].append(path)
+        elif parts[0] == SCOPE and len(parts) > 1:
             changed.setdefault(parts[1], []).append(path)
         else:
             result["waiting"].append(path)
-    now = time.time()
     ready = []
     for skill, paths in sorted(changed.items()):
         folder = repo / SCOPE / skill
@@ -307,6 +502,12 @@ def run_sync(machine: Machine) -> dict:
         git(repo, "add", "-A", "--", *specs)
         git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", f"sync: skills from {machine.name}", "--", *specs)
         result["committed"] = ready
+    if machine.head():
+        # One commit per marked file, limited to it.
+        for path in sorted(set(files_ready)):
+            git(repo, "add", "-A", "--", path)
+            git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", f"sync: {path} from {machine.name}", "--", path)
+            result["committed"].append(path)
 
     # 2. fetch
     if not result["local_only"] and git(repo, "fetch", "-q", check=False).returncode != 0:
@@ -345,6 +546,8 @@ def run_sync(machine: Machine) -> dict:
 
         def own_skill(path: str) -> bool:
             parts = path.split("/")
+            if any(path == m or path.startswith(m.rstrip("/") + "/") for m in marked):
+                return True
             return parts[0] == SCOPE and len(parts) > 1 and parts[1] not in manifest_now
 
         if all(own_skill(p) for p in touched):
@@ -356,8 +559,7 @@ def run_sync(machine: Machine) -> dict:
             result["held"] = unpushed
 
     # 5. apply when the checkout moved or a step failed last time
-    lock_wanted = builds(repo) and machine.read(LOCK) != built_lock(repo)
-    if machine.state.get("applied_head") != machine.head() or machine.state.get("apply_failed") or machine.state.get("apply_pending") or lock_wanted:
+    if machine.state.get("applied_head") != machine.head() or machine.state.get("apply_failed") or machine.state.get("apply_pending") or machine.state.get("apply_waiting"):
         result["applied"] = apply(machine, unattended=True)
     machine.save(sync=result)
     return result
@@ -530,20 +732,19 @@ def s11_generated_files():
     settings.write_text(json.dumps(data))
     (dev.home / "gitconfig").write_text("[user]\n  name = me\n[credential]\n  helper = gh\n")
     report = apply(dev)
-    check("11 generated files", "an app edit with an unchanged template is kept", report["generated"].get("settings.json") == "app-edited, kept" and json.loads(settings.read_text())["model"] == "sonnet")
-    pc.write("settings.template.json", json.dumps({"model": "opus", "env": {"TIMEOUT": "600000", "NEW": "1"}, "theme": "dim"}, indent=1))
-    pc.write("gitconfig.template", "[user]\n  name = me\n[pull]\n  rebase = true\n")
+    check("11 generated files", "an app edit with an unchanged declaration is kept", "model (app)" in report["generated"].get("settings.json", "") and json.loads(settings.read_text())["model"] == "sonnet")
+    declare(pc, {"model": "opus", "env": {"TIMEOUT": "600000", "NEW": "1"}, "theme": "dim"}, "[user]\n  name = me\n[pull]\n  rebase = true\n")
     manual_commit(pc, "feat: settings")
     git(pc.repo, "push", "-q", "origin", "main")
     result = sync(dev)
     merged = json.loads(settings.read_text())
-    check("11 generated files", "template change arrives on a machine whose file an app edited", merged["env"] == {"TIMEOUT": "600000", "NEW": "1"} and merged["model"] == "sonnet")
-    check("11 generated files", "a key both changed keeps the app value and is reported", merged["theme"] == "light" and "theme" in str(result["applied"]["generated"]["settings.json"]))
-    check("11 generated files", "a non-JSON file both changed is kept and reported as waiting", result["applied"]["generated"].get("gitconfig") == "kept, template update waiting" and "credential" in (dev.home / "gitconfig").read_text())
+    check("11 generated files", "a changed declaration arrives on a machine whose file an app edited", merged["env"] == {"TIMEOUT": "600000", "NEW": "1"} and merged["model"] == "sonnet")
+    check("11 generated files", "a key both changed keeps the app value and is reported", merged["theme"] == "light" and "theme (both)" in str(result["applied"]["generated"]["settings.json"]))
+    check("11 generated files", "a non-JSON file both changed is kept and reported as waiting", result["applied"]["generated"].get("gitconfig") == "kept, update waiting" and "credential" in (dev.home / "gitconfig").read_text())
     again = apply(dev)
-    check("11 generated files", "a second apply changes nothing and still reports the waiting file", json.loads(settings.read_text()) == merged and again["generated"].get("gitconfig") == "kept, template update waiting")
+    check("11 generated files", "a second apply changes nothing and still reports the waiting file", json.loads(settings.read_text()) == merged and again["generated"].get("gitconfig") == "kept, update waiting")
     sync(m["mac"])
-    check("11 generated files", "a machine with untouched files just gets the new template", json.loads((m["mac"].home / "settings.json").read_text())["theme"] == "dim" and "rebase" in (m["mac"].home / "gitconfig").read_text())
+    check("11 generated files", "a machine with untouched files just gets the new content", json.loads((m["mac"].home / "settings.json").read_text())["theme"] == "dim" and "rebase" in (m["mac"].home / "gitconfig").read_text())
 
 
 def s12_apply_retry():
@@ -699,15 +900,15 @@ def s23_push_keeps_failing():
     check("23 push keeps failing", "a push that keeps failing is not recorded as ok", result["state"] == "push-failed")
 
 
-def s24_draft_template():
+def s24_draft_declaration():
     pc = setup("s24")["pc"]
-    pc.write("settings.template.json", json.dumps({"model": "draft"}), age=0)
+    declare(pc, {"model": "draft"}, age=0)
     pc.write("skills/own-a/SKILL.md", "own skill edit\n")
     result = sync(pc)
     live = json.loads((pc.home / "settings.json").read_text())["model"]
-    check("24 draft template", "a timer run does not render a template with uncommitted changes", live == "opus" and "uncommitted" in result["applied"]["generated"]["settings.json"])
+    check("24 draft declaration", "a timer run does not write a file whose declaration has uncommitted changes", live == "opus" and "uncommitted" in result["applied"]["generated"]["settings.json"])
     report = apply(pc)
-    check("24 draft template", "a run from the terminal does render it", json.loads((pc.home / "settings.json").read_text())["model"] == "draft", str(report["generated"]))
+    check("24 draft declaration", "a run from the terminal does write it", json.loads((pc.home / "settings.json").read_text())["model"] == "draft", str(report["generated"]))
 
 
 def s25_broken_live_json():
@@ -715,29 +916,29 @@ def s25_broken_live_json():
     pc, mac = m["pc"], m["mac"]
     live = mac.home / "settings.json"
     live.write_text('{"model":', encoding="utf-8")
-    pc.write("settings.template.json", json.dumps({"model": "updated"}))
-    manual_commit(pc, "feat: update template")
+    declare(pc, {"model": "updated"})
+    manual_commit(pc, "feat: update settings")
     git(pc.repo, "push", "-q", "origin", "main")
     sync(mac)
     check("25 broken live JSON", "a half-written settings file is kept and the failure is recorded", live.read_text() == '{"model":' and mac.state["apply_failed"])
     live.write_text(json.dumps({"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark"}))
     again = sync(mac)
-    check("25 broken live JSON", "once the file is valid again the next run applies the template", again["applied"] is not None and json.loads(live.read_text())["model"] == "updated")
+    check("25 broken live JSON", "once the file is valid again the next run writes the new content", again["applied"] is not None and json.loads(live.read_text())["model"] == "updated")
 
 
 def s26_json_types():
     pc = setup("s26")["pc"]
     target = pc.home / "settings.json"
-    pc.write("settings.template.json", '{"value": 1}')
+    declare(pc, {"value": 1})
     apply(pc)
     target.write_text('{"value": true}', encoding="utf-8")
-    pc.write("settings.template.json", '{"value": 2}')
+    declare(pc, {"value": 2})
     apply(pc)
     check("26 JSON types", "true and 1 are different values: the app's true survives", json.loads(target.read_text())["value"] is True)
 
 
 SCENARIOS += [s18_copied_commit_held, s19_ownership_changes_upstream, s20_staged_version_kept, s21_fresh_deletion_waits, s22_path_collision,
-              s23_push_keeps_failing, s24_draft_template, s25_broken_live_json, s26_json_types]
+              s23_push_keeps_failing, s24_draft_declaration, s25_broken_live_json, s26_json_types]
 
 
 def s27_busy_index():
@@ -757,7 +958,7 @@ def s28_draft_config():
     m = setup("s28")
     pc, mac = m["pc"], m["mac"]
     pc.write(MODULE, "export const half = module(", age=0)
-    mac.write("settings.template.json", json.dumps({"model": "updated", "env": {"TIMEOUT": "120000"}, "theme": "dark"}, indent=1))
+    declare(mac, {"model": "updated", "env": {"TIMEOUT": "120000"}, "theme": "dark"})
     manual_commit(mac, "feat: model")
     git(mac.repo, "push", "-q", "origin", "main")
     result = sync(pc)
@@ -800,10 +1001,10 @@ def s29_local_only():
 SCENARIOS += [s29_local_only]
 
 
-# ---- TypeScript, where each machine builds its own lock file ----------------------
+# ---- TypeScript, which each machine runs itself ------------------------------------------
 
 
-def s31_local_lock():
+def s31_local_build():
     machines = setup("s31")
     pc, mac, dev = machines["pc"], machines["mac"], machines["devbox"]
     (dev.home / "BUILD_FAILS").write_text("")
@@ -814,8 +1015,7 @@ def s31_local_lock():
     git(pc.repo, "push", "-q", "origin", "main")
     for machine in (pc, mac):
         sync(machine)
-    check("31 local lock", "a machine builds its own lock file and applies", mac.read(LOCK) == built_lock(mac.repo) and not mac.state.get("apply_pending"))
-    check("31 local lock", "the lock file is never tracked", out(pc.repo, "ls-files", LOCK, "rig.lock.yaml") == "")
+    check("31 local build", "each machine runs rig.ts itself and applies", mac.state.get("applied_head") == mac.head() and not mac.state.get("apply_pending"))
 
     pc.write(SOURCE, "profile line 1 from pc\n\n\n\nprofile line 5\n")
     manual_commit(pc, "feat: rig.ts on pc")
@@ -823,35 +1023,309 @@ def s31_local_lock():
     mac.write(MODULE, "module v2 from mac\n")
     manual_commit(mac, "feat: module on mac")
     result = sync(mac)
-    check("31 local lock", "config edits on two machines merge with plain git", result["state"] == "ok" and "from pc" in mac.read(SOURCE) and "from mac" in mac.read(MODULE), result["why"])
-    check("31 local lock", "the merged sources are built and applied", mac.read(LOCK) == built_lock(mac.repo) and result["applied"] is not None and "held" not in result["applied"])
+    check("31 local build", "config edits on two machines merge with plain git", result["state"] == "ok" and "from pc" in mac.read(SOURCE) and "from mac" in mac.read(MODULE), result["why"])
+    check("31 local build", "the merged sources are built and applied", result["applied"] is not None and mac.state.get("applied_head") == mac.head() and not mac.state.get("apply_pending"))
     git(mac.repo, "push", "-q", "origin", "main")
     result = sync(pc)
-    check("31 local lock", "the other machine takes the merge and builds the same lock file", pc.read(LOCK) == mac.read(LOCK) == built_lock(pc.repo) and "held" not in (result["applied"] or {}))
+    check("31 local build", "the other machine takes the merge and applies it", result["applied"] is not None and pc.state.get("applied_head") == pc.head())
 
     result = sync(dev)
-    check("31 local lock", "a build that fails holds the apply back with the reason and applies nothing", result["applied"] is not None and "could not be built" in result["applied"].get("held", "") and result["applied"]["generated"] == {} and dev.state.get("apply_pending"))
+    check("31 local build", "a rig.ts that does not build applies nothing, and sync records a config that is not valid", result["state"] == "error" and result["why"].startswith("config-invalid") and result["applied"] is None and dev.state.get("apply_failed"))
     again = sync(dev)
-    check("31 local lock", "every sync tries the build again", again["applied"] is not None and "held" in again["applied"])
+    check("31 local build", "every sync runs rig.ts again", again["state"] == "error" and again["why"].startswith("config-invalid"))
     (dev.home / "BUILD_FAILS").unlink()
-    sync(dev)
-    check("31 local lock", "once the build succeeds, the next sync applies", dev.read(LOCK) == built_lock(dev.repo) and not dev.state.get("apply_pending"))
+    result = sync(dev)
+    check("31 local build", "once rig.ts builds, the next sync applies", result["applied"] is not None and not dev.state.get("apply_failed"))
 
-    sync(mac)
-    (mac.repo / LOCK).unlink()
-    result = sync(mac)
-    check("31 local lock", "a local lock file that is gone makes the next sync apply and build it", result["applied"] is not None and mac.read(LOCK) == built_lock(mac.repo))
-
-    stale = mac.read(LOCK)
     mac.write(MODULE, "module v3 half edited\n")
     pc.write(SOURCE, "profile line 1 from pc again\n\n\n\nprofile line 5\n")
     manual_commit(pc, "feat: rig.ts on pc again")
     git(pc.repo, "push", "-q", "origin", "main")
     result = sync(mac)
-    check("31 local lock", "an uncommitted edit of the TypeScript holds back without a build", mac.read(LOCK) == stale and result["applied"] is not None and mac.state.get("apply_pending"))
+    check("31 local build", "an uncommitted edit of a file rig.ts loads holds the run back", result["applied"] is not None and mac.state.get("apply_pending"))
 
 
-SCENARIOS += [s31_local_lock]
+SCENARIOS += [s31_local_build]
+
+
+# ---- m.when: calls that hold only on a machine where a condition does ------------------------
+
+SIGNING_CONFIG = "[gpg]\n  format = ssh\n"
+SIGNING = {"signing": ["GIT_SIGNING_FORMAT", "ssh", SIGNING_CONFIG]}
+# The names .env.schema lets a machine leave unset.
+OPTIONAL = "optional-values"
+
+
+def signing_world(name: str, optional: bool = True) -> tuple[Machine, Machine]:
+    """pc declares a file that holds where GIT_SIGNING_FORMAT is ssh, and pushes it."""
+    m = setup(name)
+    pc, mac = m["pc"], m["mac"]
+    declare(pc, when=SIGNING)
+    pc.write(OPTIONAL, "GIT_SIGNING_FORMAT\n" if optional else "")
+    manual_commit(pc, "feat: ssh signing")
+    git(pc.repo, "push", "-q", "origin", "main")
+    return pc, mac
+
+
+def s32_when_holds():
+    _, mac = signing_world("s32")
+    set_value(mac, "GIT_SIGNING_FORMAT", "ssh")
+    result = sync(mac)
+    signing = mac.home / "signing"
+    check("32 when holds", "a file whose condition holds here is written", signing.exists() and signing.read_text() == SIGNING_CONFIG and result["applied"]["generated"].get("signing") == "written")
+
+
+def s33_when_does_not_hold():
+    _, mac = signing_world("s33")
+    set_value(mac, "GIT_SIGNING_FORMAT", "gpg")
+    result = sync(mac)
+    generated = result["applied"]["generated"]
+    check("33 when does not hold", "a file whose condition does not hold here is skipped, and nothing fails", not (mac.home / "signing").exists() and generated.get("signing", "").startswith("skipped") and not mac.state["apply_failed"], str(generated))
+    again = sync(mac)
+    check("33 when does not hold", "a skipped file makes no later run apply again", again["applied"] is None)
+
+
+def s34_when_undecided():
+    _, mac = signing_world("s34", optional=False)
+    result = sync(mac)
+    check("34 when undecided", "a condition whose value this machine lacks waits for it", not (mac.home / "signing").exists() and result["applied"]["generated"].get("signing") == "waits for GIT_SIGNING_FORMAT" and not mac.state["apply_failed"])
+    set_value(mac, "GIT_SIGNING_FORMAT", "ssh")
+    again = sync(mac)
+    check("34 when undecided", "once the value is there, the next run writes the file although nothing new arrived", again["applied"] is not None and (mac.home / "signing").exists())
+
+
+def s35_when_optional_unset():
+    _, mac = signing_world("s35")
+    result = sync(mac)
+    generated = result["applied"]["generated"]
+    check("35 when optional unset", "a condition on an optional value left unset does not hold, and nothing waits", not (mac.home / "signing").exists() and generated.get("signing", "").startswith("skipped") and not result["applied"]["waiting"], str(generated))
+    again = sync(mac)
+    check("35 when optional unset", "an unset optional value makes no later run apply again", again["applied"] is None)
+
+
+def s36_when_after_step():
+    m = setup("s36")
+    pc, mac = m["pc"], m["mac"]
+    declare(pc, when=SIGNING, steps={"GIT_SIGNING_FORMAT": "ssh"})
+    pc.write(OPTIONAL, "")
+    manual_commit(pc, "feat: a step writes how this machine signs")
+    git(pc.repo, "push", "-q", "origin", "main")
+    result = sync(mac)
+    signing = mac.home / "signing"
+    check("36 when after step", "a condition whose value a step writes waits on the run that writes it", not signing.exists() and result["applied"]["generated"].get("signing") == "waits for GIT_SIGNING_FORMAT")
+    again = sync(mac)
+    check("36 when after step", "the next run reads the value the step wrote and holds", signing.exists() and again["applied"]["generated"].get("signing") == "written" and not again["applied"]["waiting"])
+
+
+SCENARIOS += [s32_when_holds, s33_when_does_not_hold, s34_when_undecided, s35_when_optional_unset, s36_when_after_step]
+
+
+# ---- files written key by key: the profile owns the leaves it sets, the app keeps the rest ------
+
+
+def declare_tool(pc: Machine, tool: dict) -> None:
+    declare(pc, more={"tool.json": tool})
+    manual_commit(pc, "feat: tool settings")
+    git(pc.repo, "push", "-q", "origin", "main")
+
+
+def s40_first_apply_keeps_app_keys():
+    m = setup("s40")
+    pc, mac = m["pc"], m["mac"]
+    tool = mac.home / "tool.json"
+    tool.write_text(json.dumps({"app": {"window": 3}, "telemetry": False}), encoding="utf-8")
+    declare_tool(pc, {"telemetry": False, "editor": {"tab": 2}})
+    sync(mac)
+    check("40 first apply", "the first apply on a file that exists adds the profile's keys and touches nothing else", json.loads(tool.read_text()) == {"app": {"window": 3}, "telemetry": False, "editor": {"tab": 2}})
+    before = tool.read_text()
+    again = apply(mac)
+    check("40 first apply", "a second apply changes nothing", tool.read_text() == before and "tool.json" not in again["generated"])
+
+
+def s41_leaf_in_the_way():
+    m = setup("s41")
+    pc, mac = m["pc"], m["mac"]
+    tool = mac.home / "tool.json"
+    tool.write_text(json.dumps({"app": 1, "model": "sonnet"}), encoding="utf-8")
+    declare_tool(pc, {"model": "opus", "added": 1})
+    result = sync(mac)
+    check("41 leaf in the way", "a leaf the file holds with another value is kept and reported, the others are written", json.loads(tool.read_text()) == {"app": 1, "model": "sonnet", "added": 1} and "model (own)" in result["applied"]["generated"].get("tool.json", ""))
+    before = tool.read_text()
+    again = apply(mac)
+    check("41 leaf in the way", "a second apply changes nothing and still reports the kept leaf", tool.read_text() == before and again["generated"].get("tool.json") == "kept model (own)")
+
+
+def s42_app_changes_owned_leaf():
+    m = setup("s42")
+    pc, dev = m["pc"], m["devbox"]
+    settings = dev.home / "settings.json"
+    data = json.loads(settings.read_text())
+    data["env"]["TIMEOUT"] = "1"
+    data["app"] = "mine"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    declare(pc, {**SETTINGS, "theme": "dim"})
+    manual_commit(pc, "feat: dim theme")
+    git(pc.repo, "push", "-q", "origin", "main")
+    result = sync(dev)
+    after = json.loads(settings.read_text())
+    check("42 app changes owned leaf", "the app's change to a leaf aqt-rig wrote is kept and reported, the profile's change arrives", after["env"]["TIMEOUT"] == "1" and after["theme"] == "dim" and "env.TIMEOUT (app)" in result["applied"]["generated"].get("settings.json", ""))
+    check("42 app changes owned leaf", "the app's own key is never touched", after["app"] == "mine")
+
+
+def s43_removed_line():
+    m = setup("s43")
+    pc, mac = m["pc"], m["mac"]
+    edited = {**SETTINGS, "theme": "light"}
+    (mac.home / "settings.json").write_text(json.dumps(edited), encoding="utf-8")
+    declare(pc, {"model": "opus", "env": {"TIMEOUT": "120000"}})
+    manual_commit(pc, "feat: no theme")
+    git(pc.repo, "push", "-q", "origin", "main")
+    sync(pc)
+    check("43 removed line", "a leaf the profile no longer sets is given back while it is as aqt-rig wrote it: removed, since nothing was there", "theme" not in json.loads((pc.home / "settings.json").read_text()))
+    result = sync(mac)
+    check("43 removed line", "one the app changed since is kept and reported, and is the app's from then on", json.loads((mac.home / "settings.json").read_text())["theme"] == "light" and "theme (since)" in result["applied"]["generated"].get("settings.json", "") and "theme" not in str(mac.state.get("records", {})))
+
+
+def s44_overwrite():
+    pc = setup("s44")["pc"]
+    settings = pc.home / "settings.json"
+    settings.write_text(json.dumps({**SETTINGS, "model": "sonnet", "theme": "light", "app": "mine"}), encoding="utf-8")
+    declare(pc, {"model": "opus", "env": {"TIMEOUT": "120000"}})
+    apply(pc)
+    check("44 overwrite", "without --overwrite the app's values stay", json.loads(settings.read_text())["model"] == "sonnet")
+    apply(pc, overwrite=("settings.json",))
+    check("44 overwrite", "--overwrite takes the profile's value for every leaf it sets and touches no other key; a leaf the app changed after its line went is the app's", json.loads(settings.read_text()) == {"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "light", "app": "mine"})
+
+
+def s45_overwrite_keeps_what_is_in_the_way():
+    pc = setup("s45")["pc"]
+    settings = pc.home / "settings.json"
+    settings.write_text(json.dumps({**SETTINGS, "theme": {"appPreference": 1}}), encoding="utf-8")
+    result = apply(pc, overwrite=("settings.json",))
+    check("45 overwrite keeps what is in the way", "--overwrite never removes a leaf at another path: the app's object where the profile sets a leaf stays and is reported", json.loads(settings.read_text())["theme"] == {"appPreference": 1} and "theme (way)" in result["generated"].get("settings.json", ""))
+
+
+def s46_deleted_file():
+    pc = setup("s46")["pc"]
+    settings = pc.home / "settings.json"
+    settings.unlink()
+    result = apply(pc)
+    check("46 deleted file", "a file aqt-rig wrote key by key that the owner deleted is created again from what the profile wants", json.loads(settings.read_text()) == SETTINGS and result["generated"].get("settings.json") == "written")
+
+
+def s47_sync_gives_back():
+    m = setup("s47")
+    pc, mac = m["pc"], m["mac"]
+    tool = mac.home / "tool.json"
+    tool.write_text(json.dumps({"app": 1, "cache": "~/mine"}), encoding="utf-8")
+    declare_tool(pc, {"cache": "~/new", "added": 1})
+    sync(mac)
+    check("47 sync gives back", "an unattended sync writes what nothing holds and keeps a value in the way", json.loads(tool.read_text()) == {"app": 1, "cache": "~/mine", "added": 1})
+    declare(pc)
+    manual_commit(pc, "feat: no tool settings")
+    git(pc.repo, "push", "-q", "origin", "main")
+    result = sync(mac)
+    check("47 sync gives back", "after a pull removed the lines, an unattended sync gives back: the key it added goes, the app's keys stay", json.loads(tool.read_text()) == {"app": 1, "cache": "~/mine"} and result["state"] == "ok")
+    check("47 sync gives back", "and no record is left", "tool.json" not in mac.state.get("records", {}))
+
+
+def s48_profile_switch():
+    pc = setup("s48")["pc"]
+    work = pc.home / "work.json"
+    work.write_text(json.dumps({"app": True}), encoding="utf-8")
+    pc.write(DECLARED, json.dumps({**json.loads((pc.repo / DECLARED).read_text()), "profiles": {"work": {"work.json": {"proxy": "http://proxy"}}}}))
+    (pc.home / "PROFILE").write_text("work")
+    apply(pc)
+    check("48 profile switch", "the work profile writes its key beside the app's", json.loads(work.read_text()) == {"app": True, "proxy": "http://proxy"})
+    (pc.home / "PROFILE").write_text("home")
+    apply(pc)
+    check("48 profile switch", "a machine that takes another profile gives back what only the old one declared", json.loads(work.read_text()) == {"app": True} and "work.json" not in pc.state.get("records", {}))
+
+
+def s49_created_file_goes():
+    m = setup("s49")
+    pc, mac = m["pc"], m["mac"]
+    tool, other = mac.home / "tool.json", mac.home / "other.json"
+    other.write_text(json.dumps({"app": 1}), encoding="utf-8")
+    declare(pc, more={"tool.json": {"added": 1}, "other.json": {"added": 1}})
+    manual_commit(pc, "feat: tool settings")
+    git(pc.repo, "push", "-q", "origin", "main")
+    sync(mac)
+    check("49 created file goes", "a file written key by key that did not exist is created", json.loads(tool.read_text()) == {"added": 1})
+    declare(pc)
+    manual_commit(pc, "feat: no tool settings")
+    git(pc.repo, "push", "-q", "origin", "main")
+    result = sync(mac)
+    check("49 created file goes", "a file aqt-rig created goes when every key it wrote is given back and nothing else is in it", not tool.exists() and result["applied"]["generated"].get("tool.json") == "removed")
+    check("49 created file goes", "a file that existed before stays with what it held", json.loads(other.read_text()) == {"app": 1})
+
+
+def s50_target_changes_kind():
+    pc = setup("s50")["pc"]
+    tool = pc.home / "tool.json"
+    pc.write("tool", "tool\n")
+    declare(pc, more={"tool.json": {"added": 1}})
+    apply(pc)
+    check("50 target changes kind", "a file aqt-rig creates is there", json.loads(tool.read_text()) == {"added": 1})
+    declare(pc, links={"tool.json": ["", "", "tool"]})
+    apply(pc)
+    check("50 target changes kind", "a file the profile declares as a link now is given back before the link is made, and leaves no record", tool.is_symlink() and "tool.json" not in pc.state.get("records", {}))
+
+
+SCENARIOS += [s40_first_apply_keeps_app_keys, s41_leaf_in_the_way, s42_app_changes_owned_leaf, s43_removed_line, s44_overwrite, s45_overwrite_keeps_what_is_in_the_way, s46_deleted_file, s47_sync_gives_back, s48_profile_switch, s49_created_file_goes, s50_target_changes_kind]
+
+# ---- files that travel both ways: a link marked sync: true ------
+
+TOOL_DOC = {"editor": {"tab": 2}, "theme": "dark"}
+
+
+def twoway_world(name: str) -> dict[str, Machine]:
+    """pc declares ~/zshrc as a link marked sync: true, and every machine has synced it."""
+    m = setup(name)
+    pc = m["pc"]
+    declare(pc, links={"zshrc": ["", "", "zshrc"]}, synced=["zshrc"])
+    manual_commit(pc, "feat: files that travel")
+    git(pc.repo, "push", "-q", "origin", "main")
+    for machine in m.values():
+        sync(machine)
+    return m
+
+
+def s51_marked_link_travels():
+    m = twoway_world("s51")
+    pc, mac = m["pc"], m["mac"]
+    pc.write("zshrc", "alias v2 from pc\n")
+    result = sync(pc)
+    check("51 marked link travels", "a change to a marked link's source is committed after the quiet period and pushed", "zshrc" in result["committed"] and result["pushed"], result["why"])
+    sync(mac)
+    check("51 marked link travels", "and reaches the other machine through its link", (mac.home / "zshrc").read_text() == "alias v2 from pc\n")
+
+
+def s52_marked_link_quiet():
+    m = twoway_world("s52")
+    pc = m["pc"]
+    pc.write("zshrc", "alias half typed\n")
+    stamp = time.time()
+    os.utime(pc.repo / "zshrc", (stamp, stamp))
+    result = sync(pc)
+    check("52 marked link quiet", "a marked file changed within the quiet period is not committed", "zshrc" not in result["committed"] and "zshrc" in result["waiting"] and not result["pushed"])
+
+
+def s60_one_mark_per_path():
+    m = setup("s60")
+    pc = m["pc"]
+    pc.write("git/tool.json", json.dumps(TOOL_DOC, indent=1))
+    pc.write("git/ignore", "*.log\n")
+    declare(pc, links={"gitdir": ["", "", "git"], "tool.json": ["", "", "git/tool.json"]}, synced=["git", "git/tool.json"])
+    manual_commit(pc, "feat: a marked folder around a marked file")
+    git(pc.repo, "push", "-q", "origin", "main")
+    sync(pc)
+    pc.write("git/ignore", "*.log\n*.tmp\n")
+    result = sync(pc)
+    check("60 one mark per path", "a repo path under two marks is under neither, so sync commits nothing of it", "git" not in result["committed"] and "git/ignore" in result["waiting"] and not result["pushed"], json.dumps(result["committed"]))
+
+
+SCENARIOS += [s51_marked_link_travels, s52_marked_link_quiet, s60_one_mark_per_path]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

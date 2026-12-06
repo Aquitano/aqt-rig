@@ -12,8 +12,8 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is part
-// of neither rig.ts nor the lock file.
+// MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is no part
+// of what rig.ts builds.
 const MachinesFile = "machines.yaml"
 
 // ErrUnknownProfile is a profile a machine should use that the repo does not declare.

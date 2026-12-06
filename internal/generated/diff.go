@@ -6,11 +6,12 @@ import (
 
 	"github.com/aymanbagabas/go-udiff"
 
+	"github.com/Aquitano/aqt-rig/internal/doc"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/links"
-	"github.com/Aquitano/aqt-rig/internal/template"
 )
 
-// Difference is how a generated file compares to its template.
+// Difference is how a generated file compares to what its parts want.
 type Difference int
 
 const (
@@ -24,19 +25,40 @@ const (
 	Obstructed
 )
 
-// Comparison is one file's difference. Diff is empty when the file holds a sensitive value.
+// Comparison is one file's difference. A text file has a Diff, which is empty when the file holds
+// a sensitive value; a file written key by key has Leaves.
 type Comparison struct {
 	File
 	Difference Difference
 	Diff       string
 	Hidden     bool
+	Leaves     []Leaf
 	Missing    []string
 	// Found is what is in the way, for Obstructed.
 	Found links.Found
 	Err   error
 }
 
-// Compare shows how each live file differs from its template now. It writes nothing.
+// Leaf is an address of a file that apply would write, give back or keep: a leaf of a file
+// written key by key, or the content of a text file, whose path is empty.
+type Leaf struct {
+	Path doc.Path
+	// Want is what the parts want and Holds what the file holds, each nil for nothing. Hidden
+	// says that either may be sensitive, so neither may be shown.
+	Want, Holds *doc.Value
+	Hidden      bool
+	// Outcome is what apply does there. A value given back is never shown: it is a value of the
+	// records, and Why says why the plan no longer declares it.
+	Outcome engine.Outcome
+	Blocked bool
+	Why     Why
+	// Recorded says aqt-rig holds a record for the leaf.
+	Recorded bool
+}
+
+// Compare shows how each live file differs from what its parts want now, and what apply would
+// give back. A file no part of which holds here and that has no records is no difference. It
+// writes nothing.
 func Compare(env Env, files []File, hidden []string) []Comparison {
 	comparisons := make([]Comparison, 0, len(files))
 	for _, file := range files {
@@ -47,51 +69,91 @@ func Compare(env Env, files []File, hidden []string) []Comparison {
 
 func compare(env Env, file File, hidden []string) Comparison {
 	c := Comparison{File: file}
-	text, err := template.ReadFile(file.Template)
-	if err != nil {
-		c.Difference, c.Err = CannotRender, err
+	d := decideFile(env, file, false)
+	switch d.State {
+	case InTheWay:
+		c.Difference, c.Found, c.Missing = Obstructed, d.Found, d.Missing
 		return c
+	case NeedsValues:
+		c.Difference, c.Missing = WaitsForValues, d.Missing
+		return c
+	case BrokenLive, Unreadable:
+		c.Difference, c.Err = CannotRead, d.Err
+		return c
+	case BrokenRendering:
+		c.Difference, c.Err = CannotRender, d.Err
+		return c
+	case Created, InStep, Updated, GaveBack, AppEdited, KeptLeaves, Waiting, Overwritten, Raced, NotApplied:
 	}
-	rendered, missing, err := template.Render(text, env.Variables, env.Unavailable)
-	if err != nil {
-		c.Difference, c.Err = CannotRender, err
-		return c
-	}
-	path, found, blocked := inspect(env, file)
-	switch {
-	case blocked:
-		c.Difference, c.Found, c.Missing = Obstructed, found, missing
-		return c
-	case len(missing) > 0:
-		c.Difference, c.Missing = WaitsForValues, missing
-		return c
-	}
-	live, hasLive, err := readLive(env, path, found)
-	switch {
-	case err != nil:
-		c.Difference, c.Err = CannotRead, err
-		return c
-	case !hasLive:
+	if !d.hasLive && !d.rendering.None {
 		c.Difference = NotGenerated
 		return c
-	case sameContent(strings.HasSuffix(file.Target, ".json"), live, rendered):
+	}
+	c.Leaves = d.leaves(hidden)
+	if len(c.Leaves) == 0 {
 		return c
 	}
 	c.Difference = Differs
-	// The live file may hold an old value that no current value matches, so a template that
-	// uses a sensitive value, now or in the rendering the base keeps, hides the whole diff too.
-	if holdsAny(hidden, live, rendered) || usesSecret(env, text) || env.Store.BaseHeldSecret(file.Name) {
+	if _, keyWise := file.Format.KeyWise(); keyWise || !slices.ContainsFunc(c.Leaves, func(l Leaf) bool { return l.Outcome != engine.GaveBack }) {
+		return c
+	}
+	// A text file shows a diff of its content. The live file may hold an old value that no
+	// current value matches, so a file that uses a sensitive value, now or in what the records
+	// remember, hides the whole diff too.
+	c.Leaves = nil
+	path, found, _ := inspect(env, file)
+	content, _, err := readLive(env, path, found)
+	content = normalizeNewlines(content)
+	if err != nil || holdsAny(hidden, content, d.rendering.Text) || d.rendering.Secret || d.marked {
 		c.Hidden = true
 		return c
 	}
-	c.Diff = udiff.Unified("current", "new", live, rendered)
+	c.Diff = udiff.Unified("current", "new", content, d.rendering.Text)
 	return c
 }
 
-func usesSecret(env Env, text string) bool {
-	return slices.ContainsFunc(template.Names(text), func(name string) bool {
-		return slices.Contains(env.Secrets, name)
-	})
+// leaves are the addresses apply would write, give back or keep.
+func (d decided) leaves(hidden []string) []Leaf {
+	var out []Leaf
+	for _, x := range d.decisions {
+		switch x.Outcome {
+		case engine.Wrote, engine.GaveBack, engine.InTheWay, engine.ChangedOutside, engine.Conflict:
+		case engine.FoundAsDeclared, engine.Settled, engine.Released, engine.ChangedSince, engine.Waiting, engine.Failed, engine.Raced:
+			continue
+		}
+		m := d.meta[x.Key]
+		l := Leaf{Path: m.path, Outcome: x.Outcome, Blocked: x.Blocked, Why: m.why, Recorded: x.Record != nil}
+		if want, ok := x.Want.Declared(); ok {
+			l.Want = want
+			if d.tree != nil {
+				l.Holds = doc.Lookup(d.format, d.tree, m.path)
+			}
+			l.Hidden = d.marked || slices.ContainsFunc(d.rendering.SecretLeaves, func(secret doc.Path) bool { return doc.Overlaps(d.format, secret, m.path) }) ||
+				holdsAny(hidden, append(texts(l.Want), texts(l.Holds)...)...)
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// texts lists the decoded text in a value at any depth, every key included, since JSON text
+// escapes a newline or a quote that a hidden value holds.
+func texts(v *doc.Value) []string {
+	if v == nil {
+		return nil
+	}
+	out := []string{v.Text}
+	// diff prints a leaf as JSON, so a hidden value may also match that text as a whole.
+	if printed, err := v.MarshalJSON(); err == nil {
+		out = append(out, string(printed))
+	}
+	for _, item := range v.Items {
+		out = append(out, texts(item)...)
+	}
+	for _, m := range v.Members {
+		out = append(append(out, m.Key), texts(m.Value)...)
+	}
+	return out
 }
 
 // holdsAny says whether any of the texts contains one of the hidden values.
@@ -99,16 +161,4 @@ func holdsAny(hidden []string, texts ...string) bool {
 	return slices.ContainsFunc(hidden, func(value string) bool {
 		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, value) })
 	})
-}
-
-func sameContent(isJSON bool, a, b string) bool {
-	if !isJSON {
-		return a == b
-	}
-	va, errA := parseJSON(a)
-	vb, errB := parseJSON(b)
-	if errA != nil || errB != nil {
-		return a == b
-	}
-	return equal(va, vb)
 }

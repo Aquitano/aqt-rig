@@ -36,8 +36,7 @@ func TestNewOffersOnePasswordWithoutStoringCredentials(t *testing.T) {
 	}
 	f.expect(0, "new", f.dir, "--secrets=1password", "--onepassword-probe", sampleReference, "--yes")
 	schema := mustRead(t, filepath.Join(f.dir, secrets.Schema))
-	lock, err := config.CheckLock(f.dir)
-	if !strings.Contains(schema, sampleReference) || !strings.Contains(schema, "OP_SERVICE_ACCOUNT_TOKEN=\n") || strings.Contains(schema, "sops -d") || err != nil || lock.State != config.LockFresh {
+	if !strings.Contains(schema, sampleReference) || !strings.Contains(schema, "OP_SERVICE_ACCOUNT_TOKEN=\n") || strings.Contains(schema, "sops -d") || !exists(f.dir, ".rig/aqt-rig.ts") {
 		t.Error("new did not produce a ready-to-connect 1Password preset")
 	}
 }
@@ -91,7 +90,7 @@ func TestInitConnectsAndTheScheduledRunChecksAccessSeparately(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.repo, secrets.Schema, provider.Header()+"# @sensitive\nAPI_TOKEN=op(\""+sampleReference+"\")\n")
-	f.write(f.repo, "base/gitconfig.template", "value={{ API_TOKEN }}\nbootstrap={{ OP_SERVICE_ACCOUNT_TOKEN|not available }}\n")
+	f.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"value=", rigtest.Secret("API_TOKEN"), "\n"}})
 	f.committed()
 	f.machine = newFakeMachine()
 	answers := &setupAnswers{token: "fixture-connect"}
@@ -121,7 +120,7 @@ func TestInitConnectsAndTheScheduledRunChecksAccessSeparately(t *testing.T) {
 	if !strings.Contains(out, "scheduled access is checked on the next timer run") || strings.Contains(out, "fixture-connect") || strings.Contains(out, "fixture-probe") {
 		t.Fatalf("init leaked a credential or claimed scheduler success: %s", out)
 	}
-	if got := mustRead(t, filepath.Join(f.home, ".gitconfig")); got != "value=fixture-render\nbootstrap=not available\n" {
+	if got := mustRead(t, filepath.Join(f.home, ".gitconfig")); got != "value=fixture-render\n" {
 		t.Error("apply failed to render the provider value without the bootstrap token")
 	}
 	f.expect(0, "--repo", f.repo, "init", "--no-timer")
@@ -226,8 +225,7 @@ func greetingRepo(t *testing.T) *fixture {
 	t.Helper()
 	f := setup(t)
 	f.write(f.repo, secrets.Schema, "# @sensitive=false\nGREETING=\n")
-	f.setModule(rigtest.Module{Dir: "base", Generate: rigtest.Paths{{"~/.greeting", "greeting.template"}}, Link: rigtest.Paths{{"~/.toolrc", "toolrc"}}})
-	f.write(f.repo, "base/greeting.template", "{{ GREETING }}\n")
+	f.setModule(rigtest.Module{Dir: "base", Files: []rigtest.File{{Target: "~/.greeting", Text: []any{rigtest.Var("GREETING"), "\n"}}}, Link: rigtest.Paths{{"~/.toolrc", "toolrc"}}})
 	f.write(f.repo, "base/toolrc", "tool\n")
 	f.committed()
 	return f

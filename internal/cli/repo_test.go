@@ -109,7 +109,7 @@ func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
 	system, _ := config.CurrentOS()
 	other := map[config.OS]config.OS{config.Linux: config.Mac, config.Mac: config.Windows, config.Windows: config.Linux}[system]
 	f.setProfiles(map[string]rigtest.Profile{
-		"main": {OS: system, Use: []string{"base"}, Vars: map[string]any{"REGISTRY": "registry.example.test"}},
+		"main": {OS: system, Use: []string{"base"}},
 		"work": {OS: system, Use: []string{"base", "work"}},
 		"away": {OS: other, Use: []string{"base"}},
 	}, nil)

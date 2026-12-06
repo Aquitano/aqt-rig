@@ -48,15 +48,14 @@ type SkillAgent struct {
 // Path is the agent's skills folder in the home folder.
 func (a SkillAgent) Path(home string) string { return ExpandHome(a.Dir, home) }
 
-// LoadSkills reads the skills block. Unlike LoadProfiles it does not fail on a stale lock file,
-// so a run that holds back still links skills from the last build.
+// LoadSkills reads the skills block. Unlike LoadProfiles it does not fail on a problem of a
+// profile, so a run that holds back still links skills.
 func LoadSkills(repo string) (Skills, error) {
 	var ignored Errors
 	profiles := readProfiles(repo, tree{repo: repo}, &ignored)
 	var list Errors
 	for _, e := range ignored {
-		lockProblem := e.Path == filepath.Join(repo, filepath.FromSlash(LockFile)) && !strings.HasPrefix(e.Message, "is stale")
-		if lockProblem || e.Path == filepath.Join(repo, rigFile) || slices.Contains(profiles.skillProblems, e) {
+		if !profiles.built || e.Path == filepath.Join(repo, rigFile) || slices.Contains(profiles.skillProblems, e) {
 			list = append(list, e)
 		}
 	}
@@ -66,8 +65,6 @@ func LoadSkills(repo string) (Skills, error) {
 	}
 	return profiles.Skills, nil
 }
-
-var skillKeys = []string{"source", "agents", "requires"}
 
 // readSkills reads the skills block, and reports a leftover skill-profiles.json, whose content
 // belongs in it now.
@@ -160,7 +157,7 @@ func checkSkills(skills Skills, plans map[string]Plan, list *Errors) {
 	p := problems{path: skills.file, prefix: "skills: ", list: list}
 	for _, agent := range skills.Agents {
 		for _, name := range slices.Sorted(maps.Keys(plans)) {
-			if slices.ContainsFunc(plans[name].Links, func(l Link) bool { return path.Clean(l.Target) == path.Clean(agent.Dir) }) {
+			if slices.ContainsFunc(plans[name].Of(LinkCall), func(l Call) bool { return path.Clean(l.Target) == path.Clean(agent.Dir) }) {
 				p.at(agent.line, "agents: %s: %s is also linked by profile %s; drop one of them", agent.Name, agent.Dir, name)
 				break
 			}

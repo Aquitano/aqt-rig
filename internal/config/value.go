@@ -1,0 +1,368 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/Aquitano/aqt-rig/internal/doc"
+)
+
+// ValueKind is what a value of the plan is.
+type ValueKind int
+
+const (
+	// Literal is a string, number, boolean or null, as rig.ts wrote it.
+	Literal ValueKind = iota
+	List
+	Object
+	// Reference is a value of the machine, which apply fills in.
+	Reference
+)
+
+// Value is what a file's data, a command or a condition holds: JSON, where an object with the one
+// key $rig is a value of the machine. Objects keep the order of their keys.
+type Value struct {
+	Kind    ValueKind
+	Raw     jsontext.Value
+	Items   []Value
+	Members []Member
+	Ref     *Ref
+}
+
+type Member struct {
+	Key   string
+	Value Value
+}
+
+// RefKind is where a value of the machine comes from.
+type RefKind int
+
+const (
+	// RefVar is a public value of .env.schema, vars.NAME.
+	RefVar RefKind = iota
+	// RefSecret is a sensitive value of .env.schema, secret.NAME.
+	RefSecret
+	// RefFact is a fact of the machine, such as m.home.
+	RefFact
+	// RefFmt is text and values joined, fmt`...`.
+	RefFmt
+)
+
+// Fact is a fact of the machine that rig.ts reads as m.<fact>.
+type Fact string
+
+const (
+	FactHome     Fact = "home"
+	FactUser     Fact = "user"
+	FactHostname Fact = "hostname"
+	FactArch     Fact = "arch"
+	FactWSL      Fact = "wsl"
+)
+
+// Ref is a value of the machine.
+type Ref struct {
+	Kind RefKind
+	// Name is the name of a var or a secret, or the fact.
+	Name string
+	// Or is the fallback of an optional var, nil when rig.ts gave none.
+	Or *Value
+	// Parts are the texts and values of fmt, in order.
+	Parts []Value
+}
+
+// Text is a literal string value.
+func Text(s string) Value {
+	raw, _ := jsontext.AppendQuote(nil, s)
+	return Value{Kind: Literal, Raw: raw}
+}
+
+// ParseValue reads a value of the plan from its JSON.
+func ParseValue(raw []byte) (Value, error) {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	v, err := decodeValue(dec)
+	if err != nil {
+		return Value{}, err
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return Value{}, errors.New("text after the value")
+	}
+	return v, nil
+}
+
+func decodeValue(dec *jsontext.Decoder) (Value, error) {
+	switch dec.PeekKind() {
+	case jsontext.KindBeginArray:
+		if _, err := dec.ReadToken(); err != nil {
+			return Value{}, err
+		}
+		v := Value{Kind: List, Items: []Value{}}
+		for dec.PeekKind() != ']' {
+			item, err := decodeValue(dec)
+			if err != nil {
+				return Value{}, err
+			}
+			v.Items = append(v.Items, item)
+		}
+		_, err := dec.ReadToken()
+		return v, err
+	case jsontext.KindBeginObject:
+		if _, err := dec.ReadToken(); err != nil {
+			return Value{}, err
+		}
+		v := Value{Kind: Object, Members: []Member{}}
+		for dec.PeekKind() != '}' {
+			token, err := dec.ReadToken()
+			if err != nil {
+				return Value{}, err
+			}
+			name := token.String()
+			item, err := decodeValue(dec)
+			if err != nil {
+				return Value{}, err
+			}
+			v.Members = append(v.Members, Member{name, item})
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return Value{}, err
+		}
+		if len(v.Members) == 1 && v.Members[0].Key == "$rig" {
+			ref, err := readRef(v.Members[0].Value)
+			return Value{Kind: Reference, Ref: ref}, err
+		}
+		return v, nil
+	case jsontext.KindInvalid, jsontext.KindNull, jsontext.KindFalse, jsontext.KindTrue, jsontext.KindString, jsontext.KindNumber,
+		jsontext.KindEndObject, jsontext.KindEndArray:
+	}
+	raw, err := dec.ReadValue()
+	return Value{Kind: Literal, Raw: raw.Clone()}, err
+}
+
+func readRef(v Value) (*Ref, error) {
+	get := func(key string) (Value, bool) {
+		for _, m := range v.Members {
+			if m.Key == key {
+				return m.Value, true
+			}
+		}
+		return Value{}, false
+	}
+	name := func(key string) string {
+		value, _ := get(key)
+		text, _ := value.Text()
+		return text
+	}
+	if _, ok := get("var"); ok {
+		ref := &Ref{Kind: RefVar, Name: name("var")}
+		if fallback, ok := get("or"); ok {
+			ref.Or = &fallback
+		}
+		return ref, nil
+	}
+	if _, ok := get("secret"); ok {
+		return &Ref{Kind: RefSecret, Name: name("secret")}, nil
+	}
+	if _, ok := get("fact"); ok {
+		return &Ref{Kind: RefFact, Name: name("fact")}, nil
+	}
+	if parts, ok := get("fmt"); ok && parts.Kind == List {
+		return &Ref{Kind: RefFmt, Parts: parts.Items}, nil
+	}
+	return nil, errors.New("a $rig value that is none of var, secret, fact and fmt")
+}
+
+// Text is the string a literal holds.
+func (v Value) Text() (string, bool) {
+	if v.Kind != Literal || len(v.Raw) == 0 || v.Raw[0] != '"' {
+		return "", false
+	}
+	token, err := jsontext.NewDecoder(bytes.NewReader(v.Raw)).ReadToken()
+	if err != nil {
+		return "", false
+	}
+	return token.String(), true
+}
+
+// Refs lists every value of the machine v names, those inside fmt and fallbacks included.
+func (v Value) Refs() []Ref {
+	var refs []Ref
+	switch v.Kind {
+	case Reference:
+		refs = append(refs, *v.Ref)
+		for _, part := range v.Ref.Parts {
+			refs = append(refs, part.Refs()...)
+		}
+		if v.Ref.Or != nil {
+			refs = append(refs, v.Ref.Or.Refs()...)
+		}
+	case List:
+		for _, item := range v.Items {
+			refs = append(refs, item.Refs()...)
+		}
+	case Object:
+		for _, m := range v.Members {
+			refs = append(refs, m.Value.Refs()...)
+		}
+	case Literal:
+	}
+	return refs
+}
+
+// String is the value as rig.ts names it: a literal as written, vars.NAME, secret.NAME, m.home or
+// fmt`...`.
+func (r Ref) String() string {
+	switch r.Kind {
+	case RefVar:
+		if r.Or != nil {
+			return "vars." + r.Name + ".or(" + r.Or.String() + ")"
+		}
+		return "vars." + r.Name
+	case RefSecret:
+		return "secret." + r.Name
+	case RefFact:
+		return "m." + r.Name
+	case RefFmt:
+		var out strings.Builder
+		out.WriteString("fmt`")
+		for _, part := range r.Parts {
+			if text, ok := part.Text(); ok {
+				out.WriteString(strings.ReplaceAll(text, "`", "\\`"))
+				continue
+			}
+			out.WriteString("${" + part.String() + "}")
+		}
+		out.WriteString("`")
+		return out.String()
+	}
+	return "?"
+}
+
+// String is the value as rig.ts wrote it, in short.
+func (v Value) String() string {
+	switch v.Kind {
+	case Reference:
+		return v.Ref.String()
+	case List:
+		parts := make([]string, len(v.Items))
+		for i, item := range v.Items {
+			parts[i] = item.String()
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case Object:
+		parts := make([]string, len(v.Members))
+		for i, m := range v.Members {
+			parts[i] = fmt.Sprintf("%q: %s", m.Key, m.Value.String())
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case Literal:
+	}
+	return string(v.Raw)
+}
+
+// JSON is a value without references as compact JSON, with the keys of objects in order.
+func (v Value) JSON() string {
+	return v.canonical()
+}
+
+// canonical is the value as JSON with the keys of objects in order and no spaces, so two parts
+// that set a leaf compare by what they set.
+func (v Value) canonical() string {
+	var out strings.Builder
+	v.write(&out)
+	return out.String()
+}
+
+func (v Value) write(out *strings.Builder) {
+	switch v.Kind {
+	case Reference:
+		out.WriteString("{\"$rig\":" + v.Ref.String() + "}")
+	case List:
+		out.WriteString("[")
+		for i, item := range v.Items {
+			if i > 0 {
+				out.WriteString(",")
+			}
+			item.write(out)
+		}
+		out.WriteString("]")
+	case Object:
+		out.WriteString("{")
+		for i, m := range v.Members {
+			if i > 0 {
+				out.WriteString(",")
+			}
+			key, _ := jsontext.AppendQuote(nil, m.Key)
+			out.Write(key)
+			out.WriteString(":")
+			m.Value.write(out)
+		}
+		out.WriteString("}")
+	case Literal:
+		canonical := jsontext.Value(bytes.Clone(v.Raw))
+		if canonical.Compact() != nil {
+			out.Write(v.Raw)
+			return
+		}
+		out.Write(canonical)
+	}
+}
+
+// Shape is the value as internal/doc reads it, with a value of the machine as text, which every
+// value of the machine becomes in a file. It is for checking what a format can hold.
+func (v Value) Shape() *doc.Value {
+	switch v.Kind {
+	case Reference:
+		return &doc.Value{Kind: doc.String}
+	case List:
+		out := &doc.Value{Kind: doc.Array}
+		for _, item := range v.Items {
+			out.Items = append(out.Items, item.Shape())
+		}
+		return out
+	case Object:
+		out := &doc.Value{Kind: doc.Object}
+		for _, m := range v.Members {
+			out.Members = append(out.Members, doc.Member{Key: m.Key, Value: m.Value.Shape()})
+		}
+		return out
+	case Literal:
+	}
+	literal, err := doc.FromJSON(v.Raw)
+	if err != nil {
+		return &doc.Value{Kind: doc.String}
+	}
+	return literal
+}
+
+// Leaf is a value a file's part sets, by the keys that lead to it. Objects merge key by key;
+// anything else is a leaf.
+type Leaf struct {
+	Path  []string
+	Value Value
+}
+
+// Key is the path of the leaf as text, its keys joined by dots, or "" for the whole content.
+func (l Leaf) Key() string {
+	return strings.Join(l.Path, ".")
+}
+
+// Leaves lists the leaves of a part's data, in order.
+func (v Value) Leaves() []Leaf {
+	var leaves []Leaf
+	var walk func(path []string, v Value)
+	walk = func(path []string, v Value) {
+		if v.Kind != Object {
+			leaves = append(leaves, Leaf{Path: path, Value: v})
+			return
+		}
+		for _, m := range v.Members {
+			walk(append(slices.Clone(path), m.Key), m.Value)
+		}
+	}
+	walk(nil, v)
+	return leaves
+}

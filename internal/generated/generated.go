@@ -1,152 +1,925 @@
-// Package generated renders templates into files in the home folder without losing what an app
-// wrote into a file since the last render.
+// Package generated writes the files rig.ts declares into the home folder, and gives back what
+// was there before when a line goes, without losing what an app wrote into a file.
 //
-// Each file has three versions: the base (what the template rendered to last time, kept in the
-// state), the live file, and the template rendered now. The base is always a rendering, never a
-// merged file, because storing the merged file loses the app's edits on the next run.
+// Each file is a store of internal/engine, and the engine's rule decides every address: a leaf of
+// a file written key by key, or the whole content of a text file. The records of what was there
+// before are kept in the state folder.
 package generated
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/doc"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/template"
 )
 
-// State is how a generated file compares to its base and its template.
+// State is how a generated file ended, summed up from its addresses.
 type State int
 
 const (
-	// Created: there was no live file, so the rendering was written.
+	// Created: there was no live file, so it was written.
 	Created State = iota
-	// InStep: the live file already matches the rendering.
+	// InStep: the live file already holds what the parts want, and nothing was given back.
 	InStep
-	// Updated: the live file was the base and the template changed, so it was rewritten.
+	// Updated: values were written.
 	Updated
-	// AppEdited: an app changed the file and the template did not change. The file is kept.
+	// GaveBack: values were given back and nothing else was written.
+	GaveBack
+	// AppEdited: an app changed a text file aqt-rig wrote, and the rendering did not change. The
+	// file is kept.
 	AppEdited
-	// Merged: both changed a JSON file; it was merged key by key against the base.
-	Merged
-	// Waiting: both changed a file that is not JSON, or there is no base to tell who changed
-	// it. The file is kept and a template update waits.
+	// KeptLeaves: a file written key by key keeps values of the app that the parts set otherwise,
+	// and is written for its other leaves.
+	KeptLeaves
+	// Waiting: a text file holds another content than its rendering, which aqt-rig did not write
+	// or both changed. The file is kept and an update waits.
 	Waiting
-	// BrokenLive: the live JSON file does not parse. It is kept, and the run fails.
+	// BrokenLive: a live file written key by key does not parse. It is kept, and the run fails.
 	BrokenLive
-	// Overwritten: --overwrite named the file, so the rendering replaced it.
+	// Overwritten: --overwrite named the file, so it takes what the parts want.
 	Overwritten
-	// NeedsValues: the template uses values this machine has not set. Nothing is rendered.
+	// NeedsValues: the parts use values this machine has not set. Nothing is decided.
 	NeedsValues
-	// BrokenTemplate: the template has a syntax error, or a JSON template renders invalid JSON.
-	BrokenTemplate
-	// Unreadable: the live file or the base cannot be read. The file is kept, and the run fails.
+	// BrokenRendering: what the parts want cannot be written into it.
+	BrokenRendering
+	// Unreadable: the live file or its records cannot be read. The file is kept, and the run fails.
 	Unreadable
 	// InTheWay: a link to somewhere else or a folder is at the target. It is kept until someone
 	// at a terminal agrees to replace it.
 	InTheWay
+	// Raced: the file changed during the run, so nothing of it was written. The next run decides
+	// it again.
+	Raced
+	// NotApplied: the file or its records could not be written, so nothing of it changed. The
+	// next run decides it again.
+	NotApplied
 )
 
 // File is one generated file of a plan.
 type File struct {
 	// Target is the file in the home folder, as the config writes it.
 	Target string
-	// Name names the file's stored base, derived from Target.
-	Name     string
-	Template string
+	Format config.FileFormat
+	// Parts are the calls that set the file, in the order rig.ts made them.
+	Parts []config.Call
 }
 
-// OutputName names a file after its target, so the base of ~/.claude/settings.json is stored
-// as claude-settings.json.
-func OutputName(target string) string {
-	parts := strings.Split(path.Clean(strings.TrimPrefix(target, "~/")), "/")
-	for i, part := range parts {
-		parts[i] = strings.TrimLeft(part, ".")
-	}
-	return strings.Join(parts, "-")
-}
-
-// Files lists a plan's generated files. Targets that would share an output name, such as
-// ~/.a/b and ~/a-b, each get a name of their own, since the name keys the stored base and
-// --overwrite.
+// Files lists a plan's generated files.
 func Files(plan config.Plan) []File {
-	files := make([]File, 0, len(plan.Templates))
-	for _, t := range plan.Templates {
-		files = append(files, File{Target: t.Target, Name: OutputName(t.Target), Template: t.Path})
+	var files []File
+	for _, c := range plan.Of(config.FileCall) {
+		i := slices.IndexFunc(files, func(f File) bool { return f.Target == c.Target })
+		if i < 0 {
+			files = append(files, File{Target: c.Target, Format: c.Format})
+			i = len(files) - 1
+		}
+		files[i].Parts = append(files[i].Parts, c)
 	}
-	// Again until no name is shared, since a suffixed name may be another target's plain name,
-	// with the round in the hash, since two targets may share a suffix.
-	for round := 0; ; round++ {
-		shared := map[string]int{}
-		for _, file := range files {
-			shared[file.Name]++
-		}
-		if len(shared) == len(files) {
-			return files
-		}
-		for i, file := range files {
-			if shared[file.Name] > 1 {
-				sum := sha256.Sum256(fmt.Appendf(nil, "%d:%s", round, file.Target))
-				files[i].Name += "-" + hex.EncodeToString(sum[:4])
-			}
-		}
+	return files
+}
+
+// Find is the file a person named by its target: as the config writes it, or as the path the
+// shell expands ~/ to. A name with .. in it names none, since a link on its way may lead elsewhere.
+func Find(files []File, name, home string) (File, bool) {
+	if slices.Contains(strings.Split(filepath.ToSlash(name), "/"), "..") {
+		return File{}, false
 	}
+	i := slices.IndexFunc(files, func(f File) bool {
+		return f.Target == name || filepath.Clean(name) == config.ExpandHome(f.Target, home)
+	})
+	if i < 0 {
+		return File{}, false
+	}
+	return files[i], true
+}
+
+// Why says why the plan no longer declares an address that aqt-rig gives back.
+type Why uint8
+
+const (
+	// LineGone: the line that set it is gone from rig.ts.
+	LineGone Why = iota + 1
+	// WhenFalse: the part that sets it is under an m.when that does not hold here any more.
+	WhenFalse
+	// OtherProfile: the machine took another profile, which does not declare it.
+	OtherProfile
+)
+
+func (w Why) String() string {
+	switch w {
+	case LineGone:
+		return "the line that set it is gone"
+	case WhenFalse:
+		return "its m.when no longer holds"
+	case OtherProfile:
+		return "the machine took another profile"
+	}
+	return ""
+}
+
+// Address is one address of a file as the rule decided it: a leaf, or the whole content of a text
+// file, whose path is empty. It names the address and never holds a value, so it may be printed.
+type Address struct {
+	Path    doc.Path
+	Outcome engine.Outcome
+	// Writes says the decision writes or gives back a value, Blocked that the shape of the file
+	// keeps the leaf out, and Why why an address no longer declared is given back.
+	Writes  bool
+	Blocked bool
+	Why     Why
 }
 
 // Outcome is what apply does, or would do, with one file.
 type Outcome struct {
 	File
 	State State
-	// Content is written to the target when Write is set. Written says Execute wrote it, which
-	// Err does not tell: remembering the base can fail after the write.
-	Content string
-	Write   bool
+	// Addresses are the file's addresses that are not quietly in step.
+	Addresses []Address
+	// Written says the target was written, and Removed that a file aqt-rig created was removed.
 	Written bool
-	// Base is remembered when SetBase is set. Secret says the template uses a secret value, or
-	// a merge kept the app's values beside a base that did, so the file may still hold one.
-	Base    string
-	SetBase bool
+	Removed bool
+	// Removes says the decision removes the file, which aqt-rig created.
+	Removes bool
+	// Secret says the file may hold a value aqt-rig wrote from a secret once it is applied: the
+	// parts use one, or an address that held one may still hold it.
 	Secret  bool
-	// Conflicts are the JSON keys both the app and the template changed; the app's value stays.
-	Conflicts []string
-	Missing   []string
-	// Changes says whether the write changes the content at the target, as opposed to making
-	// a link a real file with the content it points to.
+	Missing []string
+	// Changes says whether the write changes the content at the target, as opposed to making a
+	// link a real file with the content it points to.
 	Changes bool
+	// Overwrite says --overwrite named the file.
+	Overwrite bool
 	// IfReplaced is, for a link to a file that is in the way, what a yes to replacing it does.
 	IfReplaced *Outcome
 	// Found is what was at the target: a link that the file replaces, or what is in the way.
 	Found links.Found
 	// Moved is where a folder that was in the way went.
 	Moved string
-	Err   error
+	// Restore is where a folder moved aside for the file is, once the file is given back.
+	// Restored says it moved back, and CopyGone that it was no longer there.
+	Restore  string
+	Restored bool
+	CopyGone bool
+	Err      error
 }
 
-// Env is what planning reads.
+// Kept are the addresses whose value of the app stays, though the parts want another.
+func (o Outcome) Kept() []Address {
+	var kept []Address
+	for _, a := range o.Addresses {
+		if a.Outcome.Kept() {
+			kept = append(kept, a)
+		}
+	}
+	return kept
+}
+
+// Given are the addresses the run gives back, or would.
+func (o Outcome) Given() []Address {
+	var given []Address
+	for _, a := range o.Addresses {
+		if a.Outcome == engine.GaveBack {
+			given = append(given, a)
+		}
+	}
+	return given
+}
+
+// Env is what deciding a file reads.
 type Env struct {
-	Repo      string
-	Home      string
-	Store     state.Store
-	Variables map[string]string
-	// Secrets are the names whose values are sensitive.
-	Secrets []string
-	// Unavailable are names with a value this machine cannot read; a template that uses one
-	// waits for it even where it gives a default.
-	Unavailable []string
-	// Overwrite names the files to replace with the rendering, by Name.
+	Repo  string
+	Home  string
+	Store state.Store
+	// Profile is the profile the plan is of, which records name.
+	Profile string
+	// Known are the values of this machine the parts name.
+	Known config.Known
+	// Overwrite names the files to take the profile's values, by Name.
 	Overwrite map[string]bool
 	// Recorded are the home folder paths of links apply made before.
 	Recorded map[string]bool
 	// Replace are the targets where someone agreed to replace what is in the way, with what
 	// they saw there. Anything else found there later stays in the way.
-	Replace map[string]links.Found
+	Replace map[string]links.Entry
+	// Yes are, by file Name and address, the values someone agreed to replace: what the one
+	// question saw there. A yes covers an address only while it holds that value.
+	Yes map[string]map[string]*doc.Value
+}
+
+// Plan decides what happens to each file. It writes nothing.
+func Plan(env Env, files []File) []Outcome {
+	outcomes := make([]Outcome, 0, len(files))
+	for _, file := range files {
+		outcomes = append(outcomes, decideFile(env, file, false).Outcome)
+	}
+	return outcomes
+}
+
+// Apply decides each file and makes it so: it writes the file, gives back what the plan no
+// longer declares, and saves the records around the write.
+func Apply(env Env, files []File) []Outcome {
+	outcomes := make([]Outcome, 0, len(files))
+	for _, file := range files {
+		outcomes = append(outcomes, decideFile(env, file, true).Outcome)
+	}
+	return outcomes
+}
+
+// Released lists the files that have records but are not among files, or are among them in
+// another format: the plan no longer declares that file, so apply gives back what it wrote
+// there.
+//
+// A record file that cannot be read is named in the error, and the files of every other record
+// file are listed beside it.
+func Released(env Env, files []File) ([]File, error) {
+	all, err := env.Store.AllRecords()
+	if err != nil {
+		err = fmt.Errorf("read the records: %w", err)
+	}
+	var released []File
+	for _, records := range all {
+		if len(records.Records) == 0 && records.MovedTo == "" || slices.ContainsFunc(files, func(f File) bool {
+			return string(f.Format) == records.Format && (f.Target == records.Target || sameFile(env, f.Target, records.Target))
+		}) {
+			continue
+		}
+		released = append(released, File{Target: records.Target, Format: config.FileFormat(records.Format)})
+	}
+	return released, err
+}
+
+// decided is a file as the rule decided it, with what diff shows of it.
+type decided struct {
+	Outcome
+	rendering Rendering
+	format    doc.Format
+	tree      *doc.Value
+	meta      map[string]meta
+	// marked says the records say the file may hold a value aqt-rig wrote from a secret, and
+	// sensitive are the addresses that may.
+	marked    bool
+	sensitive [][]string
+	movedTo   string
+	hasLive   bool
+	decisions []engine.Decided[*doc.Value]
+}
+
+func decideFile(env Env, file File, write bool) decided {
+	path, found, blocked := inspect(env, file)
+	if _, err := os.Lstat(path); err != nil && !links.Missing(err) {
+		return decided{Outcome: Outcome{File: file, State: Unreadable, Err: err}}
+	}
+	if links.OnTheWay(path, env.Home) != nil {
+		return decided{Outcome: Outcome{File: file, State: InTheWay, Found: found, Err: fmt.Errorf("%s: %w", file.Target, links.Reach(path, env.Home, env.Repo))}}
+	}
+	if Render(env.Known, file).None && found.Kind != links.Nothing && found.Kind != links.RealFile {
+		// Nothing is wanted here and a folder or a link is not what aqt-rig wrote, so the give-back
+		// reads no live version: what is there stays, and the records go.
+		d := decideAt(env, file, path, links.Found{Kind: links.Nothing}, write)
+		d.Found = found
+		return d
+	}
+	if !inTheWay(found) {
+		return decideAt(env, file, path, found, write)
+	}
+	out := decided{Outcome: Outcome{File: file, State: InTheWay, Found: found}}
+	if !blocked || found.Kind == links.OtherLink {
+		ifReplaced := decideAt(env, file, path, found, write && !blocked)
+		// A yes is not remembered and what is in the way stays until the file renders, so a
+		// file that waits for values is in the way, with a yes or without.
+		if !blocked && ifReplaced.State != NeedsValues {
+			return ifReplaced
+		}
+		out.IfReplaced = &ifReplaced.Outcome
+	}
+	if out.IfReplaced == nil {
+		out.Missing = Render(env.Known, file).Missing
+	}
+	if links.InRepo(path, env.Repo) {
+		out.Err = fmt.Errorf("%s: %w", file.Target, links.ErrInRepo)
+	}
+	return out
+}
+
+// decideAt decides a file whose target is free, or replaced with consent, and writes it when
+// write is set.
+func decideAt(env Env, file File, path string, found links.Found, write bool) decided {
+	d := decided{Outcome: Outcome{File: file, Found: found, Overwrite: env.Overwrite[file.Target]}}
+	d.rendering = Render(env.Known, file)
+	if len(d.rendering.Missing) > 0 {
+		d.State, d.Missing = NeedsValues, d.rendering.Missing
+		return d
+	}
+	if d.rendering.Err != nil {
+		d.State, d.Err = BrokenRendering, d.rendering.Err
+		return d
+	}
+	src, addresses, ok := d.read(env, path, found)
+	if !ok {
+		return d
+	}
+	// A target that does not exist is created from what the profile wants, whatever the records
+	// say: the owner deleted the file.
+	opts := engine.Options{Overwrite: d.Overwrite || !src.hasLive}
+	if !d.plan(src, addresses, opts) {
+		return d
+	}
+	if links.InRepo(path, env.Repo) && (writes(d.decisions) || found.Kind == links.Replaceable || found.Kind == links.OtherLink) {
+		d.Err = fmt.Errorf("%s: %w", file.Target, links.ErrInRepo)
+	} else {
+		if write {
+			d.run(env, src, addresses, opts)
+		}
+		d.moveBack(env, path, write)
+	}
+	d.summarize(src.hasLive, src.keyWise)
+	return d
+}
+
+// source is what deciding a file reads: what is at its target, and how its addresses are named.
+type source struct {
+	env     Env
+	path    string
+	found   links.Found
+	format  doc.Format
+	keyWise bool
+	live    string
+	hasLive bool
+	// created says the records say the file did not exist before aqt-rig first wrote it.
+	created bool
+	paths   map[string]doc.Path
+}
+
+// open is the file as a store of the engine, fresh for each decision.
+func (s source) open() (engine.Store[*doc.Value], *target, error) {
+	t := &target{env: s.env, path: s.path, found: s.found}
+	if !s.keyWise {
+		return &textStore{target: t, live: s.live, hasLive: s.hasLive}, t, nil
+	}
+	store, err := newKeyStore(t, s)
+	return store, t, err
+}
+
+// read reads the live file and the records, and lists the addresses. It says whether it could.
+func (d *decided) read(env Env, path string, found links.Found) (source, []engine.Address[*doc.Value], bool) {
+	src := source{env: env, path: path, found: found, paths: map[string]doc.Path{}}
+	var err error
+	if src.live, src.hasLive, err = readLive(env, path, found); err != nil {
+		d.State, d.Err = Unreadable, err
+		return src, nil, false
+	}
+	stored, err := records(env, d.File)
+	if err != nil {
+		d.State, d.Err = Unreadable, err
+		return src, nil, false
+	}
+	d.hasLive, d.marked, d.sensitive, d.movedTo, src.created = src.hasLive, len(stored.Sensitive) > 0, stored.Sensitive, stored.MovedTo, stored.Created
+	src.format, src.keyWise = d.Format.KeyWise()
+	addresses, metas, err := addressesOf(env, d.File, src.format, src.keyWise, d.rendering, stored)
+	if err != nil {
+		d.State, d.Err = Unreadable, err
+		return src, nil, false
+	}
+	d.meta = metas
+	for key, m := range metas {
+		src.paths[key] = m.path
+	}
+	return src, addresses, true
+}
+
+// plan decides the addresses without writing, and says whether the file can be written as
+// decided.
+func (d *decided) plan(src source, addresses []engine.Address[*doc.Value], opts engine.Options) bool {
+	store, _, err := src.open()
+	if err != nil {
+		d.State, d.Err = BrokenLive, err
+		return false
+	}
+	d.format, d.decisions = src.format, engine.Plan(store, addresses, opts)
+	content, err := contentOf(store, src.live, src.hasLive)
+	if err != nil {
+		d.State, d.Err = BrokenRendering, err
+		return false
+	}
+	if keys, ok := store.(*keyStore); ok {
+		d.tree = keys.tree
+	}
+	d.Changes = writes(d.decisions) && (!src.hasLive || content == nil || string(content) != src.live)
+	d.Removes = writes(d.decisions) && src.hasLive && content == nil
+	d.Secret = len(d.sensitiveAfter()) > 0
+	return true
+}
+
+// run applies the file: the engine decides it again and saves it in three steps, and a link the
+// file replaces becomes a real file even when nothing changed.
+func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value], opts engine.Options) {
+	store, t, err := src.open()
+	if err != nil {
+		d.State, d.Err = BrokenLive, err
+		return
+	}
+	// The record of the file itself is made once, with the first records: it says the file was absent.
+	created := src.created || !src.hasLive && !slices.ContainsFunc(addresses, func(a engine.Address[*doc.Value]) bool { return a.Record != nil })
+	during := slices.Clone(d.sensitive)
+	for _, p := range d.secretPaths() {
+		during = withPath(during, p)
+	}
+	cut := &points{Store: store}
+	result := engine.Run(cut, addresses, opts, cut.saving(saver(env, d.File, addresses, d.meta, during, created, t)))
+	d.decisions = result.Decided
+	if result.Err == nil {
+		d.Err = remark(env, d.File, d.sensitiveAfter())
+	}
+	var blocked *inTheWayError
+	switch {
+	case errors.As(result.Err, &blocked):
+		d.Found = blocked.found
+	case errors.Is(result.Err, engine.ErrChanged):
+	case result.Err != nil:
+		d.Err = result.Err
+	}
+	d.Written, d.Removed, d.Moved = t.written, t.removed, t.moved
+	if (d.Found.Kind == links.Replaceable || d.Found.Kind == links.OtherLink) && src.hasLive && !t.written && d.Err == nil {
+		// A link the file replaces holds the live version: it becomes a real file with that
+		// content, whatever the rule decided.
+		if err := t.put([]byte(src.live)); err != nil {
+			d.Err = err
+		}
+		d.Written, d.Moved = t.written, t.moved
+	}
+}
+
+// moveBack gives back a folder a yes moved aside for the file once the file is given back, by
+// the rule of links.GiveBack: the record of the folder goes once it is back, gone, or stays
+// where it is because something of the owner's is at the target. Without write it only names
+// the folder that would move back.
+func (d *decided) moveBack(env Env, path string, write bool) {
+	if !d.rendering.None || d.Err != nil {
+		return
+	}
+	if !write {
+		if d.movedTo != "" && (d.Removes || !d.hasLive) {
+			d.Restore = d.movedTo
+		}
+		return
+	}
+	stored, err := records(env, d.File)
+	if err != nil {
+		d.Err = fmt.Errorf("read the records: %w", err)
+		return
+	}
+	if stored.MovedTo == "" || len(stored.Records) > 0 {
+		return
+	}
+	d.Restore = stored.MovedTo
+	if d.Restored, d.CopyGone, d.Err = links.GiveBack(stored.MovedTo, path, env.Home, env.Repo); d.Err != nil {
+		return
+	}
+	stored.MovedTo = ""
+	if err := env.Store.SaveRecords(stored); err != nil {
+		d.Err = fmt.Errorf("save the records: %w", err)
+	}
+}
+
+// secretPaths are the addresses the parts set from a secret now.
+func (d *decided) secretPaths() [][]string {
+	if _, keyWise := d.Format.KeyWise(); !keyWise {
+		if d.rendering.Secret {
+			return [][]string{{}}
+		}
+		return nil
+	}
+	var paths [][]string
+	for _, p := range d.rendering.SecretLeaves {
+		paths = withPath(paths, p)
+	}
+	return paths
+}
+
+// sensitiveAfter are the addresses that may hold a value aqt-rig wrote from a secret once the
+// decisions are made: those the parts set from a secret, and those that held one and are neither
+// what aqt-rig wrote from public values, nor given back, nor gone.
+func (d *decided) sensitiveAfter() [][]string {
+	paths := d.secretPaths()
+	format, keyWise := d.Format.KeyWise()
+	for _, p := range d.sensitive {
+		key := ""
+		if keyWise {
+			key = doc.Key(format, p)
+		}
+		if i := slices.IndexFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool { return x.Key == key }); i >= 0 {
+			switch d.decisions[i].Outcome {
+			case engine.Wrote, engine.FoundAsDeclared, engine.Settled, engine.GaveBack, engine.Released:
+				continue
+			case engine.InTheWay, engine.ChangedOutside, engine.Conflict, engine.ChangedSince, engine.Waiting, engine.Failed, engine.Raced:
+			}
+		} else if !d.mayHold(format, keyWise, p) {
+			continue
+		}
+		paths = withPath(paths, p)
+	}
+	return paths
+}
+
+// mayHold says whether the live file holds anything at an address no decision covers.
+func (d *decided) mayHold(format doc.Format, keyWise bool, p []string) bool {
+	if !keyWise {
+		return d.hasLive
+	}
+	held, _ := doc.Look(format, d.tree, p)
+	return held != nil
+}
+
+func withPath(paths [][]string, p []string) [][]string {
+	if slices.ContainsFunc(paths, func(q []string) bool { return slices.Equal(p, q) }) {
+		return paths
+	}
+	return append(paths, slices.Clone(p))
+}
+
+// remark saves the addresses that may hold a value aqt-rig wrote from a secret, once a run
+// succeeded, beside the records it saved.
+func remark(env Env, file File, sensitive [][]string) error {
+	stored, err := records(env, file)
+	if err != nil {
+		return err
+	}
+	if slices.EqualFunc(stored.Sensitive, sensitive, slices.Equal) {
+		return nil
+	}
+	if stored.Target == "" {
+		stored = state.StoreRecords{Target: file.Target, Format: string(file.Format)}
+	}
+	stored.Target, stored.Sensitive = file.Target, sensitive
+	if err := env.Store.SaveRecords(stored); err != nil {
+		return fmt.Errorf("save the records: %w", err)
+	}
+	return nil
+}
+
+// contentOf is what a write of the store would leave in the file, or nil when it removes a text
+// file. A dry run and apply both find a file whose changes cannot be written here.
+func contentOf(store engine.Store[*doc.Value], live string, hasLive bool) ([]byte, error) {
+	switch s := store.(type) {
+	case *keyStore:
+		return s.content([]byte(live), hasLive)
+	case *textStore:
+		if s.staged && s.next != nil {
+			return []byte(s.next.Text), nil
+		}
+		if s.staged {
+			return nil, nil
+		}
+	}
+	return []byte(live), nil
+}
+
+func writes(decisions []engine.Decided[*doc.Value]) bool {
+	return slices.ContainsFunc(decisions, func(d engine.Decided[*doc.Value]) bool { return d.Writes })
+}
+
+// summarize sums the addresses up into the file's state.
+func (d *decided) summarize(hasLive, keyWise bool) {
+	seen := map[engine.Outcome]bool{}
+	for _, x := range d.decisions {
+		seen[x.Outcome] = true
+		if !x.Outcome.Quiet() {
+			m := d.meta[x.Key]
+			d.Addresses = append(d.Addresses, Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Blocked: x.Blocked, Why: m.why})
+		}
+	}
+	d.State = stateOf(seen, hasLive, keyWise, d.Overwrite)
+}
+
+func stateOf(seen map[engine.Outcome]bool, hasLive, keyWise, overwrite bool) State {
+	kept := slices.ContainsFunc([]engine.Outcome{engine.InTheWay, engine.ChangedOutside, engine.Conflict}, func(o engine.Outcome) bool { return seen[o] })
+	switch {
+	case seen[engine.Raced]:
+		return Raced
+	case seen[engine.Failed]:
+		return NotApplied
+	case !hasLive && seen[engine.Wrote]:
+		return Created
+	case kept && keyWise:
+		return KeptLeaves
+	case kept && seen[engine.ChangedOutside]:
+		return AppEdited
+	case kept:
+		return Waiting
+	case seen[engine.Wrote] && overwrite:
+		return Overwritten
+	case seen[engine.Wrote]:
+		return Updated
+	case seen[engine.GaveBack]:
+		return GaveBack
+	}
+	return InStep
+}
+
+// records reads the records of a file, also when they were kept under another target that is
+// the same file, such as ~/.Foo for ~/.foo where names ignore case. Records made for another
+// format belong to another file, so they are none.
+func records(env Env, file File) (state.StoreRecords, error) {
+	stored, ok, err := env.Store.Records(file.Target)
+	if err == nil && !ok {
+		stored, ok = respelled(env, file)
+	}
+	if err != nil || !ok || stored.Format != string(file.Format) {
+		return state.StoreRecords{}, err
+	}
+	return stored, nil
+}
+
+// respelled are the records kept under another target that is the same file as file's.
+func respelled(env Env, file File) (state.StoreRecords, bool) {
+	// A record file that cannot be read is another file's failure, reported where it is released.
+	all, _ := env.Store.AllRecords()
+	for _, stored := range all {
+		if stored.Target != file.Target && sameFile(env, stored.Target, file.Target) {
+			return stored, true
+		}
+	}
+	return state.StoreRecords{}, false
+}
+
+// sameFile says whether two targets name one file that exists.
+func sameFile(env Env, a, b string) bool {
+	infoA, errA := os.Stat(config.ExpandHome(a, env.Home))
+	infoB, errB := os.Stat(config.ExpandHome(b, env.Home))
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// meta is what an address is beyond its key: its path, and why it is given back.
+type meta struct {
+	path doc.Path
+	why  Why
+}
+
+// addressesOf lists the addresses of a file: what the parts declare, in order, then what the
+// records hold that the parts no longer declare.
+func addressesOf(env Env, file File, format doc.Format, keyWise bool, rendering Rendering, stored state.StoreRecords) ([]engine.Address[*doc.Value], map[string]meta, error) {
+	keyOf := func(path doc.Path) string {
+		if !keyWise {
+			return ""
+		}
+		return doc.Key(format, path)
+	}
+	held := map[string]*engine.Record[*doc.Value]{}
+	for _, r := range stored.Records {
+		record, err := recordOf(r)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the records of %s: %w", file.Target, err)
+		}
+		held[keyOf(r.Address)] = record
+	}
+	var addresses []engine.Address[*doc.Value]
+	metas := map[string]meta{}
+	add := func(path doc.Path, want engine.Want[*doc.Value], why Why) {
+		key := keyOf(path)
+		if _, seen := metas[key]; seen {
+			return
+		}
+		metas[key] = meta{path: path, why: why}
+		a := engine.Address[*doc.Value]{Key: key, Want: want, Record: held[key]}
+		if seen, ok := env.Yes[file.Target][key]; ok {
+			a.Yes = &seen
+		}
+		addresses = append(addresses, a)
+	}
+	switch {
+	case rendering.None:
+	case keyWise:
+		for _, l := range rendering.Leaves {
+			add(l.Path, engine.Declare(doc.InFormat(format, l.Value)), 0)
+		}
+	default:
+		add(nil, engine.Declare(text(rendering.Text)), 0)
+	}
+	for _, r := range stored.Records {
+		add(r.Address, engine.Release[*doc.Value](), whyGone(env, file, format, keyWise, r))
+	}
+	return addresses, metas, nil
+}
+
+// whyGone says why the plan no longer declares a recorded address.
+func whyGone(env Env, file File, format doc.Format, keyWise bool, r state.Record) Why {
+	if r.Profile != env.Profile {
+		return OtherProfile
+	}
+	for _, part := range file.Parts {
+		if decision, _, _ := env.Known.Decide(part.When); decision != config.DoesNotHold {
+			continue
+		}
+		if !keyWise || slices.ContainsFunc(part.Doc.Leaves(), func(l config.Leaf) bool { return doc.SameLeaf(format, l.Path, r.Address) }) {
+			return WhenFalse
+		}
+	}
+	return LineGone
+}
+
+func recordOf(r state.Record) (*engine.Record[*doc.Value], error) {
+	before, err := valueOf(r.Before)
+	if err != nil {
+		return nil, err
+	}
+	base, err := valueOf(r.Base)
+	if err != nil {
+		return nil, err
+	}
+	return &engine.Record[*doc.Value]{Before: before, Base: base}, nil
+}
+
+func valueOf(raw json.RawMessage) (*doc.Value, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	return doc.UnmarshalTyped(raw)
+}
+
+func rawOf(v *doc.Value) (json.RawMessage, error) {
+	if v == nil {
+		return nil, nil
+	}
+	return doc.MarshalTyped(v)
+}
+
+// saver saves the records of a file in the state folder, in the order of its addresses. A record
+// the plan declares is the current profile's, and one it no longer declares keeps its profile.
+func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map[string]meta, sensitive [][]string, created bool, t *target) engine.Saver[*doc.Value] {
+	stored, _ := records(env, file)
+	profiles := map[string]string{}
+	for _, r := range stored.Records {
+		profiles[doc.Key(doc.Format(file.Format), r.Address)] = r.Profile
+	}
+	return func(records engine.Records[*doc.Value]) error {
+		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Sensitive: sensitive, Created: created, MovedTo: cmp.Or(t.moved, stored.MovedTo)}
+		for _, a := range addresses {
+			record, ok := records[a.Key]
+			if !ok {
+				continue
+			}
+			before, err := rawOf(record.Before)
+			if err != nil {
+				return err
+			}
+			base, err := rawOf(record.Base)
+			if err != nil {
+				return err
+			}
+			profile := env.Profile
+			if a.Want.Released() {
+				profile = profiles[doc.Key(doc.Format(file.Format), metas[a.Key].path)]
+			}
+			out.Records = append(out.Records, state.Record{Address: metas[a.Key].path, Before: before, Base: base, Profile: profile})
+		}
+		if err := env.Store.SaveRecords(out); err != nil || stored.Target == "" || stored.Target == file.Target {
+			return err
+		}
+		return env.Store.SaveRecords(state.StoreRecords{Target: stored.Target})
+	}
+}
+
+// Question is a value in the way of a file, for the one question: a key the file holds that the
+// profile sets otherwise, or a text file's content, which aqt-rig has no record of. It never
+// holds the value it saw in a form that prints.
+type Question struct {
+	Target string
+	// Path is the leaf, empty for a text file.
+	Path doc.Path
+	key  string
+	seen *doc.Value
+}
+
+// ValuesInTheWay lists the values in the way of the files that render here: a key the file holds
+// that the profile sets otherwise, and the content of a file written whole, wherever the rule
+// takes it on a yes.
+func ValuesInTheWay(env Env, files []File) []Question {
+	var questions []Question
+	for _, file := range files {
+		rendering := Render(env.Known, file)
+		if !rendering.renders() || env.Overwrite[file.Target] {
+			continue
+		}
+		path, found, _ := inspect(env, file)
+		if inTheWay(found) || links.OnTheWay(path, env.Home) != nil {
+			continue
+		}
+		live, hasLive, err := readLive(env, path, found)
+		if err != nil || !hasLive {
+			continue
+		}
+		stored, err := records(env, file)
+		if err != nil {
+			continue
+		}
+		questions = append(questions, questionsOf(file, rendering, live, stored)...)
+	}
+	return questions
+}
+
+func questionsOf(file File, rendering Rendering, live string, stored state.StoreRecords) []Question {
+	format, keyWise := file.Format.KeyWise()
+	held := map[string]*engine.Record[*doc.Value]{}
+	for _, r := range stored.Records {
+		key := ""
+		if keyWise {
+			key = doc.Key(format, r.Address)
+		}
+		if record, err := recordOf(r); err == nil {
+			held[key] = record
+		}
+	}
+	if !keyWise {
+		seen := text(live)
+		if !yesTakes(&textStore{}, held[""], seen, text(rendering.Text)) {
+			return nil
+		}
+		return []Question{{Target: file.Target, seen: seen}}
+	}
+	tree, err := doc.Parse(format, []byte(live))
+	if err != nil {
+		return nil
+	}
+	var questions []Question
+	for _, leaf := range rendering.Leaves {
+		key := doc.Key(format, leaf.Path)
+		seen, blocked := doc.Look(format, tree, leaf.Path)
+		if seen == nil || blocked || !yesTakes(&keyStore{}, held[key], seen, doc.InFormat(format, leaf.Value)) {
+			continue
+		}
+		questions = append(questions, Question{Target: file.Target, Path: leaf.Path, key: key, seen: seen})
+	}
+	return questions
+}
+
+// yesTakes says whether the rule keeps the value found at an address as in the way without a
+// yes, and so takes it with one.
+func yesTakes(kind engine.Kind[*doc.Value], record *engine.Record[*doc.Value], seen, want *doc.Value) bool {
+	return engine.Decide(kind, record, seen, engine.Declare(want), engine.Consent{}).Outcome == engine.InTheWay
+}
+
+// Agree is env with a yes to the questions: each covers its address while it holds what the
+// question saw.
+func (env Env) Agree(questions []Question) Env {
+	yes := map[string]map[string]*doc.Value{}
+	for name, keys := range env.Yes {
+		yes[name] = maps.Clone(keys)
+	}
+	for _, q := range questions {
+		if yes[q.Target] == nil {
+			yes[q.Target] = map[string]*doc.Value{}
+		}
+		yes[q.Target][q.key] = q.seen
+	}
+	env.Yes = yes
+	return env
+}
+
+// Change is what applying the outcome changed at its target, if anything: the file it wrote or
+// removed, or the folder it moved aside before a write that failed.
+func (o Outcome) Change(home string) (state.FileChange, bool) {
+	change := state.FileChange{Name: o.Target, Path: links.Absolute(config.ExpandHome(o.Target, home)), MovedTo: links.Absolute(o.Moved)}
+	switch {
+	case o.Removed:
+		change.Action = state.FileRemoved
+	case o.Written && !o.Changes:
+		change.Action = state.FileLinkReplaced
+	case o.Written:
+		change.Action = writtenAction(o.State)
+	case o.Moved != "":
+		change.Action = state.FileSetAside
+	default:
+		return state.FileChange{}, false
+	}
+	return change, true
+}
+
+// writtenAction is what a write that changed the content did in a state. Only a link the file
+// replaces is written in any other state, and that write changes no content.
+func writtenAction(s State) state.FileAction {
+	switch s {
+	case Created:
+		return state.FileCreated
+	case KeptLeaves:
+		return state.FileMerged
+	case Overwritten:
+		return state.FileOverwritten
+	case GaveBack:
+		return state.FileGaveBack
+	case Updated, InStep, AppEdited, Waiting, BrokenLive, NeedsValues, BrokenRendering, Unreadable, InTheWay, Raced, NotApplied:
+	}
+	return state.FileUpdated
 }
 
 // inTheWay says whether what is at a target stays until someone agrees to replace it.
@@ -159,14 +932,21 @@ func inTheWay(found links.Found) bool {
 	return false
 }
 
-// InTheWayOf lists the targets where something is in the way of a file, with what it is.
+// InTheWayOf lists the targets where something is in the way of a file that renders here, with
+// what it is, leaving out a link to a file that a yes could not write, such as one that does not
+// parse.
 func InTheWayOf(env Env, files []File) []links.Entry {
 	var found []links.Entry
 	for _, file := range files {
-		path := config.ExpandHome(file.Target, env.Home)
-		if f := links.Inspect(path, env.Repo, env.Recorded); inTheWay(f) && !links.InRepo(path, env.Repo) {
-			found = append(found, links.Entry{Action: links.InTheWay, Target: file.Target, Path: path, Found: f})
+		if !Render(env.Known, file).renders() {
+			continue
 		}
+		path := config.ExpandHome(file.Target, env.Home)
+		f := links.Inspect(path, env.Repo, env.Recorded)
+		if !inTheWay(f) || links.Reach(path, env.Home, env.Repo) != nil || f.Kind == links.OtherLink && decideAt(env, file, path, f, false).Err != nil {
+			continue
+		}
+		found = append(found, links.Entry{Action: links.InTheWay, Target: file.Target, Path: path, Found: f}.Looked())
 	}
 	return found
 }
@@ -179,94 +959,126 @@ func inspect(env Env, file File) (path string, found links.Found, blocked bool) 
 	return path, found, inTheWay(found) && !approved(env, path, found)
 }
 
-// Plan decides what happens to each file. It writes nothing.
-func Plan(env Env, files []File) []Outcome {
-	outcomes := make([]Outcome, 0, len(files))
-	for _, file := range files {
-		o := plan(env, file)
-		if (o.Write || o.State == InTheWay) && o.Err == nil && links.InRepo(config.ExpandHome(o.Target, env.Home), env.Repo) {
-			o.Write, o.Err = false, fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
-		}
-		outcomes = append(outcomes, o)
-	}
-	return outcomes
-}
-
 func approved(env Env, path string, found links.Found) bool {
 	seen, ok := env.Replace[path]
-	return ok && seen == found
+	return ok && seen.Found == found && seen.Unchanged()
 }
 
-func plan(env Env, file File) Outcome {
-	path, found, blocked := inspect(env, file)
-	if !inTheWay(found) {
-		return planAt(env, file, path, found)
-	}
-	out := Outcome{File: file, State: InTheWay, Found: found}
-	if !blocked || found.Kind == links.OtherLink {
-		ifReplaced := planAt(env, file, path, found)
-		// A yes is not remembered and what is in the way stays until the file renders, so a
-		// file that waits for values is in the way, with a yes or without.
-		if !blocked && ifReplaced.State != NeedsValues {
-			return ifReplaced
+// Rendering is what a file's parts want on this machine: its parts that hold, folded in order,
+// with every value of the machine filled in.
+type Rendering struct {
+	// Text is the content of a file written whole, and Leaves the leaves of a file written key by
+	// key, or of the object an INI or git config file is written from.
+	Text   string
+	Leaves []doc.Leaf
+	// Err says why an INI or git config file cannot be written from its object.
+	Err error
+	// Missing are the values it waits for, and Secret says it holds a sensitive one.
+	Missing []string
+	Secret  bool
+	// SecretLeaves are the leaves that hold a sensitive value.
+	SecretLeaves []doc.Path
+	// Exposed are the names a part reads as vars that are sensitive.
+	Exposed []string
+	// None says that no part holds on this machine.
+	None bool
+}
+
+// Render folds the parts of a file that hold on this machine. The parts of a file written from an
+// object merge key by key, a later leaf replacing an earlier one, and an INI or git config file is
+// then written whole from the object; a text file's later part replaces an earlier one.
+func Render(known config.Known, file File) Rendering {
+	var out Rendering
+	held := false
+	for _, part := range file.Parts {
+		decision, _, missing := known.Decide(part.When)
+		switch decision {
+		case config.DoesNotHold:
+			continue
+		case config.Undecided:
+			out.Missing = appendNew(out.Missing, missing...)
+			continue
+		case config.Exposes:
+			out.Exposed = appendNew(out.Exposed, missing...)
+			continue
+		case config.Holds:
 		}
-		out.IfReplaced = &ifReplaced
+		held = true
+		resolved := known.Resolve(part.Doc)
+		out.Missing = appendNew(out.Missing, resolved.Missing...)
+		out.Exposed = appendNew(out.Exposed, resolved.Exposed...)
+		out.Secret = out.Secret || resolved.Secret
+		if len(resolved.Missing) > 0 {
+			continue
+		}
+		if format, object := file.Format.Object(); object {
+			out.addLeaves(format, part.Doc, resolved.Value)
+		} else {
+			out.Text = resolved.Plain()
+		}
 	}
-	if out.IfReplaced == nil {
-		out.Missing = missingValues(env, file)
+	out.None = !held && len(out.Missing) == 0 && len(out.Exposed) == 0
+	if len(out.Missing) == 0 {
+		out.writeWhole(file.Format)
 	}
 	return out
 }
 
-// missingValues are the values a template waits for, so what is in the way of it still names them.
-func missingValues(env Env, file File) []string {
-	text, err := template.ReadFile(file.Template)
-	if err != nil {
-		return nil
+// writeWhole writes an INI or git config file whole from the leaves its parts set.
+func (out *Rendering) writeWhole(format config.FileFormat) {
+	var text []byte
+	switch format {
+	case config.INIFile:
+		text, out.Err = doc.WriteINI(out.Leaves)
+	case config.GitconfigFile:
+		text, out.Err = doc.WriteGitconfig(out.Leaves)
+	case config.JSONFile, config.TOMLFile, config.TextFile:
+		return
 	}
-	_, missing, _ := template.Render(text, env.Variables, env.Unavailable)
-	return missing
+	out.Text = string(text)
 }
 
-// planAt decides what happens to a file whose target is free, or replaced with consent.
-func planAt(env Env, file File, path string, found links.Found) Outcome {
-	text, err := template.ReadFile(file.Template)
+// addLeaves folds the leaves of a part into what a file written key by key wants.
+func (out *Rendering) addLeaves(format doc.Format, part, resolved config.Value) {
+	for _, leaf := range part.Leaves() {
+		if slices.ContainsFunc(leaf.Value.Refs(), func(r config.Ref) bool { return r.Kind == config.RefSecret }) {
+			out.SecretLeaves = append(out.SecretLeaves, leaf.Path)
+		}
+	}
+	parsed, err := doc.FromJSON([]byte(resolved.JSON()))
 	if err != nil {
-		return Outcome{File: file, State: BrokenTemplate, Err: err}
+		return
 	}
-	rendered, missing, err := template.Render(text, env.Variables, env.Unavailable)
-	switch {
-	case err != nil:
-		return Outcome{File: file, State: BrokenTemplate, Err: err}
-	case len(missing) > 0:
-		return Outcome{File: file, State: NeedsValues, Missing: missing, Found: found}
+	for _, leaf := range doc.Leaves(parsed) {
+		out.Leaves = fold(format, out.Leaves, leaf)
 	}
-	live, hasLive, err := readLive(env, path, found)
-	if err != nil {
-		return Outcome{File: file, Found: found, State: Unreadable, Err: err}
+}
+
+// fold sets a leaf of a later part over the leaves of the earlier ones. It takes the place of the
+// same leaf, and replaces every leaf it leads into or that leads into it, as an object of a later
+// part merges key by key and anything else replaces.
+func fold(format doc.Format, leaves []doc.Leaf, next doc.Leaf) []doc.Leaf {
+	if i := slices.IndexFunc(leaves, func(l doc.Leaf) bool { return doc.SameLeaf(format, l.Path, next.Path) }); i >= 0 {
+		leaves[i] = next
+		return leaves
 	}
-	base, hasBase, err := env.Store.Base(file.Name)
-	if err != nil {
-		return Outcome{File: file, Found: found, State: Unreadable, Err: err}
+	leaves = slices.DeleteFunc(leaves, func(l doc.Leaf) bool { return doc.Overlaps(format, l.Path, next.Path) })
+	return append(leaves, next)
+}
+
+// renders says whether the file can be written here: a part of it holds, and nothing of it waits
+// for a value, shows a sensitive one or cannot be written.
+func (out Rendering) renders() bool {
+	return !out.None && len(out.Missing)+len(out.Exposed) == 0 && out.Err == nil
+}
+
+func appendNew(list []string, names ...string) []string {
+	for _, name := range names {
+		if !slices.Contains(list, name) {
+			list = append(list, name)
+		}
 	}
-	out := Decide(Input{
-		JSON:      strings.HasSuffix(file.Target, ".json"),
-		Rendered:  rendered,
-		Live:      live,
-		HasLive:   hasLive,
-		Base:      base,
-		HasBase:   hasBase,
-		Overwrite: env.Overwrite[file.Name],
-	})
-	out.File, out.Found = file, found
-	out.Secret = usesSecret(env, text) || out.State == Merged && env.Store.BaseHeldSecret(file.Name)
-	out.Changes = out.Write && (!hasLive || out.Content != live)
-	// A link the file replaces holds the live version: it becomes a real file with that content,
-	// whatever the rules decided.
-	if (found.Kind == links.Replaceable || found.Kind == links.OtherLink) && hasLive && !out.Write && out.Err == nil {
-		out.Content, out.Write = live, true
-	}
-	return out
+	return list
 }
 
 // readLive reads the live version at a target. A link the file replaces holds it only while
@@ -287,10 +1099,6 @@ func readLive(env Env, path string, found links.Found) (string, bool, error) {
 		}
 	case links.RealFile:
 	}
-	return read(path)
-}
-
-func read(path string) (string, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
@@ -298,139 +1106,7 @@ func read(path string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	return template.NormalizeNewlines(string(data)), true, nil
-}
-
-// Input is the three versions of one file.
-type Input struct {
-	JSON      bool
-	Rendered  string
-	Live      string
-	HasLive   bool
-	Base      string
-	HasBase   bool
-	Overwrite bool
-}
-
-var errRenderedJSON = errors.New("the template does not render valid JSON")
-
-// Decide applies the rules for one file.
-func Decide(in Input) Outcome {
-	if in.JSON {
-		if _, err := parseJSON(in.Rendered); err != nil {
-			return Outcome{State: BrokenTemplate, Err: fmt.Errorf("%w: %w", errRenderedJSON, err)}
-		}
-		if _, err := parseJSON(in.Base); in.HasBase && err != nil {
-			in.HasBase = false
-		}
-	}
-	switch {
-	case !in.HasLive:
-		return in.write(Created)
-	case in.Overwrite && in.same(in.Live, in.Rendered):
-		return in.inStep()
-	case in.Overwrite:
-		return in.write(Overwritten)
-	}
-	if _, err := parseJSON(in.Live); in.JSON && err != nil {
-		return Outcome{State: BrokenLive, Err: err}
-	}
-	return in.compare()
-}
-
-// compare decides between a live file, the base and the rendering, all of which parse.
-func (in Input) compare() Outcome {
-	switch {
-	case in.same(in.Live, in.Rendered):
-		return in.inStep()
-	case in.HasBase && in.same(in.Live, in.Base):
-		return in.write(Updated)
-	case in.HasBase && in.same(in.Rendered, in.Base):
-		return Outcome{State: AppEdited}
-	case in.JSON && in.HasBase:
-		return in.merge()
-	}
-	return Outcome{State: Waiting}
-}
-
-// same compares two versions: a JSON file by its values, so formatting is no change.
-func (in Input) same(a, b string) bool {
-	if !in.JSON {
-		return a == b
-	}
-	va, errA := parseJSON(a)
-	vb, errB := parseJSON(b)
-	return errA == nil && errB == nil && equal(va, vb)
-}
-
-func (in Input) write(state State) Outcome {
-	return Outcome{State: state, Content: in.Rendered, Write: true, Base: in.Rendered, SetBase: true}
-}
-
-func (in Input) inStep() Outcome {
-	return Outcome{State: InStep, Base: in.Rendered, SetBase: true}
-}
-
-// merge is called only once all three versions are known to parse.
-func (in Input) merge() Outcome {
-	base, _ := parseJSON(in.Base)
-	live, _ := parseJSON(in.Live)
-	rendered, _ := parseJSON(in.Rendered)
-	merged, conflicts := merge(base, live, rendered, "")
-	outcome := Outcome{State: Merged, Base: in.Rendered, SetBase: true, Conflicts: conflicts}
-	if !equal(merged, live) {
-		outcome.Content, outcome.Write = merged.format(), true
-	}
-	return outcome
-}
-
-// Execute carries out the outcomes: it writes files to their targets, replacing what someone
-// agreed to replace, and remembers bases. A failure is recorded on the outcome.
-func Execute(env Env, outcomes []Outcome) []Outcome {
-	done := make([]Outcome, 0, len(outcomes))
-	for _, o := range outcomes {
-		if o.Err == nil {
-			o.Moved, o.Written, o.Err = execute(env, o)
-		}
-		var blocked *inTheWayError
-		if errors.As(o.Err, &blocked) {
-			o.State, o.Found, o.Write, o.Err = InTheWay, blocked.found, false, nil
-		}
-		done = append(done, o)
-	}
-	return done
-}
-
-// Change is what executing the outcome changed at its target, if anything: the file it wrote, or
-// the folder it moved aside before a write that failed.
-func (o Outcome) Change(home string) (state.FileChange, bool) {
-	change := state.FileChange{Name: o.Name, Path: links.Absolute(config.ExpandHome(o.Target, home)), MovedTo: links.Absolute(o.Moved)}
-	switch {
-	case o.Written && !o.Changes:
-		change.Action = state.FileLinkReplaced
-	case o.Written:
-		change.Action = writtenAction(o.State)
-	case o.Moved != "":
-		change.Action = state.FileSetAside
-	default:
-		return state.FileChange{}, false
-	}
-	return change, true
-}
-
-// writtenAction is what a write that changed the content did in a state. Only a link the file
-// replaces is written in any other state, and that write changes no content.
-func writtenAction(s State) state.FileAction {
-	switch s {
-	case Created:
-		return state.FileCreated
-	case Merged:
-		return state.FileMerged
-	case Overwritten:
-		return state.FileOverwritten
-	case Updated, InStep, AppEdited, Waiting, BrokenLive, NeedsValues, BrokenTemplate, Unreadable, InTheWay:
-	}
-	return state.FileUpdated
+	return string(data), true, nil
 }
 
 // writeFile writes through a temporary file renamed into place; tests make it fail.
@@ -441,70 +1117,7 @@ type inTheWayError struct{ found links.Found }
 
 func (e *inTheWayError) Error() string { return e.found.String() + " is in the way" }
 
-func execute(env Env, o Outcome) (moved string, written bool, err error) {
-	if o.Write {
-		dest := config.ExpandHome(o.Target, env.Home)
-		if links.InRepo(dest, env.Repo) {
-			return "", false, fmt.Errorf("%s: %w", o.Target, links.ErrInRepo)
-		}
-		if found := links.Inspect(dest, env.Repo, env.Recorded); inTheWay(found) {
-			if !approved(env, dest, found) {
-				return "", false, &inTheWayError{found}
-			}
-			// The rename into place replaces a link to a file, and a failed write leaves it.
-			// Only a folder, or a link to one, has to go first.
-			if info, err := os.Stat(dest); err == nil && info.IsDir() {
-				if moved, err = links.SetAside(dest, found, dest+".pre-aqt-rig"); err != nil {
-					return "", false, err
-				}
-			}
-		}
-		if err := writeFile(dest, []byte(o.Content)); err != nil {
-			return moved, false, err
-		}
-		written = true
-	}
-	if o.SetBase {
-		return moved, written, env.Store.SetBase(o.Name, o.Base, o.Secret)
-	}
-	return moved, written, nil
-}
-
-// Names lists the values the files' templates use, in any branch. A template that cannot be
-// read uses none.
-func Names(files []File) []string {
-	var names []string
-	for _, file := range files {
-		text, err := template.ReadFile(file.Template)
-		if err != nil {
-			continue
-		}
-		for _, name := range template.Names(text) {
-			if !slices.Contains(names, name) {
-				names = append(names, name)
-			}
-		}
-	}
-	return names
-}
-
-// MissingValues lists the values the files' templates need and the variables lack.
-func MissingValues(files []File, variables map[string]string) []string {
-	var names []string
-	for _, file := range files {
-		text, err := template.ReadFile(file.Template)
-		if err != nil {
-			continue
-		}
-		_, missing, err := template.Render(text, variables, nil)
-		if err != nil {
-			continue
-		}
-		for _, name := range missing {
-			if !slices.Contains(names, name) {
-				names = append(names, name)
-			}
-		}
-	}
-	return names
+// normalizeNewlines reads CRLF as LF, so a file an editor on Windows saved compares as the same.
+func normalizeNewlines(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }

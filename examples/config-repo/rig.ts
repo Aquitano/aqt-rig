@@ -1,12 +1,18 @@
-import { rig } from "./$rig.ts";
+import { profile, rig } from "aqt-rig";
 import { base } from "./base/rig.ts";
 
-// Each profile picks an OS and the modules it applies, in order.
+// Each profile names an OS and sets up a machine of that OS by calling modules, in order.
 export default rig({
   profiles: {
-    lin: { os: "linux", use: [base] },
-    mac: { os: "mac", use: [base] },
-    win: { os: "windows", use: [base] },
+    lin: profile("linux", (m) => {
+      base(m);
+    }),
+    mac: profile("mac", (m) => {
+      base(m);
+    }),
+    win: profile("windows", (m) => {
+      base(m, { bashTimeoutMs: 600_000 });
+    }),
   },
   // The profile a machine uses until aqt-rig init --profile picks another.
   default: { linux: "lin", mac: "mac", windows: "win" },

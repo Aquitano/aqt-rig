@@ -48,7 +48,7 @@ func checkedBuild(sys *System) hook.Build {
 		if err != nil {
 			return nil, err
 		}
-		defer config.UseLock(dir, built)()
+		defer config.UsePlan(dir, built)()
 		var problems []string
 		for _, problem := range validate.CheckCommit(dir, files) {
 			problems = append(problems, problem.String())

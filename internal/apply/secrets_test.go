@@ -45,7 +45,7 @@ func (m *machine) withSchema() {
 func (m *machine) withSharedToken() {
 	m.t.Helper()
 	m.withSchema()
-	m.write("common/gitconfig.template", "[npm]\n  token = {{ NPM_AUTH_TOKEN|none }}\n")
+	m.setFile(gitconfigOf("[npm]\n  token = ", rigtest.Secret("NPM_AUTH_TOKEN"), "\n"))
 	ctx := context.Background()
 	tools := secrets.Tools{Home: m.home, Repo: m.repo, Getenv: m.env("main").Getenv, Environ: os.Environ()}
 	public, _, err := secrets.Key(m.home)
@@ -67,15 +67,15 @@ func TestASharedValueRendersAndIsMarkedSensitive(t *testing.T) {
 	if len(report.Failed) > 0 || m.read(".gitconfig") != "[npm]\n  token = fake-shared-token\n" {
 		t.Fatalf("failed %v, gitconfig %q, printed %v", report.Failed, m.read(".gitconfig"), m.lines)
 	}
-	if !state.Open(m.home).BaseHeldSecret("gitconfig") {
-		t.Error("the base is not marked as holding a sensitive value")
+	if records, ok, _ := state.Open(m.home).Records("~/.gitconfig"); !ok || len(records.Sensitive) == 0 {
+		t.Error("the records are not marked as holding a sensitive value")
 	}
 }
 
 func TestAMachineThatCannotDecryptWaitsAndNeverAsks(t *testing.T) {
 	m := newMachine(t)
 	m.withSharedToken()
-	m.write("common/settings.json.template", `{"email": "{{ GIT_EMAIL }}"}`)
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Var("GIT_EMAIL")}})
 	if err := os.Remove(secrets.KeyFile(m.home)); err != nil {
 		t.Fatal(err)
 	}
@@ -85,13 +85,13 @@ func TestAMachineThatCannotDecryptWaitsAndNeverAsks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report.Waiting, "gitconfig") || !m.printed("no value from secrets.sops.json") || !m.printed("aqt-rig secret allow") {
+	if !slices.Contains(report.Waiting, "~/.gitconfig") || !m.printed("no value from secrets.sops.json") || !m.printed("aqt-rig secret allow") {
 		t.Errorf("waiting %v, printed %v", report.Waiting, m.lines)
 	}
 	if strings.Contains(m.read(".gitconfig"), "token =") {
-		t.Error("gitconfig rendered its default without the token")
+		t.Error("gitconfig was written without the token")
 	}
-	if m.read(".config/app/settings.json") != `{"email": "me@example.test"}` {
+	if m.read(".config/app/settings.json") != "{\n  \"email\": \"me@example.test\"\n}\n" {
 		t.Errorf("a file without shared values waited too: %q", m.read(".config/app/settings.json"))
 	}
 }
@@ -100,7 +100,7 @@ func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "")
-	m.write("common/gitconfig.template", "[user]\n  email = {{ GIT_EMAIL }}\n")
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL"), "\n"))
 	env := m.env("main")
 	env.Prompter = &prompter{answers: []string{"asked@example.test", "fake-token"}}
 	report, err := apply.Run(context.Background(), env, apply.Options{})
@@ -116,10 +116,28 @@ func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 	}
 }
 
+// The example repo guards a file with a condition on an optional value. A machine that leaves
+// it unset is never asked for it, at a terminal either.
+func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
+	m := newMachine(t)
+	m.write(".env.schema", "# ---\n\n# @sensitive=false @optional @type=enum(ssh, gpg)\nGIT_SIGNING_FORMAT=\n")
+	m.write(values.Local, "")
+	m.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"ssh\n"}, When: &rigtest.Cond{Var: "GIT_SIGNING_FORMAT", Is: "ssh"}})
+	env := m.env("main")
+	env.Prompter = &prompter{}
+	report, err := apply.Run(context.Background(), env, apply.Options{})
+	if err != nil || len(report.Failed) > 0 || len(report.Waiting) > 0 || m.printed("this machine needs") {
+		t.Errorf("%v, failed %v, waiting %v\n%s", err, report.Failed, report.Waiting, strings.Join(m.lines, "\n"))
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".gitconfig")); err == nil {
+		t.Error("the file under a condition that does not hold was written")
+	}
+}
+
 func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
-	m.write("common/gitconfig.template", "[user]\n  email = {{ GIT_EMAIL|nobody }}\n")
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL").Or("nobody"), "\n"))
 	empty := t.TempDir()
 	env := m.env("main")
 	env.Getenv = func(name string) string {
@@ -131,7 +149,7 @@ func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Failed) > 0 || !slices.Equal(report.Waiting, []string{"gitconfig"}) || !m.printed("values varlock is not on the tool path") || m.read(".gitconfig") != "" {
+	if len(report.Failed) > 0 || !slices.Equal(report.Waiting, []string{"~/.gitconfig"}) || !m.printed("values varlock is not on the tool path") || m.read(".gitconfig") != "" {
 		t.Errorf("failed %v, gitconfig %q, printed %v", report.Failed, m.read(".gitconfig"), m.lines)
 	}
 	if m.read(".tool.conf") != "tool\n" || !fileExists(filepath.Join(m.home, ".agents", "skills", "alpha")) {
@@ -139,13 +157,13 @@ func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	}
 }
 
-func TestVarlockThatAnAfterLinkStepInstallsRendersTheFirstRun(t *testing.T) {
+// Varlock loads once, before the first call, so a Varlock a step installs serves the next run.
+func TestVarlockThatAStepInstallsServesTheNextRun(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
-	m.write("common/gitconfig.template", "[user]\n  email = {{ GIT_EMAIL }}\n")
 	m.setModule(rigtest.Module{
 		Dir:       "common",
-		Generate:  rigtest.Paths{{"~/.gitconfig", "gitconfig.template"}},
+		Files:     []rigtest.File{gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL"), "\n")},
 		AfterLink: []rigtest.Step{{Name: "varlock", Check: `test -e "$HOME/installed"`, Run: `: > "$HOME/installed"`}},
 	})
 	empty := t.TempDir()
@@ -157,9 +175,11 @@ func TestVarlockThatAnAfterLinkStepInstallsRendersTheFirstRun(t *testing.T) {
 		}
 		return map[string]string{"USER": "tester", "PATH": path, "PATHEXT": os.Getenv("PATHEXT")}[name]
 	}
-	report, err := apply.Run(context.Background(), env, apply.Options{})
-	if err != nil || len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
-		t.Errorf("%v, failed %v, gitconfig %q, printed %v", err, report.Failed, m.read(".gitconfig"), m.lines)
+	if report, err := apply.Run(context.Background(), env, apply.Options{}); err != nil || len(report.Failed) > 0 || m.read(".gitconfig") != "" || len(report.Waiting) == 0 {
+		t.Errorf("first run: %v, failed %v, waiting %v, gitconfig %q, printed %v", err, report.Failed, report.Waiting, m.read(".gitconfig"), m.lines)
+	}
+	if report, err := apply.Run(context.Background(), env, apply.Options{}); err != nil || len(report.Failed) > 0 || m.read(".gitconfig") != "[user]\n  email = me@example.test\n" {
+		t.Errorf("next run: %v, failed %v, gitconfig %q, printed %v", err, report.Failed, m.read(".gitconfig"), m.lines)
 	}
 }
 
@@ -188,11 +208,11 @@ func (p *transcript) Confirm(_ context.Context, question string) (bool, error) {
 	return true, nil
 }
 
-func TestATerminalAsksAboutWhatIsInTheWayBeforeTheMissingValues(t *testing.T) {
+func TestATerminalAsksForTheMissingValuesBeforeWhatIsInTheWay(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "")
-	m.write("common/gitconfig.template", "[user]\n  email = {{ GIT_EMAIL }}\n")
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL"), "\n"))
 	if err := os.WriteFile(filepath.Join(m.home, ".tool.conf"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -203,10 +223,48 @@ func TestATerminalAsksAboutWhatIsInTheWayBeforeTheMissingValues(t *testing.T) {
 	if err != nil || len(report.Failed) > 0 {
 		t.Fatalf("%v %v %v", err, report.Failed, m.lines)
 	}
-	if len(p.asked) != 3 || !strings.Contains(p.asked[0], "~/.tool.conf") || p.asked[1] != "GIT_EMAIL: " || p.asked[2] != "NPM_AUTH_TOKEN: " {
+	if len(p.asked) != 3 || p.asked[0] != "GIT_EMAIL: " || p.asked[1] != "NPM_AUTH_TOKEN: " || !strings.Contains(p.asked[2], "~/.tool.conf") {
 		t.Errorf("asked %q", p.asked)
 	}
 	if m.read(".tool.conf") != "tool\n" || m.read(".gitconfig") != "[user]\n  email = asked@example.test\n" {
 		t.Errorf("tool.conf %q, gitconfig %q", m.read(".tool.conf"), m.read(".gitconfig"))
+	}
+}
+
+func TestAConditionThatReadsASensitiveValueAsVarsFailsTheCall(t *testing.T) {
+	m := newMachine(t)
+	m.withSchema()
+	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
+	m.setModule(rigtest.Module{
+		Dir:   "common",
+		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{Var: "NPM_AUTH_TOKEN", Is: "fake-token"}}},
+	})
+	report := m.apply(apply.Options{})
+	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed("NPM_AUTH_TOKEN is sensitive; use secret.NPM_AUTH_TOKEN") {
+		t.Errorf("npmrc %q, failed %v, printed %v", m.read(".npmrc"), report.Failed, m.lines)
+	}
+}
+
+func TestAConditionThatReadsASensitiveFallbackAsVarsFailsTheCall(t *testing.T) {
+	m := newMachine(t)
+	m.withSchema()
+	m.write(secrets.Schema, schema+"# @optional @sensitive=false\nOPTIONAL=\n")
+	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
+	m.setModule(rigtest.Module{
+		Dir:   "common",
+		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{On: rigtest.Var("OPTIONAL").Or(rigtest.Var("NPM_AUTH_TOKEN")), Is: "fake-token"}}},
+	})
+	report := m.apply(apply.Options{})
+	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed("NPM_AUTH_TOKEN is sensitive; use secret.NPM_AUTH_TOKEN") {
+		t.Errorf("npmrc %q, failed %v, printed %v", m.read(".npmrc"), report.Failed, m.lines)
+	}
+}
+
+func TestWithoutASchemaAFallbackIsNoValue(t *testing.T) {
+	m := newMachine(t)
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL").Or("nobody"), "\n"))
+	report := m.apply(apply.Options{})
+	if m.read(".gitconfig") != "" || !slices.Contains(report.Waiting, "~/.gitconfig") {
+		t.Errorf("gitconfig %q, waiting %v, printed %v", m.read(".gitconfig"), report.Waiting, m.lines)
 	}
 }
