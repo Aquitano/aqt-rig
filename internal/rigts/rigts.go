@@ -195,7 +195,7 @@ func absent(err error) bool {
 // it applies is committed.
 func evaluatedFiles(repo string, files map[string][]byte, missing []string) error {
 	for _, file := range missing {
-		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(file))); !absent(err) {
+		if _, err := filepath.EvalSymlinks(filepath.Join(repo, filepath.FromSlash(file))); !absent(err) {
 			return fmt.Errorf("%s changed while rig.ts ran; build again", file)
 		}
 	}
