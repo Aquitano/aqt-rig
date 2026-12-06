@@ -216,7 +216,7 @@ func TestASourceWrittenWithBackslashesGetsTheSuggestion(t *testing.T) {
 	})
 	_, list := config.Check(root)
 	if !slices.ContainsFunc(list, func(e *config.Error) bool {
-		return strings.HasSuffix(e.Error(), `link: ~/.a: nested\xb does not exist; did you mean nested/ab?`)
+		return strings.HasSuffix(e.Error(), `link ~/.a: base/nested\xb does not exist; did you mean base/nested/ab?`)
 	}) {
 		t.Errorf("problems: %v", []*config.Error(list))
 	}
