@@ -594,6 +594,32 @@ func TestASecondFolderMovedAsideKeepsWhereTheFirstWent(t *testing.T) {
 	}
 }
 
+// The records name where the folder goes before it moves. When something takes that path before
+// the move, the folder stays and nothing is written, so the records never name another's folder.
+func TestAFolderInTheWayStaysWhenItsSavedPathIsTakenBeforeTheMove(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := m.files()[1:]
+	for _, e := range generated.InTheWayOf(m.env(), files) {
+		m.replace[e.Path] = e
+	}
+	generated.BeforeWrite(t, func() {
+		if err := os.MkdirAll(filepath.Join(home+".pre-aqt-rig", "unrelated"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	o := generated.Apply(m.env(), files)[0]
+	if info, err := os.Stat(home); o.Err == nil || err != nil || !info.IsDir() {
+		t.Errorf("the folder did not stay: %+v, %v", o, err)
+	}
+	if links, err := filepath.Glob(home + ".pre-aqt-rig-*"); err != nil || len(links) > 0 {
+		t.Errorf("the folder moved elsewhere: %v, %v", links, err)
+	}
+}
+
 func TestAFileThatKeepsTheAppsVersionAndReplacesALinkIsALinkReplaced(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
