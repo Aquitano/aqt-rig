@@ -54,7 +54,7 @@ export interface Command<Sh extends "sh" | "pwsh" = "sh" | "pwsh"> extends Check
 
 /** The step a profile runs when `check` fails. */
 export interface Step<O extends OS> {
-  /** Public values of the machine its check and command get in their environment, as "$NAME" in sh and $env:NAME in PowerShell. */
+  /** Public values of the machine its check and command get in their environment, as "$NAME" in bash and $env:NAME in PowerShell. */
   readonly env?: { readonly [name: string]: Val<string | number | boolean> };
   readonly check: Check<ShellOf<O>>;
   readonly run: Command<ShellOf<O>>;
@@ -316,17 +316,17 @@ function command(kind: "shell" | "pwsh") {
   };
 }
 
-/** A command for sh. On Windows it runs in Git Bash. A string or a number of rig.ts becomes its text; a value of the machine goes in the step's env. */
+/** A command for bash. On Windows it runs in Git Bash. A string or a number of rig.ts becomes its text; a value of the machine goes in the step's env. */
 export const shell = command("shell") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"sh">;
 /** A command for PowerShell. A Windows profile's steps take it. */
 export const pwsh = command("pwsh") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"pwsh">;
 
-/** A script of the repo, run with sh from the repo root. */
+/** A script of the repo, run with bash from the repo root. */
 export function script(path: RepoPath): Command<"sh"> {
   return check({ script: text(path, "script()") }) as Command<"sh">;
 }
 
-/** An installer from the web, downloaded over HTTPS and run with sh. */
+/** An installer from the web, downloaded over HTTPS and run with bash. */
 export function installer(url: `https://${string}`): Command<"sh"> {
   if (!text(url, "installer()").startsWith("https://")) fail(`installer() takes an https:// URL, not ${url}`);
   return check({ installer: url }) as Command<"sh">;
