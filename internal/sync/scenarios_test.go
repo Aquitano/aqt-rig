@@ -866,6 +866,11 @@ func Test_s52_marked_link_quiet(t *testing.T) {
 	if committedFile(result, "common/zshrc") || !waits || result.Pushed != 0 {
 		t.Errorf("a marked file changed within the quiet period is not committed: %+v, %+v", result.Committed, result.Waiting)
 	}
+	if !slices.ContainsFunc(pc.lines, func(line string) bool {
+		return strings.Contains(line, "1 file marked sync: true and changed within the quiet period")
+	}) {
+		t.Errorf("and sync names it a marked file, not a file of own skills:\n%s", strings.Join(pc.lines, "\n"))
+	}
 }
 
 // markedFolderWorld is a world where pc links ~/gitdir to the folder common/git, marked sync:
