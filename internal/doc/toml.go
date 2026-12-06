@@ -354,6 +354,7 @@ func (f *tomlFile) replaceArrayTables(path Path, value *Value) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	rest.endings = f.data
 	return rest.insert(path, value, "")
 }
 

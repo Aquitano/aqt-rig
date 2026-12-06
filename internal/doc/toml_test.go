@@ -182,3 +182,12 @@ func TestTOMLLeafReplacingHeaderKeepsCommentAndLineEnding(t *testing.T) {
 		t.Errorf("Edit = %q, %v; want %q", got, err, want)
 	}
 }
+
+func TestTOMLArrayOfTablesReplacedInAFileOfOnlyThemKeepsLineEnding(t *testing.T) {
+	t.Parallel()
+	value := &Value{Kind: Array, Items: []*Value{{Kind: Object, Members: []Member{{"name", &Value{Kind: String, Text: "b"}}}}}}
+	got, err := Edit(TOML, []byte("[[rules]]\r\nname = \"a\"\r\n"), []Change{{Path{"rules"}, value}})
+	if want := "rules = [{ name = \"b\" }]\r\n"; err != nil || string(got) != want {
+		t.Errorf("Edit = %q, %v; want %q", got, err, want)
+	}
+}
