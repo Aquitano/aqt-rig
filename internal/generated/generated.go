@@ -356,8 +356,10 @@ type source struct {
 	keyWise bool
 	live    string
 	hasLive bool
-	// created says the records say the file did not exist before aqt-rig first wrote it.
+	// created says the records say the file did not exist before aqt-rig first wrote it, and
+	// secret that it is marked or its parts use a secret.
 	created bool
+	secret  bool
 	paths   map[string]doc.Path
 }
 
@@ -385,6 +387,7 @@ func (d *decided) read(env Env, path string, found links.Found) (source, []engin
 		return src, nil, false
 	}
 	d.hasLive, d.marked, d.sensitive, d.movedTo, src.created = src.hasLive, len(stored.Sensitive) > 0, stored.Sensitive, stored.MovedTo, stored.Created
+	src.secret = d.marked || d.rendering.Secret
 	src.format, src.keyWise = d.Format.KeyWise()
 	addresses, metas, err := addressesOf(env, d.File, src.format, src.keyWise, d.rendering, stored)
 	if err != nil {

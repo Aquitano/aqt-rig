@@ -338,3 +338,39 @@ func TestASecretAnAppMovedStaysHiddenWhenItsLeafIsWrittenAgain(t *testing.T) {
 		})
 	}
 }
+
+// A marked file that no longer parses may quote the old secret in its parser's message, so no
+// output gives that message.
+func TestAMarkedFileThatDoesNotParseHidesItsParsersMessage(t *testing.T) {
+	for format, broken := range map[config.FileFormat]string{
+		config.TOMLFile: "token = \"x\"\nfixture-old-token = 1\nfixture-old-token = 2\n",
+		config.JSONFile: "{\"token\": \"x\", \"fixture-old-token\": 1, \"fixture-old-token\": 2}\n",
+	} {
+		t.Run(string(format), func(t *testing.T) {
+			repo, home := t.TempDir(), t.TempDir()
+			part, err := config.ParseValue([]byte(`{"token": {"$rig": {"secret": "service_token"}}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
+			files := []generated.File{fileOf("~/.settings", format, []config.Value{part})}
+			generated.Apply(env, files)
+			if err := os.WriteFile(filepath.Join(home, ".settings"), []byte(broken), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			public, err := config.ParseValue([]byte(`{"token": "public"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.Known, files = config.Known{}, []generated.File{fileOf("~/.settings", format, []config.Value{public})}
+			if c := generated.Compare(env, files, nil)[0]; c.Err == nil || strings.Contains(c.Err.Error(), "fixture-old-token") {
+				t.Errorf("diff: %v", c.Err)
+			}
+			for _, o := range append(generated.Plan(env, files), generated.Apply(env, files)...) {
+				if o.Err == nil || strings.Contains(o.Err.Error(), "fixture-old-token") {
+					t.Errorf("apply: %v", o.Err)
+				}
+			}
+		})
+	}
+}

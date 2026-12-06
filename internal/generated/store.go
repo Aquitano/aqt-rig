@@ -150,6 +150,9 @@ type keyStore struct {
 
 func newKeyStore(t *target, src source) (*keyStore, error) {
 	tree, err := doc.Parse(src.format, []byte(src.live))
+	if err != nil && src.secret {
+		return nil, fmt.Errorf("the file does not parse as %s; the parser's message is not shown, since it may quote a secret the file holds", src.format)
+	}
 	if err != nil {
 		return nil, err
 	}
