@@ -575,6 +575,9 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
   readonly skills?: Skills;
 }): Rig {
+  for (const key of Object.keys(spec)) {
+    if (key !== "profiles" && key !== "default" && key !== "skills") fail(`rig() takes profiles, default and skills, not ${key}`);
+  }
   // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
   // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {

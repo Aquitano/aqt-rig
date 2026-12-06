@@ -142,6 +142,9 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a call from a promise", want: "aqt-rig: m.text() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.text(\"~/late\", \"late\"));\n}) } });\n",
 		}},
+		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default and skills, not defaut at rig.ts:2:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}) }, defaut: { linux: \"lin\" } } as never);\n",
+		}},
 		{name: "an async profile", want: "profile lin got an async function", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
 		}},
