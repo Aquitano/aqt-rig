@@ -215,7 +215,7 @@ def in_the_way(tree, path: tuple) -> bool:
 RELEASE = object()
 
 
-def decide_leaf(record: tuple | None, live, want, overwrite: bool) -> tuple:
+def decide_leaf(record: tuple | None, live, want, overwrite: bool, gone: bool = False) -> tuple:
     """The undo rule of internal/engine for one leaf of a file, unattended. record is (before, base)
     or None. Returns what to write (MISSING to remove, None for nothing), the record after (None
     when dropped) and why a value is kept, or ""."""
@@ -233,7 +233,7 @@ def decide_leaf(record: tuple | None, live, want, overwrite: bool) -> tuple:
         before, base = record
         if same(live, base):
             return want, (before, want), ""
-        untouched = same(before, base)
+        untouched = same(before, base) and not gone
         kept = (live, live) if untouched else record
         if same(want, base):
             return (want, (kept[0], want), "") if overwrite else (None, record, "app")
@@ -248,14 +248,15 @@ def decide_leaf(record: tuple | None, live, want, overwrite: bool) -> tuple:
     return None, None, "since"
 
 
-def decide(records: list, live: dict, desired: dict, overwrite: bool = False) -> tuple[dict, list, dict]:
+def decide(records: list, live: dict, desired: dict, overwrite: bool = False, gone: bool = False) -> tuple[dict, list, dict]:
     """K. The undo rule of internal/engine, leaf by leaf, for every leaf the records or the profile
     name; the app's other keys are never touched. records is a list of [path, before, base], with
     a missing before or base for nothing. Returns the file after, the new records and the kept
     leaves with why: "app" when the app changed what aqt-rig wrote, "own" when the file holds its
     own value, "both" when the app and the profile changed it, "since" when the app changed a
     leaf the profile no longer sets, which stays, and "way" when the app's keys are in the way of
-    the leaf, which even --overwrite never removes. Unattended, so no yes is given."""
+    the leaf, which even --overwrite never removes. gone says the whole file does not exist: it is
+    written as with overwrite, and a record keeps its before. Unattended, so no yes is given."""
     after, kept = json.loads(json.dumps(live)), {}
     held = {tuple(r["path"]): (r.get("before", MISSING), r.get("base", MISSING)) for r in records}
     want = leaves(desired)
@@ -264,7 +265,7 @@ def decide(records: list, live: dict, desired: dict, overwrite: bool = False) ->
         if path in want and in_the_way(after, path):
             kept[".".join(path)] = "way"
             continue
-        write, record, why = decide_leaf(held.get(path), at(after, path), want.get(path, RELEASE), overwrite)
+        write, record, why = decide_leaf(held.get(path), at(after, path), want.get(path, RELEASE), overwrite, gone)
         if write is not None:
             put(after, path, write)
         if record is None:
@@ -349,7 +350,7 @@ def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> 
             if disk is None and not records.get(target):
                 created.add(target)
             # A target that does not exist is created from what the profile wants, whatever the records say.
-            after, records[target], kept = decide(records.get(target, []), live, json.loads(rendered), target in overwrite or disk is None)
+            after, records[target], kept = decide(records.get(target, []), live, json.loads(rendered), target in overwrite or disk is None, disk is None)
             if not records[target]:
                 del records[target]
                 if target in created and after == {} and disk is not None and canonical(after) != canonical(live):
