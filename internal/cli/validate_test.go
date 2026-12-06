@@ -175,10 +175,10 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
 		"common/agents/skill-profiles.json: is not read any more; move agents and requires (agents, claude, requires) into skills in rig.ts and remove the file",
-		"rig.ts:21: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
-		"rig.ts:21: skills: agents: claude: exclude: expected a list",
-		"rig.ts:21: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
-		"rig.ts:21: skills: requires: pdf-tools: expected a single value",
+		"rig.ts:28: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
+		"rig.ts:28: skills: agents: claude: exclude: expected a list",
+		"rig.ts:28: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:28: skills: requires: pdf-tools: expected a single value",
 		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
