@@ -441,34 +441,35 @@ func TestAJunctionIsALink(t *testing.T) {
 }
 
 // Windows reads a relative link's text from its folder as reached, through symbolic links but not
-// through junctions.
+// through junctions. The junction is the home folder itself: aqt-rig acts on no target behind a
+// link between the home folder and the target.
 func TestAFileLinkBelowAJunctionIsReadFromTheJunction(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("junctions exist only on Windows")
 	}
 	f := setup(t)
-	config := filepath.Join(f.home, ".config")
-	elsewhere := filepath.Join(t.TempDir(), "deeper", "config")
+	f.home = filepath.Join(t.TempDir(), "home")
+	elsewhere := filepath.Join(t.TempDir(), "deeper", "home")
 	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := links.Make(config, elsewhere); err != nil {
+	if err := links.Make(f.home, elsewhere); err != nil {
 		t.Fatal(err)
 	}
-	old := state.Link{Path: filepath.Join(config, "old"), Source: filepath.Join(f.repo, "b")}
-	rel, err := filepath.Rel(config, old.Source)
+	old := state.Link{Path: filepath.Join(f.home, "old"), Source: filepath.Join(f.repo, "b")}
+	rel, err := filepath.Rel(f.home, old.Source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	symlink(t, rel, old.Path)
-	made := links.Made(links.Execute(f.plan([]links.Want{f.want(".config/new", "a")}, nil, nil), false), nil)
-	for path, want := range map[string]string{filepath.Join(config, "new"): "a", old.Path: "b"} {
+	made := links.Made(links.Execute(f.plan([]links.Want{f.want("new", "a")}, nil, nil), false), nil)
+	for path, want := range map[string]string{filepath.Join(f.home, "new"): "a", old.Path: "b"} {
 		if text, err := os.ReadFile(path); err != nil || string(text) != want {
 			t.Errorf("%s reads %q, %v; want %q", path, text, err, want)
 		}
 	}
 	got := actions(f.plan(nil, nil, append(made, old)))
-	want := map[string]links.Action{"~/.config/new": links.RemoveStale, "~/.config/old": links.RemoveStale}
+	want := map[string]links.Action{"~/new": links.RemoveStale, "~/old": links.RemoveStale}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("plan = %v, want %v", got, want)
 	}
