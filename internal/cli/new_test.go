@@ -61,13 +61,13 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 		{"agents", []string{"--agents", "opencode,claude"}, func(t *testing.T, dir string) {
 			t.Helper()
 			want := []string{"claude=~/.claude/skills", "opencode=~/.config/opencode/skills"}
-			if got := agentsOf(t, dir); !slices.Equal(got, want) {
+			if got := agentsOf(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), `agents: ["claude", "opencode"] }`) {
 				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.ts")))
 			}
 		}},
 		{"no agent", []string{"--agents="}, func(t *testing.T, dir string) {
 			t.Helper()
-			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "    agents: {},\n") {
+			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "    agents: {},\n") || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "agents: [] }") {
 				t.Errorf("agents %v", got)
 			}
 		}},
