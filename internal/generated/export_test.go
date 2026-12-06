@@ -22,6 +22,14 @@ func BeforeWrite(t *testing.T, change func()) {
 	beforeWrite = change
 }
 
+// BeforeMove runs change between the look at where a folder in the way goes and its move, until
+// the test ends.
+func BeforeMove(t *testing.T, change func()) {
+	t.Helper()
+	t.Cleanup(func() { beforeMove = func() {} })
+	beforeMove = change
+}
+
 // ErrCut is what the next store run panics with at the point CutAt names.
 var ErrCut = errors.New("cut off")
 

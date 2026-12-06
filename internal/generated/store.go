@@ -51,6 +51,10 @@ func (t *target) marks(marked bool) bool {
 	return marked && !t.removed || t.secret && (!t.tried || t.written)
 }
 
+// beforeMove runs between the look at where a folder in the way goes and its move; tests take
+// the path there.
+var beforeMove = func() {}
+
 // put writes content to the target, replacing what someone agreed to replace there.
 func (t *target) put(content []byte) error {
 	if err := links.Reach(t.path, t.env.Home, t.env.Repo); err != nil {
@@ -61,23 +65,34 @@ func (t *target) put(content []byte) error {
 			return &inTheWayError{found}
 		}
 		// The rename into place replaces a link to a file, and a failed write leaves it. Only a
-		// folder, or a link to one, has to go first. A folder moves only to where the records
-		// already say it went.
+		// folder, or a link to one, has to go first.
 		if info, err := os.Stat(t.path); err == nil && info.IsDir() {
-			if found.Kind == links.RealFolder && links.Exists(t.aside) {
-				return fmt.Errorf("%s: %s is taken, so the folder in the way stays", t.path, t.aside)
-			}
-			moved, err := links.SetAside(t.path, found, t.aside)
-			if err != nil {
+			if err := t.clear(found); err != nil {
 				return err
 			}
-			t.moved = moved
 		}
 	}
 	if err := writeFile(t.path, content); err != nil {
 		return err
 	}
 	t.written = true
+	return nil
+}
+
+// clear takes a folder, or a link to one, out of the way. A folder moves to exactly the path the
+// records name, and stays when that path is taken: another free path is one no record names.
+func (t *target) clear(found links.Found) error {
+	if found.Kind != links.RealFolder {
+		return os.Remove(t.path)
+	}
+	if links.Exists(t.aside) {
+		return fmt.Errorf("%s: %s is taken, so the folder in the way stays", t.path, t.aside)
+	}
+	beforeMove()
+	if err := os.Rename(t.path, t.aside); err != nil {
+		return err
+	}
+	t.moved = t.aside
 	return nil
 }
 
