@@ -160,7 +160,15 @@ func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 		return nil, err
 	}
 	describeRig, _ := sobek.AssertFunction(script)
-	result, err := describeRig(sobek.Undefined(), vm.NamespaceObjectFor(entry), vm.ToValue(g.sites))
+	described, err := describeRig(sobek.Undefined(), vm.NamespaceObjectFor(entry), vm.ToValue(g.sites))
+	if err != nil {
+		return nil, uncaught(err)
+	}
+	plan, ok := sobek.AssertFunction(described)
+	if !ok {
+		return nil, errors.New("aqt-rig: rig.ts must export default rig({ profiles: ... })")
+	}
+	result, err := plan(sobek.Undefined())
 	if err != nil {
 		return nil, uncaught(err)
 	}
@@ -228,7 +236,7 @@ func uncaught(err error) error {
 			return fmt.Errorf("%s at %s", exception.Value(), at.String())
 		}
 	}
-	return err
+	return errors.New(exception.Value().String())
 }
 
 // thrown is what an uncaught value says, with the stack of an error.
