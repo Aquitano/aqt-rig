@@ -216,3 +216,18 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 		t.Errorf("hint %q", hint)
 	}
 }
+
+// A name .env.schema does not declare is declared there, not answered or added to .env.local.
+func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
+	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "UNDECLARED")
+	m, err := values.Load(context.Background(), tools, plan, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Missing(plan); slices.Contains(got, "UNDECLARED") {
+		t.Errorf("asked for %v", got)
+	}
+	if hint := m.Hint([]string{"UNDECLARED"}); hint != "declare them in .env.schema" {
+		t.Errorf("hint %q", hint)
+	}
+}

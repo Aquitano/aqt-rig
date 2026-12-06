@@ -155,11 +155,17 @@ func (m Machine) Hint(missing []string) string {
 	inLocal := slices.ContainsFunc(missing, func(name string) bool {
 		return m.loaded.Items[name].Invalid() || slices.Contains(m.local, name)
 	})
+	undeclared := slices.ContainsFunc(missing, func(name string) bool {
+		_, declared := m.loaded.Items[name]
+		return !declared
+	})
 	switch {
 	case m.loaded.NoSchema:
 		return "declare them in " + secrets.Schema + ", then run aqt-rig apply in a terminal"
 	case m.loaded.Unread != nil:
 		return "see the values warning"
+	case undeclared:
+		return "declare them in " + secrets.Schema
 	case stored:
 		return "this machine has no value from " + secrets.File + "; on a machine that can decrypt it, run aqt-rig secret allow with the key aqt-rig secret key prints here"
 	case inLocal:
@@ -169,7 +175,7 @@ func (m Machine) Hint(missing []string) string {
 }
 
 // Missing are the values to ask for: each required one without a value, and each one a call
-// needs and has none of, unless secrets.sops.json holds it or .env.local has a line for it. An
+// needs, .env.schema declares and has none of, unless secrets.sops.json holds it or .env.local has a line for it. An
 // invalid value is never asked for. Without a schema that Varlock loaded, an answer would reach
 // no call, so there are none.
 func (m Machine) Missing(plan config.Plan) []string {
@@ -178,8 +184,8 @@ func (m Machine) Missing(plan config.Plan) []string {
 	}
 	var names []string
 	add := func(name string) {
-		item := m.loaded.Items[name]
-		if !item.Set && !item.Invalid() && !slices.Contains(m.loaded.Stored, name) &&
+		item, declared := m.loaded.Items[name]
+		if declared && !item.Set && !item.Invalid() && !slices.Contains(m.loaded.Stored, name) &&
 			!slices.Contains(m.local, name) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
