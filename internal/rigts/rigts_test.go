@@ -362,6 +362,17 @@ func TestAFileUnderAFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
 	}
 }
 
+// A link that points nowhere, before and after the build, is the same "not there" both times.
+func TestACaughtImportOfADanglingLinkBuilds(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./optional.ts"); } catch {}`, "", "->optional.ts", "nowhere.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
 // A file rig.ts reads only through a computed import is among the files it loaded, so an
 // unattended run holds back while it has uncommitted changes.
 func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
