@@ -525,6 +525,41 @@ func TestAFolderMovedAsideForAWriteThatFailsIsAChange(t *testing.T) {
 	}
 }
 
+// The records name where the folder goes before it moves, so after a run cut off after the write
+// and the run that converges, removing the line still moves the folder back.
+func TestAFolderMovedAsideByARunCutOffMovesBackWhenTheLineGoes(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "mine"), []byte("kept\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := m.files()[1:]
+	for _, e := range generated.InTheWayOf(m.env(), files) {
+		m.replace[e.Path] = e
+	}
+	generated.CutAt(t, engine.Written)
+	func() {
+		defer func() {
+			if r, _ := recover().(error); !errors.Is(r, generated.ErrCut) {
+				t.Fatalf("the run was not cut off: %v", r)
+			}
+		}()
+		generated.Apply(m.env(), files)
+	}()
+	generated.Apply(m.env(), files)
+	released, err := generated.Released(m.env(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated.Apply(m.env(), released)
+	if kept, err := os.ReadFile(filepath.Join(home, "mine")); err != nil || string(kept) != "kept\n" {
+		t.Errorf("the folder did not move back: %q, %v", kept, err)
+	}
+}
+
 func TestAFileThatKeepsTheAppsVersionAndReplacesALinkIsALinkReplaced(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
