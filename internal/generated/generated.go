@@ -355,9 +355,11 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 
 // source is what deciding a file reads: what is at its target, and how its addresses are named.
 type source struct {
-	env     Env
-	path    string
-	found   links.Found
+	env   Env
+	path  string
+	found links.Found
+	// seen is the entry at the target as the run read it.
+	seen    links.Entry
 	format  doc.Format
 	keyWise bool
 	live    string
@@ -371,9 +373,9 @@ type source struct {
 
 // open is the file as a store of the engine, fresh for each decision.
 func (s source) open() (engine.Store[*doc.Value], *target, error) {
-	t := &target{env: s.env, path: s.path, found: s.found}
+	t := &target{env: s.env, path: s.path, found: s.found, seen: s.seen, live: s.live, hasLive: s.hasLive}
 	if !s.keyWise {
-		return &textStore{target: t, live: s.live, hasLive: s.hasLive}, t, nil
+		return &textStore{target: t}, t, nil
 	}
 	store, err := newKeyStore(t, s)
 	return store, t, err
@@ -381,7 +383,7 @@ func (s source) open() (engine.Store[*doc.Value], *target, error) {
 
 // read reads the live file and the records, and lists the addresses. It says whether it could.
 func (d *decided) read(env Env, path string, found links.Found) (source, []engine.Address[*doc.Value], bool) {
-	src := source{env: env, path: path, found: found, paths: map[string]doc.Path{}}
+	src := source{env: env, path: path, found: found, seen: links.Entry{Path: path}.Looked(), paths: map[string]doc.Path{}}
 	var err error
 	if src.live, src.hasLive, err = readLive(env, path, found); err != nil {
 		d.State, d.Err = Unreadable, err
@@ -466,24 +468,20 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 }
 
 // replaceLink makes a link the file replaces a real file with the live version it holds, whatever
-// the rule decided, while the link and what it points to are still what the decision read.
+// the rule decided, while the link and what it points to are still what the run read.
 func (d *decided) replaceLink(src source, t *target) {
 	if (d.Found.Kind != links.Replaceable && d.Found.Kind != links.OtherLink) || !src.hasLive || t.written || d.Err != nil {
 		return
 	}
-	now, hasNow, err := t.reread()
-	if err != nil {
-		d.Err = err
-		return
-	}
-	if !hasNow || string(now) != src.live || links.Inspect(t.path, t.env.Repo, t.env.Recorded) != t.found {
+	switch _, _, err := t.reread(); {
+	case errors.Is(err, engine.ErrChanged):
 		d.raced = true
-		return
-	}
-	if err := t.put([]byte(src.live)); err != nil {
+	case err != nil:
 		d.Err = err
+	default:
+		d.Err = t.put([]byte(src.live))
+		d.Written, d.Moved = t.written, t.moved
 	}
-	d.Written, d.Moved = t.written, t.moved
 }
 
 // moveBack gives back a folder a yes moved aside for the file once the file is given back, by

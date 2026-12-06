@@ -875,6 +875,57 @@ func TestALinkIntoTheRepoThatChangesDuringTheRunStaysALink(t *testing.T) {
 	}
 }
 
+// A link becomes a real file only while it is the link the run read. One that was replaced during
+// the run, by another link to the same file or by a link to another file, stays as it is.
+func TestALinkReplacedByAnotherLinkDuringTheRunStays(t *testing.T) {
+	for name, test := range map[string]struct {
+		template string
+		other    bool
+	}{
+		"by a link to the same file, with nothing to write": {settingsTemplate, false},
+		"by a link to another file, with a value to write":  {`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "light"}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.apply()
+			first, second := filepath.Join(m.repo, "out", "settings.json"), filepath.Join(m.repo, "out", "other.json")
+			if err := os.MkdirAll(filepath.Dir(first), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{first: settingsTemplate, second: `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "second"}`} {
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			home := m.target("~/.claude/settings.json")
+			if err := os.Remove(home); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(first, home); err != nil {
+				t.Fatal(err)
+			}
+			m.recorded[home] = true
+			m.template("settings.json.template", test.template)
+			pointee := first
+			if test.other {
+				pointee = second
+			}
+			generated.BeforeWrite(t, func() {
+				if err := os.Symlink(pointee, home+".next"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(home+".next", home); err != nil {
+					t.Fatal(err)
+				}
+			})
+			got := m.apply()["~/.claude/settings.json"]
+			if now, err := os.Readlink(home); got.State != generated.Raced || got.Written || now != pointee {
+				t.Errorf("state %v, written %v, link to %q (%v), want the link to %s kept", got.State, got.Written, now, err, pointee)
+			}
+		})
+	}
+}
+
 // A run cut off after each of its three saves, on a real file that held another value where the
 // owner said yes: the next run converges, before stays what the file held, and removing the line
 // then gives that value back.
