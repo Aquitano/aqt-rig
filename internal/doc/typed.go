@@ -24,7 +24,7 @@ type typedMember struct {
 
 // MarshalTyped writes a value so that UnmarshalTyped gives back the same value.
 func MarshalTyped(v *Value) ([]byte, error) {
-	if !whole(v) {
+	if v == nil || !whole(v) {
 		return nil, errHollow
 	}
 	return json.Marshal(toTyped(v))
