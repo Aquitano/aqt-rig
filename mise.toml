@@ -24,6 +24,18 @@ run = "golangci-lint fmt"
 description = "Check the GoReleaser config and build every archive into dist/ without publishing"
 run = ["goreleaser check", "goreleaser release --snapshot --clean"]
 
+[tasks.vet-windows]
+description = "Compile and vet the code and the tests for Windows"
+env = { GOOS = "windows" }
+run = "go vet ./..."
+
+[tasks.vet-macos]
+description = "Compile and vet the code and the tests for macOS"
+env = { GOOS = "darwin" }
+run = "go vet ./..."
+
 [tasks.check]
-description = "What CI runs"
-depends = ["lint", "test"]
+description = "What CI runs: lint, every test with the Node and tsc tests on, and go vet for Windows and macOS"
+depends = ["lint", "vet-windows", "vet-macos"]
+env = { AQT_RIG_TEST_NODE = "1", AQT_RIG_TEST_TSC = "1" }
+run = "go test ./..."
