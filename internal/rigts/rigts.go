@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -65,10 +66,12 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) (config.Built, erro
 	if leak := machinePath(result.Config, repo, rt.Home); leak != "" {
 		return config.Built{}, fmt.Errorf("rig.ts put %q, a path of this machine, into its result; write paths relative to the module, or under ~/", leak)
 	}
-	if err := evaluatedFiles(repo, result.Files); err != nil {
+	if err := evaluatedFiles(repo, result.Files, result.Missing); err != nil {
 		return config.Built{}, err
 	}
-	return config.Built{Plan: result.Config, Files: slices.Sorted(maps.Keys(result.Files))}, nil
+	files := slices.AppendSeq(result.Missing, maps.Keys(result.Files))
+	slices.Sort(files)
+	return config.Built{Plan: result.Config, Files: slices.Compact(files)}, nil
 }
 
 func writeIfChanged(path string, data []byte) (bool, error) {
@@ -180,9 +183,15 @@ func holdsPath(text, path string) bool {
 	}
 }
 
-// evaluatedFiles fails when a file on disk no longer has the bytes rig.ts ran, since an
-// unattended run decides from the files on disk whether what it applies is committed.
-func evaluatedFiles(repo string, files map[string][]byte) error {
+// evaluatedFiles fails when a file on disk no longer has the bytes rig.ts ran, or a file rig.ts
+// did not find is there now, since an unattended run decides from the files on disk whether what
+// it applies is committed.
+func evaluatedFiles(repo string, files map[string][]byte, missing []string) error {
+	for _, file := range missing {
+		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(file))); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s changed while rig.ts ran; build again", file)
+		}
+	}
 	for file, ran := range files {
 		disk, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
 		if err != nil {

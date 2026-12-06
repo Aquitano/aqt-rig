@@ -326,6 +326,18 @@ func TestBuildKeepsAProfileNamedLikeAPrototype(t *testing.T) {
 	}
 }
 
+// A file rig.ts tried to import and did not find is an input too, so an unattended run holds back
+// while HEAD holds it and the disk does not.
+func TestAMissingFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./base/optional.ts"); } catch {}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "base/optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
 // A file rig.ts reads only through a computed import is among the files it loaded, so an
 // unattended run holds back while it has uncommitted changes.
 func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
