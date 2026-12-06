@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/url"
 	"os"
 	"path"
@@ -327,7 +326,7 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 		return "", g.refused(wanted)
 	}
 	onDisk, err := filepath.EvalSymlinks(filePath(wanted))
-	if errors.Is(err, fs.ErrNotExist) {
+	if absent(err) {
 		g.missing = append(g.missing, g.relative(wanted))
 	}
 	if err != nil {

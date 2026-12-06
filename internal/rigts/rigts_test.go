@@ -351,6 +351,17 @@ func TestAMissingFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
 	}
 }
 
+// A file a caught import did not find because a folder on its way is a file is an input too.
+func TestAFileUnderAFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./opt/optional.ts"); } catch {}`, "", "opt", "a file\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "opt/optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
 // A file rig.ts reads only through a computed import is among the files it loaded, so an
 // unattended run holds back while it has uncommitted changes.
 func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
