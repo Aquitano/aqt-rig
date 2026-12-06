@@ -84,10 +84,13 @@ export type Doc<T> = T extends string | number | boolean
         : never;
 
 /**
- * The type of a JSON file by its path. A repo adds its own:
+ * The type of a JSON file by its path. A repo adds its own, which wins over the one aqt-rig knows:
  * declare module "aqt-rig" { interface JsonFiles { "~/.config/app/settings.json": AppSettings } }
  */
 export interface JsonFiles {}
+
+/** The type of a TOML file by its path, as JsonFiles. */
+export interface TomlFiles {}
 
 /** A value of a file that holds only text, INI and git config. A number or a boolean is written as its text. */
 type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string>;
@@ -106,7 +109,7 @@ export type GitConfigDoc = {
   readonly [section: string]: { readonly [name: string]: GitVariable | { readonly [name: string]: GitVariable } };
 };
 
-type JsonDoc<P extends HomePath> = P extends keyof JsonFiles ? Doc<JsonFiles[P]> : { readonly [key: string]: DocValue };
+type FileDoc<P, Own, Known, Rest> = P extends keyof Own ? Doc<Own[P]> : P extends keyof Known ? Doc<Known[P]> : Rest;
 
 /** A link whose source sync commits by itself when it changes. */
 export interface LinkOptions {
@@ -128,9 +131,9 @@ interface Common<O extends OS> {
   /** Removes dead links into the repo from these folders. */
   clean(...folders: ("~" | HomePath)[]): void;
   /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
-  json<P extends HomePath>(target: P, doc: JsonDoc<P>): void;
+  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, KnownJsonFiles, { readonly [key: string]: DocValue }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
-  toml(target: HomePath, doc: { readonly [key: string]: TomlValue }): void;
+  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, KnownTomlFiles, { readonly [key: string]: TomlValue }>): void;
   /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
   ini(target: HomePath, doc: IniDoc): void;
   /** Writes a whole git config file from these variables. aqt-rig owns the file, as with m.text; include it from a hand-written one. */
