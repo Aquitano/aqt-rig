@@ -100,9 +100,10 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 	if !HasRig(repo) {
 		return profiles
 	}
+	before := len(*list)
 	rig := readRig(repo, list)
 	profiles.commit = rig.Sync.Commit
-	built := readPlan(repo, list)
+	built := readPlan(repo, list, len(*list) > before)
 	profiles.files, profiles.built = built.Files, built.Plan != nil
 	entry := filepath.Join(repo, EntryFile)
 	p := problems{path: entry, list: list}

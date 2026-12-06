@@ -322,3 +322,16 @@ func TestValidateNamesAMissingScriptOfAStepsCheck(t *testing.T) {
 		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
 	}
 }
+
+// With a rig.yaml that does not load, validate runs nothing and says so, rather than to run itself.
+func TestValidateSaysRigTSDidNotRunForAProblemInRigYAML(t *testing.T) {
+	f := exampleRepo(t)
+	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "rig.yaml", string(rig)+"syncc: {}\n")
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.ts: not run, since rig.yaml has a problem\n") {
+		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
+	}
+}
