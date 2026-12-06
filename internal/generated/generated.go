@@ -518,30 +518,38 @@ func (d *decided) secretPaths() [][]string {
 }
 
 // sensitiveAfter are the addresses that may hold a value aqt-rig wrote from a secret once the
-// decisions are made: those the parts set from a secret, and those that held one and are neither
-// what aqt-rig wrote from public values, nor given back, nor in a file that is gone. A secret
-// released and left as it is, or whose address now holds nothing, may have moved anywhere in the
-// file, so its mark becomes the whole file's, the empty path.
+// decisions are made: those the parts set from a secret, and every marked address the run does
+// not clear. All marks go with the file. A marked address that held what aqt-rig wrote there, its
+// record's base, is cleared when the run writes a public value over it, finds one there or gives
+// it back, and keeps its mark otherwise. One that no longer held its base, or was released and
+// left as it is, may have had its secret moved anywhere in the file, so its mark becomes the
+// whole file's, the empty path.
 func (d *decided) sensitiveAfter() [][]string {
 	paths := d.secretPaths()
+	if !d.hasLive || d.Removes {
+		return paths
+	}
 	format, keyWise := d.Format.KeyWise()
+	var kind engine.Kind[*doc.Value] = &textStore{}
+	if keyWise {
+		kind = &keyStore{}
+	}
 	for _, p := range d.sensitive {
 		key := ""
 		if keyWise {
 			key = doc.Key(format, p)
 		}
-		if i := slices.IndexFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool { return x.Key == key }); i >= 0 {
-			switch d.decisions[i].Outcome {
-			case engine.Wrote, engine.FoundAsDeclared, engine.Settled, engine.GaveBack:
-				continue
-			case engine.Released:
-				p = nil
-			case engine.InTheWay, engine.ChangedOutside, engine.Conflict, engine.ChangedSince, engine.Waiting, engine.Failed, engine.Raced:
-			}
-		} else if !d.hasLive || d.Removes {
+		i := slices.IndexFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool { return x.Key == key })
+		if i < 0 || d.decisions[i].Record == nil || !kind.Equal(d.decisions[i].Live, d.decisions[i].Record.Base) {
+			paths = withPath(paths, nil)
 			continue
-		} else if keyWise && doc.Lookup(format, d.tree, p) == nil {
+		}
+		switch d.decisions[i].Outcome {
+		case engine.Wrote, engine.FoundAsDeclared, engine.Settled, engine.GaveBack:
+			continue
+		case engine.Released:
 			p = nil
+		case engine.InTheWay, engine.ChangedOutside, engine.Conflict, engine.ChangedSince, engine.Waiting, engine.Failed, engine.Raced:
 		}
 		paths = withPath(paths, p)
 	}

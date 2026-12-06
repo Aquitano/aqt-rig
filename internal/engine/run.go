@@ -30,10 +30,11 @@ type Address[V any] struct {
 	Yes *V
 }
 
-// Decided is an address with what the rule decided for it, and whether the store's shape kept
-// the value out of it.
+// Decided is an address with what the rule decided for it, the value the rule saw there, and
+// whether the store's shape kept the value out of it.
 type Decided[V any] struct {
 	Address[V]
+	Live    V
 	Blocked bool
 	Decision[V]
 }
@@ -175,7 +176,7 @@ func decideAll[V any](r rules, store Store[V], addresses []Address[V], opts Opti
 				continue
 			}
 			live, blocked := store.Look(a.Key)
-			d := Decided[V]{Address: a}
+			d := Decided[V]{Address: a, Live: live}
 			if _, declared := a.Want.Declared(); declared && blocked {
 				d.Blocked, d.Decision = true, Decision[V]{Outcome: InTheWay}
 				decided = append(decided, d)
