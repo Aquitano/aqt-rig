@@ -44,17 +44,17 @@ type whyLeaf struct {
 	Available bool            `json:"available"`
 	// Held says, from the records, whether aqt-rig wrote the leaf, found it already as wanted, or
 	// does not hold it yet. It never says what was there before.
-	Held held `json:"held,omitempty"`
+	Held heldState `json:"held,omitempty"`
 	// path is the leaf's path, which Key prints.
 	path []string
 }
 
-type held string
+type heldState string
 
 const (
-	heldWrote  held = "wrote"
-	heldFound  held = "found"
-	heldNotYet held = "not-yet"
+	heldWrote  heldState = "wrote"
+	heldFound  heldState = "found"
+	heldNotYet heldState = "not-yet"
 )
 
 func whyCommand(sys *System, g *globals) *cobra.Command {
@@ -286,7 +286,7 @@ func markHeld(store state.Store, c config.Call, leaves []whyLeaf) {
 	}
 }
 
-func heldText(h held) string {
+func heldText(h heldState) string {
 	switch h {
 	case heldWrote:
 		return "; aqt-rig wrote it"
