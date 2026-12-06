@@ -781,6 +781,38 @@ func TestADeletedFileWrittenAgainKeepsWhatWasThereBefore(t *testing.T) {
 	}
 }
 
+// A link into the repo that only becomes a real file, with nothing of its content to change,
+// stays a link when an app changes its file during the run.
+func TestALinkWithNothingToWriteThatChangesDuringTheRunStaysALink(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	old := filepath.Join(m.repo, "out", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte(m.live("~/.claude/settings.json")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("~/.claude/settings.json")
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, home); err != nil {
+		t.Fatal(err)
+	}
+	m.recorded[home] = true
+	raced := `{"model": "app", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`
+	generated.BeforeWrite(t, func() {
+		if err := os.WriteFile(old, []byte(raced), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := m.apply()["~/.claude/settings.json"]
+	if _, isLink := links.Target(home); got.State != generated.Raced || got.Written || !isLink || m.live("~/.claude/settings.json") != raced {
+		t.Errorf("state %v, written %v, link kept %v, file %s", got.State, got.Written, isLink, m.live("~/.claude/settings.json"))
+	}
+}
+
 // A link into the repo whose file an app changes during the run stays a link: the content read
 // before the change is not written in its place.
 func TestALinkIntoTheRepoThatChangesDuringTheRunStaysALink(t *testing.T) {

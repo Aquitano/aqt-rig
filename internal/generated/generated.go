@@ -277,6 +277,8 @@ type decided struct {
 	sensitive [][]string
 	movedTo   string
 	hasLive   bool
+	// raced says the link the file replaces changed before it was replaced, so nothing was.
+	raced     bool
 	decisions []engine.Decided[*doc.Value]
 }
 
@@ -467,9 +469,18 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 }
 
 // replaceLink makes a link the file replaces a real file with the live version it holds, whatever
-// the rule decided.
+// the rule decided, while the link and what it points to are still what the decision read.
 func (d *decided) replaceLink(src source, t *target) {
 	if (d.Found.Kind != links.Replaceable && d.Found.Kind != links.OtherLink) || !src.hasLive || t.written || d.Err != nil {
+		return
+	}
+	now, hasNow, err := t.reread()
+	if err != nil {
+		d.Err = err
+		return
+	}
+	if !hasNow || string(now) != src.live || links.Inspect(t.path, t.env.Repo, t.env.Recorded) != t.found {
+		d.raced = true
 		return
 	}
 	if err := t.put([]byte(src.live)); err != nil {
@@ -622,6 +633,7 @@ func (d *decided) summarize(hasLive, keyWise bool) {
 			d.Addresses = append(d.Addresses, Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Blocked: x.Blocked, Why: m.why})
 		}
 	}
+	seen[engine.Raced] = seen[engine.Raced] || d.raced
 	d.State = stateOf(seen, hasLive, keyWise, d.Overwrite)
 }
 
