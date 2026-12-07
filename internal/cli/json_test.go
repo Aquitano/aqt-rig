@@ -13,6 +13,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
 // Every command prints one JSON document with --json, and only status, validate and why print
@@ -282,5 +283,21 @@ func TestApplyJSONGivesTheResultOfARunThatCouldNotBuild(t *testing.T) {
 	result, _ := document(t, f.expect(1, "--repo", f.repo, "apply", "--json"))["result"].(map[string]any)
 	if result["state"] != "error" {
 		t.Errorf("apply --json's result: %v", result)
+	}
+}
+
+// status --json gives aqt-rig's own verdict, worst first, so a hub need not derive it.
+func TestStatusJSONSaysAFailedApplyIsFailing(t *testing.T) {
+	f := setup(t)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: work\n")
+	f.expect(1, "--repo", f.repo, "apply")
+	var s struct {
+		Health status.Health `json:"health"`
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if h := s.Health; h.Verdict != status.VerdictFailing || len(h.Findings) == 0 || h.Findings[0].Code != status.ApplyFailing {
+		t.Errorf("status --json after a failed apply: %+v", h)
 	}
 }
