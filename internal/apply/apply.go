@@ -181,17 +181,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		st.Apply = result
 		if r.planned {
 			st.Links = r.records()
-			st.Installed = r.installed
-		}
-		for name, hash := range r.unchanged {
-			if hash == "" {
-				delete(st.Unchanged, name)
-				continue
-			}
-			if st.Unchanged == nil {
-				st.Unchanged = map[string]string{}
-			}
-			st.Unchanged[name] = hash
+			r.putSteps(st)
 		}
 		if r.layout != nil {
 			st.Skills = r.layout

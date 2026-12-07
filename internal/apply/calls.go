@@ -361,9 +361,13 @@ func (r *run) stepCall(c config.Call, v verdict) {
 	}
 	result := r.runner.Run(r.ctx, step, r.opts.DryRun)
 	r.stepResult(result)
-	r.keepInstalled(c, step, result.Outcome)
+	changed := r.keepInstalled(c, step, result.Outcome)
 	if result.Outcome == steps.Installed && c.Check.Kind == config.Unchanged {
 		r.unchanged[c.Name] = result.Hash
+		changed = true
+	}
+	if changed {
+		r.saveSteps()
 	}
 }
 

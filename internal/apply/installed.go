@@ -50,6 +50,7 @@ func (r *run) undoReleased() error {
 		if r.undo(step, why) {
 			r.installed = slices.Delete(r.installed, i, i+1)
 		}
+		r.saveSteps()
 	}
 	return nil
 }
@@ -201,19 +202,57 @@ func (r *run) gone(step state.InstalledStep) bool {
 
 // keepInstalled records a step whose run succeeded here with the undo it declares, keeps the undo
 // of one recorded before in step with the config, and forgets one that declares no undo any more.
-func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcome) {
+// It says whether the records changed.
+func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcome) (changed bool) {
 	i := slices.IndexFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == c.Name && s.Profile == r.plan.Profile })
 	switch {
 	case c.Undo == nil && i >= 0:
 		r.installed = slices.Delete(r.installed, i, i+1)
-	case c.Undo == nil:
-	case i >= 0 || outcome == steps.Installed:
-		now := state.InstalledStep{Name: c.Name, Profile: r.plan.Profile, Run: asRecorded(c.Run), Undo: asRecorded(*c.Undo), Check: recordedCheck(c.Check), Env: step.Run.Env}
-		if i >= 0 {
-			r.installed[i] = now
-		} else {
-			r.installed = append(r.installed, now)
+		return true
+	case c.Undo == nil || i < 0 && outcome != steps.Installed:
+		return false
+	}
+	now := state.InstalledStep{Name: c.Name, Profile: r.plan.Profile, Run: asRecorded(c.Run), Undo: asRecorded(*c.Undo), Check: recordedCheck(c.Check), Env: step.Run.Env}
+	if i < 0 {
+		r.installed = append(r.installed, now)
+		return true
+	}
+	before := r.installed[i]
+	r.installed[i] = now
+	return !sameRecord(before, now)
+}
+
+// sameRecord says whether two records of one step hold the same.
+func sameRecord(a, b state.InstalledStep) bool {
+	sameCheck := a.Check == b.Check || a.Check != nil && b.Check != nil && *a.Check == *b.Check
+	return a.Run == b.Run && a.Undo == b.Undo && a.Released == b.Released && sameCheck && maps.Equal(a.Env, b.Env)
+}
+
+// saveSteps saves the records of steps as this run leaves them so far, so a run cut off later keeps
+// them. The end of the run saves them again, so a failure here only warns.
+func (r *run) saveSteps() {
+	if r.opts.DryRun {
+		return
+	}
+	if err := r.store.Update(r.putSteps); err != nil {
+		r.print(Warn, "step", "the records of steps could not be saved yet, the end of the run tries again: "+err.Error())
+	}
+}
+
+// putSteps puts the records of steps and the unchanged() hashes this run leaves into st, both at
+// once: an undo forgets a step's hash with its record, and a hash without its record, or the other
+// way round, would let an unchanged() check pass that should fail.
+func (r *run) putSteps(st *state.State) {
+	st.Installed = r.installed
+	for name, hash := range r.unchanged {
+		if hash == "" {
+			delete(st.Unchanged, name)
+			continue
 		}
+		if st.Unchanged == nil {
+			st.Unchanged = map[string]string{}
+		}
+		st.Unchanged[name] = hash
 	}
 }
 

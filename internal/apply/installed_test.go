@@ -2,6 +2,7 @@ package apply_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -263,5 +265,27 @@ func TestAFailedUndoOfSomethingAlreadyGoneCountsAsDone(t *testing.T) {
 	report := m.apply(apply.Options{})
 	if len(report.Failed) > 0 || len(m.installed()) > 0 || !m.printed("step tool: undo failed, but it was already gone, so its record goes") {
 		t.Errorf("failed %v, installed %v\n%s", report.Failed, m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
+// A run cut off after a step installed, while a later link replaces a real file, still leaves the
+// step's record on disk, so its undo runs once its line goes.
+func TestAStepsRecordIsSavedBeforeTheRunEnds(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.writeHome(".tool.conf", "mine\n")
+	env := m.env("main")
+	env.Prompter = &confirmer{}
+	apply.CutAt(t, engine.Claimed)
+	func() {
+		defer func() {
+			if r, _ := recover().(error); !errors.Is(r, apply.ErrCut) {
+				t.Fatalf("the run was not cut off: %v", r)
+			}
+		}()
+		_, _ = apply.Run(context.Background(), env, apply.Options{})
+	}()
+	if !m.hasTool() || !slices.Equal(m.installed(), []string{`tool: rm "$HOME/tool"`}) {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
