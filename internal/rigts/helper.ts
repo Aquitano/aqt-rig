@@ -265,7 +265,6 @@ const REF = Symbol("aqt-rig.ref");
 const CONDITION = Symbol("aqt-rig.condition");
 const CHECK = Symbol("aqt-rig.check");
 const PROFILE = Symbol("aqt-rig.profile");
-const PLUGIN = Symbol("aqt-rig.plugin");
 const RIG = Symbol.for("aqt-rig.rig");
 
 // A public value that lands in a plain string, as in `${vars.EDITOR_PATH} --wait`, leaves a mark
@@ -649,23 +648,18 @@ const HOOKS: readonly string[] = ["profile", "link", "file", "step", "clean"];
 
 /** Checks a plugin where it is defined, and gives its hooks their types. rig({ plugins }) takes what this returns, or the object itself. Experimental. */
 export function plugin(hooks: Plugin): Plugin {
-  if ((hooks as { [PLUGIN]?: true } | null)?.[PLUGIN]) return hooks;
   const name: unknown = hooks?.name;
   if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
-    fail(`a plugin takes a name of letters, digits, dots, dashes and underscores, as in plugin({ name: "no-curl", step(step, plan) { ... } })`);
+    fail(`a plugin takes a name of letters, digits, dots, dashes and underscores that starts with a letter or a digit, as in plugin({ name: "no-curl", step(step, plan) { ... } })`);
   }
-  for (const key of Object.keys(hooks)) {
-    if (key !== "name" && !HOOKS.includes(key)) fail(`plugin ${name} takes the hooks ${HOOKS.join(", ")}, not ${key}`);
-  }
-  // Read by name, since a hook that is a method of a class is no property of the object itself.
-  const made: { [key: string | symbol]: unknown } = { name, [PLUGIN]: true };
-  for (const key of HOOKS) {
-    const hook = (hooks as unknown as { [key: string]: unknown })[key];
-    if (hook === undefined) continue;
+  // A method of a class is no property of the object, so a misspelt one would go unseen.
+  if (Object.getPrototypeOf(hooks) !== Object.prototype) fail(`plugin ${name} is a plain object of hooks, as in plugin({ name, step(step, plan) { ... } }), not an object of a class`);
+  for (const [key, hook] of Object.entries(hooks)) {
+    if (key === "name" || hook === undefined) continue;
+    if (!HOOKS.includes(key)) fail(`plugin ${name} takes the hooks ${HOOKS.join(", ")}, not ${key}`);
     if (typeof hook !== "function") fail(`plugin ${name}: ${key} is a function`);
-    made[key] = hook.bind(hooks);
   }
-  return Object.freeze(made) as unknown as Plugin;
+  return Object.freeze({ ...hooks });
 }
 
 function pluginsOf(listed: unknown): readonly Plugin[] {
@@ -736,7 +730,7 @@ function runPlugins(plugins: readonly Plugin[], name: string, recorder: Recorder
         const hook = one[kind] as ((seen: Planned, plan: PluginPlan) => unknown) | undefined;
         if (!hook) return;
         seen ??= Object.freeze({ ...PLANNED[kind](call), at: call.at, ...(call.plugin !== undefined && { plugin: call.plugin }) }) as Planned;
-        notAsync(hook(seen, plans[i]!), `plugin ${one.name}: ${kind}`);
+        notAsync(hook.call(one, seen, plans[i]!), `plugin ${one.name}: ${kind}`);
       });
       if (found.length > 0) call.problems = found;
     }

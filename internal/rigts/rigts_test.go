@@ -179,7 +179,7 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "an undo that is an installer", want: "not installer() at rig.ts:3:", extra: []string{
 			"rig.ts", "import { installer, onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: installer(\"https://example.com/x.sh\") as never });\n}) } });\n",
 		}},
-		{name: "a plugin without a name", want: "a plugin takes a name of letters, digits, dots, dashes and underscores", extra: []string{
+		{name: "a plugin without a name", want: "a plugin takes a name of letters, digits, dots, dashes and underscores that starts with a letter or a digit", extra: []string{
 			"rig.ts", "import { rig } from \"aqt-rig\";\nexport default rig({ plugins: [{ step() {} } as never], profiles: {} });\n",
 		}},
 		{name: "a plugin listed twice", want: "rig(): plugin x is listed twice", extra: []string{
@@ -187,6 +187,13 @@ func TestBuildRefuses(t *testing.T) {
 		}},
 		{name: "a hook plugin() does not have", want: "plugin x takes the hooks profile, link, file, step, clean, not steps at rig.ts:2:", extra: []string{
 			"rig.ts", "import { plugin, rig } from \"aqt-rig\";\nconst x = plugin({ name: \"x\", steps() {} } as never);\nexport default rig({ plugins: [x], profiles: {} });\n",
+		}},
+		{name: "a plugin that is an object of a class", want: "plugin x is a plain object of hooks", extra: []string{
+			"rig.ts", pluginRig(`class Policy { name = "x"; steps() {} }
+const x = plugin(new Policy());`),
+		}},
+		{name: "a misspelt hook on a copy of a plugin", want: "plugin x takes the hooks profile, link, file, step, clean, not steps", extra: []string{
+			"rig.ts", pluginRig(`const x = { ...plugin({ name: "x" }), steps() {} };`),
 		}},
 		{name: "a hook for a call that makes a call", want: "m.link() was called after its profile was read", extra: []string{
 			"rig.ts", pluginRig(`let kept: Machine;
@@ -282,15 +289,13 @@ func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
 	}
 }
 
-// The plugin is an object of a class, whose hook is no property of the object itself, and the call
-// spells its target another way than apply writes it.
+// The call spells its target another way than apply writes it.
 func TestAHookGetsATargetAsApplyWritesIt(t *testing.T) {
-	root, _, _, err := build(t, "", "", "rig.ts", pluginRig(`class Notes {
-  name = "x";
-  profile(m: Machine) { m.text("~/./.note", "x"); }
-  file(file: { target: string }, plan: { problem(message: string): void }) { if (file.target === "~/.note") plan.problem("refused by " + this.name); }
-}
-const x = plugin(new Notes());`))
+	root, _, _, err := build(t, "", "", "rig.ts", pluginRig(`const x = plugin({
+  name: "x",
+  profile(m) { m.text("~/./.note", "x"); },
+  file(file, plan) { if (file.target === "~/.note") plan.problem("refused by " + this.name); },
+});`))
 	if err != nil {
 		t.Fatal(err)
 	}
