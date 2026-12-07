@@ -181,3 +181,40 @@ func TestADryRunListsWhatIsOutdatedAndChangesNothing(t *testing.T) {
 		t.Errorf("a dry run created the state folder: %v", err)
 	}
 }
+
+// The timer fires on a fixed beat, and each upgrade saves its start a few seconds after its
+// firing, sometimes sooner than the last one did. A daily upgrade still runs once a day at the
+// same firing, neither a firing late nor a firing early.
+func TestADailyUpgradeRunsAtTheSameFiringEveryDay(t *testing.T) {
+	syncTakes := []time.Duration{9 * time.Second, 6 * time.Second, 11 * time.Second, 5 * time.Second, 7 * time.Second}
+	for _, interval := range []time.Duration{time.Hour, 5 * time.Minute} {
+		t.Run(interval.String(), func(t *testing.T) {
+			store := state.Open(t.TempDir())
+			history := upgrade.History{Store: store}
+			first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+			var starts []time.Time
+			for firing := range int(10 * 24 * time.Hour / interval) {
+				now := first.Add(time.Duration(firing)*interval + syncTakes[firing%len(syncTakes)])
+				due, err := history.Due(config.Period("daily"), interval, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !due {
+					continue
+				}
+				starts = append(starts, now)
+				if err := store.Update(func(st *state.State) { st.Upgrade = &state.UpgradeResult{At: now} }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, start := range starts {
+				if want := first.Add(time.Duration(i) * 24 * time.Hour); start.Truncate(interval) != want {
+					t.Errorf("upgrade %d started at %s, want the firing at %s", i, start.Format(time.DateTime), want.Format(time.DateTime))
+				}
+			}
+			if len(starts) != 10 {
+				t.Errorf("%d upgrades in ten days", len(starts))
+			}
+		})
+	}
+}

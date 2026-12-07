@@ -326,7 +326,8 @@ var _ status.Upgrades = History{}
 
 // Due says whether an upgrade is owed: none ran here, or the last one is at least a period old.
 // After a run in which a manager failed, for example offline, the next one is owed a day later.
-func (h History) Due(every config.Period, now time.Time) (bool, error) {
+// syncEvery is how often the timer fires.
+func (h History) Due(every config.Period, syncEvery time.Duration, now time.Time) (bool, error) {
 	last, ok, err := h.Last()
 	if err != nil {
 		return false, err
@@ -335,5 +336,11 @@ func (h History) Due(every config.Period, now time.Time) (bool, error) {
 	if slices.ContainsFunc(last.Managers, func(m state.ManagerUpgrade) bool { return m.Outcome == state.UpgradeFailed }) {
 		wait = min(wait, 24*time.Hour)
 	}
-	return !ok || now.Sub(last.At) >= wait, nil
+	// The timer fires on a fixed beat on macOS and Windows, and the start an upgrade saves lands a
+	// few seconds after its firing, more or fewer than the last time. Without the allowance, a
+	// firing a few seconds short of the period would wait a whole interval, and every upgrade
+	// after it would start that much later. Half an interval at most, so an upgrade never runs more
+	// than half an interval early.
+	early := min(5*time.Minute, syncEvery/2)
+	return !ok || now.Sub(last.At) >= wait-early, nil
 }
