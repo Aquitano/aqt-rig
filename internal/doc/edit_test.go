@@ -260,3 +260,88 @@ func TestEditRefusesWhatIsNotALeaf(t *testing.T) {
 		refuses(t, format, "", Change{Path: Path{"a", "b"}, Value: &Value{Kind: Array, Items: []*Value{nil}}})
 	}
 }
+
+// fuzzGiveBack sets one leaf of a file to another value and then gives back the value the file
+// held, and adds a new leaf and then removes it. Each time the file holds its keys again, a JSON
+// file in their order. A TOML edit that changed only the text of a scalar gives the file back byte for byte, and
+// no edit adds a bare line feed to a file whose lines end in CRLF.
+func fuzzGiveBack(f *testing.F, format Format, seeds ...string) {
+	f.Helper()
+	inputs, err := filepath.Glob(filepath.Join("testdata", string(format), "*."+string(format)))
+	if err != nil {
+		f.Fatal(err)
+	}
+	for _, input := range inputs {
+		data, err := os.ReadFile(input)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(data, uint8(0))
+	}
+	for _, seed := range seeds {
+		f.Add([]byte(seed), uint8(1))
+	}
+	f.Fuzz(func(t *testing.T, data []byte, pick uint8) {
+		tree, err := Parse(format, data)
+		if err != nil {
+			return
+		}
+		roundTrip := func(name string, there, back []Change) {
+			t.Helper()
+			changed, err := Edit(format, data, there)
+			if err != nil {
+				t.Fatalf("%s: Edit: %v", name, err)
+			}
+			if crlfOnly(data) && !crlfOnly(changed) {
+				t.Fatalf("%s: Edit added a bare line feed to a CRLF file\n%q\n%q", name, data, changed)
+			}
+			given, err := Edit(format, changed, back)
+			if err != nil {
+				t.Fatalf("%s: give back: %v\n%q", name, err, changed)
+			}
+			after, err := Parse(format, given)
+			if err != nil {
+				t.Fatalf("%s: Parse of the file given back: %v\n%q", name, err, given)
+			}
+			if !Equal(after, tree) || format == JSON && show(after) != show(tree) {
+				t.Fatalf("%s: given back holds\n%s\nwant\n%s\n%q", name, show(after), show(tree), given)
+			}
+			if format == TOML && len(there) == 1 && there[0].Value != nil && back[0].Value != nil &&
+				scalarTextOnly(data, changed, back[0].Value) && !bytes.Equal(given, data) {
+				t.Fatalf("%s: a changed scalar given back wrote\n%q\nwant\n%q", name, given, data)
+			}
+		}
+		if all := Leaves(tree); len(all) > 0 {
+			l := all[int(pick)%len(all)]
+			roundTrip("set "+l.Path.String(), []Change{{l.Path, text("fuzz value")}}, []Change{{l.Path, l.Value}})
+		}
+		if _, state := lookup(format, tree, Path{"zzfuzz", "k"}); state == absent {
+			path := Path{"zzfuzz", "k"}
+			roundTrip("add", []Change{{path, text("new")}}, []Change{{path, nil}})
+		}
+	})
+}
+
+func crlfOnly(data []byte) bool {
+	return bytes.Contains(data, []byte("\r\n")) && bytes.Count(data, []byte("\n")) == bytes.Count(data, []byte("\r\n"))
+}
+
+// scalarTextOnly says whether changed differs from data only in one quoted "fuzz value" where data
+// holds a number, boolean or date.
+func scalarTextOnly(data, changed []byte, was *Value) bool {
+	switch was.Kind {
+	case Integer, Float, Bool, Datetime:
+	case Object, Array, String, Null:
+		return false
+	}
+	prefix := 0
+	for prefix < len(data) && prefix < len(changed) && data[prefix] == changed[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(data)-prefix && suffix < len(changed)-prefix && data[len(data)-1-suffix] == changed[len(changed)-1-suffix] {
+		suffix++
+	}
+	middle := string(changed[prefix : len(changed)-suffix])
+	return strings.Replace(middle, `"fuzz value"`, was.Text, 1) == string(data[prefix:len(data)-suffix])
+}

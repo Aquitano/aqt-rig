@@ -191,3 +191,7 @@ func TestTOMLArrayOfTablesReplacedInAFileOfOnlyThemKeepsLineEnding(t *testing.T)
 		t.Errorf("Edit = %q, %v; want %q", got, err, want)
 	}
 }
+
+func FuzzTOMLGiveBack(f *testing.F) {
+	fuzzGiveBack(f, TOML, "a = 0x10 # hex\r\n[t]\r\nb = 1979-05-27\r\nc = { d = 1.5, e = true }\r\n", "x = 1\n[[a.b]]\nc = 1\n[a]\nd = 2\n")
+}

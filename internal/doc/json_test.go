@@ -10,3 +10,5 @@ func TestJSONRefuses(t *testing.T) {
 	refuses(t, JSON, `{"a": `, Change{Path{"a"}, nil})
 	broken(t, JSON, `{"a": }`, `[1]`, `{"a": 1} x`, `{"a": 1, "a": 2}`)
 }
+
+func FuzzJSONGiveBack(f *testing.F) { fuzzGiveBack(f, JSON) }
