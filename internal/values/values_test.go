@@ -19,9 +19,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
-const schema = `# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json || echo {}"), format=json)
-# ---
-# Your email for git commits
+const schema = `# Your email for git commits
 # @required @sensitive=false
 GIT_EMAIL=
 # @sensitive=false
@@ -55,13 +53,11 @@ func (p *prompter) Confirm(context.Context, string) (bool, error) { return false
 // secret when the schema marks them sensitive.
 func repo(t *testing.T, names ...string) (secrets.Tools, config.Plan) {
 	t.Helper()
-	for _, tool := range []string{"sops", "varlock"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			if os.Getenv("CI") != "" {
-				t.Fatalf("%s is not installed", tool)
-			}
-			t.Skipf("%s is not installed", tool)
+	if _, err := exec.LookPath("varlock"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("varlock is not installed")
 		}
+		t.Skip("varlock is not installed")
 	}
 	tools := secrets.Tools{Home: t.TempDir(), Repo: t.TempDir(), Getenv: os.Getenv, Environ: os.Environ()}
 	write(t, tools.Repo, secrets.Schema, schema)
@@ -123,13 +119,6 @@ func TestARequiredValueWithoutOneWaitsAndIsAskedFor(t *testing.T) {
 	}
 	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}) {
 		t.Errorf("missing without calls %v", got)
-	}
-	write(t, tools.Repo, secrets.File, `{"NPM_AUTH_TOKEN": "ENC[...]", "sops": {}}`)
-	if m, err = values.Load(context.Background(), tools, plan, facts); err != nil {
-		t.Fatal(err)
-	}
-	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"GIT_EMAIL"}) {
-		t.Errorf("a name the shared file holds was asked for: %v", got)
 	}
 }
 

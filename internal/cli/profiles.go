@@ -12,6 +12,11 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
+// problemsResult is the result of a command that lists problems as validate --json does.
+type problemsResult struct {
+	Problems []validate.Problem `json:"problems"`
+}
+
 type listedProfile struct {
 	Name string    `json:"name"`
 	OS   config.OS `json:"os"`

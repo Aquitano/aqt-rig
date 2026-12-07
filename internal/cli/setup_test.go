@@ -560,7 +560,7 @@ func TestNewFillsTheEmptyFolderItRunsIn(t *testing.T) {
 func TestNewWritesARepoThatAppliesWithoutARuntime(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	if schema, err := os.ReadFile(filepath.Join(dir, ".env.schema")); err != nil || strings.Contains(string(schema), "@setValuesBulk") {
 		t.Errorf(".env.schema: %s %v", schema, err)
 	}
@@ -604,7 +604,7 @@ func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 	f := setup(t)
 	f.env["PATH"] = t.TempDir()
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	f.expect(0, "--repo", dir, "validate")
 
 	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
@@ -621,7 +621,7 @@ func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 func TestSyncRunsRigTSOrRecordsWhyItDoesNotBuild(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
 	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n")
 	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)

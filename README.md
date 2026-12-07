@@ -30,7 +30,7 @@ aqt-rig init
 Inside the repo's folder, or any folder below it, every command works on that repo. `--repo` or `AQT_RIG_REPO` names another. On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and registers an hourly timer.
 
 <p align="center">
-  <img src="docs/assets/commands.svg" alt="The main aqt-rig commands: new starts a config repo from the example, init clones the repo and sets the machine up, apply installs tools, writes generated files and links dotfiles and skills, sync pulls, pushes your skills and applies every hour, status shows what the machine is missing or stuck on, diff compares generated files with what the profile wants, upgrade updates mise and Homebrew tools within their pins, and secret keeps shared secrets encrypted and typed." width="100%">
+  <img src="docs/assets/commands.svg" alt="The main aqt-rig commands: new starts a config repo from the example, init clones the repo and sets the machine up, apply installs tools, writes generated files and links dotfiles and skills, sync pulls, pushes your skills and applies every hour, status shows what the machine is missing or stuck on, diff compares generated files with what the profile wants, upgrade updates mise and Homebrew tools within their pins, and validate lists every problem in the config with its line." width="100%">
 </p>
 
 ---
@@ -55,8 +55,8 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | Command | What it does |
 |---|---|
 | `aqt-rig new [<dir>]` | Asks a few questions, each with a flag and a default, writes the example config repo into an empty folder, builds its plan, and runs `git init`. |
-| `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock, sops and Node and to connect 1Password when needed, applies the profile, and turns the timer on. |
-| `aqt-rig tools [--install-tools ask\|auto\|never]` | Downloads the Varlock, sops and Node the repo needs into the state folder, and applies nothing. |
+| `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock and Node when needed, applies the profile, and turns the timer on. |
+| `aqt-rig tools [--install-tools ask\|auto\|never]` | Downloads the Varlock and Node the repo needs into the state folder, and applies nothing. |
 | `aqt-rig apply [--dry-run]` | Makes each link, file and step in the order `rig.ts` declares them, then links skills. |
 | `aqt-rig why <path>` | Says which line of `rig.ts` declared a path, and where each value in it comes from. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
@@ -66,12 +66,10 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
 | `aqt-rig validate` | Lists every problem in the config as `file:line: message`, writes the types in `.rig/aqt-rig.ts`, and runs nothing. |
 | `aqt-rig profiles` | Lists the profiles `rig.ts` declares and the default for each OS. |
-| `aqt-rig secret key\|allow\|set\|check` | Keeps shared secrets encrypted in the repo with SOPS, typed by a Varlock schema. |
-| `aqt-rig secret connect` | Connects this checkout to its configured 1Password vault, or replaces its service-account token. |
 
 Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 
-For 1Password, choose it in `aqt-rig new` and give an existing field's `op://` reference to test the connection. Create a read-only service account for the intended vault, then paste its token at the hidden `init` prompt on each machine. Keep only the references in Git. For automation, `init --install-tools=auto` downloads the pinned Varlock without prompting; pass the token through the scheduled job's credential environment as `OP_SERVICE_ACCOUNT_TOKEN`. See [the secrets spec](docs/spec.md#aqt-rig-secret).
+aqt-rig reads every value through [Varlock](https://varlock.dev). Secrets come from wherever `.env.schema` tells Varlock to read them: one of Varlock's plugins, such as 1Password, or a command such as `sops` through `exec()`. You run `sops`, `age-keygen` or `op` yourself. For 1Password, the timer's runs need a service-account token they can read without a person; see Values. See [Values](docs/spec.md#values).
 
 ## Setup with a coding agent
 

@@ -310,12 +310,8 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 		return apply.Report{}, err
 	}
 	p.line(apply.OK, "machine", fmt.Sprintf("profile %s%s, repo %s%s", m.profile, pick(assigned, " as "+config.MachinesFile+" assigns", ""), m.repo, pick(changed, "", ", unchanged")))
-	managed, err := prepareTools(ctx, sys, p, m.repo, saved.ExtensionsOff, install)
-	if err != nil {
+	if err := prepareTools(ctx, sys, p, m.repo, saved.ExtensionsOff, install); err != nil {
 		return apply.Report{}, err
-	}
-	if managed {
-		p.line(apply.Info, "secrets", "scheduled 1Password access is checked when the timer runs; see sync.log")
 	}
 	return runApply(ctx, sys, *m, p, apply.Options{ReplaceInTheWay: true})
 }
