@@ -15,12 +15,12 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
-	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
 // writeExample builds the example repository in a new folder next to dir and moves it into
 // place, so a failure removes only what it built. dir must be missing or an empty folder. The repo
-// gets its lock file, built with rt, so it validates and applies at once.
+// gets .rig/aqt-rig.ts, and its rig.ts runs once with rt, so a repo that does not build is never
+// moved into place.
 func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtime) (branch string, err error) {
 	empty, err := emptyFolder(dir)
 	if err != nil {
@@ -64,8 +64,7 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 
 // The parts of the examples that the options replace, as the examples write them.
 const (
-	sopsHeader    = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
-	defaultAgents = "    agents: { claude: {}, agents: {} },\n"
+	defaultCoding = "agents: { claude: {}, codex: {} }"
 	workflowFile  = ".github/workflows/aqt-rig.yml"
 )
 
@@ -76,23 +75,8 @@ func (o newOptions) adjust(build string) error {
 			return err
 		}
 	}
-	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultAgents, agentsTS(o.agentDirs())); err != nil {
+	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultCoding, o.codingTS()); err != nil {
 		return err
-	}
-	switch o.secrets {
-	case secretsSOPS:
-	case secretsOnePassword:
-		provider, err := secrets.OnePasswordReference(o.onePasswordRef)
-		if err != nil {
-			return err
-		}
-		if err := replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, provider.Header()); err != nil {
-			return err
-		}
-	case secretsNone:
-		if err := replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, ""); err != nil {
-			return err
-		}
 	}
 	if !o.workflow {
 		return nil
@@ -104,29 +88,18 @@ func (o newOptions) adjust(build string) error {
 	return os.WriteFile(path, []byte(o.workflowYAML()), 0o600)
 }
 
-// agentDirs are the chosen agents in the order new offers them, with their folders.
-func (o newOptions) agentDirs() []agentChoice {
-	return slices.DeleteFunc(slices.Clone(agentChoices), func(choice agentChoice) bool { return !slices.Contains(o.agents, choice.name) })
-}
-
-// agentsTS is the agents line of rig.ts, on one line while no agent names a folder.
-func agentsTS(agents []agentChoice) string {
-	entries := make([]string, len(agents))
-	withDir := false
-	for i, a := range agents {
-		entries[i] = a.name + ": {}"
-		if a.dir != "" {
-			entries[i] = fmt.Sprintf("%s: { dir: %q }", a.name, a.dir)
-			withDir = true
+// codingTS is the agents of the example's coding options: the chosen ones, in the order new offers them.
+func (o newOptions) codingTS() string {
+	var entries []string
+	for _, name := range agentChoices {
+		if slices.Contains(o.agents, name) {
+			entries = append(entries, name+": {}")
 		}
 	}
-	switch {
-	case len(agents) == 0:
-		return "    agents: {},\n"
-	case !withDir:
-		return "    agents: { " + strings.Join(entries, ", ") + " },\n"
+	if len(entries) == 0 {
+		return "agents: {}"
 	}
-	return "    agents: {\n      " + strings.Join(entries, ",\n      ") + ",\n    },\n"
+	return "agents: { " + strings.Join(entries, ", ") + " }"
 }
 
 // workflowYAML is a GitHub Actions workflow that checks the config with this aqt-rig's release,
@@ -154,9 +127,8 @@ jobs:
           curl -fsSL "$url/checksums.txt" | grep ' %[2]s$' | sha256sum -c -
           tar -xzf %[2]s aqt-rig
           sudo install aqt-rig /usr/local/bin/aqt-rig
+      # Also writes .rig/aqt-rig.ts and the source types for tsc.
       - run: aqt-rig validate
-      # Writes .rig/aqt-rig.ts and the source types for tsc.
-      - run: aqt-rig build
       - run: mise exec -- tsc --noEmit
 `, o.release, archive)
 }

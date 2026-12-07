@@ -265,16 +265,13 @@ func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
 	}
 }
 
-// init reports even when machine.yaml cannot be read once it is done, here because the profile
-// links a broken file over it: the hub learns which machine it is and why.
+// init reports even when machine.yaml cannot be read once it is done, here because a step
+// writes a broken file over it: the hub learns which machine it is and why.
 func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
 	f := setup(t)
-	f.setModule(rigtest.Module{
-		Dir:      "base",
-		Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}, {"~/.gitconfig", "gitconfig.template"}},
-		Link:     rigtest.Paths{{"~/.config/aqt-rig/machine.yaml", "machine.yaml"}},
-	})
-	f.write(f.repo, "base/machine.yaml", "repo: [\n")
+	base := f.config.Modules[0]
+	base.Install = []rigtest.Step{{Name: "break", Check: "false", Run: `echo 'repo: [' > "$HOME/.config/aqt-rig/machine.yaml"`}}
+	f.setModule(base)
 	f.committed()
 	h := newHub(t)
 	f.reportingTo(h)

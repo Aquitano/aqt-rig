@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -92,10 +94,10 @@ func (r Repo) Scratch(ctx context.Context, dir string) (Repo, error) {
 }
 
 func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
-	return r.runWith(ctx, timeout, nil, args...)
+	return r.runWith(ctx, timeout, nil, nil, args...)
 }
 
-func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, args ...string) ([]byte, error) {
+func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, input io.Reader, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
@@ -106,7 +108,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	cmd.Env = append(append(append(inherited, quietEnv...), r.env...), extra...)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr
 	err := cmd.Run()
 	if err == nil {
 		return stdout.Bytes(), nil
@@ -187,37 +189,6 @@ func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
 		paths[c.Path] = true
 	}
 	return paths, nil
-}
-
-// NotCommitted lists the paths that are not tracked files equal to HEAD's, in the order given:
-// untracked ones, ignored ones included, and those with changes in the index or the working tree.
-func (r Repo) NotCommitted(ctx context.Context, paths []string) ([]string, error) {
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	args := []string{"ls-files", "-z", "--cached", "--"}
-	for _, p := range paths {
-		args = append(args, ":(literal)"+p)
-	}
-	out, err := r.run(ctx, args...)
-	if err != nil {
-		return nil, err
-	}
-	tracked := map[string]bool{}
-	for _, p := range splitZ(out) {
-		tracked[p] = true
-	}
-	changed, err := Uncommitted(ctx, r.Dir)
-	if err != nil {
-		return nil, err
-	}
-	var differ []string
-	for _, p := range paths {
-		if (!tracked[p] || changed[p]) && !slices.Contains(differ, p) {
-			differ = append(differ, p)
-		}
-	}
-	return differ, nil
 }
 
 // Head is the commit HEAD points at, or "" outside a repository and before the first commit.
@@ -606,7 +577,7 @@ func (r Repo) Fetch(ctx context.Context, remote string) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.runWith(ctx, networkTimeout, extra, "fetch", "-q", "--no-recurse-submodules", "--end-of-options", remote)
+	_, err = r.runWith(ctx, networkTimeout, extra, nil, "fetch", "-q", "--no-recurse-submodules", "--end-of-options", remote)
 	return err
 }
 
@@ -616,7 +587,7 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.runWith(ctx, networkTimeout, extra, "push", "-q", "--recurse-submodules=no", "--no-follow-tags", "--end-of-options", remote, commit+":"+ref)
+	_, err = r.runWith(ctx, networkTimeout, extra, nil, "push", "-q", "--recurse-submodules=no", "--no-follow-tags", "--end-of-options", remote, commit+":"+ref)
 	return err
 }
 
@@ -922,4 +893,156 @@ func (r Repo) InIndex(ctx context.Context, path string) (bool, error) {
 		return false, nil
 	}
 	return index != "", err
+}
+
+// Departure is how a file in the working tree departs from what HEAD holds at its path.
+type Departure string
+
+const (
+	NotInHead  Departure = "is not in HEAD"
+	NotAsHead  Departure = "differs from HEAD"
+	NotRegular Departure = "is not a regular file"
+)
+
+// Departed is an input, or a file under an input that is a folder, that is not what HEAD holds.
+type Departed struct {
+	File string
+	How  Departure
+}
+
+// Departures compares each file, a slash path relative to Dir, with HEAD by content: git's blob id
+// of the file on disk against the one in HEAD's tree. A folder is compared file by file: the
+// regular files under it on disk against those HEAD's tree holds under it. Ignore rules, index
+// flags and a repo nested in Dir do not change the answer. A file that equals HEAD, or that
+// neither disk nor HEAD holds, is missing from the result.
+func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error) {
+	var departed []Departed
+	var regular []string
+	onDisk := map[string]bool{}
+	for _, file := range files {
+		found, other, err := r.onDisk(file)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range other {
+			departed = append(departed, Departed{path, NotRegular})
+		}
+		regular = append(regular, found...)
+		for _, path := range slices.Concat(found, other) {
+			onDisk[path] = true
+		}
+	}
+	head, err := r.headBlobs(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := r.blobIDs(ctx, regular)
+	if err != nil {
+		return nil, err
+	}
+	for i, file := range regular {
+		switch id, ok := head[file]; {
+		case !ok:
+			departed = append(departed, Departed{file, NotInHead})
+		case id != ids[i]:
+			departed = append(departed, Departed{file, NotAsHead})
+		}
+	}
+	for _, file := range slices.Sorted(maps.Keys(head)) {
+		if !onDisk[file] {
+			departed = append(departed, Departed{file, NotAsHead})
+		}
+	}
+	return departed, nil
+}
+
+// onDisk lists what file, a slash path relative to Dir, holds on disk: the regular files at or
+// under it, and the paths there that are neither a regular file nor a folder. A file that does
+// not exist, also because a folder on its way is a file, holds nothing.
+func (r Repo) onDisk(file string) (regular, other []string, err error) {
+	err = filepath.WalkDir(filepath.Join(r.Dir, filepath.FromSlash(file)), func(path string, entry fs.DirEntry, err error) error {
+		rel, relErr := filepath.Rel(r.Dir, path)
+		switch rel = filepath.ToSlash(rel); {
+		case (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) && rel == file:
+		case err != nil:
+			return err
+		case relErr != nil:
+			return relErr
+		case entry.IsDir():
+		case !entry.Type().IsRegular():
+			other = append(other, rel)
+		default:
+			regular = append(regular, rel)
+		}
+		return nil
+	})
+	return regular, other, err
+}
+
+// headBlobs maps each of files that HEAD holds, and each file HEAD holds under one that is a
+// folder, to its blob id, or to "" when HEAD holds it as something other than a regular file.
+// Before the first commit HEAD holds nothing.
+func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string, error) {
+	head := map[string]string{}
+	if len(files) == 0 || Head(ctx, r.Dir) == "" {
+		return head, nil
+	}
+	args := []string{"ls-tree", "-r", "-z", "--full-tree", "--end-of-options", "HEAD", "--"}
+	for _, file := range files {
+		args = append(args, ":(literal)"+file)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range splitZ(out) {
+		info, file, _ := strings.Cut(entry, "\t")
+		head[file] = ""
+		if fields := strings.Fields(info); len(fields) == 3 && (fields[0] == "100644" || fields[0] == "100755") {
+			head[file] = fields[2]
+		}
+	}
+	return head, nil
+}
+
+// blobIDs are the ids git would give files on disk if it stored them now, filters included.
+func (r Repo) blobIDs(ctx context.Context, files []string) ([]string, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	// The paths go in on standard input: a folder input may hold more of them than one command
+	// line takes.
+	var input strings.Builder
+	for _, file := range files {
+		input.WriteString(quoted(file) + "\n")
+	}
+	out, err := r.runWith(ctx, timeout, nil, strings.NewReader(input.String()), "hash-object", "--stdin-paths")
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) != len(files) {
+		return nil, fmt.Errorf("git hash-object: %d ids for %d files", len(ids), len(files))
+	}
+	return ids, nil
+}
+
+// quoted is a path in the quoting git reads from standard input. Left bare, a path that starts
+// with a double quote is read as a quoted one and a path that ends in a carriage return loses it.
+func quoted(path string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := range len(path) {
+		switch c := path[i]; {
+		case c == '"' || c == '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c < 0x20 || c >= 0x7f:
+			fmt.Fprintf(&b, "\\%03o", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

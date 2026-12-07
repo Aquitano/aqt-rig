@@ -1,0 +1,437 @@
+package apply
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/engine"
+	"github.com/Aquitano/aqt-rig/internal/generated"
+	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/names"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/steps"
+	"github.com/Aquitano/aqt-rig/internal/values"
+)
+
+// verdict is how the conditions of a call came out when the run started: the condition that does
+// not hold, or the names that leave one undecided or that one exposes.
+type verdict struct {
+	decision config.Decision
+	failed   config.Condition
+	named    []string
+}
+
+// calls applies the calls of the plan in order: the values are read and every condition decided
+// first, then what is in the way of the calls that hold is asked about once, before the first
+// change, and each link, file and step is made at its place. Skill links follow.
+func (r *run) calls() error {
+	r.recorded = r.before.Links
+	r.installed = slices.Clone(r.before.Installed)
+	if err := r.readValues(); err != nil {
+		return err
+	}
+	r.decideConditions()
+	if err := r.undoReleased(); err != nil {
+		return err
+	}
+	files := generated.Files(r.plan)
+	if err := r.settleKindChanges(files); err != nil {
+		return err
+	}
+	wants, held := r.linkWants()
+	skillWants := r.skillWants()
+	r.skillPaths, r.skillsAsked = map[string]bool{}, map[string]links.Entry{}
+	for _, w := range skillWants {
+		r.skillPaths[filepath.Clean(w.Path)] = true
+	}
+	wants = append(wants, skillWants...)
+	entries := r.planLinks(wants, r.linkRecords(held))
+	if err := r.askInTheWay(entries, files); err != nil {
+		return err
+	}
+	r.entries = map[string]links.Entry{}
+	for _, e := range entries {
+		switch {
+		case r.skillPaths[e.Path]:
+			if e.Action == links.InTheWay {
+				r.skillsAsked[e.Path] = e
+			}
+		case e.Action == links.RemoveStale || e.Action == links.Forget || e.Action == links.MoveBack:
+			r.link(e)
+		default:
+			r.entries[e.Path] = e
+		}
+	}
+	if err := r.runCalls(files); err != nil {
+		return err
+	}
+	if err := r.releasedFiles(files); err != nil {
+		return err
+	}
+	r.reportLinkCount()
+	return nil
+}
+
+// decideConditions decides the conditions of every call once, before the first change.
+func (r *run) decideConditions() {
+	r.verdicts = make([]verdict, len(r.plan.Calls))
+	for i, c := range r.plan.Calls {
+		decision, failed, named := r.known.Decide(c.When)
+		r.verdicts[i] = verdict{decision: decision, failed: failed, named: named}
+	}
+}
+
+// settleKindChanges settles what a target holds of a kind it no longer has, before the one
+// question and before anything of the new kind is made there: a link where a file is declared
+// now, and a file where a link or a file of another format is declared now. A target whose old
+// record is not settled gets nothing of the new kind in this run.
+func (r *run) settleKindChanges(files []generated.File) error {
+	r.unsettled, r.settled = map[string]bool{}, map[string]bool{}
+	fileTargets := r.generatedPaths()
+	var old []state.Link
+	for _, l := range r.recorded {
+		if fileTargets[filepath.Clean(l.Path)] {
+			old = append(old, l)
+		}
+	}
+	for _, e := range r.planLinks(nil, old) {
+		r.link(e)
+		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == e.Path && !result.Failed() }) {
+			r.unsettled[e.Path] = true
+		}
+	}
+	// releasedFiles reports a record file that cannot be read, after the calls.
+	released, _ := generated.Released(r.generatedEnv(), files)
+	linkTargets := map[string]bool{}
+	for _, c := range r.plan.Of(config.LinkCall) {
+		linkTargets[filepath.Clean(config.ExpandHome(c.Target, r.env.Home))] = true
+	}
+	for _, file := range released {
+		path := filepath.Clean(config.ExpandHome(file.Target, r.env.Home))
+		if !fileTargets[path] && !linkTargets[path] {
+			continue
+		}
+		if err := r.interrupted(); err != nil {
+			return err
+		}
+		r.settled[path] = true
+		if r.generated(file) || !r.opts.DryRun && r.keepsRecordsOf(file) {
+			r.unsettled[path] = true
+		}
+	}
+	return nil
+}
+
+// keepsRecordsOf says whether the records of file are still there after it was given back.
+func (r *run) keepsRecordsOf(file generated.File) bool {
+	stored, ok, err := r.store.Records(file.Target)
+	return err != nil || ok && stored.Format == string(file.Format) && len(stored.Records) > 0
+}
+
+// linkRecords are the recorded links apply plans: not those at a file's target, which
+// settleKindChanges settled, nor those at a held link target, which stay as they are.
+func (r *run) linkRecords(held map[string]bool) []state.Link {
+	fileTargets := r.generatedPaths()
+	return slices.DeleteFunc(slices.Clone(r.recorded), func(l state.Link) bool {
+		return fileTargets[filepath.Clean(l.Path)] || held[filepath.Clean(l.Path)]
+	})
+}
+
+// refuseUnsettled prints a call at a target whose record of another kind is not settled, and
+// says whether it is one.
+func (r *run) refuseUnsettled(c config.Call, label string) bool {
+	if !r.unsettled[filepath.Clean(config.ExpandHome(c.Target, r.env.Home))] {
+		return false
+	}
+	r.fail(c.Target)
+	r.print(Fail, label, c.Target+": what aqt-rig made here before as another kind could not be given back, so nothing is made here in this run")
+	return true
+}
+
+// linkWants are the links whose conditions hold, and held the targets of those that wait or
+// expose a value, whose recorded links stay. A link whose condition does not hold is neither, so
+// a link apply made for it is removed, as for a link the profile no longer declares.
+func (r *run) linkWants() (wants []links.Want, held map[string]bool) {
+	held = map[string]bool{}
+	for i, c := range r.plan.Calls {
+		if c.Kind != config.LinkCall {
+			continue
+		}
+		path := config.ExpandHome(c.Target, r.env.Home)
+		switch r.verdicts[i].decision {
+		case config.Holds:
+			wants = append(wants, links.Want{Target: c.Target, Path: path, Source: c.Source})
+		case config.Undecided, config.Exposes:
+			held[filepath.Clean(path)] = true
+		case config.DoesNotHold:
+		}
+	}
+	return wants, held
+}
+
+// askInTheWay asks once whether to replace what is in the way of the links and files: a link, a
+// real file or a folder at a target, and a value of a file aqt-rig has no record of.
+func (r *run) askInTheWay(entries []links.Entry, files []generated.File) error {
+	linksInTheWay := links.InTheWayOf(entries)
+	generatedInTheWay := generated.InTheWayOf(r.generatedEnv(), files)
+	valuesInTheWay := generated.ValuesInTheWay(r.generatedEnv(), files)
+	replace := r.replaceInTheWay(append(slices.Clone(linksInTheWay), generatedInTheWay...), valuesInTheWay)
+	if err := r.interrupted(); err != nil {
+		return err
+	}
+	r.replaceLinks = map[string]bool{}
+	if replace {
+		for _, e := range generatedInTheWay {
+			r.replace[e.Path] = e
+		}
+		for _, e := range linksInTheWay {
+			r.replaceLinks[e.Path] = true
+		}
+		r.agreed = valuesInTheWay
+	}
+	return nil
+}
+
+// runCalls makes each call of the plan in order, and each file once, at its first part.
+func (r *run) runCalls(files []generated.File) error {
+	written := map[string]bool{}
+	for i, c := range r.plan.Calls {
+		if err := r.interrupted(); err != nil {
+			return err
+		}
+		v := r.verdicts[i]
+		switch c.Kind {
+		case config.LinkCall:
+			r.linkCall(c, v)
+		case config.FileCall:
+			if !written[c.Target] {
+				written[c.Target] = true
+				r.fileCall(c, files)
+			}
+		case config.StepCall:
+			r.stepCall(c, v)
+		case config.CleanCall:
+			r.cleanCall(c, v)
+		}
+	}
+	return nil
+}
+
+// held prints a call that does not hold, waits for names, or exposes them, and says whether it
+// did.
+func (r *run) held(c config.Call, label string, v verdict) bool {
+	switch v.decision {
+	case config.DoesNotHold:
+		r.print(Info, label, fmt.Sprintf("%s: skipped, since %s does not hold here", r.name(c), v.failed))
+		return true
+	case config.Undecided:
+		r.report.Waiting = append(r.report.Waiting, r.name(c))
+		r.print(Warn, label, fmt.Sprintf("%s: waits for %s, which m.when needs; %s", r.name(c), names.List(v.named), r.values.Hint(v.named)))
+		return true
+	case config.Exposes:
+		r.fail(r.name(c))
+		r.print(Fail, label, fmt.Sprintf("%s: %s", r.name(c), exposedProblem(v.named)))
+		return true
+	case config.Holds:
+	}
+	return false
+}
+
+func (r *run) name(c config.Call) string {
+	if c.Kind == config.StepCall {
+		return c.Name
+	}
+	return c.Target
+}
+
+func (r *run) linkCall(c config.Call, v verdict) {
+	if r.refuseUnsettled(c, "link") || r.held(c, "link", v) {
+		return
+	}
+	if e, ok := r.entries[filepath.Clean(config.ExpandHome(c.Target, r.env.Home))]; ok {
+		r.link(e)
+	}
+}
+
+// link carries out one link entry and prints it.
+func (r *run) link(e links.Entry) {
+	replace := r.replaceLinks[e.Path]
+	if replace && !r.opts.DryRun && e.Action == links.InTheWay && isReal(e.Found) {
+		e.Backup = links.FreeBackup(e.Backup)
+		if err := r.claimLink(e); err != nil {
+			r.print(Fail, "link", fmt.Sprintf("%s: nothing replaced, the record of where it moves could not be saved: %v", e.Target, err))
+			r.fail(e.Target)
+			return
+		}
+		reached(engine.Claimed)
+	}
+	results := r.executeLinks([]links.Entry{e}, replace)
+	if slices.ContainsFunc(results, func(result links.Result) bool { return result.Moved != "" }) {
+		reached(engine.Written)
+	}
+	r.linkResults = append(r.linkResults, results...)
+	for _, result := range results {
+		r.reportLink(result)
+	}
+}
+
+// claimLink saves the record of a link that replaces a real file or folder before the move, with
+// where it moves, so a run cut off after the move still knows where to move it back from. A record
+// that already names a copy keeps it, since that copy is what the link replaced first.
+func (r *run) claimLink(e links.Entry) error {
+	return r.store.Update(func(st *state.State) {
+		same := func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path }
+		movedTo := e.Backup
+		if i := slices.IndexFunc(st.Links, same); i >= 0 {
+			movedTo = cmp.Or(st.Links[i].MovedTo, movedTo)
+		}
+		st.Links = append(slices.DeleteFunc(st.Links, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
+	})
+}
+
+func (r *run) cleanCall(c config.Call, v verdict) {
+	if r.held(c, "clean", v) {
+		return
+	}
+	var dirs []string
+	for _, dir := range c.Folders {
+		dirs = append(dirs, config.ExpandHome(dir, r.env.Home))
+	}
+	for _, e := range links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Clean: dirs}) {
+		if _, wanted := r.entries[e.Path]; !wanted {
+			r.link(e)
+		}
+	}
+}
+
+func (r *run) fileCall(c config.Call, files []generated.File) {
+	if r.refuseUnsettled(c, "file") {
+		return
+	}
+	file := files[slices.IndexFunc(files, func(f generated.File) bool { return f.Target == c.Target })]
+	if generated.Render(r.known, file).None {
+		if _, recorded, err := r.store.Records(file.Target); err != nil || !recorded {
+			r.print(Info, "file", file.Target+": skipped, since no part of it holds here")
+			return
+		}
+	}
+	r.generated(file)
+}
+
+// releasedFiles gives back what aqt-rig wrote into files the plan no longer declares at all,
+// after the calls.
+func (r *run) releasedFiles(files []generated.File) error {
+	released, err := generated.Released(r.generatedEnv(), files)
+	if err != nil {
+		r.print(Fail, "file", err.Error())
+		r.fail("records")
+	}
+	for _, file := range released {
+		if err := r.interrupted(); err != nil {
+			return err
+		}
+		if r.settled[filepath.Clean(config.ExpandHome(file.Target, r.env.Home))] {
+			continue
+		}
+		r.generated(file)
+	}
+	return nil
+}
+
+func (r *run) stepCall(c config.Call, v verdict) {
+	if r.held(c, "step", v) {
+		return
+	}
+	step, missing, exposed := r.step(c)
+	switch {
+	case len(exposed) > 0:
+		r.fail(c.Name)
+		r.print(Fail, "step", fmt.Sprintf("%s: %s", c.Name, exposedProblem(exposed)))
+		return
+	case len(missing) > 0:
+		r.report.Waiting = append(r.report.Waiting, c.Name)
+		r.print(Warn, "step", fmt.Sprintf("%s: waits for %s; %s", c.Name, names.List(missing), r.values.Hint(missing)))
+		return
+	}
+	result := r.runner.Run(r.ctx, step, r.opts.DryRun)
+	r.stepResult(result)
+	changed := r.keepInstalled(c, step, result.Outcome)
+	if result.Outcome == steps.Installed && c.Check.Kind == config.Unchanged {
+		r.unchanged[c.Name] = result.Hash
+		changed = true
+	}
+	if changed {
+		r.saveSteps()
+	}
+}
+
+// step is the step c declares with the values of the machine its env names, and the names of
+// the values it waits for or would show.
+func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
+	env := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(c.Env)) {
+		resolved := r.known.Resolve(c.Env[name])
+		missing = append(missing, resolved.Missing...)
+		exposed = append(exposed, resolved.Exposed...)
+		env[name] = resolved.Plain()
+	}
+	action := func(a config.Action) steps.Action { return steps.Action{Kind: a.Kind, Arg: a.Arg, Env: env} }
+	step = steps.Step{Name: c.Name, Unchanged: r.before.Unchanged[c.Name], Check: action(c.Check), Run: action(c.Run)}
+	return step, missing, exposed
+}
+
+func exposedProblem(names []string) string {
+	problems := make([]string, len(names))
+	for i, name := range names {
+		problems[i] = fmt.Sprintf("%s is sensitive; use secret.%s", name, name)
+	}
+	return strings.Join(problems, "; ")
+}
+
+// readValues loads the values once, before the first call, when a call of the profile reads one,
+// and at a terminal asks for the missing ones and loads again. A value a step writes, or a
+// Varlock it installs, is read by the next run.
+func (r *run) readValues() error {
+	r.known = config.Known{Facts: r.facts}
+	if len(values.Names(r.plan)) == 0 {
+		return nil
+	}
+	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ}
+	loaded, err := values.Load(r.ctx, tools, r.plan, r.facts)
+	if err != nil {
+		return err
+	}
+	missing := loaded.Missing(r.plan)
+	if len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil {
+		r.print(Info, "values", "this machine needs "+names.List(missing))
+		if err := loaded.Ask(r.ctx, tools, missing, r.env.Prompter, r.env.Stdout); err != nil {
+			return err
+		}
+		if loaded, err = values.Load(r.ctx, tools, r.plan, r.facts); err != nil {
+			return err
+		}
+	}
+	for _, problem := range loaded.Problems {
+		r.print(Warn, "values", problem)
+	}
+	r.values, r.known = loaded, loaded.Known()
+	return nil
+}
+
+// records are the link records to save: the links of this run's results that are aqt-rig's, and
+// the recorded ones it did not get to, so a run that stops keeps them.
+func (r *run) records() []state.Link {
+	made := links.Made(r.linkResults, r.recorded)
+	for _, link := range r.recorded {
+		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == filepath.Clean(link.Path) }) {
+			made = append(made, link)
+		}
+	}
+	return made
+}

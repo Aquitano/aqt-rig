@@ -3,6 +3,7 @@
 package links
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,17 +32,29 @@ const (
 	SourceMissing
 	// RemoveDead removes a dead link into the repo from a folder the config lists under clean.
 	RemoveDead
-	// RemoveStale removes a link aqt-rig made that the profile no longer asks for.
+	// RemoveStale removes a link aqt-rig made that the profile no longer asks for, and moves back
+	// what it replaced.
 	RemoveStale
+	// Forget leaves what is at the path of a link aqt-rig made that the profile no longer asks
+	// for, when that is no longer the link aqt-rig put there, and drops its record. The copy of
+	// what the link replaced stays where it is.
+	Forget
+	// MoveBack moves back the real file or folder a link aqt-rig made had replaced, when the
+	// profile no longer asks for the link and nothing is at its path, as after an update or a
+	// move back that failed.
+	MoveBack
 )
 
 // Want asks for a link at Path, shown to people as Target, to Source, a slash path in the repo.
 // Backup is where a real file or folder in the way moves; empty means Path with .pre-aqt-rig added.
+// From is the folder below which a link on the way to Path refuses it; empty means the home folder.
+// A skill link has its agent's folder, whose own way the skills phase checks.
 type Want struct {
 	Target string
 	Path   string
 	Source string
 	Backup string
+	From   string
 }
 
 type Entry struct {
@@ -54,11 +67,15 @@ type Entry struct {
 	// Found is what is in the way, for InTheWay.
 	Found  Found
 	Backup string
+	// Restore is, for RemoveStale, the real file or folder the link replaced, which goes back.
+	Restore string
 	// seen is what Plan found at Path. Execute acts only while the path still holds it.
 	seen seen
 	// changed marks a path that holds something else than Plan found, which no yes covers.
 	changed bool
 	repo    string
+	home    string
+	from    string
 }
 
 // seen is what holds a path: nothing, or one file, folder or link, with a link's text.
@@ -80,12 +97,13 @@ func look(path string) seen {
 }
 
 // same says whether both are the same object, not merely one of the same kind: a file swapped
-// for another file, or the link of the same text in another folder, is something else.
+// for another file, or the link of the same text in another folder, is something else. A file
+// made where one was removed may get its inode, so the time it was last changed counts too.
 func (s seen) same(other seen) bool {
 	if s.info == nil || other.info == nil {
 		return s.info == nil && other.info == nil
 	}
-	return os.SameFile(s.info, other.info) && s.link == other.link
+	return os.SameFile(s.info, other.info) && s.info.ModTime().Equal(other.info.ModTime()) && s.link == other.link
 }
 
 // Kind is what Inspect finds at a path.
@@ -174,7 +192,8 @@ func Plan(in Input) []Entry {
 	add := func(e Entry) {
 		if !planned[e.Path] {
 			planned[e.Path] = true
-			e.seen, e.repo = look(e.Path), repo
+			e.seen, e.repo, e.home = look(e.Path), repo, in.Home
+			e.from = cmp.Or(e.from, in.Home)
 			entries = append(entries, e)
 		}
 	}
@@ -187,13 +206,14 @@ func Plan(in Input) []Entry {
 	}
 	for _, link := range in.Recorded {
 		path := filepath.Clean(link.Path)
-		if target, ok := Target(path); ok && !wanted[path] && SamePath(target, located(link.Source)) {
-			add(Entry{Action: RemoveStale, Target: display(path, in.Home), Path: path})
+		if wanted[path] {
+			continue
 		}
+		add(Entry{Action: released(path, link), Target: display(path, in.Home), Path: path, Restore: link.MovedTo})
 	}
 	recorded := recordedPaths(in.Recorded)
 	for _, want := range in.Want {
-		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source)), Backup: want.Backup}
+		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source)), Backup: want.Backup, from: want.From}
 		if e.Backup == "" {
 			e.Backup = e.Path + ".pre-aqt-rig"
 		}
@@ -201,6 +221,37 @@ func Plan(in Input) []Entry {
 		add(e)
 	}
 	return entries
+}
+
+// released is what happens to a link aqt-rig made that the profile no longer asks for.
+func released(path string, link state.Link) Action {
+	_, err := os.Lstat(path)
+	switch target, ok := Target(path); {
+	case ok && SamePath(target, located(link.Source)):
+		return RemoveStale
+	case Missing(err) && link.MovedTo != "":
+		return MoveBack
+	}
+	return Forget
+}
+
+// Looked is e with what its path holds now, which Unchanged compares with later.
+func (e Entry) Looked() Entry {
+	e.seen = look(e.Path)
+	return e
+}
+
+// Unchanged says whether the path still holds what it held when e was looked at: the same entry,
+// changed at the same time.
+func (e Entry) Unchanged() bool {
+	return look(e.Path).same(e.seen)
+}
+
+// AskedAs is e compared at Execute with what the path held when asked was planned, so a yes to
+// the question about asked covers e only while the path holds what that question named.
+func (e Entry) AskedAs(asked Entry) Entry {
+	e.seen = asked.seen
+	return e
 }
 
 func decide(want Want, source, repo string, recorded map[string]bool) (Action, Found) {
@@ -223,6 +274,7 @@ func decide(want Want, source, repo string, recorded map[string]bool) (Action, F
 	return InTheWay, found
 }
 
+// lexists says whether something is at path, a dead link included.
 func sameFile(a, b string) bool {
 	infoA, errA := os.Stat(a)
 	infoB, errB := os.Stat(b)
@@ -254,12 +306,15 @@ func display(path, home string) string {
 
 // Result is an entry after execution. Replaced is set when someone agreed to replace what was
 // in the way, Moved to where a real file or folder that was in the way went, and Removed when
-// the link at the path was removed, also when a new one then failed.
+// the link at the path was removed, also when a new one then failed. Restored says a removed
+// link's Restore moved back, and CopyGone that it was no longer there to move back.
 type Result struct {
 	Entry
 	Replaced bool
 	Moved    string
 	Removed  bool
+	Restored bool
+	CopyGone bool
 	Err      error
 }
 
@@ -280,7 +335,7 @@ func (r Result) Failed() bool {
 	switch r.Action {
 	case SourceMissing:
 		return true
-	case Create, InPlace, Relink, InTheWay, RemoveDead, RemoveStale:
+	case Create, InPlace, Relink, InTheWay, RemoveDead, RemoveStale, Forget, MoveBack:
 		return r.Err != nil
 	}
 	return r.Err != nil
@@ -313,42 +368,81 @@ func Execute(entries []Entry, replace bool) []Result {
 			results = append(results, result)
 			continue
 		}
-		switch e.Action {
-		case InPlace:
-		case SourceMissing:
-			result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
-		case Create:
-			result.Err = link(e)
-		case Relink:
-			removeErr := os.Remove(e.Path)
-			result.Removed = removeErr == nil
-			result.Err = errors.Join(removeErr, link(e))
-		case InTheWay:
-			if !replace || e.changed {
-				break
-			}
-			if !Exists(e.Source) {
-				result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
-				break
-			}
-			result.Replaced = true
-			result.Moved, result.Err = replaceWithLink(e)
-		case RemoveDead, RemoveStale:
-			result.Err = os.Remove(e.Path)
-			result.Removed = result.Err == nil
-		}
-		results = append(results, result)
+		results = append(results, execute(result, replace))
 	}
 	return results
 }
 
-// current is the entry for what its path holds now. The plan is older than the question a person
-// answered, and an earlier entry may have replaced a folder above the path with a link, so a path
-// that changed gets a new decision: in place when it is the source itself, a new link when
-// nothing is there, and in the way, which no yes covers, for anything else. A removal of what
-// is no longer there is dropped.
+func execute(result Result, replace bool) Result {
+	e := result.Entry
+	switch e.Action {
+	case InPlace:
+	case SourceMissing:
+		result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+	case Create:
+		result.Err = link(e)
+	case Relink:
+		removeErr := os.Remove(e.Path)
+		result.Removed = removeErr == nil
+		result.Err = errors.Join(removeErr, link(e))
+	case InTheWay:
+		if !replace || e.changed {
+			break
+		}
+		if !Exists(e.Source) {
+			result.Err = fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+			break
+		}
+		result.Replaced = true
+		result.Moved, result.Err = replaceWithLink(e)
+	case RemoveDead:
+		result.Err = os.Remove(e.Path)
+		result.Removed = result.Err == nil
+	case RemoveStale, MoveBack, Forget:
+		return putBack(result)
+	}
+	return result
+}
+
+// putBack removes a stale link, and gives back the copy of a released link (see GiveBack). Nothing
+// changes when the copy may not move back. A released link without a copy whose path cannot be
+// looked at fails, so its record stays.
+func putBack(result Result) Result {
+	e := result.Entry
+	if e.Action == RemoveStale {
+		if result.Err = Reach(e.Path, e.home, e.repo); result.Err == nil && e.Restore != "" {
+			result.Err = movesBack(e.Restore, e.Path, e.home, e.repo)
+		}
+		if result.Err != nil {
+			return result
+		}
+		result.Err = os.Remove(e.Path)
+		if result.Removed = result.Err == nil; !result.Removed {
+			return result
+		}
+	}
+	if e.Restore == "" {
+		if _, err := os.Lstat(e.Path); err != nil && !Missing(err) {
+			result.Err = fmt.Errorf("%s: %w", e.Target, err)
+		}
+		return result
+	}
+	result.Restored, result.CopyGone, result.Err = GiveBack(e.Restore, e.Path, e.home, e.repo)
+	return result
+}
+
+// current is the entry for what its path and its source hold now. A source that went missing
+// since the plan, as a step before the link may cause, removes nothing. The plan is older than
+// the question a person answered, and an earlier entry may have replaced a folder above the path
+// with a link, so a path that changed gets a new decision: in place when it is the source itself,
+// a new link when nothing is there, and in the way, which no yes covers, for anything else. A
+// released link that changed is no longer aqt-rig's to remove, and only its copy is given back.
+// A dead link that is no longer there is dropped.
 func current(e Entry) (Entry, bool) {
-	if e.Action == InPlace || e.Action == SourceMissing || look(e.Path).same(e.seen) {
+	if e.makesLink() && !Exists(e.Source) {
+		e.Action = SourceMissing
+	}
+	if e.settled() || look(e.Path).same(e.seen) {
 		return e, true
 	}
 	found := Found{Kind: Nothing}
@@ -364,8 +458,10 @@ func current(e Entry) (Entry, bool) {
 		}
 	}
 	switch {
-	case e.Action == RemoveDead || e.Action == RemoveStale:
+	case e.Action == RemoveDead:
 		return e, false
+	case e.Action == RemoveStale:
+		e.Action = Forget
 	case sameFile(e.Path, e.Source):
 		e.Action = InPlace
 	case found.Kind == Nothing:
@@ -376,16 +472,22 @@ func current(e Entry) (Entry, bool) {
 	return e, true
 }
 
+// settled says the entry does not depend on what its path holds now.
+func (e Entry) settled() bool {
+	return e.Action == InPlace || e.Action == SourceMissing || e.Action == Forget || e.Action == MoveBack
+}
+
+func (e Entry) makesLink() bool {
+	return e.Action == Create || e.Action == Relink
+}
+
 // SetAside clears path of what was found there. A link is removed, never what it points to. A
 // real file or folder moves to backup, or to backup with -2, -3 and so on added when that is
 // taken, and SetAside returns where it went.
 func SetAside(path string, found Found, backup string) (string, error) {
 	switch found.Kind {
 	case RealFile, RealFolder:
-		moved := backup
-		for n := 2; Exists(moved); n++ {
-			moved = fmt.Sprintf("%s-%d", backup, n)
-		}
+		moved := FreeBackup(backup)
 		if err := os.MkdirAll(filepath.Dir(moved), 0o750); err != nil {
 			return "", err
 		}
@@ -398,6 +500,16 @@ func SetAside(path string, found Found, backup string) (string, error) {
 	case Nothing:
 	}
 	return "", nil
+}
+
+// FreeBackup is where SetAside moves a real file or folder: backup, or backup with -2, -3 and so
+// on added when that is taken.
+func FreeBackup(backup string) string {
+	moved := backup
+	for n := 2; Exists(moved); n++ {
+		moved = fmt.Sprintf("%s-%d", backup, n)
+	}
+	return moved
 }
 
 // replaceWithLink makes the link beside what is in the way before setting that aside, so a link
@@ -420,15 +532,16 @@ func replaceWithLink(e Entry) (string, error) {
 	return moved, nil
 }
 
-// Refused is why Execute makes no link for the entry: it is in the repo or holds it, or its source
-// is a folder this system cannot link to. No yes changes that, so an entry in the way is refused
-// too and never asked about. A dry run asks it too, so it says what apply would do.
+// Refused is why Execute makes no link, or removes no dead one, for the entry: it is in the repo
+// or holds it, a folder on its way is a link, or its source is a folder this system cannot link
+// to. No yes changes that, so an entry in the way is refused too and never asked about. A dry run
+// asks it too, so it says what apply would do.
 func Refused(e Entry) error {
-	if e.Action != Create && e.Action != Relink && e.Action != InTheWay {
+	if e.Action != Create && e.Action != Relink && e.Action != InTheWay && e.Action != RemoveDead {
 		return nil
 	}
-	if InRepo(e.Path, e.repo) {
-		return fmt.Errorf("%s: %w", e.Target, ErrInRepo)
+	if err := Reach(e.Path, e.from, e.repo); err != nil {
+		return fmt.Errorf("%s: %w", e.Target, err)
 	}
 	if err := linkable(e.Source); err != nil {
 		return fmt.Errorf("%s: %w", e.Target, err)
@@ -444,28 +557,35 @@ func link(e Entry) error {
 }
 
 // Made lists the links that are aqt-rig's after execution, for the state: the links it created
-// or replaced, and the recorded ones still in place with their recorded source. A link found in
-// place that aqt-rig did not make stays unrecorded, so a later run never removes it.
+// or replaced, with where a real file or folder it replaced went, and the links in place that
+// point at their source. A link into this repo found in place is aqt-rig's too, with nothing to
+// give back, so removing its line removes it. A path that failed, or that something else is still in
+// the way of, keeps its record exactly as it was.
 func Made(results []Result, recorded []state.Link) []state.Link {
-	sources := map[string]string{}
+	before := map[string]state.Link{}
 	for _, link := range recorded {
-		sources[filepath.Clean(link.Path)] = link.Source
+		before[filepath.Clean(link.Path)] = link
 	}
 	var made []state.Link
 	for _, r := range results {
-		owned := false
+		if link, ok := before[r.Path]; ok && (r.Failed() || r.Action == InTheWay && !r.Replaced) {
+			made = append(made, link)
+			continue
+		}
+		owned, movedTo := false, before[r.Path].MovedTo
 		switch r.Action {
 		case Create, Relink:
 			owned = true
 		case InTheWay:
 			owned = r.Replaced
+			movedTo = cmp.Or(movedTo, r.Moved)
 		case InPlace:
-			source, ok := sources[r.Path]
-			owned = ok && SamePath(located(source), located(r.Source))
-		case SourceMissing, RemoveDead, RemoveStale:
+			_, isLink := Target(r.Path)
+			owned = isLink
+		case SourceMissing, RemoveDead, RemoveStale, Forget, MoveBack:
 		}
 		if owned && !r.Failed() {
-			made = append(made, state.Link{Path: r.Path, Source: r.Source})
+			made = append(made, state.Link{Path: r.Path, Source: r.Source, MovedTo: movedTo})
 		}
 	}
 	return made

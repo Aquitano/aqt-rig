@@ -1,6 +1,7 @@
-// aqt-rig runs this before rig.ts, with the function that prints a line to standard error. The
-// engine has only the language's own globals, so what is left to refuse is the clock and chance.
-(function (print) {
+// aqt-rig runs this before rig.ts, with the function that prints a line to standard error and the
+// one that names where rig.ts stands, which the helper reads. The engine has only the language's
+// own globals, so what is left to refuse is the clock and chance.
+(function (print, sites) {
   function refuse(what, hint = "") {
     return function refused() {
       throw new Error(`aqt-rig: rig.ts must give the same result on every machine and every run, so it cannot ${what}${hint}`);
@@ -34,6 +35,7 @@
   }
 
   delete globalThis.GoError;
+  Object.defineProperty(globalThis, Symbol.for("aqt-rig.sites"), { value: sites, configurable: true });
 
   const say = (...args) => print(args.map(String).join(" "));
   globalThis.console = Object.freeze({ log: say, info: say, debug: say, warn: say, error: say });

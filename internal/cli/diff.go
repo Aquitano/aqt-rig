@@ -1,17 +1,22 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/doc"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -19,11 +24,10 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 	var exitCode bool
 	cmd := &cobra.Command{
 		Use:   "diff [<file>]",
-		Short: "Show how generated files differ from their templates",
+		Short: "Show how generated files differ from what the profile wants",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, stop, err := g.builtMachine(cmd.Context(), sys, false)
-			defer stop()
+			m, err := g.builtMachine(cmd.Context(), sys, false)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -33,12 +37,14 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			}
 			files := generated.Files(plan)
 			if len(args) == 1 {
-				if files, err = only(files, args[0]); err != nil {
-					return err
+				file, ok := generated.Find(files, args[0], sys.Home)
+				if !ok {
+					return fmt.Errorf("%s: %w", args[0], errNoSuchFile)
 				}
+				files = []generated.File{file}
 			}
 			tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ}
-			machine, err := values.Load(cmd.Context(), tools, plan, values.User(sys.Getenv))
+			machine, err := values.Load(cmd.Context(), tools, plan, values.Facts(sys.Home, values.User(sys.Getenv), plan.OS))
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -51,11 +57,20 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				p.line(apply.Warn, "values", problem)
 			}
 			env := generated.Env{
-				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Recorded: before.LinkPaths(),
-				Variables: machine.Variables, Secrets: machine.Sensitive, Unavailable: machine.Unavailable,
+				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: before.LinkPaths(), Known: machine.Known(),
 			}
-			differ := printComparisons(p, sys, generated.Compare(env, files, machine.Hidden()))
-			if differ && exitCode {
+			if len(args) == 0 {
+				released, err := generated.Released(env, files)
+				if err != nil {
+					return fail(ExitFailed, err)
+				}
+				files = append(files, released...)
+			}
+			differ := printComparisons(p, generated.Compare(env, files, machine.Hidden()))
+			g.result = struct {
+				Files []diffFile `json:"files"`
+			}{differ}
+			if len(differ) > 0 && exitCode {
 				return fail(ExitAttention, errQuiet)
 			}
 			return nil
@@ -65,49 +80,140 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 	return cmd
 }
 
-var errNoSuchFile = errors.New("no generated file has this name")
+var errNoSuchFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
 
-func only(files []generated.File, name string) ([]generated.File, error) {
-	for _, f := range files {
-		if f.Name == name || f.Target == name {
-			return []generated.File{f}, nil
-		}
-	}
-	return nil, fmt.Errorf("%s: %w", name, errNoSuchFile)
+// diffFile is how a generated file differs, as diff says it to people and to --json.
+type diffFile struct {
+	Target     string            `json:"target"`
+	Difference status.Difference `json:"difference"`
+	Leaves     []diffLeaf        `json:"leaves,omitempty"`
+	// Diff is the unified diff of a file written whole, absent where it would show a sensitive value.
+	Diff string `json:"diff,omitempty"`
 }
 
-func printComparisons(p printer, sys *System, comparisons []generated.Comparison) bool {
-	differ := false
+// diffLeaf is a leaf of a file written key by key. Want and Holds are nil where Hidden says
+// either may be sensitive, and where apply gives back a value of the records.
+type diffLeaf struct {
+	Path            string     `json:"path"`
+	Want            *doc.Value `json:"want"`
+	Holds           *doc.Value `json:"holds"`
+	Hidden          bool       `json:"hidden"`
+	Then            string     `json:"then"`
+	givesBack, kept bool
+	// wants and holds are Want and Holds as the text shows them.
+	wants, holds string
+}
+
+// printComparisons prints the files that differ and returns them. Here and in leavesOf, and
+// nowhere else, it is decided what diff leaves out because it may be sensitive.
+func printComparisons(p printer, comparisons []generated.Comparison) []diffFile {
+	differ := []diffFile{}
 	for _, c := range comparisons {
 		if c.Difference == generated.Same {
 			continue
 		}
-		differ = true
+		file := diffFile{Target: c.Target, Difference: status.DifferenceOf(c.Difference)}
 		switch c.Difference {
 		case generated.Differs:
-			if c.Hidden {
-				p.line(apply.Warn, "file", c.Name+" differs from its template; it holds sensitive values, so the diff is hidden")
-				continue
+			switch {
+			case len(c.Leaves) > 0:
+				file.Leaves = leavesOf(c)
+				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants:")
+				printLeaves(p.w, file)
+			case c.Hidden:
+				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants; it holds sensitive values, so the diff is hidden")
+			default:
+				file.Diff = withFinalNewline(c.Diff)
+				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants:")
+				fmt.Fprint(p.w, file.Diff)
 			}
-			p.line(apply.Warn, "file", c.Name+" differs from its template:")
-			fmt.Fprint(sys.Stdout, withFinalNewline(c.Diff))
 		case generated.NotGenerated:
-			p.line(apply.Warn, "file", c.Name+": not generated yet")
+			p.line(apply.Warn, "file", c.Target+": not generated yet")
 		case generated.WaitsForValues:
-			p.line(apply.Warn, "file", c.Name+": waits for "+joinNames(c.Missing))
+			p.line(apply.Warn, "file", c.Target+": waits for "+joinNames(c.Missing))
 		case generated.CannotRender:
-			p.line(apply.Fail, "file", fmt.Sprintf("%s: the template cannot render: %v", c.Name, c.Err))
+			p.line(apply.Fail, "file", fmt.Sprintf("%s: its parts cannot render: %v", c.Target, c.Err))
 		case generated.CannotRead:
-			p.line(apply.Fail, "file", fmt.Sprintf("%s: cannot be read: %v", c.Name, c.Err))
+			p.line(apply.Fail, "file", fmt.Sprintf("%s: cannot be read: %v", c.Target, c.Err))
 		case generated.Obstructed:
-			p.line(apply.Warn, "file", fmt.Sprintf("%s: %s is in the way; apply in a terminal asks to replace it", c.Name, c.Found))
+			p.line(apply.Warn, "file", fmt.Sprintf("%s: %s is in the way; apply in a terminal asks to replace it", c.Target, c.Found))
 		case generated.Same:
 		}
+		differ = append(differ, file)
 	}
-	if !differ {
-		p.line(apply.OK, "files", "all generated files match their templates")
+	if len(differ) == 0 {
+		p.line(apply.OK, "files", "all generated files hold what the profile wants")
 	}
 	return differ
+}
+
+// leavesOf is each leaf of c: what the profile wants, what the file holds, and what apply does
+// about it. A value apply gives back is never shown, since it comes from the records.
+func leavesOf(c generated.Comparison) []diffLeaf {
+	leaves := make([]diffLeaf, len(c.Leaves))
+	for i, leaf := range c.Leaves {
+		l := diffLeaf{Path: leaf.Path.String(), Hidden: leaf.Hidden, Then: "apply writes it", wants: shown(leaf.Want, leaf.Hidden), holds: shown(leaf.Holds, leaf.Hidden)}
+		if !leaf.Hidden && leaf.Outcome != engine.GaveBack {
+			l.Want, l.Holds = inJSON(leaf.Want), inJSON(leaf.Holds)
+		}
+		switch {
+		case leaf.Outcome == engine.GaveBack:
+			l.Then, l.givesBack = fmt.Sprintf("apply gives back what was there before aqt-rig, since %s", leaf.Why), true
+		case leaf.Blocked:
+			l.Then = "kept, the file's own keys are in the way; clear them by hand"
+		case leaf.Outcome == engine.ChangedOutside:
+			l.Then = "kept, an app changed what aqt-rig wrote"
+		case leaf.Outcome == engine.Conflict:
+			l.Then = "kept, changed outside aqt-rig and in the config"
+		case leaf.Outcome == engine.InTheWay:
+			l.Then = "kept, the file holds its own value; apply in a terminal asks to replace it, and gives it back when the line is removed"
+		}
+		l.kept = leaf.Outcome.Kept() && !leaf.Blocked
+		leaves[i] = l
+	}
+	return leaves
+}
+
+func printLeaves(w io.Writer, file diffFile) {
+	overwrite := false
+	for _, leaf := range file.Leaves {
+		name := cmp.Or(leaf.Path, "its content")
+		if leaf.givesBack {
+			fmt.Fprintf(w, "  %s: %s\n", name, leaf.Then)
+			continue
+		}
+		fmt.Fprintf(w, "  %s: the profile wants %s, the file holds %s; %s\n", name, leaf.wants, leaf.holds, leaf.Then)
+		overwrite = overwrite || leaf.kept
+	}
+	if overwrite {
+		fmt.Fprintf(w, "  apply --overwrite %s takes the profile's value for the kept leaves\n", file.Target)
+	}
+}
+
+// shown is a leaf's value as diff prints it.
+// inJSON is v, or nil when JSON cannot hold it, such as a TOML inf: the document still goes out.
+func inJSON(v *doc.Value) *doc.Value {
+	if v == nil {
+		return nil
+	}
+	if _, err := v.MarshalJSON(); err != nil {
+		return nil
+	}
+	return v
+}
+
+func shown(v *doc.Value, hidden bool) string {
+	switch {
+	case v == nil:
+		return "nothing"
+	case hidden:
+		return "a value not shown"
+	}
+	data, err := v.MarshalJSON()
+	if err != nil {
+		return "a value that cannot be shown"
+	}
+	return string(data)
 }
 
 func withFinalNewline(text string) string {

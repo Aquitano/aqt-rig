@@ -17,7 +17,9 @@ import (
 
 // Value is what Varlock resolved for one name on this machine.
 type Value struct {
-	Value     string
+	Value string
+	// Raw is the value as Varlock's JSON holds it, so a number stays a number.
+	Raw       json.RawMessage
 	Set       bool
 	Sensitive bool
 	// Problem is Varlock's message when the value breaks its type or is required and unset.
@@ -38,12 +40,10 @@ func (v Value) Missing() bool { return v.Problem == required }
 // Invalid says whether Varlock has an error for the value other than that it is missing.
 func (v Value) Invalid() bool { return v.Problem != "" && !v.Missing() }
 
-// Values are what Varlock made of .env.schema, .env.local and the shared values on this machine.
+// Values are what Varlock made of .env.schema and .env.local on this machine.
 type Values struct {
 	// Items are the declared names, and the names .env.local adds.
 	Items map[string]Value
-	// Stored are the names secrets.sops.json holds, which need no key to read.
-	Stored []string
 	// NoSchema is a repo without .env.schema, where Varlock does not run.
 	NoSchema bool
 	// Unread says why Varlock gave no values at all; Items is then empty.
@@ -87,8 +87,8 @@ func OrPin(hint, where string) string {
 	return hint + ", or pin a version " + where
 }
 
-// miseShim is the whole line a mise shim prints when it has no version of tool for the folder.
-func miseShim(tool Tool) string { return "mise ERROR No version is set for shim: " + string(tool) }
+// miseShim is the whole line a mise shim prints when it has no version of varlock for the folder.
+const miseShim = "mise ERROR No version is set for shim: varlock"
 
 // noJSON is a Varlock that printed no JSON. Its standard error may quote values, so it says why
 // only when Varlock never ran: the program did not start, or a mise shim refused to start it.
@@ -99,7 +99,7 @@ func noJSON(stderr string, runErr error, hint string) error {
 	}
 	for line := range strings.Lines(stderr) {
 		if line = strings.TrimSpace(line); line != "" {
-			if line == miseShim(Varlock) {
+			if line == miseShim {
 				return fmt.Errorf("varlock could not load %s: %w; %s", Schema, ErrNoMiseVersion, OrPin(hint, "in a mise file the profile links"))
 			}
 			break
@@ -113,25 +113,21 @@ func noJSON(stderr string, runErr error, hint string) error {
 }
 
 // Values runs Varlock once in the repo, which layers .env.local over the schema by itself.
-// vars go to Varlock in its environment, which wins over both, and hide are left out of it.
-// Without a schema, Varlock does not run and there are no values. Its error is a repo file that
-// cannot be read; a Varlock that is missing or fails is Unread.
-func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string) (Values, error) {
-	stored, err := Names(t.Repo)
-	if err != nil {
-		return Values{}, err
-	}
-	values := Values{Items: map[string]Value{}, Stored: stored}
+// hide are left out of Varlock's environment. Without a schema, Varlock does not run and there
+// are no values. It fails only when it cannot tell whether the schema is there; a Varlock that is
+// missing or fails is Unread.
+func (t Tools) Values(ctx context.Context, hide []string) (Values, error) {
+	values := Values{Items: map[string]Value{}}
 	if _, err := os.Stat(filepath.Join(t.Repo, Schema)); errors.Is(err, fs.ErrNotExist) {
 		values.NoSchema = true
 		return values, nil
 	} else if err != nil {
 		return Values{}, err
 	}
-	t.hide, t.add = hide, vars
+	t.hide = hide
 	// Never --agent, which redacts the values, and never Varlock's other output, which shows the
 	// first characters of sensitive ones.
-	out, stderr, runErr := t.run(ctx, nil, "varlock", "load", "--format", "json-full", "--skip-cache")
+	out, stderr, runErr := t.varlock(ctx, "load", "--format", "json-full", "--skip-cache")
 	var doc struct {
 		Config map[string]struct {
 			Value       json.RawMessage `json:"value"`
@@ -158,19 +154,19 @@ func (t Tools) Values(ctx context.Context, vars map[string]string, hide []string
 		return values, nil
 	}
 	for name, item := range doc.Config {
-		if item.IsInternal || name == OnePasswordToken {
+		if item.IsInternal || isServiceToken(name) {
 			continue
 		}
 		value := Value{Sensitive: item.IsSensitive, Problem: doc.Errors.ConfigItems[name]}
 		if len(item.Value) > 0 {
-			value.Value, value.Set = text(item.Value), true
+			value.Value, value.Raw, value.Set = text(item.Value), item.Value, true
 		}
 		values.Items[name] = value
 	}
 	return values, nil
 }
 
-// text is a JSON value as a template shows it: a string as it is, a number or boolean as written.
+// text is a JSON value as a rendering shows it: a string as it is, a number or boolean as written.
 func text(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -184,7 +180,7 @@ func text(raw json.RawMessage) string {
 // Varlock exits 1 while the value is invalid, which is when it is asked for, so the exit code
 // says nothing here.
 func (t Tools) Describe(ctx context.Context, name string) string {
-	out, _, _ := t.run(ctx, nil, "varlock", "explain", name)
+	out, _, _ := t.varlock(ctx, "explain", name)
 	for line := range strings.Lines(string(bytes.TrimSpace(out))) {
 		if description, ok := strings.CutPrefix(strings.TrimSpace(line), "Description:"); ok {
 			return strings.TrimSpace(description)

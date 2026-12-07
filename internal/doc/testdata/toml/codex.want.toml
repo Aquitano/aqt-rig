@@ -1,0 +1,31 @@
+# Codex config, edited by hand and by the app
+model   =   "gpt-5"   # the model
+approval_policy = 'never'
+notify = ["say", "done"]
+
+[tools]
+web_search = false
+file_search = true
+# keep this comment
+
+[mcp_servers.docs]
+command = "npx"
+args = [
+  "-y",   # yes
+  "docs-mcp",
+]
+env = { KEY = "z", OTHER = "y" }
+timeout = 30
+
+[profiles.fast]
+  site.name = "dotted"
+  site.url = "https://example.com"
+
+[[history]]
+path = "a"
+
+[features]
+"the flag" = 1.0
+
+[features.other]
+a = [1, 2]

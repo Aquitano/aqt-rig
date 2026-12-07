@@ -1,0 +1,20 @@
+{
+  "model": "opus",
+  "env": {
+    "KEEP": "app",
+    "GIT_AUTHOR_EMAIL": "new@example.com"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(ls)",
+      "Read"
+    ]
+  },
+  "big": 9007199254740993,
+  "ratio": 1.50,
+  "hooks": {
+    "Stop": {
+      "command": "notify"
+    }
+  }
+}

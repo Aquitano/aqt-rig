@@ -60,22 +60,40 @@ func setup(t *testing.T) *fixture {
 	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.write(f.repo, "rig.yaml", "")
-	registry := map[string]any{"REGISTRY": "registry.example.test"}
 	f.config = rigtest.Config{
 		Profiles: map[string]rigtest.Profile{
-			"main": {OS: system, Use: []string{"base"}, Vars: registry},
-			"work": {OS: system, Use: []string{"base", "work"}, Vars: registry},
+			"main": {OS: system, Use: []string{"base"}},
+			"work": {OS: system, Use: []string{"base", "work"}},
 		},
 		Default: map[config.OS]string{system: "main"},
 		Modules: []rigtest.Module{
-			{Dir: "base", Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}, {"~/.gitconfig", "gitconfig.template"}}},
+			{Dir: "base", Files: []rigtest.File{
+				{Target: "~/.npmrc", Text: []any{"registry=registry.example.test\n"}},
+				{Target: "~/.gitconfig", Text: []any{"[user]\n  name = ", rigtest.Fact("user"), "\n"}},
+			}},
 			{Dir: "work", Install: []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1"}}},
 		},
 	}
 	rigtest.Write(t, f.repo, f.config)
-	f.write(f.repo, "base/npmrc.template", "registry={{ REGISTRY }}\n")
-	f.write(f.repo, "base/gitconfig.template", "[user]\n  name = {{ user }}\n")
 	return f
+}
+
+// npmrcWithToken is ~/.npmrc holding the secret NPM_AUTH_TOKEN.
+var npmrcWithToken = rigtest.File{Target: "~/.npmrc", Text: []any{"token=", rigtest.Secret("NPM_AUTH_TOKEN"), "\n"}}
+
+// setFile replaces the file of the same target in module base, or adds it, and writes the
+// config again.
+func (f *fixture) setFile(file rigtest.File) {
+	f.t.Helper()
+	base := f.config.Modules[slices.IndexFunc(f.config.Modules, func(m rigtest.Module) bool { return m.Dir == "base" })]
+	files := slices.Clone(base.Files)
+	if at := slices.IndexFunc(files, func(old rigtest.File) bool { return old.Target == file.Target }); at >= 0 {
+		files[at] = file
+	} else {
+		files = append(files, file)
+	}
+	base.Files = files
+	f.setModule(base)
 }
 
 // setModule replaces the module of the same folder, or adds it, and writes the config again.
@@ -215,7 +233,7 @@ func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 	f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=s3cr3t-value\n")
-	f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
+	f.setFile(npmrcWithToken)
 	f.write(f.home, ".npmrc", "token=an-old-value\n")
 	f.write(f.home, ".gitconfig", "[user]\n  name = someone else\n")
 	f.run("--repo", f.repo, "diff")
@@ -223,7 +241,7 @@ func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
 	if strings.Contains(output, "s3cr3t-value") || strings.Contains(output, "an-old-value") {
 		t.Errorf("the diff showed a secret:\n%s", output)
 	}
-	if !strings.Contains(output, "npmrc differs from its template; it holds sensitive values, so the diff is hidden") {
+	if !strings.Contains(output, "npmrc differs from what the profile wants; it holds sensitive values, so the diff is hidden") {
 		t.Errorf("output:\n%s", output)
 	}
 	if !strings.Contains(output, "-  name = someone else") || !strings.Contains(output, "+  name = tester") {
@@ -231,23 +249,62 @@ func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
 	}
 }
 
+// A file written key by key shows, leaf by leaf, what apply would write and what it keeps, never a
+// sensitive value, and nothing of the keys the profile does not set.
+func TestDiffShowsAFileWrittenKeyByKeyLeafByLeaf(t *testing.T) {
+	f := setup(t)
+	needVarlock(t)
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=s3cr3t-value\n")
+	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{
+		"registry": "https://r.example/", "color": "always", "token": rigtest.Secret("NPM_AUTH_TOKEN"),
+	}})
+	f.write(f.home, ".app.json", `{"color": "never", "token": "an-old-value", "fund": false}`+"\n")
+	if code := f.run("--repo", f.repo, "diff", "~/.app.json", "--exit-code"); code != 3 {
+		t.Errorf("exit %d, want 3", code)
+	}
+	output := f.out.String()
+	for _, want := range []string{
+		`registry: the profile wants "https://r.example/", the file holds nothing; apply writes it`,
+		`color: the profile wants "always", the file holds "never"; kept, the file holds its own value`,
+		`token: the profile wants a value not shown, the file holds a value not shown; kept`,
+		"apply --overwrite ~/.app.json takes the profile's value for the kept leaves",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("no %q in:\n%s", want, output)
+		}
+	}
+	if strings.Contains(output, "s3cr3t-value") || strings.Contains(output, "an-old-value") || strings.Contains(output, "fund") {
+		t.Errorf("the diff showed a secret or a key the profile does not set:\n%s", output)
+	}
+	f.run("--repo", f.repo, "apply")
+	if f.run("--repo", f.repo, "status"); !strings.Contains(f.out.String(), "~/.app.json (differs)") {
+		t.Errorf("status does not count a file with kept leaves as one that differs:\n%s", f.out.String())
+	}
+}
+
 func TestNoQuestionWithoutATerminal(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
-	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "npmrc: waits for NPM_AUTH_TOKEN") {
+	f.setFile(npmrcWithToken)
+	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "~/.npmrc: waits for NPM_AUTH_TOKEN") {
 		t.Errorf("dry run: exit %d:\n%s", code, f.out.String())
 	}
-	if code := f.run("--repo", f.repo, "apply"); code != 0 || !strings.Contains(f.out.String(), "except what waits for values: npmrc") {
+	if code := f.run("--repo", f.repo, "apply"); code != 0 || !strings.Contains(f.out.String(), "except what waits for values: ~/.npmrc") {
 		t.Errorf("exit %d:\n%s", code, f.out.String())
 	}
 }
 
-func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
+func TestADryRunNamesTheScriptAndTheInstallerAStepWouldRun(t *testing.T) {
 	f := setup(t)
-	needVarlock(t)
-	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
-	if code := f.run("--repo", f.repo, "secret", "set", "NPM_AUTH_TOKEN"); code != 1 || !strings.Contains(f.err.String(), "--stdin") {
-		t.Errorf("without a terminal or --stdin: exit %d\n%s", code, f.err.String())
+	f.write(f.repo, "base/install.sh", "exit 0\n")
+	f.write(f.repo, "base/rig.ts", "import { installer, onPath, script, type Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n"+
+		"  m.step(\"local\", { env: { WHO: m.user }, check: onPath(\"no-such-tool-u4\"), run: script(\"base/install.sh\") });\n"+
+		"  m.step(\"remote\", { check: onPath(\"no-such-tool-u4\"), run: installer(\"https://example.com/install.sh\") });\n}\n")
+	out := f.expect(0, "--repo", f.repo, "apply", "--dry-run")
+	for _, want := range []string{"  script(base/install.sh)\n", "  with WHO in its environment", "  installer(https://example.com/install.sh)\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
 	}
 }
 
@@ -291,13 +348,11 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 			failingVarlock(t, bin, test.stdout, test.stderr)
 			f.env["PATH"] = bin
 			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
-			f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
-			for _, args := range [][]string{{"apply"}, {"secret", "check"}} {
-				f.run(append([]string{"--repo", f.repo}, args...)...)
-				output := f.out.String() + f.err.String()
-				if !strings.Contains(output, test.want) || strings.Contains(output, secret) || strings.Contains(output, "Version: 2026") {
-					t.Errorf("aqt-rig %s:\n%s", strings.Join(args, " "), output)
-				}
+			f.setFile(npmrcWithToken)
+			f.run("--repo", f.repo, "apply")
+			output := f.out.String() + f.err.String()
+			if !strings.Contains(output, test.want) || strings.Contains(output, secret) || strings.Contains(output, "Version: 2026") {
+				t.Errorf("aqt-rig apply:\n%s", output)
 			}
 		})
 	}
@@ -334,7 +389,7 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 			f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=\"\""+secret+"\"\"\n")
 			f.write(f.repo, "C", "")
-			f.write(f.repo, "base/npmrc.template", "token={{ NPM_AUTH_TOKEN }}\n")
+			f.setFile(npmrcWithToken)
 			for args, want := range map[string]string{"apply": test.want, "validate": test.file + ": " + test.want} {
 				f.run("--repo", f.repo, args)
 				output := f.out.String() + f.err.String()
@@ -346,33 +401,19 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 	}
 }
 
-func TestSecretCheckShowsVarlocksMessageOnlyForAPublicName(t *testing.T) {
-	const secret = "npm_sentinel_value"
-	f := setup(t)
-	bin := t.TempDir()
-	failingVarlock(t, bin, `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}, "OTHER": {}, "PORT": {"isSensitive": false}},
-"errors": {"configItems": {"NPM_AUTH_TOKEN": "must not be `+secret+`", "OTHER": "must not be `+secret+`", "PORT": "Value must be a valid port number"}}}`, "")
-	f.env["PATH"] = bin
-	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\nOTHER=\nPORT=\n")
-	code := f.run("--repo", f.repo, "secret", "check")
-	output := f.out.String() + f.err.String()
-	if code == 0 || strings.Contains(output, secret) || !strings.Contains(output, "NPM_AUTH_TOKEN: breaks its rule") ||
-		!strings.Contains(output, "OTHER: breaks its rule") || !strings.Contains(output, "PORT: Value must be a valid port number") {
-		t.Errorf("exit %d:\n%s", code, output)
-	}
-}
-
-// A target inside a folder link, written as an absolute path that the config check does not
-// compare with ~, is made neither as a link nor as a file inside the repo.
+// A target inside a folder link into the repo that someone made by hand, which the config check
+// does not know of, is made neither as a link nor as a file inside the repo.
 func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 	f := setup(t)
 	f.write(f.repo, "base/nvim/init.lua", "init\n")
 	f.write(f.repo, "base/other.lua", "other\n")
-	home := filepath.ToSlash(f.home)
+	if err := os.Symlink(filepath.Join(f.repo, "base", "nvim"), filepath.Join(f.home, "nvim")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
 	f.setModule(rigtest.Module{
-		Dir:      "base",
-		Link:     rigtest.Paths{{"~/nvim", "nvim"}, {home + "/nvim/local.lua", "other.lua"}},
-		Generate: rigtest.Paths{{home + "/nvim/gen.conf", "npmrc.template"}},
+		Dir:   "base",
+		Link:  rigtest.Paths{{"~/nvim/local.lua", "other.lua"}},
+		Files: []rigtest.File{{Target: "~/nvim/gen.conf", Text: []any{"gen\n"}}},
 	})
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
 
@@ -392,20 +433,43 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 	}
 }
 
-// A target that is the repo or a folder above it is skipped up front, never offered for
-// replacing, since a yes would move the repo aside.
+// A target that is the repo or a folder above it is never offered for replacing, since a yes
+// would move the repo aside: rig.ts refuses a target that is not under ~/, and apply stops.
 func TestATargetThatHoldsTheRepoIsNeverOfferedForReplacing(t *testing.T) {
 	f := setup(t)
 	f.write(f.repo, "base/other.lua", "other\n")
 	f.setModule(rigtest.Module{
-		Dir:      "base",
-		Link:     rigtest.Paths{{filepath.ToSlash(f.repo), "other.lua"}},
-		Generate: rigtest.Paths{{filepath.ToSlash(filepath.Dir(f.repo)), "npmrc.template"}},
+		Dir:   "base",
+		Link:  rigtest.Paths{{filepath.ToSlash(f.repo), "other.lua"}},
+		Files: []rigtest.File{{Target: filepath.ToSlash(filepath.Dir(f.repo)), Text: []any{"gen\n"}}},
 	})
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\n")
 
-	out := f.expect(1, "apply", "--dry-run")
-	if strings.Count(out, "it is in the repo or holds it, so aqt-rig skips it") != 2 || strings.Contains(out, "in the way") {
+	out := f.expect(1, "apply", "--dry-run") + f.err.String()
+	if !strings.Contains(out, "does not build") || !strings.Contains(out, "takes a path under ~/") || strings.Contains(out, "in the way") {
 		t.Errorf("a dry run with targets that hold the repo:\n%s", out)
+	}
+}
+
+// A file that keeps a value of its own does not match the checkout, and the last line of apply
+// says so.
+func TestApplyEndsByNamingTheFilesThatKeepValuesOfTheirOwn(t *testing.T) {
+	f := setup(t)
+	f.setFile(rigtest.File{Target: "~/.npmrc", Format: "ini", JSON: map[string]any{"color": "always"}})
+	f.write(f.home, ".npmrc", "color=never\n")
+	if code := f.run("--repo", f.repo, "apply"); code != 0 || !strings.Contains(f.out.String(), "this machine matches the checkout, except 1 file that keeps values of its own: ~/.npmrc") {
+		t.Errorf("exit %d:\n%s", code, f.out.String())
+	}
+}
+
+// aqt-rig writes an INI file whole from its object, as it writes a text file, so diff shows a text
+// diff of it.
+func TestDiffShowsAnINIFileAsText(t *testing.T) {
+	f := setup(t)
+	f.setFile(rigtest.File{Target: "~/.npmrc", Format: "ini", JSON: map[string]any{"fund": false}})
+	f.write(f.home, ".npmrc", "fund=true\n")
+	f.run("--repo", f.repo, "diff", filepath.Join(f.home, ".npmrc"))
+	if out := f.out.String(); !strings.Contains(out, "-fund=true") || !strings.Contains(out, "+fund=false") {
+		t.Errorf("no text diff in:\n%s", out)
 	}
 }

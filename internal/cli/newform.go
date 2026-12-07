@@ -7,7 +7,7 @@ import (
 
 	"charm.land/huh/v2"
 
-	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/config"
 )
 
 // askForm is askNew; tests replace it, since they never drive the form.
@@ -24,32 +24,17 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 	}
 	always := func() bool { return true }
 	agentOptions := make([]huh.Option[string], len(agentChoices))
-	for i, a := range agentChoices {
-		folder := a.dir
-		if folder == "" {
-			folder = "~/." + a.name + "/skills"
-		}
-		chosen := slices.Contains(o.agents, a.name)
+	for i, name := range agentChoices {
+		folder := config.SkillFolder(name)
+		chosen := slices.Contains(o.agents, name)
 		if chosen {
 			folder += ", default"
 		}
-		agentOptions[i] = huh.NewOption(a.name+" ("+folder+")", a.name).Selected(chosen)
+		agentOptions[i] = huh.NewOption(name+" ("+folder+")", name).Selected(chosen)
 	}
 	form := huh.NewForm(
-		huh.NewGroup(huh.NewSelect[secretsSource]().Title("Shared secrets").
-			Description("How to handle secrets needed by more than one machine.").Options(
-			huh.NewOption("SOPS (default, encrypted in git)", secretsSOPS),
-			huh.NewOption("1Password (service account on each machine)", secretsOnePassword),
-			huh.NewOption("None (local .env.local per machine)", secretsNone),
-		).Value(&o.secrets)).WithHideFunc(skip("secrets", always)),
-		huh.NewGroup(huh.NewInput().Title("1Password field reference").
-			Description("Copy a Secret Reference for a field this repo may read. Do not paste the field's value.").
-			Placeholder("op://vault/item/field").Value(&o.onePasswordRef).Validate(func(ref string) error {
-			_, err := secrets.OnePasswordReference(ref)
-			return err
-		})).WithHideFunc(skip("onepassword-probe", func() bool { return o.secrets == secretsOnePassword })),
-		huh.NewGroup(huh.NewMultiSelect[string]().Title("Agent skill folders").
-			Description("Folders where aqt-rig links your shared skills.").Options(agentOptions...).
+		huh.NewGroup(huh.NewMultiSelect[string]().Title("Coding agents").
+			Description("Agents that get your instructions and shared skills, linked into their skill folders.").Options(agentOptions...).
 			Value(&o.agents)).WithHideFunc(skip("agents", always)),
 		huh.NewGroup(huh.NewConfirm().Title("Install pre-push hook?").
 			Description("Blocks git push if the pushed rig.ts does not build.").

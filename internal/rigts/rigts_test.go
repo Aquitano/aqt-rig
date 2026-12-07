@@ -3,10 +3,12 @@ package rigts_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,27 +37,28 @@ func TestMain(m *testing.M) {
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
-// build writes a repo whose rig.ts runs body first and puts leak into the vars of its profile,
-// and builds it, with the repo's parent folder, whose name holds a space, as the home folder. extra are more files, by path,
-// which may replace these.
-func build(t *testing.T, body, leak string, extra ...string) (string, string, error) {
+// build writes a repo whose rig.ts runs body first and puts leak into the file ~/.leak.json of
+// its profile, and builds it, with the repo's parent folder, whose name holds a space, as the home
+// folder. extra are more files, by path, which may replace these. This test reads the plan it
+// gives.
+func build(t *testing.T, body, leak string, extra ...string) (string, string, config.Built, error) {
 	t.Helper()
 	return buildWithin(context.Background(), t, body, leak, extra...)
 }
 
-func buildWithin(ctx context.Context, t *testing.T, body, leak string, extra ...string) (string, string, error) {
+func buildWithin(ctx context.Context, t *testing.T, body, leak string, extra ...string) (string, string, config.Built, error) {
 	t.Helper()
 	parent := filepath.Join(t.TempDir(), "home folder")
 	root := filepath.Join(parent, "repo")
 	write(t, parent, "outside.ts", "export const outside = 1;\n")
 	write(t, root, "rig.yaml", "")
-	write(t, root, "base/rig.ts", "import { module } from \"../.rig/aqt-rig.ts\";\n\nexport const base = module(import.meta, { link: { \"~/.a\": \"a\" } });\n")
+	write(t, root, "base/rig.ts", "import type { Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n  m.link(\"~/.a\", \"base/a\");\n}\n")
 	write(t, root, "base/a", "")
 	if leak == "" {
 		leak = `""`
 	}
-	write(t, root, "rig.ts", "import { rig } from \"./.rig/aqt-rig.ts\";\nimport { base } from \"./base/rig.ts\";\n"+body+
-		"\nexport default rig({ profiles: { lin: { os: \"linux\", use: [base], vars: { LEAK: String("+leak+") } } }, default: { linux: \"lin\" } });\n")
+	write(t, root, "rig.ts", "import { profile, rig } from \"aqt-rig\";\nimport { base } from \"./base/rig.ts\";\n"+body+
+		"\nconst leak = String("+leak+");\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  base(m);\n  m.json(\"~/.leak.json\", { LEAK: leak });\n}) }, default: { linux: \"lin\" } });\n")
 	for i := 0; i+1 < len(extra); i += 2 {
 		if link, ok := strings.CutPrefix(extra[i], "->"); ok {
 			if err := os.Symlink(extra[i+1], filepath.Join(root, filepath.FromSlash(link))); err != nil {
@@ -66,12 +69,23 @@ func buildWithin(ctx context.Context, t *testing.T, body, leak string, extra ...
 		write(t, root, extra[i], extra[i+1])
 	}
 	var stderr bytes.Buffer
-	_, err := rigts.Runtime{Home: parent, Stderr: &stderr}.Build(ctx, root)
-	return root, stderr.String(), err
+	built, err := rigts.Runtime{Home: parent, Stderr: &stderr}.Build(ctx, root)
+	t.Cleanup(config.UsePlan(root, built))
+	return root, stderr.String(), built, err
 }
 
-func TestBuildWritesALockFileThatLoads(t *testing.T) {
-	root, printed, err := build(t, `console.log("hello from rig.ts");`, "")
+// indented is the plan built gives, as indented JSON.
+func indented(t *testing.T, built config.Built) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := json.Indent(&out, built.Plan, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+func TestBuildGivesAPlanThatLoads(t *testing.T) {
+	root, printed, _, err := build(t, `console.log("hello from rig.ts");`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +96,9 @@ func TestBuildWritesALockFileThatLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Links) != 1 || plan.Links[0] != (config.Link{Target: "~/.a", Source: "base/a"}) {
-		t.Errorf("links = %v", plan.Links)
+	links := plan.Of(config.LinkCall)
+	if len(links) != 1 || links[0].Target != "~/.a" || links[0].Source != "base/a" || links[0].At != "base/rig.ts:4:9" || len(links[0].Via) != 1 || links[0].Via[0] != "rig.ts:6:7" {
+		t.Errorf("links = %+v", links)
 	}
 }
 
@@ -118,37 +133,179 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a URL", body: `import "https://example.com/x.ts";`, want: "not https://example.com/x.ts"},
 		{name: "a query", body: `import "./base/rig.ts?v=1";`, want: "without a query or fragment, not ./base/rig.ts?v=1"},
 		{name: "a fragment", body: `import "./base/rig.ts#v";`, want: "without a query or fragment, not ./base/rig.ts#v"},
-		{name: "two modules of one name", want: "the export 2 of base/rig.ts and the unexported module 2 of base/rig.ts are both named base/rig.ts#2", extra: []string{
-			"base/rig.ts",
-			"import { module } from \"../.rig/aqt-rig.ts\";\nconst one = module(import.meta, {});\nconst two = module(import.meta, {});\nexport { one as \"2\" };\nexport const base = module(import.meta, { use: [one, two] });\n",
+		{name: "no rig() as the default export", body: `export const other = 1;`, want: "rig.ts must export default rig({ profiles: ... })", extra: []string{
+			"rig.ts", "export default { profiles: {} };\n",
 		}},
-		{name: "a cycle", want: "modules use each other in a cycle: base/rig.ts#base uses base/rig.ts#other uses base/rig.ts#base", extra: []string{
-			"base/rig.ts",
-			"import { module, type Module } from \"../.rig/aqt-rig.ts\";\nconst uses: Module[] = [];\nexport const base = module(import.meta, { use: uses });\nexport const other = module(import.meta, { use: [base] });\nuses.push(other);\n",
+		{name: "a call after its profile was read", body: `let later: (() => void) | undefined; export const run = () => later?.();`, want: "aqt-rig: m.link() was called after its profile was read", extra: []string{
+			"rig.ts", "import { profile, rig, type Machine } from \"aqt-rig\";\nlet saved: Machine | undefined;\nconst config = rig({ profiles: { lin: profile(\"linux\", (m) => { saved = m; }) } });\nexport default { [Object.getOwnPropertySymbols(config)[0]]: (sites: unknown) => { const result = (config as any)[Object.getOwnPropertySymbols(config)[0]](sites); saved!.link(\"~/.a\", \"base/a\"); return result; } };\n",
 		}},
-		{name: "a file named $rig.ts", body: `import "./$rig.ts";`, want: "$rig.ts is a file of the repo, but $rig.ts is aqt-rig's name for the helpers of a folder; rename the file", extra: []string{"$rig.ts", "export {};\n"}},
-		{name: "a declaration file named $rig.d.ts", body: `import "./$rig.ts";`, want: "$rig.d.ts is a file of the repo, but $rig.d.ts is aqt-rig's name for the helpers of a folder; rename the file", extra: []string{"$rig.d.ts", "export {};\n"}},
-		{name: "the helpers of another folder", body: `import "./base/$rig.ts";`, want: "import $rig.ts only from the folder it is in, as ./$rig.ts, not ./base/$rig.ts from rig.ts"},
+		{name: "a call from a promise", want: "aqt-rig: m.text() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.text(\"~/late\", \"late\"));\n}) } });\n",
+		}},
+		{name: "a call after a dynamic import", want: "aqt-rig: m.text() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void import(\"./base/later.ts\").then(() => m.text(\"~/late\", \"late\"));\n}) } });\n",
+			"base/later.ts", "export {};\n",
+		}},
+		{name: "a late m.when() that calls nothing", want: "aqt-rig: m.when() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.when(vars.A.is(\"a\"), () => {}));\n}) } });\n",
+		}},
+		{name: "a late call with an argument it refuses", want: "aqt-rig: m.link() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.link(\"/etc/a\" as never, \"base/a\"));\n}) } });\n",
+		}},
+		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default, skills and plugins, not defaut at rig.ts:2:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}) }, defaut: { linux: \"lin\" } } as never);\n",
+		}},
+		{name: "a config of the older language", want: `cannot find $rig.ts, which rig.ts imports; aqt-rig 0.3 wrote that file`, extra: []string{
+			"rig.ts", "import { rig } from \"./$rig.ts\";\nexport default rig({ profiles: {} });\n",
+		}},
+		{name: "an async profile", want: "profile lin got an async function", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
+		}},
+		{name: "a value of the machine as a key", want: "aqt-rig: ~/.k.json has a key that holds a value of the machine, which only apply knows; a key is text the build knows at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { [`${vars.GIT_EMAIL}`]: 1 });\n}) } });\n",
+		}},
+		{name: "a value of the machine in a command", want: "aqt-rig: shell`...` cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: vars.NAME }, and read \"$NAME\" at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: shell`false`, run: shell`echo ${m.user}` });\n}) } });\n",
+		}},
+		{name: "an argument a call does not take", want: "aqt-rig: m.json() takes 2 arguments, not 3 at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  (m.json as Function)(\"~/.k.json\", { a: 1 }, { from: \"x.json\", sync: true });\n}) } });\n",
+		}},
+		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check, run and undo, not after at rig.ts:3:", extra: []string{
+			"rig.ts", "import { onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { after: [\"links\"], check: onPath(\"x\"), run: shell`true` } as never);\n}) } });\n",
+		}},
+		{name: "an undo that is a script", want: "aqt-rig: m.step(\"s\"): undo takes shell`...` or pwsh`...`, whose text aqt-rig keeps on the machine, not script() at rig.ts:3:", extra: []string{
+			"rig.ts", "import { onPath, profile, rig, script, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: script(\"rig.ts\") as never });\n}) } });\n",
+		}},
+		{name: "an undo that is an installer", want: "not installer() at rig.ts:3:", extra: []string{
+			"rig.ts", "import { installer, onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: installer(\"https://example.com/x.sh\") as never });\n}) } });\n",
+		}},
+		{name: "a plugin without a name", want: "a plugin takes a name of letters, digits, dots, dashes and underscores that starts with a letter or a digit", extra: []string{
+			"rig.ts", "import { rig } from \"aqt-rig\";\nexport default rig({ plugins: [{ step() {} } as never], profiles: {} });\n",
+		}},
+		{name: "a plugin listed twice", want: "rig(): plugin x is listed twice", extra: []string{
+			"rig.ts", "import { plugin, rig } from \"aqt-rig\";\nconst x = plugin({ name: \"x\" });\nexport default rig({ plugins: [x, x], profiles: {} });\n",
+		}},
+		{name: "a hook plugin() does not have", want: "plugin x takes the hooks profile, link, file, step, clean, not steps at rig.ts:2:", extra: []string{
+			"rig.ts", "import { plugin, rig } from \"aqt-rig\";\nconst x = plugin({ name: \"x\", steps() {} } as never);\nexport default rig({ plugins: [x], profiles: {} });\n",
+		}},
+		{name: "a plugin that is an object of a class", want: "plugin x is a plain object of hooks", extra: []string{
+			"rig.ts", pluginRig(`class Policy { name = "x"; steps() {} }
+const x = plugin(new Policy());`),
+		}},
+		{name: "a misspelt hook on a copy of a plugin", want: "plugin x takes the hooks profile, link, file, step, clean, not steps", extra: []string{
+			"rig.ts", pluginRig(`const x = { ...plugin({ name: "x" }), steps: undefined };`),
+		}},
+		{name: "a hook for a call that makes a call", want: "m.link() was called after its profile was read", extra: []string{
+			"rig.ts", pluginRig(`let kept: Machine;
+const x = plugin({ name: "x", profile(m) { kept = m; }, step() { kept.link("~/.late", "base/a"); } });`),
+		}},
+		{name: "an async hook", want: "plugin x: step got an async function", extra: []string{
+			"rig.ts", pluginRig(`const x = plugin({ name: "x", async step() {} });`),
+		}},
+		{name: "a problem reported after its hook returned", want: "plugin x: plan.problem() was called after its hook returned", extra: []string{
+			"rig.ts", pluginRig(`const x = plugin({ name: "x", step(step, plan) { void Promise.resolve().then(() => plan.problem("late")); } });`),
+		}},
 		{name: "TypeScript that does not parse", body: `const broken: = 1;`, want: "rig.ts:3:15: Unexpected \"=\""},
 		{name: "import = require", body: `import plain = require("./base/plain.ts");`, want: "require is not defined", extra: []string{"base/plain.ts", "export {};\n"}},
-		{name: "a type imported as a value", body: `import { Step } from "./.rig/aqt-rig.ts";`, want: "does not provide an export named \"Step\""},
+		{name: "a type imported as a value", body: `import { Step } from "aqt-rig";`, want: "does not provide an export named \"Step\""},
 		{name: "a path of this machine", leak: `import.meta.dirname`, want: "a path of this machine"},
 		{name: "a file URL of this machine", leak: `import.meta.url`, want: "a path of this machine"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root, _, err := build(t, c.body, c.leak, c.extra...)
+			_, _, _, err := build(t, c.body, c.leak, c.extra...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Build = %v, want an error with %q", err, c.want)
-			}
-			if _, statErr := os.Stat(filepath.Join(root, config.LockFile)); statErr == nil {
-				t.Error("a refused rig.ts wrote rig.lock.yaml")
 			}
 		})
 	}
 }
 
-// The engine has one locale and reads local time as UTC, so the lock file holds the same value on
-// every machine.
+// pluginRig is a rig.ts whose profile lin has the one step own, with the plugin x that define declares.
+func pluginRig(define string) string {
+	return "import { onPath, plugin, profile, rig, shell, type Machine } from \"aqt-rig\";\n" + define +
+		"\nexport default rig({ plugins: [x], profiles: { lin: profile(\"linux\", (m: Machine) => {\n  m.step(\"own\", { check: onPath(\"y\"), run: shell`true` });\n}) }, default: { linux: \"lin\" } });\n"
+}
+
+const checkedRig = `import { onPath, plugin, profile, rig, shell, type Plugin } from "aqt-rig";
+
+const noCurl = plugin({
+  name: "no-curl",
+  step(step, plan) {
+    if (step.run.kind === "shell" && step.run.text.includes(BANNED)) plan.problem("runs " + BANNED + " on " + plan.os);
+  },
+});
+const tools: Plugin = {
+  name: "tools",
+  profile(m, plan) {
+    m.link("~/.tools", "base/a");
+    m.step("fetch", { check: onPath("x"), run: shell` + "`curl -sS https://example.com`" + ` });
+    if (plan.profile === BANNED) plan.problem("has no tools");
+  },
+};
+
+export default rig({
+  plugins: [noCurl, tools],
+  profiles: {
+    lin: profile("linux", (m) => {
+      m.step("own", { check: onPath("y"), run: shell` + "`true`" + ` });
+    }),
+  },
+  default: { linux: "lin" },
+});
+`
+
+func TestAPluginAddsCallsToAProfile(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", strings.ReplaceAll(checkedRig, "BANNED", `"wget"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "lin", config.Linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range plan.Calls {
+		got = append(got, c.What()+" by "+c.Plugin+" at "+string(c.At))
+	}
+	want := []string{"step own by  at rig.ts:22:13", "link ~/.tools by tools at rig.ts:12:11", "step fetch by tools at rig.ts:13:11"}
+	if !slices.Equal(got, want) {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+// The plugin that checks is listed before the one that adds the step it refuses.
+func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
+	for banned, want := range map[string]string{
+		"curl": "rig.ts:13: profile lin: plugin no-curl: step fetch: runs curl on linux",
+		"lin":  "rig.ts:21: profile lin: plugin tools: has no tools",
+	} {
+		root, _, _, err := build(t, "", "", "rig.ts", strings.ReplaceAll(checkedRig, "BANNED", `"`+banned+`"`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Load = %v, want %q", err, want)
+		}
+	}
+}
+
+// The call spells its target another way than apply writes it.
+func TestAHookGetsATargetAsApplyWritesIt(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", pluginRig(`const x = plugin({
+  name: "x",
+  profile(m) { m.text("~/./.note", "x"); },
+  file(file, plan) { if (file.target === "~/.note") plan.problem("refused by " + this.name); },
+});`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "plugin x: file ~/.note: refused by x") {
+		t.Errorf("Load = %v, want the problem of x with ~/.note", err)
+	}
+}
+
+// The engine has one locale and reads local time as UTC, so the plan holds the same value on every
+// machine.
 func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 	for _, c := range []struct{ name, leak, want string }{
 		{"the time zone", `new Date(0).getTimezoneOffset()`, "0"},
@@ -164,17 +321,13 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 		{"a computed import", `(await import("./base/" + ["da", "ta"].join("") + ".ts")).value`, "data"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root, _, err := build(t, "", c.leak, "base/data.ts", "export const value = \"data\";\n",
+			_, _, built, err := build(t, "", c.leak, "base/data.ts", "export const value = \"data\";\n",
 				"package.json", `{"type": "commonjs"}`, "base/esm.js", "export const value = \"esm\";\n")
 			if err != nil {
 				t.Fatal(err)
 			}
-			lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(lock), "LEAK: "+c.want+"\n") && !strings.Contains(string(lock), "LEAK: \""+c.want+"\"\n") {
-				t.Errorf("lock file holds no LEAK: %s\n%s", c.want, lock)
+			if plan := indented(t, built); !strings.Contains(plan, `"LEAK": "`+c.want+`"`) {
+				t.Errorf("the plan holds no LEAK %s:\n%s", c.want, plan)
 			}
 		})
 	}
@@ -182,21 +335,17 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 
 // rig.ts has the globals of the language and console, and nothing of Node or the web.
 func TestRigTSHasOnlyTheGlobalsOfTheLanguage(t *testing.T) {
-	root, _, err := build(t, "", `[...Object.getOwnPropertyNames(globalThis), ...Object.getOwnPropertySymbols(globalThis).map(String)].sort().join(",")`)
+	_, _, built, err := build(t, "", `[...Object.getOwnPropertyNames(globalThis), ...Object.getOwnPropertySymbols(globalThis).map(String)].sort().join(",")`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "LEAK: AggregateError,Array,ArrayBuffer,BigInt,BigInt64Array,BigUint64Array,Boolean,DataView,Date,Error,EvalError," +
+	want := `"LEAK": "` + "AggregateError,Array,ArrayBuffer,BigInt,BigInt64Array,BigUint64Array,Boolean,DataView,Date,Error,EvalError," +
 		"Float16Array,Float32Array,Float64Array,Function,Infinity,Int16Array,Int32Array,Int8Array,Iterator,JSON,Map,Math,NaN,Number," +
 		"Object,Promise,Proxy,RangeError,ReferenceError,Reflect,RegExp,Set,String,Symbol,Symbol(Symbol.toStringTag),SyntaxError," +
 		"TypeError,URIError,Uint16Array,Uint32Array,Uint8Array,Uint8ClampedArray,WeakMap,WeakSet,console,decodeURI,decodeURIComponent," +
-		"encodeURI,encodeURIComponent,escape,eval,globalThis,isFinite,isNaN,parseFloat,parseInt,undefined,unescape\n"
-	if !strings.Contains(string(lock), want) {
-		t.Errorf("the globals differ from the spec's list:\n%s", lock)
+		"encodeURI,encodeURIComponent,escape,eval,globalThis,isFinite,isNaN,parseFloat,parseInt,undefined,unescape" + `"`
+	if plan := indented(t, built); !strings.Contains(plan, want) {
+		t.Errorf("the globals differ from the spec's list:\n%s", plan)
 	}
 }
 
@@ -205,7 +354,7 @@ func TestRigTSHasOnlyTheGlobalsOfTheLanguage(t *testing.T) {
 func TestBuildSaysWhenTheCallersDeadlineStoppedIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, _, err := buildWithin(ctx, t, `while (true) {}`, "")
+	_, _, _, err := buildWithin(ctx, t, `while (true) {}`, "")
 	_, after, found := strings.Cut(fmt.Sprint(err), "could not run rig.ts: stopped after ")
 	if had, parseErr := time.ParseDuration(after); !found || parseErr != nil || had > time.Second {
 		t.Errorf("Build = %v, want it stopped after at most 1s", err)
@@ -222,7 +371,7 @@ func TestBuildKeepsAnImportRigTSCaught(t *testing.T) {
 		"import \"./throws.ts\";\nexport { value } from \"./value.ts\";\n",
 		"import \"./throws.ts\";\nexport * from \"./value.ts\";\n",
 	} {
-		if _, _, err := build(t, `try { await import("./base/broken.ts"); } catch {}`, "", "base/broken.ts", broken,
+		if _, _, _, err := build(t, `try { await import("./base/broken.ts"); } catch {}`, "", "base/broken.ts", broken,
 			"base/throws.ts", "throw new Error(\"no\");\n", "base/value.ts", "export const value = 1;\n"); err != nil {
 			t.Errorf("with %q: %v", broken, err)
 		}
@@ -233,22 +382,18 @@ func TestBuildKeepsAnImportRigTSCaught(t *testing.T) {
 func TestEvalReadsNoSourceMap(t *testing.T) {
 	leak := `(() => { try { eval("throw new Error('x')\n//# sourceMappingURL=" + import.meta.url.replace(/[^/]*$/, "../outside.map")); } ` +
 		`catch (e) { return String((e as Error).stack).includes("mapped.ts"); } })()`
-	root, _, err := build(t, "", leak, "../outside.map", `{"version":3,"sources":["mapped.ts"],"names":[],"mappings":"AAAA"}`)
+	_, _, built, err := build(t, "", leak, "../outside.map", `{"version":3,"sources":["mapped.ts"],"names":[],"mappings":"AAAA"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(lock), "LEAK: \"false\"\n") {
-		t.Errorf("the stack of an eval read a source map outside the repo:\n%s", lock)
+	if plan := indented(t, built); !strings.Contains(plan, `"LEAK": "false"`) {
+		t.Errorf("the stack of an eval read a source map outside the repo:\n%s", plan)
 	}
 }
 
 // No message names the home folder, which a report would send to the hub; it reads as ~/.
 func TestNoMessageNamesTheHomeFolder(t *testing.T) {
-	root, _, err := build(t, `import "../outside.ts";`, "")
+	root, _, _, err := build(t, `import "../outside.ts";`, "")
 	home := filepath.Dir(root)
 	if err == nil || !strings.Contains(err.Error(), "not ~/outside.ts") || strings.Contains(err.Error(), home) {
 		t.Errorf("Build = %v", err)
@@ -263,7 +408,7 @@ func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
 		"inside a builtin": `new Array(2 ** 30).fill(0);`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := build(t, body, "")
+			_, _, _, err := build(t, body, "")
 			if err == nil || !strings.Contains(err.Error(), "rig.ts used more than 512 MiB of memory") && !strings.Contains(err.Error(), "rig.ts made the heap pass 640 MiB") {
 				t.Errorf("Build = %v", err)
 			}
@@ -272,7 +417,7 @@ func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
 }
 
 func TestBuildShowsTheReasonAfterTooMuchOutput(t *testing.T) {
-	_, _, err := build(t, `for (let i = 0; i < 2048; i++) console.log("x".repeat(1023)); throw new Error("after the output");`, "")
+	_, _, _, err := build(t, `for (let i = 0; i < 2048; i++) console.log("x".repeat(1023)); throw new Error("after the output");`, "")
 	if err == nil {
 		t.Fatal("Build succeeded")
 	}
@@ -290,7 +435,7 @@ func TestBuildBoundsWhatRigTSSendsBack(t *testing.T) {
 		"an error": {body: `throw new Error("x".repeat(3 << 20));`, want: "bytes more than the 2048 KiB shown"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := build(t, c.body, c.leak)
+			_, _, _, err := build(t, c.body, c.leak)
 			if err == nil || !strings.Contains(err.Error(), c.want) || len(err.Error()) > 2*rigts.PrintLimit+4096 {
 				text := fmt.Sprint(err)
 				t.Errorf("Build failed with %d bytes, ending %q", len(text), text[max(0, len(text)-300):])
@@ -300,37 +445,66 @@ func TestBuildBoundsWhatRigTSSendsBack(t *testing.T) {
 }
 
 func TestBuildKeepsAProfileNamedLikeAPrototype(t *testing.T) {
-	root, _, err := build(t, "", "", "rig.ts", "import { rig } from \"./.rig/aqt-rig.ts\";\nimport { base } from \"./base/rig.ts\";\n"+
-		"export default rig({ profiles: { [\"__proto__\"]: { os: \"linux\", use: [base] } } });\n")
+	_, _, built, err := build(t, "", "", "rig.ts", "import { profile, rig } from \"aqt-rig\";\nimport { base } from \"./base/rig.ts\";\n"+
+		"export default rig({ profiles: { [\"__proto__\"]: profile(\"linux\", (m) => base(m)) } });\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := os.ReadFile(filepath.Join(root, config.LockFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(lock), "profiles:\n  __proto__:\n    os: linux\n") {
-		t.Errorf("the lock file lost the profile __proto__:\n%s", lock)
+	if plan := indented(t, built); !strings.Contains(plan, "\"profiles\": {\n    \"__proto__\": {\n      \"os\": \"linux\",") {
+		t.Errorf("the plan lost the profile __proto__:\n%s", plan)
 	}
 }
 
-// A file rig.ts reads only through a computed import is in the lock file's hashes, so a change
-// to it makes the lock file stale.
-func TestAComputedImportIsHashed(t *testing.T) {
-	root, _, err := build(t, `await import("./base/" + "data.ts");`, "", "base/data.ts", "export {};\n")
+// A file rig.ts tried to import and did not find is an input too, so an unattended run holds back
+// while HEAD holds it and the disk does not.
+func TestAMissingFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./base/optional.ts"); } catch {}`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, root, "base/data.ts", "export const changed = 1;\n")
-	if status, err := config.CheckLock(root); err != nil || status.State != config.LockStale {
-		t.Errorf("after the change: %v %v", status, err)
+	if !slices.Contains(built.Files, "base/optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
+// A file a caught import did not find because a folder on its way is a file is an input too.
+func TestAFileUnderAFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./opt/optional.ts"); } catch {}`, "", "opt", "a file\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "opt/optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
+// A link that points nowhere, before and after the build, is the same "not there" both times.
+func TestACaughtImportOfADanglingLinkBuilds(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./optional.ts"); } catch {}`, "", "->optional.ts", "nowhere.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
+// A file rig.ts reads only through a computed import is among the files it loaded, so an
+// unattended run holds back while it has uncommitted changes.
+func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
+	_, _, built, err := build(t, `await import("./base/" + "data.ts");`, "", "base/data.ts", "export {};\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "base/data.ts") {
+		t.Errorf("files = %v", built.Files)
 	}
 }
 
 func TestHelperKeepsADescriptionInsideItsComment(t *testing.T) {
 	repo := t.TempDir()
-	write(t, repo, ".env.schema", "# Include src/**/*.ts\nGLOB=\n# The editor\nEDITOR=\n")
-	text, err := rigts.Helper(repo)
+	write(t, repo, ".env.schema", "# @defaultSensitive=false @defaultRequired=infer\n# ---\n# Include src/**/*.ts\nGLOB=\n# The editor\nEDITOR=\n")
+	text, err := rigts.Helper(t.Context(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,33 +534,61 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	}
 }
 
-// testdata/mistakes holds a file of mistakes and what tsc says about each, so a change to the
-// helpers that weakens an error shows in errors.txt.
+// testdata/mistakes holds a file of mistakes, each marked @ts-expect-error, so a change to the
+// helper that weakens an error fails tsc.
 func TestTypeScriptReportsEachMistake(t *testing.T) {
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
 		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc on testdata/mistakes")
 	}
-	if _, err := rigts.WriteHelper(t.Context(), filepath.Join("..", "..", "examples", "config-repo")); err != nil {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "mistakes"))); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join("testdata", "mistakes")
+	if _, err := rigts.WriteHelper(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("tsc", "-p", ".", "--pretty", "false")
 	cmd.Dir = dir
-	got, _ := cmd.Output()
-	want, err := os.ReadFile(filepath.Join(dir, "errors.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if norm(string(got)) != norm(string(want)) {
-		t.Errorf("tsc printed:\n%s\nwant:\n%s", got, want)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("tsc: %v\n%s", err, out)
 	}
 }
 
-func norm(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
-
 func TestBuildRefusesAnImportThroughALink(t *testing.T) {
-	_, _, err := build(t, `import "./base/linked.ts";`, "", "base/real.ts", "export {};\n", "->base/linked.ts", "real.ts")
+	_, _, _, err := build(t, `import "./base/linked.ts";`, "", "base/real.ts", "export {};\n", "->base/linked.ts", "real.ts")
 	if err == nil || !strings.Contains(err.Error(), "may not import through a link") {
 		t.Errorf("Build = %v", err)
+	}
+}
+
+// A backslash in a command reaches the shell as the owner wrote it, not as JavaScript reads it.
+func TestACommandKeepsItsTextByteForByte(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"${\"$\"}HOME/list\"\\n`, run: pwsh`Write-Output \"a\\tb\"` });\n}) } });\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "win", config.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := plan.Of(config.StepCall)
+	if len(steps) != 1 || steps[0].Check.Arg != `grep -q '\.json$' "$HOME/list"\n` || steps[0].Run.Arg != `Write-Output "a\tb"` {
+		t.Errorf("steps = %+v", steps)
+	}
+}
+
+// The two escapes TypeScript needs in a template, \${ and \`, reach the shell without their backslash.
+func TestACommandLosesOnlyTheBackslashesTypeScriptNeeds(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"\\${VALUE}\" \\`true\\``, run: pwsh`Write-Output \"a\\`tb \\${env:VALUE} \\.\"` });\n}) } });\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "win", config.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := plan.Of(config.StepCall)
+	if len(steps) != 1 || steps[0].Check.Arg != "grep -q '\\.json$' \"${VALUE}\" `true`" || steps[0].Run.Arg != "Write-Output \"a`tb ${env:VALUE} \\.\"" {
+		t.Errorf("steps = %+v", steps)
 	}
 }

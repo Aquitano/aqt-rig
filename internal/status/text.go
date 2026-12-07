@@ -151,12 +151,17 @@ func (t text) waiting(w Waiting, noCommit bool) {
 	add(w.CopiedSkills, "in skills copied from other repos")
 	add(w.OutsideSkills, "outside skills")
 	add(w.OwnSkillsStaged, "in own skills with staged changes")
+	add(w.MarkedFilesStaged, "marked sync: true with staged changes")
 	if noCommit {
 		add(w.OwnSkillsNestedRepo, "in own skills that hold a git repository of their own")
 		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period")
+		add(w.MarkedFilesNestedRepo, "marked sync: true in a folder that holds a git repository of its own")
+		add(w.MarkedFilesQuiet, "marked sync: true and changed within the quiet period")
 	} else {
 		add(w.OwnSkillsNestedRepo, "in own skills that hold a git repository of their own, which sync commits once its .git is removed")
 		add(w.OwnSkillsQuiet, "in own skills changed within the quiet period, the next sync after it commits them")
+		add(w.MarkedFilesNestedRepo, "marked sync: true in a folder that holds a git repository of its own, which sync commits once its .git is removed")
+		add(w.MarkedFilesQuiet, "marked sync: true and changed within the quiet period, the next sync after it commits them")
 	}
 	if n := len(w.OwnSkillsReady); n > 0 {
 		ready := names.List(w.OwnSkillsReady) + " ready"
@@ -198,7 +203,7 @@ func (t text) extensions(failed []ExtensionFailure) string {
 	return fmt.Sprintf("%s failed%s, %s; status --json says why", names.List(failedNames), after, t.ago(&failed[0].At))
 }
 
-func pick(first bool, a, b string) string {
+func pick[T any](first bool, a, b T) T {
 	if first {
 		return a
 	}
@@ -206,6 +211,14 @@ func pick(first bool, a, b string) string {
 }
 
 func (t text) apply(a Apply) string {
+	line := t.applyState(a)
+	if n := len(a.UndoWaiting); n > 0 {
+		line += fmt.Sprintf("; %s %s for aqt-rig apply run by hand", count(n, "undo"), pick(n == 1, "waits", "wait"))
+	}
+	return line
+}
+
+func (t text) applyState(a Apply) string {
 	when := t.ago(a.At)
 	switch a.State {
 	case ApplyNever:
@@ -215,10 +228,7 @@ func (t text) apply(a Apply) string {
 	case ApplyFailed:
 		return fmt.Sprintf("failed, %s: %s", when, names.List(a.Failed))
 	case ApplyHeldBack:
-		if a.Stale != "" {
-			return fmt.Sprintf("held back, %s: %s", when, a.Stale)
-		}
-		return fmt.Sprintf("held back, %s: uncommitted changes in %s; the next sync catches up", when, names.List(inRepo(t.repoPath, a.HeldBack)))
+		return fmt.Sprintf("held back, %s: %s not as HEAD holds; the next sync catches up", when, names.List(inRepo(t.repoPath, a.HeldBack)))
 	case ApplyError:
 		return fmt.Sprintf("stopped, %s: %s", when, a.Error)
 	}
@@ -230,7 +240,7 @@ func (t text) files(f Files) {
 	case f.Error != "":
 		t.line("files", "unknown: "+f.Error)
 	case len(f.Differ) == 0:
-		t.line("files", "all generated files match their templates")
+		t.line("files", "all generated files hold what the profile wants")
 		return
 	}
 	var waiting, differ []string
@@ -243,7 +253,7 @@ func (t text) files(f Files) {
 	}
 	label := "files"
 	if len(differ) > 0 {
-		t.line(label, fmt.Sprintf("%d differ from their templates: %s", len(differ), names.List(differ)))
+		t.line(label, fmt.Sprintf("%d differ from what the profile wants: %s", len(differ), names.List(differ)))
 		t.more("aqt-rig diff shows how")
 		label = ""
 	}
@@ -355,59 +365,4 @@ func inRepo(repo string, paths []string) []string {
 		shown = append(shown, p)
 	}
 	return shown
-}
-
-// intervals is how many sync intervals make a problem worth a login message.
-const intervals = 3
-
-// Brief is one line for a login message, or "" when nothing needs the owner: sync stopped, an
-// apply failed, a push has failed or been held for three intervals, or no sync succeeded for
-// three.
-func Brief(s Status, now time.Time) string {
-	const suffix = "; run aqt-rig status"
-	switch {
-	case s.Sync.State == state.SyncConflict || s.Sync.State == state.SyncBlocked:
-		text := "aqt-rig: sync stopped, " + string(s.Sync.State)
-		if r := s.Sync.Reason; r != nil && len(r.Files) > 0 {
-			text += " in " + names.List(inRepo(s.Repo.Path, r.Files))
-		} else if r != nil {
-			text += ": " + r.Message
-		}
-		return text + suffix
-	case s.Apply.State == ApplyFailed:
-		return "aqt-rig: apply failed: " + names.List(s.Apply.Failed) + suffix
-	case s.Apply.State == ApplyError:
-		return "aqt-rig: apply stopped: " + s.Apply.Error + suffix
-	case s.Apply.State == ApplyHeldBack && s.Apply.Stale != "":
-		return "aqt-rig: " + s.Apply.Stale
-	}
-	if text := overdue(s, now); text != "" {
-		return text + suffix
-	}
-	return ""
-}
-
-// overdue describes a sync problem that has lasted three intervals, or is "".
-func overdue(s Status, now time.Time) string {
-	every := time.Duration(s.Sync.IntervalSeconds) * time.Second
-	lasted := func(since *time.Time) bool { return since != nil && now.Sub(*since) >= intervals*every }
-	switch {
-	case lasted(s.Sync.PushFailingSince):
-		return "aqt-rig: pushing own skills has failed since " + s.Sync.PushFailingSince.Format("2006-01-02 15:04")
-	case s.Repo.Unpushed > 0 && lasted(s.Sync.HeldSince):
-		return fmt.Sprintf("aqt-rig: sync has held %s for your push since %s, so this machine's skills are not shared until you push",
-			count(s.Repo.Unpushed, "commit"), s.Sync.HeldSince.Format("2006-01-02 15:04"))
-	}
-	since := s.Sync.LastOKAt
-	if since == nil {
-		since = s.Sync.FirstAttemptAt
-	}
-	if !lasted(since) {
-		return ""
-	}
-	text := "aqt-rig: no successful sync since " + since.Format("2006-01-02 15:04")
-	if s.Sync.State != state.SyncOK && s.Sync.State != state.SyncNever {
-		text += " (" + string(s.Sync.State) + ")"
-	}
-	return text
 }

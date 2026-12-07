@@ -308,28 +308,12 @@ func kindAt(entries []git.TreeEntry, name string) string {
 	return ""
 }
 
-// helperNames are aqt-rig's names for the helpers of a folder, which fail the build of a folder
-// that holds anything by one of them.
-var helperNames = []string{"$rig.ts", "$rig.tsx", "$rig.d.ts"}
-
-// helperAt is the part of file that takes a helper name, such as mods/$rig.tsx in
-// mods/$rig.tsx/a.txt, or "" when there is none.
-func helperAt(file string) string {
-	parts := strings.Split(file, "/")
-	for i, part := range parts {
-		if slices.Contains(helperNames, part) {
-			return strings.Join(parts[:i+1], "/")
-		}
-	}
-	return ""
-}
-
-// buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, what takes a
-// helper name, which fails the build of its folder, or what is at .env.schema, whose types the
-// build removes but which fails it when it is not a file. The skill names only give types.
+// buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, or what is at
+// .env.schema, whose types the build removes but which fails it when it is not a file. The skill
+// names only give types.
 func buildInput(file string) bool {
 	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
-		helperAt(file) != "" || slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
+		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
 }
 
 // buildAt builds the inputs of commit rev, whose tree holds entries, never the working tree's, in
@@ -346,23 +330,9 @@ func buildAt(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntr
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	// Links and submodules stay out: one rig.ts never imports changes nothing, and an import
 	// through one fails as a missing file.
-	var taken []string
-	files := slices.DeleteFunc(slices.Clone(entries), func(e git.TreeEntry) bool {
-		if at := helperAt(e.Path); at != "" && (at != e.Path || !e.Regular()) {
-			taken = append(taken, at)
-			return true
-		}
-		return !e.Regular() || !buildInput(e.Path)
-	})
+	files := slices.DeleteFunc(slices.Clone(entries), func(e git.TreeEntry) bool { return !e.Regular() || !buildInput(e.Path) })
 	if err := r.WriteFiles(ctx, rev, files, dir); err != nil {
 		return nil, err
-	}
-	// A folder, link or submodule by a helper name stands in as an empty folder, which fails the
-	// build where the commit's entry would.
-	for _, at := range taken {
-		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(at)), 0o750); err != nil {
-			return nil, err
-		}
 	}
 	problems, err = build(ctx, dir, listed)
 	if err != nil {

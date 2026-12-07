@@ -16,9 +16,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
-	"github.com/Aquitano/aqt-rig/internal/template"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -53,7 +51,7 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 		return Report{}, err
 	}
 	if declared != nil {
-		list = append(list, undefined(plans, declared).InRepo(tools.Repo)...)
+		list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 	}
 	report.add(list)
 	return report, nil
@@ -93,9 +91,9 @@ func (r *Report) add(list config.Errors) {
 func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map[string]config.Plan) ([]string, error) {
 	var used []string
 	for _, plan := range plans {
-		used = append(used, generated.Names(generated.Files(plan))...)
+		used = append(used, values.Names(plan)...)
 	}
-	loaded, err := tools.Values(ctx, nil, used)
+	loaded, err := tools.Values(ctx, used)
 	if err != nil {
 		return nil, err
 	}
@@ -127,12 +125,12 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	case why == nil:
 		return false
 	case errors.Is(why, command.ErrNotFound):
-		r.Unchecked = "varlock is not on the tool path, so the values and the variables templates use went unchecked"
+		r.Unchecked = "varlock is not on the tool path, so the values and the names rig.ts reads went unchecked"
 		if hint := tools.MissingHint(secrets.Varlock); hint != "" {
 			r.Unchecked += "; " + hint
 		}
 	case errors.Is(why, secrets.ErrNoMiseVersion):
-		r.Unchecked = "mise has no version of varlock for this repo, so the values and the variables templates use went unchecked; " + secrets.OrPin(tools.InstallHint(secrets.Varlock), "with mise use, globally with -g or in a mise file in the repo")
+		r.Unchecked = "mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; " + secrets.OrPin(tools.InstallHint(secrets.Varlock), "with mise use, globally with -g or in a mise file in the repo")
 	default:
 		file := secrets.Schema
 		if unread, ok := errors.AsType[secrets.UnreadFileError](why); ok {
@@ -162,44 +160,46 @@ func valueError(repo, name, message string) *config.Error {
 	return &config.Error{Path: filepath.Join(repo, secrets.Schema), Message: message}
 }
 
-// undefined finds the variables a template needs in a profile's OS branch, without a default,
-// that are neither built-ins, nor the profile's vars, nor declared. Each is on the template's
-// first line that uses it, with the profiles that lack it.
-func undefined(plans map[string]config.Plan, declared []string) config.Errors {
-	type use struct{ path, name string }
+// undefined finds each value a call reads as vars.NAME or secret.NAME that .env.schema does not
+// declare, on the line of the call, with the profiles that make it.
+func undefined(repo string, plans map[string]config.Plan, declared []string) config.Errors {
+	type use struct {
+		site config.Site
+		name string
+	}
 	lacking := map[use][]string{}
-	var list config.Errors
 	for _, profile := range slices.Sorted(maps.Keys(plans)) {
-		plan := plans[profile]
-		defined := map[string]string{"os": string(plan.OS), "user": ""}
-		for _, name := range slices.Concat(declared, slices.Collect(maps.Keys(plan.Vars))) {
-			defined[name] = ""
-		}
-		for _, t := range plan.Templates {
-			text, err := template.ReadFile(t.Path)
-			if err != nil {
-				continue
-			}
-			_, missing, err := template.Render(text, defined, nil)
-			if err != nil {
-				continue
-			}
-			for _, name := range missing {
-				lacking[use{t.Path, name}] = append(lacking[use{t.Path, name}], profile)
+		for _, c := range plans[profile].Calls {
+			for _, name := range schemaNames(c.Refs()) {
+				u := use{c.At, name}
+				if !slices.Contains(declared, name) && !slices.Contains(lacking[u], profile) {
+					lacking[u] = append(lacking[u], profile)
+				}
 			}
 		}
 	}
-	known := slices.Concat([]string{"os", "user"}, declared)
-	for _, plan := range plans {
-		known = slices.AppendSeq(known, maps.Keys(plan.Vars))
-	}
+	var list config.Errors
 	for u, profiles := range lacking {
-		text, _ := template.ReadFile(u.path)
-		message := fmt.Sprintf("%s is not in %s, the built-ins or the vars of %s %s%s",
-			u.name, secrets.Schema, plural("profile", len(profiles)), strings.Join(profiles, ", "), config.Suggest(u.name, known))
-		list = append(list, &config.Error{Path: u.path, Line: template.Line(text, u.name), Message: message})
+		reads := "reads"
+		if len(profiles) > 1 {
+			reads = "read"
+		}
+		message := fmt.Sprintf("%s is not in %s; %s %s %s it%s",
+			u.name, secrets.Schema, plural("profile", len(profiles)), strings.Join(profiles, ", "), reads, config.Suggest(u.name, declared))
+		list = append(list, &config.Error{Path: filepath.Join(repo, filepath.FromSlash(u.site.File())), Line: u.site.Line(), Message: message})
 	}
 	return list
+}
+
+// schemaNames are the names of .env.schema that refs read.
+func schemaNames(refs []config.Ref) []string {
+	var names []string
+	for _, ref := range refs {
+		if ref.Kind == config.RefVar || ref.Kind == config.RefSecret {
+			names = append(names, ref.Name)
+		}
+	}
+	return names
 }
 
 func plural(word string, n int) string {

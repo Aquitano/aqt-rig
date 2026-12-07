@@ -14,10 +14,10 @@ func TestAFileSavedWhileRigTSRanFailsTheBuild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "rig.ts"), []byte("saved after the run\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("what ran\n")}); err == nil || !strings.Contains(err.Error(), "rig.ts changed while rig.ts ran") {
+	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("what ran\n")}, nil); err == nil || !strings.Contains(err.Error(), "rig.ts changed while rig.ts ran") {
 		t.Errorf("evaluatedFiles = %v", err)
 	}
-	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("saved after the run\r\n")}); err != nil {
+	if err := evaluatedFiles(repo, map[string][]byte{"rig.ts": []byte("saved after the run\r\n")}, nil); err != nil {
 		t.Errorf("the same bytes with CRLF: %v", err)
 	}
 }
@@ -66,7 +66,7 @@ func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	text, err := Helper(repo)
+	text, err := Helper(t.Context(), repo)
 	if err != nil || !strings.Contains(text, `export type SkillName = "review";`) {
 		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillName"):])
 	}

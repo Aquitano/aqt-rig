@@ -1,5 +1,5 @@
 // Package status collects what this machine knows about itself, without fetching and without
-// changing anything, and renders it for people, for a login message and as JSON.
+// changing anything, and renders it for people and as JSON.
 package status
 
 import (
@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion changes whenever a key of the JSON output changes meaning or goes away.
-const SchemaVersion = 1
+const SchemaVersion = 5
 
 // Status is the JSON output of `aqt-rig status --json`. Paths are absolute, commit hashes
 // full, and a hint is for people only.
@@ -39,6 +39,21 @@ type Status struct {
 	// Extensions is the installed commit's extensions, and those whose last run failed.
 	Extensions Extensions `json:"extensions"`
 	Logs       Logs       `json:"logs"`
+	Health     Health     `json:"health"`
+}
+
+// Uncollected is the body of a report whose status could not be collected: who sends it and
+// why. Error tells it apart from a Status, which has no such key.
+type Uncollected struct {
+	SchemaVersion int    `json:"schema_version"`
+	Machine       Sender `json:"machine"`
+	Error         string `json:"error"`
+}
+
+// Sender names the machine behind an Uncollected.
+type Sender struct {
+	ID            string `json:"id"`
+	AqtRigVersion string `json:"aqt_rig_version"`
 }
 
 type Extensions struct {
@@ -107,9 +122,10 @@ type Sync struct {
 	Hint             string          `json:"hint,omitempty"`
 }
 
-// Commit is a commit the last sync made.
+// Commit is a commit the last sync made, of an own skill or of a file a call marks with sync: true.
 type Commit struct {
-	Skill string `json:"skill"`
+	Skill string `json:"skill,omitempty"`
+	File  string `json:"file,omitempty"`
 	Hash  string `json:"hash"`
 }
 
@@ -121,7 +137,12 @@ type Waiting struct {
 	// OwnSkillsNestedRepo counts files of own skills that hold a git repository of their own.
 	OwnSkillsNestedRepo int `json:"own_skills_nested_repo"`
 	OutsideSkills       int `json:"outside_skills"`
-	// OwnSkillsReady are own skills the next sync commits.
+	// MarkedFilesQuiet, MarkedFilesStaged and MarkedFilesNestedRepo count the files calls mark
+	// with sync: true that wait for those reasons, apart from own skills.
+	MarkedFilesQuiet      int `json:"marked_files_quiet"`
+	MarkedFilesStaged     int `json:"marked_files_staged"`
+	MarkedFilesNestedRepo int `json:"marked_files_nested_repo"`
+	// OwnSkillsReady are own skills, and files calls mark with sync: true, the next sync commits.
 	OwnSkillsReady []string      `json:"own_skills_ready"`
 	Files          []WaitingFile `json:"files"`
 	Hint           string        `json:"hint,omitempty"`
@@ -155,21 +176,22 @@ type Apply struct {
 	// InTheWay lists the absolute paths of links and generated files the apply left in the way,
 	// which only a person at a terminal replaces.
 	InTheWay []string `json:"in_the_way"`
-	Error    string   `json:"error,omitempty"`
-	// Stale is why an unattended apply held back on a lock file it could not build.
-	Stale string `json:"stale,omitempty"`
+	// UndoWaiting names the released steps whose undo an unattended apply left for apply run by
+	// hand.
+	UndoWaiting []string `json:"undo_waiting"`
+	Error       string   `json:"error,omitempty"`
 	// Changes is what the apply changed on the machine. A run that changed nothing, and an apply
 	// of another checkout, have none.
 	Changes state.Changes `json:"changes"`
 }
 
-// Files lists the generated files that differ from their templates.
+// Files lists the generated files that differ from what the profile wants.
 type Files struct {
 	Differ []FileDifference `json:"differ"`
 	Error  string           `json:"error,omitempty"`
 }
 
-// Difference is how a generated file differs from its template.
+// Difference is how a generated file differs from its rendering.
 type Difference string
 
 const (
@@ -290,9 +312,6 @@ type Env struct {
 	Now           func() time.Time
 	Upgrades      Upgrades
 	Scheduler     Scheduler
-	// Brief leaves out the generated files, which the one-line status never shows, so a login
-	// shell neither renders templates nor decrypts secrets.
-	Brief bool
 }
 
 // SyncLog is where sync writes its log.
@@ -315,10 +334,10 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	s := Status{
 		SchemaVersion: SchemaVersion,
 		Machine:       Machine{Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS, AqtRigVersion: env.Version},
-		Sync:          collectSync(st.Sync, rig, env.Repo),
-		Apply:         collectApply(st.Apply, env.Repo),
+		Sync:          SyncOf(st.Sync, rig, env.Repo),
+		Apply:         ApplyOf(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
-		Timer:         collectTimer(ctx, env.Scheduler),
+		Timer:         TimerOf(ctx, env.Scheduler),
 		Report:        collectReport(st.Report),
 		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:          Logs{Sync: SyncLog(store)},
@@ -329,22 +348,22 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
-	if !env.Brief {
-		plan, err := config.Load(env.Repo, env.Profile, env.OS)
-		switch {
-		case env.ProfileError != "":
-			s.Files.Error = env.ProfileError
-		case err != nil:
-			s.Files.Error = err.Error()
-		default:
-			s.Files = collectFiles(ctx, env, store, st, plan)
-		}
+	plan, err := config.Load(env.Repo, env.Profile, env.OS)
+	switch {
+	case env.ProfileError != "":
+		s.Files.Error = env.ProfileError
+	case err != nil:
+		s.Files.Error = err.Error()
+	default:
+		s.Files = collectFiles(ctx, env, store, st, plan)
 	}
 	s.Skills = collectSkills(env)
+	s.Health = HealthOf(s, env.Now())
 	return s, nil
 }
 
-func collectSync(record *state.SyncRecord, rig config.Rig, repo string) Sync {
+// SyncOf is the sync part of the status: the last sync of record, with its paths in repo.
+func SyncOf(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 	s := Sync{State: state.SyncNever, IntervalSeconds: int64(rig.Sync.Every / time.Second)}
 	if record == nil {
 		return s
@@ -399,13 +418,15 @@ func errorHint(reason *state.Reason) string {
 	return "sync stopped on something it did not expect; the next sync tries again"
 }
 
-func collectApply(last *state.ApplyResult, repo string) Apply {
+// ApplyOf is the apply part of the status: the apply last saved, with its paths in repo.
+func ApplyOf(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
 	a := Apply{
 		State: ApplyOK, StartedAt: timeOrNil(last.StartedAt), At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head,
-		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, Error: last.Error, Stale: last.Stale,
+		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, UndoWaiting: last.UndoWaiting,
+		Error: last.Error,
 	}
 	if resolved, err := links.Real(repo); err == nil && last.Repo != "" && links.SamePath(last.Repo, resolved) {
 		a.Changes = last.Changes
@@ -486,58 +507,77 @@ func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time
 	for _, skill := range pending.Ready {
 		w.OwnSkillsReady = append(w.OwnSkillsReady, skill.Name)
 	}
+	for _, mark := range pending.Files {
+		w.OwnSkillsReady = append(w.OwnSkillsReady, mark.Path)
+	}
 	for _, file := range pending.Waiting {
 		w.Files = append(w.Files, WaitingFile{Path: filepath.Join(repo.Dir, filepath.FromSlash(file.Path)), Why: file.Why})
-		switch file.Why {
-		case state.WaitCopied:
-			w.CopiedSkills++
-		case state.WaitQuiet:
-			w.OwnSkillsQuiet++
-		case state.WaitStaged:
-			w.OwnSkillsStaged++
-		case state.WaitOutside:
-			w.OutsideSkills++
-		case state.WaitNestedRepo:
-			w.OwnSkillsNestedRepo++
-		}
+		_, skill := scope.SkillOf(file.Path)
+		_, mark := scope.MarkOf(file.Path)
+		w.count(file.Why, mark && !skill)
 	}
-	if w.CopiedSkills+w.OutsideSkills+w.OwnSkillsStaged > 0 {
-		w.Hint = "sync never commits files in copied skills, outside skills, or in own skills with staged changes; commit them yourself"
+	if w.CopiedSkills+w.OutsideSkills+w.OwnSkillsStaged+w.MarkedFilesStaged > 0 {
+		w.Hint = "sync never commits files in copied skills, outside skills, or own skills and marked files with staged changes; commit them yourself"
 	}
 	return w
 }
 
+// count counts a waiting file by why it waits, a file a call marks with sync: true apart from the
+// files of own skills.
+func (w *Waiting) count(why state.WaitReason, marked bool) {
+	switch why {
+	case state.WaitCopied:
+		w.CopiedSkills++
+	case state.WaitOutside:
+		w.OutsideSkills++
+	case state.WaitQuiet:
+		*pick(marked, &w.MarkedFilesQuiet, &w.OwnSkillsQuiet)++
+	case state.WaitStaged:
+		*pick(marked, &w.MarkedFilesStaged, &w.OwnSkillsStaged)++
+	case state.WaitNestedRepo:
+		*pick(marked, &w.MarkedFilesNestedRepo, &w.OwnSkillsNestedRepo)++
+	}
+}
+
 func collectFiles(ctx context.Context, env Env, store state.Store, st state.State, plan config.Plan) Files {
 	tools := secrets.Tools{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ}
-	machine, err := values.Load(ctx, tools, plan, values.User(env.Getenv))
+	machine, err := values.Load(ctx, tools, plan, values.Facts(env.Home, values.User(env.Getenv), plan.OS))
 	if err != nil {
 		return Files{Error: err.Error()}
 	}
 	genEnv := generated.Env{
-		Repo: env.Repo, Home: env.Home, Store: store, Recorded: st.LinkPaths(),
-		Variables: machine.Variables, Secrets: machine.Sensitive, Unavailable: machine.Unavailable,
+		Repo: env.Repo, Home: env.Home, Store: store, Profile: plan.Profile, Recorded: st.LinkPaths(), Known: machine.Known(),
+	}
+	declared := generated.Files(plan)
+	released, err := generated.Released(genEnv, declared)
+	if err != nil {
+		return Files{Error: err.Error()}
 	}
 	var files Files
-	for _, c := range generated.Compare(genEnv, generated.Files(plan), machine.Hidden()) {
-		difference := Differs
-		switch c.Difference {
-		case generated.Same:
-			continue
-		case generated.Differs:
-		case generated.NotGenerated:
-			difference = NotGenerated
-		case generated.WaitsForValues:
-			difference = WaitsForValues
-		case generated.CannotRender:
-			difference = CannotRender
-		case generated.CannotRead:
-			difference = Unreadable
-		case generated.Obstructed:
-			difference = Obstructed
+	for _, c := range generated.Compare(genEnv, append(declared, released...), machine.Hidden()) {
+		if c.Difference != generated.Same {
+			files.Differ = append(files.Differ, FileDifference{Name: c.Target, Path: config.ExpandHome(c.Target, env.Home), Difference: DifferenceOf(c.Difference)})
 		}
-		files.Differ = append(files.Differ, FileDifference{Name: c.Name, Path: config.ExpandHome(c.Target, env.Home), Difference: difference})
 	}
 	return files
+}
+
+// DifferenceOf names how a generated file differs; a file that does not differs.
+func DifferenceOf(d generated.Difference) Difference {
+	switch d {
+	case generated.NotGenerated:
+		return NotGenerated
+	case generated.WaitsForValues:
+		return WaitsForValues
+	case generated.CannotRender:
+		return CannotRender
+	case generated.CannotRead:
+		return Unreadable
+	case generated.Obstructed:
+		return Obstructed
+	case generated.Same, generated.Differs:
+	}
+	return Differs
 }
 
 func collectSkills(env Env) Skills {
@@ -560,7 +600,7 @@ func collectSkills(env Env) Skills {
 					a.Linked++
 				case links.InTheWay:
 					a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: InTheWay})
-				case links.Create, links.Relink, links.SourceMissing, links.RemoveDead, links.RemoveStale:
+				case links.Create, links.Relink, links.SourceMissing, links.RemoveDead, links.RemoveStale, links.Forget, links.MoveBack:
 					a.NotLinked = append(a.NotLinked, NotLinked{Skill: skill.Name, Why: NotYet})
 				}
 			case skills.CommandMissing:
@@ -584,6 +624,11 @@ func collectUpgrade(upgrades Upgrades) Upgrade {
 	case !ok:
 		return Upgrade{State: UpgradeNever}
 	}
+	return UpgradeOf(run)
+}
+
+// UpgradeOf is the upgrade part of the status for run.
+func UpgradeOf(run state.UpgradeResult) Upgrade {
 	u := Upgrade{State: UpgradeOK, At: timeOrNil(run.At), Managers: run.Managers}
 	for _, m := range run.Managers {
 		if m.Outcome == state.UpgradeFailed {
@@ -612,7 +657,8 @@ func collectExtensions(installed *state.Extensions, off bool) Extensions {
 	return e
 }
 
-func collectTimer(ctx context.Context, scheduler Scheduler) Timer {
+// TimerOf is the timer part of the status, as scheduler says it.
+func TimerOf(ctx context.Context, scheduler Scheduler) Timer {
 	if scheduler == nil {
 		return Timer{State: TimerUnknown}
 	}

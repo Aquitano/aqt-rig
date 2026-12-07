@@ -39,7 +39,7 @@ type Status int
 const (
 	// Link asks package links for a link from the agent's folder to the skill.
 	Link Status = iota
-	// Excluded is a skill the agent's profile leaves out.
+	// Excluded is a skill the agent's only or exclude leaves out.
 	Excluded
 	// CommandMissing is a skill whose required command is not on the tool path.
 	CommandMissing
@@ -84,7 +84,7 @@ func (p Plan) Wants(home string) []links.Want {
 		for _, skill := range agent.Skills {
 			if skill.Status == Link {
 				backup := filepath.Join(agent.Dir+".pre-aqt-rig", skill.Name)
-				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(p.Source, skill.Name), Backup: backup})
+				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(p.Source, skill.Name), Backup: backup, From: agent.Dir})
 			}
 		}
 	}
@@ -125,7 +125,7 @@ func MakePlan(home, repo string, settings config.Skills, found func(command stri
 	}
 	plan := Plan{Source: settings.Source}
 	for _, agent := range settings.Agents {
-		plan.Agents = append(plan.Agents, planAgent(agent.Name, agent.Path(home), source, names, agent.Exclude, missing, managed))
+		plan.Agents = append(plan.Agents, planAgent(agent, agent.Path(home), source, names, missing, managed))
 	}
 	return plan, nil
 }
@@ -145,15 +145,15 @@ func Names(source string) ([]string, error) {
 	return names, nil
 }
 
-func planAgent(name, dir, source string, skills, exclude []string, missing map[string]string, managed []string) Agent {
-	agent := Agent{Name: name, Dir: dir}
+func planAgent(settings config.SkillAgent, dir, source string, skills []string, missing map[string]string, managed []string) Agent {
+	agent := Agent{Name: settings.Name, Dir: dir}
 	if target, ok := links.Target(dir); ok {
 		agent.Blocked, agent.LinkTarget = true, target
 		return agent
 	}
 	selected := map[string]bool{}
 	for _, skill := range skills {
-		if _, gone := missing[skill]; !gone && !excluded(skill, exclude) {
+		if _, gone := missing[skill]; !gone && settings.Gets(skill) {
 			selected[skill] = true
 		}
 	}
@@ -171,15 +171,6 @@ func planAgent(name, dir, source string, skills, exclude []string, missing map[s
 		agent.Skills = append(agent.Skills, entry)
 	}
 	return agent
-}
-
-func excluded(skill string, patterns []string) bool {
-	for _, pattern := range patterns {
-		if ok, _ := path.Match(pattern, skill); ok {
-			return true
-		}
-	}
-	return false
 }
 
 func removals(dir, source string, selected map[string]bool, managed []string) []Removal {

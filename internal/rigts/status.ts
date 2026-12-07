@@ -6,7 +6,7 @@ export interface Status {
     readonly name: string;
     readonly id: string;
     readonly profile: string;
-    readonly profile_source: "assigned" | "remembered" | "legacy" | "default" | "";
+    readonly profile_source: "assigned" | "remembered" | "default" | "";
     readonly os: "linux" | "mac" | "windows";
     readonly aqt_rig_version: string;
   };
@@ -35,7 +35,8 @@ export interface Status {
       readonly files?: readonly string[];
     } | null;
     readonly committed: readonly {
-      readonly skill: string;
+      readonly skill?: string;
+      readonly file?: string;
       readonly hash: string;
     }[] | null;
     readonly pushed: number;
@@ -48,6 +49,9 @@ export interface Status {
     readonly own_skills_staged: number;
     readonly own_skills_nested_repo: number;
     readonly outside_skills: number;
+    readonly marked_files_quiet: number;
+    readonly marked_files_staged: number;
+    readonly marked_files_nested_repo: number;
     readonly own_skills_ready: readonly string[] | null;
     readonly files: readonly {
       readonly path: string;
@@ -65,13 +69,12 @@ export interface Status {
     readonly failed: readonly string[] | null;
     readonly held_back: readonly string[] | null;
     readonly in_the_way: readonly string[] | null;
+    readonly undo_waiting: readonly string[] | null;
     readonly error?: string;
-    readonly stale?: string;
     readonly changes: {
       readonly steps?: readonly {
         readonly name: string;
-        readonly phase: "install" | "after-link";
-        readonly outcome: "installed" | "failed";
+        readonly outcome: "installed" | "failed" | "undone";
         readonly duration_ms: number;
       }[];
       readonly links?: readonly {
@@ -88,7 +91,7 @@ export interface Status {
         readonly moved_to?: string;
       }[];
       readonly files?: readonly {
-        readonly action: "created" | "updated" | "merged" | "overwritten" | "link-replaced" | "set-aside";
+        readonly action: "created" | "updated" | "merged" | "overwritten" | "link-replaced" | "gave-back" | "removed" | "set-aside";
         readonly name: string;
         readonly path: string;
         readonly moved_to?: string;
@@ -154,5 +157,13 @@ export interface Status {
   };
   readonly logs: {
     readonly sync: string;
+  };
+  readonly health: {
+    readonly verdict: "ok" | "attention" | "failing";
+    readonly findings: readonly {
+      readonly severity: "attention" | "failing";
+      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "push-failing" | "push-held" | "sync-overdue" | "in-the-way" | "undo-waiting" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
+      readonly message: string;
+    }[] | null;
   };
 }

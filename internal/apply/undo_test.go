@@ -1,0 +1,639 @@
+package apply_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/engine"
+	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+func (m *machine) writeHome(path, text string) {
+	m.t.Helper()
+	file := filepath.Join(m.home, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *machine) applyAtTerminal(profile string) *confirmer {
+	m.t.Helper()
+	env := m.env(profile)
+	yes := &confirmer{}
+	env.Prompter = yes
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		m.t.Fatal(err)
+	}
+	return yes
+}
+
+func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".config/app/settings.json", `{"theme": "light", "app": 1}`)
+	report := m.apply(apply.Options{})
+	if !strings.Contains(m.read(".config/app/settings.json"), `"light"`) || len(report.Kept) != 1 {
+		t.Fatalf("without a terminal, the value in the way was not kept: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
+	}
+	yes := m.applyAtTerminal("main")
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "~/.config/app/settings.json theme") || !strings.Contains(yes.asked[0], "gives it back when its line is removed") || strings.Contains(yes.asked[0], "light") {
+		t.Errorf("questions: %q", yes.asked)
+	}
+	if !strings.Contains(m.read(".config/app/settings.json"), `"dark"`) {
+		t.Fatalf("a yes did not replace the value: %s", m.read(".config/app/settings.json"))
+	}
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus"}})
+	m.apply(apply.Options{})
+	if got := m.read(".config/app/settings.json"); !strings.Contains(got, `"theme": "light"`) || !strings.Contains(got, `"app": 1`) || !m.printed("gave back theme, since the line that set it is gone") {
+		t.Errorf("removing the line did not give the old value back: %s\n%s", got, strings.Join(m.lines, "\n"))
+	}
+	for _, line := range m.lines {
+		if strings.Contains(line, "light") {
+			t.Errorf("a line shows the value given back: %s", line)
+		}
+	}
+}
+
+func TestAnMWhenThatTurnsFalseGivesBack(t *testing.T) {
+	m := newMachine(t)
+	guarded := func(is string) rigtest.File {
+		return rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus", "theme": "dark"}, When: &rigtest.Cond{On: rigtest.Fact("user"), Is: is}}
+	}
+	m.setFile(guarded("tester"))
+	m.apply(apply.Options{})
+	if !strings.Contains(m.read(".config/app/settings.json"), "dark") {
+		t.Fatalf("a condition that holds is applied: %s", m.read(".config/app/settings.json"))
+	}
+	m.setFile(guarded("someone else"))
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed("would give back model, theme, since its m.when no longer holds") {
+		t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.apply(apply.Options{})
+	if got := m.read(".config/app/settings.json"); strings.Contains(got, "dark") || strings.Contains(got, "opus") {
+		t.Errorf("a condition that turns false did not give back: %s\n%s", got, strings.Join(m.lines, "\n"))
+	}
+	if all, _ := state.Open(m.home).AllRecords(); len(all) != 1 || all[0].Target != "~/.gitconfig" {
+		t.Errorf("records left: %v, want only the gitconfig's", all)
+	}
+}
+
+func Test_s48_profile_switch(t *testing.T) {
+	m := newMachine(t)
+	m.config.Modules[1].Files = []rigtest.File{{Target: "~/work.json", JSON: map[string]any{"proxy": "http://proxy"}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.writeHome("work.json", `{"app": true}`)
+	m.applyAtTerminal("other")
+	if got := m.read("work.json"); !strings.Contains(got, "proxy") || !strings.Contains(got, `"app": true`) {
+		t.Fatalf("the work profile writes its key beside the app's: %s", got)
+	}
+	m.apply(apply.Options{})
+	if got := m.read("work.json"); strings.Contains(got, "proxy") || !strings.Contains(got, `"app": true`) || !m.printed("work.json: gave back proxy, since the machine took another profile") {
+		t.Errorf("a machine that takes another profile gives back what only the old one declared: %s\n%s", got, strings.Join(m.lines, "\n"))
+	}
+	if _, ok, _ := state.Open(m.home).Records("~/work.json"); ok {
+		t.Error("the records of the old profile's file are left")
+	}
+}
+
+func TestRemovingALinkLineBringsBackTheRealFileItReplaced(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	if m.read(".tool.conf") != "tool\n" {
+		t.Fatalf("a yes did not replace the real file with the link: %q", m.read(".tool.conf"))
+	}
+	common := m.config.Modules[0]
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed("~/.tool.conf: no longer in the profile, would be removed; what it replaced would move back from ~/.tool.conf.pre-aqt-rig") {
+		t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" || !m.printed("what it replaced moved back from ~/.tool.conf.pre-aqt-rig") {
+		t.Errorf("the real file is not back: %q\n%s", m.read(".tool.conf"), strings.Join(m.lines, "\n"))
+	}
+	if st, _ := state.Open(m.home).Load(); len(st.Links) != 0 {
+		t.Errorf("records left: %v", st.Links)
+	}
+}
+
+// An app saves a real file in place of the link: the record stays while the file is in the way,
+// so once the link is back, removing its line still brings back the owner's file.
+func TestALinkInTheWayOfAnAppsFileKeepsWhereTheRealFileWent(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	path := filepath.Join(m.home, ".tool.conf")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".tool.conf", "app\n")
+	m.apply(apply.Options{})
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.apply(apply.Options{})
+	common := m.config.Modules[0]
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" {
+		t.Errorf("the real file is not back: %q, ~/.tool.conf.pre-aqt-rig %q\n%s", m.read(".tool.conf"), m.read(".tool.conf.pre-aqt-rig"), strings.Join(m.lines, "\n"))
+	}
+}
+
+// The link's source changes while an app's file is in its way: nothing was replaced, so the record
+// keeps the old source, and the old link, once back, is still aqt-rig's to remove.
+func TestALinkInTheWayKeepsItsRecordedSourceWhenTheSourceChanges(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	path := filepath.Join(m.home, ".tool.conf")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".tool.conf", "app\n")
+	m.write("common/tool2.conf", "tool2\n")
+	common := m.config.Modules[0]
+	common.Link = rigtest.Paths{{"~/.tool.conf", "tool2.conf"}}
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(m.repo, "common", "tool.conf"), path); err != nil {
+		t.Fatal(err)
+	}
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" {
+		t.Errorf("the real file is not back: %q, ~/.tool.conf.pre-aqt-rig %q\n%s", m.read(".tool.conf"), m.read(".tool.conf.pre-aqt-rig"), strings.Join(m.lines, "\n"))
+	}
+}
+
+// A second yes moves the app's file to -2, and the record keeps the first copy, the owner's file
+// from before the link.
+func TestASecondYesKeepsWhereTheFirstRealFileWent(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	if err := os.Remove(filepath.Join(m.home, ".tool.conf")); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".tool.conf", "app\n")
+	m.applyAtTerminal("main")
+	common := m.config.Modules[0]
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" || m.read(".tool.conf.pre-aqt-rig-2") != "app\n" {
+		t.Errorf("~/.tool.conf %q, ~/.tool.conf.pre-aqt-rig-2 %q\n%s", m.read(".tool.conf"), m.read(".tool.conf.pre-aqt-rig-2"), strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestATargetThatDiffersOnlyInDotsAndSlashesKeepsAFileAndItsRecords(t *testing.T) {
+	m := newMachine(t)
+	common := m.config.Modules[0]
+	ab := rigtest.File{Target: "~/.a/b", Text: []any{"first\n"}}
+	common.Files = []rigtest.File{ab}
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".a/b") != "first\n" {
+		t.Fatalf("~/.a/b not written: %q\n%s", m.read(".a/b"), strings.Join(m.lines, "\n"))
+	}
+	common.Files = []rigtest.File{ab, {Target: "~/a-b", Text: []any{"second\n"}}}
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".a/b") != "first\n" || m.read("a-b") != "second\n" || m.printed("gave back") || m.printed("removed") {
+		t.Fatalf("adding ~/a-b changed ~/.a/b: %q\n%s", m.read(".a/b"), strings.Join(m.lines, "\n"))
+	}
+	common.Files = []rigtest.File{{Target: "~/a-b", Text: []any{"second\n"}}}
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".a", "b")); err == nil || m.read("a-b") != "second\n" || !m.printed("~/.a/b: gave back its content") {
+		t.Errorf("removing the line of ~/.a/b did not give back: %q\n%s", m.read(".a/b"), strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestALinkUpdateThatFailsKeepsWhereTheRealFileWent(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	common := m.config.Modules[0]
+	common.Link = rigtest.Paths{{"~/.tool.conf", "missing.conf"}}
+	m.setModule(common)
+	if report := m.apply(apply.Options{}); len(report.Failed) == 0 {
+		t.Fatalf("a link to a missing source did not fail:\n%s", strings.Join(m.lines, "\n"))
+	}
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" {
+		t.Errorf("after a failed update, removing the line did not bring the real file back: %q\n%s", m.read(".tool.conf"), strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestAValueGivenBackKeepsItsType(t *testing.T) {
+	m := newMachine(t)
+	before := "when = 1979-05-27T07:32:00Z\nday = 1979-05-27\nbig = 9007199254740993\nratio = 1.0\nlimit = inf\n"
+	m.writeHome(".tool.toml", before)
+	common := m.config.Modules[0]
+	files := common.Files
+	common.Files = append(slices.Clone(files), rigtest.File{Target: "~/.tool.toml", Format: "toml", JSON: map[string]any{"when": "later", "day": "today", "big": 1, "ratio": 2, "limit": 3}})
+	m.setModule(common)
+	m.applyAtTerminal("main")
+	if got := m.read(".tool.toml"); strings.Contains(got, "1979") || strings.Contains(got, "inf") {
+		t.Fatalf("a yes did not replace the values: %s\n%s", got, strings.Join(m.lines, "\n"))
+	}
+	common.Files = files
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if got := m.read(".tool.toml"); got != before {
+		t.Errorf("given back as\n%s\nwant\n%s\n%s", got, before, strings.Join(m.lines, "\n"))
+	}
+}
+
+// A run cut off after each of its three saves, while a link replaces a real file on a yes: the
+// next run converges, the real file is kept where the record says, and removing the line then
+// brings it back.
+func TestARunCutOffWhileALinkReplacesARealFileConverges(t *testing.T) {
+	for name, point := range map[string]engine.Point{"after the record is saved": engine.Claimed, "after the move": engine.Written, "after the state is saved": engine.Based} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.writeHome(".tool.conf", "mine\n")
+			env := m.env("main")
+			env.Prompter = &confirmer{}
+			apply.CutAt(t, point)
+			func() {
+				defer func() {
+					if r, _ := recover().(error); !errors.Is(r, apply.ErrCut) {
+						t.Fatalf("the run was not cut off: %v", r)
+					}
+				}()
+				_, _ = apply.Run(context.Background(), env, apply.Options{})
+			}()
+			m.apply(apply.Options{})
+			moved := m.read(".tool.conf.pre-aqt-rig")
+			if _, isLink := links.Target(filepath.Join(m.home, ".tool.conf")); isLink != (moved == "mine\n") || !isLink && m.read(".tool.conf") != "mine\n" {
+				t.Fatalf("the next run did not converge: link %v, file %q, copy %q\n%s", isLink, m.read(".tool.conf"), moved, strings.Join(m.lines, "\n"))
+			}
+			common := m.config.Modules[0]
+			common.Link = nil
+			m.setModule(common)
+			m.apply(apply.Options{})
+			if m.read(".tool.conf") != "mine\n" {
+				t.Errorf("removing the line did not bring the real file back: %q\n%s", m.read(".tool.conf"), strings.Join(m.lines, "\n"))
+			}
+		})
+	}
+}
+
+// A target that changes its kind: the outgoing record is settled against what is there before
+// anything of the new kind is made, and no record of the old kind is left behind.
+func Test_s50_target_changes_kind(t *testing.T) {
+	text := func(m *machine) { m.declareX(nil, &rigtest.File{Target: "~/.x", Text: []any{"text\n"}}) }
+	json := func(m *machine) {
+		m.declareX(nil, &rigtest.File{Target: "~/.x", JSON: map[string]any{"key": "json"}})
+	}
+	link := func(m *machine) { m.declareX(rigtest.Paths{{"~/.x", "x.conf"}}, nil) }
+	isText := func(m *machine) bool { return m.read(".x") == "text\n" && !m.isX() }
+	isJSON := func(m *machine) bool { return strings.Contains(m.read(".x"), `"json"`) && !m.isX() }
+	isLink := func(m *machine) bool { return m.isX() && m.read(".x") == "repo\n" }
+	for name, c := range map[string]struct {
+		from, to func(*machine)
+		is       func(*machine) bool
+	}{
+		"text to link": {text, link, isLink},
+		"link to text": {link, text, isText},
+		"text to json": {text, json, isJSON},
+		"json to text": {json, text, isText},
+		"link to json": {link, json, isJSON},
+		"json to link": {json, link, isLink},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.write("common/x.conf", "repo\n")
+			c.from(m)
+			m.apply(apply.Options{})
+			c.to(m)
+			m.apply(apply.Options{DryRun: true})
+			if given := slices.DeleteFunc(slices.Clone(m.lines), func(l string) bool { return !strings.Contains(l, "would give back") }); len(given) > 1 {
+				t.Errorf("a dry run names the give-back more than once:\n%s", strings.Join(m.lines, "\n"))
+			}
+			m.apply(apply.Options{})
+			if !c.is(m) {
+				t.Fatalf("~/.x is %q, link %v\n%s", m.read(".x"), m.isX(), strings.Join(m.lines, "\n"))
+			}
+			m.apply(apply.Options{})
+			if !c.is(m) || m.printed("gave back") || m.printed("in the way") {
+				t.Fatalf("a second run changed ~/.x to %q, link %v\n%s", m.read(".x"), m.isX(), strings.Join(m.lines, "\n"))
+			}
+			m.declareX(nil, nil)
+			m.apply(apply.Options{})
+			if _, err := os.Lstat(filepath.Join(m.home, ".x")); err == nil {
+				t.Errorf("removing the line left ~/.x: %q\n%s", m.read(".x"), strings.Join(m.lines, "\n"))
+			}
+		})
+	}
+}
+
+// declareX declares ~/.x in the module common as the links and the file given, or not at all.
+func (m *machine) declareX(link rigtest.Paths, file *rigtest.File) {
+	m.t.Helper()
+	common := m.config.Modules[0]
+	common.Link = slices.Concat(rigtest.Paths{{"~/.tool.conf", "tool.conf"}}, link)
+	common.Files = slices.DeleteFunc(slices.Clone(common.Files), func(f rigtest.File) bool { return f.Target == "~/.x" })
+	if file != nil {
+		common.Files = append(common.Files, *file)
+	}
+	m.setModule(common)
+}
+
+func (m *machine) isX() bool {
+	_, isLink := links.Target(filepath.Join(m.home, ".x"))
+	return isLink
+}
+
+// A target spelled another way is the same target: its file stays and nothing is given back.
+func TestATargetSpelledAnotherWayIsTheSameTarget(t *testing.T) {
+	for _, spelling := range []string{"~/./d/y", "~/d//y", "~/d/./y", "~/d/y/"} {
+		t.Run(spelling, func(t *testing.T) {
+			m := newMachine(t)
+			m.declareFile(rigtest.File{Target: "~/d/y", Text: []any{"mine\n"}})
+			m.apply(apply.Options{})
+			m.declareFile(rigtest.File{Target: spelling, Text: []any{"mine\n"}})
+			m.apply(apply.Options{})
+			if m.read("d/y") != "mine\n" || m.printed("gave back") {
+				t.Fatalf("~/d/y is %q after it was spelled %s\n%s", m.read("d/y"), spelling, strings.Join(m.lines, "\n"))
+			}
+			m.declareFile(rigtest.File{Target: "~/d/y", Text: []any{"mine\n"}})
+			m.apply(apply.Options{})
+			if m.read("d/y") != "mine\n" || m.printed("gave back") {
+				t.Fatalf("~/d/y is %q after it was spelled ~/d/y again\n%s", m.read("d/y"), strings.Join(m.lines, "\n"))
+			}
+		})
+	}
+}
+
+// declareFile declares file in the module common in place of the files it added before.
+func (m *machine) declareFile(file rigtest.File) {
+	m.t.Helper()
+	common := m.config.Modules[0]
+	common.Files = append(slices.Clone(common.Files[:2]), file)
+	m.setModule(common)
+}
+
+// A target that reaches the file of another one, as ~/.foo reaches ~/.Foo where names ignore
+// case, is the same target: its file stays and nothing is given back.
+func TestATargetThatIsTheSameFileAsAnotherIsTheSameTarget(t *testing.T) {
+	m := newMachine(t)
+	m.declareFile(rigtest.File{Target: "~/e/y", Text: []any{"mine\n"}})
+	m.apply(apply.Options{})
+	if err := os.Symlink(filepath.Join(m.home, "e"), filepath.Join(m.home, "d")); err != nil {
+		t.Skip(err)
+	}
+	m.declareFile(rigtest.File{Target: "~/d/y", Text: []any{"mine\n"}})
+	m.apply(apply.Options{})
+	if m.read("e/y") != "mine\n" || m.printed("gave back") {
+		t.Fatalf("~/e/y is %q after it was named ~/d/y\n%s", m.read("e/y"), strings.Join(m.lines, "\n"))
+	}
+	m.declareFile(rigtest.File{Target: "~/x", Text: []any{"x\n"}})
+	m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, "e", "y")); err == nil || !m.printed("gave back its content") {
+		t.Errorf("removing the line left ~/e/y: %q\n%s", m.read("e/y"), strings.Join(m.lines, "\n"))
+	}
+}
+
+// A link line removed while the link points elsewhere: the link stays, and so does a link made
+// there later, since the record is gone.
+func TestALinkThatPointsElsewhereLosesItsRecordWhenItsLineGoes(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	path := filepath.Join(m.home, ".tool.conf")
+	relink := func(to string) {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relink(filepath.Join(m.repo, "extra", "extra.conf"))
+	common := m.config.Modules[0]
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if st, _ := state.Open(m.home).Load(); len(st.Links) != 0 {
+		t.Fatalf("the record of a link left alone stays: %v\n%s", st.Links, strings.Join(m.lines, "\n"))
+	}
+	relink(filepath.Join(m.repo, "common", "tool.conf"))
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "tool\n" {
+		t.Errorf("a link the owner made is gone:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// A file a yes replaced comes back byte for byte, with its line endings and bytes that are not
+// UTF-8.
+func TestAFileGivenBackComesBackByteForByte(t *testing.T) {
+	m := newMachine(t)
+	text, ini := "one\r\ntwo \xff\r\n", "key = caf\xe9\r\nother = 1\r\n"
+	m.writeHome(".x", text)
+	m.writeHome(".y.ini", ini)
+	common := m.config.Modules[0]
+	files := common.Files
+	common.Files = append(slices.Clone(files), rigtest.File{Target: "~/.x", Text: []any{"aqt-rig\n"}}, rigtest.File{Target: "~/.y.ini", Format: "ini", JSON: map[string]any{"key": "new"}})
+	m.setModule(common)
+	m.applyAtTerminal("main")
+	if m.read(".x") != "aqt-rig\n" || strings.Contains(m.read(".y.ini"), "caf") {
+		t.Fatalf("a yes did not replace the content: %q %q\n%s", m.read(".x"), m.read(".y.ini"), strings.Join(m.lines, "\n"))
+	}
+	common.Files = files
+	m.setModule(common)
+	m.apply(apply.Options{})
+	if m.read(".x") != text || m.read(".y.ini") != ini {
+		t.Errorf("given back as %q and %q, want %q and %q\n%s", m.read(".x"), m.read(".y.ini"), text, ini, strings.Join(m.lines, "\n"))
+	}
+}
+
+// A key aqt-rig found as wanted, which the app and the profile then both change, is in the one
+// question, a yes takes it, and removing its line gives back what the app had set.
+func TestTheQuestionNamesAFoundKeyThatBothSidesChanged(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".config/app/settings.json", `{"theme": "dark", "app": 1}`)
+	m.apply(apply.Options{})
+	m.writeHome(".config/app/settings.json", `{"model": "opus", "theme": "light", "app": 1}`)
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus", "theme": "blue"}})
+	yes := m.applyAtTerminal("main")
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "settings.json theme") {
+		t.Fatalf("questions: %q\n%s", yes.asked, strings.Join(m.lines, "\n"))
+	}
+	if !strings.Contains(m.read(".config/app/settings.json"), `"blue"`) {
+		t.Fatalf("a yes did not take the key: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
+	}
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus"}})
+	m.apply(apply.Options{})
+	if !strings.Contains(m.read(".config/app/settings.json"), `"light"`) {
+		t.Errorf("removing the line did not give back the app's value: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
+	}
+}
+
+// A key aqt-rig found as wanted, set from a value of the machine, that the app then changes is
+// the app's change, which only an overwrite takes back: a yes would take nothing, so no question
+// may name it.
+func TestTheQuestionLeavesOutAFoundKeyOnlyTheAppChanged(t *testing.T) {
+	file := rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"u": rigtest.Fact("user")}}
+	first := newMachine(t)
+	first.setFile(file)
+	first.apply(apply.Options{})
+	written := first.read(".config/app/settings.json")
+
+	m := newMachine(t)
+	m.writeHome(".config/app/settings.json", written)
+	m.setFile(file)
+	m.apply(apply.Options{})
+	m.writeHome(".config/app/settings.json", `{"u": "someone else"}`)
+	if yes := m.applyAtTerminal("main"); len(yes.asked) != 0 {
+		t.Errorf("questions: %q\n%s", yes.asked, strings.Join(m.lines, "\n"))
+	}
+	if !strings.Contains(m.read(".config/app/settings.json"), "someone else") {
+		t.Errorf("the app's value was replaced: %s", m.read(".config/app/settings.json"))
+	}
+}
+
+// A found key set from a value of the machine, changed by the app and by the profile, is in the
+// question, since the values are read before it is asked.
+func TestTheQuestionNamesAFoundKeyAValueOfTheMachineSets(t *testing.T) {
+	m := newMachine(t)
+	m.write(".env.schema", "# ---\n\n# @sensitive=false\nGIT_EMAIL=\n# @sensitive=false @optional\nOTHER_EMAIL=\n")
+	m.write(".env.local", "GIT_EMAIL=a@example.test\nOTHER_EMAIL=b@example.test\n")
+	m.writeHome(".config/app/settings.json", `{"email": "a@example.test"}`)
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Var("GIT_EMAIL")}})
+	m.apply(apply.Options{})
+	m.writeHome(".config/app/settings.json", `{"email": "app@example.test"}`)
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Var("OTHER_EMAIL")}})
+	yes := m.applyAtTerminal("main")
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "settings.json email") || !strings.Contains(m.read(".config/app/settings.json"), "b@example.test") {
+		t.Errorf("questions: %q, settings %s\n%s", yes.asked, m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
+	}
+}
+
+// A record file that cannot be read fails its own file only: every other file is still given back.
+func TestARecordThatCannotBeReadDoesNotStopTheOthers(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a file this user cannot read")
+	}
+	m := newMachine(t)
+	common := m.config.Modules[0]
+	files := common.Files
+	common.Files = append(slices.Clone(files), rigtest.File{Target: "~/.p", Text: []any{"p\n"}}, rigtest.File{Target: "~/.q", Text: []any{"q\n"}})
+	m.setModule(common)
+	m.apply(apply.Options{})
+	dir := filepath.Join(state.Open(m.home).Dir(), "records")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if data, _ := os.ReadFile(filepath.Join(dir, e.Name())); strings.Contains(string(data), `"~/.p"`) {
+			if err := os.Chmod(filepath.Join(dir, e.Name()), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	common.Files = files
+	m.setModule(common)
+	report := m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".q")); err == nil || m.read(".p") != "p\n" || len(report.Failed) == 0 {
+		t.Errorf("~/.q is %q and ~/.p %q, failed %v\n%s", m.read(".q"), m.read(".p"), report.Failed, strings.Join(m.lines, "\n"))
+	}
+}
+
+// A released link whose path holds nothing, as after an update or a move back that failed, still
+// moves back the real file it replaced, and keeps its record until it did.
+func TestACopyThatWasNotMovedBackIsMovedBackLater(t *testing.T) {
+	m := newMachine(t)
+	m.writeHome(".tool.conf", "mine\n")
+	m.applyAtTerminal("main")
+	if err := os.Remove(filepath.Join(m.home, ".tool.conf")); err != nil {
+		t.Fatal(err)
+	}
+	common := m.config.Modules[0]
+	common.Link = nil
+	m.setModule(common)
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed("would move back from ~/.tool.conf.pre-aqt-rig") {
+		t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.apply(apply.Options{})
+	if m.read(".tool.conf") != "mine\n" || !m.printed("moved back from ~/.tool.conf.pre-aqt-rig") {
+		t.Errorf("the real file is not back: %q\n%s", m.read(".tool.conf"), strings.Join(m.lines, "\n"))
+	}
+	if st, _ := state.Open(m.home).Load(); len(st.Links) != 0 {
+		t.Errorf("records left: %v", st.Links)
+	}
+}
+
+// A file whose records cannot be saved says what failed, not that it is in step.
+func TestAFileWhoseRecordsCannotBeSavedSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a folder this user cannot write")
+	}
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	dir := filepath.Join(state.Open(m.home).Dir(), "records")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	m.declareFile(rigtest.File{Target: "~/.p", Text: []any{"p\n"}})
+	report := m.apply(apply.Options{})
+	if !slices.Contains(report.Failed, "~/.p") || m.printed("~/.p: in step") || !m.printed("~/.p: not applied") || !m.printed("save the records") {
+		t.Errorf("failed %v\n%s", report.Failed, strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestTheQuestionNamesOnlyWhatAYesDecides(t *testing.T) {
+	m := newMachine(t)
+	common := m.config.Modules[0]
+	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
+	m.setModule(common)
+	m.writeHome("notes.txt", "mine\n")
+	broken := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(broken, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(m.home, ".config/app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(broken, filepath.Join(m.home, ".config/app/settings.json")); err != nil {
+		t.Skip(err)
+	}
+	env := m.env("main")
+	yes := &confirmer{}
+	env.Prompter = yes
+	if _, err := apply.Run(context.Background(), env, apply.Options{Overwrite: []string{"~/notes.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(yes.asked) > 0 {
+		t.Errorf("asked about what a yes does not decide: %q", yes.asked)
+	}
+	said := slices.DeleteFunc(slices.Clone(m.lines), func(line string) bool { return !strings.Contains(line, "~/notes.txt") })
+	if m.read("notes.txt") != "wanted\n" || len(said) != 1 {
+		t.Errorf("--overwrite did not take ~/notes.txt, or said so more than once: %q\n%s", m.read("notes.txt"), strings.Join(m.lines, "\n"))
+	}
+}

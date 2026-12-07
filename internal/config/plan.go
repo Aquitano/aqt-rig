@@ -1,8 +1,10 @@
-// Package config reads the config repository: rig.yaml, the profiles and modules of the lock file
-// rig.ts builds, and the machine's own machine.yaml.
+// Package config reads the config repository: rig.yaml, the profiles and modules rig.ts builds,
+// and the machine's own machine.yaml.
 package config
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -13,9 +15,10 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v4"
-
+	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/links"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // OS is the operating system a profile is written for.
@@ -46,11 +49,11 @@ func validOS(os OS) bool {
 
 var osNames = []string{string(Linux), string(Mac), string(Windows)}
 
-// Profile is one profile of rig.ts: an OS and the modules it includes, in order.
+// Profile is one profile of rig.ts: an OS and the calls its body made, in the order made.
 type Profile struct {
-	OS      OS
-	Include []string
-	Vars    map[string]string
+	OS    OS
+	At    Site
+	Calls []Call
 }
 
 // Profiles are the profiles rig.ts declares, and the one each OS uses by default.
@@ -59,25 +62,16 @@ type Profiles struct {
 	Default map[OS]string
 	// Skills is the skills block, the same for every profile.
 	Skills Skills
-	// modules are the modules of the lock file, by name.
-	modules map[string]moduleSource
 	// skillProblems are the problems of the skills block alone.
 	skillProblems Errors
-	// leftover is a skill-profiles.json that is still there; it fails only the skills, not the
-	// profiles.
-	leftover Errors
+	// commit are the sync.commit folders of rig.yaml.
+	commit []string
+	// files are the files of the repo rig.ts loaded, as slash paths, and built says it built.
+	files []string
+	built bool
 }
 
-// moduleSource is a module of the lock file: what it declares, the folder its paths are relative
-// to, and the file to name in a problem.
-type moduleSource struct {
-	node *yaml.Node
-	dir  string
-	file string
-}
-
-// LoadProfiles reads the profiles and the defaults from the lock file rig.ts builds. A repo
-// without rig.yaml has none.
+// LoadProfiles reads the profiles and the defaults rig.ts built. A repo without rig.yaml has none.
 func LoadProfiles(repo string) (Profiles, error) {
 	var list Errors
 	profiles := readProfiles(repo, tree{repo: repo}, &list)
@@ -87,61 +81,82 @@ func LoadProfiles(repo string) (Profiles, error) {
 	return profiles, nil
 }
 
+type rawPlan struct {
+	Profiles map[string]struct {
+		OS       OS              `json:"os"`
+		At       Site            `json:"at"`
+		Calls    []rawCall       `json:"calls"`
+		Problems []pluginProblem `json:"problems"`
+	} `json:"profiles"`
+}
+
 func readProfiles(repo string, files tree, list *Errors) Profiles {
 	profiles := Profiles{
-		Named: map[string]Profile{}, Default: map[OS]string{}, modules: map[string]moduleSource{},
+		Named: map[string]Profile{}, Default: map[OS]string{},
 		Skills: Skills{Source: DefaultSkillSource, Requires: map[string]string{}},
 	}
 	if !HasRig(repo) {
 		return profiles
 	}
+	before := len(*list)
 	rig := readRig(repo, list)
-	top := readLock(repo, list)
+	profiles.commit = rig.Sync.Commit
+	built := readPlan(repo, list, len(*list) > before)
+	profiles.files, profiles.built = built.Files, built.Plan != nil
 	entry := filepath.Join(repo, EntryFile)
 	p := problems{path: entry, list: list}
-	entryText, _ := readIfExists(entry)
-	for _, e := range p.pairs(top["profiles"]) {
-		setLine(e.value, keyLine(entryText, e.key))
+	var raw rawPlan
+	var top mapping
+	if built.Plan != nil {
+		if err := json.Unmarshal(built.Plan, &raw); err != nil {
+			*list = append(*list, &Error{Path: entry, Message: "did not build a plan: " + err.Error()})
+		}
+		top, _ = parseMapping(entry, built.Plan, list, "profiles", "default", "skills")
 	}
+	entryText, _ := readIfExists(entry)
 	setLine(top["default"], keyLine(entryText, "default"))
 	setLine(top["skills"], keyLine(entryText, "skills"))
-	for _, e := range p.in("modules").pairs(top["modules"]) {
-		profiles.modules[e.key] = readModuleSource(repo, p, e)
-	}
-	for _, e := range p.in("profiles").pairs(top["profiles"]) {
-		profiles.Named[e.key] = readProfile(p.in("profile "+e.key), e.value, profiles.modules)
+	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
+		rp := raw.Profiles[name]
+		profile := Profile{OS: rp.OS, At: rp.At}
+		if !validOS(rp.OS) {
+			p.at(rp.At.Line(), "profile %s: os: %s is none of linux, mac, windows%s", name, rp.OS, Suggest(string(rp.OS), osNames))
+			profile.OS = ""
+		}
+		for _, found := range rp.Problems {
+			at(repo, list, rp.At, "profile %s: plugin %s: %s", name, found.Plugin, found.Message)
+		}
+		for _, rc := range rp.Calls {
+			c, err := rc.call()
+			site := cmp.Or(rc.At, rp.At)
+			for _, found := range rc.Problems {
+				at(repo, list, site, "profile %s: plugin %s: %s: %s", name, found.Plugin, c.What(), found.Message)
+			}
+			if err != nil {
+				at(repo, list, site, "profile %s: %v", name, err)
+				continue
+			}
+			profile.Calls = append(profile.Calls, c)
+		}
+		profiles.Named[name] = profile
 	}
 	readDefaults(p.in("default"), top["default"], profiles)
 	profiles.Skills, profiles.skillProblems = readSkills(files, p.in("skills"), top["skills"], rig)
 	*list = append(*list, profiles.skillProblems...)
-	legacy(repo, &profiles.leftover)
 	return profiles
 }
 
-// readModuleSource reads where a module's paths start. A module rig.ts declared is named
-// file#export, and its problems are on the line of the file that exports it.
-func readModuleSource(repo string, p problems, e pair) moduleSource {
-	m := moduleSource{node: e.value, dir: repo, file: p.path}
-	if dir, ok := p.in("modules").in(e.key).in("dir").text(lookupOrNil(e.value, "dir")); ok {
-		m.dir = filepath.Join(repo, filepath.FromSlash(dir))
+// at adds a problem on the line of the call site names, once, since every profile that calls a
+// module makes the same calls again.
+func at(repo string, list *Errors, site Site, format string, args ...any) {
+	problem := &Error{Path: filepath.Join(repo, filepath.FromSlash(site.File())), Line: site.Line(), Message: fmt.Sprintf(format, args...)}
+	if !slices.ContainsFunc(*list, func(e *Error) bool { return *e == *problem }) {
+		*list = append(*list, problem)
 	}
-	if file, export, ok := strings.Cut(e.key, "#"); ok {
-		m.file = filepath.Join(repo, filepath.FromSlash(file))
-		text, _ := readIfExists(m.file)
-		setLine(e.value, exportLine(text, export))
-	}
-	return m
 }
 
-func lookupOrNil(node *yaml.Node, key string) *yaml.Node {
-	if absent(node) {
-		return nil
-	}
-	return lookup(node, key)
-}
-
-// setLine puts every node of a tree on one line, so a problem in a part of rig.lock.yaml is
-// reported on the line of the TypeScript that declared it.
+// setLine puts every node of a tree on one line, so a problem in a part of the plan is reported on
+// the line of the TypeScript that declared it.
 func setLine(node *yaml.Node, line int) {
 	if node == nil {
 		return
@@ -157,11 +172,6 @@ func keyLine(text, key string) int {
 	return firstLine(text, regexp.MustCompile(`^\s*["']?`+regexp.QuoteMeta(key)+`["']?\s*:`))
 }
 
-// exportLine is the line of text that exports name, or 0.
-func exportLine(text, name string) int {
-	return firstLine(text, regexp.MustCompile(`^\s*export\s+(const|let|var)\s+`+regexp.QuoteMeta(name)+`\b`))
-}
-
 func firstLine(text string, pattern *regexp.Regexp) int {
 	for i, line := range strings.Split(text, "\n") {
 		if pattern.MatchString(line) {
@@ -169,28 +179,6 @@ func firstLine(text string, pattern *regexp.Regexp) int {
 		}
 	}
 	return 0
-}
-
-// readProfile reads one profile. Its OS is empty when it is missing or none of the OSes.
-func readProfile(p problems, node *yaml.Node, modules map[string]moduleSource) Profile {
-	spec := p.mapping(node, "os", "include", "vars")
-	var profile Profile
-	if absent(spec["os"]) {
-		p.add(node, "os is missing")
-	} else if os, ok := p.in("os").text(spec["os"]); ok && validOS(OS(os)) {
-		profile.OS = OS(os)
-	} else if ok {
-		p.in("os").add(spec["os"], "%s is none of linux, mac, windows%s", os, Suggest(os, osNames))
-	}
-	for _, module := range p.in("include").items(spec["include"]) {
-		if _, ok := modules[module.text]; !ok {
-			p.in("include").add(module.node, "no module is called %s", module.text)
-			continue
-		}
-		profile.Include = append(profile.Include, module.text)
-	}
-	profile.Vars = p.in("vars").stringMap(spec["vars"])
-	return profile
 }
 
 func readDefaults(p problems, node *yaml.Node, profiles Profiles) {
@@ -217,54 +205,32 @@ func readDefaults(p problems, node *yaml.Node, profiles Profiles) {
 	}
 }
 
-// Link asks for Target in the home folder to link to Source, a slash path relative to the repo.
-type Link struct {
-	Target string
-	Source string
-}
-
-// Template renders Path (absolute) to the file the home folder's Target links to.
-type Template struct {
-	Target string
-	Path   string
-}
-
-// Step is a shell command that runs in Dir when its check fails. An empty Check means
-// `command -v Name`.
-type Step struct {
-	Name  string
-	Run   string
-	Check string
-	Dir   string
-}
-
-// Plan is what a profile asks of a machine, with every module it includes merged in order.
+// Plan is what a profile asks of a machine: its calls in the order apply makes them.
 type Plan struct {
-	Profile   string
-	OS        OS
-	Vars      map[string]string
-	Links     []Link
-	Templates []Template
-	Clean     []string
-	Install   []Step
-	AfterLink []Step
-	// Inputs are the files the plan was read from, as slash paths relative to the repo.
+	Profile string
+	OS      OS
+	Calls   []Call
+	// Inputs are the files the plan was read from, and the scripts and unchanged() paths its steps
+	// name, as slash paths relative to the repo.
 	Inputs []string
-
-	// written is the source of each link target as its module writes it, and that module's folder.
-	written map[string]writtenSource
+	repo   string
 }
 
-type writtenSource struct{ dir, source string }
-
-// SourceMissing says that the source of the link to target does not exist, naming it as its
-// module writes it, with the close name validate would suggest.
-func (p Plan) SourceMissing(target string) string {
-	written, ok := p.written[target]
-	if !ok {
-		return "its source is missing from the repo"
+// Of lists the calls of one kind, in order.
+func (p Plan) Of(kind CallKind) []Call {
+	var calls []Call
+	for _, c := range p.Calls {
+		if c.Kind == kind {
+			calls = append(calls, c)
+		}
 	}
-	return tree{}.missing(written.dir, written.source)
+	return calls
+}
+
+// SourceMissing says that the source of a link does not exist, with the close name validate
+// would suggest.
+func (p Plan) SourceMissing(source string) string {
+	return tree{}.missing(p.repo, source)
 }
 
 // Load resolves a profile into the plan for a machine running os. An empty os takes the one
@@ -293,91 +259,281 @@ func Load(repo, profile string, os OS) (Plan, error) {
 		return Plan{}, &Error{Path: path, Message: fmt.Sprintf("profile %s is for %s, not %s", profile, spec.OS, os)}
 	}
 	var list Errors
-	b := newBuilder(repo, &list, profile, spec)
-	for _, module := range spec.Include {
-		b.add(profiles.part(module, &list))
-	}
-	b.checkNesting()
+	checkCalls(tree{repo: repo}, spec, &list)
 	if len(list) > 0 {
 		return Plan{}, list.InRepo(repo)
 	}
-	return b.plan, nil
+	return planOf(repo, profile, spec, profiles.files), nil
 }
 
-type builder struct {
-	repo string
-	list *Errors
-	plan Plan
-	// declared is where each target of the plan is written, for a problem found once every
-	// folder is merged.
-	declared map[string]declared
+func planOf(repo, name string, profile Profile, loaded []string) Plan {
+	inputs := slices.Concat([]string{rigFile}, loaded)
+	for _, c := range profile.Calls {
+		for _, action := range []Action{c.Check, c.Run} {
+			if (action.Kind == Script || action.Kind == Unchanged) && !slices.Contains(inputs, action.Arg) {
+				inputs = append(inputs, action.Arg)
+			}
+		}
+	}
+	return Plan{Profile: name, OS: profile.OS, Calls: profile.Calls, Inputs: inputs, repo: repo}
 }
 
-type declared struct {
-	problems problems
-	line     int
-}
-
-func newBuilder(repo string, list *Errors, name string, profile Profile) *builder {
-	b := &builder{repo: repo, list: list, plan: Plan{Profile: name, OS: profile.OS, Vars: profile.Vars, written: map[string]writtenSource{}}, declared: map[string]declared{}}
-	b.input(filepath.Join(repo, rigFile))
-	return b
-}
-
-func (b *builder) input(path string) {
-	if rel, err := filepath.Rel(b.repo, path); err == nil {
-		b.plan.Inputs = append(b.plan.Inputs, filepath.ToSlash(rel))
+// checkSources finds the files of the repo a profile's calls name that do not exist. Apply
+// reports each where it meets it, so only validate and the build fail on them.
+func checkSources(files tree, profile Profile, list *Errors) {
+	repo := files.repo
+	for _, c := range profile.Calls {
+		type source struct{ label, path string }
+		var sources []source
+		switch c.Kind {
+		case LinkCall:
+			sources = append(sources, source{"", c.Source})
+		case StepCall:
+			for _, action := range []Action{c.Check, c.Run} {
+				if action.Kind == Script || action.Kind == Unchanged {
+					sources = append(sources, source{string(action.Kind) + "(): ", action.Arg})
+				}
+			}
+		case FileCall, CleanCall:
+		}
+		for _, s := range sources {
+			if inRepo(repo, s.path) && !files.exists(filepath.Join(repo, filepath.FromSlash(s.path))) {
+				at(repo, list, c.At, "%s: %s%s", c.What(), s.label, files.missing(repo, s.path))
+			}
+		}
 	}
 }
 
-// add merges a module into the plan. A target a later module declares again keeps its place with
-// the later source.
-func (b *builder) add(f part) {
-	b.input(f.path)
-	b.plan.Clean = append(b.plan.Clean, f.clean...)
-	p := problems{path: f.path, prefix: f.prefix, list: b.list}
-	for _, link := range f.links {
-		if holdsHome(link.target) {
-			b.once(p, link.line, "link: %s: is the home folder or a folder above it, and a link there would move the home folder aside", link.target)
-			continue
-		}
-		if namesParent(link.target) {
-			b.once(p, link.line, "link: %s: names .. after a name, which a link to a folder there can lead into the repo; write the path without it", link.target)
-			continue
-		}
-		rel, ok := b.fromRepo(link.path)
-		if !ok {
-			problems{path: f.path, list: b.list}.at(link.line, "link: %s: %s is outside the repo", link.target, relativeTo(b.repo, link.path))
-			continue
-		}
-		b.plan.Links = upsert(b.plan.Links, Link{link.target, rel}, func(l Link) string { return l.Target })
-		b.plan.written[link.target] = writtenSource{f.dir, link.written}
-		b.declared["link "+link.target] = declared{p.in("link"), link.line}
-	}
-	for _, t := range f.templates {
-		if holdsHome(t.target) {
-			b.once(p, t.line, "generate: %s: is the home folder or a folder above it, which a file cannot replace", t.target)
-			continue
-		}
-		if namesParent(t.target) {
-			b.once(p, t.line, "generate: %s: names .. after a name, which a link to a folder there can lead into the repo; write the path without it", t.target)
-			continue
-		}
-		b.input(t.path)
-		b.plan.Templates = upsert(b.plan.Templates, Template{t.target, t.path}, func(t Template) string { return t.Target })
-		b.declared["generate "+t.target] = declared{p.in("generate"), t.line}
-	}
-	b.plan.Install = append(b.plan.Install, f.install...)
-	b.plan.AfterLink = append(b.plan.AfterLink, f.afterLink...)
+// inRepo says whether a slash path of the repo stays in it, following links.
+func inRepo(repo, path string) bool {
+	rel, err := filepath.Rel(links.Canonical(repo), links.Canonical(filepath.Join(repo, filepath.FromSlash(path))))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// once adds a problem unless the list holds it already, since every profile that includes a
-// module reads it again.
-func (b *builder) once(p problems, line int, format string, args ...any) {
-	problem := &Error{Path: p.path, Line: line, Message: p.prefix + fmt.Sprintf(format, args...)}
-	if !slices.ContainsFunc(*b.list, func(e *Error) bool { return *e == *problem }) {
-		*b.list = append(*b.list, problem)
+// checkCalls checks what spans two calls of a profile, and the paths each call names.
+func checkCalls(files tree, profile Profile, list *Errors) {
+	repo := files.repo
+	seen := seenCalls{links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}, undos: map[undoKey]Call{}}
+	for _, c := range profile.Calls {
+		problem := func(format string, args ...any) { at(repo, list, c.At, c.What()+": "+format, args...) }
+		if (c.Kind == LinkCall || c.Kind == FileCall) && !targetIsSafe(c, profile.OS, problem) {
+			continue
+		}
+		seen.check(repo, c, problem)
 	}
+	for _, target := range slices.Sorted(maps.Keys(seen.parts)) {
+		checkLeaves(repo, seen.parts[target], list)
+	}
+	checkNesting(repo, profile.OS, profile.Calls, list)
+}
+
+// targetIsSafe reports a target that would move the home folder aside, lead into the repo or
+// take over a folder of aqt-rig's own files.
+func targetIsSafe(c Call, os OS, problem func(format string, args ...any)) bool {
+	switch {
+	case holdsHome(c.Target):
+		problem("is the home folder or a folder above it, which would move the home folder aside")
+	case strings.Contains(c.Target, `\`):
+		problem("holds a backslash, which Windows reads as a folder separator; write the path with /")
+	case namesParent(c.Target):
+		problem("names .. after a name, which a link to a folder there can lead into the repo; write the path without it")
+	default:
+		how, folder := touchesOwnFolder(c.Target, os)
+		if how == "" {
+			return true
+		}
+		problem("%s %s, where aqt-rig keeps its own files", how, folder)
+	}
+	return false
+}
+
+// ownFolders are the folders under the home folder that hold aqt-rig's own files: machine.yaml
+// and the report token, and the state.
+var ownFolders = []string{"~/.config/aqt-rig", "~/.local/state/aqt-rig"}
+
+// touchesOwnFolder says how a target touches one of ownFolders: it is the folder, lies in it or
+// holds it. how is empty when it does none of these.
+func touchesOwnFolder(target string, os OS) (how, folder string) {
+	fold := func(s string) string {
+		if os == Mac || os == Windows {
+			return strings.ToLower(s)
+		}
+		return s
+	}
+	written := fold(path.Clean(target))
+	for _, folder := range ownFolders {
+		switch own := fold(folder); {
+		case written == own:
+			return "is", folder
+		case strings.HasPrefix(written, own+"/"):
+			return "lies in", folder
+		case strings.HasPrefix(own, written+"/"):
+			return "holds", folder
+		}
+	}
+	return "", ""
+}
+
+// seenCalls are the links, file parts and steps of a profile so far, by target and by name, and
+// the steps with an undo by that undo.
+type seenCalls struct {
+	links map[string]Call
+	parts map[string][]Call
+	steps map[string]Call
+	undos map[undoKey]Call
+}
+
+// undoKey is a step's undo with its env as declared, which two steps of a profile never share.
+type undoKey struct {
+	undo Action
+	env  string
+}
+
+// check reports what c clashes with among the calls before it, and remembers it.
+func (s seenCalls) check(repo string, c Call, problem func(format string, args ...any)) {
+	switch c.Kind {
+	case LinkCall:
+		s.checkLink(repo, c, problem)
+	case FileCall:
+		if earlier, ok := s.links[c.Target]; ok {
+			problem("is also a link at %s; make it a link or a file", earlier.At.Short())
+		}
+		if earlier := s.parts[c.Target]; len(earlier) > 0 && earlier[0].Format != c.Format {
+			problem("is %s here and %s at %s; one file has one format", c.Format, earlier[0].Format, earlier[0].At.Short())
+		}
+		if format, ok := c.Format.Object(); ok {
+			if err := doc.Check(format, c.Doc.Shape()); err != nil {
+				problem("%v", err)
+			}
+		}
+		s.parts[c.Target] = append(s.parts[c.Target], c)
+	case StepCall:
+		s.checkStep(repo, c, problem)
+	case CleanCall:
+	}
+}
+
+func (s seenCalls) checkLink(repo string, c Call, problem func(format string, args ...any)) {
+	if !inRepo(repo, c.Source) {
+		problem("%s is outside the repo", c.Source)
+		return
+	}
+	if earlier, ok := s.links[c.Target]; ok {
+		problem("is also linked at %s; link a target once", earlier.At.Short())
+	}
+	if earlier, ok := s.parts[c.Target]; ok {
+		problem("is also a file at %s; make it a link or a file", earlier[0].At.Short())
+	}
+	s.links[c.Target] = c
+}
+
+func (s seenCalls) checkStep(repo string, c Call, problem func(format string, args ...any)) {
+	if earlier, ok := s.steps[c.Name]; ok {
+		problem("is also declared at %s; give each step a name of its own", earlier.At.Short())
+	}
+	s.steps[c.Name] = c
+	if c.Undo != nil {
+		var env strings.Builder
+		for _, name := range slices.Sorted(maps.Keys(c.Env)) {
+			fmt.Fprintf(&env, "%q=%s;", name, c.Env[name].canonical())
+		}
+		key := undoKey{undo: *c.Undo, env: env.String()}
+		if earlier, ok := s.undos[key]; ok {
+			problem("has the same undo as step %s at %s, so removing one would undo what the other installed; give each its own undo", earlier.Name, earlier.At.Short())
+		}
+		s.undos[key] = c
+	}
+	for _, action := range []Action{c.Check, c.Run} {
+		if (action.Kind == Script || action.Kind == Unchanged) && !inRepo(repo, action.Arg) {
+			problem("%s(): %s is outside the repo", action.Kind, action.Arg)
+		}
+	}
+	names := slices.SortedFunc(maps.Keys(c.Env), func(a, b string) int {
+		return cmp.Or(strings.Compare(strings.ToUpper(a), strings.ToUpper(b)), strings.Compare(a, b))
+	})
+	for i, name := range names {
+		if err := envName(name); err != nil {
+			problem("env: %v", err)
+		}
+		if i > 0 && strings.EqualFold(name, names[i-1]) {
+			problem("env: %s and %s differ only in case, which Windows reads as one variable", names[i-1], name)
+		}
+		if slices.ContainsFunc(c.Env[name].Refs(), func(r Ref) bool { return r.Kind == RefSecret }) {
+			problem("env: %s cannot take a secret: a step's environment shows in the process list and in logs", name)
+		}
+	}
+}
+
+// envName says whether a step may name a value of its environment so: a name the shell reads as a
+// variable, and none of the ones aqt-rig sets for every step or for itself.
+func envName(name string) error {
+	valid := name != "" && (name[0] < '0' || name[0] > '9') && !strings.ContainsFunc(name, func(r rune) bool {
+		return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	})
+	switch upper := strings.ToUpper(name); {
+	case !valid:
+		return fmt.Errorf("%q is no variable name: letters, digits and _, not starting with a digit", name)
+	case upper == "HOME" || upper == "PATH" || upper == "DOTFILES" || strings.HasPrefix(upper, "AQT_RIG_"):
+		return fmt.Errorf("%s is a variable aqt-rig sets itself; give the value another name", name)
+	}
+	return nil
+}
+
+// checkLeaves reports two parts of one file that hold on every machine and set one leaf to
+// different values, or a leaf where the other sets keys. Two calls from one line, as in a loop,
+// are two parts. A part under m.when may differ from the others, and is checked against itself.
+func checkLeaves(repo string, parts []Call, list *Errors) {
+	type set struct {
+		leaf Leaf
+		call Call
+	}
+	// A text file is one leaf at no path, which compares under any format's rule.
+	format, _ := parts[0].Format.Object()
+	var unconditional []set
+	for _, part := range parts {
+		seen := &unconditional
+		if len(part.When) > 0 {
+			seen = &[]set{}
+		}
+		for _, leaf := range part.Doc.Leaves() {
+			for _, earlier := range *seen {
+				if !clashes(format, earlier.leaf, leaf) {
+					continue
+				}
+				name := cmp.Or(leaf.Key(), "its content")
+				earlierName := ""
+				if !slices.Equal(earlier.leaf.Path, leaf.Path) {
+					earlierName = cmp.Or(earlier.leaf.Key(), "its content") + " "
+				}
+				advice := "set it once, or inside m.when"
+				if len(part.When) > 0 {
+					advice = "set it once in this call"
+				}
+				at(repo, list, part.At, "%s: sets %s to %s, which %s sets %sto %s; %s", part.What(), name, leaf.Value.String(), earlier.call.At.Short(), earlierName, earlier.leaf.Value.String(), advice)
+			}
+			*seen = append(*seen, set{leaf, part})
+		}
+	}
+}
+
+// clashes says whether two parts that set these leaves disagree: one leaf set to two values, or
+// a leaf where the other sets keys inside it, by the format's rule for which paths name one leaf.
+func clashes(format doc.Format, a, b Leaf) bool {
+	if doc.SameLeaf(format, a.Path, b.Path) {
+		return a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
+	}
+	return doc.Overlaps(format, a.Path, b.Path)
+}
+
+// sameInFile says whether two literals are one value as the format holds them: INI and gitconfig
+// hold text, so false and "false" are. A value of the machine is compared as written.
+func sameInFile(format doc.Format, a, b Value) bool {
+	if a.Kind != Literal || b.Kind != Literal {
+		return false
+	}
+	x, errA := doc.FromJSON(a.Raw)
+	y, errB := doc.FromJSON(b.Raw)
+	return errA == nil && errB == nil && doc.Equal(doc.InFormat(format, x), doc.InFormat(format, y))
 }
 
 // namesParent says whether a target has a .. after a name other than ~. That name may be a link
@@ -413,8 +569,8 @@ func holdsHome(target string) bool {
 // checkNesting reports a target inside the folder of a link target: the link makes that folder
 // lead into the repo, so the target would write into the repo. A link inside it to the very
 // file the outer link already reaches changes nothing and stays allowed.
-func (b *builder) checkNesting() {
-	fold := b.plan.OS == Mac || b.plan.OS == Windows
+func checkNesting(repo string, os OS, calls []Call, list *Errors) {
+	fold := os == Mac || os == Windows
 	key := func(target string) string {
 		k := path.Clean(strings.ReplaceAll(target, `\`, "/"))
 		if fold {
@@ -422,49 +578,32 @@ func (b *builder) checkNesting() {
 		}
 		return k
 	}
+	var folders []Call
+	for _, c := range calls {
+		if c.Kind == LinkCall {
+			folders = append(folders, c)
+		}
+	}
 	// rest keeps the case the target is written in, since it names a file under the outer source.
-	inside := func(target string) (Link, string, bool) {
-		for _, outer := range b.plan.Links {
+	inside := func(target string) (Call, string, bool) {
+		for _, outer := range folders {
 			if outerKey := key(outer.Target) + "/"; strings.HasPrefix(key(target), outerKey) {
 				names := strings.Split(path.Clean(strings.ReplaceAll(target, `\`, "/")), "/")
 				return outer, strings.Join(names[strings.Count(outerKey, "/"):], "/"), true
 			}
 		}
-		return Link{}, "", false
+		return Call{}, "", false
 	}
-	for _, link := range b.plan.Links {
-		if outer, rest, ok := inside(link.Target); ok && key(link.Source) != key(path.Join(outer.Source, rest)) {
-			d := b.declared["link "+link.Target]
-			b.once(d.problems, d.line, "%s: is inside %s, which links into the repo, so this link would be made in the repo; link the folder or the files in it, not both", link.Target, outer.Target)
+	for _, c := range calls {
+		outer, rest, ok := inside(c.Target)
+		switch {
+		case !ok:
+		case c.Kind == LinkCall && key(c.Source) != key(path.Join(outer.Source, rest)):
+			at(repo, list, c.At, "%s: is inside %s, which %s links into the repo, so this link would be made in the repo; link the folder or the files in it, not both", c.What(), outer.Target, outer.At.Short())
+		case c.Kind == FileCall:
+			at(repo, list, c.At, "%s: is inside %s, which %s links into the repo, so this file would be written into the repo", c.What(), outer.Target, outer.At.Short())
 		}
 	}
-	for _, t := range b.plan.Templates {
-		if outer, _, ok := inside(t.Target); ok {
-			d := b.declared["generate "+t.Target]
-			b.once(d.problems, d.line, "%s: is inside %s, which links into the repo, so this file would be written into the repo", t.Target, outer.Target)
-		}
-	}
-}
-
-// fromRepo turns a path into a slash path relative to the repo, following links as
-// Python's Path.resolve does. It is false for a path outside the repo.
-func (b *builder) fromRepo(path string) (string, bool) {
-	root := links.Canonical(b.repo)
-	rel, err := filepath.Rel(root, links.Canonical(path))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
-}
-
-func upsert[T any](list []T, item T, key func(T) string) []T {
-	for i, existing := range list {
-		if key(existing) == key(item) {
-			list[i] = item
-			return list
-		}
-	}
-	return append(list, item)
 }
 
 func isFile(path string) bool {

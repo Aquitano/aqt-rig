@@ -37,7 +37,7 @@ const gcLimit = MemoryLimit + MemoryLimit/4
 const PrintLimit = 1 << 20
 
 // ResultLimit is how much JSON rig.ts may evaluate to, a thousand times what a config needs, since
-// aqt-rig holds it in memory to write the lock file.
+// aqt-rig holds it in memory as the plan.
 const ResultLimit = 16 << 20
 
 type limitedWriter struct {

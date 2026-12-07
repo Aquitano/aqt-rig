@@ -1,5 +1,5 @@
-// Package apply makes a machine match the checkout as it is: install steps, links, skill links,
-// after-link steps, generated files, in that order.
+// Package apply makes a machine match the checkout as it is: the calls of the profile in the
+// order rig.ts made them, then the skill links.
 package apply
 
 import (
@@ -7,17 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
-	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
@@ -32,7 +31,7 @@ type Options struct {
 	Unattended bool
 	// ReplaceInTheWay replaces everything in the way without asking, as init does.
 	ReplaceInTheWay bool
-	// Overwrite names generated files, by output name or target, to replace with the template.
+	// Overwrite names generated files, by output name or target, that take the profile's version.
 	Overwrite []string
 }
 
@@ -67,29 +66,31 @@ type Env struct {
 	Prompter values.Prompter
 	Print    Printer
 	Now      func() time.Time
-	// BuildLock builds the repo's lock file without asking anything. An unattended run
-	// calls it when the lock file is not fresh; nil means it cannot build.
-	BuildLock func(ctx context.Context) error
+	// Build runs the repo's rig.ts, so that what it gives is the plan this process reads. An
+	// unattended run calls it first, since the checkout may have moved since the process began;
+	// nil leaves the plan as it is.
+	Build func(ctx context.Context)
 }
 
 // Report is how a run ended.
 type Report struct {
 	// Failed names the steps, files, links and skills that failed.
 	Failed []string
-	// HeldBack lists the uncommitted files that made an unattended run hold back.
+	// HeldBack lists the inputs, not what HEAD holds, that made an unattended run hold back.
 	HeldBack []string
 	// Waiting names the generated files that wait for values.
 	Waiting []string
+	// Kept names the generated files that keep values of their own: leaves or an edit of an app
+	// that differ from what the profile wants.
+	Kept []string
 	// InTheWay lists the absolute paths of links and generated files left in the way.
 	InTheWay []string
-	// Stale is why an unattended run held back on a lock file it could not build.
-	Stale string
 	// Saved is what the run saved as the last apply's result; nil when it saved none.
 	Saved *state.ApplyResult
 }
 
 // ErrUnknownFile is an --overwrite name that matches no generated file.
-var ErrUnknownFile = errors.New("no generated file has this name")
+var ErrUnknownFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
 
 type run struct {
 	ctx    context.Context
@@ -103,20 +104,52 @@ type run struct {
 	report  Report
 	changes state.Changes
 
-	plan      config.Plan
+	plan config.Plan
+	// values are read once, before the first call, when a call reads one; facts need no Varlock.
+	// known is what the calls resolve with, and verdicts how each call's conditions came out
+	// then, by its place in the plan.
 	values    values.Machine
+	facts     map[config.Fact]string
+	known     config.Known
+	verdicts  []verdict
 	overwrite map[string]bool
 	// replace are generated files' targets where someone agreed to replace what is in the way.
-	replace map[string]links.Found
-	runner  steps.Runner
-	// made are the links aqt-rig made, nil until the links phase ran. They replace the saved
-	// records only then, so a run that stops earlier keeps the records another run saved
-	// meanwhile.
-	made       *[]state.Link
-	linkFailed bool
+	replace map[string]links.Entry
+	// agreed are the values of files in the way that someone agreed to replace.
+	agreed []generated.Question
+	// replaceLinks are the paths of links the one question named where someone agreed to replace
+	// what is in the way. A yes covers no other path.
+	replaceLinks map[string]bool
+	runner       steps.Runner
+	// recorded are the saved link records apply may change.
+	recorded []state.Link
+	// settled are the targets whose file of the kind they had before was decided before the
+	// calls, and unsettled those whose record of that kind could not be settled.
+	settled, unsettled map[string]bool
+	// entries are the planned links by path, and linkResults what became of the links so far.
+	entries     map[string]links.Entry
+	linkResults []links.Result
+	// skillPaths are where skill links went when the one question was asked, and skillsAsked
+	// what was in the way of them then, which a yes covers.
+	skillPaths  map[string]bool
+	skillsAsked map[string]links.Entry
+	inPlace     int
+	// planned says the calls phase started, so the link records it leaves replace the saved ones.
+	planned bool
+	// installed are the steps whose undo apply may run, as this run leaves them.
+	installed []state.InstalledStep
+	// undoWaiting names the released steps whose undo an unattended run left for apply run by hand.
+	undoWaiting []string
+	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run, and an
+	// empty one for a step whose undo succeeded, whose hash goes.
+	unchanged map[string]string
 	// layout is where this run's skill links come from and go, nil until it planned them.
 	layout *state.SkillLayout
 }
+
+// reached runs at each point of a run where a link's record is saved or its real file moved, where
+// a run may be cut off; tests end the run there.
+var reached = func(engine.Point) {}
 
 // Run applies the checkout to the machine. An error means the run stopped before it finished,
 // or was interrupted, and is saved as the last apply's result; failures of single steps, files
@@ -125,7 +158,10 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	started := env.Now()
 	// A checkout whose real path is unknown is saved as none, so no status shows the changes.
 	checkout, _ := links.Real(env.Repo)
-	r := &run{ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Found{}}
+	r := &run{
+		ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Entry{},
+		unchanged: map[string]string{}, facts: values.Facts(env.Home, values.User(env.Getenv), env.OS),
+	}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
@@ -136,15 +172,16 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	result := &state.ApplyResult{
 		StartedAt: started, At: env.Now(), Unattended: opts.Unattended, Head: r.head, Repo: checkout, Changes: r.changes,
-		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay, Stale: r.report.Stale,
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay, UndoWaiting: r.undoWaiting,
 	}
 	if err != nil {
 		result.Error = err.Error()
 	}
 	save := func(st *state.State) {
 		st.Apply = result
-		if r.made != nil {
-			st.Links = *r.made
+		if r.planned {
+			st.Links = r.records()
+			r.putSteps(st)
 		}
 		if r.layout != nil {
 			st.Skills = r.layout
@@ -153,6 +190,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if saveErr := r.store.Update(save); saveErr != nil {
 		return r.report, errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
 	}
+	reached(engine.Based)
 	r.report.Saved = result
 	return r.report, err
 }
@@ -176,13 +214,16 @@ func (r *run) run() error {
 // prepare reads the plan and returns the phases to run. An unattended run that holds back runs
 // only the skill links.
 func (r *run) prepare() ([]func() error, error) {
-	if phases, held, err := r.buildLock(); err != nil || held {
-		return phases, err
+	if r.opts.Unattended && r.env.Build != nil {
+		r.env.Build(r.ctx)
+		if err := r.interrupted(); err != nil {
+			return nil, err
+		}
 	}
 	var plan config.Plan
 	var loadErr error
 	if r.env.Profile == "" {
-		// Sync leaves the profile to apply, which chooses it only after the lock file is built.
+		// Sync leaves the profile to apply, which chooses it only after rig.ts ran.
 		var choice config.Choice
 		choice, loadErr = config.ChooseProfile(r.env.Machine, r.env.Repo, r.env.OS)
 		r.env.Profile = choice.Profile
@@ -195,14 +236,18 @@ func (r *run) prepare() ([]func() error, error) {
 	case err != nil:
 		return nil, err
 	case len(held) > 0:
-		r.report.HeldBack = held
-		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", names.List(held)))
+		why := make([]string, len(held))
+		for i, d := range held {
+			r.report.HeldBack = append(r.report.HeldBack, d.File)
+			why[i] = fmt.Sprintf("%s %s", d.File, d.How)
+		}
+		r.print(Warn, "held", strings.Join(why, ", ")+"; skills only, the next run catches up")
 		return []func() error{r.skillsOnly}, nil
 	case loadErr != nil:
 		return nil, loadErr
 	}
 	r.plan = plan
-	if r.overwrite, err = overwriteNames(plan, r.opts.Overwrite); err != nil {
+	if r.overwrite, err = overwriteNames(plan, r.opts.Overwrite, r.env.Home); err != nil {
 		return nil, err
 	}
 	r.print(Info, "profile", fmt.Sprintf("%s on %s", plan.Profile, plan.OS))
@@ -210,68 +255,31 @@ func (r *run) prepare() ([]func() error, error) {
 	if r.opts.Unattended {
 		r.runner.Limits = steps.Unattended
 	}
-	return []func() error{r.install, r.link, r.afterLink, r.generate, r.ownSkills}, nil
+	return []func() error{r.callsPhase, r.skillLinks, r.ownSkills}, nil
 }
 
-func (r *run) install() error {
-	r.steps(state.InstallPhase, r.runner.Run(r.ctx, r.plan.Install, r.opts.DryRun))
-	return nil
+func (r *run) callsPhase() error {
+	r.planned = !r.opts.DryRun
+	return r.calls()
 }
 
-// link makes the config's links and the skill links as one phase, with one question for
-// everything in their way. The records of links at generated files' targets carry over to the
-// generate phase, which owns them. Skill links are never recorded.
-func (r *run) link() error {
-	recorded, carried := r.splitRecorded()
-	skillPlan := r.skillPlan()
-	wants := r.configWants()
-	if skillPlan != nil {
-		wants = append(wants, skillPlan.Wants(r.env.Home)...)
-	}
-	entries := r.planLinks(wants, true, recorded)
-	generatedInTheWay := generated.InTheWayOf(generated.Env{Repo: r.env.Repo, Home: r.env.Home, Recorded: r.before.LinkPaths()}, generated.Files(r.plan))
-	replace := r.replaceInTheWay(append(links.InTheWayOf(entries), generatedInTheWay...))
-	if err := r.interrupted(); err != nil {
-		return err
-	}
-	if replace {
-		for _, e := range generatedInTheWay {
-			r.replace[e.Path] = e.Found
-		}
-	}
-	files, skillLinks := splitSkills(r.executeLinks(entries, replace), skillPlan)
-	made := append(links.Made(files, recorded), carried...)
-	r.made = &made
-	r.reportLinks(files)
-	r.reportSkills(skillPlan, skillLinks)
-	return nil
-}
-
-func (r *run) afterLink() error {
-	if r.linkFailed {
-		r.print(Warn, "after", "after-link steps skipped, linking failed")
+// skillLinks links the skills after the calls, since a step may install a command a skill
+// requires. A yes covers only what was in the way when the one question was asked.
+func (r *run) skillLinks() error {
+	plan := r.skillPlan()
+	if plan == nil {
 		return nil
 	}
-	r.steps(state.AfterLinkPhase, r.runner.Run(r.ctx, r.plan.AfterLink, r.opts.DryRun))
-	return nil
-}
-
-// generate reads the values and writes the generated files to their targets. A recorded link
-// a file replaced, such as one into the old out/ folder, leaves the records.
-func (r *run) generate() error {
-	if err := r.readValues(); err != nil {
-		return err
+	var asked, others []links.Entry
+	for _, e := range r.planLinks(plan.Wants(r.env.Home), nil) {
+		if found, ok := r.skillsAsked[e.Path]; ok && found.Found == e.Found && r.replaceLinks[e.Path] {
+			asked = append(asked, e.AskedAs(found))
+		} else {
+			others = append(others, e)
+		}
 	}
-	if err := r.interrupted(); err != nil {
-		return err
-	}
-	r.generated()
-	targets := r.generatedPaths()
-	made := slices.DeleteFunc(slices.Clone(*r.made), func(link state.Link) bool {
-		_, isLink := links.Target(link.Path)
-		return targets[filepath.Clean(link.Path)] && !isLink
-	})
-	r.made = &made
+	results := slices.Concat(r.executeLinks(asked, true), r.executeLinks(others, false))
+	r.reportSkills(plan, skillLinks(results, plan))
 	return nil
 }
 
@@ -281,7 +289,7 @@ func (r *run) skillsOnly() error {
 	if skillPlan == nil {
 		return nil
 	}
-	_, skillLinks := splitSkills(r.executeLinks(r.planLinks(skillPlan.Wants(r.env.Home), false, nil), false), skillPlan)
+	skillLinks := skillLinks(r.executeLinks(r.planLinks(skillPlan.Wants(r.env.Home), nil), false), skillPlan)
 	r.reportSkills(skillPlan, skillLinks)
 	return nil
 }
@@ -291,23 +299,10 @@ func (r *run) ownSkills() error {
 	return nil
 }
 
-// splitRecorded parts the recorded links into those at generated files' targets and the rest.
-func (r *run) splitRecorded() (rest, generated []state.Link) {
-	targets := r.generatedPaths()
-	for _, link := range r.before.Links {
-		if targets[filepath.Clean(link.Path)] {
-			generated = append(generated, link)
-		} else {
-			rest = append(rest, link)
-		}
-	}
-	return rest, generated
-}
-
 func (r *run) generatedPaths() map[string]bool {
 	paths := map[string]bool{}
-	for _, file := range generated.Files(r.plan) {
-		paths[filepath.Clean(config.ExpandHome(file.Target, r.env.Home))] = true
+	for _, c := range r.plan.Of(config.FileCall) {
+		paths[filepath.Clean(config.ExpandHome(c.Target, r.env.Home))] = true
 	}
 	return paths
 }
@@ -320,65 +315,40 @@ func (r *run) interrupted() error {
 	return nil
 }
 
-// heldBack decides whether an unattended run holds back: a file it reads, the schema and the
-// shared values included, or the config file that did not load, has uncommitted changes.
-func (r *run) heldBack(plan config.Plan, loadErr error) ([]string, error) {
+// heldBack decides whether an unattended run holds back: a file it reads, the schema included,
+// or the config file that did not load, is not what HEAD holds at its path. It returns each such
+// file once with how it departs.
+func (r *run) heldBack(plan config.Plan, loadErr error) ([]git.Departed, error) {
 	if !r.opts.Unattended {
 		return nil, nil
 	}
-	uncommitted, err := git.Uncommitted(r.ctx, r.env.Repo)
-	if err != nil {
-		return nil, err
-	}
-	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema, config.MachinesFile}, config.LockInputs(r.env.Repo))
+	inputs := slices.Concat(plan.Inputs, []string{secrets.Schema, config.MachinesFile})
 	var configErr *config.Error
 	if errors.As(loadErr, &configErr) {
 		inputs = append(inputs, configErr.Path)
 	}
-	var held []string
-	for _, input := range inputs {
-		if uncommitted[input] && !slices.Contains(held, input) {
-			held = append(held, input)
+	departed, err := git.Repo{Dir: r.env.Repo}.Departures(r.ctx, inputs)
+	if err != nil {
+		return nil, err
+	}
+	var held []git.Departed
+	for _, d := range departed {
+		if !slices.ContainsFunc(held, func(h git.Departed) bool { return h.File == d.File }) {
+			held = append(held, d)
 		}
 	}
 	return held, nil
 }
 
-// readValues loads the values after the after-link steps, which may install Varlock and SOPS,
-// and at a terminal asks for the missing ones and loads again.
-func (r *run) readValues() error {
-	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ}
-	user := values.User(r.env.Getenv)
-	loaded, err := values.Load(r.ctx, tools, r.plan, user)
-	if err != nil {
-		return err
-	}
-	missing := loaded.Missing(generated.Files(r.plan))
-	if len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil {
-		r.print(Info, "values", "this machine needs "+names.List(missing))
-		if err := loaded.Ask(r.ctx, tools, missing, r.env.Prompter, r.env.Stdout); err != nil {
-			return err
-		}
-		if loaded, err = values.Load(r.ctx, tools, r.plan, user); err != nil {
-			return err
-		}
-	}
-	for _, problem := range loaded.Problems {
-		r.print(Warn, "values", problem)
-	}
-	r.values = loaded
-	return nil
-}
-
-func overwriteNames(plan config.Plan, names []string) (map[string]bool, error) {
+func overwriteNames(plan config.Plan, names []string, home string) (map[string]bool, error) {
 	files := generated.Files(plan)
 	chosen := map[string]bool{}
 	for _, name := range names {
-		i := slices.IndexFunc(files, func(f generated.File) bool { return f.Name == name || f.Target == name })
-		if i < 0 {
+		file, ok := generated.Find(files, name, home)
+		if !ok {
 			return nil, fmt.Errorf("--overwrite %s: %w", name, ErrUnknownFile)
 		}
-		chosen[files[i].Name] = true
+		chosen[file.Target] = true
 	}
 	return chosen, nil
 }
@@ -389,94 +359,4 @@ func (r *run) print(level Level, label, text string) {
 
 func (r *run) fail(name string) {
 	r.report.Failed = append(r.report.Failed, name)
-}
-
-// buildLock builds the lock file when an unattended run finds it not fresh while
-// rig.yaml, rig.ts and the files it lists are committed. When the build fails, the run holds
-// back: it links skills from a stale lock file, and nothing from a missing or edited one, which
-// says nothing about skills.
-func (r *run) buildLock() (phases []func() error, held bool, err error) {
-	if _, err := config.LoadRig(r.env.Repo); !r.opts.Unattended || err != nil {
-		return nil, false, nil //nolint:nilerr // The plan reports a rig.yaml that does not load.
-	}
-	status, err := config.CheckLock(r.env.Repo)
-	if err != nil {
-		return nil, false, nil //nolint:nilerr // As above, for a lock file that cannot be read.
-	}
-	notCommitted, err := git.Repo{Dir: r.env.Repo}.NotCommitted(r.ctx, slices.Concat([]string{"rig.yaml", config.EntryFile}, status.Files))
-	if err != nil {
-		return nil, false, err
-	}
-	if len(notCommitted) > 0 {
-		return r.holdForInputs(status, notCommitted)
-	}
-	path := config.LockFile
-	if status.State == config.LockFresh {
-		return r.holdUnlessHead(path, status)
-	}
-	failure := "this run has no way to build it"
-	if r.env.BuildLock != nil {
-		r.print(Info, "build", fmt.Sprintf("%s is %s (%s); building it from %s", path, status.State, status.Why, config.EntryFile))
-		if err = r.env.BuildLock(r.ctx); err == nil {
-			r.print(OK, "built", path+" from "+config.EntryFile)
-			built, err := config.CheckLock(r.env.Repo)
-			if err != nil {
-				return nil, false, err
-			}
-			return r.holdUnlessHead(path, built)
-		}
-		if r.ctx.Err() != nil {
-			return nil, false, r.interrupted()
-		}
-		failure = strings.Join(strings.Fields(err.Error()), " ")
-	}
-	why := fmt.Sprintf("%s is %s and could not be built here: %s", path, status.State, failure)
-	r.report.HeldBack, r.report.Stale = []string{path}, why
-	if status.State != config.LockStale {
-		r.print(Warn, "held", why+"; skills wait too, since the lock file says which agent gets which")
-		return nil, true, nil
-	}
-	r.print(Warn, "held", why+"; skills only")
-	return []func() error{r.skillsOnly}, true, nil
-}
-
-// holdUnlessHead holds an unattended run back unless the lock file was built from exactly
-// the files of the commit the run started on: each byte string it records equals that commit's
-// blob for the path, and rig.yaml, which the run reads again, equals the commit's. Git's status
-// cannot decide this, since a file marked assume-unchanged or one that is ignored does not show
-// in it, and a checkout that moved during the build is held back as well.
-func (r *run) holdUnlessHead(lockPath string, lock config.LockStatus) (phases []func() error, held bool, err error) {
-	data, err := os.ReadFile(filepath.Join(r.env.Repo, filepath.FromSlash(lockPath)))
-	if err != nil {
-		return nil, false, err
-	}
-	inputs := config.LockInputsOf(data)
-	head := map[string][]byte{}
-	if r.head != "" {
-		if head, err = (git.Repo{Dir: r.env.Repo}).ReadFilesAt(r.ctx, r.head, append(slices.Clone(inputs), "rig.yaml")); err != nil {
-			return nil, false, err
-		}
-	}
-	differ := config.LockDiffers(data, head)
-	rigYAML, err := os.ReadFile(filepath.Join(r.env.Repo, "rig.yaml"))
-	if err != nil || !config.SameText(rigYAML, head["rig.yaml"]) {
-		differ = append(differ, "rig.yaml")
-	}
-	return r.holdForInputs(lock, differ)
-}
-
-// holdForInputs holds an unattended run back on the inputs of the lock file that are not
-// HEAD's, since only what is committed may build and apply. Skills still link from a lock file
-// that says which agent gets which.
-func (r *run) holdForInputs(lock config.LockStatus, differ []string) (phases []func() error, held bool, err error) {
-	if len(differ) == 0 {
-		return nil, false, nil
-	}
-	r.report.HeldBack = differ
-	if lock.State != config.LockFresh && lock.State != config.LockStale {
-		r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills wait too, since the lock file says which agent gets which", names.List(differ)))
-		return nil, true, nil
-	}
-	r.print(Warn, "held", fmt.Sprintf("uncommitted changes in %s; skills only, the next run catches up", names.List(differ)))
-	return []func() error{r.skillsOnly}, true, nil
 }

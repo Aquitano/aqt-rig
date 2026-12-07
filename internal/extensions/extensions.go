@@ -66,7 +66,7 @@ func Install(ctx context.Context, store state.Store, repo string) error {
 	if err != nil {
 		return err
 	}
-	if st.Extensions != nil && st.Extensions.Commit == head && helperIsCurrent(filepath.Join(Dir(store), st.Extensions.Folder)) {
+	if st.Extensions != nil && st.Extensions.Commit == head && helperIsCurrent(ctx, filepath.Join(Dir(store), st.Extensions.Folder)) {
 		return nil
 	}
 	data, committed, err := r.Show(ctx, head, "rig.yaml")
@@ -145,12 +145,12 @@ func readFailed(repo string, err error) error {
 
 // helperIsCurrent says whether the install in dir holds the helper this aqt-rig writes, so a new
 // aqt-rig installs its own helper again.
-func helperIsCurrent(dir string) bool {
+func helperIsCurrent(ctx context.Context, dir string) bool {
 	installed, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rigts.HelperFile)))
 	if err != nil {
 		return false
 	}
-	fresh, err := rigts.Helper(dir)
+	fresh, err := rigts.Helper(ctx, dir)
 	return err == nil && string(installed) == fresh
 }
 
@@ -173,7 +173,7 @@ func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntr
 	if err := r.WriteFiles(ctx, head, entries, temp); err != nil {
 		return "", err
 	}
-	helper, err := rigts.Helper(temp)
+	helper, err := rigts.Helper(ctx, temp)
 	if err != nil {
 		return "", err
 	}

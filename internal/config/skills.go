@@ -1,9 +1,6 @@
 package config
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -18,8 +15,6 @@ import (
 const (
 	// DefaultSkillSource is where the shared skills live when the skills block names no source.
 	DefaultSkillSource = "common/agents/skills"
-	// LegacySkillProfiles held the skill settings before the skills block; it is not read.
-	LegacySkillProfiles = "common/agents/skill-profiles.json"
 )
 
 // Skills is the config's skills block: where the shared skills are, which agent gets which,
@@ -39,38 +34,58 @@ type Skills struct {
 type SkillAgent struct {
 	Name string
 	// Dir is the agent's skills folder as written, under ~/.
-	Dir     string
-	Exclude []string
+	Dir string
+	// Only and Exclude are glob patterns of skill names.
+	Only, Exclude []string
 
 	line int
+}
+
+// SkillFolder is the skills folder an agent reads, as written under ~/: the one aqt-rig knows for
+// claude, codex and opencode, else ~/.<agent>/skills.
+func SkillFolder(agent string) string {
+	switch agent {
+	case "codex":
+		return "~/.agents/skills"
+	case "opencode":
+		return "~/.config/opencode/skills"
+	}
+	return "~/." + agent + "/skills"
 }
 
 // Path is the agent's skills folder in the home folder.
 func (a SkillAgent) Path(home string) string { return ExpandHome(a.Dir, home) }
 
-// LoadSkills reads the skills block. Unlike LoadProfiles it does not fail on a stale lock file,
-// so a run that holds back still links skills from the last build.
+// Gets says whether the agent gets a skill: when only is empty or matches it, and exclude does not.
+func (a SkillAgent) Gets(skill string) bool {
+	return (len(a.Only) == 0 || matchesAny(skill, a.Only)) && !matchesAny(skill, a.Exclude)
+}
+
+func matchesAny(skill string, patterns []string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		ok, _ := path.Match(pattern, skill)
+		return ok
+	})
+}
+
+// LoadSkills reads the skills block. Unlike LoadProfiles it does not fail on a problem of a
+// profile, so a run that holds back still links skills.
 func LoadSkills(repo string) (Skills, error) {
 	var ignored Errors
 	profiles := readProfiles(repo, tree{repo: repo}, &ignored)
 	var list Errors
 	for _, e := range ignored {
-		lockProblem := e.Path == filepath.Join(repo, filepath.FromSlash(LockFile)) && !strings.HasPrefix(e.Message, "is stale")
-		if lockProblem || e.Path == filepath.Join(repo, rigFile) || slices.Contains(profiles.skillProblems, e) {
+		if !profiles.built || e.Path == filepath.Join(repo, rigFile) || slices.Contains(profiles.skillProblems, e) {
 			list = append(list, e)
 		}
 	}
-	list = append(list, profiles.leftover...)
 	if len(list) > 0 {
 		return Skills{}, list.InRepo(repo)
 	}
 	return profiles.Skills, nil
 }
 
-var skillKeys = []string{"source", "agents", "requires"}
-
-// readSkills reads the skills block, and reports a leftover skill-profiles.json, whose content
-// belongs in it now.
+// readSkills reads the skills block.
 func readSkills(files tree, p problems, node *yaml.Node, rig Rig) (Skills, Errors) {
 	repo := files.repo
 	var list Errors
@@ -79,8 +94,8 @@ func readSkills(files tree, p problems, node *yaml.Node, rig Rig) (Skills, Error
 	m := p.mapping(node, "agents", "requires")
 	for _, e := range p.in("agents").pairs(m["agents"]) {
 		ap := p.in("agents").in(e.key)
-		fields := ap.mapping(e.value, "dir", "exclude")
-		agent := SkillAgent{Name: e.key, Dir: "~/." + e.key + "/skills", line: e.keyNode.Line}
+		fields := ap.mapping(e.value, "dir", "only", "exclude")
+		agent := SkillAgent{Name: e.key, Dir: SkillFolder(e.key), line: e.keyNode.Line}
 		if dir, ok := ap.in("dir").text(fields["dir"]); ok {
 			if cleaned := path.Clean(dir); !strings.HasPrefix(dir, "~/") || !strings.HasPrefix(cleaned, "~/") || strings.Contains(cleaned, "..") {
 				ap.in("dir").add(fields["dir"], "%s is not in the home folder; write it as ~/...", dir)
@@ -88,13 +103,8 @@ func readSkills(files tree, p problems, node *yaml.Node, rig Rig) (Skills, Error
 				agent.Dir = dir
 			}
 		}
-		for _, item := range ap.in("exclude").items(fields["exclude"]) {
-			if _, err := path.Match(item.text, ""); err != nil {
-				ap.in("exclude").add(item.node, "%s is not a glob pattern: %v", item.text, err)
-				continue
-			}
-			agent.Exclude = append(agent.Exclude, item.text)
-		}
+		agent.Only = patterns(ap.in("only"), fields["only"])
+		agent.Exclude = patterns(ap.in("exclude"), fields["exclude"])
 		skills.Agents = append(skills.Agents, agent)
 	}
 	slices.SortFunc(skills.Agents, func(a, b SkillAgent) int { return strings.Compare(a.Name, b.Name) })
@@ -114,29 +124,17 @@ func readSkills(files tree, p problems, node *yaml.Node, rig Rig) (Skills, Error
 	return skills, list
 }
 
-// legacy reports a skill-profiles.json with the keys it holds, which belong in skills now.
-func legacy(repo string, list *Errors) {
-	file := filepath.Join(repo, filepath.FromSlash(LegacySkillProfiles))
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(data, &keys)
-	var agents []string
-	for _, key := range slices.Sorted(maps.Keys(keys)) {
-		if key != "requires" {
-			agents = append(agents, key)
+// patterns reads a list of glob patterns of skill names, and reports a malformed one.
+func patterns(p problems, node *yaml.Node) []string {
+	var list []string
+	for _, item := range p.items(node) {
+		if _, err := path.Match(item.text, ""); err != nil {
+			p.add(item.node, "%s is not a glob pattern: %v", item.text, err)
+			continue
 		}
+		list = append(list, item.text)
 	}
-	if _, ok := keys["requires"]; ok {
-		agents = append(agents, "requires")
-	}
-	what := "its content"
-	if len(agents) > 0 {
-		what = "agents and requires (" + strings.Join(agents, ", ") + ")"
-	}
-	*list = append(*list, &Error{Path: file, Message: fmt.Sprintf("is not read any more; move %s into skills in %s and remove the file", what, EntryFile)})
+	return list
 }
 
 // SkillNames lists the skills in a folder: the folders in it that hold a regular SKILL.md.
@@ -160,7 +158,7 @@ func checkSkills(skills Skills, plans map[string]Plan, list *Errors) {
 	p := problems{path: skills.file, prefix: "skills: ", list: list}
 	for _, agent := range skills.Agents {
 		for _, name := range slices.Sorted(maps.Keys(plans)) {
-			if slices.ContainsFunc(plans[name].Links, func(l Link) bool { return path.Clean(l.Target) == path.Clean(agent.Dir) }) {
+			if slices.ContainsFunc(plans[name].Of(LinkCall), func(l Call) bool { return path.Clean(l.Target) == path.Clean(agent.Dir) }) {
 				p.at(agent.line, "agents: %s: %s is also linked by profile %s; drop one of them", agent.Name, agent.Dir, name)
 				break
 			}

@@ -20,11 +20,10 @@ func withLabProfile(f *fixture) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	registry := map[string]any{"REGISTRY": "registry.example.test"}
 	f.setModule(rigtest.Module{Dir: "lab", Link: rigtest.Paths{{"~/.labrc", "labrc"}, {"~/.toolrc", "toolrc"}}})
 	f.setProfiles(map[string]rigtest.Profile{
-		"main": {OS: system, Use: []string{"base"}, Vars: registry},
-		"lab":  {OS: system, Use: []string{"base", "lab"}, Vars: registry},
+		"main": {OS: system, Use: []string{"base"}},
+		"lab":  {OS: system, Use: []string{"base", "lab"}},
 	}, map[config.OS]string{system: "main"})
 	f.write(f.repo, "lab/labrc", "lab\n")
 	f.write(f.repo, "lab/toolrc", "tool\n")

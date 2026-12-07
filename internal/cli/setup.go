@@ -75,6 +75,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			branch, _ := git.Repo{Dir: m.repo}.Branch(ctx)
+			g.result = setupResult{m.repo, branch, m.profile, remembered.ID}
 			if !noTimer {
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
@@ -94,14 +96,22 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.tokenFile, "report-token-file", "", "a file whose token the report sends, copied to report.token (default: the token there)")
-	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+	cmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		var missing *pflag.ValueRequiredError
 		if !errors.As(err, &missing) || missing.GetFlag().Name != "profile" {
 			return err
 		}
-		return g.profileNeedsName(sys)
+		return g.profileNeedsName(cmd.Context(), sys)
 	})
 	return cmd
+}
+
+// setupResult is the checkout new or init made, and what init chose for this machine.
+type setupResult struct {
+	Repo    string `json:"repo"`
+	Branch  string `json:"branch"`
+	Profile string `json:"profile,omitempty"`
+	ID      string `json:"id,omitempty"`
 }
 
 // initUsage refuses flags init cannot work with, before it changes anything, and returns how it
@@ -182,13 +192,16 @@ func (f fleetFlags) save(sys *System, p printer) (config.Machine, error) {
 
 // profileNeedsName is the error of --profile without a name. It lists the profiles of the repo
 // init works on without a URL, unless that repo cannot be found or read.
-func (g *globals) profileNeedsName(sys *System) error {
+func (g *globals) profileNeedsName(ctx context.Context, sys *System) error {
 	// pflag stops before --home is applied.
 	if err := g.applyHome(sys); err != nil {
 		return fail(ExitFailed, err)
 	}
 	repo, _, err := g.repoPath(sys)
 	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	if err := runRig(ctx, sys, repo, false); err != nil {
 		return fail(ExitFailed, err)
 	}
 	profiles, err := config.LoadProfiles(repo)
@@ -269,7 +282,8 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
 		return apply.Report{}, err
 	}
-	if _, err := rebuild(ctx, sys, p, m.repo, true); err != nil {
+	prepareClone(ctx, p, m.repo)
+	if err := runRig(ctx, sys, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
 	var assigned bool
@@ -296,12 +310,8 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 		return apply.Report{}, err
 	}
 	p.line(apply.OK, "machine", fmt.Sprintf("profile %s%s, repo %s%s", m.profile, pick(assigned, " as "+config.MachinesFile+" assigns", ""), m.repo, pick(changed, "", ", unchanged")))
-	managed, err := prepareTools(ctx, sys, p, m.repo, saved.ExtensionsOff, install)
-	if err != nil {
+	if err := prepareTools(ctx, sys, p, m.repo, saved.ExtensionsOff, install); err != nil {
 		return apply.Report{}, err
-	}
-	if managed {
-		p.line(apply.Info, "secrets", "scheduled 1Password access is checked when the timer runs; see sync.log")
 	}
 	return runApply(ctx, sys, *m, p, apply.Options{ReplaceInTheWay: true})
 }
@@ -431,6 +441,9 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
 				}
+				if job, err := scheduledFor(sys, m); err == nil && g.json {
+					g.result = status.TimerOf(ctx, job)
+				}
 				return nil
 			}
 			s, err := scheduler(sys, machine{os: system})
@@ -442,6 +455,9 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p.line(apply.OK, "timer", cmp.Or(s.Job(), "the job of this home")+" "+pick(changed, "removed", "was not scheduled"))
+			if g.json {
+				g.result = status.TimerOf(ctx, scheduledJob{Scheduler: s})
+			}
 			return nil
 		},
 	}
@@ -482,15 +498,11 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			case err != nil:
 				return fail(ExitFailed, err)
 			}
-			var failed []string
-			for _, manager := range result.Managers {
-				if manager.Outcome == state.UpgradeFailed {
-					failed = append(failed, manager.Manager)
-				}
-			}
+			upgraded := status.UpgradeOf(result)
+			g.result = upgraded
 			switch {
-			case len(failed) > 0:
-				p.line(apply.Fail, "failed", joinNames(failed))
+			case len(upgraded.Failed) > 0:
+				p.line(apply.Fail, "failed", joinNames(upgraded.Failed))
 				return fail(ExitFailed, errQuiet)
 			case dryRun:
 				p.line(apply.OK, "done", "dry run, nothing changed")

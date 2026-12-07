@@ -7,13 +7,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
 
-// MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is part
-// of neither rig.ts nor the lock file.
+// MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is no part
+// of what rig.ts builds.
 const MachinesFile = "machines.yaml"
 
 // ErrUnknownProfile is a profile a machine should use that the repo does not declare.
@@ -27,7 +26,6 @@ type ProfileSource string
 const (
 	ProfileAssigned   ProfileSource = "assigned"
 	ProfileRemembered ProfileSource = "remembered"
-	ProfileLegacy     ProfileSource = "legacy"
 	ProfileDefault    ProfileSource = "default"
 	// ProfileNone is no profile, since none could be chosen.
 	ProfileNone ProfileSource = ""
@@ -115,8 +113,7 @@ func checkAssignments(repo string, assignments []assignment, profiles Profiles, 
 }
 
 // ChooseProfile picks, first match wins: the profile machines.yaml assigns the machine's id, the
-// one machine.yaml remembers, the one the Python installer remembered in profile.local, and
-// rig.yaml's default for os. Only a machines.yaml that does not parse and the entry for the id can
+// one machine.yaml remembers, and rig.yaml's default for os. Only a machines.yaml that does not parse and the entry for the id can
 // stop it, since a bad entry for another machine is not this machine's. An assigned profile the
 // repo does not declare is an error that wraps ErrUnknownProfile, never a reason to fall back.
 func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
@@ -143,13 +140,6 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 	}
 	if machine.Profile != "" {
 		return Choice{machine.Profile, ProfileRemembered}, nil
-	}
-	data, err := readIfExists(filepath.Join(repo, "profile.local"))
-	if err != nil {
-		return Choice{}, err
-	}
-	if remembered := strings.TrimSpace(data); remembered != "" {
-		return Choice{remembered, ProfileLegacy}, nil
 	}
 	profiles, err := LoadProfiles(repo)
 	if err != nil {

@@ -12,11 +12,17 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
 // agentsOf names the agents a new repo links skills into, with their folders as written.
 func agentsOf(t *testing.T, dir string) []string {
 	t.Helper()
+	built, err := rigts.Runtime{Home: t.TempDir()}.Evaluate(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(config.UsePlan(dir, built))
 	skills, err := config.LoadSkills(dir)
 	if err != nil {
 		t.Fatalf("skills: %v", err)
@@ -46,22 +52,16 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("rig.yaml:\n%s", rig)
 			}
 		}},
-		{"no shared secrets", []string{"--secrets", "none"}, func(t *testing.T, dir string) {
+		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
-			if schema := mustRead(t, filepath.Join(dir, ".env.schema")); strings.Contains(schema, "@setValuesBulk") {
-				t.Errorf(".env.schema:\n%s", schema)
-			}
-		}},
-		{"agents", []string{"--agents", "codex,opencode,claude"}, func(t *testing.T, dir string) {
-			t.Helper()
-			want := []string{"claude=~/.claude/skills", "codex=~/.codex/skills", "opencode=~/.config/opencode/skills"}
-			if got := agentsOf(t, dir); !slices.Equal(got, want) {
+			want := []string{"codex=~/.agents/skills", "opencode=~/.config/opencode/skills"}
+			if got := agentsOf(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "agents: { codex: {}, opencode: {} } }") {
 				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.ts")))
 			}
 		}},
 		{"no agent", []string{"--agents="}, func(t *testing.T, dir string) {
 			t.Helper()
-			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "    agents: {},\n") {
+			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "agents: {} }") {
 				t.Errorf("agents %v", got)
 			}
 		}},
@@ -71,7 +71,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 			steps := []string{
 				"AQT_RIG_REPO: ${{ github.workspace }}", "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
 				"uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9", "releases/download/v1.2.3", `curl -fsSL "$url/checksums.txt" | grep ' aqt-rig_1.2.3_linux_amd64.tar.gz$' | sha256sum -c -`,
-				"run: aqt-rig validate", "run: aqt-rig build\n", "run: mise exec -- tsc --noEmit",
+				"run: aqt-rig validate\n", "run: mise exec -- tsc --noEmit",
 			}
 			at := 0
 			for _, step := range steps {
@@ -95,7 +95,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 // new builds the rig.ts it writes for the chosen agents, for every set of agents.
 func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 	f := setup(t)
-	names := []string{"claude", "agents", "opencode", "codex"}
+	names := []string{"claude", "codex", "opencode"}
 	for set := range 1 << len(names) {
 		var agents []string
 		for i, name := range names {
@@ -154,7 +154,7 @@ func TestNewKeepsTheCoreFSMonitorOfTheGitTemplateAndNeverAsksIt(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
 	dir := filepath.Join(f.home, "config")
 
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	out, err := exec.Command("git", "-C", dir, "config", "--local", "--get", "core.fsmonitor").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != monitor {
 		t.Errorf("the new repo's core.fsmonitor is %q, %v; the template's is %q", got, err, monitor)
@@ -169,13 +169,13 @@ func TestNewListsItsOwnFilesWhateverRepoTheEnvironmentNames(t *testing.T) {
 	f := setup(t)
 	other := t.TempDir()
 	f.git(other, "init", "-q")
-	f.write(other, ".git/info/exclude", "base/\n")
+	f.write(other, ".git/info/exclude", ".rig/\n")
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	dir := filepath.Join(f.home, "config")
 
-	f.expect(0, "new", dir, "--secrets", "none")
-	if _, err := os.Stat(filepath.Join(dir, ".rig", "types", "base", "$rig.ts")); err != nil {
-		t.Errorf("new left out the types of base, which the other repo's info/exclude hides: %v", err)
+	f.expect(0, "new", dir)
+	if _, err := os.Stat(filepath.Join(dir, ".rig", "aqt-rig.ts")); err != nil {
+		t.Errorf("new left out the types, which the other repo's info/exclude hides: %v", err)
 	}
 }
 

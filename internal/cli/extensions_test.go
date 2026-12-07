@@ -48,7 +48,7 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 		t.Skipf("the tool path finds %s before the Node of PATH, and it does not run .ts files; remove it or update it", first)
 	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}
@@ -142,7 +142,7 @@ func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
 	f.git(dir, "checkout", "-q", "-b", "wip")
 	f.expect(3, "--repo", dir, "sync")
 	f.git(dir, "checkout", "-q", "main")
-	f.write(dir, "rig.ts", strings.Replace(mustRead(t, filepath.Join(dir, "rig.ts")), `os: "linux"`, `os: "bsd"`, 1))
+	f.write(dir, "rig.ts", strings.Replace(mustRead(t, filepath.Join(dir, "rig.ts")), `profile("linux"`, `profile("bsd"`, 1))
 	f.git(dir, "commit", "-qam", "break the config")
 	f.expect(1, "--repo", dir, "sync")
 	if got, want := f.events(), "sync ok\nsync blocked not-on-branch\nsync error config-invalid\n"; got != want {

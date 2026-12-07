@@ -1,0 +1,8 @@
+# Written by hand and linked from the repo, so an edit here is an edit of the repo. aqt-rig writes
+# this machine's own settings into the file below, whole.
+[include]
+	path = ~/.config/git/machine.gitconfig
+[init]
+	defaultBranch = main
+[pull]
+	rebase = true

@@ -74,7 +74,7 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 			failed(err)
 		}
 	}
-	env, err := statusEnv(sys, repo, remembered, false)
+	env, err := statusEnv(ctx, sys, repo, remembered)
 	if err != nil {
 		failed(err)
 		return

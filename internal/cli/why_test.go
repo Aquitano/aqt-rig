@@ -1,0 +1,181 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// whyRepo is the fixture with base/rig.ts calling a link, a step that checks it, and a file that
+// holds only where MODE is "x".
+func whyRepo(t *testing.T) *fixture {
+	t.Helper()
+	f := setup(t)
+	f.write(f.repo, "base/toolrc", "tool\n")
+	f.write(f.repo, "base/rig.ts", `import { exists, shell, vars, type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.link("~/.toolrc", "base/toolrc");
+  m.step("tool", { check: exists("~/.toolrc"), run: shell`+"`true`"+` });
+  m.when(vars.MODE.is("x"), () => {
+    m.text("~/.other", "x");
+  });
+}
+`)
+	return f
+}
+
+func TestWhyNamesTheLineOfEachCallForAPath(t *testing.T) {
+	f := whyRepo(t)
+	want := "link ~/.toolrc\n  at      base/rig.ts:4:9\n  via     rig.ts:8:9\n  source  base/toolrc\n" +
+		"step tool\n  at      base/rig.ts:5:9\n  via     rig.ts:8:9\n"
+	for _, path := range []string{"~/.toolrc", filepath.Join(f.home, ".toolrc")} {
+		if out := f.expect(0, "--repo", f.repo, "why", path); !strings.HasSuffix(out, want) {
+			t.Errorf("why %s:\n%s\nwant it to end in:\n%s", path, out, want)
+		}
+	}
+	if out := f.expect(0, "--repo", f.repo, "why", "~/.other"); !strings.Contains(out, "  when    vars.MODE.is(\"x\")\n") {
+		t.Errorf("why of a file under m.when:\n%s", out)
+	}
+}
+
+func TestWhyOfAPathNothingDeclaresExitsOne(t *testing.T) {
+	f := whyRepo(t)
+	f.expect(1, "--repo", f.repo, "why", "~/.toolr")
+	if !strings.Contains(f.err.String(), "~/.toolr: no call of profile main declares it; did you mean ~/.toolrc?") {
+		t.Errorf("stderr:\n%s", f.err.String())
+	}
+}
+
+// --json says where each leaf of a file comes from, and never shows a secret's value.
+func TestWhyJSONSaysWhereEachLeafComesFrom(t *testing.T) {
+	f := whyRepo(t)
+	needVarlock(t)
+	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nGIT_EMAIL=\nNPM_AUTH_TOKEN=\n")
+	f.write(f.repo, ".env.local", "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=s3cr3t-value\n")
+	f.write(f.repo, "base/rig.ts", `import { secret, vars, type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.json("~/.npm.json", { model: "opus", email: vars.GIT_EMAIL, token: secret.NPM_AUTH_TOKEN, user: m.user });
+}
+`)
+	out := f.expect(0, "--repo", f.repo, "why", "--json", "~/.npm.json")
+	if strings.Contains(out, "s3cr3t-value") {
+		t.Fatalf("why showed a secret:\n%s", out)
+	}
+	var report struct {
+		Path     string `json:"path"`
+		Profile  string `json:"profile"`
+		Declared []struct {
+			ID     string `json:"id"`
+			At     string `json:"at"`
+			Leaves []struct {
+				Key       string `json:"key"`
+				Source    string `json:"source"`
+				Name      string `json:"name"`
+				Value     any    `json:"value"`
+				Available bool   `json:"available"`
+			} `json:"leaves"`
+		} `json:"declared"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Path != "~/.npm.json" || report.Profile != "main" || len(report.Declared) != 1 {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	var got []string
+	for _, leaf := range report.Declared[0].Leaves {
+		got = append(got, strings.Join([]string{leaf.Key, leaf.Source, leaf.Name, toText(leaf.Value), boolText(leaf.Available)}, " "))
+	}
+	want := []string{
+		"model literal  opus yes",
+		"email var GIT_EMAIL me@example.test yes",
+		"token secret NPM_AUTH_TOKEN  yes",
+		"user fact user tester yes",
+	}
+	if !slices.Equal(got, want) || report.Declared[0].At != "base/rig.ts:4:9" {
+		t.Errorf("leaves:\n%s\nwant:\n%s\nat %s", strings.Join(got, "\n"), strings.Join(want, "\n"), report.Declared[0].At)
+	}
+}
+
+func toText(value any) string {
+	if value == nil {
+		return ""
+	}
+	text, _ := value.(string)
+	return text
+}
+
+func boolText(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// why says for each leaf whether aqt-rig wrote it, found it already so, or does not hold it yet,
+// and never what was there before.
+func TestWhySaysWhichLeavesAqtRigHolds(t *testing.T) {
+	f := whyRepo(t)
+	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.json("~/.app.json", { model: "opus", theme: "dark", font: "mono" });
+}
+`)
+	f.write(f.home, ".app.json", `{"model": "opus", "font": "serif-before"}`)
+	if out := f.expect(0, "--repo", f.repo, "why", "~/.app.json"); !strings.Contains(out, "sets    theme: \"dark\"; aqt-rig does not hold it yet") {
+		t.Errorf("before apply:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "apply")
+	out := f.expect(0, "--repo", f.repo, "why", "~/.app.json")
+	for _, want := range []string{"model: \"opus\"; aqt-rig found it already so", "theme: \"dark\"; aqt-rig wrote it", "font: \"mono\"; aqt-rig does not hold it yet"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("why after apply does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "serif-before") {
+		t.Errorf("why showed a value the file held before:\n%s", out)
+	}
+}
+
+// A key that holds a dot is one key: why finds its record by the key, not by its printed name.
+func TestWhyFindsTheRecordOfAKeyThatHoldsADot(t *testing.T) {
+	f := whyRepo(t)
+	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.json("~/.app.json", { "literal.dot": "x" });
+}
+`)
+	f.expect(0, "--repo", f.repo, "apply")
+	out := f.expect(0, "--repo", f.repo, "why", "~/.app.json")
+	if !strings.Contains(out, `literal.dot: "x"; aqt-rig wrote it`) {
+		t.Errorf("why:\n%s", out)
+	}
+}
+
+// A file written whole holds only the leaves of the parts that hold here, so why does not say
+// aqt-rig wrote a leaf whose m.when does not hold.
+func TestWhySaysAqtRigHoldsOnlyTheLeavesAWholeFileWasWrittenWith(t *testing.T) {
+	f := whyRepo(t)
+	needVarlock(t)
+	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nMODE=\n")
+	f.write(f.repo, ".env.local", "MODE=gpg\n")
+	f.write(f.repo, "base/rig.ts", `import { vars, type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.gitconfig("~/.gitconfig", { user: { name: "me" } });
+  m.when(vars.MODE.is("ssh"), () => {
+    m.gitconfig("~/.gitconfig", { gpg: { format: "ssh" } });
+  });
+}
+`)
+	f.expect(0, "--repo", f.repo, "apply")
+	out := f.expect(0, "--repo", f.repo, "why", "~/.gitconfig")
+	for _, want := range []string{"user.name: \"me\"; aqt-rig wrote it", "gpg.format: \"ssh\"; aqt-rig does not hold it yet"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("why does not say %q:\n%s", want, out)
+		}
+	}
+}

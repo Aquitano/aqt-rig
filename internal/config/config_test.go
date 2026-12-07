@@ -17,6 +17,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
@@ -26,6 +27,16 @@ func TestMain(m *testing.M) {
 		code = m.Run()
 	}
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
+}
+
+// build runs the rig.ts of repo, and makes what it gives the plan this test reads.
+func build(t *testing.T, repo string) {
+	t.Helper()
+	built, err := rigts.Runtime{Home: t.TempDir()}.Build(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(config.UsePlan(repo, built))
 }
 
 func write(t *testing.T, root, path, text string) {
@@ -42,13 +53,16 @@ func write(t *testing.T, root, path, text string) {
 // devAndLin has two modules and two profiles. dev uses both, in the order shared, linux.
 var devAndLin = rigtest.Config{
 	Profiles: map[string]rigtest.Profile{
-		"dev": {OS: config.Linux, Use: []string{"shared", "linux"}, Vars: map[string]any{"key": "value", "number": 600000, "flag": true, "empty": nil, "ratio": 1.5}},
+		"dev": {OS: config.Linux, Use: []string{"shared", "linux"}},
 		"lin": {OS: config.Linux, Use: []string{"linux"}},
 	},
 	Default: map[config.OS]string{config.Linux: "lin"},
 	Modules: []rigtest.Module{
 		{Dir: "shared", Link: rigtest.Paths{{"~/.a", "a"}, {"~/.x", "x"}}, Install: []rigtest.Step{{Name: "one", Run: "true"}}, Clean: []string{"~"}},
-		{Dir: "linux", Link: rigtest.Paths{{"~/.b", "files/b"}, {"~/.a", "other/a"}}, Generate: rigtest.Paths{{"~/.c", "c.template"}}, AfterLink: []rigtest.Step{{Name: "two", Run: "true", Check: "false"}}},
+		{
+			Dir: "linux", Link: rigtest.Paths{{"~/.b", "files/b"}}, Files: []rigtest.File{{Target: "~/.c", Text: []any{"c\n"}}},
+			AfterLink: []rigtest.Step{{Name: "two", Run: "true", Check: "false"}},
+		},
 	},
 }
 
@@ -60,35 +74,27 @@ func repo(t *testing.T) string {
 	return root
 }
 
-// relock writes the lock file of devAndLin after change, as a rig.ts could give it in JavaScript
-// its types refuse.
-func relock(t *testing.T, root string, change func(lock map[string]any)) {
+// rebuild makes the plan of devAndLin after change what this test reads, as a rig.ts could give
+// it in JavaScript its types refuse.
+func rebuild(t *testing.T, root string, change func(plan map[string]any)) {
 	t.Helper()
-	files, _, err := rigtest.Files(devAndLin)
+	_, built, err := rigtest.Files(devAndLin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	evaluated, err := rigtest.Evaluated(devAndLin)
-	if err != nil {
+	var plan map[string]any
+	if err := json.Unmarshal(built.Plan, &plan); err != nil {
 		t.Fatal(err)
 	}
-	var lock map[string]any
-	if err := json.Unmarshal(evaluated, &lock); err != nil {
+	change(plan)
+	if built.Plan, err = json.Marshal(plan); err != nil {
 		t.Fatal(err)
 	}
-	change(lock)
-	if evaluated, err = json.Marshal(lock); err != nil {
-		t.Fatal(err)
-	}
-	data, err := config.RenderLock(files, evaluated)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(t, root, config.LockFile, string(data))
+	t.Cleanup(config.UsePlan(root, built))
 }
 
-func entryOf(lock map[string]any, kind, name string) map[string]any {
-	return lock[kind].(map[string]any)[name].(map[string]any)
+func profileOf(plan map[string]any, name string) map[string]any {
+	return plan["profiles"].(map[string]any)[name].(map[string]any)
 }
 
 func withSkills(t *testing.T, root string, skills rigtest.Skills) {
@@ -98,35 +104,39 @@ func withSkills(t *testing.T, root string, skills rigtest.Skills) {
 	rigtest.Write(t, root, c)
 }
 
-func TestLoadMergesModulesInOrderWithPathsFromEachFolder(t *testing.T) {
+func TestLoadKeepsTheCallsInTheOrderRigTSMadeThem(t *testing.T) {
 	root := repo(t)
 	plan, err := config.Load(root, "dev", config.Linux)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantLinks := []config.Link{{"~/.a", "linux/other/a"}, {"~/.x", "shared/x"}, {"~/.b", "linux/files/b"}}
-	if !reflect.DeepEqual(plan.Links, wantLinks) {
-		t.Errorf("links = %v, want %v", plan.Links, wantLinks)
+	var got []string
+	for _, c := range plan.Calls {
+		got = append(got, c.ID+" at "+string(c.At)+" via "+strings.Join(sites(c.Via), ","))
 	}
-	wantTemplates := []config.Template{{"~/.c", filepath.Join(root, "linux", "c.template")}}
-	if !reflect.DeepEqual(plan.Templates, wantTemplates) {
-		t.Errorf("templates = %v, want %v", plan.Templates, wantTemplates)
+	want := []string{
+		"step:one at shared/rig.ts:4:9 via rig.ts:8:9",
+		"link:~/.a at shared/rig.ts:5:9 via rig.ts:8:9",
+		"link:~/.x at shared/rig.ts:6:9 via rig.ts:8:9",
+		"clean:3 at shared/rig.ts:7:10 via rig.ts:8:9",
+		"link:~/.b at linux/rig.ts:4:9 via rig.ts:9:9",
+		"step:two at linux/rig.ts:5:9 via rig.ts:9:9",
+		"file:~/.c at linux/rig.ts:6:9 via rig.ts:9:9",
 	}
-	wantInstall := []config.Step{{Name: "one", Run: "true", Dir: filepath.Join(root, "shared")}}
-	if !reflect.DeepEqual(plan.Install, wantInstall) {
-		t.Errorf("install = %v, want %v", plan.Install, wantInstall)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	wantAfter := []config.Step{{Name: "two", Run: "true", Check: "false", Dir: filepath.Join(root, "linux")}}
-	if !reflect.DeepEqual(plan.AfterLink, wantAfter) {
-		t.Errorf("after-link = %v, want %v", plan.AfterLink, wantAfter)
-	}
-	if !reflect.DeepEqual(plan.Clean, []string{"~"}) {
-		t.Errorf("clean = %v", plan.Clean)
-	}
-	wantInputs := []string{"rig.yaml", "shared/rig.ts", "linux/rig.ts", "linux/c.template"}
-	if !reflect.DeepEqual(plan.Inputs, wantInputs) {
+	if wantInputs := []string{"rig.yaml", "linux/rig.ts", "rig.ts", "shared/rig.ts"}; !reflect.DeepEqual(plan.Inputs, wantInputs) {
 		t.Errorf("inputs = %v, want %v", plan.Inputs, wantInputs)
 	}
+}
+
+func sites(list []config.Site) []string {
+	out := make([]string, len(list))
+	for i, site := range list {
+		out[i] = string(site)
+	}
+	return out
 }
 
 func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
@@ -143,8 +153,8 @@ func TestAMissingSourceStaysInsideARepoReachedThroughALink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []config.Link{{"~/.a", "base/not-yet"}}; !reflect.DeepEqual(plan.Links, want) {
-		t.Errorf("links = %v, want %v", plan.Links, want)
+	if links := plan.Of(config.LinkCall); len(links) != 1 || links[0].Source != "base/not-yet" {
+		t.Errorf("links = %+v", links)
 	}
 }
 
@@ -156,7 +166,7 @@ func TestASourceOutsideTheRepoIsNamedRelativeToTheRepo(t *testing.T) {
 		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "../../outside"}}}},
 	})
 	_, err := config.Load(root, "lin", config.Linux)
-	if err == nil || !strings.HasPrefix(err.Error(), "base/rig.ts:") || !strings.HasSuffix(err.Error(), "link: ~/.a: ../outside is outside the repo") {
+	if err == nil || !strings.HasPrefix(err.Error(), "base/rig.ts:") || !strings.HasSuffix(err.Error(), "link ~/.a: ../outside is outside the repo") {
 		t.Errorf("Load = %v", err)
 	}
 }
@@ -173,7 +183,7 @@ func TestASourceThatLeadsOutOfTheRepoThroughAFolderLinkIsOutside(t *testing.T) {
 	if err := links.Make(filepath.Join(root, "base", "out"), outside); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.HasSuffix(err.Error(), "link: ~/.a: base/out/file is outside the repo") {
+	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.HasSuffix(err.Error(), "link ~/.a: base/out/file is outside the repo") {
 		t.Errorf("Load = %v", err)
 	}
 }
@@ -207,80 +217,54 @@ func TestASourceWrittenWithBackslashesGetsTheSuggestion(t *testing.T) {
 	})
 	_, list := config.Check(root)
 	if !slices.ContainsFunc(list, func(e *config.Error) bool {
-		return strings.HasSuffix(e.Error(), `link: ~/.a: nested\xb does not exist; did you mean nested/ab?`)
+		return strings.HasSuffix(e.Error(), `link ~/.a: base/nested\xb does not exist; did you mean base/nested/ab?`)
 	}) {
 		t.Errorf("problems: %v", []*config.Error(list))
 	}
 }
 
-func TestVarsReadAsPythonPrintsThem(t *testing.T) {
-	plan, err := config.Load(repo(t), "dev", config.Linux)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"key": "value", "number": "600000", "flag": "True", "empty": "None", "ratio": "1.5"}
-	if !reflect.DeepEqual(plan.Vars, want) {
-		t.Errorf("vars = %v, want %v", plan.Vars, want)
-	}
-}
-
-// The problems of a profile are on the line of rig.ts that names it, and those of a module on the
-// line that exports it.
+// The problems of a profile are on the line of rig.ts that declares it, and those of default on
+// the line of default.
 func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
-	const shared = "shared/rig.ts#shared"
 	tests := []struct {
 		name    string
 		file    string
-		change  func(lock map[string]any)
+		change  func(plan map[string]any)
 		profile string
 		os      config.OS
 		line    int
 		message string
-		more    bool
 	}{
-		{name: "unknown module keys", file: "shared/rig.ts", change: func(lock map[string]any) {
-			entryOf(lock, "modules", shared)["links"] = map[string]any{}
-			entryOf(lock, "modules", shared)["steps"] = []any{}
-		}, profile: "dev", os: config.Linux, line: 3, message: "module " + shared + ": unknown key links; did you mean link?", more: true},
-		{name: "unknown profile keys", file: "rig.ts", change: func(lock map[string]any) {
-			entryOf(lock, "profiles", "dev")["includes"] = []any{}
-		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: unknown key includes; did you mean include?"},
-		{name: "unknown OS", file: "rig.ts", change: func(lock map[string]any) {
-			entryOf(lock, "profiles", "dev")["os"] = "bsd"
+		{name: "unknown OS", file: "rig.ts", change: func(plan map[string]any) {
+			profileOf(plan, "dev")["os"] = "bsd"
 		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: os: bsd is none of linux, mac, windows"},
-		{name: "include without module", file: "rig.ts", change: func(lock map[string]any) {
-			entryOf(lock, "profiles", "dev")["include"] = []any{shared, "linux/rig.ts#linx"}
-		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: include: no module is called linux/rig.ts#linx"},
-		{name: "default names a missing profile", file: "rig.ts", change: func(lock map[string]any) {
-			lock["default"].(map[string]any)["mac"] = "work"
-		}, profile: "dev", os: config.Linux, line: 10, message: "default: mac: no profile is called work"},
-		{name: "default names a profile for another OS", file: "rig.ts", change: func(lock map[string]any) {
-			lock["default"].(map[string]any)["windows"] = "lin"
-		}, profile: "dev", os: config.Linux, line: 10, message: "default: windows: profile lin is for linux"},
-		{name: "step without run", file: "shared/rig.ts", change: func(lock map[string]any) {
-			entryOf(lock, "modules", shared)["install"] = []any{map[string]any{"name": "one"}}
-		}, profile: "dev", os: config.Linux, line: 3, message: "module " + shared + ": install: run is missing"},
-		{name: "step with an unknown key", file: "shared/rig.ts", change: func(lock map[string]any) {
-			entryOf(lock, "modules", shared)["install"] = []any{map[string]any{"name": "one", "run": "x", "when": "y"}}
-		}, profile: "dev", os: config.Linux, line: 3, message: "module " + shared + ": install: unknown key when"},
+		{name: "a call of no kind", file: "rig.ts", change: func(plan map[string]any) {
+			profileOf(plan, "dev")["calls"] = []any{map[string]any{"id": "x", "kind": "copy"}}
+		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: x: kind \"copy\" is none of link, file, step, clean"},
+		{name: "default names a missing profile", file: "rig.ts", change: func(plan map[string]any) {
+			plan["default"].(map[string]any)["mac"] = "work"
+		}, profile: "dev", os: config.Linux, line: 15, message: "default: mac: no profile is called work"},
+		{name: "default names a profile for another OS", file: "rig.ts", change: func(plan map[string]any) {
+			plan["default"].(map[string]any)["windows"] = "lin"
+		}, profile: "dev", os: config.Linux, line: 15, message: "default: windows: profile lin is for linux"},
 		{name: "profile for another OS", file: "rig.ts", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
 		{name: "unknown profile", file: "rig.ts", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
-		{name: "no default for this OS", file: "rig.ts", change: func(lock map[string]any) {
-			delete(lock["profiles"].(map[string]any), "lin")
-			lock["profiles"].(map[string]any)["m"] = map[string]any{"os": "mac", "include": []any{shared}}
-			delete(lock, "default")
+		{name: "no default for this OS", file: "rig.ts", change: func(plan map[string]any) {
+			delete(plan["profiles"].(map[string]any), "lin")
+			plan["profiles"].(map[string]any)["m"] = map[string]any{"os": "mac", "at": "rig.ts:7:19", "calls": []any{}}
+			plan["default"] = map[string]any{}
 		}, profile: "", os: config.Mac, message: "no profile is the default for mac; the profiles are:\n  dev  linux\n  m    mac\nrun aqt-rig init --profile <name>, or add mac: <name> under default in rig.ts"},
 		{name: "no profile for this OS", file: "rig.ts", profile: "", os: config.Mac, message: "no profile is for mac; the profiles are:\n  dev  linux\n  lin  linux\nadd a profile for mac under profiles in rig.ts"},
-		{name: "no profile at all", file: "rig.ts", change: func(lock map[string]any) {
-			lock["profiles"] = map[string]any{}
-			delete(lock, "default")
+		{name: "no profile at all", file: "rig.ts", change: func(plan map[string]any) {
+			plan["profiles"] = map[string]any{}
+			plan["default"] = map[string]any{}
 		}, profile: "", os: config.Linux, message: "declares no profile; add one under profiles in rig.ts"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			root := repo(t)
 			if test.change != nil {
-				relock(t, root, test.change)
+				rebuild(t, root, test.change)
 			}
 			_, err := config.Load(root, test.profile, test.os)
 			var configErr *config.Error
@@ -292,9 +276,6 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 			got.Cause = nil
 			if got != want {
 				t.Errorf("error = %+v, want %+v", got, want)
-			}
-			if more := strings.Contains(err.Error(), "aqt-rig validate lists them"); more != test.more {
-				t.Errorf("error = %v, more problems: %v, want %v", err, more, test.more)
 			}
 		})
 	}
@@ -309,8 +290,6 @@ func TestChooseProfile(t *testing.T) {
 		}
 	}
 	choose(config.Machine{}, config.Choice{Profile: "lin", Source: config.ProfileDefault})
-	write(t, root, "profile.local", "dev\n")
-	choose(config.Machine{}, config.Choice{Profile: "dev", Source: config.ProfileLegacy})
 	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
 	write(t, root, "machines.yaml", "m-1: dev\nm-2: lin\n")
 	choose(config.Machine{Profile: "work", ID: "m-2"}, config.Choice{Profile: "lin", Source: config.ProfileAssigned})
@@ -427,9 +406,7 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 	if err := os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (rigts.Runtime{Home: t.TempDir()}).Build(context.Background(), repo); err != nil {
-		t.Fatal(err)
-	}
+	build(t, repo)
 	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
 		choice, err := config.ChooseProfile(config.Machine{}, repo, system)
 		if err != nil {
@@ -437,7 +414,7 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 		}
 		profile := choice.Profile
 		plan, err := config.Load(repo, profile, system)
-		if err != nil || len(plan.Links) != 1 || len(plan.Templates) != 1 || len(plan.Install) != 1 {
+		if err != nil || len(plan.Of(config.LinkCall)) == 0 || len(plan.Of(config.FileCall)) == 0 || len(plan.Of(config.StepCall)) == 0 {
 			t.Errorf("%s: %+v, %v", profile, plan, err)
 		}
 	}
@@ -458,9 +435,9 @@ func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 	rigtest.Write(t, root, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "lin2": {OS: config.Linux, Use: []string{"base"}}},
 		Modules: []rigtest.Module{{
-			Dir:      "base",
-			Link:     rigtest.Paths{{"~", "a"}, {"~/a/../..", "a"}, {"/", "a"}, {"~/../other/x", "a"}, {"/home/me/nvim/../x", "a"}},
-			Generate: rigtest.Paths{{"~/..", "t"}, {"~/b/../t", "t"}},
+			Dir:   "base",
+			Link:  rigtest.Paths{{"~", "a"}, {"~/a/../..", "a"}, {"/", "a"}, {"~/../other/x", "a"}, {"/home/me/nvim/../x", "a"}},
+			Files: []rigtest.File{{Target: "~/..", Text: []any{"t"}}, {Target: "~/b/../t", Text: []any{"t"}}, {Target: `~/c\d`, Text: []any{"t"}}},
 		}},
 	})
 	write(t, root, "base/a", "a\n")
@@ -471,7 +448,7 @@ func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 		lines = append(lines, problem.Error())
 	}
 	text := strings.Join(lines, "\n")
-	for _, target := range []string{"link: ~:", "link: ~/a/../..:", "link: /:", "generate: ~/..:"} {
+	for _, target := range []string{"link ~:", "link ~/a/../..:", "link /:", "file ~/..:"} {
 		if strings.Count(text, target+" is the home folder or a folder above it") != 1 {
 			t.Errorf("want one problem for %s, got:\n%s", target, text)
 		}
@@ -479,10 +456,52 @@ func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 	if strings.Contains(text, "~/../other/x") {
 		t.Errorf("a target beside the home folder is the owner's choice, got:\n%s", text)
 	}
-	for _, target := range []string{"link: /home/me/nvim/../x:", "generate: ~/b/../t:"} {
+	for _, target := range []string{"link /home/me/nvim/../x:", "file ~/b/../t:"} {
 		if strings.Count(text, target+" names .. after a name") != 1 {
 			t.Errorf("want one problem for %s, got:\n%s", target, text)
 		}
+	}
+	if strings.Count(text, `file ~/c\d: holds a backslash`) != 1 {
+		t.Errorf("want one problem for a backslash, got:\n%s", text)
+	}
+}
+
+func TestATargetAmongAqtRigsOwnFilesIsAProblem(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	machine, token := filepath.ToSlash(config.MachineFile("~")), filepath.ToSlash(config.ReportTokenFile("~"))
+	stateDir := filepath.ToSlash(state.Open("~").Dir())
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{
+			"lin":  {OS: config.Linux, Use: []string{"own", "exact"}},
+			"lin2": {OS: config.Linux, Use: []string{"above"}},
+			"mac":  {OS: config.Mac, Use: []string{"folded"}},
+		},
+		Modules: []rigtest.Module{
+			{Dir: "own", Link: rigtest.Paths{{token, "a"}, {stateDir, "a"}, {"~/.config/aqt-rig-notes", "a"}}, Files: []rigtest.File{{Target: machine, Text: []any{"t"}}}},
+			{Dir: "above", Link: rigtest.Paths{{"~/.local", "a"}}},
+			{Dir: "exact", Link: rigtest.Paths{{"~/.Config/aqt-rig/x", "a"}}},
+			{Dir: "folded", Link: rigtest.Paths{{"~/.Config/aqt-rig/x", "a"}}},
+		},
+	})
+	for _, dir := range []string{"own", "above", "exact", "folded"} {
+		write(t, root, dir+"/a", "a\n")
+	}
+	_, problems := config.Check(root)
+	var lines []string
+	for _, problem := range problems {
+		lines = append(lines, problem.Error())
+	}
+	want := []string{
+		"above/rig.ts:4: link ~/.local: holds ~/.local/state/aqt-rig, where aqt-rig keeps its own files",
+		"folded/rig.ts:4: link ~/.Config/aqt-rig/x: lies in ~/.config/aqt-rig, where aqt-rig keeps its own files",
+		"own/rig.ts:4: link " + token + ": lies in ~/.config/aqt-rig, where aqt-rig keeps its own files",
+		"own/rig.ts:5: link " + stateDir + ": is ~/.local/state/aqt-rig, where aqt-rig keeps its own files",
+		"own/rig.ts:7: file " + machine + ": lies in ~/.config/aqt-rig, where aqt-rig keeps its own files",
+	}
+	slices.Sort(lines)
+	if !slices.Equal(lines, want) {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -494,9 +513,9 @@ func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 		Modules: []rigtest.Module{
 			{Dir: "base", Link: rigtest.Paths{{"~/.config/nvim", "nvim"}, {"~/\u212a", "k"}}},
 			{
-				Dir:      "pc",
-				Link:     rigtest.Paths{{"~/.config/nvim/local.lua", "local.lua"}, {"~/.config/nvim/Init.lua", "../base/nvim/Init.lua"}, {"~/\u212a/init.lua", "../base/k/init.lua"}},
-				Generate: rigtest.Paths{{"~/.config/NVIM/gen.lua", "gen.lua"}},
+				Dir:   "pc",
+				Link:  rigtest.Paths{{"~/.config/nvim/local.lua", "local.lua"}, {"~/.config/nvim/Init.lua", "../base/nvim/Init.lua"}, {"~/\u212a/init.lua", "../base/k/init.lua"}},
+				Files: []rigtest.File{{Target: "~/.config/NVIM/gen.lua", Text: []any{"-- gen\n"}}},
 			},
 		},
 	})
@@ -511,8 +530,8 @@ func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 	}
 	text := strings.Join(lines, "\n")
 	for _, want := range []string{
-		"rig.ts:3: module pc/rig.ts#pc: link: ~/.config/nvim/local.lua: is inside ~/.config/nvim, which links into the repo",
-		"rig.ts:3: module pc/rig.ts#pc: generate: ~/.config/NVIM/gen.lua: is inside ~/.config/nvim, which links into the repo",
+		"pc/rig.ts:4: link ~/.config/nvim/local.lua: is inside ~/.config/nvim, which base/rig.ts:4 links into the repo, so this link would be made in the repo; link the folder or the files in it, not both",
+		"pc/rig.ts:7: file ~/.config/NVIM/gen.lua: is inside ~/.config/nvim, which base/rig.ts:4 links into the repo, so this file would be written into the repo",
 	} {
 		if strings.Count(text, want) != 1 {
 			t.Errorf("want one %q, got:\n%s", want, text)
@@ -523,5 +542,53 @@ func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 	}
 	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "is inside ~/.config/nvim") {
 		t.Errorf("Load = %v; apply refuses the plan too", err)
+	}
+}
+
+// Git compares section and variable names without case, so Core.AutoCRLF and core.autocrlf are
+// one leaf that two parts set to two values, while a variable and a subsection of one name are
+// two leaves.
+func TestThePartsOfAGitConfigFileNameLeavesAsGitDoes(t *testing.T) {
+	load := func(parts ...map[string]any) error {
+		root := t.TempDir()
+		write(t, root, "rig.yaml", "")
+		module := rigtest.Module{Dir: "git"}
+		for _, part := range parts {
+			module.Files = append(module.Files, rigtest.File{Target: "~/.gitconfig.local", Format: "gitconfig", JSON: part})
+		}
+		rigtest.Write(t, root, rigtest.Config{
+			Profiles: map[string]rigtest.Profile{"dev": {OS: config.Linux, Use: []string{"git"}}},
+			Default:  map[config.OS]string{config.Linux: "dev"},
+			Modules:  []rigtest.Module{module},
+		})
+		_, err := config.Load(root, "dev", config.Linux)
+		return err
+	}
+	err := load(map[string]any{"Core": map[string]any{"AutoCRLF": "true"}}, map[string]any{"core": map[string]any{"autocrlf": "false"}})
+	if err == nil || !strings.Contains(err.Error(), `sets core.autocrlf to "false", which`) {
+		t.Errorf("two spellings of one variable set to two values: %v", err)
+	}
+	if err := load(map[string]any{"color": map[string]any{"diff": "auto"}}, map[string]any{"color": map[string]any{"diff": map[string]any{"old": "red"}}}); err != nil {
+		t.Errorf("a variable and a subsection of one name: %v", err)
+	}
+	if err := load(map[string]any{"Core": map[string]any{"AutoCRLF": false}}, map[string]any{"core": map[string]any{"autocrlf": "false"}}); err != nil {
+		t.Errorf("false and \"false\" are one value in a gitconfig: %v", err)
+	}
+	twice := map[string]any{"core": map[string]any{"autocrlf": "input", "AutoCRLF": "false"}}
+	err = load(twice)
+	if err == nil || !strings.Contains(err.Error(), "set it once") {
+		t.Errorf("two spellings of one variable in one part: %v", err)
+	}
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"dev": {OS: config.Linux, Use: []string{"git"}}},
+		Default:  map[config.OS]string{config.Linux: "dev"},
+		Modules: []rigtest.Module{{Dir: "git", Files: []rigtest.File{
+			{Target: "~/.gitconfig.local", Format: "gitconfig", JSON: twice, When: &rigtest.Cond{Var: "MODE", Is: "x"}},
+		}}},
+	})
+	if _, err := config.Load(root, "dev", config.Linux); err == nil || !strings.Contains(err.Error(), "set it once in this call") {
+		t.Errorf("two spellings of one variable in one part under m.when: %v", err)
 	}
 }

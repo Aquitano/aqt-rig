@@ -96,8 +96,8 @@ type run struct {
 	rig      config.Rig
 	upstream git.Upstream
 	result   state.SyncResult
-	// planned is what a dry run would commit, as folder paths. Push and apply count them as
-	// commits.
+	// planned is what a dry run would commit: a skill's folder with a slash at its end, and a
+	// marked file's path. Push and apply count them as commits.
 	planned []string
 	// target is the commit the checkout is on after the update, or would be in a dry run.
 	target string
@@ -153,6 +153,10 @@ func (r *run) steps() error {
 	var err error
 	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
 		return err
+	}
+	// Step 1 reads the marks from what rig.ts builds.
+	if r.env.Apply.Build != nil {
+		r.env.Apply.Build(r.ctx)
 	}
 	if err := r.ready(); err != nil {
 		return err
@@ -217,14 +221,14 @@ func (r *run) stayLocal() error {
 }
 
 // commit is step 1: commit each own skill that has been quiet, one commit per skill, limited
-// to its folder.
+// to its folder, then each repo file a link marks with sync: true.
 func (r *run) commit() error {
-	changes, err := r.repo.Status(r.ctx)
+	head := git.Head(r.ctx, r.repo.Dir)
+	scope, err := ScopeAt(r.ctx, r.repo, r.rig, head)
 	if err != nil {
 		return err
 	}
-	head := git.Head(r.ctx, r.repo.Dir)
-	scope, err := ScopeAt(r.ctx, r.repo, r.rig, head)
+	changes, err := r.repo.Status(r.ctx)
 	if err != nil {
 		return err
 	}
@@ -234,19 +238,22 @@ func (r *run) commit() error {
 	}
 	r.result.Waiting = pending.Waiting
 	if n := len(pending.Waiting); n > 0 {
-		r.print(apply.Info, "waiting", countWaiting(pending.Waiting))
+		r.print(apply.Info, "waiting", countWaiting(pending.Waiting, scope))
 	}
-	if head == "" && len(pending.Ready) > 0 {
-		skills := make([]string, 0, len(pending.Ready))
+	if head == "" && len(pending.Ready)+len(pending.Files) > 0 {
+		skills := make([]string, 0, len(pending.Ready)+len(pending.Files))
 		for _, skill := range pending.Ready {
 			skills = append(skills, skill.Name)
+		}
+		for _, mark := range pending.Files {
+			skills = append(skills, mark.Path)
 		}
 		r.print(apply.Info, "commit", names.List(skills)+": not committed before the first commit, which is yours")
 		return nil
 	}
 	for _, skill := range pending.Ready {
 		if r.opts.DryRun {
-			r.planned = append(r.planned, skill.Folder)
+			r.planned = append(r.planned, skill.Folder+"/")
 			r.result.Committed = append(r.result.Committed, state.Commit{Skill: skill.Name})
 			r.print(apply.OK, "commit", skill.Name+": would be committed")
 			continue
@@ -262,34 +269,75 @@ func (r *run) commit() error {
 		r.result.Committed = append(r.result.Committed, state.Commit{Skill: skill.Name, Hash: hash})
 		r.print(apply.OK, "commit", skill.Name+": committed")
 	}
+	return r.commitFiles(pending.Files)
+}
+
+// commitFiles commits each marked file that is ready, one commit per file or folder.
+func (r *run) commitFiles(marks []config.Mark) error {
+	for _, mark := range marks {
+		if r.opts.DryRun {
+			r.planned = append(r.planned, mark.Path)
+			r.result.Committed = append(r.result.Committed, state.Commit{File: mark.Path})
+			r.print(apply.OK, "commit", mark.Path+": would be committed")
+			continue
+		}
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(files): sync %s from %s", mark.Path, r.env.Machine), mark.Path)
+		if err != nil {
+			return err
+		}
+		r.result.Committed = append(r.result.Committed, state.Commit{File: mark.Path, Hash: hash})
+		r.print(apply.OK, "commit", mark.Path+": committed")
+	}
 	return nil
 }
 
-func countWaiting(waiting []state.Waiting) string {
-	counts := map[state.WaitReason]int{}
+// countWaiting counts the waiting files by why they wait, a file a link marks with sync: true
+// apart from the files of skills, as status does.
+func countWaiting(waiting []state.Waiting, scope config.Scope) string {
+	type kind struct {
+		why    state.WaitReason
+		marked bool
+	}
+	counts := map[kind]int{}
 	for _, w := range waiting {
-		counts[w.Why]++
+		_, skill := scope.SkillOf(w.Path)
+		_, mark := scope.MarkOf(w.Path)
+		counts[kind{w.Why, mark && !skill}]++
 	}
 	var parts []string
 	for _, why := range []state.WaitReason{state.WaitQuiet, state.WaitStaged, state.WaitNestedRepo, state.WaitCopied, state.WaitOutside} {
-		if n := counts[why]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, describeWait(why, n)))
+		for _, marked := range []bool{false, true} {
+			if n := counts[kind{why, marked}]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, describeWait(why, marked, n)))
+			}
 		}
 	}
 	return strings.Join(parts, ", ")
 }
 
-func describeWait(why state.WaitReason, n int) string {
+func describeWait(why state.WaitReason, marked bool, n int) string {
 	files := "files"
 	if n == 1 {
 		files = "file"
 	}
 	switch why {
 	case state.WaitQuiet:
+		if marked {
+			return files + " marked sync: true and changed within the quiet period"
+		}
 		return files + " of own skills changed within the quiet period"
 	case state.WaitStaged:
+		if marked {
+			return files + " marked sync: true with staged changes"
+		}
 		return files + " of own skills with staged changes"
 	case state.WaitNestedRepo:
+		if marked {
+			return files + " marked sync: true in a folder that holds a git repository of its own; remove its .git"
+		}
 		return files + " of own skills that hold a git repository of their own; remove its .git"
 	case state.WaitCopied:
 		return files + " in skills copied from other repos"
@@ -421,9 +469,7 @@ func (r *run) push() error {
 	if err != nil {
 		return err
 	}
-	for _, folder := range r.planned {
-		touched = append(touched, folder+"/")
-	}
+	touched = append(touched, r.planned...)
 	scope, err := r.scopeAfterUpdate(upstream)
 	if err != nil {
 		return err
@@ -434,12 +480,13 @@ func (r *run) push() error {
 			commits(ahead), names.List(outside)))
 		return nil
 	}
+	what := ownWhat(scope, touched)
 	switch {
 	case r.opts.DryRun:
 		r.result.Pushed = ahead
-		r.print(apply.OK, "push", "would push "+commits(ahead)+" of own skills")
+		r.print(apply.OK, "push", "would push "+commits(ahead)+" of "+what)
 	case r.opts.NoPush:
-		r.print(apply.Info, "push", commits(ahead)+" of own skills not pushed (--no-push)")
+		r.print(apply.Info, "push", commits(ahead)+" of "+what+" not pushed (--no-push)")
 	default:
 		if err := r.repo.Push(r.ctx, r.upstream.Remote, r.target, r.upstream.Merge); err != nil {
 			message := oneLine(git.Message(err))
@@ -449,9 +496,22 @@ func (r *run) push() error {
 			return nil
 		}
 		r.result.Pushed = ahead
-		r.print(apply.OK, "push", "pushed "+commits(ahead)+" of own skills")
+		r.print(apply.OK, "push", "pushed "+commits(ahead)+" of "+what)
 	}
 	return nil
+}
+
+// ownWhat names what the pushed paths are: own skills, files marked sync: true, or both.
+func ownWhat(scope config.Scope, touched []string) string {
+	skills := slices.ContainsFunc(touched, func(p string) bool { _, ok := scope.SkillOf(p); return ok })
+	marked := slices.ContainsFunc(touched, func(p string) bool { _, ok := scope.SkillOf(p); return !ok })
+	switch {
+	case skills && marked:
+		return "own skills and files marked sync: true"
+	case marked:
+		return "files marked sync: true"
+	}
+	return "own skills"
 }
 
 // scopeAfterUpdate reads rig.yaml again, since the update may have changed sync.commit or
@@ -505,7 +565,8 @@ func PushScope(ctx context.Context, repo git.Repo, rig config.Rig, from, to stri
 }
 
 // apply is step 5: apply when the checkout moved, the last apply failed or stopped, the last
-// unattended apply held back, or files waited for values.
+// unattended apply held back, or files waited for values. Otherwise a rig.ts that did not build
+// at the start still stops the run.
 func (r *run) apply() error {
 	st, err := r.store.Load()
 	if err != nil {
@@ -524,11 +585,10 @@ func (r *run) apply() error {
 		why = "it held back last time"
 	case len(last.Waiting) > 0:
 		why = "files waited for values last time"
-	default:
-		why = lockNotFresh(r.env.Apply.Repo)
 	}
 	if why == "" {
-		return nil
+		_, err := config.LoadProfiles(r.env.Apply.Repo)
+		return err
 	}
 	if r.opts.DryRun {
 		r.print(apply.Info, "apply", "would run, "+why)
@@ -542,16 +602,6 @@ func (r *run) apply() error {
 		r.result.Apply = &withoutChanges
 	}
 	return err
-}
-
-// lockNotFresh says why the repo needs apply although nothing else changed: its lock file is
-// missing, stale or edited, and only apply builds it. It is "" otherwise.
-func lockNotFresh(repo string) string {
-	status, err := config.CheckLock(repo)
-	if err != nil || status.State == config.LockFresh {
-		return ""
-	}
-	return config.LockFile + " is " + string(status.State)
 }
 
 func (r *run) print(level apply.Level, label, text string) {
