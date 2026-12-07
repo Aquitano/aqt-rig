@@ -122,10 +122,8 @@ func Run(ctx context.Context, args []string, sys System) int {
 	switch {
 	case !g.json:
 		_, _ = io.WriteString(sys.Stdout, g.cobraOut.String())
-	case cmd != nil && cmd.Flags().Changed("version"):
-		g.result = map[string]string{"version": sys.Version}
 	case g.cobraOut.Len() > 0:
-		g.result = map[string]string{"help": g.cobraOut.String()}
+		g.result = map[string]string{"text": g.cobraOut.String()}
 	}
 	code, message := exitCode(err)
 	if message != "" {

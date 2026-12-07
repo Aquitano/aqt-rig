@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,13 +61,14 @@ func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
 	}
 }
 
+// The envelope holds what was printed, whichever flag printed it.
 func TestVersionAndHelpGoIntoTheEnvelope(t *testing.T) {
 	f := setup(t)
-	if version, _ := document(t, f.expect(0, "--version", "--json"))["result"].(map[string]any); version["version"] != "1.2.3" || f.err.Len() > 0 {
-		t.Errorf("aqt-rig --version --json: %v\n%s", version, f.err.String())
-	}
-	if help, _ := document(t, f.expect(0, "apply", "--help", "--json"))["result"].(map[string]any); !strings.Contains(fmt.Sprint(help["help"]), "--dry-run") || f.err.Len() > 0 {
-		t.Errorf("aqt-rig apply --help --json: %v\n%s", help, f.err.String())
+	for args, want := range map[string]string{"--version --json": "1.2.3", "apply --help --json": "--dry-run", "--version --help --json": "Usage:"} {
+		result, _ := document(t, f.expect(0, strings.Fields(args)...))["result"].(map[string]any)
+		if text, _ := result["text"].(string); !strings.Contains(text, want) || len(result) != 1 || f.err.Len() > 0 {
+			t.Errorf("aqt-rig %s: %v\n%s", args, result, f.err.String())
+		}
 	}
 }
 
