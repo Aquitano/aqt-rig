@@ -69,6 +69,7 @@ export interface Status {
     readonly failed: readonly string[] | null;
     readonly held_back: readonly string[] | null;
     readonly in_the_way: readonly string[] | null;
+    readonly undo_waiting: readonly string[] | null;
     readonly error?: string;
     readonly changes: {
       readonly steps?: readonly {
@@ -161,7 +162,7 @@ export interface Status {
     readonly verdict: "ok" | "attention" | "failing";
     readonly findings: readonly {
       readonly severity: "attention" | "failing";
-      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "push-failing" | "push-held" | "sync-overdue" | "in-the-way" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
+      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "push-failing" | "push-held" | "sync-overdue" | "in-the-way" | "undo-waiting" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
       readonly message: string;
     }[] | null;
   };

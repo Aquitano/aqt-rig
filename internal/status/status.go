@@ -162,7 +162,10 @@ type Apply struct {
 	// InTheWay lists the absolute paths of links and generated files the apply left in the way,
 	// which only a person at a terminal replaces.
 	InTheWay []string `json:"in_the_way"`
-	Error    string   `json:"error,omitempty"`
+	// UndoWaiting names the released steps whose undo an unattended apply left for apply at a
+	// terminal.
+	UndoWaiting []string `json:"undo_waiting"`
+	Error       string   `json:"error,omitempty"`
 	// Changes is what the apply changed on the machine. A run that changed nothing, and an apply
 	// of another checkout, have none.
 	Changes state.Changes `json:"changes"`
@@ -413,7 +416,8 @@ func ApplyOf(last *state.ApplyResult, repo string) Apply {
 	}
 	a := Apply{
 		State: ApplyOK, StartedAt: timeOrNil(last.StartedAt), At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head,
-		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, Error: last.Error,
+		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, UndoWaiting: last.UndoWaiting,
+		Error: last.Error,
 	}
 	if resolved, err := links.Real(repo); err == nil && last.Repo != "" && links.SamePath(last.Repo, resolved) {
 		a.Changes = last.Changes

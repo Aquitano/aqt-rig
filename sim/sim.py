@@ -289,7 +289,7 @@ def builds(repo: Path) -> bool:
 
 
 def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> dict:
-    report: dict = {"generated": {}, "failed": [], "waiting": [], "undone": []}
+    report: dict = {"generated": {}, "failed": [], "waiting": [], "undone": [], "undo_waiting": []}
     bases = dict(machine.state.get("bases", {}))
     records = dict(machine.state.get("records", {}))
     # The record of the file itself: a file written key by key that was absent before aqt-rig first wrote it.
@@ -407,7 +407,11 @@ def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> 
     if not drafts:
         tools = declared.get("tools", [])
         # S. A step that aqt-rig ran and that the plan no longer declares is undone, latest first, before the calls; a failed undo keeps its record for the next run.
+        # An unattended run undoes nothing: an uninstall cannot be reversed, so it waits with its record for apply at a terminal, and sync does not apply again for it.
         for name in reversed([n for n in installed if n not in tools]):
+            if unattended:
+                report["undo_waiting"].append(name)
+                continue
             if (machine.home / "UNDO_FAILS").exists():
                 report["failed"].append(f"undo {name}")
                 continue
@@ -1370,7 +1374,10 @@ def s61_step_undone():
     check("61 step undone", "a step with an undo installs on every machine", (pc.home / "tool").exists() and (mac.home / "tool").exists())
     remove_tool(pc)
     result = sync(mac)
-    check("61 step undone", "a committed removal on one machine reaches the others through sync, and undoes what aqt-rig installed there", not (mac.home / "tool").exists() and result["applied"]["undone"] == ["tool"] and not mac.state["installed"])
+    check("61 step undone", "a committed removal reaches the others through sync, where the undo waits for a terminal", (mac.home / "tool").exists() and result["applied"]["undo_waiting"] == ["tool"] and mac.state["installed"] == ["tool"])
+    check("61 step undone", "a waiting undo does not make sync apply again", sync(mac)["applied"] is None)
+    report = apply(mac)
+    check("61 step undone", "apply at a terminal undoes what aqt-rig installed there", not (mac.home / "tool").exists() and report["undone"] == ["tool"] and not mac.state["installed"])
 
 
 def s62_step_found_in_place():
@@ -1391,11 +1398,14 @@ def s63_undo_fails():
     sync(mac)
     (mac.home / "UNDO_FAILS").write_text("x")
     remove_tool(pc)
-    first = sync(mac)
-    check("63 undo fails", "a failed undo fails the run and keeps its record", (mac.home / "tool").exists() and first["applied"]["failed"] == ["undo tool"] and mac.state["installed"] == ["tool"])
+    sync(mac)
+    first = apply(mac)
+    check("63 undo fails", "a failed undo fails the run and keeps its record", (mac.home / "tool").exists() and first["failed"] == ["undo tool"] and mac.state["installed"] == ["tool"])
     (mac.home / "UNDO_FAILS").unlink()
-    second = sync(mac)
-    check("63 undo fails", "the next run tries it again, though nothing new arrived", second["applied"] is not None and not (mac.home / "tool").exists() and not mac.state["installed"])
+    again = sync(mac)
+    check("63 undo fails", "sync applies again since the last apply failed, and the undo still waits for a terminal", again["applied"] is not None and again["applied"]["undo_waiting"] == ["tool"] and (mac.home / "tool").exists())
+    apply(mac)
+    check("63 undo fails", "the next apply at a terminal tries it again, though nothing new arrived", not (mac.home / "tool").exists() and not mac.state["installed"])
 
 
 SCENARIOS += [s61_step_undone, s62_step_found_in_place, s63_undo_fails]

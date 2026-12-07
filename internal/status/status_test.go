@@ -42,7 +42,7 @@ func full() status.Status {
 		},
 		Apply: status.Apply{
 			State: status.ApplyFailed, StartedAt: ago(time.Hour), At: ago(time.Hour), Unattended: true, Head: strings.Repeat("c", 40),
-			Failed: []string{"mise"}, HeldBack: []string{"x"}, InTheWay: []string{"/home/me/.toolrc"}, Error: "e",
+			Failed: []string{"mise"}, HeldBack: []string{"x"}, InTheWay: []string{"/home/me/.toolrc"}, UndoWaiting: []string{"lazygit"}, Error: "e",
 			Changes: state.Changes{
 				Steps:  []state.StepChange{{Name: "mise", Outcome: state.StepFailed, DurationMS: 1200}},
 				Links:  []state.LinkChange{{Action: state.LinkMade, Path: "/home/me/.toolrc", Source: "/home/me/.dotfiles/toolrc", MovedTo: "/home/me/.toolrc.pre-aqt-rig"}},
@@ -97,7 +97,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 	got := keys("", decoded)
 	slices.Sort(got)
 	want := []string{
-		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended",
+		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended", "apply.undo_waiting",
 		"apply.started_at", "apply.changes",
 		"apply.changes.steps", "apply.changes.steps.name", "apply.changes.steps.outcome", "apply.changes.steps.duration_ms",
 		"apply.changes.links", "apply.changes.links.action", "apply.changes.links.path", "apply.changes.links.source", "apply.changes.links.moved_to",
@@ -364,6 +364,7 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		{status.PushHeld, attention, with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(3*time.Hour), 2 })},
 		{status.SyncOverdue, attention, with(func(s *status.Status) { s.Sync.State, s.Sync.LastOKAt = state.SyncOffline, ago(3*time.Hour) })},
 		{status.PathsInTheWay, attention, with(func(s *status.Status) { s.Apply.InTheWay = []string{"/home/me/.toolrc"} })},
+		{status.UndoWaiting, attention, with(func(s *status.Status) { s.Apply.UndoWaiting = []string{"lazygit"} })},
 		{status.ValuesMissing, attention, with(func(s *status.Status) {
 			s.Files.Differ = []status.FileDifference{{Name: "~/.npmrc", Difference: status.WaitsForValues}}
 		})},

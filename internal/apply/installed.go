@@ -14,10 +14,12 @@ import (
 // no longer declares for this machine. A record of the current profile is the step of its name. A
 // record of another profile moves to the current one when that profile declares the same step and
 // has no record of its name, and is released otherwise, for good: a released record is never moved
-// later. A step whose condition cannot be decided waits.
+// later. A step whose condition cannot be decided waits, and so does every undo of an unattended
+// run, with its record as it was.
 func (r *run) undoReleased() error {
 	for i := len(r.installed) - 1; i >= 0; i-- {
-		step := r.installed[i]
+		recorded := r.installed[i]
+		step := recorded
 		at := slices.IndexFunc(r.plan.Calls, func(c config.Call) bool { return c.Kind == config.StepCall && c.Name == step.Name })
 		switch {
 		case step.Profile == r.plan.Profile:
@@ -36,6 +38,12 @@ func (r *run) undoReleased() error {
 			continue
 		case at >= 0:
 			why = "its m.when no longer holds"
+		}
+		if r.opts.Unattended {
+			r.installed[i] = recorded
+			r.undoWaiting = append(r.undoWaiting, step.Name)
+			r.print(Warn, "step", step.Name+": undo waits for aqt-rig apply at a terminal, since "+why)
+			continue
 		}
 		if err := r.interrupted(); err != nil {
 			return err
