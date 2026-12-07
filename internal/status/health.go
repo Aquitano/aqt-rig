@@ -60,6 +60,8 @@ const (
 	LingerOff        FindingCode = "linger-off"
 	ExtensionFailed  FindingCode = "extension-failed"
 	UpgradeFailing   FindingCode = "upgrade-failed"
+	JobFailed        FindingCode = "job-failed"
+	JobOverdue       FindingCode = "job-overdue"
 	ReportFailed     FindingCode = "report-failed"
 )
 
@@ -68,7 +70,7 @@ func (c FindingCode) severity() Severity {
 	case SyncStopped, ApplyFailing, RepoUnreadable, SkillsUnreadable:
 		return Failing
 	case PushFailing, PushHeld, SyncOverdue, PathsInTheWay, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
-		LingerOff, ExtensionFailed, UpgradeFailing, ReportFailed:
+		LingerOff, ExtensionFailed, UpgradeFailing, JobFailed, JobOverdue, ReportFailed:
 	}
 	return Attention
 }
@@ -151,7 +153,25 @@ var checks = []struct {
 		return pick(len(failed) == 0, "", "extensions failed in their last run: "+names.List(failed))
 	}},
 	{UpgradeFailing, when(func(s Status) bool { return s.Upgrade.State == UpgradeFailed }, "the last upgrade failed")},
+	{JobFailed, func(s Status, _ time.Time) string {
+		failed := jobNames(s.Jobs, func(j Job) bool { return j.Error != "" })
+		return pick(len(failed) == 0, "", "jobs failed in their last run: "+names.List(failed))
+	}},
+	{JobOverdue, func(s Status, now time.Time) string {
+		overdue := jobNames(s.Jobs, func(j Job) bool { return j.Overdue(now) })
+		return pick(len(overdue) == 0, "", "jobs have not started for twice their interval: "+names.List(overdue))
+	}},
 	{ReportFailed, when(func(s Status) bool { return s.Report.Error != "" }, "the last report did not arrive")},
+}
+
+func jobNames(jobs Jobs, matches func(Job) bool) []string {
+	var found []string
+	for _, j := range jobs.Declared {
+		if matches(j) {
+			found = append(found, j.Name)
+		}
+	}
+	return found
 }
 
 // when is a check whose message does not depend on the status.

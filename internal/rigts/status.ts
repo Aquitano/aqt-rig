@@ -135,6 +135,18 @@ export interface Status {
     }[] | null;
     readonly error?: string;
   };
+  readonly jobs: {
+    readonly declared: readonly {
+      readonly name: string;
+      readonly every: "hourly" | "daily" | "weekly";
+      readonly last_start: string | null;
+      readonly last_end: string | null;
+      readonly error: string;
+      readonly due_at: string | null;
+    }[] | null;
+    readonly held_back: readonly string[] | null;
+    readonly error?: string;
+  };
   readonly timer: {
     readonly state: "on" | "outdated" | "off" | "unknown";
     readonly linger?: boolean;
@@ -161,7 +173,7 @@ export interface Status {
     readonly verdict: "ok" | "attention" | "failing";
     readonly findings: readonly {
       readonly severity: "attention" | "failing";
-      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "push-failing" | "push-held" | "sync-overdue" | "in-the-way" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
+      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "push-failing" | "push-held" | "sync-overdue" | "in-the-way" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "job-failed" | "job-overdue" | "report-failed";
       readonly message: string;
     }[] | null;
   };

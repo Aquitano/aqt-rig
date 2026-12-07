@@ -24,6 +24,7 @@ func Text(w io.Writer, s Status, home, user, timerAdvice string, now time.Time) 
 	t.files(s.Files)
 	t.skills(s.Skills)
 	t.line("upgrade", t.upgrade(s.Upgrade))
+	t.jobs(s.Jobs)
 	t.line("timer", t.timer(s.Timer))
 	if s.Report.Error != "" {
 		t.line("report", fmt.Sprintf("failed, %s: %s", t.ago(s.Report.At), s.Report.Error))
@@ -320,6 +321,24 @@ func (t text) upgrade(u Upgrade) string {
 		}
 	}
 	return strings.Join(append([]string{text, count(changed, "tool") + " changed"}, skipped...), "; ")
+}
+
+// jobs says why the last jobs run ran none, and gives each job that failed or is overdue a line.
+func (t text) jobs(j Jobs) {
+	switch {
+	case j.Error != "":
+		t.line("jobs", "ran none: "+j.Error)
+	case len(j.HeldBack) > 0:
+		t.line("jobs", fmt.Sprintf("held back: %s not as HEAD holds; the next run catches up", names.List(inRepo(t.repoPath, j.HeldBack))))
+	}
+	for _, job := range j.Declared {
+		switch {
+		case job.Error != "":
+			t.line("job", fmt.Sprintf("%s failed, %s: %s", job.Name, t.ago(job.LastStart), job.Error))
+		case job.Overdue(t.now):
+			t.line("job", fmt.Sprintf("%s overdue, last started %s", job.Name, t.ago(job.LastStart)))
+		}
+	}
 }
 
 func (t text) timer(timer Timer) string {

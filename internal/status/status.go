@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion changes whenever a key of the JSON output changes meaning or goes away.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 // Status is the JSON output of `aqt-rig status --json`. Paths are absolute, commit hashes
 // full, and a hint is for people only.
@@ -34,6 +34,7 @@ type Status struct {
 	Files         Files   `json:"files"`
 	Skills        Skills  `json:"skills"`
 	Upgrade       Upgrade `json:"upgrade"`
+	Jobs          Jobs    `json:"jobs"`
 	Timer         Timer   `json:"timer"`
 	Report        Report  `json:"report"`
 	// Extensions is the installed commit's extensions, and those whose last run failed.
@@ -231,6 +232,56 @@ type Upgrade struct {
 	Error    string                 `json:"error,omitempty"`
 }
 
+// Jobs are the jobs the profile declares and how each last ran here, and why the last jobs run
+// ran none.
+type Jobs struct {
+	Declared []Job `json:"declared"`
+	// HeldBack lists the config files, not what HEAD holds, that held the last scheduled run back.
+	HeldBack []string `json:"held_back"`
+	// Error is why the last jobs run ran none, such as a config that does not load.
+	Error string `json:"error,omitempty"`
+}
+
+type Job struct {
+	Name      string        `json:"name"`
+	Every     config.Period `json:"every"`
+	LastStart *time.Time    `json:"last_start"`
+	LastEnd   *time.Time    `json:"last_end"`
+	// Error is why the last run failed, empty when it succeeded or never ran.
+	Error string `json:"error"`
+	// DueAt is when the job is due again, null when it never ran here, which makes it due now.
+	DueAt *time.Time `json:"due_at"`
+}
+
+// Due says whether the timer's next jobs run starts the job.
+func (j Job) Due(now time.Time) bool {
+	return j.DueAt == nil || !now.Before(*j.DueAt)
+}
+
+// Overdue says whether a job that ran here has not started again for twice its interval.
+func (j Job) Overdue(now time.Time) bool {
+	return j.LastStart != nil && now.Sub(*j.LastStart) >= 2*j.Every.Duration()
+}
+
+// JobsOf is the jobs part of the status: each job plan declares, with its last run as saved, and
+// paths in repo.
+func JobsOf(plan config.Plan, saved *state.Jobs, repo string) Jobs {
+	var jobs Jobs
+	var runs map[string]state.JobRun
+	if saved != nil {
+		jobs.Error, jobs.HeldBack, runs = saved.Error, absolute(repo, saved.HeldBack), saved.Runs
+	}
+	for _, c := range plan.Of(config.JobCall) {
+		job := Job{Name: c.Name, Every: c.Every}
+		if run, ran := runs[c.Name]; ran {
+			job.LastStart, job.LastEnd, job.Error = timeOrNil(run.Start), timeOrNil(run.End), run.Error
+			job.DueAt = timeOrNil(run.Start.Add(c.Every.Duration()))
+		}
+		jobs.Declared = append(jobs.Declared, job)
+	}
+	return jobs
+}
+
 type Timer struct {
 	State TimerState `json:"state"`
 	// Linger, on Linux only, says whether systemd starts the job at boot rather than at login.
@@ -323,6 +374,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Sync:          SyncOf(st.Sync, rig, env.Repo),
 		Apply:         ApplyOf(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
+		Jobs:          JobsOf(config.Plan{}, st.Jobs, env.Repo),
 		Timer:         TimerOf(ctx, env.Scheduler),
 		Report:        collectReport(st.Report),
 		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
@@ -343,6 +395,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 			s.Files.Error = err.Error()
 		default:
 			s.Files = collectFiles(ctx, env, store, st, plan)
+			s.Jobs = JobsOf(plan, st.Jobs, env.Repo)
 		}
 	}
 	s.Skills = collectSkills(env)

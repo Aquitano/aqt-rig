@@ -56,6 +56,10 @@ func full() status.Status {
 			State: status.UpgradeFailed, At: ago(time.Hour), Failed: []string{"brew-formulae"}, Error: "e",
 			Managers: []state.ManagerUpgrade{{Manager: "mise", Outcome: state.UpgradeRan, Message: "m", Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}}}},
 		},
+		Jobs: status.Jobs{
+			Declared: []status.Job{{Name: "backup", Every: config.Daily, LastStart: ago(time.Hour), LastEnd: ago(time.Minute), Error: "exit status 1", DueAt: ago(-23 * time.Hour)}},
+			HeldBack: []string{"/home/me/.dotfiles/rig.ts"}, Error: "e",
+		},
 		Timer:      status.Timer{State: status.TimerOn, Linger: new(false), Error: "e"},
 		Report:     status.Report{At: ago(time.Hour), Error: "e"},
 		Extensions: status.Extensions{Commit: "1a2b", Failed: []status.ExtensionFailure{{Name: "changelog", Event: report.Upgrade, Error: "exit status 1", At: *ago(time.Hour)}}},
@@ -106,6 +110,8 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"apply.changes.files", "apply.changes.files.action", "apply.changes.files.name", "apply.changes.files.path", "apply.changes.files.moved_to",
 		"extensions", "extensions.commit", "extensions.failed", "extensions.failed.at", "extensions.failed.error", "extensions.failed.event", "extensions.failed.name", "extensions.off",
 		"health", "health.verdict", "health.findings", "health.findings.severity", "health.findings.code", "health.findings.message",
+		"jobs", "jobs.declared", "jobs.declared.name", "jobs.declared.every", "jobs.declared.last_start", "jobs.declared.last_end", "jobs.declared.error", "jobs.declared.due_at",
+		"jobs.held_back", "jobs.error",
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
 		"machine", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",
@@ -326,6 +332,7 @@ func healthy() status.Status {
 		Apply:   status.Apply{State: status.ApplyOK, At: ago(time.Hour)},
 		Skills:  status.Skills{Agents: []status.Agent{{Name: "claude", Linked: 40, NotLinked: []status.NotLinked{{Skill: "atlas", Why: status.CommandMissing}}}}},
 		Upgrade: status.Upgrade{State: status.UpgradeOK},
+		Jobs:    status.Jobs{Declared: []status.Job{{Name: "backup", Every: config.Daily, LastStart: ago(30 * time.Hour), DueAt: ago(6 * time.Hour)}}},
 		Timer:   status.Timer{State: status.TimerOn, Linger: new(true)},
 		Report:  status.Report{At: ago(time.Hour)},
 	}
@@ -380,6 +387,8 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		{status.UpgradeFailing, attention, with(func(s *status.Status) {
 			s.Upgrade = status.Upgrade{State: status.UpgradeFailed, Failed: []string{"brew-formulae"}}
 		})},
+		{status.JobFailed, attention, with(func(s *status.Status) { s.Jobs.Declared[0].Error = "stopped after 2h0m0s" })},
+		{status.JobOverdue, attention, with(func(s *status.Status) { s.Jobs.Declared[0].LastStart = ago(49 * time.Hour) })},
 		{status.ReportFailed, attention, with(func(s *status.Status) { s.Report.Error = "answered 500" })},
 	}
 	for _, test := range tests {
@@ -387,6 +396,31 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		if len(h.Findings) != 1 || h.Findings[0].Code != test.code || h.Findings[0].Message == "" || strings.Contains(h.Findings[0].Message, "/") ||
 			h.Findings[0].Severity != test.severity || string(h.Verdict) != string(test.severity) {
 			t.Errorf("%s: %+v", test.code, h)
+		}
+	}
+}
+
+// A job is due when it never ran here, or its last start is at least its interval ago, however
+// long ago, so a machine that slept runs it at the next firing and not once per missed interval.
+func TestAJobIsDueWhenItNeverRanOrItsLastStartIsAnIntervalOld(t *testing.T) {
+	plan := config.Plan{Calls: []config.Call{{Kind: config.JobCall, Name: "backup", Every: config.Daily}}}
+	for _, c := range []struct {
+		name    string
+		started *time.Time
+		due     bool
+	}{
+		{"never ran", nil, true},
+		{"ran an hour ago", ago(time.Hour), false},
+		{"ran a day ago", ago(24 * time.Hour), true},
+		{"ran a month ago", ago(30 * 24 * time.Hour), true},
+	} {
+		saved := &state.Jobs{}
+		if c.started != nil {
+			saved.Runs = map[string]state.JobRun{"backup": {Start: *c.started, End: c.started.Add(time.Minute)}}
+		}
+		jobs := status.JobsOf(plan, saved, "/repo")
+		if len(jobs.Declared) != 1 || jobs.Declared[0].Due(now) != c.due {
+			t.Errorf("%s: %+v, want due %v", c.name, jobs, c.due)
 		}
 	}
 }

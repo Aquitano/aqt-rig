@@ -36,7 +36,29 @@ type State struct {
 	// Installed are the steps with an undo whose run aqt-rig ran here, in the order it first ran
 	// them.
 	Installed []InstalledStep `json:"installed,omitempty"`
+	// Jobs is what the last jobs run found, and the last run of each declared job.
+	Jobs *Jobs `json:"jobs,omitempty"`
 }
+
+// Jobs is the last run of each job the plan declares for this machine, by name, and why the last
+// jobs run ran none: a plan that did not load, or config files that are not what HEAD holds.
+type Jobs struct {
+	Runs     map[string]JobRun `json:"runs,omitempty"`
+	Error    string            `json:"error,omitempty"`
+	HeldBack []string          `json:"held_back,omitempty"`
+}
+
+// JobRun is when a job last started and ended, and why it failed; Error is empty when it
+// succeeded. A run that started and has not ended holds the error unfinished, so a run cut off
+// counts as failed.
+type JobRun struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end,omitzero"`
+	Error string    `json:"error,omitempty"`
+}
+
+// JobUnfinished is the error of a job that started and has not ended.
+const JobUnfinished = "has not finished"
 
 // InstalledStep is a step whose run aqt-rig ran here and succeeded, with the undo it declares as
 // built for this machine and the profile that declared it. The undo runs once the step is no
