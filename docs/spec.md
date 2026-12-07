@@ -693,7 +693,7 @@ Files that wait for values are not one of the cases, however long they wait. A m
 `health` is aqt-rig's own verdict on the machine, worked out from the rest of the document when `status` collects it, so a hub may show it without understanding anything else in the document. `verdict` is `ok`, `attention` or `failing`: the worst severity among `findings`, and `ok` when the list is empty. `findings` lists, worst first and then in the order below, one entry per code that applies, each with a `severity`, a `code` that never changes its meaning, and a `message` for people that may change between releases and holds no hidden value and no path. `failing` means the machine does not follow its config. `attention` means it does, but something needs a person. Intervals count as in `--brief`. Its five cases are findings here too, and `--brief` stays quiet about the rest of this list on purpose.
 
 - `sync-stopped` (failing): `sync.state` is `conflict`, `blocked` or `error`.
-- `apply-failed` (failing): `apply.state` is `failed` or `error`, a config that does not load included.
+- `apply-failed` (failing): `apply.state` is `failed` or `error`, a config that does not load included. The message says how many things failed, and `apply.failed` lists them.
 - `repo-unreadable` (failing): `repo.error` or `waiting.error` is set, such as a folder git cannot read or a `rig.yaml` that does not load.
 - `skills-unreadable` (failing): `skills.error` is set.
 - `push-failing` (attention): pushing own skills has failed for three intervals.

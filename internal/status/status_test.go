@@ -353,7 +353,7 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		{status.SyncStopped, failing, with(func(s *status.Status) {
 			s.Sync.State, s.Sync.Reason = state.SyncConflict, &state.Reason{Code: state.ReasonConflict, Files: []string{"skills/a/SKILL.md"}}
 		})},
-		{status.ApplyFailing, failing, with(func(s *status.Status) { s.Apply = status.Apply{State: status.ApplyFailed, Failed: []string{"mise"}} })},
+		{status.ApplyFailing, failing, with(func(s *status.Status) { s.Apply = status.Apply{State: status.ApplyFailed, Failed: []string{"mise", "/home/me/.toolrc"}} })},
 		{status.RepoUnreadable, failing, with(func(s *status.Status) { s.Repo.Error = "rig.yaml: no such file" })},
 		{status.SkillsUnreadable, failing, with(func(s *status.Status) { s.Skills = status.Skills{Error: "skills.yaml does not parse"} })},
 		{status.PushFailing, attention, with(func(s *status.Status) {
@@ -379,7 +379,8 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 	}
 	for _, test := range tests {
 		h := status.HealthOf(test.status, now)
-		if len(h.Findings) != 1 || h.Findings[0].Code != test.code || h.Findings[0].Message == "" || h.Findings[0].Severity != test.severity || string(h.Verdict) != string(test.severity) {
+		if len(h.Findings) != 1 || h.Findings[0].Code != test.code || h.Findings[0].Message == "" || strings.Contains(h.Findings[0].Message, "/") ||
+			h.Findings[0].Severity != test.severity || string(h.Verdict) != string(test.severity) {
 			t.Errorf("%s: %+v", test.code, h)
 		}
 	}

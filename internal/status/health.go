@@ -106,7 +106,7 @@ var checks = []struct {
 	{ApplyFailing, func(s Status, _ time.Time) string {
 		switch s.Apply.State {
 		case ApplyFailed:
-			return "the last apply failed: " + names.List(s.Apply.Failed)
+			return pick(len(s.Apply.Failed) == 0, "the last apply failed", "the last apply failed for "+count(len(s.Apply.Failed), "thing")+", which apply.failed lists")
 		case ApplyError:
 			return "the last apply stopped before it finished"
 		case ApplyOK, ApplyHeldBack, ApplyNever:
