@@ -241,23 +241,14 @@ func (r *run) prepare() ([]func() error, error) {
 		return nil, err
 	case len(held) > 0:
 		why := make([]string, len(held))
-		ignored := 0
 		for i, d := range held {
 			r.report.HeldBack = append(r.report.HeldBack, d.File)
 			why[i] = fmt.Sprintf("%s %s", d.File, d.How)
 			if d.IgnoredBy != nil {
 				why[i] += " and ignored by " + d.IgnoredBy.String()
-				ignored++
 			}
 		}
-		then := "the next run catches up"
-		switch {
-		case ignored == 1:
-			then = "no run catches up until the ignored file is committed or removed"
-		case ignored > 1:
-			then = "no run catches up until the ignored files are committed or removed"
-		}
-		r.print(Warn, "held", strings.Join(why, ", ")+"; skills only, "+then)
+		r.print(Warn, "held", strings.Join(why, ", ")+"; skills only until each file matches HEAD")
 		return []func() error{r.skillsOnly}, nil
 	case loadErr != nil:
 		return nil, loadErr
