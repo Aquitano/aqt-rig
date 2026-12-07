@@ -4,6 +4,7 @@
 package doc
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/big"
@@ -73,17 +74,27 @@ func Parse(format Format, data []byte) (*Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := c.parse(data)
+	v, err := c.parse(bytes.TrimPrefix(data, byteOrderMark))
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", format, err)
 	}
 	return v, nil
 }
 
+// byteOrderMark starts a UTF-8 file that some Windows editors save. The apps read past it.
+var byteOrderMark = []byte("\xef\xbb\xbf")
+
 // Edit applies the changes and leaves every other byte of the file as it was, as far as the
 // format allows. A change that sets what the file already holds, or removes what it does not
 // hold, writes nothing.
 func Edit(format Format, data []byte, changes []Change) ([]byte, error) {
+	if rest, marked := bytes.CutPrefix(data, byteOrderMark); marked {
+		out, err := Edit(format, rest, changes)
+		if err != nil {
+			return nil, err
+		}
+		return append(bytes.Clone(byteOrderMark), out...), nil
+	}
 	c, err := codecFor(format)
 	if err != nil {
 		return nil, err
