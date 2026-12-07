@@ -13,16 +13,21 @@ import (
 // undoReleased runs, latest first and before the calls, the undo of each installed step the plan
 // no longer declares for this machine. A record of the current profile is the step of its name. A
 // record of another profile moves to the current one when that profile declares the same step and
-// has no record of its name, and is released otherwise. A step whose condition cannot be decided
-// waits.
+// has no record of its name, and is released otherwise, for good: a released record is never moved
+// later. A step whose condition cannot be decided waits.
 func (r *run) undoReleased() error {
 	for i := len(r.installed) - 1; i >= 0; i-- {
 		step := r.installed[i]
 		at := slices.IndexFunc(r.plan.Calls, func(c config.Call) bool { return c.Kind == config.StepCall && c.Name == step.Name })
-		if step.Profile != r.plan.Profile && at >= 0 && r.moves(r.plan.Calls[at], step) {
+		switch {
+		case step.Profile == r.plan.Profile:
+			step.Released = false
+		case !step.Released && at >= 0 && r.moves(r.plan.Calls[at], step):
 			step.Profile = r.plan.Profile
-			r.installed[i] = step
+		default:
+			step.Released = true
 		}
+		r.installed[i] = step
 		why := "the line that set it is gone"
 		switch {
 		case step.Profile != r.plan.Profile:
