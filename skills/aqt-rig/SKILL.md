@@ -17,6 +17,7 @@ aqt-rig status --json
 
 It never fetches and changes nothing. Read these keys:
 
+- `health`: aqt-rig's own verdict, `ok`, `attention` or `failing`, and its `findings`, worst first, each with a `severity`, a stable `code` and a `message`. Start here, then read the part a finding names.
 - `sync.state` and `sync.reason` (`code`, `message`, `files`): what the last sync did and why it stopped.
 - `repo.unpushed`, `repo.behind`, `repo.unpushed_own_skills_only`: the checkout compared with the remote as of the last fetch.
 - `repo.local_only`: the repo has no remote, so nothing travels to other machines. That is no fault.

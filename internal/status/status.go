@@ -39,6 +39,7 @@ type Status struct {
 	// Extensions is the installed commit's extensions, and those whose last run failed.
 	Extensions Extensions `json:"extensions"`
 	Logs       Logs       `json:"logs"`
+	Health     Health     `json:"health"`
 }
 
 type Extensions struct {
@@ -345,6 +346,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		}
 	}
 	s.Skills = collectSkills(env)
+	s.Health = HealthOf(s, env.Now())
 	return s, nil
 }
 

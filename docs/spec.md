@@ -690,6 +690,25 @@ Files that wait for values are not one of the cases, however long they wait. A m
 
 `--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.started_at` and `apply.changes` (what the last apply changed, when it applied this checkout: `steps`, `links`, `skills` and `files`, each list left out when empty; see `aqt-rig apply`), `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), `extensions` (`commit`, the commit whose extensions are installed or empty, `failed`, each extension that failed in its last run with `name`, `event`, `error` and `at`, and `off`, true when `machine.yaml` turns extensions off), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes. `schema_version` follows the rule in JSON output. It became 3 when sync began to commit the repo files links mark with `sync: true`: an entry of `sync.committed` holds `file` instead of `skill` for such a file, `waiting.own_skills_ready` lists such files beside own skills, and `waiting.marked_files_quiet`, `waiting.marked_files_staged` and `waiting.marked_files_nested_repo` count those that wait, apart from own skills. It became 4 when `waiting.does_not_parse` went away with file calls that start from a repo file, and a waiting file's `why` no longer takes `does-not-parse`. It is 5 since an entry of `apply.changes.steps` may hold the outcome `undone`.
 
+`health` is aqt-rig's own verdict on the machine, worked out from the rest of the document when `status` collects it, so a hub may show it without understanding anything else in the document. `verdict` is `ok`, `attention` or `failing`: the worst severity among `findings`, and `ok` when the list is empty. `findings` lists, worst first and then in the order below, one entry per code that applies, each with a `severity`, a `code` that never changes its meaning, and a `message` for people that may change between releases and holds no hidden value and no path. `failing` means the machine does not follow its config. `attention` means it does, but something needs a person. Intervals count as in `--brief`. Its five cases are findings here too, and `--brief` stays quiet about the rest of this list on purpose.
+
+- `sync-stopped` (failing): `sync.state` is `conflict`, `blocked` or `error`.
+- `apply-failed` (failing): `apply.state` is `failed` or `error`, a config that does not load included.
+- `repo-unreadable` (failing): `repo.error` or `waiting.error` is set, such as a folder git cannot read or a `rig.yaml` that does not load.
+- `skills-unreadable` (failing): `skills.error` is set.
+- `push-failing` (attention): pushing own skills has failed for three intervals.
+- `push-held` (attention): sync has held the push for three intervals while commits are still unpushed.
+- `sync-overdue` (attention): no successful sync for three intervals.
+- `in-the-way` (attention): the last apply left a link or a generated file in the way, a skill link is in the way, or an agent's skills folder links somewhere else.
+- `waiting-for-values` (attention): a generated file waits for values.
+- `timer-off` (attention): `timer.state` is `off`. On Linux a home that is not the user's own has no timer and still shows this.
+- `timer-outdated` (attention): `timer.state` is `outdated`.
+- `timer-unknown` (attention): the scheduler could not be asked. A status with no scheduler to ask, such as `--brief`'s, has none.
+- `linger-off` (attention): `timer.linger` is false.
+- `extension-failed` (attention): an extension failed in its last run.
+- `upgrade-failed` (attention): `upgrade.state` is `failed`.
+- `report-failed` (attention): the last report did not arrive.
+
 ## Report
 
 A machine whose `machine.yaml` has `report.url` sends its status there after every `init`, `sync`, `apply` and `upgrade`, so a hub sees every machine's real state, whatever state its config is in.

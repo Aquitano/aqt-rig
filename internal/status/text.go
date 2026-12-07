@@ -389,8 +389,7 @@ func Brief(s Status, now time.Time) string {
 
 // overdue describes a sync problem that has lasted three intervals, or is "".
 func overdue(s Status, now time.Time) string {
-	every := time.Duration(s.Sync.IntervalSeconds) * time.Second
-	lasted := func(since *time.Time) bool { return since != nil && now.Sub(*since) >= intervals*every }
+	lasted := func(since *time.Time) bool { return s.Sync.lastedIntervals(since, now) }
 	switch {
 	case lasted(s.Sync.PushFailingSince):
 		return "aqt-rig: pushing own skills has failed since " + s.Sync.PushFailingSince.Format("2006-01-02 15:04")
@@ -398,10 +397,7 @@ func overdue(s Status, now time.Time) string {
 		return fmt.Sprintf("aqt-rig: sync has held %s for your push since %s, so this machine's skills are not shared until you push",
 			count(s.Repo.Unpushed, "commit"), s.Sync.HeldSince.Format("2006-01-02 15:04"))
 	}
-	since := s.Sync.LastOKAt
-	if since == nil {
-		since = s.Sync.FirstAttemptAt
-	}
+	since := lastGoodSync(s.Sync)
 	if !lasted(since) {
 		return ""
 	}

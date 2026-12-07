@@ -60,6 +60,7 @@ func full() status.Status {
 		Report:     status.Report{At: ago(time.Hour), Error: "e"},
 		Extensions: status.Extensions{Commit: "1a2b", Failed: []status.ExtensionFailure{{Name: "changelog", Event: report.Upgrade, Error: "exit status 1", At: *ago(time.Hour)}}},
 		Logs:       status.Logs{Sync: "/home/me/.local/state/aqt-rig/sync.log"},
+		Health:     status.Health{Verdict: status.VerdictFailing, Findings: []status.Finding{{Severity: status.Failing, Code: status.SyncStopped, Message: "m"}}},
 	}
 }
 
@@ -104,6 +105,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"apply.changes.skills.moved_to",
 		"apply.changes.files", "apply.changes.files.action", "apply.changes.files.name", "apply.changes.files.path", "apply.changes.files.moved_to",
 		"extensions", "extensions.commit", "extensions.failed", "extensions.failed.at", "extensions.failed.error", "extensions.failed.event", "extensions.failed.name", "extensions.off",
+		"health", "health.verdict", "health.findings", "health.findings.severity", "health.findings.code", "health.findings.message",
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
 		"machine", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",
@@ -312,6 +314,73 @@ func TestFilesThatWaitForValuesAreNotCalledDifferent(t *testing.T) {
 		status.Text(&out, test.status, "/home/me", "me", "aqt-rig timer on", now)
 		if !strings.Contains(out.String(), test.want) {
 			t.Errorf("got:\n%s\nwant it to hold:\n%s", out.String(), test.want)
+		}
+	}
+}
+
+// healthy is a machine whose sync, apply and timer all run as they should.
+func healthy() status.Status {
+	return status.Status{
+		Repo:    status.Repo{Path: "/home/me/.dotfiles", Branch: "main", Head: "h"},
+		Sync:    status.Sync{State: state.SyncOK, LastAttemptAt: ago(time.Hour), LastOKAt: ago(time.Hour), FirstAttemptAt: ago(90 * time.Hour), IntervalSeconds: 3600},
+		Apply:   status.Apply{State: status.ApplyOK, At: ago(time.Hour)},
+		Skills:  status.Skills{Agents: []status.Agent{{Name: "claude", Linked: 40, NotLinked: []status.NotLinked{{Skill: "atlas", Why: status.CommandMissing}}}}},
+		Upgrade: status.Upgrade{State: status.UpgradeOK},
+		Timer:   status.Timer{State: status.TimerOn, Linger: new(true)},
+		Report:  status.Report{At: ago(time.Hour)},
+	}
+}
+
+func TestAHealthyMachineIsOKWithNoFindings(t *testing.T) {
+	data, err := json.Marshal(status.HealthOf(healthy(), now))
+	if err != nil || string(data) != `{"verdict":"ok","findings":[]}` {
+		t.Errorf("health of a healthy machine: %s %v", data, err)
+	}
+}
+
+func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
+	with := func(change func(*status.Status)) status.Status {
+		s := healthy()
+		change(&s)
+		return s
+	}
+	failing, attention := status.Failing, status.Attention
+	tests := []struct {
+		code     status.FindingCode
+		severity status.Severity
+		status   status.Status
+	}{
+		{status.SyncStopped, failing, with(func(s *status.Status) {
+			s.Sync.State, s.Sync.Reason = state.SyncConflict, &state.Reason{Code: state.ReasonConflict, Files: []string{"skills/a/SKILL.md"}}
+		})},
+		{status.ApplyFailing, failing, with(func(s *status.Status) { s.Apply = status.Apply{State: status.ApplyFailed, Failed: []string{"mise"}} })},
+		{status.RepoUnreadable, failing, with(func(s *status.Status) { s.Repo.Error = "rig.yaml: no such file" })},
+		{status.SkillsUnreadable, failing, with(func(s *status.Status) { s.Skills = status.Skills{Error: "skills.yaml does not parse"} })},
+		{status.PushFailing, attention, with(func(s *status.Status) {
+			s.Sync.State, s.Sync.PushFailingSince = state.SyncPushFailed, ago(3*time.Hour)
+		})},
+		{status.PushHeld, attention, with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(3*time.Hour), 2 })},
+		{status.SyncOverdue, attention, with(func(s *status.Status) { s.Sync.State, s.Sync.LastOKAt = state.SyncOffline, ago(3*time.Hour) })},
+		{status.PathsInTheWay, attention, with(func(s *status.Status) { s.Apply.InTheWay = []string{"/home/me/.toolrc"} })},
+		{status.ValuesMissing, attention, with(func(s *status.Status) {
+			s.Files.Differ = []status.FileDifference{{Name: "~/.npmrc", Difference: status.WaitsForValues}}
+		})},
+		{status.TimerIsOff, attention, with(func(s *status.Status) { s.Timer.State = status.TimerOff })},
+		{status.TimerIsOutdated, attention, with(func(s *status.Status) { s.Timer.State = status.TimerOutdated })},
+		{status.TimerIsUnknown, attention, with(func(s *status.Status) { s.Timer = status.Timer{State: status.TimerUnknown, Error: "systemctl: exit 1"} })},
+		{status.LingerOff, attention, with(func(s *status.Status) { s.Timer.Linger = new(false) })},
+		{status.ExtensionFailed, attention, with(func(s *status.Status) {
+			s.Extensions.Failed = []status.ExtensionFailure{{Name: "changelog", Event: report.Sync, Error: "exit status 1", At: *ago(time.Hour)}}
+		})},
+		{status.UpgradeFailing, attention, with(func(s *status.Status) {
+			s.Upgrade = status.Upgrade{State: status.UpgradeFailed, Failed: []string{"brew-formulae"}}
+		})},
+		{status.ReportFailed, attention, with(func(s *status.Status) { s.Report.Error = "answered 500" })},
+	}
+	for _, test := range tests {
+		h := status.HealthOf(test.status, now)
+		if len(h.Findings) != 1 || h.Findings[0].Code != test.code || h.Findings[0].Message == "" || h.Findings[0].Severity != test.severity || string(h.Verdict) != string(test.severity) {
+			t.Errorf("%s: %+v", test.code, h)
 		}
 	}
 }
