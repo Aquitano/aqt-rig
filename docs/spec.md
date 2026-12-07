@@ -61,7 +61,7 @@ With `--json`, standard output holds exactly one JSON document, indented by two 
   - `sync`: `sync`, the `sync` part of `status --json`, and `apply` when the sync applied, as for `apply`.
   - `upgrade`: the `upgrade` part of `status --json`, for this run, a dry run included.
   - `timer`: the `timer` part of `status --json` after `on` or `off`.
-  - `diff`: `files`, each file that differs with `target`, `difference` as `status --json` names it in `files.differ`, for a file written key by key its `leaves` (`path`, `want`, `holds`, `hidden` and `then`, what apply does), and for a file written whole its unified diff as `diff`. A value the text hides is `null` with `hidden` true, a value an apply gives back is `null`, and a diff the text hides is left out.
+  - `diff`: `files`, each file that differs with `target`, `difference` as `status --json` names it in `files.differ`, for a file written key by key its `leaves` (`path`, `want`, `holds`, `hidden` and `then`, what apply does), and for a file written whole its unified diff as `diff`. A value the text hides is `null` with `hidden` true, a value an apply gives back is `null`, a value JSON cannot hold, such as a TOML `inf`, is `null`, and a diff the text hides is left out.
   - `new` and `init`: `repo`, `branch`, and for `init` the `profile` it applied and the machine's `id`, when it has one.
   - `profiles`: see `aqt-rig profiles`.
   - `--version` and `--help`: `text`, what was printed, as one string.

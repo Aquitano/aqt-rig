@@ -246,3 +246,41 @@ func TestProfilesListsTheProfilesAndTheDefaults(t *testing.T) {
 		t.Errorf("profiles --json of a rig.ts that does not build: %v", problems)
 	}
 }
+
+// A value JSON cannot hold, such as a TOML inf, is null in diff --json: the command still prints
+// its document and keeps its exit code.
+func TestDiffJSONGivesNullForAValueJSONCannotHold(t *testing.T) {
+	f := setup(t)
+	f.setFile(rigtest.File{Target: "~/.app.toml", Format: "toml", JSON: map[string]any{"limit": 1}})
+	f.write(f.home, ".app.toml", "limit = inf\n")
+	var diff struct {
+		Result struct {
+			Files []struct {
+				Target string
+				Leaves []struct {
+					Path        string
+					Want, Holds any
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "diff", "--json")), &diff); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range diff.Result.Files {
+		if file.Target == "~/.app.toml" && len(file.Leaves) == 1 && file.Leaves[0].Want == float64(1) && file.Leaves[0].Holds == nil {
+			return
+		}
+	}
+	t.Errorf("diff --json: %+v", diff.Result.Files)
+}
+
+// An apply that stops because rig.ts does not build saved a result, and --json gives it.
+func TestApplyJSONGivesTheResultOfARunThatCouldNotBuild(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "rig.ts", "throw new Error(\"broken\");\n")
+	result, _ := document(t, f.expect(1, "--repo", f.repo, "apply", "--json"))["result"].(map[string]any)
+	if result["state"] != "error" {
+		t.Errorf("apply --json's result: %v", result)
+	}
+}

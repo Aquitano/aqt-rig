@@ -154,7 +154,7 @@ func leavesOf(c generated.Comparison) []diffLeaf {
 	for i, leaf := range c.Leaves {
 		l := diffLeaf{Path: leaf.Path.String(), Hidden: leaf.Hidden, Then: "apply writes it", wants: shown(leaf.Want, leaf.Hidden), holds: shown(leaf.Holds, leaf.Hidden)}
 		if !leaf.Hidden && leaf.Outcome != engine.GaveBack {
-			l.Want, l.Holds = leaf.Want, leaf.Holds
+			l.Want, l.Holds = inJSON(leaf.Want), inJSON(leaf.Holds)
 		}
 		switch {
 		case leaf.Outcome == engine.GaveBack:
@@ -191,6 +191,17 @@ func printLeaves(w io.Writer, file diffFile) {
 }
 
 // shown is a leaf's value as diff prints it.
+// inJSON is v, or nil when JSON cannot hold it, such as a TOML inf: the document still goes out.
+func inJSON(v *doc.Value) *doc.Value {
+	if v == nil {
+		return nil
+	}
+	if _, err := v.MarshalJSON(); err != nil {
+		return nil
+	}
+	return v
+}
+
 func shown(v *doc.Value, hidden bool) string {
 	switch {
 	case v == nil:
