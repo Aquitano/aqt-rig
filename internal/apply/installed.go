@@ -197,7 +197,7 @@ func (r *run) gone(step state.InstalledStep) bool {
 		return false
 	}
 	passed, err := r.runner.Check(r.ctx, steps.Action{Kind: config.ActionKind(step.Check.Kind), Arg: step.Check.Arg, Env: step.Env})
-	return err == nil && !passed
+	return err == nil && !passed && r.ctx.Err() == nil
 }
 
 // keepInstalled records a step whose run succeeded here with the undo it declares, keeps the undo

@@ -40,8 +40,8 @@ type State struct {
 
 // InstalledStep is a step whose run aqt-rig ran here and succeeded, with the undo it declares as
 // built for this machine and the profile that declared it. The undo runs once the step is no
-// longer declared for the machine. Run and Env tell whether a step of the same name in another
-// profile is the same step.
+// longer declared for the machine. Run, Undo and Env tell whether a step of another name in the
+// same profile, or of the same name in another profile, is the same step.
 type InstalledStep struct {
 	Name    string  `json:"name"`
 	Profile string  `json:"profile"`
