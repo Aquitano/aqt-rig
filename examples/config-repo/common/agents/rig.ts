@@ -30,7 +30,10 @@ export interface AgentsOptions {
 }
 
 export interface Gateway {
-  /** The root of the gateway's Anthropic Messages API, without /v1. Claude and OpenCode's anthropic provider use it. */
+  /**
+   * The root of the gateway's Anthropic Messages API, without /v1 and without a slash at the end, since a value of the
+   * machine cannot be changed here and OpenCode would get //v1. Claude and OpenCode's anthropic provider use it.
+   */
   readonly anthropic?: Url | Var<string>;
   /** The gateway's OpenAI Responses API, ending in /v1. Codex and OpenCode's openai provider use it. */
   readonly openai?: Url | Var<string>;
