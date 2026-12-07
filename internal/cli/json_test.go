@@ -2,11 +2,14 @@ package cli_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
@@ -31,6 +34,26 @@ func TestEveryCommandPrintsOneDocumentWithJSON(t *testing.T) {
 		envelope, _ := document.(map[string]any)
 		if envelope["schema_version"] != 1.0 || envelope["command"] != name || envelope["exit_code"] != float64(code) {
 			t.Errorf("aqt-rig %s --json exited %d and printed:\n%s", name, code, f.out.String())
+		}
+	}
+}
+
+// A step that starts a program which keeps its output open, as a service does, gets the files
+// aqt-rig got, so apply ends with the step and does not wait for the program.
+func TestAStepThatLeavesAProgramRunningDoesNotHoldApply(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the program left running holds the output file, and Windows cannot remove the test's folder then")
+	}
+	f := setup(t)
+	f.setModule(rigtest.Module{Dir: "base", Install: []rigtest.Step{{Name: "service", Check: "false", Run: "sleep 20 &"}}})
+	for _, args := range [][]string{{"apply"}, {"apply", "--json"}} {
+		dir := t.TempDir()
+		stdout, _ := os.Create(filepath.Join(dir, "stdout"))
+		stderr, _ := os.Create(filepath.Join(dir, "stderr"))
+		f.configure = func(sys *cli.System) { sys.Stdout, sys.Stderr = stdout, stderr }
+		started := time.Now()
+		if code := f.run(append(args, "--repo", f.repo)...); code != 0 || time.Since(started) > 10*time.Second {
+			t.Errorf("aqt-rig %s: exit %d after %s", strings.Join(args, " "), code, time.Since(started).Round(time.Second))
 		}
 	}
 }

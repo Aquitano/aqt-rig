@@ -68,20 +68,6 @@ type jsonLine struct {
 	Text  string `json:"text"`
 }
 
-// jsonStdout is standard output as commands write to it: standard error with --json, which keeps
-// standard output for the one document.
-type jsonStdout struct {
-	g              *globals
-	stdout, stderr io.Writer
-}
-
-func (j jsonStdout) Write(data []byte) (int, error) {
-	if j.g.json {
-		return j.stderr.Write(data)
-	}
-	return j.stdout.Write(data)
-}
-
 // document prints v as the one document of --json.
 func (g *globals) document(v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
