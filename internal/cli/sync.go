@@ -156,7 +156,7 @@ func upgradeWhenDue(ctx context.Context, sys *System, m machine, say apply.Print
 		failed(err)
 		return false
 	}
-	due, err := upgrade.History{Store: state.Open(sys.Home)}.Due(rig.Upgrade.Every, sys.Now())
+	due, err := upgrade.History{Store: state.Open(sys.Home)}.Due(rig.Upgrade.Every, rig.Sync.Every, sys.Now())
 	switch {
 	case err != nil:
 		failed(err)
