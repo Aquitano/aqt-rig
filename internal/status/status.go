@@ -1,5 +1,5 @@
 // Package status collects what this machine knows about itself, without fetching and without
-// changing anything, and renders it for people, for a login message and as JSON.
+// changing anything, and renders it for people and as JSON.
 package status
 
 import (
@@ -295,9 +295,6 @@ type Env struct {
 	Now           func() time.Time
 	Upgrades      Upgrades
 	Scheduler     Scheduler
-	// Brief leaves out the generated files, which the one-line status never shows, so a login
-	// shell neither renders files nor decrypts secrets.
-	Brief bool
 }
 
 // SyncLog is where sync writes its log.
@@ -334,16 +331,14 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
-	if !env.Brief {
-		plan, err := config.Load(env.Repo, env.Profile, env.OS)
-		switch {
-		case env.ProfileError != "":
-			s.Files.Error = env.ProfileError
-		case err != nil:
-			s.Files.Error = err.Error()
-		default:
-			s.Files = collectFiles(ctx, env, store, st, plan)
-		}
+	plan, err := config.Load(env.Repo, env.Profile, env.OS)
+	switch {
+	case env.ProfileError != "":
+		s.Files.Error = env.ProfileError
+	case err != nil:
+		s.Files.Error = err.Error()
+	default:
+		s.Files = collectFiles(ctx, env, store, st, plan)
 	}
 	s.Skills = collectSkills(env)
 	s.Health = HealthOf(s, env.Now())

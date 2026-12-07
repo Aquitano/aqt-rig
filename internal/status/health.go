@@ -169,7 +169,7 @@ func lastGoodSync(s Sync) *time.Time {
 
 // lastedIntervals says whether since is at least three sync intervals before now.
 func (s Sync) lastedIntervals(since *time.Time, now time.Time) bool {
-	return since != nil && now.Sub(*since) >= intervals*time.Duration(s.IntervalSeconds)*time.Second
+	return since != nil && now.Sub(*since) >= 3*time.Duration(s.IntervalSeconds)*time.Second
 }
 
 func inTheWay(s Status) bool {

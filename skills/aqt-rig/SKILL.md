@@ -1,6 +1,6 @@
 ---
 name: aqt-rig
-description: Operate aqt-rig, which keeps this machine and its agent skills in step with a config repository. Use when `aqt-rig status --brief` printed a line, when a sync stopped, when a skill edit did not reach another machine, or before changing files in the config repository.
+description: Operate aqt-rig, which keeps this machine and its agent skills in step with a config repository. Use when `aqt-rig status` reports a problem, when a sync stopped, when a skill edit did not reach another machine, or before changing files in the config repository.
 ---
 
 # aqt-rig
