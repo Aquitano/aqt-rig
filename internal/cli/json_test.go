@@ -168,3 +168,24 @@ func TestNewInitTimerAndSecretsSayTheirResult(t *testing.T) {
 		t.Errorf("secret check --json: %v", check)
 	}
 }
+
+func TestProfilesListsTheProfilesAndTheDefaults(t *testing.T) {
+	f := setup(t)
+	system := string(f.config.Profiles["main"].OS)
+	if out := f.expect(0, "--repo", f.repo, "profiles"); out != "profile  main, for "+system+"\nprofile  work, for "+system+"\ndefault  main for "+system+"\n" {
+		t.Errorf("profiles printed:\n%s", out)
+	}
+	listed := document(t, f.expect(0, "--repo", f.repo, "profiles", "--json"))["result"]
+	want := map[string]any{
+		"profiles": []any{map[string]any{"name": "main", "os": system}, map[string]any{"name": "work", "os": system}},
+		"default":  map[string]any{system: "main"},
+	}
+	if !reflect.DeepEqual(listed, want) {
+		t.Errorf("profiles --json: %v, want %v", listed, want)
+	}
+	f.write(f.repo, "rig.ts", "export default {\n")
+	problems, _ := document(t, f.expect(1, "--repo", f.repo, "profiles", "--json"))["result"].(map[string]any)
+	if list, _ := problems["problems"].([]any); len(list) == 0 {
+		t.Errorf("profiles --json of a rig.ts that does not build: %v", problems)
+	}
+}
