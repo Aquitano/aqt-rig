@@ -701,6 +701,7 @@ Files that wait for values are not one of the cases, however long they wait. A m
 - `sync-overdue` (attention): no successful sync for three intervals.
 - `in-the-way` (attention): the last apply left a link or a generated file in the way, a skill link is in the way, or an agent's skills folder links somewhere else.
 - `waiting-for-values` (attention): a generated file waits for values.
+- `files-unchecked` (attention): `files.error` is set, so the status could not compare this machine's files with its config, for example because `machines.yaml` assigns a profile that does not exist or the values cannot be loaded.
 - `timer-off` (attention): `timer.state` is `off`. On Linux a home that is not the user's own has no timer and still shows this.
 - `timer-outdated` (attention): `timer.state` is `outdated`.
 - `timer-unknown` (attention): the scheduler could not be asked. A status with no scheduler to ask, such as `--brief`'s, has none.

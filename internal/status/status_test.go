@@ -353,7 +353,9 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		{status.SyncStopped, failing, with(func(s *status.Status) {
 			s.Sync.State, s.Sync.Reason = state.SyncConflict, &state.Reason{Code: state.ReasonConflict, Files: []string{"skills/a/SKILL.md"}}
 		})},
-		{status.ApplyFailing, failing, with(func(s *status.Status) { s.Apply = status.Apply{State: status.ApplyFailed, Failed: []string{"mise", "/home/me/.toolrc"}} })},
+		{status.ApplyFailing, failing, with(func(s *status.Status) {
+			s.Apply = status.Apply{State: status.ApplyFailed, Failed: []string{"mise", "/home/me/.toolrc"}}
+		})},
 		{status.RepoUnreadable, failing, with(func(s *status.Status) { s.Repo.Error = "rig.yaml: no such file" })},
 		{status.SkillsUnreadable, failing, with(func(s *status.Status) { s.Skills = status.Skills{Error: "skills.yaml does not parse"} })},
 		{status.PushFailing, attention, with(func(s *status.Status) {
@@ -364,6 +366,9 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		{status.PathsInTheWay, attention, with(func(s *status.Status) { s.Apply.InTheWay = []string{"/home/me/.toolrc"} })},
 		{status.ValuesMissing, attention, with(func(s *status.Status) {
 			s.Files.Differ = []status.FileDifference{{Name: "~/.npmrc", Difference: status.WaitsForValues}}
+		})},
+		{status.FilesUnchecked, attention, with(func(s *status.Status) {
+			s.Files.Error = `machines.yaml assigns profile "gone", which rig.ts does not declare`
 		})},
 		{status.TimerIsOff, attention, with(func(s *status.Status) { s.Timer.State = status.TimerOff })},
 		{status.TimerIsOutdated, attention, with(func(s *status.Status) { s.Timer.State = status.TimerOutdated })},

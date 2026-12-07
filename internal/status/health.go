@@ -53,6 +53,7 @@ const (
 	SyncOverdue      FindingCode = "sync-overdue"
 	PathsInTheWay    FindingCode = "in-the-way"
 	ValuesMissing    FindingCode = "waiting-for-values"
+	FilesUnchecked   FindingCode = "files-unchecked"
 	TimerIsOff       FindingCode = "timer-off"
 	TimerIsOutdated  FindingCode = "timer-outdated"
 	TimerIsUnknown   FindingCode = "timer-unknown"
@@ -66,7 +67,7 @@ func (c FindingCode) severity() Severity {
 	switch c {
 	case SyncStopped, ApplyFailing, RepoUnreadable, SkillsUnreadable:
 		return Failing
-	case PushFailing, PushHeld, SyncOverdue, PathsInTheWay, ValuesMissing, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
+	case PushFailing, PushHeld, SyncOverdue, PathsInTheWay, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
 		LingerOff, ExtensionFailed, UpgradeFailing, ReportFailed:
 	}
 	return Attention
@@ -137,6 +138,7 @@ var checks = []struct {
 		}
 		return pick(n == 0, "", pick(n == 1, "1 generated file waits", strconv.Itoa(n)+" generated files wait")+" for values")
 	}},
+	{FilesUnchecked, when(func(s Status) bool { return s.Files.Error != "" }, "the status could not compare this machine's files with its config")},
 	{TimerIsOff, when(func(s Status) bool { return s.Timer.State == TimerOff }, "the timer is off, so nothing syncs this machine")},
 	{TimerIsOutdated, when(func(s Status) bool { return s.Timer.State == TimerOutdated }, "the timer runs another job than aqt-rig timer on would schedule now")},
 	{TimerIsUnknown, when(func(s Status) bool { return s.Timer.State == TimerUnknown && s.Timer.Error != "" }, "the scheduler could not say whether the timer is on")},
