@@ -47,8 +47,8 @@ func (jsonCodec) parse(data []byte) (*Value, error) {
 	return v, nil
 }
 
-// apply writes the whole file again with two-space indentation, as aqt-rig always wrote JSON:
-// member order is kept and a new key goes after the existing ones.
+// apply writes the whole file again with two-space indentation and the file's line ending, as
+// aqt-rig always wrote JSON: member order is kept and a new key goes after the existing ones.
 func (c jsonCodec) apply(data []byte, change Change) ([]byte, error) {
 	tree, err := c.parse(data)
 	if err != nil {
@@ -67,7 +67,7 @@ func (c jsonCodec) apply(data []byte, change Change) ([]byte, error) {
 	if err := out.Indent(jsontext.WithIndent("  ")); err != nil {
 		return nil, err
 	}
-	return append(out, '\n'), nil
+	return []byte(lineBreaks(data, string(out)+"\n")), nil
 }
 
 func readJSON(dec *jsontext.Decoder) (*Value, error) {
