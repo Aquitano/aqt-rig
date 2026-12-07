@@ -40,14 +40,19 @@ type State struct {
 
 // InstalledStep is a step whose run aqt-rig ran here and succeeded, with the undo it declares as
 // built for this machine and the profile that declared it. The undo runs once the step is no
-// longer declared for the machine.
+// longer declared for the machine. Run tells it from a step of the same name in another profile.
 type InstalledStep struct {
-	Name    string `json:"name"`
-	Profile string `json:"profile"`
-	// Kind is shell or pwsh, and Undo its text.
-	Kind string            `json:"kind"`
-	Undo string            `json:"undo"`
-	Env  map[string]string `json:"env,omitempty"`
+	Name    string            `json:"name"`
+	Profile string            `json:"profile"`
+	Run     Command           `json:"run"`
+	Undo    Command           `json:"undo"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+// Command is a command as rig.ts built it: its kind, such as shell or script, and its text.
+type Command struct {
+	Kind string `json:"kind"`
+	Arg  string `json:"arg"`
 }
 
 // Extensions is the commit whose extensions are installed, and the extensions that failed in
