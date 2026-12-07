@@ -228,7 +228,7 @@ func (t text) applyState(a Apply) string {
 	case ApplyFailed:
 		return fmt.Sprintf("failed, %s: %s", when, names.List(a.Failed))
 	case ApplyHeldBack:
-		return fmt.Sprintf("held back, %s: %s not as HEAD holds; the next sync catches up", when, names.List(inRepo(t.repoPath, a.HeldBack)))
+		return fmt.Sprintf("held back, %s: %s not as HEAD holds; sync applies again once each matches HEAD", when, names.List(inRepo(t.repoPath, a.HeldBack)))
 	case ApplyError:
 		return fmt.Sprintf("stopped, %s: %s", when, a.Error)
 	}

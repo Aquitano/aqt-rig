@@ -988,7 +988,7 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 			m.commitAll()
 			m.write(file, "export {};\n")
 		}},
-		{"ignored", "common/local.ts", "common/local.ts is not in HEAD", func(m *machine, file string) {
+		{"ignored", "common/local.ts", "common/local.ts is not in HEAD and ignored by .gitignore:2 (local.ts); skills only, no run catches up until the ignored file is committed or removed", func(m *machine, file string) {
 			m.write(".gitignore", ".rig/\nlocal.ts\n")
 			m.write(file, "export {};\n")
 			m.commitAll()
@@ -1054,6 +1054,9 @@ func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {
 		{"clean", "", "", func(*machine) {}},
 		{"untracked", "common/conf/new is not in HEAD", "common/conf/new", func(m *machine) { m.write("common/conf/new", "new\n") }},
 		{"changed", "common/conf/a differs from HEAD", "common/conf/a", func(m *machine) { m.write("common/conf/a", "changed\n") }},
+		{"an ignored build output", "common/conf/out is not in HEAD and ignored by common/conf/.gitignore:1 (/out); skills only, no run catches up until the ignored file is committed or removed", "common/conf/out", func(m *machine) {
+			m.write("common/conf/out", "built\n")
+		}},
 		{"deleted", "common/conf/deep/b differs from HEAD", "common/conf/deep/b", func(m *machine) {
 			if err := os.Remove(filepath.Join(m.repo, "common/conf/deep/b")); err != nil {
 				t.Fatal(err)
@@ -1072,6 +1075,7 @@ func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {
 			t.Cleanup(config.UsePlan(m.repo, built))
 			m.write("common/conf/a", "a\n")
 			m.write("common/conf/deep/b", "b\n")
+			m.write("common/conf/.gitignore", "/out\n")
 			m.commitAll()
 			c.change(m)
 			report := m.apply(apply.Options{Unattended: true})

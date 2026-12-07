@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,15 @@ const (
 )
 
 const timeout = 2 * time.Minute
+
+// quiet is the environment every run of a tool gets, the --version probe included: Varlock sends
+// no telemetry and writes no id into the home folder, and mise installs nothing.
+var quiet = map[string]string{
+	"VARLOCK_TELEMETRY_DISABLED":  "true",
+	"DO_NOT_TRACK":                "1",
+	"MISE_AUTO_INSTALL":           "false",
+	"MISE_NOT_FOUND_AUTO_INSTALL": "false",
+}
 
 // Tools runs varlock in the repo with Varlock's telemetry off.
 type Tools struct {
@@ -110,16 +120,14 @@ func (t Tools) varlock(ctx context.Context, args ...string) (stdout []byte, stde
 	})
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = t.Repo
-	cmd.Env = command.WithEnv(environ, map[string]string{
-		"PATH":                        path,
-		"VARLOCK_TELEMETRY_DISABLED":  "true",
-		"DO_NOT_TRACK":                "1",
-		"MISE_AUTO_INSTALL":           "false",
-		"MISE_NOT_FOUND_AUTO_INSTALL": "false",
+	settings := map[string]string{
+		"PATH": path,
 		// Varlock colours its text when it sees CI, which breaks reading lines such as Description:.
 		"NO_COLOR":    "1",
 		"FORCE_COLOR": "0",
-	})
+	}
+	maps.Copy(settings, quiet)
+	cmd.Env = command.WithEnv(environ, settings)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err = command.Exec(ctx, cmd)
@@ -142,7 +150,7 @@ func (t Tools) version(ctx context.Context, tool string) string {
 	return version
 }
 
-// answerVersion runs tool --version in the repo's folder, where no mise auto-install starts.
+// answerVersion runs tool --version in the repo's folder, with quiet set.
 func (t Tools) answerVersion(ctx context.Context, tool string) (string, error) {
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -150,7 +158,7 @@ func (t Tools) answerVersion(ctx context.Context, tool string) (string, error) {
 		key, _, _ := strings.Cut(entry, "=")
 		return isServiceToken(key)
 	})
-	env := command.WithEnv(withoutToken, map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false"})
+	env := command.WithEnv(withoutToken, quiet)
 	out, err := command.Real(t.Repo, t.Getenv, env)(probe, tool, "--version")
 	if err != nil {
 		return "", err

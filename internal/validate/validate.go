@@ -1,5 +1,5 @@
 // Package validate reads the whole config repo and reports every problem it finds. Of other
-// programs it starts only Varlock.
+// programs it starts only Varlock and git.
 package validate
 
 import (
@@ -16,6 +16,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -54,7 +55,35 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 		list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 	}
 	report.add(list)
+	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
+		return Report{}, err
+	}
 	return report, nil
+}
+
+// checkIgnored adds what git ignores and does not track at or under an input of a plan, with the
+// rule that ignores it. An unattended run holds back while such a file is there, and no commit
+// takes it to another machine.
+func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string]config.Plan) error {
+	if !git.InWorkTree(ctx, repo) {
+		return nil
+	}
+	inputs := []string{secrets.Schema, config.MachinesFile}
+	for _, plan := range plans {
+		inputs = append(inputs, plan.Inputs...)
+	}
+	slices.Sort(inputs)
+	ignored, err := git.Repo{Dir: repo}.IgnoredUnder(ctx, slices.Compact(inputs))
+	if err != nil {
+		return fmt.Errorf("list the inputs git ignores: %w", err)
+	}
+	var list config.Errors
+	for _, d := range ignored {
+		message := fmt.Sprintf("ignored by %s and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed", d.IgnoredBy)
+		list = append(list, &config.Error{Path: d.File, Message: message})
+	}
+	r.add(list)
+	return nil
 }
 
 // Check is what Run reports without Varlock, so it needs no tool: every problem config.Check
