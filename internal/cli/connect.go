@@ -219,7 +219,7 @@ func secretConnectCommand(sys *System, g *globals) *cobra.Command {
 			if err := connectOnePassword(cmd.Context(), sys, p, tools, provider, fromStdin); err != nil {
 				return fail(ExitFailed, err)
 			}
-			p.line(apply.Info, "secrets", "run aqt-rig apply to render files using this connection")
+			p.line(apply.Info, "secrets", "run aqt-rig apply to write files with this connection")
 			return nil
 		},
 	}

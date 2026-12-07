@@ -269,11 +269,9 @@ func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
 // links a broken file over it: the hub learns which machine it is and why.
 func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
 	f := setup(t)
-	f.setModule(rigtest.Module{
-		Dir:      "base",
-		Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}, {"~/.gitconfig", "gitconfig.template"}},
-		Link:     rigtest.Paths{{"~/.config/aqt-rig/machine.yaml", "machine.yaml"}},
-	})
+	base := f.config.Modules[0]
+	base.Link = rigtest.Paths{{"~/.config/aqt-rig/machine.yaml", "machine.yaml"}}
+	f.setModule(base)
 	f.write(f.repo, "base/machine.yaml", "repo: [\n")
 	f.committed()
 	h := newHub(t)

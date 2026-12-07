@@ -21,14 +21,13 @@ A change is ready when `mise run check` passes.
 ```
 cmd/aqt-rig        main: parses nothing, calls internal/cli, exits with its code
 internal/cli       commands, flags, output for people and for --json
-internal/config    profiles and modules from the lock file, rig.yaml, machine.yaml, which skills are own
-internal/rigts     runs rig.ts in the engine built into aqt-rig and writes .rig/rig.lock.yaml
-internal/template  the template syntax of the config repo
+internal/config    profiles and modules from what rig.ts built, rig.yaml, machine.yaml, which skills are own
+internal/rigts     runs rig.ts in the engine built into aqt-rig and writes .rig/aqt-rig.ts
 internal/values    per-machine values and which of them are secret
 internal/steps     install steps: a check, and a command that runs when the check fails
 internal/links     links from the home folder into the repo, and cleanup of dead ones
 internal/skills    which skill is linked into which agent, and why not
-internal/generated generated files: base, live file, template, and the merge between them
+internal/generated generated files: base, live file, what the profile wants, and the merge between them
 internal/state     what aqt-rig remembers per machine
 internal/apply     the apply run that the CLI and sync share
 internal/git       running git without prompts and with a timeout
@@ -42,7 +41,7 @@ internal/command   starting programs: the tool path, a deadline that ends the wh
 internal/lock      one run at a time
 internal/validate  reading the whole config and listing every problem in it
 internal/names     lists of names for people: a few, then how many more
-internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, with the lock file a build would write
+internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
 sim/sim.py         the Python model the sync and apply rules were proven on
 examples/config-repo  the example config repo that aqt-rig new writes out; config and cli tests load it
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig

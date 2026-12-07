@@ -8,19 +8,12 @@ import (
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
-
-func (r *run) configWants() []links.Want {
-	var wants []links.Want
-	for _, link := range r.plan.Links {
-		wants = append(wants, links.Want{Target: link.Target, Path: config.ExpandHome(link.Target, r.env.Home), Source: link.Source})
-	}
-	return wants
-}
 
 // skillPlan decides which skill goes to which agent and removes the links of skills an agent
 // no longer gets. It is nil when the plan cannot be read.
@@ -57,16 +50,19 @@ func agentOf(plan skills.Plan, path string) string {
 	return ""
 }
 
-// planLinks plans links. Only a run that cleans removes dead links from the config's clean
-// folders.
-func (r *run) planLinks(wants []links.Want, clean bool, recorded []state.Link) []links.Entry {
-	var dirs []string
-	for _, dir := range r.plan.Clean {
-		if clean {
-			dirs = append(dirs, config.ExpandHome(dir, r.env.Home))
-		}
+// planLinks plans links, and the removal of recorded links the profile no longer asks for.
+func (r *run) planLinks(wants []links.Want, recorded []state.Link) []links.Entry {
+	return links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Recorded: recorded})
+}
+
+// skillWants are the skill links as they stand before the calls run, for the one question
+// about what is in the way. Which skill an agent gets is decided again after the calls.
+func (r *run) skillWants() []links.Want {
+	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Getenv)
+	if err != nil {
+		return nil
 	}
-	return links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Clean: dirs, Recorded: recorded})
+	return plan.Wants(r.env.Home)
 }
 
 // executeLinks carries out the plan unless this is a dry run.
@@ -82,8 +78,8 @@ func (r *run) executeLinks(entries []links.Entry, replace bool) []links.Result {
 }
 
 // replaceInTheWay asks once, at a terminal, whether to replace everything in the way.
-func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
-	if len(inTheWay) == 0 || r.opts.DryRun {
+func (r *run) replaceInTheWay(inTheWay []links.Entry, values []generated.Question) bool {
+	if len(inTheWay)+len(values) == 0 || r.opts.DryRun {
 		return false
 	}
 	if r.opts.ReplaceInTheWay {
@@ -92,7 +88,17 @@ func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
 	if r.opts.Unattended || r.env.Prompter == nil {
 		return false
 	}
-	var moved, others []string
+	replace, err := r.env.Prompter.Confirm(r.ctx, question(inTheWay, values))
+	if err != nil {
+		r.print(Warn, "links", "no answer, nothing in the way replaced: "+err.Error())
+	}
+	return replace && err == nil
+}
+
+// question is the one question: everything in the way, every real file and folder a yes moves,
+// and every value a yes replaces, by its key and never its value.
+func question(inTheWay []links.Entry, values []generated.Question) string {
+	var moved, others, kept []string
 	for _, e := range inTheWay {
 		if isReal(e.Found) {
 			moved = append(moved, fmt.Sprintf("%s (%s)", e.Target, e.Found))
@@ -100,89 +106,123 @@ func (r *run) replaceInTheWay(inTheWay []links.Entry) bool {
 			others = append(others, fmt.Sprintf("%s (%s)", e.Target, e.Found))
 		}
 	}
-	question := fmt.Sprintf("%s in the way: %s. ", count(len(inTheWay), "path is", "paths are"), names.List(append(moved, others...)))
+	for _, q := range values {
+		if len(q.Path) == 0 {
+			kept = append(kept, q.Target+" (its content)")
+		} else {
+			kept = append(kept, fmt.Sprintf("%s %s", q.Target, q.Path))
+		}
+	}
+	n := len(inTheWay) + len(values)
+	one, many := "path is", "paths are"
+	switch {
+	case len(inTheWay) == 0:
+		one, many = "value is", "values are"
+	case len(values) > 0:
+		many = "paths and values are"
+	}
+	text := fmt.Sprintf("%s in the way: %s. ", count(n, one, many), names.List(slices.Concat(moved, kept, others)))
 	if len(moved) > 0 {
 		// Every real file and folder a yes moves is named, however many there are.
-		question += fmt.Sprintf("Replacing moves %s aside to a .pre-aqt-rig path: %s. ", count(len(moved), "real file or folder", "real files and folders"), strings.Join(moved, ", "))
+		text += fmt.Sprintf("Replacing moves %s aside to a .pre-aqt-rig path: %s. ", count(len(moved), "real file or folder", "real files and folders"), strings.Join(moved, ", "))
 	}
-	if len(inTheWay) == 1 {
-		question += "Replace it? [y/N] "
-	} else {
-		question += "Replace them all? [y/N] "
+	if len(kept) > 0 {
+		text += "Replacing keeps the old " + plural(len(kept), "value and gives it back when its line is removed: ", "values and gives each back when its line is removed: ") + strings.Join(kept, ", ") + ". "
 	}
-	replace, err := r.env.Prompter.Confirm(r.ctx, question)
-	if err != nil {
-		r.print(Warn, "links", "no answer, nothing in the way replaced: "+err.Error())
-	}
-	return replace && err == nil
+	return text + plural(n, "Replace it? [y/N] ", "Replace them all? [y/N] ")
 }
 
-// splitSkills parts link results into the config's links and the skill links.
-func splitSkills(results []links.Result, plan *skills.Plan) (files []links.Result, skillLinks map[string]links.Result) {
+// skillLinks are the results of the skill links among results, by path.
+func skillLinks(results []links.Result, plan *skills.Plan) map[string]links.Result {
 	isSkill := map[string]bool{}
 	if plan != nil {
 		for _, want := range plan.Wants("") {
 			isSkill[filepath.Clean(want.Path)] = true
 		}
 	}
-	skillLinks = map[string]links.Result{}
+	found := map[string]links.Result{}
 	for _, result := range results {
 		if isSkill[result.Path] {
-			skillLinks[result.Path] = result
-		} else {
-			files = append(files, result)
+			found[result.Path] = result
 		}
 	}
-	return files, skillLinks
+	return found
 }
 
-func (r *run) reportLinks(results []links.Result) {
-	inPlace, notOurs := 0, 0
-	ours := map[string]bool{}
-	for _, link := range links.Made(results, r.before.Links) {
-		ours[link.Path] = true
+// reportLink prints what became of one link, and counts the links in place.
+func (r *run) reportLink(result links.Result) {
+	if change, ok := result.Change(); ok {
+		r.changes.Links = append(r.changes.Links, change)
 	}
-	for _, result := range results {
-		if change, ok := result.Change(); ok {
-			r.changes.Links = append(r.changes.Links, change)
-		}
-		if result.Action == links.InPlace {
-			inPlace++
-			if !ours[result.Path] {
-				notOurs++
-			}
-			continue
-		}
-		level, text := describeLink(result, r.opts.DryRun)
-		if result.Action == links.InTheWay && !result.Replaced {
-			r.report.InTheWay = append(r.report.InTheWay, result.Path)
-		}
-		if result.Moved != "" {
-			text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
-		}
-		switch {
-		case errors.Is(result.Err, links.ErrInRepo):
-			level, text = Fail, links.ErrInRepo.Error()
-		case errors.Is(result.Err, links.ErrNetworkFolder):
-			level, text = Fail, links.ErrNetworkFolder.Error()
-		case result.Err != nil:
-			level, text = Fail, fmt.Sprintf("%s: %v", text, result.Err)
-		}
-		if result.Action == links.SourceMissing {
-			text = r.plan.SourceMissing(result.Target)
-		}
-		if result.Failed() {
-			level = Fail
-			r.linkFailed = true
-			r.fail(result.Target)
-		}
-		r.print(level, "link", result.Target+": "+text)
+	if result.Action == links.InPlace {
+		r.inPlace++
+		return
 	}
-	text := fmt.Sprintf("%d in place", inPlace)
-	if notOurs > 0 {
-		text += fmt.Sprintf(", %d of them made outside aqt-rig, which never removes them", notOurs)
+	level, text := describeLink(result, r.opts.DryRun)
+	if result.Restore != "" {
+		text += "; " + r.restored(result.Restore, result.Action == links.Forget, result.Restored, result.CopyGone)
 	}
-	r.print(OK, "links", text)
+	if result.Action == links.InTheWay && !result.Replaced {
+		r.report.InTheWay = append(r.report.InTheWay, result.Path)
+	}
+	if result.Moved != "" {
+		text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
+	}
+	if result.Err != nil {
+		level, text = Fail, failText(text, result.Err)
+	}
+	if result.Action == links.SourceMissing {
+		text = r.plan.SourceMissing(r.sourceOf(result))
+	}
+	if result.Failed() {
+		level = Fail
+		r.fail(result.Target)
+	}
+	r.print(level, "link", result.Target+": "+text)
+}
+
+// failText is the line for an error that has its own words, or text with the error after it.
+func failText(text string, err error) string {
+	var onTheWay *links.LinkOnTheWayError
+	switch {
+	case errors.Is(err, links.ErrInRepo):
+		return links.ErrInRepo.Error()
+	case errors.As(err, &onTheWay):
+		return onTheWay.Error()
+	case errors.Is(err, links.ErrNetworkFolder):
+		return links.ErrNetworkFolder.Error()
+	}
+	return fmt.Sprintf("%s: %v", text, err)
+}
+
+// restored says what became of the real file or folder a removed link or file had replaced. stays
+// says its target holds the owner's, so a dry run does not say it would move back.
+func (r *run) restored(restore string, stays, restored, gone bool) string {
+	copyOf := skills.Display(restore, r.env.Home)
+	switch {
+	case r.opts.DryRun && !stays:
+		return "what it replaced would move back from " + copyOf
+	case restored:
+		return "what it replaced moved back from " + copyOf
+	case gone:
+		return "what it replaced was moved to " + copyOf + ", which is gone, so nothing came back"
+	}
+	return "what it replaced stays at " + copyOf
+}
+
+// sourceOf is the source of the link as rig.ts wrote it.
+func (r *run) sourceOf(result links.Result) string {
+	for _, c := range r.plan.Of(config.LinkCall) {
+		if c.Target == result.Target {
+			return c.Source
+		}
+	}
+	return result.Target
+}
+
+// reportLinkCount prints how many links were in place.
+func (r *run) reportLinkCount() {
+	r.print(OK, "links", fmt.Sprintf("%d in place", r.inPlace))
 }
 
 func describeLink(result links.Result, dryRun bool) (Level, string) {
@@ -202,6 +242,10 @@ func describeLink(result links.Result, dryRun bool) (Level, string) {
 		return OK, would(dryRun, "dead link would be removed", "dead link removed")
 	case links.RemoveStale:
 		return OK, would(dryRun, "no longer in the profile, would be removed", "no longer in the profile, removed")
+	case links.MoveBack:
+		return OK, "no longer in the profile, and nothing is at its path"
+	case links.Forget:
+		return Info, "no longer in the profile, and what is at its path is not the link aqt-rig put there, so it stays and aqt-rig forgets it"
 	case links.InPlace:
 		return OK, "in place"
 	}
@@ -305,6 +349,13 @@ func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result) {
 // those first, so a short list never hides one.
 func isReal(found links.Found) bool {
 	return found.Kind == links.RealFile || found.Kind == links.RealFolder
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 func count(n int, one, many string) string {

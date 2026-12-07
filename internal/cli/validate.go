@@ -2,13 +2,11 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
-	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
@@ -17,26 +15,20 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "validate",
-		Short: "Report every problem in the config, and run nothing",
+		Short: "Report every problem in the config, write .rig/aqt-rig.ts, and run nothing",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			stop, err := rebuild(cmd.Context(), sys, newPrinter(sys.Stderr, false), repo, false)
-			defer stop()
-			var report validate.Report
-			var unbuilt unbuiltError
-			switch {
-			case errors.As(err, &unbuilt):
-				report.Problems = []validate.Problem{{File: config.EntryFile, Message: "does not build: " + unbuilt.err.Error()}}
-			default:
-				// A lock file that cannot be read is a problem Run reports on it.
-				report, err = validate.Run(cmd.Context(), secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
-				if err != nil {
-					return fail(ExitFailed, err)
-				}
+			if err := runRig(cmd.Context(), sys, repo, true); err != nil {
+				return fail(ExitFailed, err)
+			}
+			// A rig.ts that does not build is a problem Run reports.
+			report, err := validate.Run(cmd.Context(), secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
+			if err != nil {
+				return fail(ExitFailed, err)
 			}
 			if report.Unchecked != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)

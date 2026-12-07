@@ -123,7 +123,7 @@ func TestASetValueIsEncryptedAndReadBack(t *testing.T) {
 		t.Errorf("NPM_AUTH_TOKEN: %+v", got)
 	}
 	if _, present := loaded.Items["DB_PASSWORD"]; present {
-		t.Error("an internal value reached the template values")
+		t.Error("an internal value reached the values rig.ts reads")
 	}
 	if decrypted, err := tools.Decrypt(ctx); err != nil || decrypted["DB_PASSWORD"] != `fake "quoted" password, long` {
 		t.Fatalf("the internal value was not stored: %v", err)
@@ -222,10 +222,11 @@ func TestCheckFindsUndeclaredUndefinedAndBrokenValues(t *testing.T) {
 	}
 	write(t, filepath.Join(tools.Repo, "rig.yaml"), "")
 	rigtest.Write(t, tools.Repo, rigtest.Config{
-		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}, Vars: map[string]any{"editor": "vim"}}},
-		Modules:  []rigtest.Module{{Dir: "base", Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}}}},
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules: []rigtest.Module{{Dir: "base", Files: []rigtest.File{
+			{Target: "~/.npmrc", Text: []any{rigtest.Secret("NPM_AUTH_TOKEN"), " ", rigtest.Var("typo"), " ", rigtest.Fact("user"), "\n"}},
+		}}},
 	})
-	write(t, filepath.Join(tools.Repo, "base", "npmrc.template"), "{{ NPM_AUTH_TOKEN }} {{ editor }} {{ typo }} {{ user }}\n")
 	write(t, filepath.Join(tools.Repo, secrets.Schema), strings.Replace(schema, "minLength=24", "minLength=99", 1))
 	report, err := tools.Check(ctx)
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
@@ -165,8 +166,8 @@ func newRoot(sys *System) *cobra.Command {
 		return g.applyHome(sys)
 	}
 	root.AddCommand(
-		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), buildCommand(sys, g), hookCommand(sys),
+		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
+		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), hookCommand(sys),
 	)
 	return root
 }
@@ -288,9 +289,8 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 		Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
 		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
 		Print: say, Now: sys.Now,
-		BuildLock: func(ctx context.Context) error {
-			_, err := rigts.Runtime{Home: sys.Home, Stderr: sys.Stderr}.Build(ctx, m.repo)
-			return err
+		Build: func(ctx context.Context) {
+			_ = runRig(ctx, sys, m.repo, false)
 		},
 	}
 }
@@ -315,8 +315,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
 			}
-			m, stop, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
-			defer stop()
+			m, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
 			if err != nil && !opts.DryRun {
 				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
 				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
@@ -337,8 +336,8 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, errQuiet)
 			case opts.DryRun:
 				p.line(apply.OK, "done", "dry run, nothing changed")
-			case len(report.Waiting) > 0:
-				p.line(apply.Warn, "done", "this machine matches the checkout, except what waits for values: "+joinNames(report.Waiting))
+			case len(report.Waiting) > 0 || len(report.Kept) > 0:
+				p.line(apply.Warn, "done", "this machine matches the checkout, except "+exceptions(report))
 			default:
 				p.line(apply.OK, "done", "this machine matches the checkout")
 			}
@@ -346,6 +345,23 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
-	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with its template, even if an app changed it")
+	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with what the profile wants, even if an app changed it")
 	return cmd
+}
+
+// exceptions says what keeps the machine from matching the checkout after an apply that did not
+// fail: files that wait for values, and files that keep values of their own.
+func exceptions(done apply.Report) string {
+	var parts []string
+	if len(done.Waiting) > 0 {
+		parts = append(parts, "what waits for values: "+joinNames(done.Waiting))
+	}
+	switch len(done.Kept) {
+	case 0:
+	case 1:
+		parts = append(parts, "1 file that keeps values of its own: "+done.Kept[0])
+	default:
+		parts = append(parts, fmt.Sprintf("%d files that keep values of their own: %s", len(done.Kept), names.List(done.Kept)))
+	}
+	return strings.Join(parts, "; and ")
 }

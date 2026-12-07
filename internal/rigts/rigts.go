@@ -1,7 +1,6 @@
-// Package rigts turns a repo's rig.ts into its lock file. It runs rig.ts in a JavaScript engine
-// built into aqt-rig, in a child process of its own, where only the files of the repo can be
-// imported and nothing reads the clock, the environment or the network. Every other command
-// reads the lock file.
+// Package rigts runs a repo's rig.ts to get its plan. It runs rig.ts in a JavaScript engine built
+// into aqt-rig, in a child process of its own, where only the files of the repo can be imported
+// and nothing reads the clock, the environment or the network.
 package rigts
 
 import (
@@ -11,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -33,49 +34,41 @@ type Runtime struct {
 	Stderr io.Writer
 }
 
-// Build writes the lock file, and .rig/aqt-rig.ts for an editor and tsc, and says whether the
-// lock file changed.
-func (rt Runtime) Build(ctx context.Context, repo string) (bool, error) {
+// Build writes .rig/aqt-rig.ts for an editor and tsc, and runs rig.ts.
+func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) {
 	if _, err := config.LoadRig(repo); err != nil {
-		return false, err
+		return config.Built{}, err
 	}
 	if _, err := WriteHelper(ctx, repo); err != nil {
-		return false, err
+		return config.Built{}, err
 	}
-	lock, err := rt.Evaluate(ctx, repo)
-	if err != nil {
-		return false, err
-	}
-	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(config.LockFile))); err != nil {
-		return false, err
-	}
-	return writeIfChanged(filepath.Join(repo, filepath.FromSlash(config.LockFile)), lock)
+	return rt.Evaluate(ctx, repo)
 }
 
-// Evaluate runs rig.ts and returns the lock file it gives, and writes nothing.
-func (rt Runtime) Evaluate(ctx context.Context, repo string) ([]byte, error) {
+// Evaluate runs rig.ts and returns what it built, and writes nothing.
+func (rt Runtime) Evaluate(ctx context.Context, repo string) (config.Built, error) {
 	if _, err := config.LoadRig(repo); err != nil {
-		return nil, err
+		return config.Built{}, err
 	}
 	// An import through a link is one whose real path differs, so the repo is named by its own.
 	repo, err := filepath.Abs(repo)
 	if err != nil {
-		return nil, err
+		return config.Built{}, err
 	}
 	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
 		repo = resolved
 	}
 	result, err := rt.run(ctx, repo)
 	if err != nil {
-		return nil, err
+		return config.Built{}, err
 	}
 	if leak := machinePath(result.Config, repo, rt.Home); leak != "" {
-		return nil, fmt.Errorf("rig.ts put %q, a path of this machine, into its result, which goes stale when the checkout moves, since the hashes stay the same and the lock file still counts as fresh; write paths relative to the module, or under ~/", leak)
+		return config.Built{}, fmt.Errorf("rig.ts put %q, a path of this machine, into its result; write paths relative to the module, or under ~/", leak)
 	}
 	if err := evaluatedFiles(repo, result.Files); err != nil {
-		return nil, err
+		return config.Built{}, err
 	}
-	return config.RenderLock(result.Files, result.Config)
+	return config.Built{Plan: result.Config, Files: slices.Sorted(maps.Keys(result.Files))}, nil
 }
 
 func writeIfChanged(path string, data []byte) (bool, error) {
@@ -187,8 +180,8 @@ func holdsPath(text, path string) bool {
 	}
 }
 
-// evaluatedFiles fails when a file on disk no longer has the bytes rig.ts ran, since a lock file
-// must not pair one version's result with another's hash.
+// evaluatedFiles fails when a file on disk no longer has the bytes rig.ts ran, since an
+// unattended run decides from the files on disk whether what it applies is committed.
 func evaluatedFiles(repo string, files map[string][]byte) error {
 	for file, ran := range files {
 		disk, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))

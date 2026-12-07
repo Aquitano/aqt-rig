@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -26,34 +27,105 @@ func exists(path string) bool {
 	return err == nil
 }
 
-func TestRunsOnlyStepsWhoseCheckFailsAndKeepsGoingAfterAFailure(t *testing.T) {
+func sh(text string) steps.Action { return steps.Action{Kind: config.Shell, Arg: text} }
+
+func run(r steps.Runner, step steps.Step, dryRun bool) steps.Result {
+	return r.Run(context.Background(), step, dryRun)
+}
+
+func TestAStepRunsOnlyWhenItsCheckFails(t *testing.T) {
 	r, dir := runner(t)
-	list := []config.Step{
-		{Name: "present", Check: "true", Run: "touch present", Dir: dir},
-		{Name: "broken", Check: "false", Run: "exit 3", Dir: dir},
-		{Name: "no-such-tool-aqt-rig", Run: "touch absent", Dir: dir},
-		{Name: "bash", Run: "touch bash-ran", Dir: dir},
+	cases := []struct {
+		step    steps.Step
+		outcome steps.Outcome
+		why     string
+	}{
+		{steps.Step{Name: "present", Check: sh("true"), Run: sh("touch present")}, steps.Present, ""},
+		{steps.Step{Name: "broken", Check: sh("exit 3"), Run: sh("exit 4")}, steps.Failed, "the check exited 3"},
+		{steps.Step{Name: "absent", Check: steps.Action{Kind: config.OnPath, Arg: "no-such-tool-aqt-rig"}, Run: sh("touch absent")}, steps.Installed, "no-such-tool-aqt-rig is not on the tool path"},
+		{steps.Step{Name: "linked", Check: steps.Action{Kind: config.IsLink, Arg: "~/.x"}, Run: sh("touch linked")}, steps.Installed, "~/.x is not a link"},
+		{steps.Step{Name: "there", Check: steps.Action{Kind: config.Exists, Arg: "~/.y"}, Run: steps.Action{Kind: config.Script, Arg: "make-y.sh"}}, steps.Installed, "~/.y does not exist"},
 	}
-	results := r.Run(context.Background(), list, false)
-	want := []steps.Outcome{steps.Present, steps.Failed, steps.Installed, steps.Present}
-	for i, result := range results {
-		if result.Outcome != want[i] {
-			t.Errorf("%s: outcome %v, want %v (%v)", result.Step.Name, result.Outcome, want[i], result.Err)
+	if err := os.WriteFile(filepath.Join(dir, "make-y.sh"), []byte("touch \"$HOME/.y\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		result := run(r, c.step, false)
+		if result.Outcome != c.outcome || result.Why != c.why {
+			t.Errorf("%s: outcome %v, why %q, want %v, %q (%v)", c.step.Name, result.Outcome, result.Why, c.outcome, c.why, result.Err)
 		}
 	}
-	if exists(filepath.Join(dir, "present")) || exists(filepath.Join(dir, "bash-ran")) {
-		t.Error("a step whose check passed ran")
+	if exists(filepath.Join(dir, "present")) || !exists(filepath.Join(dir, "absent")) || !exists(filepath.Join(r.Home, ".y")) {
+		t.Error("a step ran although its check passed, or did not run in the repo although it failed")
 	}
-	if !exists(filepath.Join(dir, "absent")) {
-		t.Error("the step after a failed one did not run in its folder")
+	if result := run(r, cases[4].step, false); result.Outcome != steps.Present {
+		t.Errorf("exists() after the script made the file: %v", result.Outcome)
+	}
+}
+
+// unchanged() passes while the file or folder hashes as it did when the step last succeeded.
+func TestUnchangedComparesWithTheHashOfTheLastSuccess(t *testing.T) {
+	r, dir := runner(t)
+	if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte("true\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	step := steps.Step{Name: "tools", Check: steps.Action{Kind: config.Unchanged, Arg: "install.sh"}, Run: steps.Action{Kind: config.Script, Arg: "install.sh"}}
+	first := run(r, step, false)
+	if first.Outcome != steps.Installed || first.Why != "the step has not succeeded here yet" || first.Hash == "" {
+		t.Fatalf("first run: %+v", first)
+	}
+	step.Unchanged = first.Hash
+	if again := run(r, step, false); again.Outcome != steps.Present {
+		t.Errorf("an unchanged file ran the step again: %+v", again)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte("true\ntrue\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if changed := run(r, step, true); changed.Outcome != steps.WouldRun || changed.Why != "install.sh changed since the step last succeeded" {
+		t.Errorf("a changed file: %+v", changed)
+	}
+}
+
+func TestAnInstallerIsDownloadedAndRunWithBash(t *testing.T) {
+	r, dir := runner(t)
+	var asked string
+	r.Download = func(_ context.Context, url string) ([]byte, error) {
+		asked = url
+		return []byte("touch \"$DOTFILES/installed\"\n"), nil
+	}
+	step := steps.Step{Name: "tool", Check: sh("false"), Run: steps.Action{Kind: config.Installer, Arg: "https://example.test/install.sh"}}
+	if result := run(r, step, false); result.Outcome != steps.Installed || asked != "https://example.test/install.sh" || !exists(filepath.Join(dir, "installed")) {
+		t.Errorf("outcome %v, asked %q, %v", result.Outcome, asked, result.Err)
+	}
+}
+
+// A value in the step's env reaches its check and its command as exactly its text, so a quote or
+// a $(...) in it runs nothing, and the command's text is passed as it was written.
+func TestAValueInEnvReachesTheCommandAsItsText(t *testing.T) {
+	const value = `a b it's "q" $(echo x)`
+	env := map[string]string{"VALUE": value}
+	shapes := []steps.Action{
+		{Kind: config.Shell, Arg: `printf '%s' "$VALUE" > out`, Env: env},
+	}
+	if _, err := exec.LookPath("pwsh"); err == nil {
+		shapes = append(shapes, steps.Action{Kind: config.Pwsh, Arg: "Set-Content -NoNewline -Path out -Value $env:VALUE", Env: env})
+	}
+	for _, run := range shapes {
+		r, dir := runner(t)
+		// The check fails, so the command runs, only when it got the value as it is.
+		check := steps.Action{Kind: config.Shell, Arg: `test "$VALUE" != 'a b it'"'"'s "q" $(echo x)' || test -e out`, Env: env}
+		result := r.Run(context.Background(), steps.Step{Name: "value", Check: check, Run: run}, false)
+		if got, err := os.ReadFile(filepath.Join(dir, "out")); result.Outcome != steps.Installed || err != nil || string(got) != value {
+			t.Errorf("%s: wrote %q (%v, %v, %s)", run.Kind, got, result.Err, err, result.Why)
+		}
 	}
 }
 
 func TestDryRunOnlyChecks(t *testing.T) {
 	r, dir := runner(t)
-	results := r.Run(context.Background(), []config.Step{{Name: "x", Check: "false", Run: "touch ran", Dir: dir}}, true)
-	if results[0].Outcome != steps.WouldRun || exists(filepath.Join(dir, "ran")) {
-		t.Errorf("dry run: %v, ran=%v", results[0].Outcome, exists(filepath.Join(dir, "ran")))
+	result := run(r, steps.Step{Name: "x", Check: sh("false"), Run: sh("touch ran")}, true)
+	if result.Outcome != steps.WouldRun || result.Why != "the check exited 1" || exists(filepath.Join(dir, "ran")) {
+		t.Errorf("dry run: %+v, ran=%v", result, exists(filepath.Join(dir, "ran")))
 	}
 }
 
@@ -61,7 +133,7 @@ func TestAStepWhoseCheckAnInterruptStoppedFailsWithoutStarting(t *testing.T) {
 	r, dir := runner(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result := r.Run(ctx, []config.Step{{Name: "x", Check: "false", Run: "touch ran", Dir: dir}}, false)[0]
+	result := r.Run(ctx, steps.Step{Name: "x", Check: sh("false"), Run: sh("touch ran")}, false)
 	if result.Outcome != steps.Failed || result.Started || exists(filepath.Join(dir, "ran")) {
 		t.Errorf("outcome %v, started %v, ran %v", result.Outcome, result.Started, exists(filepath.Join(dir, "ran")))
 	}
@@ -70,13 +142,12 @@ func TestAStepWhoseCheckAnInterruptStoppedFailsWithoutStarting(t *testing.T) {
 func TestAStepOrCheckThatHangsFailsAtItsDeadline(t *testing.T) {
 	r, dir := runner(t)
 	r.Limits = steps.Limits{Check: 200 * time.Millisecond, Step: 200 * time.Millisecond}
-	list := []config.Step{
-		{Name: "check-hangs", Check: "sleep 10", Run: "touch ran", Dir: dir},
-		{Name: "step-hangs", Check: "false", Run: "sleep 10", Dir: dir},
-	}
-	for _, result := range r.Run(context.Background(), list, false) {
-		if result.Outcome != steps.Failed || result.Err == nil || !strings.Contains(result.Err.Error(), "stopped after 200ms") {
-			t.Errorf("%s: outcome %v, %v", result.Step.Name, result.Outcome, result.Err)
+	for _, step := range []steps.Step{
+		{Name: "check-hangs", Check: sh("sleep 10"), Run: sh("touch ran")},
+		{Name: "step-hangs", Check: sh("false"), Run: sh("sleep 10")},
+	} {
+		if result := run(r, step, false); result.Outcome != steps.Failed || result.Err == nil || !strings.Contains(result.Err.Error(), "stopped after 200ms") {
+			t.Errorf("%s: outcome %v, %v", step.Name, result.Outcome, result.Err)
 		}
 	}
 	if exists(filepath.Join(dir, "ran")) {
@@ -87,8 +158,8 @@ func TestAStepOrCheckThatHangsFailsAtItsDeadline(t *testing.T) {
 func TestAStepStoppedAtItsDeadlineTakesItsChildrenWithIt(t *testing.T) {
 	r, dir := runner(t)
 	r.Limits = steps.Limits{Step: 500 * time.Millisecond}
-	step := config.Step{Name: "child-writes-late", Check: "false", Run: "(sleep 2; echo late > late) </dev/null >/dev/null 2>&1 & wait", Dir: dir}
-	if result := r.Run(context.Background(), []config.Step{step}, false)[0]; result.Outcome != steps.Failed {
+	step := steps.Step{Name: "child-writes-late", Check: sh("false"), Run: sh("(sleep 2; echo late > late) </dev/null >/dev/null 2>&1 & wait")}
+	if result := run(r, step, false); result.Outcome != steps.Failed {
 		t.Fatalf("outcome %v, %v", result.Outcome, result.Err)
 	}
 	time.Sleep(3 * time.Second)
@@ -104,10 +175,10 @@ func TestStepsRunInGitBashEvenWhenWSLComesFirst(t *testing.T) {
 	t.Setenv("PATH", `C:\Windows\System32;`+os.Getenv("PATH"))
 	r, dir := runner(t)
 	r.Environ = os.Environ()
-	results := r.Run(context.Background(), []config.Step{{Name: "uname", Check: "false", Run: "uname -s > system", Dir: dir}}, false)
+	result := run(r, steps.Step{Name: "uname", Check: sh("false"), Run: sh("uname -s > system")}, false)
 	got, _ := os.ReadFile(filepath.Join(dir, "system"))
-	if results[0].Outcome != steps.Installed || !strings.HasPrefix(string(got), "MINGW") && !strings.HasPrefix(string(got), "MSYS") {
-		t.Errorf("outcome %v, uname %q; want Git for Windows' bash", results[0].Outcome, got)
+	if result.Outcome != steps.Installed || !strings.HasPrefix(string(got), "MINGW") && !strings.HasPrefix(string(got), "MSYS") {
+		t.Errorf("outcome %v, uname %q; want Git for Windows' bash", result.Outcome, got)
 	}
 }
 
@@ -124,9 +195,9 @@ func TestStepsSeeTheRepoAndTheToolPath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	list := []config.Step{{Name: "env", Check: "false", Run: `echo "$DOTFILES" > dotfiles; command -v aqt-rig-test-tool > tool`, Dir: dir}}
-	if results := r.Run(context.Background(), list, false); results[0].Outcome != steps.Installed {
-		t.Fatalf("step failed: %v", results[0].Err)
+	step := steps.Step{Name: "env", Check: sh("false"), Run: sh(`echo "$DOTFILES" > dotfiles; command -v aqt-rig-test-tool > tool`)}
+	if result := run(r, step, false); result.Outcome != steps.Installed {
+		t.Fatalf("step failed: %v", result.Err)
 	}
 	got, _ := os.ReadFile(filepath.Join(dir, "dotfiles"))
 	if strings.TrimSpace(string(got)) != r.Repo {

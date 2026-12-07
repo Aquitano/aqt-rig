@@ -35,7 +35,8 @@ export interface Status {
       readonly files?: readonly string[];
     } | null;
     readonly committed: readonly {
-      readonly skill: string;
+      readonly skill?: string;
+      readonly file?: string;
       readonly hash: string;
     }[] | null;
     readonly pushed: number;
@@ -48,6 +49,9 @@ export interface Status {
     readonly own_skills_staged: number;
     readonly own_skills_nested_repo: number;
     readonly outside_skills: number;
+    readonly marked_files_quiet: number;
+    readonly marked_files_staged: number;
+    readonly marked_files_nested_repo: number;
     readonly own_skills_ready: readonly string[] | null;
     readonly files: readonly {
       readonly path: string;
@@ -66,11 +70,9 @@ export interface Status {
     readonly held_back: readonly string[] | null;
     readonly in_the_way: readonly string[] | null;
     readonly error?: string;
-    readonly stale?: string;
     readonly changes: {
       readonly steps?: readonly {
         readonly name: string;
-        readonly phase: "install" | "after-link";
         readonly outcome: "installed" | "failed";
         readonly duration_ms: number;
       }[];
@@ -88,7 +90,7 @@ export interface Status {
         readonly moved_to?: string;
       }[];
       readonly files?: readonly {
-        readonly action: "created" | "updated" | "merged" | "overwritten" | "link-replaced" | "set-aside";
+        readonly action: "created" | "updated" | "merged" | "overwritten" | "link-replaced" | "gave-back" | "removed" | "set-aside";
         readonly name: string;
         readonly path: string;
         readonly moved_to?: string;

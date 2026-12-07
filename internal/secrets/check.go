@@ -11,7 +11,6 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/generated"
 )
 
 // Report is what check found. Unchecked says why the values were not checked against their
@@ -28,7 +27,7 @@ type Report struct {
 	Unchecked string
 }
 
-// Undefined are the names a profile's templates use that nothing defines.
+// Undefined are the names a profile's rig.ts reads that nothing defines.
 type Undefined struct {
 	Profile string
 	Names   []string
@@ -61,8 +60,8 @@ func (t Tools) Check(ctx context.Context) (Report, error) {
 			report.Undeclared = append(report.Undeclared, name)
 		}
 	}
-	templateNames := slices.DeleteFunc(slices.Clone(loaded.Names), func(name string) bool { return slices.Contains(loaded.Internal, name) })
-	if report.Undefined, err = undefined(t.Repo, templateNames); err != nil {
+	read := slices.DeleteFunc(slices.Clone(loaded.Names), func(name string) bool { return slices.Contains(loaded.Internal, name) })
+	if report.Undefined, err = undefined(t.Repo, read); err != nil {
 		return Report{}, err
 	}
 	switch {
@@ -146,11 +145,15 @@ func undefined(repo string, schema []string) ([]Undefined, error) {
 		if err != nil {
 			return nil, err
 		}
-		defined := map[string]string{"os": string(plan.OS), "user": ""}
-		for _, name := range slices.Concat(schema, slices.Collect(maps.Keys(plan.Vars))) {
-			defined[name] = ""
+		var missing []string
+		for _, c := range plan.Calls {
+			for _, ref := range c.Refs() {
+				if (ref.Kind == config.RefVar || ref.Kind == config.RefSecret) && !slices.Contains(schema, ref.Name) && !slices.Contains(missing, ref.Name) {
+					missing = append(missing, ref.Name)
+				}
+			}
 		}
-		if missing := generated.MissingValues(generated.Files(plan), defined); len(missing) > 0 {
+		if len(missing) > 0 {
 			found = append(found, Undefined{Profile: profile, Names: missing})
 		}
 	}

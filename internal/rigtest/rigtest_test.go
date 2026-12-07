@@ -3,7 +3,7 @@ package rigtest_test
 import (
 	"context"
 	"os"
-	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -20,20 +20,25 @@ func TestMain(m *testing.M) {
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
-// The lock file rigtest writes is the one aqt-rig build writes from the same TypeScript, so a
-// test that uses rigtest reads what a user's repo would give.
-func TestTheLockFileIsWhatTheBuildWrites(t *testing.T) {
+// The plan rigtest gives is the one the build gives from the same TypeScript, so a test that uses
+// rigtest reads what a user's repo would give.
+func TestThePlanIsWhatTheBuildGives(t *testing.T) {
 	configs := map[string]rigtest.Config{
 		"two profiles and a default": {
 			Profiles: map[string]rigtest.Profile{
-				"main": {OS: config.Linux, Use: []string{"base"}, Vars: map[string]any{"REGISTRY": "registry.example.test", "FLAG": "yes", "N": 600000, "ON": true, "NONE": nil}},
+				"main": {OS: config.Linux, Use: []string{"base"}},
 				"work": {OS: config.Linux, Use: []string{"base", "work"}},
 				"mac":  {OS: config.Mac},
 			},
 			Default: map[config.OS]string{config.Linux: "main", config.Mac: "mac"},
 			Modules: []rigtest.Module{
-				{Dir: "base", Generate: rigtest.Paths{{"~/.npmrc", "npmrc.template"}, {"~/.gitconfig", "gitconfig.template"}}},
-				{Dir: "work", Install: []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1"}}},
+				{Dir: "base", Files: []rigtest.File{
+					{Target: "~/.npmrc", Text: []any{"registry=", rigtest.Var("REGISTRY").Or("https://registry.example.test"), "\n//x/:_authToken=", rigtest.Secret("TOKEN")}},
+					{Target: "~/.config/app.json", JSON: map[string]any{"n": 600000, "on": true, "none": nil, "home": rigtest.Fact("home"), "list": []any{"a", rigtest.Var("FLAG")}}, When: &rigtest.Cond{Var: "MODE", Is: "work"}},
+					{Target: "~/.plain", Text: []any{"just text\n"}},
+					{Target: "~/.one", Text: []any{rigtest.Var("ONE")}},
+				}},
+				{Dir: "work", Install: []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1", When: &rigtest.Cond{Var: "ON", Is: true}}}},
 			},
 		},
 		"modules that use others, nested and unused": {
@@ -55,17 +60,17 @@ func TestTheLockFileIsWhatTheBuildWrites(t *testing.T) {
 	for label, c := range configs {
 		t.Run(label, func(t *testing.T) {
 			repo := t.TempDir()
-			rigtest.Write(t, repo, c)
-			want, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(config.LockFile)))
+			_, want, err := rigtest.Files(c)
 			if err != nil {
 				t.Fatal(err)
 			}
+			rigtest.Write(t, repo, c)
 			got, err := rigts.Runtime{Home: t.TempDir()}.Evaluate(context.Background(), repo)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(got) != string(want) {
-				t.Errorf("the build wrote\n%s\nrigtest wrote\n%s", got, want)
+			if string(got.Plan) != string(want.Plan) || !reflect.DeepEqual(got.Files, want.Files) {
+				t.Errorf("the build gave\n%s %v\nrigtest gave\n%s %v", got.Plan, got.Files, want.Plan, want.Files)
 			}
 		})
 	}

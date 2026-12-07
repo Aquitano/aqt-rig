@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 420" width="1100" height="420" role="img" aria-labelledby="t d">
   <title id="t">aqt-rig commands</title>
-  <desc id="d">The main aqt-rig commands: new, start a config repo from the example, init, clone the repo and set this machine up, apply, install tools, render templates, link dotfiles and skills, sync, pull, push your skills and apply, every hour, status, what this machine is missing or stuck on, diff, generated files against their templates, upgrade, mise and Homebrew tools, within their pins, secret, shared secrets, encrypted and typed.</desc>
+  <desc id="d">The main aqt-rig commands: new, start a config repo from the example, init, clone the repo and set this machine up, apply, install tools, write generated files, link dotfiles and skills, sync, pull, push your skills and apply, every hour, status, what this machine is missing or stuck on, diff, generated files against what the profile wants, upgrade, mise and Homebrew tools, within their pins, secret, shared secrets, encrypted and typed.</desc>
   <defs>
     <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse">
       <rect x="5" y="5" width="1" height="1" fill="#4a443a"/>
@@ -20,10 +20,10 @@
     <text x="64" y="106" fill="#8c8068">COMMAND<tspan x="210">WHAT</tspan></text>
     <text x="64" y="140"><tspan fill="#ecdcb0">new</tspan><tspan x="210" fill="#b3a88f">start a config repo from the example</tspan></text>
     <text x="64" y="170"><tspan fill="#ecdcb0">init</tspan><tspan x="210" fill="#b3a88f">clone the repo and set this machine up</tspan></text>
-    <text x="64" y="200"><tspan fill="#ecdcb0">apply</tspan><tspan x="210" fill="#b3a88f">install tools, render templates, link dotfiles and skills</tspan></text>
+    <text x="64" y="200"><tspan fill="#ecdcb0">apply</tspan><tspan x="210" fill="#b3a88f">install tools, write generated files, link dotfiles and skills</tspan></text>
     <text x="64" y="230"><tspan fill="#ecdcb0">sync</tspan><tspan x="210" fill="#b3a88f">pull, push your skills and apply, every hour</tspan></text>
     <text x="64" y="260"><tspan fill="#ecdcb0">status</tspan><tspan x="210" fill="#b3a88f">what this machine is missing or stuck on</tspan></text>
-    <text x="64" y="290"><tspan fill="#ecdcb0">diff</tspan><tspan x="210" fill="#b3a88f">generated files against their templates</tspan></text>
+    <text x="64" y="290"><tspan fill="#ecdcb0">diff</tspan><tspan x="210" fill="#b3a88f">generated files against what the profile wants</tspan></text>
     <text x="64" y="320"><tspan fill="#ecdcb0">upgrade</tspan><tspan x="210" fill="#b3a88f">mise and Homebrew tools, within their pins</tspan></text>
     <text x="64" y="350"><tspan fill="#ecdcb0">secret</tspan><tspan x="210" fill="#b3a88f">shared secrets, encrypted and typed</tspan></text>
   </g>
