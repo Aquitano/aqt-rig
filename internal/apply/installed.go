@@ -193,7 +193,7 @@ func (r *run) sameEnv(c config.Call, env map[string]string) (same, waits bool) {
 		switch {
 		case !ok:
 			return false, false
-		case len(resolved.Missing)+len(resolved.Exposed) > 0:
+		case len(resolved.Missing) > 0:
 			waits = true
 		case resolved.Plain() != was:
 			return false, false

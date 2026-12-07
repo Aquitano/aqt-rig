@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // tool is a step that installs a file into the home folder and whose undo removes it.
@@ -476,5 +477,26 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T
 	report, err := apply.Run(ctx, env, apply.Options{})
 	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
 		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
+	}
+}
+
+// A step of the new profile whose env reads a sensitive value as vars that differs from the
+// recorded one is not the old profile's step, so the old step is undone.
+func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testing.T) {
+	m := newMachine(t)
+	m.withSchema()
+	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=new-token\n")
+	withEnv := tool
+	withEnv.Env = map[string]any{"TOKEN": "old-token"}
+	m.setSteps("extra", withEnv)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	withEnv.Env = map[string]any{"TOKEN": rigtest.Var("NPM_AUTH_TOKEN")}
+	m.setSteps("common", withEnv)
+	m.apply(apply.Options{})
+	if !m.printed("step tool: undone, since the machine took another profile") {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
