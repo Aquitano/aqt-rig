@@ -324,3 +324,37 @@ func TestARenameNeedsEveryKnownValueOfTheEnv(t *testing.T) {
 		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// A rename is saved with its unchanged() hash before the run goes on, so a run cut off later keeps
+// the new name, and the renamed step does not run again.
+func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/Toolfile", "tool\n")
+	hashed := rigtest.Step{Name: "tool", Unchanged: "common/Toolfile", Run: tool.Run, Undo: tool.Undo}
+	m.setSteps("common", hashed)
+	m.apply(apply.Options{})
+	if err := os.Remove(filepath.Join(m.home, ".tool.conf")); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".tool.conf", "mine\n")
+	hashed.Name = "tool2"
+	m.setSteps("common", hashed)
+	env := m.env("main")
+	env.Prompter = &confirmer{}
+	apply.CutAt(t, engine.Claimed)
+	func() {
+		defer func() {
+			if r, _ := recover().(error); !errors.Is(r, apply.ErrCut) {
+				t.Fatalf("the run was not cut off: %v", r)
+			}
+		}()
+		_, _ = apply.Run(context.Background(), env, apply.Options{})
+	}()
+	st, err := state.Open(m.home).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, old := st.Unchanged["tool"]; old || st.Unchanged["tool2"] == "" || !slices.Equal(m.installed(), []string{`tool2: rm "$HOME/tool"`}) {
+		t.Errorf("installed %v, hashes %v\n%s", m.installed(), st.Unchanged, strings.Join(m.lines, "\n"))
+	}
+}

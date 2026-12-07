@@ -35,13 +35,16 @@ func (r *run) undoReleased() error {
 		}
 		r.installed[i] = step
 		why, released := r.releasedSince(step, at)
-		switch {
-		case !released:
-			continue
-		case r.opts.Unattended:
+		if released && r.opts.Unattended {
 			r.installed[i] = recorded
 			r.undoWaiting = append(r.undoWaiting, step.Name)
 			r.print(Warn, "step", step.Name+": undo waits for aqt-rig apply at a terminal, since "+why)
+			continue
+		}
+		if step.Profile != recorded.Profile {
+			r.saveSteps()
+		}
+		if !released {
 			continue
 		}
 		if err := r.interrupted(); err != nil {
@@ -99,6 +102,9 @@ func (r *run) renameRecords() (waiting map[string]bool) {
 			delete(r.before.Unchanged, old)
 		}
 		r.print(Info, "step", old+": "+would(r.opts.DryRun, "would now be step ", "now step ")+name+", kept installed")
+	}
+	if len(renames) > len(waiting) {
+		r.saveSteps()
 	}
 	return waiting
 }
