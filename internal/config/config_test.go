@@ -17,6 +17,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 // TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
@@ -462,6 +463,45 @@ func TestATargetThatHoldsTheHomeFolderIsAProblem(t *testing.T) {
 	}
 	if strings.Count(text, `file ~/c\d: holds a backslash`) != 1 {
 		t.Errorf("want one problem for a backslash, got:\n%s", text)
+	}
+}
+
+func TestATargetAmongAqtRigsOwnFilesIsAProblem(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	machine, token := filepath.ToSlash(config.MachineFile("~")), filepath.ToSlash(config.ReportTokenFile("~"))
+	stateDir := filepath.ToSlash(state.Open("~").Dir())
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{
+			"lin":  {OS: config.Linux, Use: []string{"own", "exact"}},
+			"lin2": {OS: config.Linux, Use: []string{"above"}},
+			"mac":  {OS: config.Mac, Use: []string{"folded"}},
+		},
+		Modules: []rigtest.Module{
+			{Dir: "own", Link: rigtest.Paths{{token, "a"}, {stateDir, "a"}, {"~/.config/aqt-rig-notes", "a"}}, Files: []rigtest.File{{Target: machine, Text: []any{"t"}}}},
+			{Dir: "above", Link: rigtest.Paths{{"~/.local", "a"}}},
+			{Dir: "exact", Link: rigtest.Paths{{"~/.Config/aqt-rig/x", "a"}}},
+			{Dir: "folded", Link: rigtest.Paths{{"~/.Config/aqt-rig/x", "a"}}},
+		},
+	})
+	for _, dir := range []string{"own", "above", "exact", "folded"} {
+		write(t, root, dir+"/a", "a\n")
+	}
+	_, problems := config.Check(root)
+	var lines []string
+	for _, problem := range problems {
+		lines = append(lines, problem.Error())
+	}
+	want := []string{
+		"above/rig.ts:4: link ~/.local: holds ~/.local/state/aqt-rig, where aqt-rig keeps its own files",
+		"folded/rig.ts:4: link ~/.Config/aqt-rig/x: lies in ~/.config/aqt-rig, where aqt-rig keeps its own files",
+		"own/rig.ts:4: link " + token + ": lies in ~/.config/aqt-rig, where aqt-rig keeps its own files",
+		"own/rig.ts:5: link " + stateDir + ": is ~/.local/state/aqt-rig, where aqt-rig keeps its own files",
+		"own/rig.ts:7: file " + machine + ": lies in ~/.config/aqt-rig, where aqt-rig keeps its own files",
+	}
+	slices.Sort(lines)
+	if !slices.Equal(lines, want) {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
 

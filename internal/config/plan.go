@@ -83,9 +83,10 @@ func LoadProfiles(repo string) (Profiles, error) {
 
 type rawPlan struct {
 	Profiles map[string]struct {
-		OS    OS        `json:"os"`
-		At    Site      `json:"at"`
-		Calls []rawCall `json:"calls"`
+		OS       OS              `json:"os"`
+		At       Site            `json:"at"`
+		Calls    []rawCall       `json:"calls"`
+		Problems []pluginProblem `json:"problems"`
 	} `json:"profiles"`
 }
 
@@ -122,10 +123,16 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 			p.at(rp.At.Line(), "profile %s: os: %s is none of linux, mac, windows%s", name, rp.OS, Suggest(string(rp.OS), osNames))
 			profile.OS = ""
 		}
+		for _, found := range rp.Problems {
+			at(repo, list, rp.At, "profile %s: plugin %s: %s", name, found.Plugin, found.Message)
+		}
 		for _, rc := range rp.Calls {
 			c, err := rc.call()
+			site := cmp.Or(rc.At, rp.At)
+			for _, found := range rc.Problems {
+				at(repo, list, site, "profile %s: plugin %s: %s: %s", name, found.Plugin, c.What(), found.Message)
+			}
 			if err != nil {
-				site := cmp.Or(rc.At, rp.At)
 				at(repo, list, site, "profile %s: %v", name, err)
 				continue
 			}
@@ -309,7 +316,7 @@ func checkCalls(files tree, profile Profile, list *Errors) {
 	seen := seenCalls{links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}}
 	for _, c := range profile.Calls {
 		problem := func(format string, args ...any) { at(repo, list, c.At, c.What()+": "+format, args...) }
-		if (c.Kind == LinkCall || c.Kind == FileCall) && !targetIsSafe(c, problem) {
+		if (c.Kind == LinkCall || c.Kind == FileCall) && !targetIsSafe(c, profile.OS, problem) {
 			continue
 		}
 		seen.check(repo, c, problem)
@@ -320,8 +327,9 @@ func checkCalls(files tree, profile Profile, list *Errors) {
 	checkNesting(repo, profile.OS, profile.Calls, list)
 }
 
-// targetIsSafe reports a target that would move the home folder aside or lead into the repo.
-func targetIsSafe(c Call, problem func(format string, args ...any)) bool {
+// targetIsSafe reports a target that would move the home folder aside, lead into the repo or
+// take over a folder of aqt-rig's own files.
+func targetIsSafe(c Call, os OS, problem func(format string, args ...any)) bool {
 	switch {
 	case holdsHome(c.Target):
 		problem("is the home folder or a folder above it, which would move the home folder aside")
@@ -330,9 +338,40 @@ func targetIsSafe(c Call, problem func(format string, args ...any)) bool {
 	case namesParent(c.Target):
 		problem("names .. after a name, which a link to a folder there can lead into the repo; write the path without it")
 	default:
-		return true
+		how, folder := touchesOwnFolder(c.Target, os)
+		if how == "" {
+			return true
+		}
+		problem("%s %s, where aqt-rig keeps its own files", how, folder)
 	}
 	return false
+}
+
+// ownFolders are the folders under the home folder that hold aqt-rig's own files: machine.yaml
+// and the report token, and the state.
+var ownFolders = []string{"~/.config/aqt-rig", "~/.local/state/aqt-rig"}
+
+// touchesOwnFolder says how a target touches one of ownFolders: it is the folder, lies in it or
+// holds it. how is empty when it does none of these.
+func touchesOwnFolder(target string, os OS) (how, folder string) {
+	fold := func(s string) string {
+		if os == Mac || os == Windows {
+			return strings.ToLower(s)
+		}
+		return s
+	}
+	written := fold(path.Clean(target))
+	for _, folder := range ownFolders {
+		switch own := fold(folder); {
+		case written == own:
+			return "is", folder
+		case strings.HasPrefix(written, own+"/"):
+			return "lies in", folder
+		case strings.HasPrefix(own, written+"/"):
+			return "holds", folder
+		}
+	}
+	return "", ""
 }
 
 // seenCalls are the links, file parts and steps of a profile so far, by target and by name.

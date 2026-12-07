@@ -185,6 +185,67 @@ export interface Skills {
   readonly requires?: { readonly [skill in SkillName]?: string };
 }
 
+/** A check or a command of a step as a plugin sees it: what it is, and its text, path, name or URL. */
+export interface PlannedAction {
+  readonly kind: "isLink" | "exists" | "onPath" | "unchanged" | "shell" | "pwsh" | "script" | "installer";
+  readonly text: string;
+}
+
+interface Planned {
+  /** Where rig.ts made the call, as file:line:column. */
+  readonly at: string;
+  /** The plugin whose profile hook made the call, when one did. */
+  readonly plugin?: string;
+}
+
+export interface PlannedLink extends Planned {
+  readonly target: string;
+  readonly source: string;
+  readonly sync: boolean;
+}
+
+/** One m.json, m.toml, m.ini, m.gitconfig or m.text call. A file several calls set comes once per call. */
+export interface PlannedFile extends Planned {
+  readonly target: string;
+  readonly format: "json" | "toml" | "ini" | "gitconfig" | "text";
+}
+
+export interface PlannedStep extends Planned {
+  readonly name: string;
+  readonly check: PlannedAction;
+  readonly run: PlannedAction;
+  readonly undo?: PlannedAction;
+}
+
+export interface PlannedClean extends Planned {
+  readonly folders: readonly string[];
+}
+
+/** What every hook of a plugin gets last: the profile it runs for, and where it reports a problem. */
+export interface PluginPlan {
+  readonly profile: string;
+  readonly os: OS;
+  /** Reports a problem with what the hook looks at. validate lists it with the line, and nothing is applied while it stands. */
+  problem(message: string): void;
+}
+
+/**
+ * Experimental: hooks into the plan of every profile, which may change in any release.
+ * The profile hook runs after a profile's own function and adds calls as a module does. Then every
+ * call of the profile, whoever made it, goes once to the hook named like its kind, which may report
+ * a problem. A hook changes or removes no call.
+ */
+export interface Plugin {
+  /** Names the plugin in a problem it reports and in aqt-rig why. */
+  readonly name: string;
+  // Properties and not methods, so that a hook which takes less than it gets, such as a Linux, is a type error.
+  readonly profile?: (m: Machine, plan: PluginPlan) => void;
+  readonly link?: (link: PlannedLink, plan: PluginPlan) => void;
+  readonly file?: (file: PlannedFile, plan: PluginPlan) => void;
+  readonly step?: (step: PlannedStep, plan: PluginPlan) => void;
+  readonly clean?: (clean: PlannedClean, plan: PluginPlan) => void;
+}
+
 declare const rigBrand: unique symbol;
 
 /** What rig.ts exports by default. */
@@ -430,6 +491,8 @@ interface Recorder {
   readonly calls: Call[];
   readonly conditions: Encoded[];
   open: boolean;
+  /** The plugin whose profile hook runs, which marks every call recorded meanwhile. */
+  plugin?: string;
 }
 
 // sites() names where rig.ts stands, innermost call first, as file:line:column in the repo, without
@@ -447,6 +510,7 @@ function record(recorder: Recorder, id: string, call: Call) {
   const [at = "", ...via] = sites();
   const entry: Call = { id, at, via, ...call };
   if (recorder.conditions.length > 0) entry.when = [...recorder.conditions];
+  if (recorder.plugin !== undefined) entry.plugin = recorder.plugin;
   recorder.calls.push(entry);
 }
 
@@ -581,30 +645,136 @@ export function profile<O extends OS>(os: O, body: (m: Extract<Machine, { readon
   return Object.freeze({ [PROFILE]: { os, body, at } }) as unknown as Profile<O>;
 }
 
+const HOOKS: readonly string[] = ["profile", "link", "file", "step", "clean"];
+
+/** Checks a plugin where it is defined, and gives its hooks their types. rig({ plugins }) takes what this returns, or the object itself. Experimental. */
+export function plugin(hooks: Plugin): Plugin {
+  const name: unknown = hooks?.name;
+  if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    fail(`a plugin takes a name of letters, digits, dots, dashes and underscores that starts with a letter or a digit, as in plugin({ name: "no-curl", step(step, plan) { ... } })`);
+  }
+  // A method of a class is no property of the object, so a misspelt one would go unseen.
+  if (Object.getPrototypeOf(hooks) !== Object.prototype) fail(`plugin ${name} is a plain object of hooks, as in plugin({ name, step(step, plan) { ... } }), not an object of a class`);
+  const made: { [key: string]: unknown } = { name };
+  for (const [key, hook] of Object.entries(hooks)) {
+    if (key === "name") continue;
+    if (!HOOKS.includes(key)) fail(`plugin ${name} takes the hooks ${HOOKS.join(", ")}, not ${key}`);
+    if (hook === undefined) continue;
+    if (typeof hook !== "function") fail(`plugin ${name}: ${key} is a function`);
+    made[key] = hook;
+  }
+  return Object.freeze(made) as unknown as Plugin;
+}
+
+function pluginsOf(listed: unknown): readonly Plugin[] {
+  if (listed === undefined) return [];
+  if (!Array.isArray(listed)) fail("rig(): plugins is a list, as in plugins: [noCurl]");
+  const plugins = (listed as Plugin[]).map(plugin);
+  const names = new Set<string>();
+  for (const { name } of plugins) {
+    if (names.has(name)) fail(`rig(): plugin ${name} is listed twice`);
+    names.add(name);
+  }
+  return plugins;
+}
+
+// oneSpelling is a target as the plan loader spells it: with no empty name and no "." in it.
+function oneSpelling(target: Encoded | undefined): string {
+  return "~/" + String(target).slice(2).split("/").filter((name) => name !== "" && name !== ".").join("/");
+}
+
+function action(encoded: Encoded | undefined): PlannedAction {
+  const [[kind, text] = []] = Object.entries(encoded as { [kind: string]: string });
+  return Object.freeze({ kind, text }) as PlannedAction;
+}
+
+// What a hook sees of a call, by the call's kind. Each is made new from texts, so a hook that
+// writes to one changes nothing of the plan.
+const PLANNED = {
+  link: (call: Call) => ({ target: oneSpelling(call.target), source: call.source, sync: call.sync === true }),
+  file: (call: Call) => ({ target: oneSpelling(call.target), format: call.format }),
+  step: (call: Call) => ({ name: call.name, check: action(call.check), run: action(call.run), ...(call.undo !== undefined && { undo: action(call.undo) }) }),
+  clean: (call: Call) => ({ folders: Object.freeze([...(call.folders as string[])]) }),
+};
+
+// runPlugins gives a profile whose own function has run to the plugins. Every profile hook adds
+// its calls first, so a hook for a kind of call sees the calls of all of them, wherever its plugin
+// is listed. It returns the problems the profile hooks reported; a problem with a call goes on the call.
+function runPlugins(plugins: readonly Plugin[], name: string, recorder: Recorder, m: Machine): Encoded[] {
+  const ofProfile: Encoded[] = [];
+  let found: Encoded[] | undefined;
+  const plans = plugins.map((one): PluginPlan =>
+    Object.freeze({
+      profile: name,
+      os: recorder.os,
+      problem(message: string) {
+        const where = `plugin ${one.name}: plan.problem()`;
+        if (!found) {
+          late ??= `${where} was called after its hook returned at ${sites()[0] ?? ""}`;
+          fail(`${where} was called after its hook returned`);
+        }
+        found.push({ plugin: one.name, message: text(message, where) });
+      },
+    }),
+  );
+  try {
+    found = ofProfile;
+    plugins.forEach((one, i) => {
+      if (!one.profile) return;
+      recorder.plugin = one.name;
+      notAsync(one.profile(m, plans[i]!), `plugin ${one.name}: profile`);
+    });
+    recorder.plugin = undefined;
+    recorder.open = false;
+    for (const call of recorder.calls) {
+      const kind = call.kind as keyof typeof PLANNED;
+      let seen: Planned | undefined;
+      found = [];
+      plugins.forEach((one, i) => {
+        const hook = one[kind] as ((seen: Planned, plan: PluginPlan) => unknown) | undefined;
+        if (!hook) return;
+        seen ??= Object.freeze({ ...PLANNED[kind](call), at: call.at, ...(call.plugin !== undefined && { plugin: call.plugin }) }) as Planned;
+        notAsync(hook.call(one, seen, plans[i]!), `plugin ${one.name}: ${kind}`);
+      });
+      if (found.length > 0) call.problems = found;
+    }
+  } finally {
+    recorder.plugin = undefined;
+    found = undefined;
+  }
+  return ofProfile;
+}
+
 /** Declares the profiles, and the one each OS uses until aqt-rig init --profile picks another. */
 export function rig<const P extends { readonly [name: string]: Profile<OS> }>(spec: {
   readonly profiles: P;
   readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
   readonly skills?: Skills;
+  /** Experimental: the plugins, in the order their hooks run. */
+  readonly plugins?: readonly Plugin[];
 }): Rig {
   for (const key of Object.keys(spec)) {
-    if (key !== "profiles" && key !== "default" && key !== "skills") fail(`rig() takes profiles, default and skills, not ${key}`);
+    if (key !== "profiles" && key !== "default" && key !== "skills" && key !== "plugins") fail(`rig() takes profiles, default, skills and plugins, not ${key}`);
   }
   // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
   // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {
     sites = engineSites;
     const profiles: { [name: string]: Encoded } = Object.create(null);
+    const plugins = pluginsOf(spec.plugins);
     for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
       const made = (declared as { [PROFILE]?: { os: OS; body: (m: Machine) => unknown; at: string } } | null)?.[PROFILE];
       if (!made) fail(`profile ${name} is not a profile(os, (m) => { ... })`);
       const recorder: Recorder = { os: made.os, calls: [], conditions: [], open: true };
+      let problems: Encoded[] = [];
       try {
-        notAsync(made.body(machine(recorder)), `profile ${name}`);
+        const m = machine(recorder);
+        notAsync(made.body(m), `profile ${name}`);
+        if (plugins.length > 0) problems = runPlugins(plugins, name, recorder, m);
       } finally {
         recorder.open = false;
       }
-      profiles[name] = { os: made.os, at: made.at, calls: recorder.calls };
+      profiles[name] = { os: made.os, at: made.at, calls: recorder.calls, ...(problems.length > 0 && { problems }) };
     }
     const result: { [key: string]: Encoded } = { profiles, default: (spec.default ?? {}) as Encoded };
     if (spec.skills) result.skills = spec.skills as unknown as Encoded;

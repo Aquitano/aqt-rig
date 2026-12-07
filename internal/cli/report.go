@@ -97,15 +97,11 @@ func postStatus(ctx context.Context, sys *System, id string, collect func(contex
 
 // unknownStatus is the body of a report whose status could not be collected.
 func unknownStatus(sys *System, id string, why error) ([]byte, error) {
-	type machine struct {
-		ID            string `json:"id"`
-		AqtRigVersion string `json:"aqt_rig_version"`
-	}
-	data, err := json.MarshalIndent(struct {
-		SchemaVersion int     `json:"schema_version"`
-		Machine       machine `json:"machine"`
-		Error         string  `json:"error"`
-	}{status.SchemaVersion, machine{id, sys.Version}, why.Error()}, "", "  ")
+	data, err := json.MarshalIndent(status.Uncollected{
+		SchemaVersion: status.SchemaVersion,
+		Machine:       status.Sender{ID: id, AqtRigVersion: sys.Version},
+		Error:         why.Error(),
+	}, "", "  ")
 	return append(data, '\n'), err
 }
 
