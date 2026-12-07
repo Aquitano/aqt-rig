@@ -1,6 +1,6 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first.
-import { exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, secret, shell, vars, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
+import { exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, secret, shell, vars, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
 
 declare const any: Machine;
 declare const mac: Mac;
@@ -128,6 +128,31 @@ export const profiles = rig({
   default: { windows: "mac" },
   // @ts-expect-error a skill that does not exist
   skills: { requires: { reveiw: "git" } },
+});
+
+export const hooks = plugin({
+  name: "hooks",
+  profile(m, plan) {
+    if (m.os === "linux") m.when(m.wsl.is(true), () => m.link("~/.editorconfig", "base/editorconfig"));
+    // @ts-expect-error a problem is a text
+    plan.problem(1);
+  },
+  step(step, plan) {
+    if (step.run.kind === "shell" && step.undo?.text === undefined) plan.problem(`${step.name} of ${plan.profile} has no undo`);
+    // @ts-expect-error a hook reads a call and cannot change it
+    step.name = "other";
+    // @ts-expect-error a step has no target
+    step.target;
+  },
+  file: (file) => void (file.format === "json" && file.target),
+  // @ts-expect-error a hook that plugin() does not have
+  steps() {},
+});
+
+rig({
+  profiles: {},
+  // @ts-expect-error a plugin is what plugin() takes, with a name
+  plugins: [hooks, { step() {} }],
 });
 
 // What must compile.

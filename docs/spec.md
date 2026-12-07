@@ -159,7 +159,7 @@ rig.ts is an authoring layer only: every command that needs the plan runs rig.ts
 
 ```
 rig.yaml           hooks, sync, upgrade, skills.source; no profiles, default or modules
-rig.ts             export default rig({profiles, default, skills}); imports the modules
+rig.ts             export default rig({profiles, default, skills, plugins}); imports the modules
 <any>/<file>.ts    export function name(m: Machine, ...) { m.link(...); ... }
 .rig/aqt-rig.ts    the helper's types for an editor and tsc; gitignored, written by new, init, validate and apply
 extensions/<name>/index.ts  an extension, which runs on machines after sync, apply and upgrade (see Extensions)
@@ -229,6 +229,45 @@ The machine `m` has these members:
 | `m.when(condition, body)` | the calls of `body` hold only on a machine where `condition` does |
 
 The calls return nothing. Each call has an id that stays the same across edits: `link:<target>`, `file:<target>` and `step:<name>`. Several calls may share one `file:` id: each is one part of that file.
+
+### Plugins
+
+Experimental: the hooks and what they get may change in any release.
+
+A plugin hooks into the plan of every profile. `plugin({ name, ...hooks })` defines one, and `rig({ plugins: [...] })` turns it on. A plugin is TypeScript of the repo that rig.ts imports. So it runs in the build, with the limits of rig.ts, its file is an input of the plan as a module's is, and a machine needs nothing more to run it.
+
+```ts
+import { plugin } from "aqt-rig";
+
+export const noCurlPipe = plugin({
+  name: "no-curl-pipe",
+  step(step, plan) {
+    if (/curl .*\| *(ba)?sh/.test(step.run.text)) plan.problem("pipes curl into a shell");
+  },
+});
+
+export const editorconfig = plugin({
+  name: "editorconfig",
+  profile(m) {
+    m.link("~/.editorconfig", "base/editorconfig");
+  },
+});
+```
+
+| Hook | Runs | Gets |
+|---|---|---|
+| `profile(m, plan)` | once per profile, after the profile's body | the machine, to make calls on as a module does |
+| `link(link, plan)` | once per `m.link` call | `target`, `source`, `sync` |
+| `file(file, plan)` | once per call that sets a file, so several times for a file several calls set | `target`, `format` |
+| `step(step, plan)` | once per `m.step` call | `name`, and `check`, `run` and `undo`, each with its `kind`, such as `shell` or `onPath`, and its `text`: the command, path, name or URL |
+| `clean(clean, plan)` | once per `m.clean` call | `folders` |
+
+- For each profile the build runs the profile's body, then the `profile` hook of each plugin in the order `plugins` lists them, then gives every call of the profile, in order, to the hook named like its kind, of each plugin in that order. So a hook for a kind of call sees the calls of every plugin, wherever its own plugin is listed.
+- What a hook gets of a call also holds `at`, the place that made the call, and `plugin`, the name of the plugin whose `profile` hook made it, when one did. The plan holds that name with the call, and `why` shows it.
+- A hook for a kind of call reads the call and may report a problem. It cannot change or remove a call, since a call that leaves the plan is a line that is gone, which `apply` undoes on every machine. A call on a machine it kept from its `profile` hook fails the build.
+- `plan` holds `profile`, the name of the profile, its `os`, and `problem(message)`. A problem is a problem of the config, on the line of the call the hook got, or of the `profile()` call for a `profile` hook: `rig.ts:13: profile lin: plugin no-curl-pipe: step fetch: pipes curl into a shell`. `validate` lists each one, and so the pre-push hook refuses the push. Like any problem of the plan it stops `apply`, also on a machine of another profile, until it is gone.
+- An error a hook throws fails the build, as one in rig.ts does, and so does a hook that is an async function, a `plan.problem()` after its hook returned, a name `plugins` lists twice, and an entry that `plugin()` did not make. A name is letters, digits, dots, dashes and underscores.
+- rig.ts imports only files of the repo, so a plugin or module shared between repos is a copy in each. `git subtree add --prefix plugins/<name> <url> <ref> --squash` adds one at a commit of its own repository, and `git subtree pull` with the same arguments updates it.
 
 ### Files from an object
 
@@ -368,7 +407,7 @@ These are guardrails against accidents, not a proof that a result depends on not
 
 ### The plan
 
-What rig.ts builds, the plan, holds `profiles`, each with its `os`, the place `at` of its `profile()` call and its `calls` in order, then `default` and `skills`. Each call holds its `id`, its `kind` (`link`, `file`, `step` or `clean`), `at`, the place in rig.ts that made it, `via`, the calls that led there from the profile, innermost first, and `when`, the conditions of the `m.when` calls around it. A place is `file:line:column`, with the file as a slash path in the repo and the position in the TypeScript source. A value of the machine is an object with the one key `$rig`: `{"var": NAME}`, `{"var": NAME, "or": value}`, `{"secret": NAME}`, `{"fact": "home"}` and so on, or `{"fmt": [parts]}`. A key named `$rig` in a file's data fails the build, and so does a key that holds a value of the machine, as `` { [`${vars.NAME}`]: 1 } `` makes one, on the line of the call: a key is text the build knows.
+What rig.ts builds, the plan, holds `profiles`, each with its `os`, the place `at` of its `profile()` call and its `calls` in order, then `default` and `skills`. Each call holds its `id`, its `kind` (`link`, `file`, `step` or `clean`), `at`, the place in rig.ts that made it, `via`, the calls that led there from the profile, innermost first, and `when`, the conditions of the `m.when` calls around it. A call a plugin made holds the plugin's name as `plugin`. A call and a profile hold the `problems` the plugins reported about them, each with its `plugin` and `message`. A place is `file:line:column`, with the file as a slash path in the repo and the position in the TypeScript source. A value of the machine is an object with the one key `$rig`: `{"var": NAME}`, `{"var": NAME, "or": value}`, `{"secret": NAME}`, `{"fact": "home"}` and so on, or `{"fmt": [parts]}`. A key named `$rig` in a file's data fails the build, and so does a key that holds a value of the machine, as `` { [`${vars.NAME}`]: 1 } `` makes one, on the line of the call: a key is text the build knows.
 
 - `validate` reports a rig.ts that does not build as its one problem: `rig.ts: does not build:` followed by the error. With a problem in `rig.yaml` it runs nothing.
 - A real `apply` and `init` take the run lock that sync holds before they run rig.ts or choose a profile, so they never write `.rig/aqt-rig.ts` under a running sync.
@@ -376,7 +415,7 @@ What rig.ts builds, the plan, holds `profiles`, each with its `os`, the place `a
 
 ### The helper file
 
-`.rig/aqt-rig.ts` is not committed: `.rig/` is in `.gitignore`. Besides `rig()`, `profile()`, the machine's types and the helpers for checks, commands and values, it holds what extensions use: `Event`, `Status` and `readEvent()` (see Extensions). The build serves the helper that is built into `aqt-rig` for `"aqt-rig"` and for `.rig/aqt-rig.ts`, so its bytes never reach `files`. The file on disk is there for an editor and `tsc` only; `new`, `init`, `validate` and an `apply` at a terminal write it, in Go and only when its bytes differ. A config repo's CI runs `aqt-rig validate` before `tsc --noEmit`.
+`.rig/aqt-rig.ts` is not committed: `.rig/` is in `.gitignore`. Besides `rig()`, `profile()`, `plugin()`, the machine's types and the helpers for checks, commands and values, it holds what extensions use: `Event`, `Status` and `readEvent()` (see Extensions). The build serves the helper that is built into `aqt-rig` for `"aqt-rig"` and for `.rig/aqt-rig.ts`, so its bytes never reach `files`. The file on disk is there for an editor and `tsc` only; `new`, `init`, `validate` and an `apply` at a terminal write it, in Go and only when its bytes differ. A config repo's CI runs `aqt-rig validate` before `tsc --noEmit`.
 
 ### The pre-push hook
 
@@ -780,11 +819,11 @@ A file written key by key is decided and edited as `apply` does it, so a file `a
 
 Says which line of rig.ts declared a path in the home folder, for the profile this machine uses. It runs rig.ts, as `apply --dry-run` does, and changes nothing. The path may be written as `~/.gitconfig`, as an absolute path, or relative to the current folder.
 
-- For a link: the call that made it, as `file:line:column`, the calls that led to it from the profile, innermost first, its source, and the conditions of `m.when` it holds under.
+- For a link: the call that made it, as `file:line:column`, the calls that led to it from the profile, innermost first, the plugin that made it, when one did, its source, and the conditions of `m.when` it holds under.
 - For a file: each part, in order, with its call, the calls that led to it and its conditions, and each leaf the part sets, as a key path such as `env.GIT_AUTHOR_EMAIL`, with where its value comes from: a literal, `vars.NAME`, `secret.NAME` or a fact such as `m.home`, and whether this machine has the value. A literal is shown as written. A public value of the machine is shown when this machine has it. A secret's value is never shown, only whether this machine has one. Varlock runs once when a part uses a value.
 - For each leaf of a file, and for a text file's content: whether `aqt-rig` wrote it, found it already as the profile wants, or does not hold it yet, from the records. Never what was there before.
 - A step that names the path in its check is listed too.
-- `--json` prints the same as one object: `path`, `profile`, and `declared`, a list of calls with `id`, `kind`, `at`, `via`, `when` and, for a file, `leaves`, each with `key`, `source` (`literal`, `var`, `secret` or `fact`), `name`, `value` when it may be shown, `available`, and `held`: `wrote`, `found` or `not-yet`.
+- `--json` prints the same as one object: `path`, `profile`, and `declared`, a list of calls with `id`, `kind`, `at`, `via`, `plugin` for a call a plugin made, `when` and, for a file, `leaves`, each with `key`, `source` (`literal`, `var`, `secret` or `fact`), `name`, `value` when it may be shown, `available`, and `held`: `wrote`, `found` or `not-yet`.
 - A path no call declares says so and exits 1, with the closest target the profile declares as `did you mean`.
 
 
