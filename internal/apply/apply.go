@@ -315,14 +315,14 @@ func (r *run) interrupted() error {
 	return nil
 }
 
-// heldBack decides whether an unattended run holds back: a file it reads, the schema and the
-// shared values included, or the config file that did not load, is not what HEAD holds at its
-// path. It returns each such file once with how it departs.
+// heldBack decides whether an unattended run holds back: a file it reads, the schema included,
+// or the config file that did not load, is not what HEAD holds at its path. It returns each such
+// file once with how it departs.
 func (r *run) heldBack(plan config.Plan, loadErr error) ([]git.Departed, error) {
 	if !r.opts.Unattended {
 		return nil, nil
 	}
-	inputs := slices.Concat(plan.Inputs, []string{secrets.File, secrets.Schema, config.MachinesFile})
+	inputs := slices.Concat(plan.Inputs, []string{secrets.Schema, config.MachinesFile})
 	var configErr *config.Error
 	if errors.As(loadErr, &configErr) {
 		inputs = append(inputs, configErr.Path)

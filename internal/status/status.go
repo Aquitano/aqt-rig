@@ -1,5 +1,5 @@
 // Package status collects what this machine knows about itself, without fetching and without
-// changing anything, and renders it for people, for a login message and as JSON.
+// changing anything, and renders it for people and as JSON.
 package status
 
 import (
@@ -40,6 +40,20 @@ type Status struct {
 	Extensions Extensions `json:"extensions"`
 	Logs       Logs       `json:"logs"`
 	Health     Health     `json:"health"`
+}
+
+// Uncollected is the body of a report whose status could not be collected: who sends it and
+// why. Error tells it apart from a Status, which has no such key.
+type Uncollected struct {
+	SchemaVersion int    `json:"schema_version"`
+	Machine       Sender `json:"machine"`
+	Error         string `json:"error"`
+}
+
+// Sender names the machine behind an Uncollected.
+type Sender struct {
+	ID            string `json:"id"`
+	AqtRigVersion string `json:"aqt_rig_version"`
 }
 
 type Extensions struct {
@@ -298,9 +312,6 @@ type Env struct {
 	Now           func() time.Time
 	Upgrades      Upgrades
 	Scheduler     Scheduler
-	// Brief leaves out the generated files, which the one-line status never shows, so a login
-	// shell neither renders files nor decrypts secrets.
-	Brief bool
 }
 
 // SyncLog is where sync writes its log.
@@ -337,16 +348,14 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
-	if !env.Brief {
-		plan, err := config.Load(env.Repo, env.Profile, env.OS)
-		switch {
-		case env.ProfileError != "":
-			s.Files.Error = env.ProfileError
-		case err != nil:
-			s.Files.Error = err.Error()
-		default:
-			s.Files = collectFiles(ctx, env, store, st, plan)
-		}
+	plan, err := config.Load(env.Repo, env.Profile, env.OS)
+	switch {
+	case env.ProfileError != "":
+		s.Files.Error = env.ProfileError
+	case err != nil:
+		s.Files.Error = err.Error()
+	default:
+		s.Files = collectFiles(ctx, env, store, st, plan)
 	}
 	s.Skills = collectSkills(env)
 	s.Health = HealthOf(s, env.Now())

@@ -48,7 +48,7 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 		t.Skipf("the tool path finds %s before the Node of PATH, and it does not run .ts files; remove it or update it", first)
 	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}

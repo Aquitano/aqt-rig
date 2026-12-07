@@ -6,7 +6,7 @@ export interface Status {
     readonly name: string;
     readonly id: string;
     readonly profile: string;
-    readonly profile_source: "assigned" | "remembered" | "legacy" | "default" | "";
+    readonly profile_source: "assigned" | "remembered" | "default" | "";
     readonly os: "linux" | "mac" | "windows";
     readonly aqt_rig_version: string;
   };

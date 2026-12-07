@@ -1,9 +1,6 @@
 package config
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -18,8 +15,6 @@ import (
 const (
 	// DefaultSkillSource is where the shared skills live when the skills block names no source.
 	DefaultSkillSource = "common/agents/skills"
-	// LegacySkillProfiles held the skill settings before the skills block; it is not read.
-	LegacySkillProfiles = "common/agents/skill-profiles.json"
 )
 
 // Skills is the config's skills block: where the shared skills are, which agent gets which,
@@ -84,15 +79,13 @@ func LoadSkills(repo string) (Skills, error) {
 			list = append(list, e)
 		}
 	}
-	list = append(list, profiles.leftover...)
 	if len(list) > 0 {
 		return Skills{}, list.InRepo(repo)
 	}
 	return profiles.Skills, nil
 }
 
-// readSkills reads the skills block, and reports a leftover skill-profiles.json, whose content
-// belongs in it now.
+// readSkills reads the skills block.
 func readSkills(files tree, p problems, node *yaml.Node, rig Rig) (Skills, Errors) {
 	repo := files.repo
 	var list Errors
@@ -142,31 +135,6 @@ func patterns(p problems, node *yaml.Node) []string {
 		list = append(list, item.text)
 	}
 	return list
-}
-
-// legacy reports a skill-profiles.json with the keys it holds, which belong in skills now.
-func legacy(repo string, list *Errors) {
-	file := filepath.Join(repo, filepath.FromSlash(LegacySkillProfiles))
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(data, &keys)
-	var agents []string
-	for _, key := range slices.Sorted(maps.Keys(keys)) {
-		if key != "requires" {
-			agents = append(agents, key)
-		}
-	}
-	if _, ok := keys["requires"]; ok {
-		agents = append(agents, "requires")
-	}
-	what := "its content"
-	if len(agents) > 0 {
-		what = "agents and requires (" + strings.Join(agents, ", ") + ")"
-	}
-	*list = append(*list, &Error{Path: file, Message: fmt.Sprintf("is not read any more; move %s into skills in %s and remove the file", what, EntryFile)})
 }
 
 // SkillNames lists the skills in a folder: the folders in it that hold a regular SKILL.md.

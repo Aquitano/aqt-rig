@@ -13,14 +13,11 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
 // newOptions are everything new writes differently. The flags and the defaults fill them, and at
 // a terminal the form asks for the rest.
 type newOptions struct {
-	secrets        secretsSource
-	onePasswordRef string
 	// agents are the coding agents the example sets up, of agentChoices.
 	agents   []string
 	prePush  bool
@@ -30,22 +27,10 @@ type newOptions struct {
 	release string
 }
 
-// secretsSource is where the values every machine shares come from.
-type secretsSource string
-
-const (
-	secretsSOPS        secretsSource = "sops"
-	secretsOnePassword secretsSource = "1password"
-	secretsNone        secretsSource = "none"
-)
-
 var agentChoices = []string{"claude", "codex", "opencode"}
 
 func defaultNewOptions(release string) newOptions {
-	return newOptions{
-		secrets: secretsSOPS,
-		agents:  []string{"claude", "codex"}, prePush: true, release: release,
-	}
+	return newOptions{agents: []string{"claude", "codex"}, prePush: true, release: release}
 }
 
 // releaseVersion is the version a GitHub release of this aqt-rig has, or "" for a build that is
@@ -60,9 +45,8 @@ func releaseVersion(described string) string {
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
-	secrets, onePasswordRef string
-	agents                  []string
-	prePush, workflow, yes  bool
+	agents                 []string
+	prePush, workflow, yes bool
 }
 
 func newCommand(sys *System, g *globals) *cobra.Command {
@@ -93,13 +77,6 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
-			if o.secrets == secretsOnePassword {
-				if _, err := secrets.OnePasswordReference(o.onePasswordRef); err != nil {
-					return fail(ExitUsage, fmt.Errorf("--onepassword-probe: %w", err))
-				}
-			} else if cmd.Flags().Changed("onepassword-probe") {
-				return fail(ExitUsage, errors.New("--onepassword-probe is for --secrets 1password"))
-			}
 			branch, err := writeExample(cmd.Context(), dir, o, runtimeFor(sys))
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -114,8 +91,6 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&f.secrets, "secrets", "", "where shared secrets come from, sops, 1password or none (default sops)")
-	flags.StringVar(&f.onePasswordRef, "onepassword-probe", "", "existing op://vault/item/field to check when connecting; never a secret value")
 	flags.StringSliceVar(&f.agents, "agents", nil, "the coding agents that get the instructions and the shared skills, of claude, codex and opencode (default claude,codex)")
 	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
@@ -127,10 +102,6 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error) {
 	o := defaultNewOptions(release)
 	given := cmd.Flags().Changed
-	if err := choose(&o.secrets, f.secrets, secretsSOPS, secretsOnePassword, secretsNone); err != nil {
-		return o, fmt.Errorf("--secrets: %w", err)
-	}
-	o.onePasswordRef = strings.TrimSpace(f.onePasswordRef)
 	if given("agents") {
 		o.agents = nil
 		for _, name := range f.agents {

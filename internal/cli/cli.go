@@ -74,7 +74,7 @@ type System struct {
 	LingerDir string
 	// HTTP sends the report machine.yaml asks for and downloads tools. Without it, both fail.
 	HTTP *http.Client
-	// Downloads are the pinned tools init and secret connect may install on this OS and
+	// Downloads are the pinned tools init and tools may install on this OS and
 	// architecture. A tool left out has no download here.
 	Downloads map[secrets.Tool]secrets.Asset
 
@@ -218,7 +218,7 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), hookCommand(sys),
+		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), hookCommand(sys),
 	)
 	return root
 }

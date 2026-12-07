@@ -29,7 +29,6 @@ type Tool string
 
 const (
 	Varlock Tool = "varlock"
-	Sops    Tool = "sops"
 	Node    Tool = "node"
 )
 
@@ -53,19 +52,14 @@ const downloadHint = "aqt-rig tools downloads one for this checkout"
 // MissingHint is how to get a pinned tool that is not on the tool path at all: the download of
 // aqt-rig tools where there is one, and otherwise another way to put it there.
 func (t Tools) MissingHint(tool Tool) string {
-	_, managed, _ := LoadOnePassword(t.Repo)
-	return missingHint(tool, t.needs(tool), managed, Downloads(HostOS(), runtime.GOARCH))
+	return missingHint(tool, t.needs(tool), Downloads(HostOS(), runtime.GOARCH))
 }
 
-func missingHint(tool Tool, needed, onePassword bool, downloads map[Tool]Asset) string {
-	switch hint := installHint(tool, needed, downloads); {
-	case hint != "" || !needed:
+func missingHint(tool Tool, needed bool, downloads map[Tool]Asset) string {
+	if hint := installHint(tool, needed, downloads); hint != "" || !needed {
 		return hint
-	case tool == Varlock && onePassword:
-		return "aqt-rig has no download of varlock for this machine, so put varlock " + varlockVersion + " itself on the tool path; the 1Password preset passes over a mise shim and any other version"
-	default:
-		return "aqt-rig has no download of " + string(tool) + " for this machine, so install one on the tool path, for example with mise"
 	}
+	return "aqt-rig has no download of " + string(tool) + " for this machine, so install one on the tool path, for example with mise"
 }
 
 // needs follows the rule aqt-rig tools uses to decide which tools to offer.
@@ -73,8 +67,6 @@ func (t Tools) needs(tool Tool) bool {
 	switch tool {
 	case Varlock:
 		return t.HasSchema()
-	case Sops:
-		return t.UsesSops()
 	case Node:
 		return false
 	}
@@ -85,8 +77,7 @@ func (t Tools) needs(tool Tool) bool {
 type Packing int
 
 const (
-	Bare Packing = iota
-	TarGz
+	TarGz Packing = iota
 	Zip
 )
 
@@ -120,17 +111,15 @@ type pinnedTool struct {
 
 const (
 	varlockVersion = "1.25.0"
-	sopsVersion    = "3.13.3"
 	nodeVersion    = "26.14.0"
 	varlockRelease = "https://github.com/dmno-dev/varlock/releases/download/varlock%40" + varlockVersion + "/"
-	sopsRelease    = "https://github.com/getsops/sops/releases/download/v" + sopsVersion + "/"
 	nodeRelease    = "https://nodejs.org/dist/v" + nodeVersion + "/"
 )
 
 // The sums are those of each release's own checksum file: checksums.txt of
 // github.com/dmno-dev/varlock/releases/tag/varlock@1.25.0 (its SHA256SUMS.txt lists only the
-// native helpers), sops-v3.13.3.checksums.txt of github.com/getsops/sops/releases/tag/v3.13.3,
-// and SHASUMS256.txt of nodejs.org/dist/v26.14.0, the latest LTS release on 2026-12-05.
+// native helpers), and SHASUMS256.txt of nodejs.org/dist/v26.14.0, the latest LTS release on
+// 2026-12-05.
 var pinned = map[Tool]pinnedTool{
 	Varlock: {version: varlockVersion, assets: map[string]Asset{
 		"linux/amd64":      {varlockRelease + "varlock-linux-x64.tar.gz", "46c8bc6bce98878afe70ec3bfe16c8b56cd48a41687ea5418c8ec88844c0d073", 42786566, TarGz, ""},
@@ -140,16 +129,6 @@ var pinned = map[Tool]pinnedTool{
 		"darwin/amd64":     {varlockRelease + "varlock-macos-x64.tar.gz", "20c0615bf813b9fd546d4b846805d4b27c4175a092ad1d6e728e63c344b01791", 33871366, TarGz, ""},
 		"darwin/arm64":     {varlockRelease + "varlock-macos-arm64.tar.gz", "7d75d56356537f12f7d52bc5f0a4318936e6d1699df3bc9c733825ad9de00d19", 30762460, TarGz, ""},
 		"windows/amd64":    {varlockRelease + "varlock-win-x64.zip", "a53007f5840a2a2b30993688aed70f87f48e55775f9d9030c28b91cd27414759", 42299246, Zip, ""},
-	}},
-	Sops: {version: sopsVersion, assets: map[string]Asset{
-		"linux/amd64":      {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare, ""},
-		"linux/arm64":      {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare, ""},
-		"linux-musl/amd64": {sopsRelease + "sops-v3.13.3.linux.amd64", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b", 52121762, Bare, ""},
-		"linux-musl/arm64": {sopsRelease + "sops-v3.13.3.linux.arm64", "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77", 48300194, Bare, ""},
-		"darwin/amd64":     {sopsRelease + "sops-v3.13.3.darwin.amd64", "42162d5cef10b74fcf80a045a70e658d7ce6e63d6ea1be6f347e44015714468d", 53674896, Bare, ""},
-		"darwin/arm64":     {sopsRelease + "sops-v3.13.3.darwin.arm64", "b97c0d434aab577dc40310e8d22ff9e45eef4c80638ab978daae9b4681c59286", 50168146, Bare, ""},
-		"windows/amd64":    {sopsRelease + "sops-v3.13.3.amd64.exe", "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c", 53497856, Bare, ""},
-		"windows/arm64":    {sopsRelease + "sops-v3.13.3.arm64.exe", "7f936a0d08edbeba3eb8f50bad1fe71eba83a140a80dfd17051f3bdb4facb08a", 48963072, Bare, ""},
 	}},
 	Node: {version: nodeVersion, assets: map[string]Asset{
 		"linux/amd64":      nodeAsset("linux-x64", "a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c", 63855950),
@@ -365,8 +344,6 @@ func unpack(download string, packing Packing, dir, program string) error {
 	staged := filepath.Join(dir, filepath.FromSlash(program))
 	var err error
 	switch packing {
-	case Bare:
-		err = os.Rename(download, staged)
 	case TarGz:
 		err = untar(download, dir)
 	case Zip:

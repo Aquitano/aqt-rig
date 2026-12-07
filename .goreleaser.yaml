@@ -23,6 +23,8 @@ archives:
 
 checksum:
   name_template: checksums.txt
+  extra_files:
+    - glob: ./docs/report.schema.json
 
 changelog:
   use: github
@@ -32,3 +34,5 @@ release:
   github:
     owner: Aquitano
     name: aqt-rig
+  extra_files:
+    - glob: ./docs/report.schema.json

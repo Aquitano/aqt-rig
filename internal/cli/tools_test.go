@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,25 +25,9 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
-const sampleReference = "op://Rig/Test/token"
-
-func TestNewOffersOnePasswordWithoutStoringCredentials(t *testing.T) {
-	f := setup(t)
-	f.expect(2, "new", f.dir, "--secrets=1password", "--yes")
-	if exists(f.dir, "rig.yaml") {
-		t.Fatal("an incomplete preset wrote a repo")
-	}
-	f.expect(0, "new", f.dir, "--secrets=1password", "--onepassword-probe", sampleReference, "--yes")
-	schema := mustRead(t, filepath.Join(f.dir, secrets.Schema))
-	if !strings.Contains(schema, sampleReference) || !strings.Contains(schema, "OP_SERVICE_ACCOUNT_TOKEN=\n") || strings.Contains(schema, "sops -d") || !exists(f.dir, ".rig/aqt-rig.ts") {
-		t.Error("new did not produce a ready-to-connect 1Password preset")
-	}
-}
-
+// setupAnswers says yes to every question and records it.
 type setupAnswers struct {
 	questions []string
-	reads     int
-	token     string
 }
 
 func (*setupAnswers) ReadLine(context.Context, string) (string, error) {
@@ -56,97 +39,15 @@ func (p *setupAnswers) Confirm(_ context.Context, question string) (bool, error)
 	return true, nil
 }
 
-func (p *setupAnswers) ReadSecret(context.Context, string) (string, error) {
-	p.reads++
-	return p.token, nil
+func (*setupAnswers) ReadSecret(context.Context, string) (string, error) {
+	return "", errors.New("unexpected secret prompt")
 }
 
-const fakeVarlock = `package main
-import("encoding/json"; "fmt"; "os"; "strings")
-func main(){
- if len(os.Args)>1 && os.Args[1]=="--version" {
-  if _,given:=os.LookupEnv("OP_SERVICE_ACCOUNT_TOKEN"); given { os.Exit(1) }
-  fmt.Println("1.25.0"); return
- }
- schema,err:=os.ReadFile(".env.schema")
- if err!=nil { os.Exit(1) }
- token:=os.Getenv("OP_SERVICE_ACCOUNT_TOKEN")
- config:=map[string]any{"OP_SERVICE_ACCOUNT_TOKEN":map[string]any{"value":token,"isInternal":true,"isSensitive":true}}
- doc:=map[string]any{"config":config}
- if strings.Contains(string(schema), "AQT_RIG_ONEPASSWORD_PROBE=op(") {
-  if token!="fixture-connect" || !strings.Contains(string(schema), "op://Rig/Test/token") { os.Exit(1) }
-  config["AQT_RIG_ONEPASSWORD_PROBE"]=map[string]any{"value":"fixture-probe", "isSensitive":true}
- } else if token=="fixture-connect" {
-  config["API_TOKEN"]=map[string]any{"value":"fixture-render", "isSensitive":true}
- }
- _=json.NewEncoder(os.Stdout).Encode(doc)
-}
-`
-
-func TestInitConnectsAndTheScheduledRunChecksAccessSeparately(t *testing.T) {
-	f := setup(t)
-	provider, err := secrets.OnePasswordReference(sampleReference)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.write(f.repo, secrets.Schema, provider.Header()+"# @sensitive\nAPI_TOKEN=op(\""+sampleReference+"\")\n")
-	f.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"value=", rigtest.Secret("API_TOKEN"), "\n"}})
-	f.committed()
-	f.machine = newFakeMachine()
-	answers := &setupAnswers{token: "fixture-connect"}
-	var stdin io.Reader
-	serve := serveVarlock(f, fakeVarlock, http.StatusOK, "")
-	f.configure = func(sys *cli.System) {
-		serve(sys)
-		if stdin != nil {
-			sys.Stdin = stdin
-		}
-		sys.Prompter = answers
-		sys.Environ = command.WithEnv(sys.Environ, map[string]string{secrets.OnePasswordToken: ""})
-	}
-	f.terminal = false
-	out := f.expect(0, "--repo", f.repo, "init", "--no-timer")
-	if len(answers.questions) != 0 || answers.reads != 0 || !strings.Contains(out, "run aqt-rig secret connect") || exists(ownTool(f, secrets.Varlock), "") {
-		t.Fatalf("unattended init installed or prompted: %s %v", out, answers.questions)
-	}
-	if !strings.Contains(out+f.err.String(), " not found; run this init again with --install-tools=auto to download") {
-		t.Errorf("unattended init did not say how to download varlock: %s", out+f.err.String())
-	}
-	f.terminal = true
-	out = f.expect(0, "--repo", f.repo, "init", "--no-timer")
-	if len(answers.questions) != 2 || !strings.Contains(answers.questions[0], "Download varlock 1.25.0") || !strings.Contains(answers.questions[1], "Connect this machine") {
-		t.Fatalf("unexpected prompts: %v", answers.questions)
-	}
-	if !strings.Contains(out, "scheduled access is checked on the next timer run") || strings.Contains(out, "fixture-connect") || strings.Contains(out, "fixture-probe") {
-		t.Fatalf("init leaked a credential or claimed scheduler success: %s", out)
-	}
-	if got := mustRead(t, filepath.Join(f.home, ".gitconfig")); got != "value=fixture-render\n" {
-		t.Error("apply failed to render the provider value without the bootstrap token")
-	}
-	f.expect(0, "--repo", f.repo, "init", "--no-timer")
-	if len(answers.questions) != 2 || answers.reads != 1 {
-		t.Fatalf("init prompted again despite a working credential: %v", answers.questions)
-	}
-	f.terminal = false
-	stdin = strings.NewReader("fixture-rejected\n")
-	f.expect(1, "--repo", f.repo, "secret", "connect", "--stdin")
-	if strings.Contains(f.err.String(), "fixture-rejected") || !strings.Contains(f.err.String(), "did not return the configured field") {
-		t.Fatal("an unsuccessful connection did not fail safely")
-	}
-	out = f.expect(0, "--repo", f.repo, "sync", "--scheduled")
-	if !strings.Contains(out, "1Password access verified by scheduled sync") || strings.Contains(out, "fixture-connect") {
-		t.Fatalf("scheduled verification did not succeed safely: %s", out)
-	}
-	if out = f.expect(0, "--repo", f.repo, "sync", "--scheduled"); strings.Contains(out, "access verified by scheduled sync") {
-		t.Fatalf("a verified connection was checked twice: %s", out)
-	}
-}
-
-// serveVarlock builds a fake Varlock from source and serves it, packed with tar and gzip with the
-// files named in extra, from a test server, with status. The asset carries sum, or the archive's
-// own SHA-256 when sum is empty.
+// serveVarlock builds a fake Varlock that gives GREETING and serves it, packed with tar and gzip
+// with the files named in extra, from a test server, with status. The asset carries sum, or the
+// archive's own SHA-256 when sum is empty.
 // It keeps the fixture independent of any Varlock or mise on the host.
-func serveVarlock(f *fixture, source string, status int, sum string, extra ...string) func(*cli.System) {
+func serveVarlock(f *fixture, status int, sum string, extra ...string) func(*cli.System) {
 	t := f.t
 	t.Helper()
 	gitPath, err := exec.LookPath("git")
@@ -155,7 +56,7 @@ func serveVarlock(f *fixture, source string, status int, sum string, extra ...st
 	}
 	f.env["PATH"] = filepath.Dir(gitPath)
 	dir := t.TempDir()
-	f.write(dir, "main.go", source)
+	f.write(dir, "main.go", fakeGreeting)
 	built := filepath.Join(dir, "varlock")
 	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", built, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
 		t.Fatalf("build fake Varlock: %v\n%s", err, out)
@@ -167,7 +68,7 @@ func serveVarlock(f *fixture, source string, status int, sum string, extra ...st
 	var archive bytes.Buffer
 	zipped := gzip.NewWriter(&archive)
 	packed := tar.NewWriter(zipped)
-	if err := packed.WriteHeader(&tar.Header{Name: "./" + filepath.Base(ownTool(f, secrets.Varlock)), Mode: 0o755, Size: int64(len(binary)), Typeflag: tar.TypeReg}); err != nil {
+	if err := packed.WriteHeader(&tar.Header{Name: "./" + filepath.Base(ownVarlock(f)), Mode: 0o755, Size: int64(len(binary)), Typeflag: tar.TypeReg}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := packed.Write(binary); err != nil {
@@ -205,12 +106,12 @@ func serveVarlock(f *fixture, source string, status int, sum string, extra ...st
 	}
 }
 
-func ownTool(f *fixture, tool secrets.Tool) string {
-	name := string(tool)
+func ownVarlock(f *fixture) string {
+	name := "varlock"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	return filepath.Join(f.home, ".local", "state", "aqt-rig", "tools", string(tool), tool.Version(), name)
+	return filepath.Join(f.home, ".local", "state", "aqt-rig", "tools", "varlock", secrets.Varlock.Version(), name)
 }
 
 const fakeGreeting = `package main
@@ -234,12 +135,12 @@ func greetingRepo(t *testing.T) *fixture {
 func TestInitDownloadsVarlockIntoTheStateFolder(t *testing.T) {
 	f := greetingRepo(t)
 	helper := "VarlockEnclave.app/Contents/MacOS/varlock-local-encrypt"
-	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "", "./"+helper)
+	f.configure = serveVarlock(f, http.StatusOK, "", "./"+helper)
 	out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=auto")
-	if !strings.Contains(out, "installed varlock 1.25.0") || !exists(ownTool(f, secrets.Varlock), "") {
+	if !strings.Contains(out, "installed varlock 1.25.0") || !exists(ownVarlock(f), "") {
 		t.Fatalf("init did not install Varlock into the state folder:\n%s", out)
 	}
-	if !exists(filepath.Dir(ownTool(f, secrets.Varlock)), helper) {
+	if !exists(filepath.Dir(ownVarlock(f)), helper) {
 		t.Errorf("init did not unpack Varlock's native helper beside it:\n%s", out)
 	}
 	if got := mustRead(t, filepath.Join(f.home, ".greeting")); got != "hello\n" {
@@ -259,10 +160,10 @@ func skipWithInstalledVarlock(f *fixture) {
 
 func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
 	f := greetingRepo(t)
-	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	f.configure = serveVarlock(f, http.StatusOK, "")
 	skipWithInstalledVarlock(f)
 	out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=auto")
-	if !strings.Contains(out, "installed varlock 1.25.0") || !exists(ownTool(f, secrets.Varlock), "") {
+	if !strings.Contains(out, "installed varlock 1.25.0") || !exists(ownVarlock(f), "") {
 		t.Fatalf("tools did not install Varlock into the state folder:\n%s", out)
 	}
 	if exists(f.home, ".greeting") || exists(f.home, ".toolrc") {
@@ -283,10 +184,10 @@ func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
 // never names what is missing and fails, so a script can tell that the tools are not there.
 func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
 	f := greetingRepo(t)
-	f.configure = serveVarlock(f, fakeGreeting, http.StatusOK, "")
+	f.configure = serveVarlock(f, http.StatusOK, "")
 	skipWithInstalledVarlock(f)
 	out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never")
-	if !strings.Contains(out, "varlock 1.25.0 not found; run this tools command again with --install-tools=auto to download") || exists(ownTool(f, secrets.Varlock), "") {
+	if !strings.Contains(out, "varlock 1.25.0 not found; run this tools command again with --install-tools=auto to download") || exists(ownVarlock(f), "") {
 		t.Errorf("tools --install-tools=never did not just name the missing Varlock:\n%s", out)
 	}
 }
@@ -677,12 +578,12 @@ func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
 			if tt.extra != "" {
 				extra = append(extra, tt.extra)
 			}
-			f.configure = serveVarlock(f, fakeGreeting, tt.status, tt.sum, extra...)
+			f.configure = serveVarlock(f, tt.status, tt.sum, extra...)
 			out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=auto")
 			if !strings.Contains(out, "install varlock 1.25.0") || !strings.Contains(out, tt.want) {
 				t.Errorf("init did not warn about the download:\n%s", out)
 			}
-			if entries, _ := os.ReadDir(filepath.Dir(ownTool(f, secrets.Varlock))); len(entries) != 0 {
+			if entries, _ := os.ReadDir(filepath.Dir(ownVarlock(f))); len(entries) != 0 {
 				t.Errorf("a failed download left %v in the state folder", entries)
 			}
 			if !exists(f.home, ".toolrc") {
@@ -692,131 +593,24 @@ func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
 	}
 }
 
-func TestInitOffersSopsForTheSchemaThatNewWrites(t *testing.T) {
-	f := setup(t)
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.env["PATH"] = filepath.Dir(gitPath)
-	schema, err := os.ReadFile(filepath.Join("..", "..", "examples", "config-repo", secrets.Schema))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.write(f.repo, secrets.Schema, string(schema))
-	f.committed()
-	f.configure = func(sys *cli.System) { sys.Downloads = secrets.Downloads(secrets.HostOS(), runtime.GOARCH) }
-	if out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=never"); !strings.Contains(out, "sops 3.13.3 not found") {
-		t.Errorf("init did not offer sops for a schema that runs it:\n%s", out)
-	}
-}
-
 // A tool with no download for this platform is a warning before the question, which offers and
 // sizes only the downloads there are.
 func TestInitAsksOnlyForTheToolsThisPlatformCanDownload(t *testing.T) {
-	f := greetingRepo(t)
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.env["PATH"] = filepath.Dir(gitPath)
-	f.write(f.repo, secrets.Rules, "creation_rules: []\n")
+	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
+	f.write(f.repo, secrets.Schema, "# @sensitive=false\nGREETING=\n")
 	f.committed()
+	skipWithInstalledVarlock(f)
 	answers := &setupAnswers{}
 	f.configure = func(sys *cli.System) {
 		sys.Prompter = answers
-		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Sops: {URL: "https://example.test/sops", Size: 2e6}}
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
 	}
 	f.terminal = true
 	out := f.expect(0, "--repo", f.repo, "init", "--no-timer")
-	if len(answers.questions) != 1 || !strings.HasPrefix(answers.questions[0], "Download sops 3.13.3 (2 MB) ") {
-		t.Errorf("questions %q, want one for sops alone", answers.questions)
+	if len(answers.questions) != 1 || !strings.HasPrefix(answers.questions[0], "Download "+secrets.Node.String()+" (60 MB) ") {
+		t.Errorf("questions %q, want one for Node alone", answers.questions)
 	}
 	if !strings.Contains(out, "varlock 1.25.0 is not available for ") {
 		t.Errorf("init did not say Varlock has no download here:\n%s", out)
-	}
-}
-
-// fakeTools is one program that acts as Varlock or sops by its file name. As Varlock, its loader
-// runs the first sops on PATH and gives what it printed as GREETING. As sops, it prints "working sops",
-// or fails when it sits in a folder named shims, as a mise shim with no version does.
-const fakeTools = `package main
-import ("fmt"; "os"; "os/exec"; "path/filepath"; "strings")
-func main() {
-	self, _ := os.Executable()
-	if strings.TrimSuffix(filepath.Base(self), ".exe") == "sops" {
-		if filepath.Base(filepath.Dir(self)) == "shims" { os.Exit(1) }
-		fmt.Print("working sops")
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--version" { fmt.Println("1.25.0"); return }
-	out, err := exec.Command("sops").Output()
-	if err != nil { os.Exit(1) }
-	fmt.Printf(` + "`" + `{"config":{"GREETING":{"value":%q,"isSensitive":false}}}` + "`" + `, out)
-}
-`
-
-func TestVarlocksLoaderRunsTheSopsAqtRigPicksOverAFailingShim(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(fakeTools), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	built := filepath.Join(dir, "fake")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", built, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
-		t.Fatalf("build fake tools: %v\n%s", err, out)
-	}
-	binary, err := os.ReadFile(built)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, later := range []bool{false, true} {
-		f := greetingRepo(t)
-		f.write(f.repo, secrets.Rules, "creation_rules: []\n")
-		f.committed()
-		shims, working := filepath.Join(t.TempDir(), "shims"), t.TempDir()
-		f.env["PATH"] = strings.Join([]string{filepath.Dir(gitPath), shims, working}, string(os.PathListSeparator))
-		sops := filepath.Base(ownTool(f, secrets.Sops))
-		installed := []string{ownTool(f, secrets.Varlock), filepath.Join(shims, sops)}
-		if later {
-			installed = append(installed, filepath.Join(working, sops))
-		} else {
-			installed = append(installed, ownTool(f, secrets.Sops))
-		}
-		for _, path := range installed {
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, binary, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		out := f.expect(0, "--repo", f.repo, "init", "--no-timer", "--install-tools=never")
-		if got := mustRead(t, filepath.Join(f.home, ".greeting")); got != "working sops\n" {
-			t.Errorf("with a working sops later on the tool path %v: ~/.greeting = %q, want the value from that sops:\n%s", later, got, out)
-		}
-	}
-}
-
-func TestSecretConnectWithoutVarlockSaysToRunItAgainAtATerminal(t *testing.T) {
-	f := setup(t)
-	provider, err := secrets.OnePasswordReference(sampleReference)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.write(f.repo, secrets.Schema, provider.Header()+"# @sensitive\nAPI_TOKEN=op(\""+sampleReference+"\")\n")
-	f.committed()
-	serve := serveVarlock(f, fakeVarlock, http.StatusOK, "")
-	f.configure = func(sys *cli.System) {
-		serve(sys)
-		sys.Stdin = strings.NewReader("fixture-token\n")
-	}
-	f.terminal = false
-	out := f.expect(1, "--repo", f.repo, "secret", "connect", "--stdin")
-	if output := out + f.err.String(); !strings.Contains(output, " not found; run this secret connect again at a terminal, without --stdin, to download") || strings.Contains(output, "init again") {
-		t.Errorf("secret connect without varlock:\n%s", output)
 	}
 }
