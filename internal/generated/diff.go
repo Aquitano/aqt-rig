@@ -122,13 +122,13 @@ func (d *decided) leaves(hidden []string) []Leaf {
 			continue
 		}
 		m := d.meta[x.Key]
-		l := Leaf{Path: m.path, Outcome: x.Outcome, Blocked: x.Blocked, Why: m.why, Recorded: x.Record != nil}
+		l := Leaf{Path: m.path, Outcome: x.Outcome, Blocked: x.Blocked, Why: m.why, Recorded: x.Record != nil, Hidden: d.marked}
 		if want, ok := x.Want.Declared(); ok {
 			l.Want = want
 			if d.tree != nil {
 				l.Holds = doc.Lookup(d.format, d.tree, m.path)
 			}
-			l.Hidden = d.marked || d.fromSecret(m.path) || holdsAny(hidden, append(texts(l.Want), texts(l.Holds)...)...)
+			l.Hidden = l.Hidden || d.fromSecret(m.path) || holdsAny(hidden, append(texts(l.Want), texts(l.Holds)...)...)
 		}
 		out = append(out, l)
 	}

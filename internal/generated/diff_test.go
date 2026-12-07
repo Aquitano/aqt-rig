@@ -551,6 +551,16 @@ func TestAFileASecretNeverReachedShowsItsValuesOnceTheLineIsGone(t *testing.T) {
 	}
 }
 
+// A leaf aqt-rig would give back holds no value in the comparison, but in a file that once got a
+// secret it is hidden all the same, as every leaf of such a file is.
+func TestALeafGivenBackInAMarkedFileIsHidden(t *testing.T) {
+	env, live := tokenEnv(t)
+	writeLive(t, live, `{"other": "a"}`)
+	generated.Apply(env, settings(t, `{"token": {"$rig": {"secret": "service_token"}}}`))
+	env.Known = config.Known{}
+	showsNoValue(t, generated.Compare(env, settings(t, `{"other": "b"}`), nil)[0])
+}
+
 // The mark is saved before the write, so a run cut off right after the write leaves no secret in
 // a file whose values diff shows.
 func TestASecretWrittenByARunThatWasCutOffStaysHidden(t *testing.T) {
