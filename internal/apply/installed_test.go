@@ -195,6 +195,25 @@ func TestAnotherProfileReleasesAStepWithAnotherEnv(t *testing.T) {
 	}
 }
 
+// A step of the new profile whose env waits for a value may still be the old profile's step, so
+// its record waits with it and nothing is undone.
+func TestAnotherProfileKeepsAStepWhoseEnvWaitsForAValue(t *testing.T) {
+	m := newMachine(t)
+	withEnv := tool
+	withEnv.Env = map[string]any{"MODE": "work"}
+	m.setSteps("extra", withEnv)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	withEnv.Env = map[string]any{"MODE": rigtest.Var("MODE")}
+	m.setSteps("common", withEnv)
+	m.apply(apply.Options{})
+	if !m.hasTool() || m.printed("undone") || len(m.installed()) != 1 {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
 // A record of another profile whose undo failed stays released once the current profile has its
 // own record of that name, even after the current step's run is corrected to equal the old one.
 func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
