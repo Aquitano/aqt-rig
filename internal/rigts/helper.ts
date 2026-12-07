@@ -170,16 +170,22 @@ export interface Profile<O extends OS> {
   readonly [profileBrand]: O;
 }
 
+/** A skill, or a glob pattern of skill names. */
+export type SkillPattern = SkillName | `${string}*${string}` | `${string}?${string}` | `${string}[${string}`;
+
 /** An agent that gets the shared skills, one link per skill in its folder. */
 export interface SkillAgent {
-  /** Its skills folder; ~/.<name>/skills when left out. */
+  /** Its skills folder. aqt-rig knows those of claude, codex and opencode; any other agent's is ~/.<name>/skills. */
   readonly dir?: HomePath;
-  /** Glob patterns of skill names it leaves out. */
-  readonly exclude?: readonly string[];
+  /** The skills it gets; every skill when left out or empty. */
+  readonly only?: readonly SkillPattern[];
+  /** The skills it leaves out, also when only names them. */
+  readonly exclude?: readonly SkillPattern[];
 }
 
 /** Which agent gets which shared skill, and the command a skill needs. Where the skills are is skills.source in rig.yaml. */
 export interface Skills {
+  /** The agents by program, such as claude, codex or opencode. */
   readonly agents?: { readonly [name: string]: SkillAgent };
   /** A skill, and the command that must be on the tool path before any agent gets it. */
   readonly requires?: { readonly [skill in SkillName]?: string };

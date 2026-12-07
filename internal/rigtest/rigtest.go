@@ -120,6 +120,7 @@ type Skills struct {
 
 type Agent struct {
 	Dir     string   `json:"dir,omitempty"`
+	Only    []string `json:"only,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
 }
 

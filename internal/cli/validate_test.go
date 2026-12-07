@@ -161,21 +161,23 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.write(f.repo, "rig.ts", strings.Replace(string(entry), `    agents: { claude: {}, agents: {} },
-`, `    agents: {
+	f.write(f.repo, "rig.ts", strings.Replace(string(entry), `  skills: skillsFor(coding),
+`, `  skills: {
+    agents: {
       claude: { exclude: "review" },
       agents: { dir: "/etc/skills" },
       opencode: { dir: "~/.editorconfig" },
     },
     requires: { "pdf-tools": ["pdftotext"] },
+  },
 `, 1))
 	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
 	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
-		"rig.ts:28: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
-		"rig.ts:28: skills: agents: claude: exclude: expected a list",
-		"rig.ts:28: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
-		"rig.ts:28: skills: requires: pdf-tools: expected a single value",
+		"rig.ts:29: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
+		"rig.ts:29: skills: agents: claude: exclude: expected a list",
+		"rig.ts:29: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:29: skills: requires: pdf-tools: expected a single value",
 		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {

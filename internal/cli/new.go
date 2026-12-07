@@ -18,7 +18,7 @@ import (
 // newOptions are everything new writes differently. The flags and the defaults fill them, and at
 // a terminal the form asks for the rest.
 type newOptions struct {
-	// agents get the shared skills, as names of agentChoices.
+	// agents are the coding agents the example sets up, of agentChoices.
 	agents   []string
 	prePush  bool
 	workflow bool
@@ -27,17 +27,10 @@ type newOptions struct {
 	release string
 }
 
-// agentChoice is an agent new offers, and its skills folder when it is not ~/.<name>/skills.
-type agentChoice struct {
-	name, dir string
-}
-
-var agentChoices = []agentChoice{
-	{"claude", ""}, {"agents", ""}, {"opencode", "~/.config/opencode/skills"},
-}
+var agentChoices = []string{"claude", "codex", "opencode"}
 
 func defaultNewOptions(release string) newOptions {
-	return newOptions{agents: []string{"claude", "agents"}, prePush: true, release: release}
+	return newOptions{agents: []string{"claude", "codex"}, prePush: true, release: release}
 }
 
 // releaseVersion is the version a GitHub release of this aqt-rig has, or "" for a build that is
@@ -98,7 +91,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringSliceVar(&f.agents, "agents", nil, "the agents that get the shared skills, of claude, agents and opencode (default claude,agents)")
+	flags.StringSliceVar(&f.agents, "agents", nil, "the coding agents that get the instructions and the shared skills, of claude, codex and opencode (default claude,codex)")
 	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
@@ -112,8 +105,8 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 	if given("agents") {
 		o.agents = nil
 		for _, name := range f.agents {
-			if !slices.ContainsFunc(agentChoices, func(a agentChoice) bool { return a.name == name }) {
-				return o, fmt.Errorf("--agents: %s is none of claude, agents, opencode", name)
+			if !slices.Contains(agentChoices, name) {
+				return o, fmt.Errorf("--agents: %s is none of claude, codex, opencode", name)
 			}
 			o.agents = append(o.agents, name)
 		}

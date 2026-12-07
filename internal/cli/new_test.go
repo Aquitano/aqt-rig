@@ -52,16 +52,16 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("rig.yaml:\n%s", rig)
 			}
 		}},
-		{"agents", []string{"--agents", "opencode,claude"}, func(t *testing.T, dir string) {
+		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
-			want := []string{"claude=~/.claude/skills", "opencode=~/.config/opencode/skills"}
-			if got := agentsOf(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), `agents: ["claude", "opencode"] }`) {
+			want := []string{"codex=~/.agents/skills", "opencode=~/.config/opencode/skills"}
+			if got := agentsOf(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "agents: { codex: {}, opencode: {} } }") {
 				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.ts")))
 			}
 		}},
 		{"no agent", []string{"--agents="}, func(t *testing.T, dir string) {
 			t.Helper()
-			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "    agents: {},\n") || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "agents: [] }") {
+			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "agents: {} }") {
 				t.Errorf("agents %v", got)
 			}
 		}},
@@ -95,7 +95,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 // new builds the rig.ts it writes for the chosen agents, for every set of agents.
 func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 	f := setup(t)
-	names := []string{"claude", "agents", "opencode"}
+	names := []string{"claude", "codex", "opencode"}
 	for set := range 1 << len(names) {
 		var agents []string
 		for i, name := range names {

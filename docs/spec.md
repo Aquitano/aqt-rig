@@ -15,7 +15,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>] [--agents claude,agents,opencode] [--pre-push=false] [--workflow] [--yes]
+aqt-rig new [<dir>] [--agents claude,codex,opencode] [--pre-push=false] [--workflow] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer] [--install-tools ask|auto|never]
 aqt-rig tools [--install-tools ask|auto|never]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
@@ -176,7 +176,7 @@ export default rig({
     win: profile("windows", (m) => { base(m, { bashTimeoutMs: 600_000 }); }),
   },
   default: { linux: "lin", windows: "win" },
-  skills: { agents: { claude: {}, agents: {} } },
+  skills: { agents: { claude: {}, codex: {} } },
 });
 
 // base/rig.ts
@@ -483,9 +483,10 @@ export default rig({
   profiles: { ... },
   skills: {
     agents: {
-      claude: {},                                  // links into ~/.claude/skills
-      agents: { exclude: ["pdf-*"] },              // glob patterns of skill names it leaves out
-      opencode: { dir: "~/.config/opencode/skills" },
+      claude: { exclude: ["pdf-*"] },              // links into ~/.claude/skills, all but these
+      codex: { only: ["review", "git-*"] },        // links into ~/.agents/skills, only these
+      opencode: {},                                // links into ~/.config/opencode/skills
+      cursor: {},                                  // any other name: ~/.<name>/skills unless dir says otherwise
     },
     requires: { "pdf-tools": "pdftotext" },        // a skill, and the command it needs on the tool path
   },
@@ -499,11 +500,13 @@ skills:
 ```
 
 - A skill is a folder directly under `source` that holds a regular `SKILL.md`. `source` is a slash path from the repo root, defaults to `common/agents/skills`, and must be one of the `sync.commit` folders, where sync looks for skills. Any other value, when agents are declared or `rig.yaml` sets `source`, is a problem `validate` reports, naming those folders, and the skills phase of `apply` fails on it. `source` is set in `rig.yaml`, which holds nothing else of the block, because the types rig.ts imports are written from it before rig.ts runs.
-- Each agent under `agents` gets a link per skill in its folder. The folder is `dir`, a path under `~/` that does not climb out with `..`, and defaults to `~/.<name>/skills`. An agent whose folder leads out of the home folder through a link fails the skills phase before anything is linked or removed. `exclude` lists glob patterns of skill names the agent leaves out; a malformed one is a problem. Two agents whose folders are the same or one inside the other, compared name by name without case on macOS and Windows, are a problem; when they only meet through a link on the machine, which `validate` cannot see, the skills phase fails before anything is linked.
+- `agents` is keyed by agent program. Each agent gets a link per skill in its folder. The folder is `dir`, a path under `~/` that does not climb out with `..`. Without `dir`, aqt-rig uses the folder it knows for `claude` (`~/.claude/skills`), `codex` (`~/.agents/skills`, which Codex reads, since it calls `~/.codex/skills` deprecated) and `opencode` (`~/.config/opencode/skills`), and `~/.<name>/skills` for any other name. An agent whose folder leads out of the home folder through a link fails the skills phase before anything is linked or removed. Two agents whose folders are the same or one inside the other, compared name by name without case on macOS and Windows, are a problem; when they only meet through a link on the machine, which `validate` cannot see, the skills phase fails before anything is linked. So `codex` and an agent called `agents` together are a problem.
+- `only` and `exclude` each list skill names or glob patterns. An agent gets a skill when `only` is empty or matches it, and `exclude` does not. A malformed pattern is a problem; a name or pattern that matches no skill is not.
+- OpenCode also loads `~/.claude/skills` and `~/.agents/skills`, so `only` and `exclude` on `opencode` cannot hide a skill that `claude` or `codex` gets.
 - `requires` maps a skill to a command that must be on the extended tool path before any agent gets it. `apply` looks the command up when it links the skills, after the calls, so a skill whose command a step installs is linked on that same run.
 - Without a `skills` block, or with one that names no agent, no skill is linked.
-- `.rig/aqt-rig.ts` types the keys of `requires` as the skill names under `source` when it is written, so a misspelt skill is a type error, and the types, the linker and sync agree on where skills are. `exclude` stays text, since it holds patterns.
-- The loader checks the block, and `validate` reports: a key other than `agents` and `requires` in `rig({ skills })`, whose `source` is written in rig.yaml, or other than `dir` and `exclude` in an agent; a `dir` outside the home folder; a skill under `requires` that is not a skill folder under `source`, with `did you mean`; an agent folder that is also the target of an `m.link` call of some profile; and a `source` that is inside no `sync.commit` folder, since sync would never commit those skills.
+- `.rig/aqt-rig.ts` types the keys of `requires` as the skill names under `source` when it is written, so a misspelt skill is a type error, and the types, the linker and sync agree on where skills are. An entry of `only` or `exclude` is such a name, or text with `*`, `?` or `[`, so a misspelt plain name is a type error too.
+- The loader checks the block, and `validate` reports: a key other than `agents` and `requires` in `rig({ skills })`, whose `source` is written in rig.yaml, or other than `dir`, `only` and `exclude` in an agent; a `dir` outside the home folder; a skill under `requires` that is not a skill folder under `source`, with `did you mean`; an agent folder that is also the target of an `m.link` call of some profile; and a `source` that is inside no `sync.commit` folder, since sync would never commit those skills.
 - Cleanup in an agent folder removes only links shaped like the ones aqt-rig makes: a link whose own name is the name of the skill folder it points to. A link such as `~/bin/quick-review` to the `review` skill is the owner's and stays.
 - Each apply that is not a dry run records in the state the source and the agent folders it linked. The next apply removes, from every recorded folder that is no agent's folder any more, the links shaped as above that point into the recorded or the current source, and from an agent's folder those that point into a recorded source the config no longer names. It touches nothing else in such a folder and never deletes the folder. Every recorded folder it would remove links from gets the guards of an agent folder, whether it is still an agent's or not: when it leads out of the home folder, or it or the folder above it is a link, it is skipped and reported. Nothing is retired when the skills phase is refused, and the recorded layout holds only the agents whose skills were linked, not a blocked one. On a machine whose state records no layout yet, nothing is cleaned this way. aqt-rig does not record each skill link: a link named like a skill that points at that skill in the recorded source counts as its own, as it does in a current agent folder.
 - Skill links follow the one linking rule (see `aqt-rig apply`). An agent folder that is itself a link, for example to a whole skills folder of an old checkout, gets nothing linked into it, and the run fails for that agent until the owner removes the link.
@@ -518,7 +521,7 @@ It asks these questions at a terminal, in this order, each one only when its fla
 
 | Question | Flag | Default | Asked when |
 |---|---|---|---|
-| Which agents get the shared skills | `--agents claude,agents,opencode` | `claude,agents` | always |
+| Which coding agents get the instructions and the shared skills | `--agents claude,codex,opencode` | `claude,codex` | always |
 | A pre-push hook that refuses a push whose rig.ts does not build | `--pre-push=true\|false` | `true` | always |
 | A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
 
@@ -528,7 +531,7 @@ What each answer writes:
 
 - Every answer writes into the example. `new` then runs the `rig.ts` it wrote once and writes `.rig/aqt-rig.ts`, so the new repo validates and applies at once.
 - The example's `.env.schema` declares the values its rig.ts reads, each set by a default or by `.env.local`. Where shared secrets come from is the owner's choice in that file (see Values).
-- The agents are the `skills.agents` block of `rig.ts`: `claude` and `agents` in their default folders, and `opencode` with `dir: ~/.config/opencode/skills`. There is no `codex` choice: Codex reads `~/.agents/skills`, the folder of `agents`, and calls `~/.codex/skills` deprecated. No agent leaves the block empty, so no skill is linked.
+- The agents are the `agents` of the `coding` options in `rig.ts`, each as `{}`. `agents(m, coding)` in each profile links their instructions and writes their config, and `skills: skillsFor(coding)` gives each of them the shared skills in the folder aqt-rig knows for it. `skillsFor` comes from `common/agents/rig.ts` and adds the shared `skills.exclude` of the options to each agent's own `skills: { only, exclude }`. No agent leaves the object empty, so no skill is linked and no agent is set up.
 - The pre-push hook is `hooks: {pre-push: true}` in `rig.yaml`, which the example has; `false` writes `pre-push: false`.
 - The workflow is `.github/workflows/aqt-rig.yml`, which runs on every push and pull request on `ubuntu-latest`. It downloads the release of the aqt-rig that ran `new`, `aqt-rig_<version>_linux_amd64.tar.gz` from the GitHub release `v<version>`, checks it against the release's `checksums.txt`, and, with `AQT_RIG_REPO` naming the checkout, runs `aqt-rig validate` and `mise exec -- tsc --noEmit` after `jdx/mise-action` installed the repo's `mise.toml`. Both actions are pinned to full commit SHAs, with the release tag in a comment, as this repo's own workflows pin them. A rig.ts that does not parse or throws fails `validate`, and so the job. `validate` comes before `tsc`, since it writes `.rig/aqt-rig.ts` and the source types for `tsc`. A build that is not a release, such as `dev` or a version with a suffix, has no release to download, so `new` does not offer the workflow and refuses `--workflow`.
 

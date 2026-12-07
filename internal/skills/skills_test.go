@@ -201,6 +201,22 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	}
 }
 
+func TestAnAgentGetsTheSkillsItsOnlyMatchesAndItsExcludeDoesNot(t *testing.T) {
+	f := setup(t)
+	f.skill(t, "gamma")
+	f.profiles.Agents[0].Only = []string{"alpha", "gam*"}
+	f.profiles.Agents[0].Exclude = []string{"gamma"}
+	plan := f.plan(t)
+	for skill, want := range map[string]skills.Status{"alpha": skills.Link, "beta": skills.Excluded, "gamma": skills.Excluded} {
+		if s := status(plan, "agents", skill); s != want {
+			t.Errorf("%s for agents: %v, want %v", skill, s, want)
+		}
+	}
+	if s := status(plan, "claude", "beta"); s != skills.Link {
+		t.Errorf("beta for claude, which has no only: %v, want Link", s)
+	}
+}
+
 func TestAnExcludedSkillLosesALinkAnEarlierVersionMadeBelowAJunction(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("junctions exist only on Windows")
