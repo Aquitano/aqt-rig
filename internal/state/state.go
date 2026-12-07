@@ -48,6 +48,9 @@ type InstalledStep struct {
 	Run     Command           `json:"run"`
 	Undo    Command           `json:"undo"`
 	Env     map[string]string `json:"env,omitempty"`
+	// Released says the machine left the record's profile and the step did not move to the new
+	// one, so its undo is owed. Such a record never moves, however a step changes later.
+	Released bool `json:"released,omitempty"`
 }
 
 // Command is a command as rig.ts built it: its kind, such as shell or script, and its text.

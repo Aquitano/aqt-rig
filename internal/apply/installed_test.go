@@ -211,3 +211,23 @@ func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
 		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// A record of another profile whose undo failed is tried again and never moved, also when the
+// current profile has no record of its name and its step comes to run the same command.
+func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
+	m := newMachine(t)
+	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
+	m.setSteps("extra", stuck)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	m.setSteps("common", rigtest.Step{Name: "tool", Check: "true", Run: "true"})
+	m.apply(apply.Options{})
+	m.setSteps("common", rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run})
+	m.lines = nil
+	m.apply(apply.Options{})
+	if !m.printed("step tool: undo failed") || len(m.installed()) != 1 {
+		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
