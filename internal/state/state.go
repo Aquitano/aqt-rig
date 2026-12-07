@@ -2,6 +2,7 @@
 package state
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -127,6 +128,8 @@ type ApplyResult struct {
 	Failed []string `json:"failed,omitempty"`
 	// HeldBack lists the inputs, not what HEAD holds, that made an unattended apply hold back.
 	HeldBack []string `json:"held_back,omitempty"`
+	// HeldBackSince is the first run of the current series of runs that held back.
+	HeldBackSince time.Time `json:"held_back_since,omitzero"`
 	// Waiting names the generated files that wait for values, which no commit may bring.
 	Waiting []string `json:"waiting,omitempty"`
 	// InTheWay lists the absolute paths of links and generated files the run left in the way.
@@ -136,6 +139,18 @@ type ApplyResult struct {
 	UndoWaiting []string `json:"undo_waiting,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
+}
+
+// SaveApply saves how an apply ended. A run that holds back after one that held back continues
+// its series, so the series counts from its first run.
+func (s *State) SaveApply(result *ApplyResult) {
+	if len(result.HeldBack) > 0 {
+		result.HeldBackSince = result.At
+		if last := s.Apply; last != nil && len(last.HeldBack) > 0 {
+			result.HeldBackSince = cmp.Or(last.HeldBackSince, last.At)
+		}
+	}
+	s.Apply = result
 }
 
 // Changes is what an apply changed on the machine, by kind, in the order it ran. Each names

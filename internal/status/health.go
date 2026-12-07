@@ -51,6 +51,7 @@ const (
 	FileFailing      FindingCode = "file-failing"
 	PushFailing      FindingCode = "push-failing"
 	PushHeld         FindingCode = "push-held"
+	ApplyHeld        FindingCode = "apply-held"
 	SyncOverdue      FindingCode = "sync-overdue"
 	PathsInTheWay    FindingCode = "in-the-way"
 	UndoWaiting      FindingCode = "undo-waiting"
@@ -69,7 +70,7 @@ func (c FindingCode) severity() Severity {
 	switch c {
 	case SyncStopped, ApplyFailing, RepoUnreadable, SkillsUnreadable, FileFailing:
 		return Failing
-	case PushFailing, PushHeld, SyncOverdue, PathsInTheWay, UndoWaiting, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
+	case PushFailing, PushHeld, ApplyHeld, SyncOverdue, PathsInTheWay, UndoWaiting, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
 		LingerOff, ExtensionFailed, UpgradeFailing, ReportFailed:
 	}
 	return Attention
@@ -130,6 +131,10 @@ var checks = []struct {
 			return ""
 		}
 		return "sync has held " + count(s.Repo.Unpushed, "commit") + " for a person to push for three sync intervals"
+	}},
+	{ApplyHeld, func(s Status, now time.Time) string {
+		held := s.Apply.State == ApplyHeldBack && s.Sync.lastedIntervals(s.Apply.HeldBackSince, now)
+		return pick(held, "sync has held back the apply for three sync intervals, so this machine does not follow HEAD", "")
 	}},
 	{SyncOverdue, func(s Status, now time.Time) string {
 		return pick(s.Sync.lastedIntervals(lastGoodSync(s.Sync), now), "no sync has succeeded for three sync intervals", "")

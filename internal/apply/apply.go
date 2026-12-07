@@ -178,7 +178,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		result.Error = err.Error()
 	}
 	save := func(st *state.State) {
-		st.Apply = result
+		st.SaveApply(result)
 		if r.planned {
 			st.Links = r.records()
 			r.putSteps(st)

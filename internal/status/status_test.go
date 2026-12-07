@@ -97,7 +97,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 	got := keys("", decoded)
 	slices.Sort(got)
 	want := []string{
-		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended", "apply.undo_waiting",
+		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.held_back_since", "apply.in_the_way", "apply.state", "apply.unattended", "apply.undo_waiting",
 		"apply.started_at", "apply.changes",
 		"apply.changes.steps", "apply.changes.steps.name", "apply.changes.steps.outcome", "apply.changes.steps.duration_ms",
 		"apply.changes.links", "apply.changes.links.action", "apply.changes.links.path", "apply.changes.links.source", "apply.changes.links.moved_to",
@@ -326,6 +326,9 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 			s.Sync.State, s.Sync.PushFailingSince = state.SyncPushFailed, ago(3*time.Hour)
 		})},
 		{status.PushHeld, attention, with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(3*time.Hour), 2 })},
+		{status.ApplyHeld, attention, with(func(s *status.Status) {
+			s.Apply = status.Apply{State: status.ApplyHeldBack, HeldBack: []string{"/home/me/.dotfiles/.env.schema"}, HeldBackSince: ago(3 * time.Hour)}
+		})},
 		{status.SyncOverdue, attention, with(func(s *status.Status) { s.Sync.State, s.Sync.LastOKAt = state.SyncOffline, ago(3*time.Hour) })},
 		{status.PathsInTheWay, attention, with(func(s *status.Status) { s.Apply.InTheWay = []string{"/home/me/.toolrc"} })},
 		{status.UndoWaiting, attention, with(func(s *status.Status) { s.Apply.UndoWaiting = []string{"lazygit"} })},
