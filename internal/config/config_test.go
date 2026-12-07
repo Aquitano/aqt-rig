@@ -243,10 +243,10 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: x: kind \"copy\" is none of link, file, step, clean"},
 		{name: "default names a missing profile", file: "rig.ts", change: func(plan map[string]any) {
 			plan["default"].(map[string]any)["mac"] = "work"
-		}, profile: "dev", os: config.Linux, line: 15, message: "default: mac: no profile is called work"},
+		}, profile: "dev", os: config.Linux, line: 5, message: "default: mac: no profile is called work"},
 		{name: "default names a profile for another OS", file: "rig.ts", change: func(plan map[string]any) {
 			plan["default"].(map[string]any)["windows"] = "lin"
-		}, profile: "dev", os: config.Linux, line: 15, message: "default: windows: profile lin is for linux"},
+		}, profile: "dev", os: config.Linux, line: 5, message: "default: windows: profile lin is for linux"},
 		{name: "profile for another OS", file: "rig.ts", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
 		{name: "unknown profile", file: "rig.ts", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
 		{name: "no default for this OS", file: "rig.ts", change: func(plan map[string]any) {
@@ -542,6 +542,31 @@ func TestATargetInsideALinkedFolderIsAProblem(t *testing.T) {
 	}
 	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "is inside ~/.config/nvim") {
 		t.Errorf("Load = %v; apply refuses the plan too", err)
+	}
+}
+
+// macOS and Windows read two spellings that differ only in case as one file.
+func TestTargetsThatDifferOnlyInCaseAreOneTargetOnMacAndWindows(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	calls := []rigtest.Module{{
+		Dir: "base", Link: rigtest.Paths{{"~/.Zshrc", "zshrc"}, {"~/.zshrc", "zshrc"}},
+		Files: []rigtest.File{{Target: "~/.Claude/settings.json", JSON: map[string]any{"a": 1}}, {Target: "~/.claude/settings.json", JSON: map[string]any{"a": 2}}},
+	}}
+	write(t, root, "base/zshrc", "")
+	for _, os := range []config.OS{config.Mac, config.Windows, config.Linux} {
+		rigtest.Write(t, root, rigtest.Config{Profiles: map[string]rigtest.Profile{"p": {OS: os, Use: []string{"base"}}}, Modules: calls})
+		want := []string{
+			"base/rig.ts:5: link ~/.zshrc: is also linked at base/rig.ts:4; link a target once",
+			"base/rig.ts:7: file ~/.claude/settings.json: is ~/.Claude/settings.json at base/rig.ts:6, which " + string(os) + " reads as the same file; write it one way",
+			"base/rig.ts:7: file ~/.claude/settings.json: sets a to 2, which base/rig.ts:6 sets to 1; set it once, or inside m.when",
+		}
+		if os == config.Linux {
+			want = nil
+		}
+		if got := problemsOf(root); !slices.Equal(got, want) {
+			t.Errorf("%s: problems:\n%s\nwant:\n%s", os, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
 	}
 }
 

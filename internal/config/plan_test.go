@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -117,6 +116,33 @@ func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 	}
 }
 
+// A key of the same name earlier in rig.ts, here in a file's object, is not where the problem is.
+func TestAProblemOfTheDefaultsOrTheSkillsIsOnTheLineOfRig(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
+const lin = profile("linux", (m) => {
+  m.json("~/.x.json", {
+    skills: 1,
+    default: 2,
+  });
+});
+export default rig({
+  profiles: { lin },
+  default: { linux: "lni" } as never,
+  skills: { requires: { reviwe: "gh" } } as never,
+});
+`)
+	build(t, root)
+	want := []string{
+		"rig.ts:8: default: linux: no profile is called lni; did you mean lin?",
+		"rig.ts:8: skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
+	}
+	if got := problemsOf(root); !slices.Equal(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
 	root := repo(t)
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"shared": {Dir: "~/../shared"}}})
@@ -157,19 +183,43 @@ func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
 	}
 }
 
-func TestAgentFoldersThatDifferOnlyInCaseOverlapWhereCaseIsIgnored(t *testing.T) {
+// Skills are one block for every machine, so the answer is the same on Linux as on a Mac.
+func TestAgentFoldersThatDifferOnlyInCaseOverlap(t *testing.T) {
 	root := repo(t)
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Skills"}, "b": {Dir: "~/skills/inner"}}})
-	_, err := config.LoadSkills(root)
-	ignoresCase := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
-	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "b: ~/skills/inner overlaps ~/Skills of agent a") {
 		t.Errorf("LoadSkills = %v", err)
 	}
 	// The two small sigmas and the capital one are one letter to such a file system.
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Σ"}, "b": {Dir: "~/ς/inner"}}})
-	_, err = config.LoadSkills(root)
-	if overlaps := err != nil && strings.Contains(err.Error(), "overlaps"); overlaps != ignoresCase {
+	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "overlaps") {
 		t.Errorf("LoadSkills with sigmas = %v", err)
+	}
+}
+
+func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "base/agents/skills/review/SKILL.md", "# review\n")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"lin"}}, "mac": {OS: config.Mac, Use: []string{"mac"}}},
+		Modules: []rigtest.Module{
+			{Dir: "lin", Link: rigtest.Paths{{"~/.cursor", "../base/agents"}}},
+			{Dir: "mac", Link: rigtest.Paths{{"~/.Claude/skills", "../base/agents/skills"}}},
+		},
+		Skills: &rigtest.Skills{Agents: map[string]rigtest.Agent{
+			"claude": {}, "cursor": {}, "own": {Dir: "~/.Config/aqt-rig"}, "x": {Dir: "~/.claude/skills/x"},
+		}},
+	})
+	want := []string{
+		"rig.ts:5: skills: agents: x: ~/.claude/skills/x overlaps ~/.claude/skills of agent claude; give each agent a folder of its own",
+		"rig.ts:5: skills: agents: claude: ~/.claude/skills is also linked by profile mac; drop one of them",
+		"rig.ts:5: skills: agents: cursor: ~/.cursor/skills is inside ~/.cursor, which profile lin links into the repo at lin/rig.ts:4, so its skills would be linked in the repo",
+		"rig.ts:5: skills: agents: own: ~/.Config/aqt-rig is ~/.config/aqt-rig, where aqt-rig keeps its own files",
+		"rig.ts:5: skills: agents: x: ~/.claude/skills/x is inside ~/.Claude/skills, which profile mac links into the repo at mac/rig.ts:4, so its skills would be linked in the repo",
+	}
+	if got := problemsOf(root); !slices.Equal(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

@@ -10,10 +10,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/links"
@@ -82,6 +82,7 @@ func LoadProfiles(repo string) (Profiles, error) {
 }
 
 type rawPlan struct {
+	At       Site `json:"at"`
 	Profiles map[string]struct {
 		OS       OS              `json:"os"`
 		At       Site            `json:"at"`
@@ -111,11 +112,11 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		if err := json.Unmarshal(built.Plan, &raw); err != nil {
 			*list = append(*list, &Error{Path: entry, Message: "did not build a plan: " + err.Error()})
 		}
-		top, _ = parseMapping(entry, built.Plan, list, "profiles", "default", "skills")
+		top, _ = parseMapping(entry, built.Plan, list, "at", "profiles", "default", "skills")
 	}
-	entryText, _ := readIfExists(entry)
-	setLine(top["default"], keyLine(entryText, "default"))
-	setLine(top["skills"], keyLine(entryText, "skills"))
+	setLine(top["default"], raw.At.Line())
+	setLine(top["skills"], raw.At.Line())
+	rigCall := problems{path: filepath.Join(repo, filepath.FromSlash(cmp.Or(raw.At.File(), EntryFile))), list: list}
 	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
 		rp := raw.Profiles[name]
 		profile := Profile{OS: rp.OS, At: rp.At}
@@ -140,8 +141,8 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		}
 		profiles.Named[name] = profile
 	}
-	readDefaults(p.in("default"), top["default"], profiles)
-	profiles.Skills, profiles.skillProblems = readSkills(files, p.in("skills"), top["skills"], rig)
+	readDefaults(rigCall.in("default"), top["default"], profiles)
+	profiles.Skills, profiles.skillProblems = readSkills(files, rigCall.in("skills"), top["skills"], rig)
 	*list = append(*list, profiles.skillProblems...)
 	return profiles
 }
@@ -156,7 +157,7 @@ func at(repo string, list *Errors, site Site, format string, args ...any) {
 }
 
 // setLine puts every node of a tree on one line, so a problem in a part of the plan is reported on
-// the line of the TypeScript that declared it.
+// the line of the rig() call that took it.
 func setLine(node *yaml.Node, line int) {
 	if node == nil {
 		return
@@ -165,20 +166,6 @@ func setLine(node *yaml.Node, line int) {
 	for _, child := range node.Content {
 		setLine(child, line)
 	}
-}
-
-// keyLine is the first line of text that writes key as an object key, or 0.
-func keyLine(text, key string) int {
-	return firstLine(text, regexp.MustCompile(`^\s*["']?`+regexp.QuoteMeta(key)+`["']?\s*:`))
-}
-
-func firstLine(text string, pattern *regexp.Regexp) int {
-	for i, line := range strings.Split(text, "\n") {
-		if pattern.MatchString(line) {
-			return i + 1
-		}
-	}
-	return 0
 }
 
 func readDefaults(p problems, node *yaml.Node, profiles Profiles) {
@@ -313,7 +300,7 @@ func inRepo(repo, path string) bool {
 // checkCalls checks what spans two calls of a profile, and the paths each call names.
 func checkCalls(files tree, profile Profile, list *Errors) {
 	repo := files.repo
-	seen := seenCalls{links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}, undos: map[undoKey]Call{}}
+	seen := seenCalls{os: profile.OS, links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}, undos: map[undoKey]Call{}}
 	for _, c := range profile.Calls {
 		problem := func(format string, args ...any) { at(repo, list, c.At, c.What()+": "+format, args...) }
 		if (c.Kind == LinkCall || c.Kind == FileCall) && !targetIsSafe(c, profile.OS, problem) {
@@ -354,29 +341,49 @@ var ownFolders = []string{"~/.config/aqt-rig", "~/.local/state/aqt-rig"}
 // touchesOwnFolder says how a target touches one of ownFolders: it is the folder, lies in it or
 // holds it. how is empty when it does none of these.
 func touchesOwnFolder(target string, os OS) (how, folder string) {
-	fold := func(s string) string {
-		if os == Mac || os == Windows {
-			return strings.ToLower(s)
-		}
-		return s
-	}
-	written := fold(path.Clean(target))
+	written := targetKey(target, os)
 	for _, folder := range ownFolders {
-		switch own := fold(folder); {
+		switch own := targetKey(folder, os); {
 		case written == own:
 			return "is", folder
-		case strings.HasPrefix(written, own+"/"):
+		case inside(written, own):
 			return "lies in", folder
-		case strings.HasPrefix(own, written+"/"):
+		case inside(own, written):
 			return "holds", folder
 		}
 	}
 	return "", ""
 }
 
-// seenCalls are the links, file parts and steps of a profile so far, by target and by name, and
-// the steps with an undo by that undo.
+// targetKey is a target as a profile for os compares it: slashed and clean, and on macOS and
+// Windows, whose file systems ignore case, with each letter folded as strings.EqualFold folds it.
+func targetKey(target string, os OS) string {
+	key := path.Clean(strings.ReplaceAll(target, `\`, "/"))
+	if os == Mac || os == Windows {
+		key = foldCase(key)
+	}
+	return key
+}
+
+func foldCase(s string) string {
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			lowest = min(lowest, f)
+		}
+		return lowest
+	}, s)
+}
+
+// inside says whether the key of a target lies in the folder of another key.
+func inside(key, folder string) bool {
+	return strings.HasPrefix(key, folder+"/")
+}
+
+// seenCalls are the links, file parts and steps of a profile so far, by target key and by name,
+// and the steps with an undo by that undo.
 type seenCalls struct {
+	os    OS
 	links map[string]Call
 	parts map[string][]Call
 	steps map[string]Call
@@ -395,10 +402,16 @@ func (s seenCalls) check(repo string, c Call, problem func(format string, args .
 	case LinkCall:
 		s.checkLink(repo, c, problem)
 	case FileCall:
-		if earlier, ok := s.links[c.Target]; ok {
+		key := targetKey(c.Target, s.os)
+		if earlier, ok := s.links[key]; ok {
 			problem("is also a link at %s; make it a link or a file", earlier.At.Short())
 		}
-		if earlier := s.parts[c.Target]; len(earlier) > 0 && earlier[0].Format != c.Format {
+		earlier := s.parts[key]
+		switch {
+		case len(earlier) == 0:
+		case earlier[0].Target != c.Target:
+			problem("is %s at %s, which %s reads as the same file; write it one way", earlier[0].Target, earlier[0].At.Short(), s.os)
+		case earlier[0].Format != c.Format:
 			problem("is %s here and %s at %s; one file has one format", c.Format, earlier[0].Format, earlier[0].At.Short())
 		}
 		if format, ok := c.Format.Object(); ok {
@@ -406,7 +419,7 @@ func (s seenCalls) check(repo string, c Call, problem func(format string, args .
 				problem("%v", err)
 			}
 		}
-		s.parts[c.Target] = append(s.parts[c.Target], c)
+		s.parts[key] = append(s.parts[key], c)
 	case StepCall:
 		s.checkStep(repo, c, problem)
 	case CleanCall:
@@ -418,13 +431,14 @@ func (s seenCalls) checkLink(repo string, c Call, problem func(format string, ar
 		problem("%s is outside the repo", c.Source)
 		return
 	}
-	if earlier, ok := s.links[c.Target]; ok {
+	key := targetKey(c.Target, s.os)
+	if earlier, ok := s.links[key]; ok {
 		problem("is also linked at %s; link a target once", earlier.At.Short())
 	}
-	if earlier, ok := s.parts[c.Target]; ok {
+	if earlier, ok := s.parts[key]; ok {
 		problem("is also a file at %s; make it a link or a file", earlier[0].At.Short())
 	}
-	s.links[c.Target] = c
+	s.links[key] = c
 }
 
 func (s seenCalls) checkStep(repo string, c Call, problem func(format string, args ...any)) {
@@ -570,14 +584,6 @@ func holdsHome(target string) bool {
 // lead into the repo, so the target would write into the repo. A link inside it to the very
 // file the outer link already reaches changes nothing and stays allowed.
 func checkNesting(repo string, os OS, calls []Call, list *Errors) {
-	fold := os == Mac || os == Windows
-	key := func(target string) string {
-		k := path.Clean(strings.ReplaceAll(target, `\`, "/"))
-		if fold {
-			k = strings.ToLower(k)
-		}
-		return k
-	}
 	var folders []Call
 	for _, c := range calls {
 		if c.Kind == LinkCall {
@@ -585,20 +591,20 @@ func checkNesting(repo string, os OS, calls []Call, list *Errors) {
 		}
 	}
 	// rest keeps the case the target is written in, since it names a file under the outer source.
-	inside := func(target string) (Call, string, bool) {
+	within := func(target string) (Call, string, bool) {
 		for _, outer := range folders {
-			if outerKey := key(outer.Target) + "/"; strings.HasPrefix(key(target), outerKey) {
+			if outerKey := targetKey(outer.Target, os); inside(targetKey(target, os), outerKey) {
 				names := strings.Split(path.Clean(strings.ReplaceAll(target, `\`, "/")), "/")
-				return outer, strings.Join(names[strings.Count(outerKey, "/"):], "/"), true
+				return outer, strings.Join(names[strings.Count(outerKey, "/")+1:], "/"), true
 			}
 		}
 		return Call{}, "", false
 	}
 	for _, c := range calls {
-		outer, rest, ok := inside(c.Target)
+		outer, rest, ok := within(c.Target)
 		switch {
 		case !ok:
-		case c.Kind == LinkCall && key(c.Source) != key(path.Join(outer.Source, rest)):
+		case c.Kind == LinkCall && targetKey(c.Source, os) != targetKey(path.Join(outer.Source, rest), os):
 			at(repo, list, c.At, "%s: is inside %s, which %s links into the repo, so this link would be made in the repo; link the folder or the files in it, not both", c.What(), outer.Target, outer.At.Short())
 		case c.Kind == FileCall:
 			at(repo, list, c.At, "%s: is inside %s, which %s links into the repo, so this file would be written into the repo", c.What(), outer.Target, outer.At.Short())

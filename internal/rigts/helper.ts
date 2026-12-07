@@ -69,7 +69,7 @@ export interface Step<O extends OS> {
 
 type ShellOf<O extends OS> = O extends "windows" ? "sh" | "pwsh" : "sh";
 
-/** What a file aqt-rig writes may hold: literals, and values of the machine. */
+/** What a file aqt-rig writes may hold: literals, and values of the machine. A key whose value is undefined is left out, as JSON.stringify leaves it out. */
 export type DocValue =
   | Val<string>
   | Val<number>
@@ -77,13 +77,13 @@ export type DocValue =
   | Secret<string | number | boolean>
   | null
   | readonly DocValue[]
-  | { readonly [key: string]: DocValue };
+  | { readonly [key: string]: DocValue | undefined };
 
 /** T, with a value of the machine allowed wherever T has a string, a number or a boolean. */
 export type Doc<T> = T extends string | number | boolean
   ? Val<T> | Secret<T>
-  : T extends null
-    ? null
+  : T extends null | undefined
+    ? T
     : T extends readonly (infer E)[]
       ? readonly Doc<E>[]
       : T extends object
@@ -103,17 +103,17 @@ export interface TomlFiles {}
 type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string | number | boolean>;
 
 /** What a TOML file may hold: what JSON may, but null. A list, a list of tables included, is one value. */
-export type TomlValue = Scalar | readonly TomlValue[] | { readonly [key: string]: TomlValue };
+export type TomlValue = Scalar | readonly TomlValue[] | { readonly [key: string]: TomlValue | undefined };
 
 /** An INI file in the shape of .npmrc: keys at the top, and [section]s of keys. */
-export type IniDoc = { readonly [key: string]: Scalar | { readonly [key: string]: Scalar } };
+export type IniDoc = { readonly [key: string]: Scalar | undefined | { readonly [key: string]: Scalar | undefined } };
 
 /** A git config variable: a value, or a list for a variable set once per item. An empty list writes no variable. */
 export type GitVariable = Scalar | readonly Scalar[];
 
 /** A git config file: [section]s that hold variables, and [section "subsection"]s that hold variables. */
 export type GitConfigDoc = {
-  readonly [section: string]: { readonly [name: string]: GitVariable | { readonly [name: string]: GitVariable } };
+  readonly [section: string]: { readonly [name: string]: GitVariable | undefined | { readonly [name: string]: GitVariable | undefined } } | undefined;
 };
 
 type FileDoc<P, Own, Known, Rest> = P extends keyof Own ? Doc<Own[P]> : P extends keyof Known ? Doc<Known[P]> : Rest;
@@ -138,9 +138,9 @@ interface Common<O extends OS> {
   /** Removes dead links into the repo from these folders. */
   clean(...folders: ("~" | HomePath)[]): void;
   /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
-  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, KnownJsonFiles, { readonly [key: string]: DocValue }>): void;
+  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, KnownJsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
-  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, KnownTomlFiles, { readonly [key: string]: TomlValue }>): void;
+  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, KnownTomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
   /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
   ini(target: HomePath, doc: IniDoc): void;
   /** Writes a whole git config file from these variables. aqt-rig owns the file, as with m.text; include it from a hand-written one. */
@@ -762,6 +762,10 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   for (const key of Object.keys(spec)) {
     if (key !== "profiles" && key !== "default" && key !== "skills" && key !== "plugins") fail(`rig() takes profiles, default, skills and plugins, not ${key}`);
   }
+  const [at = ""] = sites();
+  // Taken now, so that no hook and no code that runs later can change them.
+  const defaults = encode(spec.default ?? {}, "rig(): default", false);
+  const skills = spec.skills ? encode(spec.skills, "rig(): skills", false) : undefined;
   // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
   // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {
@@ -782,8 +786,8 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
       }
       profiles[name] = { os: made.os, at: made.at, calls: recorder.calls, ...(problems.length > 0 && { problems }) };
     }
-    const result: { [key: string]: Encoded } = { profiles, default: (spec.default ?? {}) as Encoded };
-    if (spec.skills) result.skills = spec.skills as unknown as Encoded;
+    const result: { [key: string]: Encoded } = { at, profiles, default: defaults };
+    if (skills !== undefined) result.skills = skills;
     return () => {
       if (late) fail(late);
       return result;

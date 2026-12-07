@@ -188,4 +188,12 @@ export function fine() {
   any.toml("~/.x.toml", { retries: secret.NPM_RETRIES, strict: [secret.NPM_STRICT] });
   any.ini("~/.npmrc", { retries: secret.NPM_RETRIES, sec: { strict: secret.NPM_STRICT } });
   rig({ profiles: {}, skills: { agents: { codex: { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] } } } });
+  // A key whose value is undefined is left out, as JSON.stringify leaves it out.
+  const signing = any.os === "mac" ? { user: { email: vars.GIT_EMAIL }, gpg: { format: "ssh" } } : { user: { email: vars.GIT_EMAIL } };
+  any.gitconfig("~/.gitconfig", signing);
+  any.gitconfig("~/.gitconfig", { user: { email: undefined, signingkey: "k" }, url: { "git@x:": { insteadOf: undefined } } });
+  any.ini("~/.npmrc", { a: undefined, sec: { k: undefined } });
+  any.json("~/.x.json", { a: undefined, b: { c: undefined } });
+  any.toml("~/.x.toml", { a: undefined, t: { b: undefined } });
+  any.json("~/.claude/settings.json", { model: undefined });
 }
