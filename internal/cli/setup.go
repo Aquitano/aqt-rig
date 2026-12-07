@@ -404,7 +404,7 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 	if err := s.On(ctx, spec); err != nil {
 		return err
 	}
-	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(spec.SyncEvery)))
+	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", strings.Join(s.Jobs(), " and "), interval(spec.SyncEvery)))
 	if m.os == config.Mac && !sys.atOwnHome() {
 		p.line(apply.Warn, "timer", "launchd loads it only until you log out, since its agent is not in your own home")
 	}
@@ -458,7 +458,7 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			p.line(apply.OK, "timer", cmp.Or(s.Job(), "the job of this home")+" "+pick(changed, "removed", "was not scheduled"))
+			p.line(apply.OK, "timer", cmp.Or(strings.Join(s.Jobs(), " and "), "the jobs of this home")+" "+pick(changed, "removed", "was not scheduled"))
 			if g.json {
 				g.result = status.TimerOf(ctx, scheduledJob{Scheduler: s})
 			}

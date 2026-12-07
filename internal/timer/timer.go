@@ -37,11 +37,29 @@ type Spec struct {
 	SyncEvery time.Duration
 }
 
-// ScheduledFlag marks the timer's sync, the only sync that also upgrades.
+// ScheduledFlag marks the timer's sync, the only sync that also upgrades, and the timer's jobs
+// run, the only one that runs whatever is due.
 const ScheduledFlag = "scheduled"
 
-func (s Spec) args() []string {
-	return []string{s.Binary, "--home", s.Home, "--repo", s.Repo, "sync", "--" + ScheduledFlag}
+// Entry is one of the two jobs the scheduler runs: sync, and the profile's jobs.
+type Entry string
+
+const (
+	SyncEntry Entry = "sync"
+	JobsEntry Entry = "jobs"
+)
+
+var entries = []Entry{SyncEntry, JobsEntry}
+
+func (s Spec) args(e Entry) []string {
+	args := []string{s.Binary, "--home", s.Home, "--repo", s.Repo}
+	switch e {
+	case SyncEntry:
+		return append(args, "sync", "--"+ScheduledFlag)
+	case JobsEntry:
+		return append(args, "jobs", "run", "--"+ScheduledFlag)
+	}
+	return args
 }
 
 // Host is the machine the job is scheduled on.
@@ -71,7 +89,7 @@ type file struct {
 
 // backend is one operating system's scheduler.
 type backend interface {
-	files(job string, spec Spec) []file
+	files(job string, e Entry, spec Spec) []file
 	registered(ctx context.Context, job string) (bool, error)
 	// register loads a job whose files are written. loaded says the scheduler has a version
 	// of it loaded already.
@@ -82,11 +100,14 @@ type backend interface {
 	removed(ctx context.Context) error
 }
 
-// Scheduler turns the job on and off and reads whether it is on.
+// Scheduler turns the jobs on and off and reads whether they are on.
 type Scheduler struct {
-	// job is "" for another home's job that On has not named yet.
-	job     string
-	base    string
+	// name starts every job's name, and id ends it for a home that is not the user's own.
+	name string
+	id   string
+	// named is false for another home's jobs that On has not named yet, and for another home on
+	// Linux, which has none.
+	named   bool
 	backend backend
 	linger  string
 	// idFile is set for a home that is not the user's own.
@@ -98,9 +119,10 @@ var (
 	validID   = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
 
-// New returns the scheduler of host, which names its job name-sync. The job of a home that is not
-// the user's own is name-sync-<id>, with a random id the first On stores in that home's state
-// folder, so every spelling of the folder reads the same id. On Linux such a home has no job.
+// New returns the scheduler of host, which names its jobs name-sync and name-jobs. The jobs of a
+// home that is not the user's own are name-sync-<id> and name-jobs-<id>, with a random id the
+// first On stores in that home's state folder, so every spelling of the folder reads the same id.
+// On Linux such a home has no jobs.
 func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q cannot name a scheduled job: use letters, digits, dots, dashes and underscores", name)
@@ -121,14 +143,14 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	default:
 		return nil, fmt.Errorf("no scheduler for %s", host.OS)
 	}
-	s := &Scheduler{job: name + "-sync", base: name + "-sync", backend: b, linger: linger}
+	s := &Scheduler{name: name, named: true, backend: b, linger: linger}
 	switch {
 	case !host.OtherHome:
 		return s, nil
 	case host.OS == config.Linux:
 		// systemd loads user units only from the user's own home, so another home has no job,
 		// whatever id a copy of it carries.
-		s.job = ""
+		s.named = false
 		return s, nil
 	}
 	s.idFile = filepath.Join(host.StateDir, "timer", "job-id")
@@ -136,11 +158,17 @@ func New(name string, host Host, run command.Runner) (*Scheduler, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.job = ""
-	if id != "" {
-		s.job = s.base + "-" + id
-	}
+	s.id, s.named = id, id != ""
 	return s, nil
+}
+
+// jobName is the scheduler's name for an entry.
+func (s *Scheduler) jobName(e Entry) string {
+	name := s.name + "-" + string(e)
+	if s.id != "" {
+		name += "-" + s.id
+	}
+	return name
 }
 
 // readJobID is the id stored at path, or "" when there is none yet.
@@ -159,9 +187,25 @@ func readJobID(path string) (string, error) {
 	return id, nil
 }
 
-// Job is the scheduler's name for the job, or "" for another home's job that was never on.
+// Job is the scheduler's name for the sync job, or "" for another home's job that was never on.
 func (s *Scheduler) Job() string {
-	return s.job
+	if !s.named {
+		return ""
+	}
+	return s.jobName(SyncEntry)
+}
+
+// Jobs are the scheduler's names for the sync job and the jobs job, or none for another home's
+// jobs that were never on.
+func (s *Scheduler) Jobs() []string {
+	if !s.named {
+		return nil
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = s.jobName(e)
+	}
+	return names
 }
 
 // nameJob gives another home's job a random id and stores it before anything is scheduled under
@@ -179,7 +223,7 @@ func (s *Scheduler) nameJob() (err error) {
 	if err != nil {
 		return err
 	}
-	s.job = s.base + "-" + id
+	s.id, s.named = id, true
 	return nil
 }
 
@@ -203,77 +247,87 @@ func storeNewJobID(path string) (string, error) {
 	return id, os.Rename(draft.Name(), path)
 }
 
-// On writes the job's definition and registers it, replacing a loaded version, so the
+// On writes each job's definition and registers it, replacing a loaded version, so the
 // scheduler runs what the files say however an earlier On ended.
 func (s *Scheduler) On(ctx context.Context, spec Spec) error {
-	if s.job == "" && s.idFile == "" {
+	if !s.named && s.idFile == "" {
 		return errors.New("systemd runs no timer for a home that is not your own")
 	}
-	if s.job == "" {
+	if !s.named {
 		if err := s.nameJob(); err != nil {
 			return err
 		}
 	}
-	files := s.backend.files(s.job, spec)
-	loaded, err := s.backend.registered(ctx, s.job)
-	if err != nil {
-		return err
-	}
-	for _, f := range files {
-		if err := write(f); err != nil {
+	for _, e := range entries {
+		job := s.jobName(e)
+		files := s.backend.files(job, e, spec)
+		loaded, err := s.backend.registered(ctx, job)
+		if err != nil {
 			return err
 		}
-	}
-	if err := s.backend.register(ctx, s.job, files, loaded); err != nil {
-		return fmt.Errorf("schedule %s: %w", s.job, err)
+		for _, f := range files {
+			if err := write(f); err != nil {
+				return err
+			}
+		}
+		if err := s.backend.register(ctx, job, files, loaded); err != nil {
+			return fmt.Errorf("schedule %s: %w", job, err)
+		}
 	}
 	return nil
 }
 
-// Off removes the job and its files and says whether that changed anything. A job that does
+// Off removes the jobs and their files and says whether that changed anything. A job that does
 // not exist is fine.
 func (s *Scheduler) Off(ctx context.Context) (bool, error) {
-	if s.job == "" {
+	if !s.named {
 		return false, nil
 	}
-	loaded, err := s.backend.registered(ctx, s.job)
-	if err != nil {
-		return false, err
-	}
-	files := s.backend.files(s.job, Spec{})
-	if loaded || present(files) {
-		if err := s.backend.unregister(ctx, s.job, loaded); err != nil {
-			return false, fmt.Errorf("remove %s: %w", s.job, err)
-		}
-	}
-	removed := false
-	for _, f := range files {
-		err := os.Remove(f.path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	changed, removed := false, false
+	for _, e := range entries {
+		job := s.jobName(e)
+		loaded, err := s.backend.registered(ctx, job)
+		if err != nil {
 			return false, err
 		}
-		removed = removed || err == nil
+		files := s.backend.files(job, e, Spec{})
+		if loaded || present(files) {
+			if err := s.backend.unregister(ctx, job, loaded); err != nil {
+				return false, fmt.Errorf("remove %s: %w", job, err)
+			}
+		}
+		for _, f := range files {
+			err := os.Remove(f.path)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return false, err
+			}
+			removed = removed || err == nil
+		}
+		changed = changed || loaded
 	}
 	if removed {
 		return true, s.backend.removed(ctx)
 	}
-	return loaded, nil
+	return changed, nil
 }
 
-// State is off when the job is not scheduled, outdated when it is but its files differ from
-// what On(want) would write, and on otherwise. A nil want is not compared.
+// State is off when the sync job is not scheduled, outdated when the jobs job is not, or either's
+// files differ from what On(want) would write, and on otherwise. A nil want is not compared.
 func (s *Scheduler) State(ctx context.Context, want *Spec) (status.TimerState, error) {
-	if s.job == "" {
+	if !s.named {
 		return status.TimerOff, nil
 	}
-	loaded, err := s.backend.registered(ctx, s.job)
-	switch {
-	case err != nil:
-		return status.TimerUnknown, err
-	case !loaded:
-		return status.TimerOff, nil
-	case want != nil && !written(s.backend.files(s.job, *want)):
-		return status.TimerOutdated, nil
+	for _, e := range entries {
+		job := s.jobName(e)
+		loaded, err := s.backend.registered(ctx, job)
+		switch {
+		case err != nil:
+			return status.TimerUnknown, err
+		case !loaded && e == SyncEntry:
+			return status.TimerOff, nil
+		case !loaded, want != nil && !written(s.backend.files(job, e, *want)):
+			return status.TimerOutdated, nil
+		}
 	}
 	return status.TimerOn, nil
 }

@@ -22,9 +22,9 @@ type systemd struct {
 	dir string
 }
 
-func (b systemd) files(job string, spec Spec) []file {
-	service := fmt.Sprintf("[Unit]\nDescription=aqt-rig sync\n\n[Service]\nType=oneshot\nExecStart=%s\n", systemdCommand(spec.args()))
-	timer := fmt.Sprintf("[Unit]\nDescription=Run aqt-rig sync\n\n[Timer]\nOnActiveSec=1min\nOnUnitActiveSec=%ds\n\n[Install]\nWantedBy=timers.target\n", int(spec.SyncEvery/time.Second))
+func (b systemd) files(job string, e Entry, spec Spec) []file {
+	service := fmt.Sprintf("[Unit]\nDescription=aqt-rig %s\n\n[Service]\nType=oneshot\nExecStart=%s\n", e, systemdCommand(spec.args(e)))
+	timer := fmt.Sprintf("[Unit]\nDescription=Run aqt-rig %s\n\n[Timer]\nOnActiveSec=1min\nOnUnitActiveSec=%ds\n\n[Install]\nWantedBy=timers.target\n", e, int(spec.SyncEvery/time.Second))
 	return []file{
 		{filepath.Join(b.dir, job+".service"), []byte(service)},
 		{filepath.Join(b.dir, job+".timer"), []byte(timer)},
@@ -83,7 +83,7 @@ type launchd struct {
 	domain string
 }
 
-func (b launchd) files(job string, spec Spec) []file {
+func (b launchd) files(job string, e Entry, spec Spec) []file {
 	var plist strings.Builder
 	plist.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -94,7 +94,7 @@ func (b launchd) files(job string, spec Spec) []file {
 	<key>ProgramArguments</key>
 	<array>
 `)
-	for _, arg := range spec.args() {
+	for _, arg := range spec.args(e) {
 		plist.WriteString("\t\t<string>" + escape(arg) + "</string>\n")
 	}
 	plist.WriteString("\t</array>\n\t<key>ProcessType</key>\n\t<string>Background</string>\n")
@@ -146,15 +146,15 @@ type taskScheduler struct {
 	conhost string
 }
 
-func (b taskScheduler) files(job string, spec Spec) []file {
+func (b taskScheduler) files(job string, e Entry, spec Spec) []file {
 	arguments := []string{"--headless"}
-	for _, arg := range spec.args() {
+	for _, arg := range spec.args(e) {
 		arguments = append(arguments, windowsArg(arg))
 	}
 	task := `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>aqt-rig sync</Description>
+    <Description>aqt-rig ` + string(e) + `</Description>
   </RegistrationInfo>
   <Triggers>
     <TimeTrigger>
@@ -175,7 +175,7 @@ func (b taskScheduler) files(job string, spec Spec) []file {
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
+    <ExecutionTimeLimit>` + executionLimit(e) + `</ExecutionTimeLimit>
   </Settings>
   <Actions Context="Author">
     <Exec>
@@ -209,6 +209,17 @@ func (b taskScheduler) unregister(ctx context.Context, job string, loaded bool) 
 }
 
 func (b taskScheduler) removed(context.Context) error { return nil }
+
+// executionLimit is how long Task Scheduler lets a run go on. The jobs run has none, PT0S, since
+// aqt-rig ends each job at its own limit and a run holds as many limits as the profile has jobs.
+func executionLimit(e Entry) string {
+	switch e {
+	case JobsEntry:
+		return "PT0S"
+	case SyncEntry:
+	}
+	return "PT2H"
+}
 
 // utf16File encodes text as UTF-16 with a byte order mark, the only encoding schtasks reads.
 func utf16File(text string) []byte {

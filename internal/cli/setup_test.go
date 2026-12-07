@@ -42,7 +42,7 @@ func newFakeMachine() *fakeMachine {
 	return &fakeMachine{loaded: map[string]bool{}, tools: []string{"{}"}}
 }
 
-var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-sync(-[0-9a-f]{16})?`)
+var jobName = regexp.MustCompile(`[A-Za-z0-9_-]+-(sync|jobs)(-[0-9a-f]{16})?`)
 
 // mutating are the words of the scheduler commands that load and unload a job.
 var loads, unloads = []string{"enable", "bootstrap", "/Create"}, []string{"disable", "bootout", "/Delete"}
@@ -126,12 +126,12 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	checkout := filepath.Join(f.home, ".dotfiles")
 
 	out := f.expect(0, "init", remote)
-	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h"} {
+	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync and aqt-rig-jobs scheduled, every 1h"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
 	}
-	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true}) {
+	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true, "aqt-rig-jobs": true}) {
 		t.Errorf("jobs loaded: %v", f.machine.loaded)
 	}
 	if got, err := config.LoadMachine(f.home); err != nil || got != (config.Machine{Repo: checkout, Profile: "main"}) {
@@ -157,10 +157,10 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	if after := snapshot(t, f.home); !mapsEqual(before, after) {
 		t.Errorf("the second init changed files:\nbefore %v\nafter  %v", before, after)
 	}
-	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true}) {
+	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true, "aqt-rig-jobs": true}) {
 		t.Errorf("jobs loaded after the second init: %v", f.machine.loaded)
 	}
-	if !strings.Contains(out, checkout+" exists, so nothing is cloned") || !strings.Contains(out, "unchanged") || !strings.Contains(out, "aqt-rig-sync scheduled") {
+	if !strings.Contains(out, checkout+" exists, so nothing is cloned") || !strings.Contains(out, "unchanged") || !strings.Contains(out, "aqt-rig-sync and aqt-rig-jobs scheduled") {
 		t.Errorf("second init:\n%s", out)
 	}
 
@@ -180,7 +180,7 @@ func TestTimerOffRemovesTheJobAfterTheCheckoutIsGone(t *testing.T) {
 	if err := os.RemoveAll(f.repo); err != nil {
 		t.Fatal(err)
 	}
-	if out := f.expect(0, "timer", "off"); !strings.Contains(out, "aqt-rig-sync removed") || f.machine.loaded["aqt-rig-sync"] {
+	if out := f.expect(0, "timer", "off"); !strings.Contains(out, "aqt-rig-sync and aqt-rig-jobs removed") || f.machine.loaded["aqt-rig-sync"] || f.machine.loaded["aqt-rig-jobs"] {
 		t.Errorf("timer off printed:\n%s%s\njobs loaded: %v", out, f.err.String(), f.machine.loaded)
 	}
 }
