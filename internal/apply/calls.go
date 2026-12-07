@@ -6,7 +6,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/engine"
@@ -236,7 +235,7 @@ func (r *run) held(c config.Call, label string, v verdict) bool {
 		return true
 	case config.Exposes:
 		r.fail(r.name(c))
-		r.print(Fail, label, fmt.Sprintf("%s: %s", r.name(c), exposedProblem(v.named)))
+		r.print(Fail, label, fmt.Sprintf("%s: %v", r.name(c), generated.ExposedError(v.named)))
 		return true
 	case config.Holds:
 	}
@@ -352,7 +351,7 @@ func (r *run) stepCall(c config.Call, v verdict) {
 	switch {
 	case len(exposed) > 0:
 		r.fail(c.Name)
-		r.print(Fail, "step", fmt.Sprintf("%s: %s", c.Name, exposedProblem(exposed)))
+		r.print(Fail, "step", fmt.Sprintf("%s: %v", c.Name, generated.ExposedError(exposed)))
 		return
 	case len(missing) > 0:
 		r.report.Waiting = append(r.report.Waiting, c.Name)
@@ -384,14 +383,6 @@ func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
 	action := func(a config.Action) steps.Action { return steps.Action{Kind: a.Kind, Arg: a.Arg, Env: env} }
 	step = steps.Step{Name: c.Name, Unchanged: r.before.Unchanged[c.Name], Check: action(c.Check), Run: action(c.Run)}
 	return step, missing, exposed
-}
-
-func exposedProblem(names []string) string {
-	problems := make([]string, len(names))
-	for i, name := range names {
-		problems[i] = fmt.Sprintf("%s is sensitive; use secret.%s", name, name)
-	}
-	return strings.Join(problems, "; ")
 }
 
 // readValues loads the values once, before the first call, when a call of the profile reads one,

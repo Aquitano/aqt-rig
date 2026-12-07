@@ -71,11 +71,6 @@ func (r *run) generatedEnv() generated.Env {
 // and says whether it failed.
 func (r *run) generated(file generated.File) (failed bool) {
 	env := r.generatedEnv()
-	if exposed := generated.Render(env.Known, file).Exposed; len(exposed) > 0 {
-		r.print(Fail, "file", file.Target+": "+exposedProblem(exposed))
-		r.fail(file.Target)
-		return true
-	}
 	decide := generated.Apply
 	if r.opts.DryRun {
 		decide = generated.Plan

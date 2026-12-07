@@ -184,7 +184,10 @@ func (r *run) reportLink(result links.Result) {
 // failText is the line for an error that has its own words, or text with the error after it.
 func failText(text string, err error) string {
 	var onTheWay *links.LinkOnTheWayError
+	var exposed generated.ExposedError
 	switch {
+	case errors.As(err, &exposed):
+		return exposed.Error()
 	case errors.Is(err, links.ErrInRepo):
 		return links.ErrInRepo.Error()
 	case errors.As(err, &onTheWay):
