@@ -61,18 +61,26 @@ func (r *run) undoReleased() error {
 			r.keepWaiting(before, r.installed[:i+1])
 			return err
 		}
-		if r.undo(step, why) {
-			r.installed = slices.Delete(r.installed, i, i+1)
-		}
-		r.saveSteps()
+		r.undoAt(i, why, before)
 	}
 	return nil
 }
 
-// keepWaiting names again each undo that waited before this run, among the records an interrupted
-// pass did not reach.
-func (r *run) keepWaiting(before []string, unreached []state.InstalledStep) {
-	for _, s := range unreached {
+// undoAt runs the undo of the record at i and drops the record once it is undone. An undo that an
+// interrupt cut short keeps the name it waited under.
+func (r *run) undoAt(i int, why string, before []string) {
+	if r.undo(r.installed[i], why) {
+		r.installed = slices.Delete(r.installed, i, i+1)
+	} else if r.interrupted() != nil {
+		r.keepWaiting(before, r.installed[i:i+1])
+	}
+	r.saveSteps()
+}
+
+// keepWaiting names again each undo that waited before this run, among the records whose undo an
+// interrupt kept from running to its end.
+func (r *run) keepWaiting(before []string, undecided []state.InstalledStep) {
+	for _, s := range undecided {
 		if slices.Contains(before, s.Name) && !slices.Contains(r.undoWaiting, s.Name) {
 			r.undoWaiting = append(r.undoWaiting, s.Name)
 		}

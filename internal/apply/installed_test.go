@@ -500,3 +500,33 @@ func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testin
 		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// An apply interrupted while an undo runs keeps naming that undo, since its record stays.
+func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedDuringItsUndo(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	slow := rigtest.Step{Name: "slow", Check: `test -e "$HOME/slow"`, Run: `touch "$HOME/slow"`, Undo: `echo undoing; exec sleep 30`}
+	m.setSteps("common", slow)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"slow"}) {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Stdout = writerFunc(func(p []byte) (int, error) {
+		cancel()
+		return len(p), nil
+	})
+	report, err := apply.Run(ctx, env, apply.Options{})
+	if _, statErr := os.Stat(filepath.Join(m.home, "slow")); err == nil || statErr != nil || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"slow"}) {
+		t.Errorf("error %v, slow there %v, saved %+v", err, statErr == nil, report.Saved)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
