@@ -220,3 +220,23 @@ export function base(m: Machine) {
 		t.Errorf("why after apply:\n%s", out)
 	}
 }
+
+// Records saved for another format belong to another file, so a file that changed format since
+// the last apply is not held yet, even when it renders to the same text.
+func TestWhyHoldsNoLeafOfAWholeFileWhoseRecordIsOfAnotherFormat(t *testing.T) {
+	f := whyRepo(t)
+	write := func(call string) {
+		f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  `+call+`;
+}
+`)
+	}
+	write(`m.text("~/.npmrc", "fund=false\n")`)
+	f.expect(0, "--repo", f.repo, "apply")
+	write(`m.ini("~/.npmrc", { fund: false })`)
+	if out := f.expect(0, "--repo", f.repo, "why", "~/.npmrc"); !strings.Contains(out, "sets    fund: false; aqt-rig does not hold it yet") {
+		t.Errorf("why of a file whose format changed:\n%s", out)
+	}
+}

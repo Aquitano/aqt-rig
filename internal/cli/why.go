@@ -297,7 +297,7 @@ func rendersAsWritten(store state.Store, known config.Known, file generated.File
 		return true
 	}
 	stored, ok, _ := store.Records(file.Target)
-	if !ok || len(stored.Records) != 1 {
+	if !ok || stored.Format != string(file.Format) || len(stored.Records) != 1 {
 		return false
 	}
 	base, err := doc.UnmarshalTyped(stored.Records[0].Base)
