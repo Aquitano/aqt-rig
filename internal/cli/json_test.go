@@ -39,13 +39,20 @@ func TestEveryCommandPrintsOneDocumentWithJSON(t *testing.T) {
 	}
 }
 
-// Wrong usage stops pflag before it reads a later --json, in any spelling pflag takes for true.
-// After -- it is an argument, not the flag.
+// Wrong usage stops the parser before it reads a later --json, so any argument before -- that
+// is --json, or --json= with a true value, asks for the envelope.
 func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
 	f := setup(t)
-	for _, flag := range []string{"--json", "--json=true", "--json=1", "--json=T"} {
-		if usage := document(t, f.expect(2, "apply", "--nope", flag)); usage["exit_code"] != 2.0 || usage["error"] == nil {
-			t.Errorf("aqt-rig apply --nope %s printed %v", flag, usage)
+	for _, args := range [][]string{
+		{"apply", "--nope", "--json"},
+		{"apply", "--nope", "--json=true"},
+		{"apply", "--nope", "--json=1"},
+		{"apply", "--nope", "--json=T"},
+		{"apply", "--nope", "--help", "--json=1"},
+		{"apply", "--home", "--json"},
+	} {
+		if usage := document(t, f.expect(2, args...)); usage["exit_code"] != 2.0 || usage["error"] == nil {
+			t.Errorf("aqt-rig %s printed %v", strings.Join(args, " "), usage)
 		}
 	}
 	for _, args := range [][]string{{"apply", "--nope", "--json=false"}, {"apply", "--nope", "--", "--json"}} {
