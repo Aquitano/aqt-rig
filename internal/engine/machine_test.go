@@ -142,46 +142,16 @@ func (m *machine) snapshot() string {
 	return string(data)
 }
 
-// decl is one line of a plan: a value at an address, under conditions on values of the machine.
+// decl is one line of a plan: a value at an address.
 type decl struct {
 	store, address, value string
-	// ref names the value of the machine the address takes instead of value.
-	ref  string
-	when map[string]string
 }
 
-const invalid = "\x00invalid"
-
-// resolve is the wanted value of each declared address, after every condition is decided.
-func resolve(plan []decl, values map[string]string) map[key]Want[string] {
-	known := func(name string) (string, bool) {
-		v, ok := values[name]
-		return v, ok && v != invalid
-	}
+// resolve is the wanted value of each declared address.
+func resolve(plan []decl) map[key]Want[string] {
 	desired := map[key]Want[string]{}
 	for _, d := range plan {
-		holds, undecided := true, false
-		for name, literal := range d.when {
-			v, ok := known(name)
-			switch {
-			case !ok:
-				undecided = true
-			case v != literal:
-				holds = false
-			}
-		}
-		if !holds {
-			continue
-		}
-		value, ok := d.value, true
-		if d.ref != "" {
-			value, ok = known(d.ref)
-		}
-		if undecided || !ok {
-			desired[key{d.store, d.address}] = Wait[string]()
-			continue
-		}
-		desired[key{d.store, d.address}] = Declare(value)
+		desired[key{d.store, d.address}] = Declare(d.value)
 	}
 	return desired
 }
@@ -226,17 +196,6 @@ func (r report) render() string {
 		lines = append(lines, "run cut off")
 	}
 	return strings.Join(lines, "\n")
-}
-
-// status is what status --json shows: the managed addresses.
-func (m *machine) status() string {
-	var managed []string
-	for k := range m.records {
-		managed = append(managed, k.store+" "+k.address)
-	}
-	slices.Sort(managed)
-	data, _ := json.Marshal(map[string][]string{"managed": managed})
-	return string(data)
 }
 
 type options struct {
