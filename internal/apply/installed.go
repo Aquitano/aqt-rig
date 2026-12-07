@@ -18,6 +18,10 @@ import (
 // does a step whose env waits for a value and may be the record's, and so does every undo of an
 // unattended run, with its record as it was.
 func (r *run) undoReleased() error {
+	if err := r.interrupted(); err != nil {
+		return err
+	}
+	before := r.undoWaiting
 	r.undoWaiting = nil
 	waiting := r.renameRecords()
 	for i := len(r.installed) - 1; i >= 0; i-- {
@@ -54,6 +58,7 @@ func (r *run) undoReleased() error {
 			continue
 		}
 		if err := r.interrupted(); err != nil {
+			r.keepWaiting(before, r.installed[:i+1])
 			return err
 		}
 		if r.undo(step, why) {
@@ -62,6 +67,16 @@ func (r *run) undoReleased() error {
 		r.saveSteps()
 	}
 	return nil
+}
+
+// keepWaiting names again each undo that waited before this run, among the records an interrupted
+// pass did not reach.
+func (r *run) keepWaiting(before []string, unreached []state.InstalledStep) {
+	for _, s := range unreached {
+		if slices.Contains(before, s.Name) && !slices.Contains(r.undoWaiting, s.Name) {
+			r.undoWaiting = append(r.undoWaiting, s.Name)
+		}
+	}
 }
 
 // stepAt is the place in the plan of the step of a name, or -1.

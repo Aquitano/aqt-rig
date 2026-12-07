@@ -419,3 +419,62 @@ func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
 		t.Errorf("held back %v, tool there %v, waiting %v", report.HeldBack, m.hasTool(), report.Saved.UndoWaiting)
 	}
 }
+
+// An apply interrupted while it loads the values decides no undo, so it keeps naming the undo an
+// unattended run left waiting.
+func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.write(".env.schema", "# ---\n\n# @sensitive=false\nMODE=\n")
+	m.setSteps("common", rigtest.Step{Name: "other", Check: "false", Run: "true", Env: map[string]any{"MODE": rigtest.Var("MODE")}})
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	planned := false
+	env.Print = func(_ apply.Level, label, _ string) { planned = planned || label == "profile" }
+	getenv := env.Getenv
+	env.Getenv = func(name string) string {
+		if planned {
+			cancel()
+		}
+		return getenv(name)
+	}
+	report, err := apply.Run(ctx, env, apply.Options{})
+	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
+	}
+}
+
+// An apply interrupted after one undo keeps naming the waiting undo it did not reach.
+func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `rm "$HOME/second"`}
+	m.setSteps("common", tool, second)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); len(report.Saved.UndoWaiting) != 2 {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Print = func(_ apply.Level, label, text string) {
+		if label == "step" && strings.Contains(text, "undone") {
+			cancel()
+		}
+	}
+	report, err := apply.Run(ctx, env, apply.Options{})
+	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
+	}
+}
