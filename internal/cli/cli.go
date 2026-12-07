@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -139,15 +140,20 @@ func Run(ctx context.Context, args []string, sys System) int {
 	return code
 }
 
-// jsonAsked says args ask for --json as pflag reads them. Wrong usage can stop the command's
-// parse before it reaches --json.
+// jsonAsked says an argument before -- asks for --json. After wrong usage the parse has stopped,
+// so no parser can say what it would have read.
 func jsonAsked(args []string) bool {
-	flags := pflag.NewFlagSet("", pflag.ContinueOnError)
-	flags.ParseErrorsAllowlist.UnknownFlags = true
-	flags.SetOutput(io.Discard)
-	asked := flags.Bool("json", false, "")
-	_ = flags.Parse(args)
-	return *asked
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		value, isJSON := strings.CutPrefix(arg, "--json=")
+		asked, _ := strconv.ParseBool(value)
+		if arg == "--json" || isJSON && asked {
+			return true
+		}
+	}
+	return false
 }
 
 // exitCode is the exit code err ends the run with, and the message to print for it.

@@ -67,7 +67,7 @@ With `--json`, standard output holds exactly one JSON document, indented by two 
   - `--version`: `version`, the version, commit and build date `--version` prints. `--help`: `help`, the help text as one string.
   - `secret key`: `public_key`. `secret check`: `problems`, each with `file`, `line` and `message`, as `validate --json` lists them.
 - `error` is there only when the command failed with an error, and holds the message standard error shows. A command that failed in its lines has none.
-- Wrong usage prints the usage error on standard error and an envelope with `exit_code` 2 and `error`, also when the parser stopped before it read `--json`. Any spelling the parser takes as true counts, such as `--json=true`; after `--` it is an argument.
+- Wrong usage prints the usage error on standard error and an envelope with `exit_code` 2 and `error`, also when the parser stopped before it read `--json`. After wrong usage, an envelope is printed when any argument before `--` is `--json`, or is `--json=` with a value Go's `strconv.ParseBool` reads as true, such as `--json=1`. Nothing parses the arguments again, so `apply --home --json` also gets one.
 - Adding a key or a line never changes `schema_version`. Removing a key, changing what a key means, or adding a value to a closed set raises it by one, here and in `status --json`, and the release notes say what changed. The `text` of a line is for people and may change between releases; its `level` and `label` are stable.
 
 ### Which repo a command works on
