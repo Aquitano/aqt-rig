@@ -288,3 +288,49 @@ func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
 		t.Fatalf("a clean folder of 9,000 files: %d departed, %v", len(departed), err)
 	}
 }
+
+// git check-ignore refuses a path inside a submodule, so a folder input that holds a populated
+// one must still hold back, and still name the rule of a file beside it that git ignores.
+func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) {
+	sub := newRepo(t, "")
+	repo := newRepo(t, "")
+	gitIn := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sub.Dir, "tool"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(sub.Dir, "add", "-A")
+	gitIn(sub.Dir, "commit", "-q", "--no-gpg-sign", "-m", "tool")
+	if err := os.WriteFile(filepath.Join(repo.Dir, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(repo.Dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.Dir, "vendor/sub")
+	gitIn(repo.Dir, "add", "-A")
+	gitIn(repo.Dir, "commit", "-q", "--no-gpg-sign", "-m", "vendor")
+	if err := os.WriteFile(filepath.Join(repo.Dir, "vendor", "build.log"), []byte("built\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	departed, err := repo.Departures(context.Background(), []string{"vendor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log, tool *git.Departed
+	for i, d := range departed {
+		switch d.File {
+		case "vendor/build.log":
+			log = &departed[i]
+		case "vendor/sub/tool":
+			tool = &departed[i]
+		}
+	}
+	if log == nil || log.IgnoredBy == nil || log.IgnoredBy.String() != ".gitignore:1 (*.log)" {
+		t.Errorf("departed = %+v; want vendor/build.log ignored by .gitignore:1 (*.log)", departed)
+	}
+	if tool == nil || tool.How != git.NotInHead || tool.IgnoredBy != nil {
+		t.Errorf("departed = %+v; want vendor/sub/tool not in HEAD, with no rule", departed)
+	}
+}

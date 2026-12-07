@@ -111,3 +111,44 @@ func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)
 	}
 }
+
+// An unattended run holds back only on a file on disk that HEAD does not hold, so neither a
+// committed schema that is no longer in the index nor an empty ignored folder is a problem.
+func TestAnIgnoredInputThatHEADHoldsOrThatIsAnEmptyFolderIsNoProblem(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo := t.TempDir()
+	write := func(file, text string) {
+		t.Helper()
+		path := filepath.Join(repo, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("rig.yaml", "")
+	write(".env.schema", "EDITOR=vi\n")
+	write("common/imgup/main.go", "package main\n")
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Install: []rigtest.Step{{Name: "imgup", Run: "true", Unchanged: "common/imgup"}}}},
+	})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "config"}, {"rm", "-q", "--cached", ".env.schema"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write(".gitignore", ".rig/\n.env.*\n/common/imgup/build/\n")
+	if err := os.MkdirAll(filepath.Join(repo, "common", "imgup", "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Problems) != 0 {
+		t.Errorf("problems = %+v, want none", report.Problems)
+	}
+}

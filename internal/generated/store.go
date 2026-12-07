@@ -224,7 +224,7 @@ func (s *keyStore) content(live []byte, hasLive bool) ([]byte, error) {
 	if err != nil || !s.created || !hasLive || len(s.changes) == 0 {
 		return out, err
 	}
-	if left := bytes.Join(bytes.Fields(out), nil); len(left) == 0 || s.format == doc.JSON && string(left) == "{}" {
+	if left := bytes.Join(bytes.Fields(bytes.TrimPrefix(out, []byte("\uFEFF"))), nil); len(left) == 0 || s.format == doc.JSON && string(left) == "{}" {
 		return nil, nil
 	}
 	return out, nil

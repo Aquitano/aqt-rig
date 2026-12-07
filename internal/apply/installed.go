@@ -18,6 +18,10 @@ import (
 // does a step whose env waits for a value and may be the record's, and so does every undo of an
 // unattended run, with its record as it was.
 func (r *run) undoReleased() error {
+	if err := r.interrupted(); err != nil {
+		return err
+	}
+	before := r.undoWaiting
 	r.undoWaiting = nil
 	waiting := r.renameRecords()
 	for i := len(r.installed) - 1; i >= 0; i-- {
@@ -54,14 +58,33 @@ func (r *run) undoReleased() error {
 			continue
 		}
 		if err := r.interrupted(); err != nil {
+			r.keepWaiting(before, r.installed[:i+1])
 			return err
 		}
-		if r.undo(step, why) {
-			r.installed = slices.Delete(r.installed, i, i+1)
-		}
-		r.saveSteps()
+		r.undoAt(i, why, before)
 	}
 	return nil
+}
+
+// undoAt runs the undo of the record at i and drops the record once it is undone. An undo that an
+// interrupt cut short keeps the name it waited under.
+func (r *run) undoAt(i int, why string, before []string) {
+	if r.undo(r.installed[i], why) {
+		r.installed = slices.Delete(r.installed, i, i+1)
+	} else if r.interrupted() != nil {
+		r.keepWaiting(before, r.installed[i:i+1])
+	}
+	r.saveSteps()
+}
+
+// keepWaiting names again each undo that waited before this run, among the records whose undo an
+// interrupt kept from running to its end.
+func (r *run) keepWaiting(before []string, undecided []state.InstalledStep) {
+	for _, s := range undecided {
+		if slices.Contains(before, s.Name) && !slices.Contains(r.undoWaiting, s.Name) {
+			r.undoWaiting = append(r.undoWaiting, s.Name)
+		}
+	}
 }
 
 // stepAt is the place in the plan of the step of a name, or -1.
@@ -178,7 +201,7 @@ func (r *run) sameEnv(c config.Call, env map[string]string) (same, waits bool) {
 		switch {
 		case !ok:
 			return false, false
-		case len(resolved.Missing)+len(resolved.Exposed) > 0:
+		case len(resolved.Missing) > 0:
 			waits = true
 		case resolved.Plain() != was:
 			return false, false

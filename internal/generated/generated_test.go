@@ -965,3 +965,32 @@ func TestARunCutOffOnARealFileConverges(t *testing.T) {
 		})
 	}
 }
+
+// A file aqt-rig created goes when its last key is given back, also after an editor put a byte
+// order mark at its start.
+func TestACreatedFileWithAByteOrderMarkGoesWithItsLastKey(t *testing.T) {
+	for _, format := range []config.FileFormat{config.JSONFile, config.TOMLFile} {
+		t.Run(string(format), func(t *testing.T) {
+			m := newMachine(t)
+			file := fileOf("~/app.conf", format, []config.Value{{Kind: config.Object, Members: []config.Member{{Key: "model", Value: config.Text("opus")}}}})
+			generated.Apply(m.env(), []generated.File{file})
+			path := filepath.Join(m.home, "app.conf")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, append([]byte("\xef\xbb\xbf"), data...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			released, err := generated.Released(m.env(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := generated.Apply(m.env(), released)[0]
+			if _, err := os.Stat(path); !o.Removed || !errors.Is(err, os.ErrNotExist) {
+				left, _ := os.ReadFile(path)
+				t.Errorf("removed %v, left %q", o.Removed, left)
+			}
+		})
+	}
+}

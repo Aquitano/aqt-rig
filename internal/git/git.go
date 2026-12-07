@@ -924,9 +924,9 @@ func (i Ignore) String() string {
 	return fmt.Sprintf("%s:%d (%s)", i.Source, i.Line, i.Pattern)
 }
 
-// Ignores maps each of paths, slash paths relative to Dir, that the ignore rules hide from git
+// ignoreRules maps each of paths, slash paths relative to Dir, that the ignore rules hide from git
 // add to the rule that hides it. A tracked path is never ignored.
-func (r Repo) Ignores(ctx context.Context, paths []string) (map[string]Ignore, error) {
+func (r Repo) ignoreRules(ctx context.Context, paths []string) (map[string]Ignore, error) {
 	ignores := map[string]Ignore{}
 	if len(paths) == 0 {
 		return ignores, nil
@@ -947,35 +947,6 @@ func (r Repo) Ignores(ctx context.Context, paths []string) (map[string]Ignore, e
 		}
 	}
 	return ignores, nil
-}
-
-// IgnoredUnder lists what the ignore rules hide from git add at or under files, slash paths
-// relative to Dir, with the rule that hides it. An ignored folder is one entry, its path ending
-// in a slash.
-func (r Repo) IgnoredUnder(ctx context.Context, files []string) ([]Departed, error) {
-	if len(files) == 0 {
-		return nil, nil
-	}
-	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--"}
-	for _, file := range files {
-		args = append(args, ":(literal)"+file)
-	}
-	out, err := r.run(ctx, args...)
-	if err != nil {
-		return nil, err
-	}
-	paths := splitZ(out)
-	ignores, err := r.Ignores(ctx, paths)
-	if err != nil {
-		return nil, err
-	}
-	var ignored []Departed
-	for _, path := range paths {
-		if rule, ok := ignores[path]; ok {
-			ignored = append(ignored, Departed{File: path, How: NotInHead, IgnoredBy: &rule})
-		}
-	}
-	return ignored, nil
 }
 
 // Departures compares each file, a slash path relative to Dir, with HEAD by content: git's blob id
@@ -1008,21 +979,10 @@ func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error
 	if err != nil {
 		return nil, err
 	}
-	ignores, err := r.Ignores(ctx, slices.DeleteFunc(slices.Clone(regular), func(file string) bool {
-		_, ok := head[file]
-		return ok
-	}))
-	if err != nil {
-		return nil, err
-	}
 	for i, file := range regular {
 		switch id, ok := head[file]; {
 		case !ok:
-			d := Departed{File: file, How: NotInHead}
-			if rule, ok := ignores[file]; ok {
-				d.IgnoredBy = &rule
-			}
-			departed = append(departed, d)
+			departed = append(departed, Departed{File: file, How: NotInHead})
 		case id != ids[i]:
 			departed = append(departed, Departed{File: file, How: NotAsHead})
 		}
@@ -1032,7 +992,34 @@ func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error
 			departed = append(departed, Departed{File: file, How: NotAsHead})
 		}
 	}
+	r.nameIgnoreRules(ctx, files, departed)
 	return departed, nil
+}
+
+// nameIgnoreRules sets the rule that ignores each file of departed that HEAD does not hold, of
+// the files at or under files that git lists as ignored and untracked. The rules only word a
+// message, so a git that fails names none.
+func (r Repo) nameIgnoreRules(ctx context.Context, files []string, departed []Departed) {
+	if !slices.ContainsFunc(departed, func(d Departed) bool { return d.How == NotInHead }) {
+		return
+	}
+	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}
+	for _, file := range files {
+		args = append(args, ":(literal)"+file)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return
+	}
+	rules, err := r.ignoreRules(ctx, splitZ(out))
+	if err != nil {
+		return
+	}
+	for i, d := range departed {
+		if rule, ok := rules[d.File]; ok && d.How == NotInHead {
+			departed[i].IgnoredBy = &rule
+		}
+	}
 }
 
 // onDisk lists what file, a slash path relative to Dir, holds on disk: the regular files at or

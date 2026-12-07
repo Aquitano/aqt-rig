@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 // tool is a step that installs a file into the home folder and whose undo removes it.
@@ -419,3 +420,113 @@ func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
 		t.Errorf("held back %v, tool there %v, waiting %v", report.HeldBack, m.hasTool(), report.Saved.UndoWaiting)
 	}
 }
+
+// An apply interrupted while it loads the values decides no undo, so it keeps naming the undo an
+// unattended run left waiting.
+func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.write(".env.schema", "# ---\n\n# @sensitive=false\nMODE=\n")
+	m.setSteps("common", rigtest.Step{Name: "other", Check: "false", Run: "true", Env: map[string]any{"MODE": rigtest.Var("MODE")}})
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	planned := false
+	env.Print = func(_ apply.Level, label, _ string) { planned = planned || label == "profile" }
+	getenv := env.Getenv
+	env.Getenv = func(name string) string {
+		if planned {
+			cancel()
+		}
+		return getenv(name)
+	}
+	report, err := apply.Run(ctx, env, apply.Options{})
+	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
+	}
+}
+
+// An apply interrupted after one undo keeps naming the waiting undo it did not reach.
+func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `rm "$HOME/second"`}
+	m.setSteps("common", tool, second)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); len(report.Saved.UndoWaiting) != 2 {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Print = func(_ apply.Level, label, text string) {
+		if label == "step" && strings.Contains(text, "undone") {
+			cancel()
+		}
+	}
+	report, err := apply.Run(ctx, env, apply.Options{})
+	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
+	}
+}
+
+// A step of the new profile whose env reads a sensitive value as vars that differs from the
+// recorded one is not the old profile's step, so the old step is undone.
+func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testing.T) {
+	m := newMachine(t)
+	m.withSchema()
+	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=new-token\n")
+	withEnv := tool
+	withEnv.Env = map[string]any{"TOKEN": "old-token"}
+	m.setSteps("extra", withEnv)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	withEnv.Env = map[string]any{"TOKEN": rigtest.Var("NPM_AUTH_TOKEN")}
+	m.setSteps("common", withEnv)
+	m.apply(apply.Options{})
+	if !m.printed("step tool: undone, since the machine took another profile") {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
+// An apply interrupted while an undo runs keeps naming that undo, since its record stays.
+func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedDuringItsUndo(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	slow := rigtest.Step{Name: "slow", Check: `test -e "$HOME/slow"`, Run: `touch "$HOME/slow"`, Undo: `echo undoing; exec sleep 30`}
+	m.setSteps("common", slow)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"slow"}) {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	env.Stdout = writerFunc(func(p []byte) (int, error) {
+		cancel()
+		return len(p), nil
+	})
+	report, err := apply.Run(ctx, env, apply.Options{})
+	if _, statErr := os.Stat(filepath.Join(m.home, "slow")); err == nil || statErr != nil || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"slow"}) {
+		t.Errorf("error %v, slow there %v, saved %+v", err, statErr == nil, report.Saved)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
