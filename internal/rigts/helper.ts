@@ -647,30 +647,42 @@ export function profile<O extends OS>(os: O, body: (m: Extract<Machine, { readon
 
 const HOOKS: readonly string[] = ["profile", "link", "file", "step", "clean"];
 
-/** Defines a plugin for rig({ plugins }): a name, and the hooks it has. Experimental. */
+/** Checks a plugin where it is defined, and gives its hooks their types. rig({ plugins }) takes what this returns, or the object itself. Experimental. */
 export function plugin(hooks: Plugin): Plugin {
+  if ((hooks as { [PLUGIN]?: true } | null)?.[PLUGIN]) return hooks;
   const name: unknown = hooks?.name;
   if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
-    fail(`plugin() takes a name of letters, digits, dots, dashes and underscores, as in plugin({ name: "no-curl", step(step, plan) { ... } })`);
+    fail(`a plugin takes a name of letters, digits, dots, dashes and underscores, as in plugin({ name: "no-curl", step(step, plan) { ... } })`);
   }
-  for (const [key, hook] of Object.entries(hooks)) {
-    if (key === "name") continue;
-    if (!HOOKS.includes(key)) fail(`plugin ${name} takes the hooks ${HOOKS.join(", ")}, not ${key}`);
+  for (const key of Object.keys(hooks)) {
+    if (key !== "name" && !HOOKS.includes(key)) fail(`plugin ${name} takes the hooks ${HOOKS.join(", ")}, not ${key}`);
+  }
+  // Read by name, since a hook that is a method of a class is no property of the object itself.
+  const made: { [key: string | symbol]: unknown } = { name, [PLUGIN]: true };
+  for (const key of HOOKS) {
+    const hook = (hooks as unknown as { [key: string]: unknown })[key];
+    if (hook === undefined) continue;
     if (typeof hook !== "function") fail(`plugin ${name}: ${key} is a function`);
+    made[key] = hook.bind(hooks);
   }
-  return Object.freeze({ ...hooks, [PLUGIN]: true });
+  return Object.freeze(made) as unknown as Plugin;
 }
 
 function pluginsOf(listed: unknown): readonly Plugin[] {
   if (listed === undefined) return [];
   if (!Array.isArray(listed)) fail("rig(): plugins is a list, as in plugins: [noCurl]");
+  const plugins = (listed as Plugin[]).map(plugin);
   const names = new Set<string>();
-  for (const one of listed as readonly ({ [PLUGIN]?: true; name: string } | null)[]) {
-    if (!one?.[PLUGIN]) fail("rig(): plugins holds what plugin({ ... }) returns");
-    if (names.has(one.name)) fail(`rig(): plugin ${one.name} is listed twice`);
-    names.add(one.name);
+  for (const { name } of plugins) {
+    if (names.has(name)) fail(`rig(): plugin ${name} is listed twice`);
+    names.add(name);
   }
-  return listed;
+  return plugins;
+}
+
+// oneSpelling is a target as the plan loader spells it: with no empty name and no "." in it.
+function oneSpelling(target: Encoded | undefined): string {
+  return "~/" + String(target).slice(2).split("/").filter((name) => name !== "" && name !== ".").join("/");
 }
 
 function action(encoded: Encoded | undefined): PlannedAction {
@@ -681,8 +693,8 @@ function action(encoded: Encoded | undefined): PlannedAction {
 // What a hook sees of a call, by the call's kind. Each is made new from texts, so a hook that
 // writes to one changes nothing of the plan.
 const PLANNED = {
-  link: (call: Call) => ({ target: call.target, source: call.source, sync: call.sync === true }),
-  file: (call: Call) => ({ target: call.target, format: call.format }),
+  link: (call: Call) => ({ target: oneSpelling(call.target), source: call.source, sync: call.sync === true }),
+  file: (call: Call) => ({ target: oneSpelling(call.target), format: call.format }),
   step: (call: Call) => ({ name: call.name, check: action(call.check), run: action(call.run), ...(call.undo !== undefined && { undo: action(call.undo) }) }),
   clean: (call: Call) => ({ folders: Object.freeze([...(call.folders as string[])]) }),
 };
@@ -724,7 +736,7 @@ function runPlugins(plugins: readonly Plugin[], name: string, recorder: Recorder
         const hook = one[kind] as ((seen: Planned, plan: PluginPlan) => unknown) | undefined;
         if (!hook) return;
         seen ??= Object.freeze({ ...PLANNED[kind](call), at: call.at, ...(call.plugin !== undefined && { plugin: call.plugin }) }) as Planned;
-        notAsync(hook.call(one, seen, plans[i]!), `plugin ${one.name}: ${kind}`);
+        notAsync(hook(seen, plans[i]!), `plugin ${one.name}: ${kind}`);
       });
       if (found.length > 0) call.problems = found;
     }
@@ -740,7 +752,7 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   readonly profiles: P;
   readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
   readonly skills?: Skills;
-  /** Experimental: what plugin() returns, in the order their hooks run. */
+  /** Experimental: the plugins, in the order their hooks run. */
   readonly plugins?: readonly Plugin[];
 }): Rig {
   for (const key of Object.keys(spec)) {

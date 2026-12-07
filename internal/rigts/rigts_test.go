@@ -179,8 +179,8 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "an undo that is an installer", want: "not installer() at rig.ts:3:", extra: []string{
 			"rig.ts", "import { installer, onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: installer(\"https://example.com/x.sh\") as never });\n}) } });\n",
 		}},
-		{name: "a plugin that plugin() did not make", want: "rig(): plugins holds what plugin({ ... }) returns", extra: []string{
-			"rig.ts", "import { rig } from \"aqt-rig\";\nexport default rig({ plugins: [{ name: \"x\" }], profiles: {} });\n",
+		{name: "a plugin without a name", want: "a plugin takes a name of letters, digits, dots, dashes and underscores", extra: []string{
+			"rig.ts", "import { rig } from \"aqt-rig\";\nexport default rig({ plugins: [{ step() {} } as never], profiles: {} });\n",
 		}},
 		{name: "a plugin listed twice", want: "rig(): plugin x is listed twice", extra: []string{
 			"rig.ts", "import { plugin, rig } from \"aqt-rig\";\nconst x = plugin({ name: \"x\" });\nexport default rig({ plugins: [x, x], profiles: {} });\n",
@@ -219,7 +219,7 @@ func pluginRig(define string) string {
 		"\nexport default rig({ plugins: [x], profiles: { lin: profile(\"linux\", (m: Machine) => {\n  m.step(\"own\", { check: onPath(\"y\"), run: shell`true` });\n}) }, default: { linux: \"lin\" } });\n"
 }
 
-const checkedRig = `import { onPath, plugin, profile, rig, shell } from "aqt-rig";
+const checkedRig = `import { onPath, plugin, profile, rig, shell, type Plugin } from "aqt-rig";
 
 const noCurl = plugin({
   name: "no-curl",
@@ -227,14 +227,14 @@ const noCurl = plugin({
     if (step.run.kind === "shell" && step.run.text.includes(BANNED)) plan.problem("runs " + BANNED + " on " + plan.os);
   },
 });
-const tools = plugin({
+const tools: Plugin = {
   name: "tools",
   profile(m, plan) {
     m.link("~/.tools", "base/a");
     m.step("fetch", { check: onPath("x"), run: shell` + "`curl -sS https://example.com`" + ` });
     if (plan.profile === BANNED) plan.problem("has no tools");
   },
-});
+};
 
 export default rig({
   plugins: [noCurl, tools],
@@ -279,6 +279,23 @@ func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
 		if _, err = config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Load = %v, want %q", err, want)
 		}
+	}
+}
+
+// The plugin is an object of a class, whose hook is no property of the object itself, and the call
+// spells its target another way than apply writes it.
+func TestAHookGetsATargetAsApplyWritesIt(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", pluginRig(`class Notes {
+  name = "x";
+  profile(m: Machine) { m.text("~/./.note", "x"); }
+  file(file: { target: string }, plan: { problem(message: string): void }) { if (file.target === "~/.note") plan.problem("refused by " + this.name); }
+}
+const x = plugin(new Notes());`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "plugin x: file ~/.note: refused by x") {
+		t.Errorf("Load = %v, want the problem of x with ~/.note", err)
 	}
 }
 

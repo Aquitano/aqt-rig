@@ -234,7 +234,7 @@ The calls return nothing. Each call has an id that stays the same across edits: 
 
 Experimental: the hooks and what they get may change in any release.
 
-A plugin hooks into the plan of every profile. `plugin({ name, ...hooks })` defines one, and `rig({ plugins: [...] })` turns it on. A plugin is TypeScript of the repo that rig.ts imports. So it runs in the build, with the limits of rig.ts, its file is an input of the plan as a module's is, and a machine needs nothing more to run it.
+A plugin hooks into the plan of every profile: an object with a `name` and hooks. `rig({ plugins: [...] })` turns it on. `plugin({ name, ...hooks })` gives the hooks of one defined elsewhere their types, and checks it where it is defined. A plugin is TypeScript of the repo that rig.ts imports. So it runs in the build, with the limits of rig.ts, its file is an input of the plan as a module's is, and a machine needs nothing more to run it.
 
 ```ts
 import { plugin } from "aqt-rig";
@@ -257,8 +257,8 @@ export const editorconfig = plugin({
 | Hook | Runs | Gets |
 |---|---|---|
 | `profile(m, plan)` | once per profile, after the profile's body | the machine, to make calls on as a module does |
-| `link(link, plan)` | once per `m.link` call | `target`, `source`, `sync` |
-| `file(file, plan)` | once per call that sets a file, so several times for a file several calls set | `target`, `format` |
+| `link(link, plan)` | once per `m.link` call | `target`, in the one spelling `apply` uses, `source`, `sync` |
+| `file(file, plan)` | once per call that sets a file, so several times for a file several calls set | `target`, as a link's, and `format` |
 | `step(step, plan)` | once per `m.step` call | `name`, and `check`, `run` and `undo`, each with its `kind`, such as `shell` or `onPath`, and its `text`: the command, path, name or URL |
 | `clean(clean, plan)` | once per `m.clean` call | `folders` |
 
@@ -266,7 +266,7 @@ export const editorconfig = plugin({
 - What a hook gets of a call also holds `at`, the place that made the call, and `plugin`, the name of the plugin whose `profile` hook made it, when one did. The plan holds that name with the call, and `why` shows it.
 - A hook for a kind of call reads the call and may report a problem. It cannot change or remove a call, since a call that leaves the plan is a line that is gone, which `apply` undoes on every machine. A call on a machine it kept from its `profile` hook fails the build.
 - `plan` holds `profile`, the name of the profile, its `os`, and `problem(message)`. A problem is a problem of the config, on the line of the call the hook got, or of the `profile()` call for a `profile` hook: `rig.ts:13: profile lin: plugin no-curl-pipe: step fetch: pipes curl into a shell`. `validate` lists each one, and so the pre-push hook refuses the push. Like any problem of the plan it stops `apply`, also on a machine of another profile, until it is gone.
-- An error a hook throws fails the build, as one in rig.ts does, and so does a hook that is an async function, a `plan.problem()` after its hook returned, a name `plugins` lists twice, and an entry that `plugin()` did not make. A name is letters, digits, dots, dashes and underscores.
+- An error a hook throws fails the build, as one in rig.ts does, and so does a hook that is an async function, a `plan.problem()` after the hooks of its profile returned, a name `plugins` lists twice, and a hook the table does not have. A name is letters, digits, dots, dashes and underscores.
 - rig.ts imports only files of the repo, so a plugin or module shared between repos is a copy in each. `git subtree add --prefix plugins/<name> <url> <ref> --squash` adds one at a commit of its own repository, and `git subtree pull` with the same arguments updates it.
 
 ### Files from an object
