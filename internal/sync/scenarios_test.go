@@ -1057,3 +1057,22 @@ func Test_s63_undo_fails(t *testing.T) {
 		t.Errorf("the next apply at a terminal tries it again, though nothing new arrived:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }
+
+func Test_s64_step_renamed(t *testing.T) {
+	w := toolWorld(t)
+	pc, mac := w.pc, w.mac
+	pc.sync()
+	mac.sync()
+	renamed := undoTool
+	renamed.Name = "tool2"
+	pc.declareSteps("refactor: rename tool", renamed)
+	result := mac.sync()
+	installed := mac.state().Installed
+	if !mac.hasTool() || result.Apply == nil || len(result.Apply.UndoWaiting) > 0 || len(installed) != 1 || installed[0].Name != "tool2" || !mac.printed("tool: now step tool2, kept installed") {
+		t.Errorf("a renamed step keeps the record of what it installed, and no undo waits: %+v, %+v\n%s", result.Apply, installed, strings.Join(mac.lines, "\n"))
+	}
+	mac.apply()
+	if !mac.hasTool() || mac.printed("undone") {
+		t.Errorf("apply at a terminal undoes nothing for it:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}

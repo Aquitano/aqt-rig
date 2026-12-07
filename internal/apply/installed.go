@@ -11,16 +11,20 @@ import (
 )
 
 // undoReleased runs, latest first and before the calls, the undo of each installed step the plan
-// no longer declares for this machine. A record of the current profile is the step of its name. A
-// record of another profile moves to the current one when that profile declares the same step and
-// has no record of its name, and is released otherwise, for good: a released record is never moved
-// later. A step whose condition cannot be decided waits, and so does every undo of an unattended
-// run, with its record as it was.
+// no longer declares for this machine. A record of the current profile is the step of its name, or
+// the step it was renamed to. A record of another profile moves to the current one when that
+// profile declares the same step and has no record of its name, and is released otherwise, for
+// good: a released record is never moved later. A step whose condition cannot be decided waits, and
+// so does every undo of an unattended run, with its record as it was.
 func (r *run) undoReleased() error {
+	waiting := r.renameRecords()
 	for i := len(r.installed) - 1; i >= 0; i-- {
 		recorded := r.installed[i]
 		step := recorded
-		at := slices.IndexFunc(r.plan.Calls, func(c config.Call) bool { return c.Kind == config.StepCall && c.Name == step.Name })
+		if step.Profile == r.plan.Profile && waiting[step.Name] {
+			continue
+		}
+		at := r.stepAt(step.Name)
 		switch {
 		case step.Profile == r.plan.Profile:
 			step.Released = false
@@ -30,16 +34,11 @@ func (r *run) undoReleased() error {
 			step.Released = true
 		}
 		r.installed[i] = step
-		why := "the line that set it is gone"
+		why, released := r.releasedSince(step, at)
 		switch {
-		case step.Profile != r.plan.Profile:
-			why = "the machine took another profile"
-		case at >= 0 && r.verdicts[at].decision != config.DoesNotHold:
+		case !released:
 			continue
-		case at >= 0:
-			why = "its m.when no longer holds"
-		}
-		if r.opts.Unattended {
+		case r.opts.Unattended:
 			r.installed[i] = recorded
 			r.undoWaiting = append(r.undoWaiting, step.Name)
 			r.print(Warn, "step", step.Name+": undo waits for aqt-rig apply at a terminal, since "+why)
@@ -53,6 +52,110 @@ func (r *run) undoReleased() error {
 		}
 	}
 	return nil
+}
+
+// stepAt is the place in the plan of the step of a name, or -1.
+func (r *run) stepAt(name string) int {
+	return slices.IndexFunc(r.plan.Calls, func(c config.Call) bool { return c.Kind == config.StepCall && c.Name == name })
+}
+
+// releasedSince says whether a record is released, and why: the plan does not declare its step for
+// this machine. The step at is the one of its name, or -1.
+func (r *run) releasedSince(step state.InstalledStep, at int) (why string, released bool) {
+	switch {
+	case step.Profile != r.plan.Profile:
+		return "the machine took another profile", true
+	case at < 0:
+		return "the line that set it is gone", true
+	case r.verdicts[at].decision == config.DoesNotHold:
+		return "its m.when no longer holds", true
+	}
+	return "", false
+}
+
+// rename is the step at a record was renamed to, and whether that step waits for a value of its
+// env.
+type rename struct {
+	at    int
+	waits bool
+}
+
+// renameRecords gives each record of the current profile whose name the plan no longer declares the
+// name of the one step it was renamed to, and returns the names of the records whose step waits for
+// a value of its env, which wait with it.
+func (r *run) renameRecords() (waiting map[string]bool) {
+	renames := r.renames()
+	waiting = map[string]bool{}
+	for _, i := range slices.Sorted(maps.Keys(renames)) {
+		old, name := r.installed[i].Name, r.plan.Calls[renames[i].at].Name
+		if renames[i].waits {
+			waiting[old] = true
+			continue
+		}
+		r.installed[i].Name = name
+		if hash, ok := r.before.Unchanged[old]; ok {
+			r.before.Unchanged[name], r.unchanged[name], r.unchanged[old] = hash, hash, ""
+			delete(r.before.Unchanged, old)
+		}
+		r.print(Info, "step", old+": "+would(r.opts.DryRun, "would now be step ", "now step ")+name+", kept installed")
+	}
+	return waiting
+}
+
+// renames are, by the place of the record, the steps records of the current profile were renamed
+// to: a record whose name the plan no longer declares, and the one declared step of another name
+// with no record that matches it, when no other such record matches that step.
+func (r *run) renames() map[int]rename {
+	recorded := map[string]bool{}
+	var orphans []int
+	for i, s := range r.installed {
+		if s.Profile != r.plan.Profile {
+			continue
+		}
+		recorded[s.Name] = true
+		if r.stepAt(s.Name) < 0 {
+			orphans = append(orphans, i)
+		}
+	}
+	renames := map[int]rename{}
+	for _, i := range orphans {
+		found := r.renameMatches(r.installed[i], recorded)
+		if len(found) != 1 {
+			continue
+		}
+		rivals := 0
+		for _, j := range orphans {
+			if slices.Contains(r.renameMatches(r.installed[j], recorded), found[0]) {
+				rivals++
+			}
+		}
+		if rivals == 1 {
+			renames[i] = found[0]
+		}
+	}
+	return renames
+}
+
+// renameMatches are the declared steps with no record that may be a record renamed: they hold here
+// or cannot be decided, run the recorded command or have the recorded undo, and get the recorded
+// env or wait for a value of it.
+func (r *run) renameMatches(s state.InstalledStep, recorded map[string]bool) []rename {
+	var found []rename
+	for at, c := range r.plan.Calls {
+		if c.Kind != config.StepCall || recorded[c.Name] || r.verdicts[at].decision == config.DoesNotHold || !sameCommand(c, s) {
+			continue
+		}
+		step, missing, exposed := r.step(c)
+		if waits := len(missing)+len(exposed) > 0; waits || maps.Equal(step.Run.Env, s.Env) {
+			found = append(found, rename{at: at, waits: waits})
+		}
+	}
+	return found
+}
+
+// sameCommand says whether step c runs the recorded command or has the recorded undo.
+func sameCommand(c config.Call, recorded state.InstalledStep) bool {
+	return asRecorded(c.Run) == recorded.Run || c.Undo != nil && asRecorded(*c.Undo) == recorded.Undo
 }
 
 // undo runs the undo of a released step, and says whether it succeeded.
@@ -100,13 +203,14 @@ func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcom
 }
 
 // moves says a record of another profile is the step c of the current profile: no record of the
-// current profile has its name, and c runs the same command with the same env on this machine.
+// current profile has its name, and c runs the same command or has the same undo, with the same env
+// on this machine.
 func (r *run) moves(c config.Call, recorded state.InstalledStep) bool {
 	if slices.ContainsFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == recorded.Name && s.Profile == r.plan.Profile }) {
 		return false
 	}
 	step, missing, _ := r.step(c)
-	return len(missing) == 0 && asRecorded(c.Run) == recorded.Run && maps.Equal(step.Run.Env, recorded.Env)
+	return len(missing) == 0 && sameCommand(c, recorded) && maps.Equal(step.Run.Env, recorded.Env)
 }
 
 func asRecorded(a config.Action) state.Command {

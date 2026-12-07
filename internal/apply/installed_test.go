@@ -231,3 +231,21 @@ func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
 		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// Across a profile switch a record also moves to a step of its name that runs another command, when
+// the undo and the env are the record's.
+func TestAnotherProfileMovesAStepWithTheSameUndo(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("extra", tool)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	quiet := tool
+	quiet.Run = `touch "$HOME/tool" "$HOME/quiet"`
+	m.setSteps("common", quiet)
+	m.apply(apply.Options{})
+	if !m.hasTool() || m.printed("undone") || fileExists(filepath.Join(m.home, "quiet")) || len(m.installed()) != 1 {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
