@@ -441,7 +441,9 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 	}
 	// The record of the file itself is made once, with the first records: it says the file was absent.
 	created := src.created || !src.hasLive && !slices.ContainsFunc(addresses, func(a engine.Address[*doc.Value]) bool { return a.Record != nil })
-	if d.marked && !src.hasLive {
+	// Gone means nothing is at the path. A release leaves a link the owner put there unread, which
+	// is not gone: the file behind it may still hold the value.
+	if d.marked && !src.hasLive && gone(env, d.Target) {
 		if d.Err = unmark(env, d.File); d.Err != nil {
 			return
 		}

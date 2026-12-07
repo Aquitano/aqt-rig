@@ -499,6 +499,30 @@ func TestATextFileThatOnceGotASecretShowsNoDiffAfterPublicContentIsWrittenOverIt
 	}
 }
 
+// A file that got a secret and that its owner then moved into the repo and linked back is not gone when its
+// line goes: it is only reached through a link, so its mark stays.
+func TestASecretInAFileNowReachedThroughALinkStaysHiddenAfterItsLineIsGone(t *testing.T) {
+	env, live := tokenEnv(t)
+	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(config.Text("token="), ref(config.RefSecret, "service_token"), config.Text("\n")))})
+	moved := filepath.Join(env.Repo, "settings")
+	if err := os.Rename(live, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, live); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	released, err := generated.Released(env, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated.Apply(env, released)
+	env.Known = config.Known{}
+	public := []generated.File{textFile("~/.settings.json", config.Text("public\n"))}
+	if c := generated.Compare(env, public, nil)[0]; !c.Hidden || c.Diff != "" {
+		t.Errorf("comparison = %+v", c)
+	}
+}
+
 // A secret that never reached the file sets no mark, so diff shows the file's values once the
 // secret's line is gone.
 func TestAFileASecretNeverReachedShowsItsValuesOnceTheLineIsGone(t *testing.T) {
