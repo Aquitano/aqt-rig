@@ -101,6 +101,15 @@
         },
         "unattended": {
           "type": "boolean"
+        },
+        "undo_waiting": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -112,6 +121,7 @@
         "failed",
         "held_back",
         "in_the_way",
+        "undo_waiting",
         "changes"
       ],
       "type": "object"
@@ -344,6 +354,7 @@
         "push-held",
         "sync-overdue",
         "in-the-way",
+        "undo-waiting",
         "waiting-for-values",
         "files-unchecked",
         "timer-off",
