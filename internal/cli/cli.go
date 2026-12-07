@@ -374,6 +374,8 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
 				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
 					err = errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+				} else {
+					g.result = applyResultOf(stopped, "")
 				}
 			}
 			if err != nil {
