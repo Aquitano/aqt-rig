@@ -479,7 +479,7 @@ func (z *fz) do(o op) string {
 		z.must(os.RemoveAll(state.Open(z.home).Dir()))
 		everything := z.contents(z.home) + z.contents(z.outside)
 		for token := range z.alive {
-			if !strings.Contains(everything, token) {
+			if !holdsToken(everything, token) {
 				delete(z.alive, token)
 			}
 		}
@@ -525,7 +525,7 @@ func (z *fz) do(o op) string {
 	z.garbled[o.target] = o.kind == opGarble
 	now := z.contents(path)
 	for _, token := range tokenRe.FindAllString(old, -1) {
-		if !strings.Contains(now, token) {
+		if !holdsToken(now, token) {
 			delete(z.alive, token)
 		}
 	}
@@ -547,6 +547,17 @@ func (z *fz) replace(path string, put func() error) error {
 	return put()
 }
 
+// onePath says whether an app that sets one key changes the other: the same key, or one inside
+// the other, which the set replaces or makes an object.
+func onePath(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
+}
+
+// holdsToken matches whole tokens, since zqA1 is a prefix of zqA10.
+func holdsToken(text, token string) bool {
+	return slices.Contains(tokenRe.FindAllString(text, -1), token)
+}
+
 func isRegular(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.Mode().IsRegular()
@@ -560,7 +571,7 @@ func (z *fz) forgetRecorded(o op) {
 		return
 	}
 	for _, r := range records.Records {
-		if o.kind == opSetKey && strings.Join(r.Address, ".") != o.key {
+		if o.kind == opSetKey && !onePath(strings.Join(r.Address, "."), o.key) {
 			continue
 		}
 		for _, token := range tokenRe.FindAllString(string(r.Before), -1) {
@@ -629,7 +640,7 @@ func (z *fz) apply(yes bool) string {
 	var lost []string
 	everything := z.contents(z.home) + z.contents(z.outside)
 	for token := range z.alive {
-		if !strings.Contains(everything, token) {
+		if !holdsToken(everything, token) {
 			lost = append(lost, token)
 		}
 	}
