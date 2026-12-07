@@ -52,6 +52,7 @@ const (
 	PushHeld         FindingCode = "push-held"
 	SyncOverdue      FindingCode = "sync-overdue"
 	PathsInTheWay    FindingCode = "in-the-way"
+	UndoWaiting      FindingCode = "undo-waiting"
 	ValuesMissing    FindingCode = "waiting-for-values"
 	FilesUnchecked   FindingCode = "files-unchecked"
 	TimerIsOff       FindingCode = "timer-off"
@@ -67,7 +68,7 @@ func (c FindingCode) severity() Severity {
 	switch c {
 	case SyncStopped, ApplyFailing, RepoUnreadable, SkillsUnreadable:
 		return Failing
-	case PushFailing, PushHeld, SyncOverdue, PathsInTheWay, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
+	case PushFailing, PushHeld, SyncOverdue, PathsInTheWay, UndoWaiting, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
 		LingerOff, ExtensionFailed, UpgradeFailing, ReportFailed:
 	}
 	return Attention
@@ -129,6 +130,10 @@ var checks = []struct {
 		return pick(s.Sync.lastedIntervals(lastGoodSync(s.Sync), now), "no sync has succeeded for three sync intervals", "")
 	}},
 	{PathsInTheWay, when(inTheWay, "something is in the way of a link or a generated file, which only a person at a terminal replaces")},
+	{UndoWaiting, func(s Status, _ time.Time) string {
+		n := len(s.Apply.UndoWaiting)
+		return pick(n == 0, "", pick(n == 1, "1 undo waits", strconv.Itoa(n)+" undos wait")+" for aqt-rig apply run by hand")
+	}},
 	{ValuesMissing, func(s Status, _ time.Time) string {
 		n := 0
 		for _, d := range s.Files.Differ {

@@ -40,14 +40,17 @@ type State struct {
 
 // InstalledStep is a step whose run aqt-rig ran here and succeeded, with the undo it declares as
 // built for this machine and the profile that declared it. The undo runs once the step is no
-// longer declared for the machine. Run and Env tell whether a step of the same name in another
-// profile is the same step.
+// longer declared for the machine. Run, Undo and Env tell whether a step of another name in the
+// same profile, or of the same name in another profile, is the same step.
 type InstalledStep struct {
-	Name    string            `json:"name"`
-	Profile string            `json:"profile"`
-	Run     Command           `json:"run"`
-	Undo    Command           `json:"undo"`
-	Env     map[string]string `json:"env,omitempty"`
+	Name    string  `json:"name"`
+	Profile string  `json:"profile"`
+	Run     Command `json:"run"`
+	Undo    Command `json:"undo"`
+	// Check is the step's check when its text is all it reads, which tells after a failed undo
+	// whether what the step installed is already gone; nil for an unchanged() or script() check.
+	Check *Command          `json:"check,omitempty"`
+	Env   map[string]string `json:"env,omitempty"`
 	// Released says the machine left the record's profile and the step did not move to the new
 	// one, so its undo is owed. Such a record never moves, however a step changes later.
 	Released bool `json:"released,omitempty"`
@@ -128,6 +131,9 @@ type ApplyResult struct {
 	Waiting []string `json:"waiting,omitempty"`
 	// InTheWay lists the absolute paths of links and generated files the run left in the way.
 	InTheWay []string `json:"in_the_way,omitempty"`
+	// UndoWaiting names the released steps whose undo an unattended run left for apply run by
+	// hand. It is not a reason for sync to apply again.
+	UndoWaiting []string `json:"undo_waiting,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
 }

@@ -118,6 +118,38 @@ func (r Runner) Undo(ctx context.Context, undo Action) (started bool, took time.
 	return started, time.Since(start), err
 }
 
+// Check says whether a check passes. It says no only when the check ran to its end and said
+// no: a path that does not exist, or a command that exited with a code. A command that could not
+// start or was stopped, a path it may not read, and an unchanged() or script() check, which read
+// the repo, are errors.
+func (r Runner) Check(ctx context.Context, check Action) (bool, error) {
+	switch check.Kind {
+	case config.IsLink, config.Exists:
+		info, err := os.Lstat(config.ExpandHome(check.Arg, r.Home))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		return check.Kind == config.Exists || info.Mode()&fs.ModeSymlink != 0, nil
+	case config.OnPath:
+		check = Action{Kind: config.Shell, Arg: "command -v " + quote(check.Arg)}
+	case config.Shell, config.Pwsh:
+	case config.Unchanged, config.Script, config.Installer:
+		return false, fmt.Errorf("a %s check cannot tell whether what a step installed is gone", check.Kind)
+	}
+	started, err := r.command(ctx, r.Limits.Check, check, io.Discard, io.Discard)
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case started && errors.As(err, &exit) && exit.ExitCode() > 0 && ctx.Err() == nil:
+		return false, nil
+	}
+	return false, fmt.Errorf("the check did not run to its end: %w", err)
+}
+
 // check says whether the step's check passes, and in words why not. An error is a check that
 // could not run to its end, such as one stopped at its limit.
 func (r Runner) check(ctx context.Context, step Step) (passed bool, why, hash string, err error) {

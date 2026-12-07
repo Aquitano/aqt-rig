@@ -224,6 +224,10 @@ func TestBuildNamesBothLinesOfAProblemBetweenTwoCalls(t *testing.T) {
 		want  string
 	}{
 		{"a step name used twice", []string{step("tool"), step("tool")}, "base/rig.ts:5: step tool: is also declared at base/rig.ts:4"},
+		{"two steps with one undo", []string{
+			"m.step(\"a\", { env: { V: 1 }, check: onPath(\"a\"), run: shell`true`, undo: shell`rm x` });",
+			"m.step(\"b\", { env: { V: 1 }, check: onPath(\"b\"), run: shell`true`, undo: shell`rm x` });",
+		}, "base/rig.ts:5: step b: has the same undo as step a at base/rig.ts:4, so removing one would undo what the other installed"},
 		{"a link target declared twice", []string{`m.when(m.home.is("/a"), () => m.link("~/.a", "base/a"));`, `m.when(m.home.is("/b"), () => m.link("~/.a", "base/a"));`}, "base/rig.ts:5: link ~/.a: is also linked at base/rig.ts:4"},
 		{"a target that is a link and a file", []string{`m.link("~/.a", "base/a");`, `m.text("~/.a", "a");`}, "base/rig.ts:5: file ~/.a: is also a link at base/rig.ts:4"},
 		{"two parts with different formats", []string{`m.json("~/.a", { a: 1 });`, `m.text("~/.a", "a");`}, "base/rig.ts:5: file ~/.a: is text here and json at base/rig.ts:4"},

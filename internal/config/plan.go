@@ -313,7 +313,7 @@ func inRepo(repo, path string) bool {
 // checkCalls checks what spans two calls of a profile, and the paths each call names.
 func checkCalls(files tree, profile Profile, list *Errors) {
 	repo := files.repo
-	seen := seenCalls{links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}}
+	seen := seenCalls{links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}, undos: map[undoKey]Call{}}
 	for _, c := range profile.Calls {
 		problem := func(format string, args ...any) { at(repo, list, c.At, c.What()+": "+format, args...) }
 		if (c.Kind == LinkCall || c.Kind == FileCall) && !targetIsSafe(c, profile.OS, problem) {
@@ -374,11 +374,19 @@ func touchesOwnFolder(target string, os OS) (how, folder string) {
 	return "", ""
 }
 
-// seenCalls are the links, file parts and steps of a profile so far, by target and by name.
+// seenCalls are the links, file parts and steps of a profile so far, by target and by name, and
+// the steps with an undo by that undo.
 type seenCalls struct {
 	links map[string]Call
 	parts map[string][]Call
 	steps map[string]Call
+	undos map[undoKey]Call
+}
+
+// undoKey is a step's undo with its env as declared, which two steps of a profile never share.
+type undoKey struct {
+	undo Action
+	env  string
 }
 
 // check reports what c clashes with among the calls before it, and remembers it.
@@ -424,6 +432,17 @@ func (s seenCalls) checkStep(repo string, c Call, problem func(format string, ar
 		problem("is also declared at %s; give each step a name of its own", earlier.At.Short())
 	}
 	s.steps[c.Name] = c
+	if c.Undo != nil {
+		var env strings.Builder
+		for _, name := range slices.Sorted(maps.Keys(c.Env)) {
+			fmt.Fprintf(&env, "%q=%s;", name, c.Env[name].canonical())
+		}
+		key := undoKey{undo: *c.Undo, env: env.String()}
+		if earlier, ok := s.undos[key]; ok {
+			problem("has the same undo as step %s at %s, so removing one would undo what the other installed; give each its own undo", earlier.Name, earlier.At.Short())
+		}
+		s.undos[key] = c
+	}
 	for _, action := range []Action{c.Check, c.Run} {
 		if (action.Kind == Script || action.Kind == Unchanged) && !inRepo(repo, action.Arg) {
 			problem("%s(): %s is outside the repo", action.Kind, action.Arg)

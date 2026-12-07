@@ -138,6 +138,8 @@ type run struct {
 	planned bool
 	// installed are the steps whose undo apply may run, as this run leaves them.
 	installed []state.InstalledStep
+	// undoWaiting names the released steps whose undo an unattended run left for apply run by hand.
+	undoWaiting []string
 	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run, and an
 	// empty one for a step whose undo succeeded, whose hash goes.
 	unchanged map[string]string
@@ -170,7 +172,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	result := &state.ApplyResult{
 		StartedAt: started, At: env.Now(), Unattended: opts.Unattended, Head: r.head, Repo: checkout, Changes: r.changes,
-		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay,
+		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay, UndoWaiting: r.undoWaiting,
 	}
 	if err != nil {
 		result.Error = err.Error()
@@ -179,17 +181,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		st.Apply = result
 		if r.planned {
 			st.Links = r.records()
-			st.Installed = r.installed
-		}
-		for name, hash := range r.unchanged {
-			if hash == "" {
-				delete(st.Unchanged, name)
-				continue
-			}
-			if st.Unchanged == nil {
-				st.Unchanged = map[string]string{}
-			}
-			st.Unchanged[name] = hash
+			r.putSteps(st)
 		}
 		if r.layout != nil {
 			st.Skills = r.layout

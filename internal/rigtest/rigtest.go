@@ -66,7 +66,7 @@ type Step struct {
 	Check     string
 	Unchanged string
 	Undo      string
-	Env       map[string]string
+	Env       map[string]any
 	When      *Cond
 }
 
@@ -336,8 +336,8 @@ func (b *builder) module(m Module) {
 			var envPlan ordered
 			var envSource []string
 			for _, name := range slices.Sorted(maps.Keys(s.Env)) {
-				envPlan = append(envPlan, pair{name, s.Env[name]})
-				envSource = append(envSource, name+": "+js(s.Env[name]))
+				envPlan = append(envPlan, pair{name, encode(s.Env[name])})
+				envSource = append(envSource, name+": "+source(s.Env[name]))
 			}
 			plan = append(plan, pair{"env", envPlan})
 			env = "env: { " + strings.Join(envSource, ", ") + " }, "

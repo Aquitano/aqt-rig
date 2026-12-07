@@ -1007,9 +1007,17 @@ func Test_s61_step_undone(t *testing.T) {
 		t.Fatal("a step with an undo installs on every machine")
 	}
 	pc.declareSteps("feat: no tool")
-	mac.sync()
-	if mac.hasTool() || !mac.printed("tool: undone, since the line that set it is gone") || len(mac.state().Installed) > 0 {
-		t.Errorf("a committed removal on one machine reaches the others through sync, and undoes what aqt-rig installed there:\n%s", strings.Join(mac.lines, "\n"))
+	first := mac.sync()
+	waits := first.Apply != nil && slices.Equal(first.Apply.UndoWaiting, []string{"tool"}) && len(first.Apply.Failed) == 0
+	if !mac.hasTool() || !waits || !mac.printed("tool: undo waits for aqt-rig apply run by hand, since the line that set it is gone") || len(mac.state().Installed) != 1 {
+		t.Errorf("a committed removal reaches the others through sync, where the undo waits for apply run by hand: %+v\n%s", first.Apply, strings.Join(mac.lines, "\n"))
+	}
+	if again := mac.sync(); again.Apply != nil {
+		t.Errorf("a waiting undo does not make sync apply again: %+v", again.Apply)
+	}
+	mac.apply()
+	if mac.hasTool() || !mac.printed("tool: undone, since the line that set it is gone") || len(mac.state().Installed) > 0 || len(mac.state().Apply.UndoWaiting) > 0 {
+		t.Errorf("apply run by hand undoes what aqt-rig installed there:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }
 
@@ -1033,13 +1041,38 @@ func Test_s63_undo_fails(t *testing.T) {
 	mac.sync()
 	mac.writeHome("UNDO_FAILS", "x")
 	pc.declareSteps("feat: no tool")
-	if first := mac.sync(); first.Apply == nil || !slices.Equal(first.Apply.Failed, []string{"tool"}) || !mac.hasTool() || len(mac.state().Installed) != 1 {
-		t.Errorf("a failed undo fails the run and keeps its record: %+v\n%s", first.Apply, strings.Join(mac.lines, "\n"))
+	mac.sync()
+	mac.apply()
+	if last := mac.state().Apply; !slices.Equal(last.Failed, []string{"tool"}) || !mac.hasTool() || len(mac.state().Installed) != 1 {
+		t.Errorf("a failed undo fails the run and keeps its record: %+v\n%s", last, strings.Join(mac.lines, "\n"))
 	}
 	if err := os.Remove(mac.homeFile("UNDO_FAILS")); err != nil {
 		t.Fatal(err)
 	}
-	if second := mac.sync(); second.Apply == nil || mac.hasTool() || len(mac.state().Installed) > 0 {
-		t.Errorf("the next run tries it again, though nothing new arrived: %+v\n%s", second.Apply, strings.Join(mac.lines, "\n"))
+	if again := mac.sync(); again.Apply == nil || !mac.hasTool() || !slices.Equal(again.Apply.UndoWaiting, []string{"tool"}) {
+		t.Errorf("sync applies again since the last apply failed, and the undo still waits for apply run by hand: %+v\n%s", again.Apply, strings.Join(mac.lines, "\n"))
+	}
+	mac.apply()
+	if mac.hasTool() || len(mac.state().Installed) > 0 {
+		t.Errorf("the next apply run by hand tries it again, though nothing new arrived:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s64_step_renamed(t *testing.T) {
+	w := toolWorld(t)
+	pc, mac := w.pc, w.mac
+	pc.sync()
+	mac.sync()
+	renamed := undoTool
+	renamed.Name = "tool2"
+	pc.declareSteps("refactor: rename tool", renamed)
+	result := mac.sync()
+	installed := mac.state().Installed
+	if !mac.hasTool() || result.Apply == nil || len(result.Apply.UndoWaiting) > 0 || len(installed) != 1 || installed[0].Name != "tool2" || !mac.printed("tool: now step tool2, kept installed") {
+		t.Errorf("a renamed step keeps the record of what it installed, and no undo waits: %+v, %+v\n%s", result.Apply, installed, strings.Join(mac.lines, "\n"))
+	}
+	mac.apply()
+	if !mac.hasTool() || mac.printed("undone") {
+		t.Errorf("apply run by hand undoes nothing for it:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }

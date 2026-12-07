@@ -132,7 +132,7 @@ def setup(name: str) -> dict[str, Machine]:
 
 
 def declare(machine: Machine, settings: dict = SETTINGS, gitconfig: str = GITCONFIG, when: dict | None = None, age: int = QUIET * 2, steps: dict | None = None, links: dict | None = None, more: dict | None = None, synced: list | None = None, tools: list | None = None) -> None:
-    """synced lists the sources of links marked sync: true; tools the steps that install a file of that name in the home folder and have an undo."""
+    """synced lists the sources of links marked sync: true; tools the steps that install a file in the home folder and have an undo, each as name, or name=file for a step that installs a file of another name."""
     files = {"settings.json": json.dumps(settings, indent=1), "gitconfig": gitconfig, **{target: json.dumps(doc) for target, doc in (more or {}).items()}}
     machine.write(DECLARED, json.dumps({"files": files, "when": when or {}, "steps": steps or {}, "links": links or {}, "synced": synced or [], "tools": tools or []}, indent=1), age=age)
 
@@ -288,8 +288,16 @@ def builds(repo: Path) -> bool:
     return (repo / SOURCE).exists()
 
 
+def tool_name(spec: str) -> str:
+    return spec.split("=")[0]
+
+
+def tool_file(spec: str) -> str:
+    return spec.split("=")[-1]
+
+
 def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> dict:
-    report: dict = {"generated": {}, "failed": [], "waiting": [], "undone": []}
+    report: dict = {"generated": {}, "failed": [], "waiting": [], "undone": [], "undo_waiting": []}
     bases = dict(machine.state.get("bases", {}))
     records = dict(machine.state.get("records", {}))
     # The record of the file itself: a file written key by key that was absent before aqt-rig first wrote it.
@@ -406,19 +414,31 @@ def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> 
     installed = list(machine.state.get("installed", []))
     if not drafts:
         tools = declared.get("tools", [])
+        names = {tool_name(t) for t in tools}
+        # S. A record whose name is gone is the step it was renamed to: the one declared step of another name and no record that installs the same thing, when no other such record matches that step. Nothing runs for it.
+        orphans = [t for t in installed if tool_name(t) not in names]
+        free = [t for t in tools if tool_name(t) not in {tool_name(i) for i in installed}]
+        for old in orphans:
+            matches = [t for t in free if tool_file(t) == tool_file(old)]
+            if len(matches) == 1 and [o for o in orphans if tool_file(o) == tool_file(matches[0])] == [old]:
+                installed[installed.index(old)] = matches[0]
         # S. A step that aqt-rig ran and that the plan no longer declares is undone, latest first, before the calls; a failed undo keeps its record for the next run.
-        for name in reversed([n for n in installed if n not in tools]):
-            if (machine.home / "UNDO_FAILS").exists():
-                report["failed"].append(f"undo {name}")
+        # An unattended run undoes nothing: an uninstall cannot be reversed, so it waits with its record for apply run by hand, and sync does not apply again for it.
+        for spec in reversed([t for t in installed if tool_name(t) not in names]):
+            if unattended:
+                report["undo_waiting"].append(tool_name(spec))
                 continue
-            (machine.home / name).unlink(missing_ok=True)
-            installed.remove(name)
-            report["undone"].append(name)
-        for name in tools:
+            if (machine.home / "UNDO_FAILS").exists():
+                report["failed"].append(f"undo {tool_name(spec)}")
+                continue
+            (machine.home / tool_file(spec)).unlink(missing_ok=True)
+            installed.remove(spec)
+            report["undone"].append(tool_name(spec))
+        for spec in tools:
             # S. Only a step whose run aqt-rig ran is recorded: what was there before is the owner's, and is never undone.
-            if not (machine.home / name).exists():
-                (machine.home / name).write_text("installed\n")
-                installed.append(name)
+            if not (machine.home / tool_file(spec)).exists():
+                (machine.home / tool_file(spec)).write_text("installed\n")
+                installed = [t for t in installed if tool_name(t) != tool_name(spec)] + [spec]
     links = sorted(p.name for p in (machine.repo / SCOPE).iterdir() if p.is_dir()) if (machine.repo / SCOPE).is_dir() else []
     if (machine.home / "FAIL_STEP").exists():
         report["failed"].append("step")
@@ -1370,7 +1390,10 @@ def s61_step_undone():
     check("61 step undone", "a step with an undo installs on every machine", (pc.home / "tool").exists() and (mac.home / "tool").exists())
     remove_tool(pc)
     result = sync(mac)
-    check("61 step undone", "a committed removal on one machine reaches the others through sync, and undoes what aqt-rig installed there", not (mac.home / "tool").exists() and result["applied"]["undone"] == ["tool"] and not mac.state["installed"])
+    check("61 step undone", "a committed removal reaches the others through sync, where the undo waits for apply run by hand", (mac.home / "tool").exists() and result["applied"]["undo_waiting"] == ["tool"] and mac.state["installed"] == ["tool"])
+    check("61 step undone", "a waiting undo does not make sync apply again", sync(mac)["applied"] is None)
+    report = apply(mac)
+    check("61 step undone", "apply run by hand undoes what aqt-rig installed there", not (mac.home / "tool").exists() and report["undone"] == ["tool"] and not mac.state["installed"])
 
 
 def s62_step_found_in_place():
@@ -1391,14 +1414,31 @@ def s63_undo_fails():
     sync(mac)
     (mac.home / "UNDO_FAILS").write_text("x")
     remove_tool(pc)
-    first = sync(mac)
-    check("63 undo fails", "a failed undo fails the run and keeps its record", (mac.home / "tool").exists() and first["applied"]["failed"] == ["undo tool"] and mac.state["installed"] == ["tool"])
+    sync(mac)
+    first = apply(mac)
+    check("63 undo fails", "a failed undo fails the run and keeps its record", (mac.home / "tool").exists() and first["failed"] == ["undo tool"] and mac.state["installed"] == ["tool"])
     (mac.home / "UNDO_FAILS").unlink()
-    second = sync(mac)
-    check("63 undo fails", "the next run tries it again, though nothing new arrived", second["applied"] is not None and not (mac.home / "tool").exists() and not mac.state["installed"])
+    again = sync(mac)
+    check("63 undo fails", "sync applies again since the last apply failed, and the undo still waits for apply run by hand", again["applied"] is not None and again["applied"]["undo_waiting"] == ["tool"] and (mac.home / "tool").exists())
+    apply(mac)
+    check("63 undo fails", "the next apply run by hand tries it again, though nothing new arrived", not (mac.home / "tool").exists() and not mac.state["installed"])
 
 
-SCENARIOS += [s61_step_undone, s62_step_found_in_place, s63_undo_fails]
+def s64_step_renamed():
+    m = tool_world("s64")
+    pc, mac = m["pc"], m["mac"]
+    sync(pc)
+    sync(mac)
+    declare(pc, tools=["tool2=tool"])
+    manual_commit(pc, "refactor: rename tool")
+    git(pc.repo, "push", "-q", "origin", "main")
+    result = sync(mac)
+    check("64 step renamed", "a renamed step keeps the record of what it installed, and no undo waits", (mac.home / "tool").exists() and result["applied"]["undo_waiting"] == [] and mac.state["installed"] == ["tool2=tool"])
+    report = apply(mac)
+    check("64 step renamed", "apply run by hand undoes nothing for it", (mac.home / "tool").exists() and report["undone"] == [])
+
+
+SCENARIOS += [s61_step_undone, s62_step_found_in_place, s63_undo_fails, s64_step_renamed]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]
