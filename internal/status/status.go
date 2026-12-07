@@ -4,9 +4,11 @@ package status
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
@@ -657,12 +659,16 @@ func collectExtensions(installed *state.Extensions, off bool) Extensions {
 	return e
 }
 
-// TimerOf is the timer part of the status, as scheduler says it.
+// TimerOf is the timer part of the status, as scheduler says it. A scheduler whose program is not
+// on the tool path, such as systemctl in a container, is no scheduler to ask.
 func TimerOf(ctx context.Context, scheduler Scheduler) Timer {
 	if scheduler == nil {
 		return Timer{State: TimerUnknown}
 	}
 	s, err := scheduler.State(ctx)
+	if errors.Is(err, command.ErrNotFound) {
+		return Timer{State: TimerUnknown}
+	}
 	timer := Timer{State: s, Linger: scheduler.Linger()}
 	if err != nil {
 		timer.State, timer.Error = TimerUnknown, err.Error()
