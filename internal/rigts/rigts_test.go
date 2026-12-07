@@ -289,6 +289,25 @@ func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
 	}
 }
 
+// A hook reads and reports; what it changes in the objects rig() took does not reach the plan.
+func TestAHookCannotChangeTheSkillsOrTheDefaults(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", `import { plugin, profile, rig } from "aqt-rig";
+const skills: { agents: { [name: string]: object } } = { agents: {} };
+const defaults: { linux?: "lin" } = {};
+const x = plugin({ name: "x", link() { skills.agents.late = {}; defaults.linux = "lin"; } });
+export default rig({ plugins: [x], profiles: { lin: profile("linux", (m) => { m.link("~/.a", "base/a"); }) }, default: defaults, skills });
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skills, err := config.LoadSkills(root); err != nil || len(skills.Agents) != 0 {
+		t.Errorf("LoadSkills = %+v, %v; want no agent", skills.Agents, err)
+	}
+	if profiles, err := config.LoadProfiles(root); err != nil || len(profiles.Default) != 0 {
+		t.Errorf("LoadProfiles = %v, %v; want no default", profiles.Default, err)
+	}
+}
+
 // The call spells its target another way than apply writes it.
 func TestAHookGetsATargetAsApplyWritesIt(t *testing.T) {
 	root, _, _, err := build(t, "", "", "rig.ts", pluginRig(`const x = plugin({

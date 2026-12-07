@@ -762,6 +762,9 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   for (const key of Object.keys(spec)) {
     if (key !== "profiles" && key !== "default" && key !== "skills" && key !== "plugins") fail(`rig() takes profiles, default, skills and plugins, not ${key}`);
   }
+  // Taken now, so that no hook and no code that runs later can change them.
+  const defaults = encode(spec.default ?? {}, "rig(): default", false);
+  const skills = spec.skills ? encode(spec.skills, "rig(): skills", false) : undefined;
   // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
   // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {
@@ -782,8 +785,8 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
       }
       profiles[name] = { os: made.os, at: made.at, calls: recorder.calls, ...(problems.length > 0 && { problems }) };
     }
-    const result: { [key: string]: Encoded } = { profiles, default: (spec.default ?? {}) as Encoded };
-    if (spec.skills) result.skills = spec.skills as unknown as Encoded;
+    const result: { [key: string]: Encoded } = { profiles, default: defaults };
+    if (skills !== undefined) result.skills = skills;
     return () => {
       if (late) fail(late);
       return result;
