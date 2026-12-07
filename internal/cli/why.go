@@ -134,7 +134,7 @@ func declaring(plan config.Plan, home, path string) []config.Call {
 			if (c.Check.Kind == config.IsLink || c.Check.Kind == config.Exists) && same(c.Check.Arg) {
 				calls = append(calls, c)
 			}
-		case config.CleanCall:
+		case config.CleanCall, config.JobCall:
 		}
 	}
 	return calls
@@ -165,7 +165,7 @@ func describeCall(c config.Call, known config.Known) whyCall {
 		for _, leaf := range c.Doc.Leaves() {
 			call.Leaves = append(call.Leaves, describeLeaf(leaf, known)...)
 		}
-	case config.StepCall, config.CleanCall:
+	case config.StepCall, config.CleanCall, config.JobCall:
 	}
 	return call
 }

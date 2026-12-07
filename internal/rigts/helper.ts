@@ -69,6 +69,20 @@ export interface Step<O extends OS> {
 
 type ShellOf<O extends OS> = O extends "windows" ? "sh" | "pwsh" : "sh";
 
+/** A duration such as 30m or 2h. */
+export type Duration = `${number}${"s" | "m" | "h"}`;
+
+/** A command the timer runs on its own schedule, apart from apply. */
+export interface Job<O extends OS> {
+  /** Public values of the machine its command gets in its environment, as a step's env. */
+  readonly env?: { readonly [name: string]: Val<string | number | boolean> };
+  readonly run: Command<ShellOf<O>>;
+  /** The job is due once its last start on this machine is at least this long ago, or it never ran here. */
+  readonly every: "hourly" | "daily" | "weekly";
+  /** How long one run may take, with every process it starts. 1h when left out. */
+  readonly limit?: Duration;
+}
+
 /** What a file aqt-rig writes may hold: literals, and values of the machine. */
 export type DocValue =
   | Val<string>
@@ -149,6 +163,8 @@ interface Common<O extends OS> {
   text(target: HomePath, content: Val<string> | Secret<string>): void;
   /** Runs a command when its check fails. A name is used once in a profile. */
   step(name: string, step: Step<O>): void;
+  /** Runs a command from the timer whenever it is due, one job after another. A name is used once in a profile. */
+  job(name: string, job: Job<O>): void;
   /** Makes the calls of `body` hold only on a machine where `condition` does. Decided at apply. */
   when(condition: Condition, body: () => void): void;
 }
@@ -526,6 +542,24 @@ function machine(recorder: Recorder): Machine {
         check: checkOf(step.check, `${where}: check`, recorder.os),
         run,
         ...(undo && { undo }),
+      });
+    },
+    job(name: unknown, job: { env?: unknown; run?: unknown; every?: unknown; limit?: unknown }) {
+      const where = `m.job(${JSON.stringify(name)})`;
+      for (const key of typeof job === "object" && job !== null ? Object.keys(job) : []) {
+        if (key !== "env" && key !== "run" && key !== "every" && key !== "limit") fail(`${where} takes env, run, every and limit, not ${key}`);
+      }
+      const run = checkOf(job?.run, `${where}: run`, recorder.os);
+      if ("isLink" in run || "exists" in run || "onPath" in run || "unchanged" in run) fail(`${where}: run takes a command, not a check`);
+      if (job.every !== "hourly" && job.every !== "daily" && job.every !== "weekly") fail(`${where}: every is hourly, daily or weekly`);
+      if (job.limit !== undefined && typeof job.limit !== "string") fail(`${where}: limit is a duration such as 30m or 2h`);
+      record(recorder, `job:${text(name, "m.job()")}`, {
+        kind: "job",
+        name: name as string,
+        ...(job.env !== undefined && { env: envOf(job.env, where) }),
+        run,
+        every: job.every,
+        ...(job.limit !== undefined && { limit: job.limit }),
       });
     },
     when(condition: unknown, body: unknown) {

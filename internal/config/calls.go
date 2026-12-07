@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/doc"
 )
@@ -19,7 +20,11 @@ const (
 	FileCall  CallKind = "file"
 	StepCall  CallKind = "step"
 	CleanCall CallKind = "clean"
+	JobCall   CallKind = "job"
 )
+
+// DefaultJobLimit is how long a job may run when it names no limit.
+const DefaultJobLimit = time.Hour
 
 // FileFormat is how a file's parts combine and how aqt-rig writes it.
 type FileFormat string
@@ -162,6 +167,11 @@ type Call struct {
 	Undo  *Action
 
 	Folders []string
+
+	// Every and Limit belong to a job, which also has a Name, an Env and a Run. Limit bounds the
+	// whole process tree of one run.
+	Every Period
+	Limit time.Duration
 }
 
 // What names the call as its problems and output do: link ~/.x, file ~/.x, step git.
@@ -171,6 +181,8 @@ func (c Call) What() string {
 		return string(c.Kind) + " " + c.Target
 	case StepCall:
 		return "step " + c.Name
+	case JobCall:
+		return "job " + c.Name
 	case CleanCall:
 		return "clean " + strings.Join(c.Folders, ", ")
 	}
@@ -207,6 +219,8 @@ type rawCall struct {
 	Run     json.RawMessage            `json:"run"`
 	Undo    json.RawMessage            `json:"undo"`
 	Folders []string                   `json:"folders"`
+	Every   Period                     `json:"every"`
+	Limit   string                     `json:"limit"`
 }
 
 func (raw rawCall) call() (Call, error) {
@@ -230,9 +244,11 @@ func (raw rawCall) call() (Call, error) {
 		c.Doc, err = ParseValue(raw.Doc)
 	case StepCall:
 		err = c.parseStep(raw)
+	case JobCall:
+		err = c.parseJob(raw)
 	case LinkCall, CleanCall:
 	default:
-		return c, fmt.Errorf("%s: kind %q is none of link, file, step, clean", c.ID, c.Kind)
+		return c, fmt.Errorf("%s: kind %q is none of link, file, step, clean, job", c.ID, c.Kind)
 	}
 	if err != nil {
 		return c, fmt.Errorf("%s: %w", c.ID, err)
@@ -294,6 +310,35 @@ func (c *Call) parseStep(raw rawCall) error {
 			return err
 		}
 	}
+	return c.parseEnv(raw)
+}
+
+// parseJob reads a job: a command like a step's run, how often it is due and how long it may run.
+func (c *Call) parseJob(raw rawCall) error {
+	var err error
+	if c.Run, err = parseAction(raw.Run); err != nil {
+		return err
+	}
+	switch c.Run.Kind {
+	case Shell, Pwsh, Script, Installer:
+	case IsLink, Exists, OnPath, Unchanged:
+		return fmt.Errorf("run takes a command, not %s()", c.Run.Kind)
+	}
+	c.Every = raw.Every
+	if c.Every.Duration() == 0 {
+		return fmt.Errorf("every: %q is none of %s, %s, %s", raw.Every, Hourly, Daily, Weekly)
+	}
+	c.Limit = DefaultJobLimit
+	if raw.Limit != "" {
+		if c.Limit, err = time.ParseDuration(raw.Limit); err != nil || c.Limit <= 0 {
+			return fmt.Errorf("limit: %q is no duration such as 30m or 2h", raw.Limit)
+		}
+	}
+	return c.parseEnv(raw)
+}
+
+func (c *Call) parseEnv(raw rawCall) error {
+	var err error
 	for name, rawValue := range raw.Env {
 		if c.Env == nil {
 			c.Env = map[string]Value{}

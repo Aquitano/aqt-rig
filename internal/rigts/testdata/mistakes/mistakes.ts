@@ -93,6 +93,14 @@ export function steps() {
   mac.step("icons", { check: onPath("pwsh"), run: pwsh`Install-PSResource Terminal-Icons` });
   // @ts-expect-error as a check too
   lin.step("icons", { check: pwsh`exit 0`, run: shell`true` });
+  // @ts-expect-error a job is due hourly, daily or weekly
+  any.job("backup", { run: shell`true`, every: "monthly" });
+  // @ts-expect-error a job's limit is a duration
+  any.job("backup", { run: shell`true`, every: "daily", limit: "two hours" });
+  // @ts-expect-error a job runs a command, not a check
+  any.job("backup", { run: onPath("restic"), every: "daily" });
+  // @ts-expect-error PowerShell runs on Windows only, in a job too
+  lin.job("backup", { run: pwsh`exit 0`, every: "daily" });
   // @ts-expect-error a script is a file of the repo
   any.step("tools", { check: isLink("~/.x"), run: script("base/instal.sh") });
   // @ts-expect-error an installer comes over HTTPS

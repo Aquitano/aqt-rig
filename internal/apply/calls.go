@@ -218,6 +218,7 @@ func (r *run) runCalls(files []generated.File) error {
 			r.stepCall(c, v)
 		case config.CleanCall:
 			r.cleanCall(c, v)
+		case config.JobCall:
 		}
 	}
 	return nil

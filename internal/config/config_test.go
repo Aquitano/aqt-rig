@@ -239,7 +239,7 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: os: bsd is none of linux, mac, windows"},
 		{name: "a call of no kind", file: "rig.ts", change: func(plan map[string]any) {
 			profileOf(plan, "dev")["calls"] = []any{map[string]any{"id": "x", "kind": "copy"}}
-		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: x: kind \"copy\" is none of link, file, step, clean"},
+		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: x: kind \"copy\" is none of link, file, step, clean, job"},
 		{name: "default names a missing profile", file: "rig.ts", change: func(plan map[string]any) {
 			plan["default"].(map[string]any)["mac"] = "work"
 		}, profile: "dev", os: config.Linux, line: 15, message: "default: mac: no profile is called work"},

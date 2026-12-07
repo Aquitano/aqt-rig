@@ -48,16 +48,20 @@ type UpgradeSettings struct {
 	Managers []Manager
 }
 
-// Period is how long an upgrade stays current before the timer's sync runs the next one.
+// Period is how long an upgrade or a job stays current before the timer runs the next one.
+// Hourly is for jobs only.
 type Period string
 
 const (
+	Hourly Period = "hourly"
 	Daily  Period = "daily"
 	Weekly Period = "weekly"
 )
 
 func (p Period) Duration() time.Duration {
 	switch p {
+	case Hourly:
+		return time.Hour
 	case Daily:
 		return 24 * time.Hour
 	case Weekly:

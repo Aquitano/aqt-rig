@@ -102,6 +102,32 @@ func TestBuildGivesAPlanThatLoads(t *testing.T) {
 	}
 }
 
+func TestAJobReachesThePlanAndItsNameIsUsedOnce(t *testing.T) {
+	job := "  m.job(\"backup\", { env: { WHO: m.user }, run: shell`restic backup ~`, every: \"daily\", limit: \"2h\" });\n"
+	rigTS := func(jobs string) string {
+		return "import { profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n" + jobs + "}) } });\n"
+	}
+	root, _, _, err := build(t, "", "", "rig.ts", rigTS(job))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "lin", config.Linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := plan.Of(config.JobCall)
+	if len(jobs) != 1 || jobs[0].Name != "backup" || jobs[0].Run.Arg != "restic backup ~" || jobs[0].Every != config.Daily || jobs[0].Limit != 2*time.Hour || len(jobs[0].Env) != 1 {
+		t.Errorf("jobs = %+v", jobs)
+	}
+	root, _, _, err = build(t, "", "", "rig.ts", rigTS(job+job))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "rig.ts:4: job backup: is also declared at rig.ts:3; give each job a name of its own") {
+		t.Errorf("a name used twice: %v", err)
+	}
+}
+
 func TestBuildRefuses(t *testing.T) {
 	for _, c := range []struct {
 		name, body, leak, want string
@@ -172,6 +198,9 @@ func TestBuildRefuses(t *testing.T) {
 		}},
 		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check, run and undo, not after at rig.ts:3:", extra: []string{
 			"rig.ts", "import { onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { after: [\"links\"], check: onPath(\"x\"), run: shell`true` } as never);\n}) } });\n",
+		}},
+		{name: "a key a job does not take", want: "aqt-rig: m.job(\"j\") takes env, run, every and limit, not check at rig.ts:3:", extra: []string{
+			"rig.ts", "import { onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.job(\"j\", { check: onPath(\"x\"), run: shell`true`, every: \"daily\" } as never);\n}) } });\n",
 		}},
 		{name: "an undo that is a script", want: "aqt-rig: m.step(\"s\"): undo takes shell`...` or pwsh`...`, whose text aqt-rig keeps on the machine, not script() at rig.ts:3:", extra: []string{
 			"rig.ts", "import { onPath, profile, rig, script, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: script(\"rig.ts\") as never });\n}) } });\n",

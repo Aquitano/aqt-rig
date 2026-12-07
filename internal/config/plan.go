@@ -285,7 +285,7 @@ func checkSources(files tree, profile Profile, list *Errors) {
 		switch c.Kind {
 		case LinkCall:
 			sources = append(sources, source{"", c.Source})
-		case StepCall:
+		case StepCall, JobCall:
 			for _, action := range []Action{c.Check, c.Run} {
 				if action.Kind == Script || action.Kind == Unchanged {
 					sources = append(sources, source{string(action.Kind) + "(): ", action.Arg})
@@ -310,7 +310,7 @@ func inRepo(repo, path string) bool {
 // checkCalls checks what spans two calls of a profile, and the paths each call names.
 func checkCalls(files tree, profile Profile, list *Errors) {
 	repo := files.repo
-	seen := seenCalls{links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}}
+	seen := seenCalls{links: map[string]Call{}, parts: map[string][]Call{}, steps: map[string]Call{}, jobs: map[string]Call{}}
 	for _, c := range profile.Calls {
 		problem := func(format string, args ...any) { at(repo, list, c.At, c.What()+": "+format, args...) }
 		if (c.Kind == LinkCall || c.Kind == FileCall) && !targetIsSafe(c, problem) {
@@ -339,11 +339,12 @@ func targetIsSafe(c Call, problem func(format string, args ...any)) bool {
 	return false
 }
 
-// seenCalls are the links, file parts and steps of a profile so far, by target and by name.
+// seenCalls are the links, file parts, steps and jobs of a profile so far, by target and by name.
 type seenCalls struct {
 	links map[string]Call
 	parts map[string][]Call
 	steps map[string]Call
+	jobs  map[string]Call
 }
 
 // check reports what c clashes with among the calls before it, and remembers it.
@@ -365,7 +366,9 @@ func (s seenCalls) check(repo string, c Call, problem func(format string, args .
 		}
 		s.parts[c.Target] = append(s.parts[c.Target], c)
 	case StepCall:
-		s.checkStep(repo, c, problem)
+		s.checkRunnable(repo, c, s.steps, problem)
+	case JobCall:
+		s.checkRunnable(repo, c, s.jobs, problem)
 	case CleanCall:
 	}
 }
@@ -384,11 +387,13 @@ func (s seenCalls) checkLink(repo string, c Call, problem func(format string, ar
 	s.links[c.Target] = c
 }
 
-func (s seenCalls) checkStep(repo string, c Call, problem func(format string, args ...any)) {
-	if earlier, ok := s.steps[c.Name]; ok {
-		problem("is also declared at %s; give each step a name of its own", earlier.At.Short())
+// checkRunnable checks a step or a job: its name against the earlier ones of its kind, the repo
+// paths its commands name, and its env.
+func (s seenCalls) checkRunnable(repo string, c Call, seen map[string]Call, problem func(format string, args ...any)) {
+	if earlier, ok := seen[c.Name]; ok {
+		problem("is also declared at %s; give each %s a name of its own", earlier.At.Short(), c.Kind)
 	}
-	s.steps[c.Name] = c
+	seen[c.Name] = c
 	for _, action := range []Action{c.Check, c.Run} {
 		if (action.Kind == Script || action.Kind == Unchanged) && !inRepo(repo, action.Arg) {
 			problem("%s(): %s is outside the repo", action.Kind, action.Arg)
