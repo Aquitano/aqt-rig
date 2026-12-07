@@ -9,9 +9,6 @@ type Kind[V any] interface {
 	Equal(a, b V) bool
 	// Nothing is the value of an address that holds nothing.
 	Nothing() V
-	// Orphan says whether a value is replaced without a question, as if nothing were there: a
-	// dead link, or a link into the repo.
-	Orphan(live V) bool
 }
 
 // Record is what aqt-rig remembers of an address: what it held before aqt-rig first changed it,
@@ -139,40 +136,24 @@ type Decision[V any] struct {
 	Drop    bool
 }
 
-// rules are the safety rules of the model. Every run keeps them all; the tests switch one off at
-// a time to show a scenario then fails.
-type rules struct {
-	beforeFirst, keepChanged, reclaim, pending bool
-}
-
-var safe = rules{beforeFirst: true, keepChanged: true, reclaim: true, pending: true}
-
 // Decide is the one rule: what to do at one address, from its record (nil for none), the value it
 // holds, what the plan wants and what the owner agreed to.
 func Decide[V any](kind Kind[V], record *Record[V], live V, want Want[V], consent Consent) Decision[V] {
-	return decide(safe, kind, record, live, want, consent)
-}
-
-func decide[V any](r rules, kind Kind[V], record *Record[V], live V, want Want[V], consent Consent) Decision[V] {
-	record = settle(r, kind, record, live)
+	record = settle(kind, record, live)
 	switch want.state {
 	case waiting:
 		return Decision[V]{Outcome: Waiting}
 	case declared:
-		return declare(r, kind, record, live, want.value, consent)
+		return declare(kind, record, live, want.value, consent)
 	case released:
 	}
-	return release(r, kind, record, live)
+	return release(kind, record, live)
 }
 
-func declare[V any](r rules, kind Kind[V], record *Record[V], live, want V, consent Consent) Decision[V] {
+func declare[V any](kind Kind[V], record *Record[V], live, want V, consent Consent) Decision[V] {
 	if kind.Equal(live, want) {
 		if record == nil {
-			before := live
-			if kind.Orphan(live) {
-				before = kind.Nothing()
-			}
-			return Decision[V]{Outcome: FoundAsDeclared, Claim: &Record[V]{Before: before, Base: live}}
+			return Decision[V]{Outcome: FoundAsDeclared, Claim: &Record[V]{Before: live, Base: live}}
 		}
 		return Decision[V]{Outcome: Settled, Base: want, Rebase: true}
 	}
@@ -185,7 +166,7 @@ func declare[V any](r rules, kind Kind[V], record *Record[V], live, want V, cons
 	}
 	// A record aqt-rig changed nothing under takes the value found as its before at its first
 	// write, since that value is what was there before aqt-rig.
-	untouched := r.reclaim && !consent.Gone && kind.Equal(record.Before, record.Base)
+	untouched := !consent.Gone && kind.Equal(record.Before, record.Base)
 	if untouched {
 		write.Claim = &Record[V]{Before: live, Base: live}
 	}
@@ -206,12 +187,12 @@ func declare[V any](r rules, kind Kind[V], record *Record[V], live, want V, cons
 
 // settle reads a record whose address holds the value a cut-off run was about to write as if
 // that write had been based, and drops a pending value the address does not hold.
-func settle[V any](r rules, kind Kind[V], record *Record[V], live V) *Record[V] {
+func settle[V any](kind Kind[V], record *Record[V], live V) *Record[V] {
 	if record == nil || record.Pending == nil {
 		return record
 	}
 	settled := Record[V]{Before: record.Before, Base: record.Base}
-	if r.pending && kind.Equal(live, *record.Pending) {
+	if kind.Equal(live, *record.Pending) {
 		settled.Base = *record.Pending
 	}
 	return &settled
@@ -220,7 +201,7 @@ func settle[V any](r rules, kind Kind[V], record *Record[V], live V) *Record[V] 
 // unrecorded is a declared address aqt-rig has no record of, holding another value than wanted.
 func unrecorded[V any](kind Kind[V], live V, consent Consent, write Decision[V]) Decision[V] {
 	switch {
-	case kind.Equal(live, kind.Nothing()) || kind.Orphan(live):
+	case kind.Equal(live, kind.Nothing()):
 		write.Claim = &Record[V]{Before: kind.Nothing(), Base: live}
 	case consent.Yes || consent.Overwrite:
 		write.Claim = &Record[V]{Before: live, Base: live}
@@ -230,7 +211,7 @@ func unrecorded[V any](kind Kind[V], live V, consent Consent, write Decision[V])
 	return write
 }
 
-func release[V any](r rules, kind Kind[V], record *Record[V], live V) Decision[V] {
+func release[V any](kind Kind[V], record *Record[V], live V) Decision[V] {
 	if record == nil {
 		return Decision[V]{Outcome: Settled}
 	}
@@ -241,13 +222,10 @@ func release[V any](r rules, kind Kind[V], record *Record[V], live V) Decision[V
 		return Decision[V]{Outcome: GaveBack, Write: record.Before, Writes: true, Drop: true}
 	}
 	// A give-back cut off after its write, or a record aqt-rig changed nothing under.
-	if kind.Equal(live, record.Before) || r.reclaim && kind.Equal(record.Before, record.Base) {
+	if kind.Equal(live, record.Before) || kind.Equal(record.Before, record.Base) {
 		return Decision[V]{Outcome: Released, Drop: true}
 	}
-	if r.keepChanged {
-		return Decision[V]{Outcome: ChangedSince, Drop: true}
-	}
-	return Decision[V]{Outcome: GaveBack, Write: record.Before, Writes: true, Drop: true}
+	return Decision[V]{Outcome: ChangedSince, Drop: true}
 }
 
 // ErrChanged is a store that no longer holds, at an address the run writes, what it held when

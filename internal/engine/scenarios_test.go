@@ -6,11 +6,9 @@ import (
 	"testing"
 )
 
-// Each scenario states what the rule promises and checks it. A scenario runs under a set of
-// rules, so Test_e15_rules_can_fail can switch one off and see it fail.
+// Each scenario states what the rule promises and checks it.
 
 type checker struct {
-	rules  rules
 	failed []string
 }
 
@@ -21,12 +19,12 @@ func (c *checker) check(promise string, ok bool, detail ...string) {
 }
 
 func (c *checker) run(m *machine, plan []decl, o options) report {
-	return m.apply(c.rules, resolve(plan), o)
+	return m.apply(resolve(plan), o)
 }
 
 func scenario(t *testing.T, s func(*checker)) {
 	t.Helper()
-	c := &checker{rules: safe}
+	c := &checker{}
 	s(c)
 	for _, f := range c.failed {
 		t.Error(f)
@@ -39,7 +37,7 @@ const present = "present"
 
 func e01(c *checker) {
 	m := newMachine()
-	plan := []decl{d(npmrc, "registry", "https://r"), d(zshrc, "", linkTo("repo/zshrc")), d(toml, "model", present)}
+	plan := []decl{d(npmrc, "registry", "https://r"), d(zshrc, "", zshrcLink), d(toml, "model", present)}
 	first := c.run(m, plan, options{})
 	c.check("the first apply writes every declared address", len(first.of(Wrote)) == 3 && m.get(npmrc, "registry") == "https://r" && m.get(toml, "model") == present, first.render())
 	each := true
@@ -86,31 +84,16 @@ func e04(c *checker) {
 	m := newMachine()
 	m.put(npmrc, "registry", "https://mine")
 	m.put(zshrc, "", "my own zshrc")
-	plan := []decl{d(npmrc, "registry", "https://r"), d(zshrc, "", linkTo("repo/zshrc"))}
+	plan := []decl{d(npmrc, "registry", "https://r"), d(zshrc, "", zshrcLink)}
 	r := c.run(m, plan, options{})
 	c.check("an unattended run keeps a different value and reports it", len(r.of(InTheWay)) == 2 && m.get(npmrc, "registry") == "https://mine" && len(m.records) == 0, r.render())
 	r = c.run(m, plan, options{attended: true})
 	c.check("a no at the terminal keeps it too", len(r.of(InTheWay)) == 2 && m.get(zshrc, "") == "my own zshrc")
 	r = c.run(m, plan, options{yes: true})
-	c.check("with a yes it is replaced", m.get(npmrc, "registry") == "https://r" && m.get(zshrc, "") == linkTo("repo/zshrc"), r.render())
+	c.check("with a yes it is replaced", m.get(npmrc, "registry") == "https://r" && m.get(zshrc, "") == zshrcLink, r.render())
 	c.check("the record keeps what was there, the moved-aside file for a link", m.before(zshrc, "") == "my own zshrc")
 	c.run(m, nil, options{})
 	c.check("removing the line brings it back", m.get(npmrc, "registry") == "https://mine" && m.get(zshrc, "") == "my own zshrc")
-
-	m = newMachine()
-	m.put(zshrc, "", dead)
-	m.put("link:~/.vimrc", "", linkTo("repo/old-vimrc"))
-	plan = []decl{d(zshrc, "", linkTo("repo/zshrc")), d("link:~/.vimrc", "", linkTo("repo/vimrc"))}
-	r = c.run(m, plan, options{})
-	c.check("a dead link and a link into the repo are replaced unattended", len(r.of(Wrote)) == 2, r.render())
-	c.run(m, nil, options{})
-	c.check("and removing the line removes the link", m.get(zshrc, "") == absent && m.get("link:~/.vimrc", "") == absent)
-
-	m = newMachine()
-	m.put(zshrc, "", linkTo("repo/zshrc"))
-	c.run(m, []decl{d(zshrc, "", linkTo("repo/zshrc"))}, options{})
-	c.run(m, nil, options{})
-	c.check("a repo link already in place is not recorded as the app's", m.get(zshrc, "") == absent)
 }
 
 func e05(c *checker) {
@@ -223,9 +206,9 @@ func e08(c *checker) {
 
 func e12(c *checker) {
 	m := newMachine()
-	plan := []decl{d(npmrc, "registry", "https://r"), d(zshrc, "", linkTo("repo/zshrc"))}
+	plan := []decl{d(npmrc, "registry", "https://r"), d(zshrc, "", zshrcLink)}
 	r := c.run(m, plan, options{fail: []string{npmrc}})
-	c.check("the other stores are applied", m.get(zshrc, "") == linkTo("repo/zshrc"))
+	c.check("the other stores are applied", m.get(zshrc, "") == zshrcLink)
 	_, recorded := m.records[key{npmrc, "registry"}]
 	c.check("the failed store changes nothing and keeps no record", m.get(npmrc, "registry") == absent && !recorded && r.outcome("registry") == Failed, r.render())
 	c.run(m, plan, options{})
@@ -286,27 +269,3 @@ func Test_e08_cut_off_runs(t *testing.T)                      { scenario(t, e08)
 func Test_e12_store_fails(t *testing.T)                       { scenario(t, e12) }
 func Test_e13_store_changes_during_run(t *testing.T)          { scenario(t, e13) }
 func Test_e16_cut_after_write_then_line_removed(t *testing.T) { scenario(t, e16) }
-
-// Test_e15_rules_can_fail switches each safety rule off in turn and shows a scenario then fails.
-// The model's redact and local_failure have no switch here: an outcome carries no value, and each
-// store runs on its own. compare lives in each store's Write, and the file store's test of a
-// file that changes during the run fails without it.
-func Test_e15_rules_can_fail(t *testing.T) {
-	for _, tc := range []struct {
-		rule     string
-		off      func(*rules)
-		scenario func(*checker)
-	}{
-		{"before_first", func(r *rules) { r.beforeFirst = false }, e08},
-		{"keep_changed", func(r *rules) { r.keepChanged = false }, e06},
-		{"reclaim", func(r *rules) { r.reclaim = false }, e08},
-		{"pending", func(r *rules) { r.pending = false }, e16},
-	} {
-		c := &checker{rules: safe}
-		tc.off(&c.rules)
-		tc.scenario(c)
-		if len(c.failed) == 0 {
-			t.Errorf("without %s, the scenario still passes", tc.rule)
-		}
-	}
-}

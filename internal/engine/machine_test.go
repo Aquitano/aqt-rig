@@ -15,21 +15,16 @@ import (
 const absent = "\x00absent"
 
 const (
-	npmrc = "file:~/.npmrc"
-	zshrc = "link:~/.zshrc"
-	toml  = "file:~/.codex/config.toml"
-	dead  = "-> (dead)"
+	npmrc     = "file:~/.npmrc"
+	zshrc     = "link:~/.zshrc"
+	toml      = "file:~/.codex/config.toml"
+	zshrcLink = "-> repo/zshrc"
 )
-
-func linkTo(to string) string { return "-> " + to }
 
 type fakeKind string
 
 func (k fakeKind) Equal(a, b string) bool { return a == b }
 func (k fakeKind) Nothing() string        { return absent }
-func (k fakeKind) Orphan(live string) bool {
-	return k == "link" && (live == dead || strings.HasPrefix(live, "-> repo/"))
-}
 
 type store struct {
 	fakeKind
@@ -207,7 +202,7 @@ type options struct {
 }
 
 // apply runs the engine over every store of the machine with a record or a declared address.
-func (m *machine) apply(r rules, desired map[key]Want[string], o options) report {
+func (m *machine) apply(desired map[key]Want[string], o options) report {
 	byStore := map[string]map[string]Want[string]{}
 	add := func(k key, w Want[string]) {
 		if byStore[k.store] == nil {
@@ -266,7 +261,7 @@ func (m *machine) apply(r rules, desired map[key]Want[string], o options) report
 			return rep.cut
 		}
 		opts := Options{Overwrite: slices.Contains(o.overwrite, name)}
-		decided := run(r, stop, Store[string](st), addresses, opts, save).Decided
+		decided := run(stop, Store[string](st), addresses, opts, save).Decided
 		for _, d := range decided {
 			if !d.Outcome.Quiet() {
 				rep.events = append(rep.events, event{name, d.Key, d.Outcome})

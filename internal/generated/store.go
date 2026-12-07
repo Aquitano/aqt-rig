@@ -203,7 +203,6 @@ func newKeyStore(t *target, src source) (*keyStore, error) {
 
 func (s *keyStore) Equal(a, b *doc.Value) bool { return doc.Equal(a, b) }
 func (s *keyStore) Nothing() *doc.Value        { return nil }
-func (s *keyStore) Orphan(*doc.Value) bool     { return false }
 
 func (s *keyStore) Look(key string) (*doc.Value, bool) {
 	return doc.Look(s.format, s.after, s.paths[key])
@@ -274,8 +273,7 @@ func (s *textStore) Equal(a, b *doc.Value) bool {
 	}
 	return normalizeNewlines(a.Text) == normalizeNewlines(b.Text)
 }
-func (s *textStore) Nothing() *doc.Value    { return nil }
-func (s *textStore) Orphan(*doc.Value) bool { return false }
+func (s *textStore) Nothing() *doc.Value { return nil }
 
 func (s *textStore) Look(string) (*doc.Value, bool) {
 	if s.staged {

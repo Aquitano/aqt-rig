@@ -11,7 +11,6 @@ type racing struct{ live string }
 
 func (racing) Equal(a, b string) bool       { return a == b }
 func (racing) Nothing() string              { return "" }
-func (racing) Orphan(string) bool           { return false }
 func (s racing) Look(string) (string, bool) { return s.live, false }
 func (racing) Stage(string, string)         {}
 func (racing) Write() error                 { return ErrChanged }
