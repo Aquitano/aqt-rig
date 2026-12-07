@@ -89,6 +89,9 @@ func (g *globals) writeEnvelope(cmd *cobra.Command, code int, message string) er
 	name := ""
 	if cmd != nil && cmd.HasParent() {
 		_, name, _ = strings.Cut(cmd.CommandPath(), " ")
+		if args := cmd.Flags().Args(); len(args) > 0 && slices.Contains(cmd.ValidArgs, args[0]) {
+			name += " " + args[0]
+		}
 	}
 	return g.document(envelope{envelopeVersion, name, code, append([]jsonLine{}, g.lines...), g.result, message})
 }

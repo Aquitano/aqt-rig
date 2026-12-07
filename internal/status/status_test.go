@@ -97,7 +97,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 	got := keys("", decoded)
 	slices.Sort(got)
 	want := []string{
-		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.in_the_way", "apply.state", "apply.unattended", "apply.undo_waiting",
+		"apply", "apply.at", "apply.error", "apply.failed", "apply.head", "apply.held_back", "apply.held_back_since", "apply.in_the_way", "apply.state", "apply.unattended", "apply.undo_waiting",
 		"apply.started_at", "apply.changes",
 		"apply.changes.steps", "apply.changes.steps.name", "apply.changes.steps.outcome", "apply.changes.steps.duration_ms",
 		"apply.changes.links", "apply.changes.links.action", "apply.changes.links.path", "apply.changes.links.source", "apply.changes.links.moved_to",
@@ -213,6 +213,16 @@ func TestTheTextOfTheMainSyncStates(t *testing.T) {
 	}
 }
 
+// An error of several lines, such as a rig.ts build error, keeps its later lines in the column of
+// the text.
+func TestALineOfSeveralLinesKeepsItsColumn(t *testing.T) {
+	var out bytes.Buffer
+	status.Text(&out, status.Status{Files: status.Files{Error: "rig.ts does not build:\nrig.ts:3:15: Unexpected \"=\""}}, "/home/me", "me", "aqt-rig timer on", now)
+	if want := "files     unknown: rig.ts does not build:\n          rig.ts:3:15: Unexpected \"=\"\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("no %q in:\n%s", want, out.String())
+	}
+}
+
 func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
 	upgrade := status.Upgrade{State: status.UpgradeOK, At: ago(3 * time.Hour), Managers: []state.ManagerUpgrade{
 		{Manager: "mise", Outcome: state.UpgradeRan, Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}, {Tool: "gh", From: "2.1.0", To: "2.2.0"}}},
@@ -316,10 +326,19 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		})},
 		{status.RepoUnreadable, failing, with(func(s *status.Status) { s.Repo.Error = "rig.yaml: no such file" })},
 		{status.SkillsUnreadable, failing, with(func(s *status.Status) { s.Skills = status.Skills{Error: "skills.yaml does not parse"} })},
+		{status.FileFailing, failing, with(func(s *status.Status) {
+			s.Files.Differ = []status.FileDifference{{Name: "~/.claude/settings.json", Difference: status.Unreadable}}
+		})},
+		{status.FileFailing, failing, with(func(s *status.Status) {
+			s.Files.Differ = []status.FileDifference{{Name: "~/.npmrc", Difference: status.CannotRender}}
+		})},
 		{status.PushFailing, attention, with(func(s *status.Status) {
 			s.Sync.State, s.Sync.PushFailingSince = state.SyncPushFailed, ago(3*time.Hour)
 		})},
 		{status.PushHeld, attention, with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(3*time.Hour), 2 })},
+		{status.ApplyHeld, attention, with(func(s *status.Status) {
+			s.Apply = status.Apply{State: status.ApplyHeldBack, HeldBack: []string{"/home/me/.dotfiles/.env.schema"}, HeldBackSince: ago(3 * time.Hour)}
+		})},
 		{status.SyncOverdue, attention, with(func(s *status.Status) { s.Sync.State, s.Sync.LastOKAt = state.SyncOffline, ago(3*time.Hour) })},
 		{status.PathsInTheWay, attention, with(func(s *status.Status) { s.Apply.InTheWay = []string{"/home/me/.toolrc"} })},
 		{status.UndoWaiting, attention, with(func(s *status.Status) { s.Apply.UndoWaiting = []string{"lazygit"} })},

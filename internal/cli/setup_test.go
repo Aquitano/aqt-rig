@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -37,6 +38,8 @@ type fakeMachine struct {
 	tools []string
 	// home is the folder the programs run from.
 	home string
+	// noScheduler leaves the scheduler's program off the tool path, as in a container.
+	noScheduler bool
 }
 
 func newFakeMachine() *fakeMachine {
@@ -58,9 +61,11 @@ func (m *fakeMachine) run(_ context.Context, name string, args ...string) ([]byt
 			m.tools = m.tools[1:]
 		}
 		return []byte(answer), nil
+	case name == "mise" && args[0] == "outdated":
+		return []byte("{}"), nil
 	case name == "mise":
 		return nil, nil
-	case name == "brew":
+	case name == "brew" || m.noScheduler && slices.Contains([]string{"systemctl", "launchctl", "schtasks"}, name):
 		return nil, &command.Error{Name: name, Args: args, Code: -1, Err: command.ErrNotFound}
 	case containsAny(args, loads):
 		m.loaded[job] = true
@@ -708,5 +713,36 @@ func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 	}
 	if _, err := os.Stat(helper); err == nil {
 		t.Error("a run that waited for the lock wrote .rig/aqt-rig.ts")
+	}
+}
+
+// Neither command reads a profile, so neither needs rig.ts to have run in this process. A repo
+// that new wrote has a rig.ts nothing ran yet, unlike the fixture's.
+func TestUpgradeAndTimerOnRunBeforeRigTSHasRun(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	dir := filepath.Join(t.TempDir(), "repo")
+	f.expect(0, "new", dir)
+	f.expect(0, "--repo", dir, "upgrade", "--dry-run")
+	f.expect(0, "--repo", dir, "timer", "on")
+}
+
+// A machine without systemd, such as a container, has no scheduler to ask, so its status has no
+// timer finding and no lingering advice.
+func TestStatusWithoutASchedulerHasNoTimerFinding(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.machine.noScheduler = true
+	f.lingerDir = t.TempDir()
+	s := document(t, f.expect(0, "--repo", f.repo, "status", "--json"))
+	timer, _ := s["timer"].(map[string]any)
+	health, _ := s["health"].(map[string]any)
+	findings, _ := health["findings"].([]any)
+	timerFinding := slices.ContainsFunc(findings, func(f any) bool {
+		code := f.(map[string]any)["code"]
+		return code == "timer-unknown" || code == "linger-off"
+	})
+	if !reflect.DeepEqual(timer, map[string]any{"state": "unknown"}) || timerFinding {
+		t.Errorf("timer %v, health %v", timer, health)
 	}
 }

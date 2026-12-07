@@ -48,8 +48,10 @@ const (
 	ApplyFailing     FindingCode = "apply-failed"
 	RepoUnreadable   FindingCode = "repo-unreadable"
 	SkillsUnreadable FindingCode = "skills-unreadable"
+	FileFailing      FindingCode = "file-failing"
 	PushFailing      FindingCode = "push-failing"
 	PushHeld         FindingCode = "push-held"
+	ApplyHeld        FindingCode = "apply-held"
 	SyncOverdue      FindingCode = "sync-overdue"
 	PathsInTheWay    FindingCode = "in-the-way"
 	UndoWaiting      FindingCode = "undo-waiting"
@@ -66,9 +68,9 @@ const (
 
 func (c FindingCode) severity() Severity {
 	switch c {
-	case SyncStopped, ApplyFailing, RepoUnreadable, SkillsUnreadable:
+	case SyncStopped, ApplyFailing, RepoUnreadable, SkillsUnreadable, FileFailing:
 		return Failing
-	case PushFailing, PushHeld, SyncOverdue, PathsInTheWay, UndoWaiting, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
+	case PushFailing, PushHeld, ApplyHeld, SyncOverdue, PathsInTheWay, UndoWaiting, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
 		LingerOff, ExtensionFailed, UpgradeFailing, ReportFailed:
 	}
 	return Attention
@@ -117,6 +119,10 @@ var checks = []struct {
 	}},
 	{RepoUnreadable, when(func(s Status) bool { return s.Repo.Error != "" || s.Waiting.Error != "" }, "the repo could not be read")},
 	{SkillsUnreadable, when(func(s Status) bool { return s.Skills.Error != "" }, "the skills could not be read")},
+	{FileFailing, func(s Status, _ time.Time) string {
+		n := differing(s, Unreadable, CannotRender)
+		return pick(n == 0, "", pick(n == 1, "1 generated file cannot be read or rendered, so apply fails on it", strconv.Itoa(n)+" generated files cannot be read or rendered, so apply fails on them"))
+	}},
 	{PushFailing, func(s Status, now time.Time) string {
 		return pick(s.Sync.lastedIntervals(s.Sync.PushFailingSince, now), "pushing own skills has failed for three sync intervals", "")
 	}},
@@ -125,6 +131,10 @@ var checks = []struct {
 			return ""
 		}
 		return "sync has held " + count(s.Repo.Unpushed, "commit") + " for a person to push for three sync intervals"
+	}},
+	{ApplyHeld, func(s Status, now time.Time) string {
+		held := s.Apply.State == ApplyHeldBack && s.Sync.lastedIntervals(s.Apply.HeldBackSince, now)
+		return pick(held, "sync has held back the apply for three sync intervals, so this machine does not follow HEAD", "")
 	}},
 	{SyncOverdue, func(s Status, now time.Time) string {
 		return pick(s.Sync.lastedIntervals(lastGoodSync(s.Sync), now), "no sync has succeeded for three sync intervals", "")
@@ -135,12 +145,7 @@ var checks = []struct {
 		return pick(n == 0, "", pick(n == 1, "1 undo waits", strconv.Itoa(n)+" undos wait")+" for aqt-rig apply run by hand")
 	}},
 	{ValuesMissing, func(s Status, _ time.Time) string {
-		n := 0
-		for _, d := range s.Files.Differ {
-			if d.Difference == WaitsForValues {
-				n++
-			}
-		}
+		n := differing(s, WaitsForValues)
 		return pick(n == 0, "", pick(n == 1, "1 generated file waits", strconv.Itoa(n)+" generated files wait")+" for values")
 	}},
 	{FilesUnchecked, when(func(s Status) bool { return s.Files.Error != "" }, "the status could not compare this machine's files with its config")},
@@ -175,6 +180,17 @@ func lastGoodSync(s Sync) *time.Time {
 // lastedIntervals says whether since is at least three sync intervals before now.
 func (s Sync) lastedIntervals(since *time.Time, now time.Time) bool {
 	return since != nil && now.Sub(*since) >= 3*time.Duration(s.IntervalSeconds)*time.Second
+}
+
+// differing counts the generated files that differ in one of the ways given.
+func differing(s Status, ways ...Difference) int {
+	n := 0
+	for _, d := range s.Files.Differ {
+		if slices.Contains(ways, d.Difference) {
+			n++
+		}
+	}
+	return n
 }
 
 func inTheWay(s Status) bool {

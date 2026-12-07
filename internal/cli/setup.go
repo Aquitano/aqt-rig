@@ -434,7 +434,7 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				if err := timerUsable(sys, system); err != nil {
 					return err
 				}
-				m, err := g.machine(sys)
+				m, _, err := g.repoAndOS(sys)
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
@@ -477,7 +477,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
 				}
 			}()
-			m, err := g.machine(sys)
+			m, _, err := g.repoAndOS(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

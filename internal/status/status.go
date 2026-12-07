@@ -4,9 +4,11 @@ package status
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
@@ -173,6 +175,8 @@ type Apply struct {
 	Head       string     `json:"head"`
 	Failed     []string   `json:"failed"`
 	HeldBack   []string   `json:"held_back"`
+	// HeldBackSince is the first run of the current series of applies that held back.
+	HeldBackSince *time.Time `json:"held_back_since"`
 	// InTheWay lists the absolute paths of links and generated files the apply left in the way,
 	// which only a person at a terminal replaces.
 	InTheWay []string `json:"in_the_way"`
@@ -425,8 +429,8 @@ func ApplyOf(last *state.ApplyResult, repo string) Apply {
 	}
 	a := Apply{
 		State: ApplyOK, StartedAt: timeOrNil(last.StartedAt), At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head,
-		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), InTheWay: last.InTheWay, UndoWaiting: last.UndoWaiting,
-		Error: last.Error,
+		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), HeldBackSince: timeOrNil(last.HeldBackSince), InTheWay: last.InTheWay,
+		UndoWaiting: last.UndoWaiting, Error: last.Error,
 	}
 	if resolved, err := links.Real(repo); err == nil && last.Repo != "" && links.SamePath(last.Repo, resolved) {
 		a.Changes = last.Changes
@@ -657,12 +661,16 @@ func collectExtensions(installed *state.Extensions, off bool) Extensions {
 	return e
 }
 
-// TimerOf is the timer part of the status, as scheduler says it.
+// TimerOf is the timer part of the status, as scheduler says it. A scheduler whose program is not
+// on the tool path, such as systemctl in a container, is no scheduler to ask.
 func TimerOf(ctx context.Context, scheduler Scheduler) Timer {
 	if scheduler == nil {
 		return Timer{State: TimerUnknown}
 	}
 	s, err := scheduler.State(ctx)
+	if errors.Is(err, command.ErrNotFound) {
+		return Timer{State: TimerUnknown}
+	}
 	timer := Timer{State: s, Linger: scheduler.Linger()}
 	if err != nil {
 		timer.State, timer.Error = TimerUnknown, err.Error()

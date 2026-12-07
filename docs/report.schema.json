@@ -80,6 +80,13 @@
             "null"
           ]
         },
+        "held_back_since": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "in_the_way": {
           "items": {
             "type": "string"
@@ -120,6 +127,7 @@
         "head",
         "failed",
         "held_back",
+        "held_back_since",
         "in_the_way",
         "undo_waiting",
         "changes"
@@ -350,8 +358,10 @@
         "apply-failed",
         "repo-unreadable",
         "skills-unreadable",
+        "file-failing",
         "push-failing",
         "push-held",
+        "apply-held",
         "sync-overdue",
         "in-the-way",
         "undo-waiting",

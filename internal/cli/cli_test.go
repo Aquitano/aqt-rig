@@ -473,3 +473,15 @@ func TestDiffShowsAnINIFileAsText(t *testing.T) {
 		t.Errorf("no text diff in:\n%s", out)
 	}
 }
+
+// Something left in the way keeps the machine from matching the checkout, so the last line of
+// apply names it.
+func TestApplyDoesNotSayTheMachineMatchesWhileSomethingIsInTheWay(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/toolrc", "tool\n")
+	f.setModule(rigtest.Module{Dir: "base", Link: rigtest.Paths{{"~/.toolrc", "toolrc"}}})
+	f.write(f.home, ".toolrc", "mine\n")
+	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.HasSuffix(out, "done     this machine matches the checkout, except what is in the way: ~/.toolrc\n") {
+		t.Errorf("apply with a file in the way:\n%s", out)
+	}
+}

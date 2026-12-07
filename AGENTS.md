@@ -24,13 +24,17 @@ internal/cli       commands, flags, output for people and for --json
 internal/config    profiles and modules from what rig.ts built, rig.yaml, machine.yaml, which skills are own
 internal/rigts     runs rig.ts in the engine built into aqt-rig and writes .rig/aqt-rig.ts
 internal/values    per-machine values and which of them are secret
+internal/secrets   Varlock, which reads the values, and the download of the pinned tools aqt-rig runs
 internal/steps     install steps: a check, and a command that runs when the check fails
 internal/links     links from the home folder into the repo, and cleanup of dead ones
 internal/skills    which skill is linked into which agent, and why not
 internal/generated generated files: base, live file, what the profile wants, and the merge between them
+internal/doc       JSON and TOML files read into one tree and edited key by key, INI and git config written whole
+internal/engine    the one rule that decides every write and give-back, and the run that saves its records
 internal/state     what aqt-rig remembers per machine
 internal/apply     the apply run that the CLI and sync share
 internal/git       running git without prompts and with a timeout
+internal/hook      the pre-push hook of the clone, and the check it runs on a push
 internal/sync      the sync rules
 internal/status    collecting the status and rendering it
 internal/upgrade   package upgrades

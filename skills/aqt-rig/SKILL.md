@@ -43,7 +43,7 @@ When `timer.state` is `outdated`, the scheduled job differs from the one `aqt-ri
 | `blocked` | Sync touched nothing. `reason.code` says why: `not-on-branch`, `detached-head`, `no-upstream`, `operation-in-progress`, `update-refused`. | Fix the named cause, for example `git switch main` or finish the merge in progress, then run `aqt-rig sync`. `no-upstream` means a remote exists but the branch does not track it; ask the owner before `git push -u origin main`. Ask the owner before you discard any of their work. |
 | `conflict` | This machine and the remote changed the same files, listed in `reason.files`. | Resolve the conflict as below. |
 
-`waiting.files` with `why` `outside-skills`, `copied-skill` or `staged` are for the owner to commit. Sync commits a file with `why` `quiet` on its own once the quiet period has passed.
+`waiting.files` with `why` `outside-skills`, `copied-skill` or `staged` are for the owner to commit. Sync commits a file with `why` `quiet` on its own once the quiet period has passed. A file with `why` `nested-repo` is in a folder that holds a git repository of its own, which sync never commits; tell the owner.
 
 ## Resolve a skill conflict
 

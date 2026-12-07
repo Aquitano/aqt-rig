@@ -160,6 +160,27 @@ func TestHeldSinceCountsFromTheFirstHeldRunUntilAPushStepHoldsNothing(t *testing
 	}
 }
 
+func TestHeldBackSinceCountsFromTheFirstApplyThatHeldBack(t *testing.T) {
+	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
+	var st state.State
+	steps := []struct {
+		result state.ApplyResult
+		want   time.Time
+	}{
+		{state.ApplyResult{At: at(0), HeldBack: []string{"rig.ts"}}, at(0)},
+		{state.ApplyResult{At: at(1), HeldBack: []string{".env.schema"}}, at(0)},
+		{state.ApplyResult{At: at(2)}, time.Time{}},
+		{state.ApplyResult{At: at(3), HeldBack: []string{"rig.ts"}}, at(3)},
+	}
+	for i, step := range steps {
+		st.SaveApply(&step.result)
+		if !st.Apply.HeldBackSince.Equal(step.want) {
+			t.Errorf("run %d (held back %v): held back since %v, want %v", i, step.result.HeldBack, st.Apply.HeldBackSince, step.want)
+		}
+	}
+}
+
 func TestAFileThatReplacesALinkGetsMode600(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no file modes")
