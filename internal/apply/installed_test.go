@@ -32,7 +32,7 @@ func (m *machine) installed() []string {
 	}
 	var names []string
 	for _, step := range st.Installed {
-		names = append(names, step.Name+": "+step.Undo)
+		names = append(names, step.Name+": "+step.Undo.Arg)
 	}
 	return names
 }
@@ -135,5 +135,24 @@ func TestTheUndoTheConfigDeclaresLastIsTheOneThatRuns(t *testing.T) {
 	m.apply(apply.Options{})
 	if m.hasTool() || !fileExists(filepath.Join(m.home, "corrected")) {
 		t.Errorf("the corrected undo did not run\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// Across a profile switch a record carries over only to a step of the same name with the same
+// run, as a module both profiles use declares it. A step of that name that runs something else
+// is another step: the old one is undone, and the new one is recorded only if aqt-rig runs it.
+func TestAnotherProfileKeepsOnlyTheStepsWithTheSameRun(t *testing.T) {
+	m := newMachine(t)
+	shared := rigtest.Step{Name: "shared", Check: `test -e "$HOME/shared"`, Run: `touch "$HOME/shared"`, Undo: `rm "$HOME/shared"`}
+	m.setSteps("common", shared)
+	m.setSteps("extra", tool)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	m.setSteps("common", shared, rigtest.Step{Name: "tool", Check: "true", Run: "exit 1", Undo: `touch "$HOME/wrong"`})
+	m.apply(apply.Options{})
+	if m.hasTool() || !fileExists(filepath.Join(m.home, "shared")) || !slices.Equal(m.installed(), []string{`shared: rm "$HOME/shared"`}) {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
