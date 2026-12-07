@@ -605,6 +605,11 @@ func collectUpgrade(upgrades Upgrades) Upgrade {
 	case !ok:
 		return Upgrade{State: UpgradeNever}
 	}
+	return UpgradeOf(run)
+}
+
+// UpgradeOf is the upgrade part of the status for run.
+func UpgradeOf(run state.UpgradeResult) Upgrade {
 	u := Upgrade{State: UpgradeOK, At: timeOrNil(run.At), Managers: run.Managers}
 	for _, m := range run.Managers {
 		if m.Outcome == state.UpgradeFailed {

@@ -486,15 +486,11 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			case err != nil:
 				return fail(ExitFailed, err)
 			}
-			var failed []string
-			for _, manager := range result.Managers {
-				if manager.Outcome == state.UpgradeFailed {
-					failed = append(failed, manager.Manager)
-				}
-			}
+			upgraded := status.UpgradeOf(result)
+			g.result = upgraded
 			switch {
-			case len(failed) > 0:
-				p.line(apply.Fail, "failed", joinNames(failed))
+			case len(upgraded.Failed) > 0:
+				p.line(apply.Fail, "failed", joinNames(upgraded.Failed))
 				return fail(ExitFailed, errQuiet)
 			case dryRun:
 				p.line(apply.OK, "done", "dry run, nothing changed")
