@@ -319,8 +319,8 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	s := Status{
 		SchemaVersion: SchemaVersion,
 		Machine:       Machine{Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS, AqtRigVersion: env.Version},
-		Sync:          collectSync(st.Sync, rig, env.Repo),
-		Apply:         collectApply(st.Apply, env.Repo),
+		Sync:          SyncOf(st.Sync, rig, env.Repo),
+		Apply:         ApplyOf(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
 		Timer:         collectTimer(ctx, env.Scheduler),
 		Report:        collectReport(st.Report),
@@ -348,7 +348,8 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	return s, nil
 }
 
-func collectSync(record *state.SyncRecord, rig config.Rig, repo string) Sync {
+// SyncOf is the sync part of the status: the last sync of record, with its paths in repo.
+func SyncOf(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 	s := Sync{State: state.SyncNever, IntervalSeconds: int64(rig.Sync.Every / time.Second)}
 	if record == nil {
 		return s
@@ -403,7 +404,8 @@ func errorHint(reason *state.Reason) string {
 	return "sync stopped on something it did not expect; the next sync tries again"
 }
 
-func collectApply(last *state.ApplyResult, repo string) Apply {
+// ApplyOf is the apply part of the status: the apply last saved, with its paths in repo.
+func ApplyOf(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
