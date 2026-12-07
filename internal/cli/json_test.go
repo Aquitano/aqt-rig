@@ -68,3 +68,17 @@ func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 		t.Errorf("apply --json says\n%v\nstatus --json says\n%v", applied, status["apply"])
 	}
 }
+
+func TestUpgradeResultIsWhatStatusSays(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	tools := func(version string) string {
+		return `{"go": [{"version": "` + version + `", "installed": true, "active": true}]}`
+	}
+	f.machine.tools = []string{tools("1.27.1"), tools("1.27.2")}
+	upgraded, _ := document(t, f.expect(0, "--repo", f.repo, "upgrade", "--json"))["result"].(map[string]any)
+	status := document(t, f.expect(0, "--repo", f.repo, "status", "--json"))
+	if managers, _ := upgraded["managers"].([]any); len(managers) == 0 || !reflect.DeepEqual(upgraded, status["upgrade"]) {
+		t.Errorf("upgrade --json says\n%v\nstatus --json says\n%v", upgraded, status["upgrade"])
+	}
+}
