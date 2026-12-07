@@ -246,6 +246,7 @@ func newBuilder(c Config) (*builder, error) {
 	}
 	b.entry.add("")
 	b.entry.add("export default rig({")
+	at := b.entry.site("export default rig({", "rig")
 	b.entry.add("  profiles: {")
 	var profiles ordered
 	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
@@ -284,7 +285,7 @@ func newBuilder(c Config) (*builder, error) {
 		def = c.Default
 		b.entry.add("  default: %s,", js(c.Default))
 	}
-	b.result = ordered{{"profiles", profiles}, {"default", def}}
+	b.result = ordered{{"at", at}, {"profiles", profiles}, {"default", def}}
 	if c.Skills != nil {
 		b.entry.add("  skills: %s,", js(c.Skills))
 		b.result = append(b.result, pair{"skills", c.Skills})

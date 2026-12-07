@@ -243,11 +243,3 @@ func ExpandHome(path, home string) string {
 	}
 	return path
 }
-
-func readIfExists(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	return string(data), err
-}

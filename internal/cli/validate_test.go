@@ -70,10 +70,10 @@ func TestValidateListsEveryProblem(t *testing.T) {
 		"base/rig.ts:6: link ~/.gitconfig: is also a file at base/rig.ts:5; make it a link or a file",
 		"machines.yaml:2: m 2 is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores",
 		"machines.yaml:3: m-91bc: no profile is called lni; did you mean lin?",
-		"rig.ts:10: default: mac: no profile is called mca; did you mean mac?",
-		"rig.ts:10: default: windows: profile lin is for linux",
-		"rig.ts:11: skills: agents: agents: unknown key exlude; did you mean exclude?",
-		"rig.ts:11: skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
+		"rig.ts:4: default: mac: no profile is called mca; did you mean mac?",
+		"rig.ts:4: default: windows: profile lin is for linux",
+		"rig.ts:4: skills: agents: agents: unknown key exlude; did you mean exclude?",
+		"rig.ts:4: skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())
@@ -90,7 +90,7 @@ func TestValidateListsEveryProblem(t *testing.T) {
 	if err := json.Unmarshal(f.out.Bytes(), &problems); err != nil || len(problems) != len(want) {
 		t.Fatalf("--json printed %d problems, %v:\n%s", len(problems), err, f.out.String())
 	}
-	if last := problems[len(problems)-1]; last.File != "rig.ts" || last.Line != 11 || last.Message != "skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?" {
+	if last := problems[len(problems)-1]; last.File != "rig.ts" || last.Line != 4 || last.Message != "skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?" {
 		t.Errorf("--json: last problem %+v", last)
 	}
 }
@@ -174,10 +174,10 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
 	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
-		"rig.ts:29: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
-		"rig.ts:29: skills: agents: claude: exclude: expected a list",
-		"rig.ts:29: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
-		"rig.ts:29: skills: requires: pdf-tools: expected a single value",
+		"rig.ts:10: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
+		"rig.ts:10: skills: agents: claude: exclude: expected a list",
+		"rig.ts:10: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:10: skills: requires: pdf-tools: expected a single value",
 		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {

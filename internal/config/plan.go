@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -83,6 +82,7 @@ func LoadProfiles(repo string) (Profiles, error) {
 }
 
 type rawPlan struct {
+	At       Site `json:"at"`
 	Profiles map[string]struct {
 		OS       OS              `json:"os"`
 		At       Site            `json:"at"`
@@ -112,11 +112,11 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		if err := json.Unmarshal(built.Plan, &raw); err != nil {
 			*list = append(*list, &Error{Path: entry, Message: "did not build a plan: " + err.Error()})
 		}
-		top, _ = parseMapping(entry, built.Plan, list, "profiles", "default", "skills")
+		top, _ = parseMapping(entry, built.Plan, list, "at", "profiles", "default", "skills")
 	}
-	entryText, _ := readIfExists(entry)
-	setLine(top["default"], keyLine(entryText, "default"))
-	setLine(top["skills"], keyLine(entryText, "skills"))
+	setLine(top["default"], raw.At.Line())
+	setLine(top["skills"], raw.At.Line())
+	rigCall := problems{path: filepath.Join(repo, filepath.FromSlash(cmp.Or(raw.At.File(), EntryFile))), list: list}
 	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
 		rp := raw.Profiles[name]
 		profile := Profile{OS: rp.OS, At: rp.At}
@@ -141,8 +141,8 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		}
 		profiles.Named[name] = profile
 	}
-	readDefaults(p.in("default"), top["default"], profiles)
-	profiles.Skills, profiles.skillProblems = readSkills(files, p.in("skills"), top["skills"], rig)
+	readDefaults(rigCall.in("default"), top["default"], profiles)
+	profiles.Skills, profiles.skillProblems = readSkills(files, rigCall.in("skills"), top["skills"], rig)
 	*list = append(*list, profiles.skillProblems...)
 	return profiles
 }
@@ -157,7 +157,7 @@ func at(repo string, list *Errors, site Site, format string, args ...any) {
 }
 
 // setLine puts every node of a tree on one line, so a problem in a part of the plan is reported on
-// the line of the TypeScript that declared it.
+// the line of the rig() call that took it.
 func setLine(node *yaml.Node, line int) {
 	if node == nil {
 		return
@@ -166,20 +166,6 @@ func setLine(node *yaml.Node, line int) {
 	for _, child := range node.Content {
 		setLine(child, line)
 	}
-}
-
-// keyLine is the first line of text that writes key as an object key, or 0.
-func keyLine(text, key string) int {
-	return firstLine(text, regexp.MustCompile(`^\s*["']?`+regexp.QuoteMeta(key)+`["']?\s*:`))
-}
-
-func firstLine(text string, pattern *regexp.Regexp) int {
-	for i, line := range strings.Split(text, "\n") {
-		if pattern.MatchString(line) {
-			return i + 1
-		}
-	}
-	return 0
 }
 
 func readDefaults(p problems, node *yaml.Node, profiles Profiles) {

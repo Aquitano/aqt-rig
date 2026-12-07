@@ -243,10 +243,10 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 		}, profile: "dev", os: config.Linux, line: 7, message: "profile dev: x: kind \"copy\" is none of link, file, step, clean"},
 		{name: "default names a missing profile", file: "rig.ts", change: func(plan map[string]any) {
 			plan["default"].(map[string]any)["mac"] = "work"
-		}, profile: "dev", os: config.Linux, line: 15, message: "default: mac: no profile is called work"},
+		}, profile: "dev", os: config.Linux, line: 5, message: "default: mac: no profile is called work"},
 		{name: "default names a profile for another OS", file: "rig.ts", change: func(plan map[string]any) {
 			plan["default"].(map[string]any)["windows"] = "lin"
-		}, profile: "dev", os: config.Linux, line: 15, message: "default: windows: profile lin is for linux"},
+		}, profile: "dev", os: config.Linux, line: 5, message: "default: windows: profile lin is for linux"},
 		{name: "profile for another OS", file: "rig.ts", profile: "dev", os: config.Mac, message: "profile dev is for linux, not mac"},
 		{name: "unknown profile", file: "rig.ts", profile: "lni", os: config.Linux, message: "unknown profile lni (available: dev, lin); did you mean lin?"},
 		{name: "no default for this OS", file: "rig.ts", change: func(plan map[string]any) {
