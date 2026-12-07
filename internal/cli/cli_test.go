@@ -308,15 +308,6 @@ func TestADryRunNamesTheScriptAndTheInstallerAStepWouldRun(t *testing.T) {
 	}
 }
 
-func TestSecretSetReadsStdinOnlyWhenAsked(t *testing.T) {
-	f := setup(t)
-	needVarlock(t)
-	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
-	if code := f.run("--repo", f.repo, "secret", "set", "NPM_AUTH_TOKEN"); code != 1 || !strings.Contains(f.err.String(), "--stdin") {
-		t.Errorf("without a terminal or --stdin: exit %d\n%s", code, f.err.String())
-	}
-}
-
 // failingVarlock writes a varlock into dir that prints stdout and stderr and exits 1.
 func failingVarlock(t *testing.T, dir, stdout, stderr string) {
 	t.Helper()
@@ -358,12 +349,10 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 			f.env["PATH"] = bin
 			f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 			f.setFile(npmrcWithToken)
-			for _, args := range [][]string{{"apply"}, {"secret", "check"}} {
-				f.run(append([]string{"--repo", f.repo}, args...)...)
-				output := f.out.String() + f.err.String()
-				if !strings.Contains(output, test.want) || strings.Contains(output, secret) || strings.Contains(output, "Version: 2026") {
-					t.Errorf("aqt-rig %s:\n%s", strings.Join(args, " "), output)
-				}
+			f.run("--repo", f.repo, "apply")
+			output := f.out.String() + f.err.String()
+			if !strings.Contains(output, test.want) || strings.Contains(output, secret) || strings.Contains(output, "Version: 2026") {
+				t.Errorf("aqt-rig apply:\n%s", output)
 			}
 		})
 	}
@@ -409,22 +398,6 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestSecretCheckShowsVarlocksMessageOnlyForAPublicName(t *testing.T) {
-	const secret = "npm_sentinel_value"
-	f := setup(t)
-	bin := t.TempDir()
-	failingVarlock(t, bin, `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}, "OTHER": {}, "PORT": {"isSensitive": false}},
-"errors": {"configItems": {"NPM_AUTH_TOKEN": "must not be `+secret+`", "OTHER": "must not be `+secret+`", "PORT": "Value must be a valid port number"}}}`, "")
-	f.env["PATH"] = bin
-	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\nOTHER=\nPORT=\n")
-	code := f.run("--repo", f.repo, "secret", "check")
-	output := f.out.String() + f.err.String()
-	if code == 0 || strings.Contains(output, secret) || !strings.Contains(output, "NPM_AUTH_TOKEN: breaks its rule") ||
-		!strings.Contains(output, "OTHER: breaks its rule") || !strings.Contains(output, "PORT: Value must be a valid port number") {
-		t.Errorf("exit %d:\n%s", code, output)
 	}
 }
 

@@ -52,12 +52,6 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("rig.yaml:\n%s", rig)
 			}
 		}},
-		{"no shared secrets", []string{"--secrets", "none"}, func(t *testing.T, dir string) {
-			t.Helper()
-			if schema := mustRead(t, filepath.Join(dir, ".env.schema")); strings.Contains(schema, "@setValuesBulk") {
-				t.Errorf(".env.schema:\n%s", schema)
-			}
-		}},
 		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
 			want := []string{"codex=~/.agents/skills", "opencode=~/.config/opencode/skills"}
@@ -160,7 +154,7 @@ func TestNewKeepsTheCoreFSMonitorOfTheGitTemplateAndNeverAsksIt(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
 	dir := filepath.Join(f.home, "config")
 
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	out, err := exec.Command("git", "-C", dir, "config", "--local", "--get", "core.fsmonitor").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != monitor {
 		t.Errorf("the new repo's core.fsmonitor is %q, %v; the template's is %q", got, err, monitor)
@@ -179,7 +173,7 @@ func TestNewListsItsOwnFilesWhateverRepoTheEnvironmentNames(t *testing.T) {
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	dir := filepath.Join(f.home, "config")
 
-	f.expect(0, "new", dir, "--secrets", "none")
+	f.expect(0, "new", dir)
 	if _, err := os.Stat(filepath.Join(dir, ".rig", "aqt-rig.ts")); err != nil {
 		t.Errorf("new left out the types, which the other repo's info/exclude hides: %v", err)
 	}
