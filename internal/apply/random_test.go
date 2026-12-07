@@ -479,7 +479,7 @@ func (z *fz) do(o op) string {
 		z.must(os.RemoveAll(state.Open(z.home).Dir()))
 		everything := z.contents(z.home) + z.contents(z.outside)
 		for token := range z.alive {
-			if !strings.Contains(everything, token) {
+			if !holdsToken(everything, token) {
 				delete(z.alive, token)
 			}
 		}
@@ -525,7 +525,7 @@ func (z *fz) do(o op) string {
 	z.garbled[o.target] = o.kind == opGarble
 	now := z.contents(path)
 	for _, token := range tokenRe.FindAllString(old, -1) {
-		if !strings.Contains(now, token) {
+		if !holdsToken(now, token) {
 			delete(z.alive, token)
 		}
 	}
@@ -545,6 +545,11 @@ func (z *fz) replace(path string, put func() error) error {
 		return err
 	}
 	return put()
+}
+
+// holdsToken matches whole tokens, since zqA1 is a prefix of zqA10.
+func holdsToken(text, token string) bool {
+	return slices.Contains(tokenRe.FindAllString(text, -1), token)
 }
 
 func isRegular(path string) bool {
@@ -629,7 +634,7 @@ func (z *fz) apply(yes bool) string {
 	var lost []string
 	everything := z.contents(z.home) + z.contents(z.outside)
 	for token := range z.alive {
-		if !strings.Contains(everything, token) {
+		if !holdsToken(everything, token) {
 			lost = append(lost, token)
 		}
 	}
