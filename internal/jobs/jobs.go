@@ -48,10 +48,12 @@ type Options struct {
 	Scheduled bool
 }
 
-// Result names the jobs that ran and those of them that failed.
+// Result names the jobs that ran and those of them that failed, and the config files that held a
+// scheduled run back.
 type Result struct {
-	Ran    []string
-	Failed []string
+	Ran      []string
+	Failed   []string
+	HeldBack []string
 }
 
 var (
@@ -95,7 +97,7 @@ func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 				files[i], why[i] = d.File, fmt.Sprintf("%s %s", d.File, d.How)
 			}
 			env.Print(apply.Warn, "held", strings.Join(why, ", ")+"; no job runs, the next run catches up")
-			return Result{}, saveJobs(store, func(j *state.Jobs) { j.Error, j.HeldBack = "", files })
+			return Result{HeldBack: files}, saveJobs(store, func(j *state.Jobs) { j.Error, j.HeldBack = "", files })
 		}
 	}
 	if loadErr != nil {

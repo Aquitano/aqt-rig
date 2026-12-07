@@ -85,7 +85,7 @@ func TestTheTimersJobsRunHoldsBackOnAnUncommittedConfigEdit(t *testing.T) {
 	f.committed()
 	f.withJobs()
 	out := f.expect(0, "--repo", f.repo, "jobs", "run", "--scheduled")
-	if f.stamps() != 0 || !strings.Contains(out, "base/rig.ts differs from HEAD; no job runs, the next run catches up") {
+	if f.stamps() != 0 || !strings.Contains(out, "base/rig.ts differs from HEAD; no job runs, the next run catches up") || strings.Contains(out, "no job was due") {
 		t.Errorf("a held run, %d stamps:\n%s", f.stamps(), out)
 	}
 	if s := f.jobsStatus(); !slices.Equal(s.Jobs.HeldBack, []string{filepath.Join(f.repo, "base", "rig.ts")}) {

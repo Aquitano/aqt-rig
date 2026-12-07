@@ -82,6 +82,7 @@ func jobsRunCommand(sys *System, g *globals) *cobra.Command {
 			case len(result.Failed) > 0:
 				p.line(apply.Fail, "failed", joinNames(result.Failed))
 				return fail(ExitFailed, errQuiet)
+			case len(result.HeldBack) > 0:
 			case len(result.Ran) == 0:
 				p.line(apply.OK, "done", "no job was due")
 			default:
