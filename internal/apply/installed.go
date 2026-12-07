@@ -53,6 +53,8 @@ func (r *run) undo(step state.InstalledStep, why string) bool {
 		}
 		return false
 	}
+	delete(r.before.Unchanged, step.Name)
+	r.unchanged[step.Name] = ""
 	r.print(OK, "step", step.Name+": undone, since "+why)
 	r.changes.Steps = append(r.changes.Steps, change)
 	return true
