@@ -304,8 +304,8 @@ func rememberedFor(remembered config.Machine, repo, home string) config.Machine 
 	return remembered
 }
 
-// repoAndOS is the machine without its profile, which init and sync choose later, and
-// machine.yaml as repoPath read it.
+// repoAndOS is the machine without its profile, which init and sync choose later and upgrade and
+// timer on never read, and machine.yaml as repoPath read it.
 func (g *globals) repoAndOS(sys *System) (machine, config.Machine, error) {
 	repo, remembered, err := g.repoPath(sys)
 	if err != nil {
@@ -313,14 +313,6 @@ func (g *globals) repoAndOS(sys *System) (machine, config.Machine, error) {
 	}
 	system, err := config.CurrentOS()
 	return machine{repo: repo, os: system}, remembered, err
-}
-
-func (g *globals) machine(sys *System) (machine, error) {
-	repo, remembered, err := g.repoPath(sys)
-	if err != nil {
-		return machine{}, err
-	}
-	return machineAt(repo, remembered)
 }
 
 func machineAt(repo string, remembered config.Machine) (machine, error) {

@@ -58,6 +58,8 @@ func (m *fakeMachine) run(_ context.Context, name string, args ...string) ([]byt
 			m.tools = m.tools[1:]
 		}
 		return []byte(answer), nil
+	case name == "mise" && args[0] == "outdated":
+		return []byte("{}"), nil
 	case name == "mise":
 		return nil, nil
 	case name == "brew":
@@ -709,4 +711,15 @@ func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 	if _, err := os.Stat(helper); err == nil {
 		t.Error("a run that waited for the lock wrote .rig/aqt-rig.ts")
 	}
+}
+
+// Neither command reads a profile, so neither needs rig.ts to have run in this process. A repo
+// that new wrote has a rig.ts nothing ran yet, unlike the fixture's.
+func TestUpgradeAndTimerOnRunBeforeRigTSHasRun(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	dir := filepath.Join(t.TempDir(), "repo")
+	f.expect(0, "new", dir)
+	f.expect(0, "--repo", dir, "upgrade", "--dry-run")
+	f.expect(0, "--repo", dir, "timer", "on")
 }
