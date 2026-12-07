@@ -179,3 +179,28 @@ export function base(m: Machine) {
 		}
 	}
 }
+
+// A file written whole is held only while it renders as aqt-rig wrote it, so a leaf added to
+// rig.ts since the last apply is not said to be written.
+func TestWhyHoldsNoLeafOfAWholeFileThatRendersOtherwiseNow(t *testing.T) {
+	f := whyRepo(t)
+	write := func(leaves string) {
+		f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.ini("~/.npmrc", { `+leaves+` });
+}
+`)
+	}
+	write(`fund: false`)
+	f.expect(0, "--repo", f.repo, "apply")
+	write(`fund: false, "save-exact": true`)
+	out := f.expect(0, "--repo", f.repo, "why", "~/.npmrc")
+	if !strings.Contains(out, "sets    save-exact: true; aqt-rig does not hold it yet") {
+		t.Errorf("why of a leaf added since the last apply:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "apply")
+	if out := f.expect(0, "--repo", f.repo, "why", "~/.npmrc"); !strings.Contains(out, "sets    save-exact: true; aqt-rig wrote it") {
+		t.Errorf("why after apply:\n%s", out)
+	}
+}

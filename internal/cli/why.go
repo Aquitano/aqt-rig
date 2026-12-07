@@ -13,6 +13,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/doc"
+	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -87,11 +88,13 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 				known = machine.Known()
 			}
 			report := whyReport{Path: path, Profile: plan.Profile, Declared: make([]whyCall, len(declared))}
+			files := generated.Files(config.Plan{Calls: declared})
 			for i, c := range declared {
 				report.Declared[i] = describeCall(c, known)
 				if c.Kind == config.FileCall {
 					holds, _, _ := known.Decide(c.When)
-					markHeld(state.Open(sys.Home), c, holds == config.Holds, report.Declared[i].Leaves)
+					file, _ := generated.Find(files, c.Target, sys.Home)
+					markHeld(state.Open(sys.Home), c, holds == config.Holds && rendersAsWritten(state.Open(sys.Home), known, file), report.Declared[i].Leaves)
 				}
 			}
 			if g.json {
@@ -262,7 +265,8 @@ func printWhy(w io.Writer, report whyReport) {
 }
 
 // markHeld says for each leaf of a file part whether aqt-rig holds it, from the file's records. A
-// file written whole holds the leaves of a part only while the part holds here.
+// file written whole holds the leaves of a part only while the part holds here and the file
+// renders as aqt-rig last wrote it.
 func markHeld(store state.Store, c config.Call, holds bool, leaves []whyLeaf) {
 	stored, ok, _ := store.Records(c.Target)
 	format, keyWise := c.Format.KeyWise()
@@ -283,6 +287,26 @@ func markHeld(store state.Store, c config.Call, holds bool, leaves []whyLeaf) {
 			}
 		}
 	}
+}
+
+// rendersAsWritten says whether what a file written whole renders to now is what its record says
+// aqt-rig last wrote or found there. A leaf added to rig.ts since, or an update apply kept back,
+// makes the file one that aqt-rig does not hold yet.
+func rendersAsWritten(store state.Store, known config.Known, file generated.File) bool {
+	if _, keyWise := file.Format.KeyWise(); keyWise {
+		return true
+	}
+	stored, ok, _ := store.Records(file.Target)
+	if !ok || len(stored.Records) != 1 {
+		return false
+	}
+	base, err := doc.UnmarshalTyped(stored.Records[0].Base)
+	rendering := generated.Render(known, file)
+	return err == nil && base != nil && len(rendering.Missing) == 0 && rendering.Err == nil && sameText(base.Text, rendering.Text)
+}
+
+func sameText(a, b string) bool {
+	return strings.ReplaceAll(a, "\r\n", "\n") == strings.ReplaceAll(b, "\r\n", "\n")
 }
 
 func heldText(h heldState) string {
