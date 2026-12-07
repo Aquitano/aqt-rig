@@ -271,7 +271,7 @@ export const editorconfig = plugin({
 
 ### Files from an object
 
-`m.json`, `m.toml`, `m.ini` and `m.gitconfig` take an object. A part sets leaves: a string, a number, a boolean, null or a list, each named by the keys that lead to it, such as `env.GIT_AUTHOR_EMAIL`. An object is no leaf: two parts' objects merge key by key, a part under `m.when` included, into one object for the file.
+`m.json`, `m.toml`, `m.ini` and `m.gitconfig` take an object. A part sets leaves: a string, a number, a boolean, null or a list, each named by the keys that lead to it, such as `env.GIT_AUTHOR_EMAIL`. An object is no leaf: two parts' objects merge key by key, a part under `m.when` included, into one object for the file. A key whose value is `undefined` is left out, as `JSON.stringify` leaves it out, so `{ gpg: signing ? { format: "ssh" } : undefined }` sets no `gpg` section when `signing` is false; the types of every format accept it.
 
 `m.json` and `m.toml` set single keys in a file that an app also writes, such as `~/.claude/settings.json`. aqt-rig owns the leaves the profile sets, and every other key of the file is the app's: never written, never reported. `apply` decides leaf by leaf (see The undo store), so on a machine where the file already exists the first apply adds the profile's keys and touches nothing else.
 
