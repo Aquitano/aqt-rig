@@ -94,7 +94,10 @@ func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 		t.Errorf("without a skills block: %+v %v", settings, err)
 	}
 	withSkills(t, root, rigtest.Skills{
-		Agents:   map[string]rigtest.Agent{"opencode": {Dir: "~/.config/opencode/skills"}, "claude": {Exclude: []string{"pdf-*"}}},
+		Agents: map[string]rigtest.Agent{
+			"claude": {Exclude: []string{"pdf-*"}}, "codex": {Only: []string{"review", "git-*"}}, "opencode": {},
+			"cursor": {}, "own": {Dir: "~/own/skills"},
+		},
 		Requires: map[string]string{"review": "gh"},
 	})
 	settings, err = config.LoadSkills(root)
@@ -103,9 +106,12 @@ func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 	}
 	var got []string
 	for _, a := range settings.Agents {
-		got = append(got, a.Name+" "+a.Dir+" "+strings.Join(a.Exclude, ","))
+		got = append(got, a.Name+" "+a.Dir+" only "+strings.Join(a.Only, ",")+" exclude "+strings.Join(a.Exclude, ","))
 	}
-	want := []string{"claude ~/.claude/skills pdf-*", "opencode ~/.config/opencode/skills "}
+	want := []string{
+		"claude ~/.claude/skills only  exclude pdf-*", "codex ~/.agents/skills only review,git-* exclude ",
+		"cursor ~/.cursor/skills only  exclude ", "opencode ~/.config/opencode/skills only  exclude ", "own ~/own/skills only  exclude ",
+	}
 	if !reflect.DeepEqual(got, want) || settings.Requires["review"] != "gh" {
 		t.Errorf("agents %q, requires %v", got, settings.Requires)
 	}
@@ -119,11 +125,13 @@ func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
 	}
 }
 
-func TestAMalformedExcludePatternIsAProblem(t *testing.T) {
+func TestAMalformedPatternIsAProblem(t *testing.T) {
 	root := repo(t)
-	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"review["}}}})
-	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "review[ is not a glob pattern") {
-		t.Errorf("LoadSkills = %v", err)
+	for field, agent := range map[string]rigtest.Agent{"only": {Only: []string{"review["}}, "exclude": {Exclude: []string{"review["}}} {
+		withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": agent}})
+		if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "claude: "+field+": review[ is not a glob pattern") {
+			t.Errorf("%s: LoadSkills = %v", field, err)
+		}
 	}
 }
 

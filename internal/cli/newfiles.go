@@ -66,8 +66,7 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 // The parts of the examples that the options replace, as the examples write them.
 const (
 	sopsHeader    = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
-	defaultAgents = "    agents: { claude: {}, agents: {} },\n"
-	defaultCoding = `agents: ["claude", "codex"]`
+	defaultCoding = "agents: { claude: {}, codex: {} }"
 	workflowFile  = ".github/workflows/aqt-rig.yml"
 )
 
@@ -78,10 +77,7 @@ func (o newOptions) adjust(build string) error {
 			return err
 		}
 	}
-	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultAgents, agentsTS(o.agentDirs())); err != nil {
-		return err
-	}
-	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultCoding, codingTS(o.agentDirs())); err != nil {
+	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultCoding, o.codingTS()); err != nil {
 		return err
 	}
 	switch o.secrets {
@@ -109,39 +105,18 @@ func (o newOptions) adjust(build string) error {
 	return os.WriteFile(path, []byte(o.workflowYAML()), 0o600)
 }
 
-// agentDirs are the chosen agents in the order new offers them, with their folders.
-func (o newOptions) agentDirs() []agentChoice {
-	return slices.DeleteFunc(slices.Clone(agentChoices), func(choice agentChoice) bool { return !slices.Contains(o.agents, choice.name) })
-}
-
-// codingTS is the agents list of the example's agents() call: the chosen agents by the app that
-// reads the instructions, which for the shared ~/.agents folder is Codex.
-func codingTS(agents []agentChoice) string {
-	names := make([]string, len(agents))
-	for i, a := range agents {
-		names[i] = `"` + strings.Replace(a.name, "agents", "codex", 1) + `"`
-	}
-	return "agents: [" + strings.Join(names, ", ") + "]"
-}
-
-// agentsTS is the agents line of rig.ts, on one line while no agent names a folder.
-func agentsTS(agents []agentChoice) string {
-	entries := make([]string, len(agents))
-	withDir := false
-	for i, a := range agents {
-		entries[i] = a.name + ": {}"
-		if a.dir != "" {
-			entries[i] = fmt.Sprintf("%s: { dir: %q }", a.name, a.dir)
-			withDir = true
+// codingTS is the agents of the example's coding options: the chosen ones, in the order new offers them.
+func (o newOptions) codingTS() string {
+	var entries []string
+	for _, name := range agentChoices {
+		if slices.Contains(o.agents, name) {
+			entries = append(entries, name+": {}")
 		}
 	}
-	switch {
-	case len(agents) == 0:
-		return "    agents: {},\n"
-	case !withDir:
-		return "    agents: { " + strings.Join(entries, ", ") + " },\n"
+	if len(entries) == 0 {
+		return "agents: {}"
 	}
-	return "    agents: {\n      " + strings.Join(entries, ",\n      ") + ",\n    },\n"
+	return "agents: { " + strings.Join(entries, ", ") + " }"
 }
 
 // workflowYAML is a GitHub Actions workflow that checks the config with this aqt-rig's release,

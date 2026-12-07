@@ -130,6 +130,12 @@ export const profiles = rig({
   skills: { requires: { reveiw: "git" } },
 });
 
+export const onlySkills = rig({
+  profiles: {},
+  // @ts-expect-error a skill that does not exist, in only
+  skills: { agents: { codex: { only: ["reveiw"] } } },
+});
+
 // What must compile.
 export function fine() {
   win.step("icons", { check: pwsh`if (Get-Module -ListAvailable Terminal-Icons) { exit 0 } else { exit 1 }`, run: pwsh`Install-PSResource Terminal-Icons` });
@@ -151,4 +157,5 @@ export function fine() {
   any.json("~/.x.json", { retries: secret.NPM_RETRIES, strict: secret.NPM_STRICT });
   any.toml("~/.x.toml", { retries: secret.NPM_RETRIES, strict: [secret.NPM_STRICT] });
   any.ini("~/.npmrc", { retries: secret.NPM_RETRIES, sec: { strict: secret.NPM_STRICT } });
+  rig({ profiles: {}, skills: { agents: { codex: { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] } } } });
 }
