@@ -253,6 +253,28 @@ func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
 	}
 }
 
+// A step of the new profile whose m.when does not hold here is not declared for the machine, so the
+// old profile's record is released as its own, and a failed undo keeps it so.
+func TestAnotherProfileReleasesAStepWhoseConditionDoesNotHold(t *testing.T) {
+	m := newMachine(t)
+	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
+	m.setSteps("extra", stuck)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	stuck.When = &rigtest.Cond{On: rigtest.Fact("user"), Is: "nobody"}
+	m.setSteps("common", stuck)
+	m.apply(apply.Options{})
+	st, err := state.Open(m.home).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.printed("step tool: undo failed") || len(st.Installed) != 1 || st.Installed[0].Profile != "other" || !st.Installed[0].Released {
+		t.Errorf("records %+v\n%s", st.Installed, strings.Join(m.lines, "\n"))
+	}
+}
+
 // Across a profile switch a record also moves to a step of its name that runs another command, when
 // the undo and the env are the record's.
 func TestAnotherProfileMovesAStepWithTheSameUndo(t *testing.T) {

@@ -292,11 +292,11 @@ func (r *run) putSteps(st *state.State) {
 }
 
 // moves says a record of another profile that is not released is the step at of the current
-// profile: no record of the current profile has its name, and the step runs the same command or has
+// profile: the step holds here or cannot be decided, no record of the current profile has its name, and the step runs the same command or has
 // the same undo, with the same env on this machine. waits says a value of that env is not known, so
 // only a later run can tell, and the record waits with the step.
 func (r *run) moves(at int, recorded state.InstalledStep) (moves, waits bool) {
-	if at < 0 || recorded.Profile == r.plan.Profile || recorded.Released ||
+	if at < 0 || recorded.Profile == r.plan.Profile || recorded.Released || r.verdicts[at].decision == config.DoesNotHold ||
 		slices.ContainsFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == recorded.Name && s.Profile == r.plan.Profile }) {
 		return false, false
 	}
