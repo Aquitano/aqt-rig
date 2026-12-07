@@ -47,7 +47,7 @@ type text struct {
 }
 
 func (t text) line(label, text string) {
-	fmt.Fprintf(t.w, "%-10s%s\n", label, text)
+	fmt.Fprintf(t.w, "%-10s%s\n", label, strings.ReplaceAll(text, "\n", "\n"+strings.Repeat(" ", 10)))
 }
 
 func (t text) more(text string) {

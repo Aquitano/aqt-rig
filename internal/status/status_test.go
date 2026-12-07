@@ -213,6 +213,16 @@ func TestTheTextOfTheMainSyncStates(t *testing.T) {
 	}
 }
 
+// An error of several lines, such as a rig.ts build error, keeps its later lines in the column of
+// the text.
+func TestALineOfSeveralLinesKeepsItsColumn(t *testing.T) {
+	var out bytes.Buffer
+	status.Text(&out, status.Status{Files: status.Files{Error: "rig.ts does not build:\nrig.ts:3:15: Unexpected \"=\""}}, "/home/me", "me", "aqt-rig timer on", now)
+	if want := "files     unknown: rig.ts does not build:\n          rig.ts:3:15: Unexpected \"=\"\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("no %q in:\n%s", want, out.String())
+	}
+}
+
 func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
 	upgrade := status.Upgrade{State: status.UpgradeOK, At: ago(3 * time.Hour), Managers: []state.ManagerUpgrade{
 		{Manager: "mise", Outcome: state.UpgradeRan, Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}, {Tool: "gh", From: "2.1.0", To: "2.2.0"}}},
