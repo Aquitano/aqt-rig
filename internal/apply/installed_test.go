@@ -181,13 +181,13 @@ func TestAnUndoneStepWithAnUnchangedCheckInstallsAgain(t *testing.T) {
 func TestAnotherProfileReleasesAStepWithAnotherEnv(t *testing.T) {
 	m := newMachine(t)
 	withEnv := tool
-	withEnv.Env = map[string]string{"FLAVOUR": "old"}
+	withEnv.Env = map[string]any{"FLAVOUR": "old"}
 	m.setSteps("extra", withEnv)
 	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
 		t.Fatalf("%v, tool there %v", err, m.hasTool())
 	}
 	m.setSteps("extra")
-	withEnv.Env = map[string]string{"FLAVOUR": "new"}
+	withEnv.Env = map[string]any{"FLAVOUR": "new"}
 	m.setSteps("common", withEnv)
 	m.apply(apply.Options{})
 	if !m.printed("step tool: undone, since the machine took another profile") || len(m.installed()) != 1 {
@@ -305,5 +305,22 @@ func TestAChangedUndoIsShown(t *testing.T) {
 	m.apply(apply.Options{})
 	if !m.printed("step tool: undo changed") {
 		t.Errorf("a changed undo is not shown:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// A step of another name with the same command but a known value of its env that differs is
+// another step, even while a second value is missing: the record is undone, not held for it.
+func TestARenameNeedsEveryKnownValueOfTheEnv(t *testing.T) {
+	m := newMachine(t)
+	withEnv := tool
+	withEnv.Env = map[string]any{"FLAVOUR": "old", "MODE": "work"}
+	m.setSteps("common", withEnv)
+	m.apply(apply.Options{})
+	other := withEnv
+	other.Name, other.Env = "tool2", map[string]any{"FLAVOUR": "new", "MODE": rigtest.Var("MODE")}
+	m.setSteps("common", other)
+	m.apply(apply.Options{})
+	if !m.printed("step tool: undone, since the line that set it is gone") || len(m.installed()) > 0 {
+		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
 	}
 }

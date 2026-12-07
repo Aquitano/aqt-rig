@@ -138,20 +138,41 @@ func (r *run) renames() map[int]rename {
 }
 
 // renameMatches are the declared steps with no record that may be a record renamed: they hold here
-// or cannot be decided, run the recorded command or have the recorded undo, and get the recorded
-// env or wait for a value of it.
+// or cannot be decided, run the recorded command or have the recorded undo, and may get the
+// recorded env.
 func (r *run) renameMatches(s state.InstalledStep, recorded map[string]bool) []rename {
 	var found []rename
 	for at, c := range r.plan.Calls {
 		if c.Kind != config.StepCall || recorded[c.Name] || r.verdicts[at].decision == config.DoesNotHold || !sameCommand(c, s) {
 			continue
 		}
-		step, missing, exposed := r.step(c)
-		if waits := len(missing)+len(exposed) > 0; waits || maps.Equal(step.Run.Env, s.Env) {
+		if same, waits := r.sameEnv(c, s.Env); same {
 			found = append(found, rename{at: at, waits: waits})
 		}
 	}
 	return found
+}
+
+// sameEnv says whether step c may get the recorded env: the same names, and each value this
+// machine knows equal to the recorded one. waits says a value is not known, so only a later run
+// can tell.
+func (r *run) sameEnv(c config.Call, env map[string]string) (same, waits bool) {
+	if len(c.Env) != len(env) {
+		return false, false
+	}
+	for name, value := range c.Env {
+		was, ok := env[name]
+		resolved := r.known.Resolve(value)
+		switch {
+		case !ok:
+			return false, false
+		case len(resolved.Missing)+len(resolved.Exposed) > 0:
+			waits = true
+		case resolved.Plain() != was:
+			return false, false
+		}
+	}
+	return true, waits
 }
 
 // sameCommand says whether step c runs the recorded command or has the recorded undo.
