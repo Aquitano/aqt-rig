@@ -42,6 +42,20 @@ type Status struct {
 	Health     Health     `json:"health"`
 }
 
+// Uncollected is the body of a report whose status could not be collected: who sends it and
+// why. Error tells it apart from a Status, which has no such key.
+type Uncollected struct {
+	SchemaVersion int    `json:"schema_version"`
+	Machine       Sender `json:"machine"`
+	Error         string `json:"error"`
+}
+
+// Sender names the machine behind an Uncollected.
+type Sender struct {
+	ID            string `json:"id"`
+	AqtRigVersion string `json:"aqt_rig_version"`
+}
+
 type Extensions struct {
 	// Commit is the commit whose extensions are installed, empty when none are.
 	Commit string             `json:"commit"`

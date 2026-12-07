@@ -1,0 +1,1100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "aqt-rig report",
+  "description": "The body of a report, generated from the Go types in internal/status: what aqt-rig status --json prints, or, when the status could not be collected, who sends it and why. A body may hold keys this schema does not name, since adding a key does not change schema_version.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Status"
+    },
+    {
+      "$ref": "#/$defs/Uncollected"
+    }
+  ],
+  "$defs": {
+    "Agent": {
+      "properties": {
+        "blocked": {
+          "type": "boolean"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "linked": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "not_linked": {
+          "items": {
+            "$ref": "#/$defs/NotLinked"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "dir",
+        "linked",
+        "not_linked",
+        "blocked"
+      ],
+      "type": "object"
+    },
+    "Apply": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changes": {
+          "$ref": "#/$defs/Changes"
+        },
+        "error": {
+          "type": "string"
+        },
+        "failed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "head": {
+          "type": "string"
+        },
+        "held_back": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "in_the_way": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ApplyState"
+        },
+        "unattended": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "state",
+        "started_at",
+        "at",
+        "unattended",
+        "head",
+        "failed",
+        "held_back",
+        "in_the_way",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "ApplyState": {
+      "enum": [
+        "ok",
+        "failed",
+        "held-back",
+        "error",
+        "never"
+      ],
+      "type": "string"
+    },
+    "Changes": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FileChange"
+          },
+          "type": "array"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/LinkChange"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillChange"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepChange"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Commit": {
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash"
+      ],
+      "type": "object"
+    },
+    "Difference": {
+      "enum": [
+        "differs",
+        "not-generated",
+        "waits-for-values",
+        "cannot-render",
+        "unreadable",
+        "in-the-way"
+      ],
+      "type": "string"
+    },
+    "Event": {
+      "enum": [
+        "sync",
+        "apply",
+        "upgrade",
+        "init"
+      ],
+      "type": "string"
+    },
+    "ExtensionFailure": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "event": {
+          "$ref": "#/$defs/Event"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "event",
+        "error",
+        "at"
+      ],
+      "type": "object"
+    },
+    "Extensions": {
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "failed": {
+          "items": {
+            "$ref": "#/$defs/ExtensionFailure"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "off": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commit",
+        "failed",
+        "off"
+      ],
+      "type": "object"
+    },
+    "FileAction": {
+      "enum": [
+        "created",
+        "updated",
+        "merged",
+        "overwritten",
+        "link-replaced",
+        "gave-back",
+        "removed",
+        "set-aside"
+      ],
+      "type": "string"
+    },
+    "FileChange": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/FileAction"
+        },
+        "moved_to": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
+    "FileDifference": {
+      "properties": {
+        "difference": {
+          "$ref": "#/$defs/Difference"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "difference"
+      ],
+      "type": "object"
+    },
+    "Files": {
+      "properties": {
+        "differ": {
+          "items": {
+            "$ref": "#/$defs/FileDifference"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "differ"
+      ],
+      "type": "object"
+    },
+    "Finding": {
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/FindingCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        }
+      },
+      "required": [
+        "severity",
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "FindingCode": {
+      "enum": [
+        "sync-stopped",
+        "apply-failed",
+        "repo-unreadable",
+        "skills-unreadable",
+        "push-failing",
+        "push-held",
+        "sync-overdue",
+        "in-the-way",
+        "waiting-for-values",
+        "files-unchecked",
+        "timer-off",
+        "timer-outdated",
+        "timer-unknown",
+        "linger-off",
+        "extension-failed",
+        "upgrade-failed",
+        "report-failed"
+      ],
+      "type": "string"
+    },
+    "Health": {
+      "properties": {
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "verdict",
+        "findings"
+      ],
+      "type": "object"
+    },
+    "LinkAction": {
+      "enum": [
+        "made",
+        "removed"
+      ],
+      "type": "string"
+    },
+    "LinkChange": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/LinkAction"
+        },
+        "moved_to": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "path"
+      ],
+      "type": "object"
+    },
+    "Logs": {
+      "properties": {
+        "sync": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sync"
+      ],
+      "type": "object"
+    },
+    "Machine": {
+      "properties": {
+        "aqt_rig_version": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "os": {
+          "$ref": "#/$defs/OS"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "profile_source": {
+          "$ref": "#/$defs/ProfileSource"
+        }
+      },
+      "required": [
+        "name",
+        "id",
+        "profile",
+        "profile_source",
+        "os",
+        "aqt_rig_version"
+      ],
+      "type": "object"
+    },
+    "ManagerUpgrade": {
+      "properties": {
+        "changed": {
+          "items": {
+            "$ref": "#/$defs/ToolChange"
+          },
+          "type": "array"
+        },
+        "manager": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/UpgradeOutcome"
+        }
+      },
+      "required": [
+        "manager",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "NotLinked": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/NotLinkedReason"
+        }
+      },
+      "required": [
+        "skill",
+        "why"
+      ],
+      "type": "object"
+    },
+    "NotLinkedReason": {
+      "enum": [
+        "command-missing",
+        "in-the-way",
+        "not-linked-yet"
+      ],
+      "type": "string"
+    },
+    "OS": {
+      "enum": [
+        "linux",
+        "mac",
+        "windows"
+      ],
+      "type": "string"
+    },
+    "ProfileSource": {
+      "enum": [
+        "assigned",
+        "remembered",
+        "default",
+        ""
+      ],
+      "type": "string"
+    },
+    "Reason": {
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ReasonCode"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ReasonCode": {
+      "enum": [
+        "not-on-branch",
+        "detached-head",
+        "no-upstream",
+        "operation-in-progress",
+        "fetch-failed",
+        "conflict",
+        "update-refused",
+        "push-failed",
+        "unfinished",
+        "config-invalid",
+        "profile-unknown",
+        "unexpected"
+      ],
+      "type": "string"
+    },
+    "Repo": {
+      "properties": {
+        "behind": {
+          "type": "integer"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "local_only": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "unpushed": {
+          "type": "integer"
+        },
+        "unpushed_own_skills_only": {
+          "type": "boolean"
+        },
+        "upstream": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "branch",
+        "upstream",
+        "local_only",
+        "head",
+        "unpushed",
+        "behind",
+        "unpushed_own_skills_only"
+      ],
+      "type": "object"
+    },
+    "Report": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "error"
+      ],
+      "type": "object"
+    },
+    "Sender": {
+      "properties": {
+        "aqt_rig_version": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "aqt_rig_version"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "attention",
+        "failing"
+      ],
+      "type": "string"
+    },
+    "SkillAction": {
+      "enum": [
+        "linked",
+        "unlinked"
+      ],
+      "type": "string"
+    },
+    "SkillChange": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SkillAction"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "moved_to": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "skill",
+        "path"
+      ],
+      "type": "object"
+    },
+    "Skills": {
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/Agent"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "properties": {
+        "apply": {
+          "$ref": "#/$defs/Apply"
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        },
+        "files": {
+          "$ref": "#/$defs/Files"
+        },
+        "health": {
+          "$ref": "#/$defs/Health"
+        },
+        "logs": {
+          "$ref": "#/$defs/Logs"
+        },
+        "machine": {
+          "$ref": "#/$defs/Machine"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "report": {
+          "$ref": "#/$defs/Report"
+        },
+        "schema_version": {
+          "const": 5
+        },
+        "skills": {
+          "$ref": "#/$defs/Skills"
+        },
+        "sync": {
+          "$ref": "#/$defs/Sync"
+        },
+        "timer": {
+          "$ref": "#/$defs/Timer"
+        },
+        "upgrade": {
+          "$ref": "#/$defs/Upgrade"
+        },
+        "waiting": {
+          "$ref": "#/$defs/Waiting"
+        }
+      },
+      "required": [
+        "schema_version",
+        "machine",
+        "repo",
+        "sync",
+        "waiting",
+        "apply",
+        "files",
+        "skills",
+        "upgrade",
+        "timer",
+        "report",
+        "extensions",
+        "logs",
+        "health"
+      ],
+      "type": "object"
+    },
+    "StepChange": {
+      "properties": {
+        "duration_ms": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/StepOutcome"
+        }
+      },
+      "required": [
+        "name",
+        "outcome",
+        "duration_ms"
+      ],
+      "type": "object"
+    },
+    "StepOutcome": {
+      "enum": [
+        "installed",
+        "failed",
+        "undone"
+      ],
+      "type": "string"
+    },
+    "Sync": {
+      "properties": {
+        "committed": {
+          "items": {
+            "$ref": "#/$defs/Commit"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "first_attempt_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "held": {
+          "type": "integer"
+        },
+        "held_since": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": "string"
+        },
+        "interval_seconds": {
+          "type": "integer"
+        },
+        "last_attempt_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_ok_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "push_failing_since": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pushed": {
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/SyncState"
+        }
+      },
+      "required": [
+        "state",
+        "last_attempt_at",
+        "last_ok_at",
+        "first_attempt_at",
+        "push_failing_since",
+        "held_since",
+        "interval_seconds",
+        "reason",
+        "committed",
+        "pushed",
+        "held"
+      ],
+      "type": "object"
+    },
+    "SyncState": {
+      "enum": [
+        "ok",
+        "offline",
+        "conflict",
+        "blocked",
+        "push-failed",
+        "error",
+        "never"
+      ],
+      "type": "string"
+    },
+    "Timer": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "linger": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/TimerState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "TimerState": {
+      "enum": [
+        "on",
+        "outdated",
+        "off",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ToolChange": {
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "Uncollected": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "#/$defs/Sender"
+        },
+        "schema_version": {
+          "const": 5
+        }
+      },
+      "required": [
+        "schema_version",
+        "machine",
+        "error"
+      ],
+      "type": "object"
+    },
+    "Upgrade": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "failed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "managers": {
+          "items": {
+            "$ref": "#/$defs/ManagerUpgrade"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/UpgradeState"
+        }
+      },
+      "required": [
+        "state",
+        "at",
+        "failed",
+        "managers"
+      ],
+      "type": "object"
+    },
+    "UpgradeOutcome": {
+      "enum": [
+        "ran",
+        "skipped",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "UpgradeState": {
+      "enum": [
+        "ok",
+        "failed",
+        "never"
+      ],
+      "type": "string"
+    },
+    "Verdict": {
+      "enum": [
+        "ok",
+        "attention",
+        "failing"
+      ],
+      "type": "string"
+    },
+    "WaitReason": {
+      "enum": [
+        "copied-skill",
+        "quiet",
+        "staged",
+        "outside-skills",
+        "nested-repo"
+      ],
+      "type": "string"
+    },
+    "Waiting": {
+      "properties": {
+        "copied_skills": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/WaitingFile"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": "string"
+        },
+        "marked_files_nested_repo": {
+          "type": "integer"
+        },
+        "marked_files_quiet": {
+          "type": "integer"
+        },
+        "marked_files_staged": {
+          "type": "integer"
+        },
+        "outside_skills": {
+          "type": "integer"
+        },
+        "own_skills_nested_repo": {
+          "type": "integer"
+        },
+        "own_skills_quiet": {
+          "type": "integer"
+        },
+        "own_skills_ready": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "own_skills_staged": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "copied_skills",
+        "own_skills_quiet",
+        "own_skills_staged",
+        "own_skills_nested_repo",
+        "outside_skills",
+        "marked_files_quiet",
+        "marked_files_staged",
+        "marked_files_nested_repo",
+        "own_skills_ready",
+        "files"
+      ],
+      "type": "object"
+    },
+    "WaitingFile": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/WaitReason"
+        }
+      },
+      "required": [
+        "path",
+        "why"
+      ],
+      "type": "object"
+    }
+  }
+}
