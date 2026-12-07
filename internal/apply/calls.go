@@ -32,13 +32,13 @@ type verdict struct {
 // change, and each link, file and step is made at its place. Skill links follow.
 func (r *run) calls() error {
 	r.recorded = r.before.Links
+	r.installed = slices.Clone(r.before.Installed)
 	if err := r.readValues(); err != nil {
 		return err
 	}
-	r.verdicts = make([]verdict, len(r.plan.Calls))
-	for i, c := range r.plan.Calls {
-		decision, failed, named := r.known.Decide(c.When)
-		r.verdicts[i] = verdict{decision: decision, failed: failed, named: named}
+	r.decideConditions()
+	if err := r.undoReleased(); err != nil {
+		return err
 	}
 	files := generated.Files(r.plan)
 	if err := r.settleKindChanges(files); err != nil {
@@ -76,6 +76,15 @@ func (r *run) calls() error {
 	}
 	r.reportLinkCount()
 	return nil
+}
+
+// decideConditions decides the conditions of every call once, before the first change.
+func (r *run) decideConditions() {
+	r.verdicts = make([]verdict, len(r.plan.Calls))
+	for i, c := range r.plan.Calls {
+		decision, failed, named := r.known.Decide(c.When)
+		r.verdicts[i] = verdict{decision: decision, failed: failed, named: named}
+	}
 }
 
 // settleKindChanges settles what a target holds of a kind it no longer has, before the one
@@ -352,6 +361,7 @@ func (r *run) stepCall(c config.Call, v verdict) {
 	}
 	result := r.runner.Run(r.ctx, step, r.opts.DryRun)
 	r.stepResult(result)
+	r.keepInstalled(c, step, result.Outcome)
 	if result.Outcome == steps.Installed && c.Check.Kind == config.Unchanged {
 		r.unchanged[c.Name] = result.Hash
 	}

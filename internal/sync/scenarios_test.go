@@ -968,3 +968,78 @@ func TestAMarkAroundTheSkillsFolderCommitsNoSkill(t *testing.T) {
 		t.Errorf("sync commits no skill under the mark's guards: %+v\n%s", result.Committed, strings.Join(pc.lines, "\n"))
 	}
 }
+
+// undoTool installs ~/tool, and its undo removes it unless ~/UNDO_FAILS exists.
+var undoTool = rigtest.Step{Name: "tool", Check: `test -e "$HOME/tool"`, Run: `touch "$HOME/tool"`, Undo: `test ! -e "$HOME/UNDO_FAILS" && rm "$HOME/tool"`}
+
+// declareSteps commits and pushes the world's config with more steps.
+func (m *machine) declareSteps(message string, install ...rigtest.Step) {
+	m.w.t.Helper()
+	declared := worldConfig(m.w.t, settings, gitconfig)
+	declared.Modules[0].Install = append(declared.Modules[0].Install, install...)
+	files, _, err := rigtest.Files(declared)
+	if err != nil {
+		m.w.t.Fatal(err)
+	}
+	m.writeAged(module, string(files[module]), 2*quiet)
+	m.commitAll(message)
+	m.git("push", "-q", "origin", "main")
+}
+
+func (m *machine) hasTool() bool {
+	_, err := os.Lstat(m.homeFile("tool"))
+	return err == nil
+}
+
+func toolWorld(t *testing.T) *world {
+	t.Helper()
+	w := setup(t)
+	w.pc.declareSteps("feat: install tool", undoTool)
+	return w
+}
+
+func Test_s61_step_undone(t *testing.T) {
+	w := toolWorld(t)
+	pc, mac := w.pc, w.mac
+	pc.sync()
+	mac.sync()
+	if !pc.hasTool() || !mac.hasTool() {
+		t.Fatal("a step with an undo installs on every machine")
+	}
+	pc.declareSteps("feat: no tool")
+	mac.sync()
+	if mac.hasTool() || !mac.printed("tool: undone, since the line that set it is gone") || len(mac.state().Installed) > 0 {
+		t.Errorf("a committed removal on one machine reaches the others through sync, and undoes what aqt-rig installed there:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s62_step_found_in_place(t *testing.T) {
+	w := toolWorld(t)
+	pc, mac := w.pc, w.mac
+	mac.writeHome("tool", "the owner's\n")
+	pc.sync()
+	mac.sync()
+	pc.declareSteps("feat: no tool")
+	mac.sync()
+	if mac.readHome("tool") != "the owner's\n" || mac.printed("undone") {
+		t.Errorf("a step whose check passed without aqt-rig running anything is never undone:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}
+
+func Test_s63_undo_fails(t *testing.T) {
+	w := toolWorld(t)
+	pc, mac := w.pc, w.mac
+	pc.sync()
+	mac.sync()
+	mac.writeHome("UNDO_FAILS", "x")
+	pc.declareSteps("feat: no tool")
+	if first := mac.sync(); first.Apply == nil || !slices.Equal(first.Apply.Failed, []string{"tool"}) || !mac.hasTool() || len(mac.state().Installed) != 1 {
+		t.Errorf("a failed undo fails the run and keeps its record: %+v\n%s", first.Apply, strings.Join(mac.lines, "\n"))
+	}
+	if err := os.Remove(mac.homeFile("UNDO_FAILS")); err != nil {
+		t.Fatal(err)
+	}
+	if second := mac.sync(); second.Apply == nil || mac.hasTool() || len(mac.state().Installed) > 0 {
+		t.Errorf("the next run tries it again, though nothing new arrived: %+v\n%s", second.Apply, strings.Join(mac.lines, "\n"))
+	}
+}

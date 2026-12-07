@@ -170,8 +170,14 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "an argument a call does not take", want: "aqt-rig: m.json() takes 2 arguments, not 3 at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  (m.json as Function)(\"~/.k.json\", { a: 1 }, { from: \"x.json\", sync: true });\n}) } });\n",
 		}},
-		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check and run, not after at rig.ts:3:", extra: []string{
+		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check, run and undo, not after at rig.ts:3:", extra: []string{
 			"rig.ts", "import { onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { after: [\"links\"], check: onPath(\"x\"), run: shell`true` } as never);\n}) } });\n",
+		}},
+		{name: "an undo that is a script", want: "aqt-rig: m.step(\"s\"): undo takes shell`...` or pwsh`...`, whose text aqt-rig keeps on the machine, not script() at rig.ts:3:", extra: []string{
+			"rig.ts", "import { onPath, profile, rig, script, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: script(\"rig.ts\") as never });\n}) } });\n",
+		}},
+		{name: "an undo that is an installer", want: "not installer() at rig.ts:3:", extra: []string{
+			"rig.ts", "import { installer, onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: installer(\"https://example.com/x.sh\") as never });\n}) } });\n",
 		}},
 		{name: "TypeScript that does not parse", body: `const broken: = 1;`, want: "rig.ts:3:15: Unexpected \"=\""},
 		{name: "import = require", body: `import plain = require("./base/plain.ts");`, want: "require is not defined", extra: []string{"base/plain.ts", "export {};\n"}},
