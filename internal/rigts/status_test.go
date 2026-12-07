@@ -171,6 +171,11 @@ func (w tsTypes) constants(t reflect.Type) []string {
 func TestTheReportSchemaMatchesTheGoTypes(t *testing.T) {
 	root := reflect.TypeFor[status.Status]()
 	schema := reportSchema{tsTypes{t: t, module: strings.TrimSuffix(root.PkgPath(), "/internal/status")}, map[string]any{}, map[string]reflect.Type{}}
+	uncollected := reflect.TypeFor[status.Uncollected]()
+	bodies := []any{schema.of(root, false), schema.of(uncollected, false)}
+	// Closed, the short body never fits a status that gains a key named error, so a body fits
+	// one of the two at most.
+	schema.defs[uncollected.Name()].(map[string]any)["additionalProperties"] = false
 	var want bytes.Buffer
 	encoder := json.NewEncoder(&want)
 	encoder.SetEscapeHTML(false)
@@ -184,8 +189,8 @@ func TestTheReportSchemaMatchesTheGoTypes(t *testing.T) {
 	}{
 		Schema:      "https://json-schema.org/draft/2020-12/schema",
 		Title:       "aqt-rig report",
-		Description: "The body of a report, generated from the Go types in internal/status: what aqt-rig status --json prints, or, when the status could not be collected, who sends it and why. A body may hold keys this schema does not name, since adding a key does not change schema_version.",
-		OneOf:       []any{schema.of(root, false), schema.of(reflect.TypeFor[status.Uncollected](), false)},
+		Description: "The body of a report, generated from the Go types in internal/status: what aqt-rig status --json prints, or, when the status could not be collected, who sends it and why, in exactly three keys. A status may hold keys this schema does not name, since adding a key does not change schema_version.",
+		OneOf:       bodies,
 		Defs:        schema.defs,
 	}); err != nil {
 		t.Fatal(err)
