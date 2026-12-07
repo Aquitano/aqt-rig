@@ -113,8 +113,14 @@ func (r Runner) Run(ctx context.Context, step Step, dryRun bool) Result {
 
 // Undo runs the undo of a step, and says whether it started and how long it ran.
 func (r Runner) Undo(ctx context.Context, undo Action) (started bool, took time.Duration, err error) {
+	return r.Command(ctx, undo)
+}
+
+// Command runs a command within the step limit, as a step's run, and says whether it started and
+// how long it ran.
+func (r Runner) Command(ctx context.Context, a Action) (started bool, took time.Duration, err error) {
 	start := time.Now()
-	started, err = r.command(ctx, r.Limits.Step, undo, r.Stdout, r.Stderr)
+	started, err = r.command(ctx, r.Limits.Step, a, r.Stdout, r.Stderr)
 	return started, time.Since(start), err
 }
 
