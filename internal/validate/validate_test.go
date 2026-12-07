@@ -2,6 +2,7 @@ package validate_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -59,6 +60,52 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "GIT_EMIAL is not in .env.schema; profiles lin, mac read it; did you mean GIT_EMAIL?"}}
 	if report.Unchecked != "" {
 		t.Skipf("varlock did not run: %s", report.Unchecked)
+	}
+	if !reflect.DeepEqual(report.Problems, want) {
+		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	}
+}
+
+// The port of a real config hit both: a .env.schema that a .env.* rule ignores, and a build
+// output that a folder's own .gitignore ignores inside an unchanged() folder. Each holds every
+// unattended run back while it is there, and no commit takes it to another machine.
+func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo := t.TempDir()
+	write := func(file, text string) {
+		t.Helper()
+		path := filepath.Join(repo, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("rig.yaml", "")
+	write(".gitignore", ".rig/\n.env.*\n")
+	write("common/imgup/.gitignore", "/imgup\n")
+	write("common/imgup/main.go", "package main\n")
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Install: []rigtest.Step{{Name: "imgup", Run: "true", Unchanged: "common/imgup"}}}},
+	})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "config"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write(".env.schema", "EDITOR=vi\n")
+	write("common/imgup/imgup", "built\n")
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const then = " and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed"
+	want := []validate.Problem{
+		{File: ".env.schema", Message: "ignored by .gitignore:2 (.env.*)" + then},
+		{File: "common/imgup/imgup", Message: "ignored by common/imgup/.gitignore:1 (/imgup)" + then},
 	}
 	if !reflect.DeepEqual(report.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)

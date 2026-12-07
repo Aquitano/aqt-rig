@@ -905,9 +905,77 @@ const (
 )
 
 // Departed is an input, or a file under an input that is a folder, that is not what HEAD holds.
+// IgnoredBy is the rule that hides a file HEAD does not hold from git add, else nil.
 type Departed struct {
-	File string
-	How  Departure
+	File      string
+	How       Departure
+	IgnoredBy *Ignore
+}
+
+// Ignore is the rule that makes git ignore a path: the file that holds it, as git names it, its
+// line and its pattern.
+type Ignore struct {
+	Source  string
+	Line    int
+	Pattern string
+}
+
+func (i Ignore) String() string {
+	return fmt.Sprintf("%s:%d (%s)", i.Source, i.Line, i.Pattern)
+}
+
+// Ignores maps each of paths, slash paths relative to Dir, that the ignore rules hide from git
+// add to the rule that hides it. A tracked path is never ignored.
+func (r Repo) Ignores(ctx context.Context, paths []string) (map[string]Ignore, error) {
+	ignores := map[string]Ignore{}
+	if len(paths) == 0 {
+		return ignores, nil
+	}
+	input := strings.Join(paths, "\x00") + "\x00"
+	out, err := r.runWith(ctx, timeout, nil, strings.NewReader(input), "check-ignore", "--verbose", "-z", "--stdin")
+	if err != nil && ExitCode(err) != 1 {
+		return nil, err
+	}
+	fields := splitZ(out)
+	for i := 0; i+3 < len(fields); i += 4 {
+		line, err := strconv.Atoi(fields[i+1])
+		if err != nil {
+			return nil, fmt.Errorf("git check-ignore: line %q: %w", fields[i+1], err)
+		}
+		if pattern := fields[i+2]; !strings.HasPrefix(pattern, "!") {
+			ignores[fields[i+3]] = Ignore{Source: fields[i], Line: line, Pattern: pattern}
+		}
+	}
+	return ignores, nil
+}
+
+// IgnoredUnder lists what the ignore rules hide from git add at or under files, slash paths
+// relative to Dir, with the rule that hides it. An ignored folder is one entry, its path ending
+// in a slash.
+func (r Repo) IgnoredUnder(ctx context.Context, files []string) ([]Departed, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--"}
+	for _, file := range files {
+		args = append(args, ":(literal)"+file)
+	}
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	paths := splitZ(out)
+	ignores, err := r.Ignores(ctx, paths)
+	if err != nil {
+		return nil, err
+	}
+	var ignored []Departed
+	for _, path := range paths {
+		if rule, ok := ignores[path]; ok {
+			ignored = append(ignored, Departed{File: path, How: NotInHead, IgnoredBy: &rule})
+		}
+	}
+	return ignored, nil
 }
 
 // Departures compares each file, a slash path relative to Dir, with HEAD by content: git's blob id
@@ -925,7 +993,7 @@ func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error
 			return nil, err
 		}
 		for _, path := range other {
-			departed = append(departed, Departed{path, NotRegular})
+			departed = append(departed, Departed{File: path, How: NotRegular})
 		}
 		regular = append(regular, found...)
 		for _, path := range slices.Concat(found, other) {
@@ -940,17 +1008,28 @@ func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error
 	if err != nil {
 		return nil, err
 	}
+	ignores, err := r.Ignores(ctx, slices.DeleteFunc(slices.Clone(regular), func(file string) bool {
+		_, ok := head[file]
+		return ok
+	}))
+	if err != nil {
+		return nil, err
+	}
 	for i, file := range regular {
 		switch id, ok := head[file]; {
 		case !ok:
-			departed = append(departed, Departed{file, NotInHead})
+			d := Departed{File: file, How: NotInHead}
+			if rule, ok := ignores[file]; ok {
+				d.IgnoredBy = &rule
+			}
+			departed = append(departed, d)
 		case id != ids[i]:
-			departed = append(departed, Departed{file, NotAsHead})
+			departed = append(departed, Departed{File: file, How: NotAsHead})
 		}
 	}
 	for _, file := range slices.Sorted(maps.Keys(head)) {
 		if !onDisk[file] {
-			departed = append(departed, Departed{file, NotAsHead})
+			departed = append(departed, Departed{File: file, How: NotAsHead})
 		}
 	}
 	return departed, nil
