@@ -1,10 +1,12 @@
-import type { HomePath, Machine, RepoPath, Secret } from "aqt-rig";
+import type { HomePath, Machine, RepoPath, Secret, Var } from "aqt-rig";
 
 export type Agent = "claude" | "codex" | "opencode";
 
+type Url = `https://${string}` | `http://127.0.0.1${string}` | `http://localhost${string}`;
+
 export interface McpServer {
   /** The server's Streamable HTTP endpoint. */
-  readonly url: `https://${string}` | `http://127.0.0.1${string}` | `http://localhost${string}`;
+  readonly url: Url;
   /**
    * Sent as a bearer token. It goes to ~/.config/mcp-tokens/token-<name>, a file of its own that no agent
    * rewrites, and each agent reads it from there.
@@ -19,6 +21,27 @@ export interface AgentsOptions {
   readonly agents: readonly Agent[];
   /** MCP servers by name, set as one key in each agent's own config file. */
   readonly mcp?: { readonly [name: string]: McpServer };
+  /**
+   * A model gateway, such as LiteLLM or a proxy of your own, that each agent sends its model requests to.
+   * It writes only the gateway's address and the key you put into the repo's secrets: it never copies,
+   * stores or moves an agent's subscription login.
+   */
+  readonly gateway?: Gateway;
+}
+
+export interface Gateway {
+  /**
+   * The root of the gateway's Anthropic Messages API, without /v1 and without a slash at the end, since a value of the
+   * machine cannot be changed here and OpenCode would get //v1. Claude and OpenCode's anthropic provider use it.
+   */
+  readonly anthropic?: Url | Var<string>;
+  /** The gateway's OpenAI Responses API, ending in /v1. Codex and OpenCode's openai provider use it. */
+  readonly openai?: Url | Var<string>;
+  /**
+   * The key the gateway issued, sent as a bearer token, and as x-api-key by OpenCode's anthropic provider.
+   * Without it each agent sends its own login through the gateway.
+   */
+  readonly key?: Secret<string>;
 }
 
 const instructionsFile: { readonly [A in Agent]: HomePath } = {
@@ -28,8 +51,24 @@ const instructionsFile: { readonly [A in Agent]: HomePath } = {
 };
 
 // Skills are not here: the skills block of rig() links them into each agent's folder.
-export function agents(m: Machine, { instructions, agents, mcp = {} }: AgentsOptions) {
+export function agents(m: Machine, { instructions, agents, mcp = {}, gateway = {} }: AgentsOptions) {
   for (const agent of agents) m.link(instructionsFile[agent], instructions);
+
+  // Each agent gets the key in its own config file, so no helper command runs it and Windows works too.
+  const { anthropic, openai, key } = gateway;
+  if (anthropic && agents.includes("claude")) {
+    m.json("~/.claude/settings.json", { env: { ANTHROPIC_BASE_URL: anthropic, ...(key && { ANTHROPIC_AUTH_TOKEN: key }) } });
+  }
+  if (openai && agents.includes("codex")) {
+    const auth = { ...(key && { experimental_bearer_token: key }), ...(!key && { requires_openai_auth: true }) };
+    m.toml("~/.codex/config.toml", { model_provider: "gateway", model_providers: { gateway: { name: "gateway", base_url: openai, ...auth } } });
+  }
+  if (agents.includes("opencode")) {
+    const provider = (baseURL: string | Var<string>) => ({ settings: { baseURL, ...(key && { apiKey: key }) } });
+    // OpenCode's Anthropic client adds only /messages to its base URL, where Claude adds /v1/messages.
+    if (anthropic) m.json("~/.config/opencode/opencode.json", { providers: { anthropic: provider(`${anthropic}/v1`) } });
+    if (openai) m.json("~/.config/opencode/opencode.json", { providers: { openai: provider(openai) } });
+  }
 
   for (const [name, { url, token }] of Object.entries(mcp)) {
     // The name is a file name and a word of a shell command.
