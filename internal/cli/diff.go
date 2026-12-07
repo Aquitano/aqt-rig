@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,6 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -63,8 +66,11 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				}
 				files = append(files, released...)
 			}
-			differ := printComparisons(p, sys, generated.Compare(env, files, machine.Hidden()))
-			if differ && exitCode {
+			differ := printComparisons(p, generated.Compare(env, files, machine.Hidden()))
+			g.result = struct {
+				Files []diffFile `json:"files"`
+			}{differ}
+			if len(differ) > 0 && exitCode {
 				return fail(ExitAttention, errQuiet)
 			}
 			return nil
@@ -76,26 +82,51 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 
 var errNoSuchFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
 
-func printComparisons(p printer, sys *System, comparisons []generated.Comparison) bool {
-	differ := false
+// diffFile is how a generated file differs, as diff says it to people and to --json.
+type diffFile struct {
+	Target     string            `json:"target"`
+	Difference status.Difference `json:"difference"`
+	Leaves     []diffLeaf        `json:"leaves,omitempty"`
+	// Diff is the unified diff of a file written whole, absent where it would show a sensitive value.
+	Diff string `json:"diff,omitempty"`
+}
+
+// diffLeaf is a leaf of a file written key by key. Want and Holds are nil where Hidden says
+// either may be sensitive, and where apply gives back a value of the records.
+type diffLeaf struct {
+	Path            string     `json:"path"`
+	Want            *doc.Value `json:"want"`
+	Holds           *doc.Value `json:"holds"`
+	Hidden          bool       `json:"hidden"`
+	Then            string     `json:"then"`
+	givesBack, kept bool
+	// wants and holds are Want and Holds as the text shows them.
+	wants, holds string
+}
+
+// printComparisons prints the files that differ and returns them. Here and in leavesOf, and
+// nowhere else, it is decided what diff leaves out because it may be sensitive.
+func printComparisons(p printer, comparisons []generated.Comparison) []diffFile {
+	differ := []diffFile{}
 	for _, c := range comparisons {
 		if c.Difference == generated.Same {
 			continue
 		}
-		differ = true
+		file := diffFile{Target: c.Target, Difference: status.DifferenceOf(c.Difference)}
 		switch c.Difference {
 		case generated.Differs:
-			if len(c.Leaves) > 0 {
+			switch {
+			case len(c.Leaves) > 0:
+				file.Leaves = leavesOf(c)
 				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants:")
-				printLeaves(sys, c)
-				continue
-			}
-			if c.Hidden {
+				printLeaves(p.w, file)
+			case c.Hidden:
 				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants; it holds sensitive values, so the diff is hidden")
-				continue
+			default:
+				file.Diff = withFinalNewline(c.Diff)
+				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants:")
+				fmt.Fprint(p.w, file.Diff)
 			}
-			p.line(apply.Warn, "file", c.Target+" differs from what the profile wants:")
-			fmt.Fprint(sys.Stdout, withFinalNewline(c.Diff))
 		case generated.NotGenerated:
 			p.line(apply.Warn, "file", c.Target+": not generated yet")
 		case generated.WaitsForValues:
@@ -108,47 +139,69 @@ func printComparisons(p printer, sys *System, comparisons []generated.Comparison
 			p.line(apply.Warn, "file", fmt.Sprintf("%s: %s is in the way; apply in a terminal asks to replace it", c.Target, c.Found))
 		case generated.Same:
 		}
+		differ = append(differ, file)
 	}
-	if !differ {
+	if len(differ) == 0 {
 		p.line(apply.OK, "files", "all generated files hold what the profile wants")
 	}
 	return differ
 }
 
-// printLeaves prints a file leaf by leaf: what the profile wants, what the file holds, and what
-// apply does about it. A value apply gives back is never shown, since it comes from the records.
-func printLeaves(sys *System, c generated.Comparison) {
-	overwrite := false
-	for _, leaf := range c.Leaves {
-		name := leaf.Path.String()
-		if len(leaf.Path) == 0 {
-			name = "its content"
+// leavesOf is each leaf of c: what the profile wants, what the file holds, and what apply does
+// about it. A value apply gives back is never shown, since it comes from the records.
+func leavesOf(c generated.Comparison) []diffLeaf {
+	leaves := make([]diffLeaf, len(c.Leaves))
+	for i, leaf := range c.Leaves {
+		l := diffLeaf{Path: leaf.Path.String(), Hidden: leaf.Hidden, Then: "apply writes it", wants: shown(leaf.Want, leaf.Hidden), holds: shown(leaf.Holds, leaf.Hidden)}
+		if !leaf.Hidden && leaf.Outcome != engine.GaveBack {
+			l.Want, l.Holds = inJSON(leaf.Want), inJSON(leaf.Holds)
 		}
-		if leaf.Outcome == engine.GaveBack {
-			fmt.Fprintf(sys.Stdout, "  %s: apply gives back what was there before aqt-rig, since %s\n", name, leaf.Why)
+		switch {
+		case leaf.Outcome == engine.GaveBack:
+			l.Then, l.givesBack = fmt.Sprintf("apply gives back what was there before aqt-rig, since %s", leaf.Why), true
+		case leaf.Blocked:
+			l.Then = "kept, the file's own keys are in the way; clear them by hand"
+		case leaf.Outcome == engine.ChangedOutside:
+			l.Then = "kept, an app changed what aqt-rig wrote"
+		case leaf.Outcome == engine.Conflict:
+			l.Then = "kept, changed outside aqt-rig and in the config"
+		case leaf.Outcome == engine.InTheWay:
+			l.Then = "kept, the file holds its own value; apply in a terminal asks to replace it, and gives it back when the line is removed"
+		}
+		l.kept = leaf.Outcome.Kept() && !leaf.Blocked
+		leaves[i] = l
+	}
+	return leaves
+}
+
+func printLeaves(w io.Writer, file diffFile) {
+	overwrite := false
+	for _, leaf := range file.Leaves {
+		name := cmp.Or(leaf.Path, "its content")
+		if leaf.givesBack {
+			fmt.Fprintf(w, "  %s: %s\n", name, leaf.Then)
 			continue
 		}
-		want, holds := shown(leaf.Want, leaf.Hidden), shown(leaf.Holds, leaf.Hidden)
-		then := "apply writes it"
-		switch {
-		case leaf.Blocked:
-			then = "kept, the file's own keys are in the way; clear them by hand"
-		case leaf.Outcome == engine.ChangedOutside:
-			then = "kept, an app changed what aqt-rig wrote"
-		case leaf.Outcome == engine.Conflict:
-			then = "kept, changed outside aqt-rig and in the config"
-		case leaf.Outcome == engine.InTheWay:
-			then = "kept, the file holds its own value; apply in a terminal asks to replace it, and gives it back when the line is removed"
-		}
-		overwrite = overwrite || leaf.Outcome.Kept() && !leaf.Blocked
-		fmt.Fprintf(sys.Stdout, "  %s: the profile wants %s, the file holds %s; %s\n", name, want, holds, then)
+		fmt.Fprintf(w, "  %s: the profile wants %s, the file holds %s; %s\n", name, leaf.wants, leaf.holds, leaf.Then)
+		overwrite = overwrite || leaf.kept
 	}
 	if overwrite {
-		fmt.Fprintf(sys.Stdout, "  apply --overwrite %s takes the profile's value for the kept leaves\n", c.Target)
+		fmt.Fprintf(w, "  apply --overwrite %s takes the profile's value for the kept leaves\n", file.Target)
 	}
 }
 
 // shown is a leaf's value as diff prints it.
+// inJSON is v, or nil when JSON cannot hold it, such as a TOML inf: the document still goes out.
+func inJSON(v *doc.Value) *doc.Value {
+	if v == nil {
+		return nil
+	}
+	if _, err := v.MarshalJSON(); err != nil {
+		return nil
+	}
+	return v
+}
+
 func shown(v *doc.Value, hidden bool) string {
 	switch {
 	case v == nil:

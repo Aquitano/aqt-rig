@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -108,23 +110,58 @@ func Run(ctx context.Context, args []string, sys System) int {
 		return code
 	}
 	sys.ownHome = sys.Home
-	root := newRoot(&sys)
+	g := &globals{stdout: sys.Stdout}
+	root := newRoot(&sys, g)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
 	// A second one ends the process at once, as without this handler.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop)
-	err := root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
+	switch {
+	case !g.json:
+		_, _ = io.WriteString(sys.Stdout, g.cobraOut.String())
+	case g.cobraOut.Len() > 0:
+		g.result = map[string]string{"text": g.cobraOut.String()}
+	}
+	code, message := exitCode(err)
+	if message != "" {
+		newPrinter(sys.Stderr, false).line(apply.Fail, "error", message)
+	}
+	if g.json || code == ExitUsage && jsonAsked(args) {
+		if err := g.writeEnvelope(cmd, code, message); err != nil {
+			newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
+			return cmp.Or(code, ExitFailed)
+		}
+	}
+	return code
+}
+
+// jsonAsked says an argument before -- asks for --json. After wrong usage the parse has stopped,
+// so no parser can say what it would have read.
+func jsonAsked(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		value, isJSON := strings.CutPrefix(arg, "--json=")
+		asked, _ := strconv.ParseBool(value)
+		if arg == "--json" || isJSON && asked {
+			return true
+		}
+	}
+	return false
+}
+
+// exitCode is the exit code err ends the run with, and the message to print for it.
+func exitCode(err error) (int, string) {
 	var exit *exitError
 	switch {
 	case err == nil:
-		return ExitOK
+		return ExitOK, ""
 	case errors.As(err, &exit):
-		if !errors.Is(exit.err, errQuiet) {
-			newPrinter(sys.Stderr, false).line(apply.Fail, "error", exit.err.Error())
-		}
-		return exit.code
+		return exit.code, pick(errors.Is(exit.err, errQuiet), "", exit.err.Error())
 	}
 	var invalid *pflag.InvalidValueError
 	if errors.As(err, &invalid) {
@@ -132,18 +169,26 @@ func Run(ctx context.Context, args []string, sys System) int {
 			err = invalid.Unwrap()
 		}
 	}
-	newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
-	return ExitUsage
+	return ExitUsage, err.Error()
 }
 
 type globals struct {
 	repo    string
 	home    string
 	noColor bool
+	json    bool
+	// stdout is standard output. With --json it holds only the one document, and sys.Stdout
+	// is standard error.
+	stdout io.Writer
+	// lines and result are the envelope --json prints, unless the command printed its own document.
+	lines   []jsonLine
+	result  any
+	printed bool
+	// cobraOut is what cobra prints itself, help and the version, which --json puts into the envelope.
+	cobraOut strings.Builder
 }
 
-func newRoot(sys *System) *cobra.Command {
-	g := &globals{}
+func newRoot(sys *System, g *globals) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "aqt-rig",
 		Short:         "Make this machine match its config repository",
@@ -157,17 +202,23 @@ func newRoot(sys *System) *cobra.Command {
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
 	root.SetIn(sys.Stdin)
-	root.SetOut(sys.Stdout)
+	root.SetOut(&g.cobraOut)
 	root.SetErr(sys.Stderr)
 	root.PersistentFlags().Var(folderFlag{"repo", &g.repo}, "repo", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
 	root.PersistentFlags().Var(folderFlag{"home", &g.home}, "home", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
+	root.PersistentFlags().BoolVar(&g.json, "json", false, "print one JSON document on standard output, and ask nothing")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
+		sys.Terminal = sys.Terminal && !g.json
+		if g.json {
+			sys.Stdout = sys.Stderr
+			root.SetOut(&g.cobraOut)
+		}
 		return g.applyHome(sys)
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), hookCommand(sys),
+		upgradeCommand(sys, g), timerCommand(sys, g), secretCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), hookCommand(sys),
 	)
 	return root
 }
@@ -296,6 +347,9 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 }
 
 func (g *globals) printer(sys *System) printer {
+	if g.json {
+		return printer{w: io.Discard, lines: &g.lines}
+	}
 	return newPrinter(sys.Stdout, sys.Color && !g.noColor && sys.Getenv("NO_COLOR") == "")
 }
 
@@ -320,12 +374,17 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
 				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
 					err = errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+				} else {
+					g.result = applyResultOf(stopped, "")
 				}
 			}
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
+			if report.Saved != nil {
+				g.result = applyResultOf(report.Saved, m.repo)
+			}
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):
 				return err
@@ -347,6 +406,17 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
 	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with what the profile wants, even if an app changed it")
 	return cmd
+}
+
+// applyResult is what an apply changed, failed, held back, waits for and left in the way, as
+// status --json says it with the files that wait for values.
+type applyResult struct {
+	status.Apply
+	Waiting []string `json:"waiting"`
+}
+
+func applyResultOf(saved *state.ApplyResult, repo string) applyResult {
+	return applyResult{status.ApplyOf(saved, repo), saved.Waiting}
 }
 
 // exceptions says what keeps the machine from matching the checkout after an apply that did not

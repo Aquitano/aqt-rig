@@ -75,6 +75,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			branch, _ := git.Repo{Dir: m.repo}.Branch(ctx)
+			g.result = setupResult{m.repo, branch, m.profile, remembered.ID}
 			if !noTimer {
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
@@ -102,6 +104,14 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		return g.profileNeedsName(cmd.Context(), sys)
 	})
 	return cmd
+}
+
+// setupResult is the checkout new or init made, and what init chose for this machine.
+type setupResult struct {
+	Repo    string `json:"repo"`
+	Branch  string `json:"branch"`
+	Profile string `json:"profile,omitempty"`
+	ID      string `json:"id,omitempty"`
 }
 
 // initUsage refuses flags init cannot work with, before it changes anything, and returns how it
@@ -435,6 +445,9 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
 				}
+				if job, err := scheduledFor(sys, m); err == nil && g.json {
+					g.result = status.TimerOf(ctx, job)
+				}
 				return nil
 			}
 			s, err := scheduler(sys, machine{os: system})
@@ -446,6 +459,9 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p.line(apply.OK, "timer", cmp.Or(s.Job(), "the job of this home")+" "+pick(changed, "removed", "was not scheduled"))
+			if g.json {
+				g.result = status.TimerOf(ctx, scheduledJob{Scheduler: s})
+			}
 			return nil
 		},
 	}
@@ -486,15 +502,11 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			case err != nil:
 				return fail(ExitFailed, err)
 			}
-			var failed []string
-			for _, manager := range result.Managers {
-				if manager.Outcome == state.UpgradeFailed {
-					failed = append(failed, manager.Manager)
-				}
-			}
+			upgraded := status.UpgradeOf(result)
+			g.result = upgraded
 			switch {
-			case len(failed) > 0:
-				p.line(apply.Fail, "failed", joinNames(failed))
+			case len(upgraded.Failed) > 0:
+				p.line(apply.Fail, "failed", joinNames(upgraded.Failed))
 				return fail(ExitFailed, errQuiet)
 			case dryRun:
 				p.line(apply.OK, "done", "dry run, nothing changed")

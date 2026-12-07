@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -12,7 +11,6 @@ import (
 )
 
 func validateCommand(sys *System, g *globals) *cobra.Command {
-	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Report every problem in the config, write .rig/aqt-rig.ts, and run nothing",
@@ -34,7 +32,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
 			}
 			newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
-			if err := printProblems(sys, g, report.Problems, asJSON); err != nil {
+			if err := printProblems(sys, g, report.Problems); err != nil {
 				return fail(ExitFailed, err)
 			}
 			if len(report.Problems) > 0 {
@@ -43,18 +41,13 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the problems as a JSON list")
 	return cmd
 }
 
-func printProblems(sys *System, g *globals, problems []validate.Problem, asJSON bool) error {
+func printProblems(sys *System, g *globals, problems []validate.Problem) error {
 	switch {
-	case asJSON:
-		data, err := json.MarshalIndent(append([]validate.Problem{}, problems...), "", "  ")
-		if err != nil {
-			return err
-		}
-		fmt.Fprintln(sys.Stdout, string(data))
+	case g.json:
+		return g.document(append([]validate.Problem{}, problems...))
 	case len(problems) == 0:
 		g.printer(sys).line(apply.OK, "valid", "no problems found")
 	default:

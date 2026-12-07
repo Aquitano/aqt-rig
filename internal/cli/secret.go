@@ -12,7 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
 func secretCommand(sys *System, g *globals) *cobra.Command {
@@ -68,7 +70,10 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 				if created {
 					newPrinter(sys.Stderr, false).line(apply.OK, "key", "created "+secrets.KeyFile(sys.Home))
 				}
-				fmt.Fprintln(sys.Stdout, public)
+				fmt.Fprintln(g.printer(sys).w, public)
+				g.result = struct {
+					PublicKey string `json:"public_key"`
+				}{public}
 				return nil
 			},
 		},
@@ -101,7 +106,7 @@ func secretCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				printCheck(g.printer(sys), report)
+				g.result = problemsResult{printCheck(g.printer(sys), report)}
 				if report.Failed() {
 					return fail(ExitFailed, errQuiet)
 				}
@@ -179,21 +184,32 @@ func readStdinSecret(input io.Reader) (string, error) {
 	return value, nil
 }
 
-func printCheck(p printer, r secrets.Report) {
+// problemsResult is the result of a command that lists problems as validate --json does.
+type problemsResult struct {
+	Problems []validate.Problem `json:"problems"`
+}
+
+// printCheck prints what the check found and returns its problems, each in the file it is about.
+func printCheck(p printer, r secrets.Report) []validate.Problem {
+	problems := []validate.Problem{}
+	problem := func(label, file, message string) {
+		p.line(apply.Fail, label, message)
+		problems = append(problems, validate.Problem{File: file, Message: message})
+	}
 	for _, name := range r.Undeclared {
-		p.line(apply.Fail, "secrets", name+" is in "+secrets.File+" but not declared in "+secrets.Schema)
+		problem("secrets", secrets.File, name+" is in "+secrets.File+" but not declared in "+secrets.Schema)
 	}
 	for _, u := range r.Undefined {
-		p.line(apply.Fail, "profile", u.Profile+" uses "+joinNames(u.Names)+", which nothing defines")
+		problem("profile", config.EntryFile, u.Profile+" uses "+joinNames(u.Names)+", which nothing defines")
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.Rules)) {
-		p.line(apply.Fail, "schema", name+": "+r.Rules[name])
+		problem("schema", secrets.Schema, name+": "+r.Rules[name])
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.Broken)) {
-		p.line(apply.Fail, "value", name+": "+r.Broken[name])
+		problem("value", secrets.File, name+": "+r.Broken[name])
 	}
-	for _, problem := range r.Problems {
-		p.line(apply.Fail, "values", problem)
+	for _, message := range r.Problems {
+		problem("values", secrets.Schema, message)
 	}
 	if r.Unchecked != "" {
 		p.line(apply.Warn, "values", "not checked against their types: "+r.Unchecked)
@@ -201,4 +217,5 @@ func printCheck(p printer, r secrets.Report) {
 	if !r.Failed() {
 		p.line(apply.OK, "check", "every name is declared")
 	}
+	return problems
 }

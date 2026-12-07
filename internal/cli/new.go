@@ -111,6 +111,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			g.result = setupResult{Repo: dir, Branch: branch}
 			p := g.printer(sys)
 			p.line(apply.OK, "new", "example config repository in "+dir+", branch "+branch)
 			for i, line := range nextSteps(sys, g, dir) {

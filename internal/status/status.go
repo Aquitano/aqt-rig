@@ -319,10 +319,10 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	s := Status{
 		SchemaVersion: SchemaVersion,
 		Machine:       Machine{Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS, AqtRigVersion: env.Version},
-		Sync:          collectSync(st.Sync, rig, env.Repo),
-		Apply:         collectApply(st.Apply, env.Repo),
+		Sync:          SyncOf(st.Sync, rig, env.Repo),
+		Apply:         ApplyOf(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
-		Timer:         collectTimer(ctx, env.Scheduler),
+		Timer:         TimerOf(ctx, env.Scheduler),
 		Report:        collectReport(st.Report),
 		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:          Logs{Sync: SyncLog(store)},
@@ -348,7 +348,8 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	return s, nil
 }
 
-func collectSync(record *state.SyncRecord, rig config.Rig, repo string) Sync {
+// SyncOf is the sync part of the status: the last sync of record, with its paths in repo.
+func SyncOf(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 	s := Sync{State: state.SyncNever, IntervalSeconds: int64(rig.Sync.Every / time.Second)}
 	if record == nil {
 		return s
@@ -403,7 +404,8 @@ func errorHint(reason *state.Reason) string {
 	return "sync stopped on something it did not expect; the next sync tries again"
 }
 
-func collectApply(last *state.ApplyResult, repo string) Apply {
+// ApplyOf is the apply part of the status: the apply last saved, with its paths in repo.
+func ApplyOf(last *state.ApplyResult, repo string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
@@ -538,25 +540,29 @@ func collectFiles(ctx context.Context, env Env, store state.Store, st state.Stat
 	}
 	var files Files
 	for _, c := range generated.Compare(genEnv, append(declared, released...), machine.Hidden()) {
-		difference := Differs
-		switch c.Difference {
-		case generated.Same:
-			continue
-		case generated.Differs:
-		case generated.NotGenerated:
-			difference = NotGenerated
-		case generated.WaitsForValues:
-			difference = WaitsForValues
-		case generated.CannotRender:
-			difference = CannotRender
-		case generated.CannotRead:
-			difference = Unreadable
-		case generated.Obstructed:
-			difference = Obstructed
+		if c.Difference != generated.Same {
+			files.Differ = append(files.Differ, FileDifference{Name: c.Target, Path: config.ExpandHome(c.Target, env.Home), Difference: DifferenceOf(c.Difference)})
 		}
-		files.Differ = append(files.Differ, FileDifference{Name: c.Target, Path: config.ExpandHome(c.Target, env.Home), Difference: difference})
 	}
 	return files
+}
+
+// DifferenceOf names how a generated file differs; a file that does not differs.
+func DifferenceOf(d generated.Difference) Difference {
+	switch d {
+	case generated.NotGenerated:
+		return NotGenerated
+	case generated.WaitsForValues:
+		return WaitsForValues
+	case generated.CannotRender:
+		return CannotRender
+	case generated.CannotRead:
+		return Unreadable
+	case generated.Obstructed:
+		return Obstructed
+	case generated.Same, generated.Differs:
+	}
+	return Differs
 }
 
 func collectSkills(env Env) Skills {
@@ -603,6 +609,11 @@ func collectUpgrade(upgrades Upgrades) Upgrade {
 	case !ok:
 		return Upgrade{State: UpgradeNever}
 	}
+	return UpgradeOf(run)
+}
+
+// UpgradeOf is the upgrade part of the status for run.
+func UpgradeOf(run state.UpgradeResult) Upgrade {
 	u := Upgrade{State: UpgradeOK, At: timeOrNil(run.At), Managers: run.Managers}
 	for _, m := range run.Managers {
 		if m.Outcome == state.UpgradeFailed {
@@ -631,7 +642,8 @@ func collectExtensions(installed *state.Extensions, off bool) Extensions {
 	return e
 }
 
-func collectTimer(ctx context.Context, scheduler Scheduler) Timer {
+// TimerOf is the timer part of the status, as scheduler says it.
+func TimerOf(ctx context.Context, scheduler Scheduler) Timer {
 	if scheduler == nil {
 		return Timer{State: TimerUnknown}
 	}

@@ -72,6 +72,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				}
 				return fail(ExitFailed, err)
 			}
+			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
 			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
 				verifyScheduledSecrets(cmd.Context(), sys, say, m.repo, opts.DryRun)
@@ -87,6 +88,32 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&scheduled, timer.ScheduledFlag, false, "run as the timer does: also upgrade when an upgrade is due")
 	_ = cmd.Flags().MarkHidden(timer.ScheduledFlag)
 	return cmd
+}
+
+// syncResult is how a sync ended and what its apply did, as status --json says them.
+type syncResult struct {
+	Sync  status.Sync  `json:"sync"`
+	Apply *applyResult `json:"apply,omitempty"`
+}
+
+// syncResultOf is the result of the sync that ended with last. A dry run saves no record, so only
+// last says how it would end. The saved apply holds the changes, which last leaves out.
+func syncResultOf(sys *System, repo string, last state.SyncResult, dryRun bool) syncResult {
+	st, err := state.Open(sys.Home).Load()
+	record := &state.SyncRecord{Last: last}
+	if err == nil && st.Sync != nil && !dryRun {
+		record = st.Sync
+	}
+	rig, rigErr := config.LoadRig(repo)
+	if rigErr != nil {
+		rig = config.DefaultRig()
+	}
+	result := syncResult{Sync: status.SyncOf(record, rig, repo)}
+	if err == nil && last.Apply != nil && st.Apply != nil {
+		applied := applyResultOf(st.Apply, repo)
+		result.Apply = &applied
+	}
+	return result
 }
 
 // syncEnd prints how the run ended and picks the exit code: 3 when sync stopped safely and
@@ -174,12 +201,15 @@ func openLog(path string) (io.WriteCloser, error) {
 }
 
 func statusCommand(sys *System, g *globals) *cobra.Command {
-	var asJSON, brief bool
+	var brief bool
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show what this machine knows about itself, without fetching",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if g.json && brief {
+				return fail(ExitUsage, errors.New("--json and --brief say the status in different ways; give one of them"))
+			}
 			repo, remembered, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -193,12 +223,10 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			switch {
-			case asJSON:
-				data, err := statusJSON(s)
-				if err != nil {
+			case g.json:
+				if err := g.document(s); err != nil {
 					return fail(ExitFailed, err)
 				}
-				_, _ = sys.Stdout.Write(data)
 			case brief:
 				if line := status.Brief(s, sys.Now()); line != "" {
 					fmt.Fprintln(sys.Stdout, line)
@@ -209,9 +237,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "say the status as JSON")
 	cmd.Flags().BoolVar(&brief, "brief", false, "say one line, and only when something needs the owner")
-	cmd.MarkFlagsMutuallyExclusive("json", "brief")
 	return cmd
 }
 
@@ -238,14 +264,23 @@ func statusEnv(ctx context.Context, sys *System, repo string, remembered config.
 	}
 	env.Profile, env.ProfileSource = m.profile, m.source
 	// The login line never shows the timer, so it does not wait for the scheduler.
-	if s, err := scheduler(sys, m); err == nil && !brief {
-		job := scheduledJob{Scheduler: s}
-		if spec, err := jobSpec(sys, m); err == nil {
-			job.want = &spec
-		}
+	if job, err := scheduledFor(sys, m); err == nil && !brief {
 		env.Scheduler = job
 	}
 	return env, nil
+}
+
+// scheduledFor is the scheduler as status asks it about the job of m.
+func scheduledFor(sys *System, m machine) (scheduledJob, error) {
+	s, err := scheduler(sys, m)
+	if err != nil {
+		return scheduledJob{}, err
+	}
+	job := scheduledJob{Scheduler: s}
+	if spec, err := jobSpec(sys, m); err == nil {
+		job.want = &spec
+	}
+	return job, nil
 }
 
 // scheduledJob is the scheduler as status asks it, with the job `timer on` would schedule now.
