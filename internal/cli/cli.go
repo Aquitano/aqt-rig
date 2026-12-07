@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -108,23 +109,38 @@ func Run(ctx context.Context, args []string, sys System) int {
 		return code
 	}
 	sys.ownHome = sys.Home
-	root := newRoot(&sys)
+	g := &globals{stdout: sys.Stdout}
+	sys.Stdout = jsonStdout{g, sys.Stdout, sys.Stderr}
+	root := newRoot(&sys, g)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
 	// A second one ends the process at once, as without this handler.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop)
-	err := root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
+	code, message := exitCode(err)
+	if message != "" {
+		newPrinter(sys.Stderr, false).line(apply.Fail, "error", message)
+	}
+	// Wrong usage can stop pflag before it reads --json.
+	if g.json || code == ExitUsage && slices.Contains(args, "--json") {
+		if err := g.writeEnvelope(cmd, code, message); err != nil {
+			newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
+			return cmp.Or(code, ExitFailed)
+		}
+	}
+	return code
+}
+
+// exitCode is the exit code err ends the run with, and the message to print for it.
+func exitCode(err error) (int, string) {
 	var exit *exitError
 	switch {
 	case err == nil:
-		return ExitOK
+		return ExitOK, ""
 	case errors.As(err, &exit):
-		if !errors.Is(exit.err, errQuiet) {
-			newPrinter(sys.Stderr, false).line(apply.Fail, "error", exit.err.Error())
-		}
-		return exit.code
+		return exit.code, pick(errors.Is(exit.err, errQuiet), "", exit.err.Error())
 	}
 	var invalid *pflag.InvalidValueError
 	if errors.As(err, &invalid) {
@@ -132,18 +148,24 @@ func Run(ctx context.Context, args []string, sys System) int {
 			err = invalid.Unwrap()
 		}
 	}
-	newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
-	return ExitUsage
+	return ExitUsage, err.Error()
 }
 
 type globals struct {
 	repo    string
 	home    string
 	noColor bool
+	json    bool
+	// stdout is standard output. With --json it holds only the one document, and sys.Stdout
+	// writes to standard error.
+	stdout io.Writer
+	// lines and result are the envelope --json prints, unless the command printed its own document.
+	lines   []jsonLine
+	result  any
+	printed bool
 }
 
-func newRoot(sys *System) *cobra.Command {
-	g := &globals{}
+func newRoot(sys *System, g *globals) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "aqt-rig",
 		Short:         "Make this machine match its config repository",
@@ -162,7 +184,9 @@ func newRoot(sys *System) *cobra.Command {
 	root.PersistentFlags().Var(folderFlag{"repo", &g.repo}, "repo", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
 	root.PersistentFlags().Var(folderFlag{"home", &g.home}, "home", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
 	root.PersistentFlags().BoolVar(&g.noColor, "no-color", false, "print without colours")
+	root.PersistentFlags().BoolVar(&g.json, "json", false, "print one JSON document on standard output, and ask nothing")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
+		sys.Terminal = sys.Terminal && !g.json
 		return g.applyHome(sys)
 	}
 	root.AddCommand(
@@ -296,6 +320,9 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 }
 
 func (g *globals) printer(sys *System) printer {
+	if g.json {
+		return printer{w: io.Discard, lines: &g.lines}
+	}
 	return newPrinter(sys.Stdout, sys.Color && !g.noColor && sys.Getenv("NO_COLOR") == "")
 }
 
