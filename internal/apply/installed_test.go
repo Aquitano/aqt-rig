@@ -173,3 +173,41 @@ func TestAnUndoneStepWithAnUnchangedCheckInstallsAgain(t *testing.T) {
 		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// A step of another profile with the same run but another env is another step: its record is
+// released, not moved.
+func TestAnotherProfileReleasesAStepWithAnotherEnv(t *testing.T) {
+	m := newMachine(t)
+	withEnv := tool
+	withEnv.Env = map[string]string{"FLAVOUR": "old"}
+	m.setSteps("extra", withEnv)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	withEnv.Env = map[string]string{"FLAVOUR": "new"}
+	m.setSteps("common", withEnv)
+	m.apply(apply.Options{})
+	if !m.printed("step tool: undone, since the machine took another profile") || len(m.installed()) != 1 {
+		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
+// A record of another profile whose undo failed stays released once the current profile has its
+// own record of that name, even after the current step's run is corrected to equal the old one.
+func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
+	m := newMachine(t)
+	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
+	m.setSteps("extra", stuck)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	m.setSteps("common", rigtest.Step{Name: "tool", Check: `test -e "$HOME/other-tool"`, Run: `touch "$HOME/other-tool"`, Undo: `rm "$HOME/other-tool"`})
+	m.apply(apply.Options{})
+	m.setSteps("common", rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `rm "$HOME/other-tool"`})
+	m.apply(apply.Options{})
+	if !m.printed("step tool: undo failed") || len(m.installed()) != 2 {
+		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
+	}
+}

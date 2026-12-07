@@ -2,6 +2,7 @@ package apply
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -10,19 +11,26 @@ import (
 )
 
 // undoReleased runs, latest first and before the calls, the undo of each installed step the plan
-// no longer declares for this machine. A step whose condition cannot be decided waits.
+// no longer declares for this machine. A record of the current profile is the step of its name. A
+// record of another profile moves to the current one when that profile declares the same step and
+// has no record of its name, and is released otherwise. A step whose condition cannot be decided
+// waits.
 func (r *run) undoReleased() error {
 	for i := len(r.installed) - 1; i >= 0; i-- {
 		step := r.installed[i]
-		at := slices.IndexFunc(r.plan.Calls, func(c config.Call) bool { return r.declares(c, step) })
+		at := slices.IndexFunc(r.plan.Calls, func(c config.Call) bool { return c.Kind == config.StepCall && c.Name == step.Name })
+		if step.Profile != r.plan.Profile && at >= 0 && r.moves(r.plan.Calls[at], step) {
+			step.Profile = r.plan.Profile
+			r.installed[i] = step
+		}
 		why := "the line that set it is gone"
 		switch {
+		case step.Profile != r.plan.Profile:
+			why = "the machine took another profile"
 		case at >= 0 && r.verdicts[at].decision != config.DoesNotHold:
 			continue
 		case at >= 0:
 			why = "its m.when no longer holds"
-		case step.Profile != r.plan.Profile:
-			why = "the machine took another profile"
 		}
 		if err := r.interrupted(); err != nil {
 			return err
@@ -63,7 +71,7 @@ func (r *run) undo(step state.InstalledStep, why string) bool {
 // keepInstalled records a step whose run succeeded here with the undo it declares, keeps the undo
 // of one recorded before in step with the config, and forgets one that declares no undo any more.
 func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcome) {
-	i := slices.IndexFunc(r.installed, func(s state.InstalledStep) bool { return r.declares(c, s) })
+	i := slices.IndexFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == c.Name && s.Profile == r.plan.Profile })
 	switch {
 	case c.Undo == nil && i >= 0:
 		r.installed = slices.Delete(r.installed, i, i+1)
@@ -78,10 +86,14 @@ func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcom
 	}
 }
 
-// declares says c is the recorded step: a step of its name in the profile that recorded it, or
-// after a switch of profile one that also runs the same command.
-func (r *run) declares(c config.Call, recorded state.InstalledStep) bool {
-	return c.Kind == config.StepCall && c.Name == recorded.Name && (recorded.Profile == r.plan.Profile || asRecorded(c.Run) == recorded.Run)
+// moves says a record of another profile is the step c of the current profile: no record of the
+// current profile has its name, and c runs the same command with the same env on this machine.
+func (r *run) moves(c config.Call, recorded state.InstalledStep) bool {
+	if slices.ContainsFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == recorded.Name && s.Profile == r.plan.Profile }) {
+		return false
+	}
+	step, missing, _ := r.step(c)
+	return len(missing) == 0 && asRecorded(c.Run) == recorded.Run && maps.Equal(step.Run.Env, recorded.Env)
 }
 
 func asRecorded(a config.Action) state.Command {
