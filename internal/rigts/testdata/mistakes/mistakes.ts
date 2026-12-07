@@ -155,6 +155,11 @@ rig({
   plugins: [hooks, { step() {} }],
 });
 
+// @ts-expect-error a profile hook runs for every profile, so it takes any machine
+plugin({ name: "wsl", profile(m: Linux) {} });
+// @ts-expect-error a plugin's hooks are set where it is defined
+hooks.step = () => {};
+
 // What must compile.
 export function fine() {
   win.step("icons", { check: pwsh`if (Get-Module -ListAvailable Terminal-Icons) { exit 0 } else { exit 1 }`, run: pwsh`Install-PSResource Terminal-Icons` });

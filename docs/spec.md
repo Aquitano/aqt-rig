@@ -211,7 +211,7 @@ An unattended `apply`, such as sync's, applies only what is committed: it writes
 
 `profile(os, body)` declares a profile. Building calls `body` once with a machine of that OS, a fresh one per profile, and records every call the body makes on it, in order. A module is any function the body calls with the machine; it takes ordinary typed arguments, and may call other modules. Nothing is relative to a module's folder: every path on the right of a call is a slash path from the repo root. A profile has no `vars`: what differs between profiles is an argument of a module.
 
-A call must happen while its profile's body runs. A call of any method of the machine after that fails the build, however it got there, such as from a promise or after an `import()`, and whatever its arguments, and so does a body or an `m.when` body that is an async function. The build reads the plan only once every job a profile queued has run. A profile or module may have any name, `__proto__` included.
+A call must happen while its profile's body runs, or a plugin's `profile` hook for that profile, which runs right after it (see Plugins). A call of any method of the machine after that fails the build, however it got there, such as from a promise or after an `import()`, and whatever its arguments, and so does a body or an `m.when` body that is an async function. The build reads the plan only once every job a profile queued has run. A profile or module may have any name, `__proto__` included.
 
 The machine `m` has these members:
 

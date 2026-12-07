@@ -238,11 +238,12 @@ export interface PluginPlan {
 export interface Plugin {
   /** Names the plugin in a problem it reports and in aqt-rig why. */
   readonly name: string;
-  profile?(m: Machine, plan: PluginPlan): void;
-  link?(link: PlannedLink, plan: PluginPlan): void;
-  file?(file: PlannedFile, plan: PluginPlan): void;
-  step?(step: PlannedStep, plan: PluginPlan): void;
-  clean?(clean: PlannedClean, plan: PluginPlan): void;
+  // Properties and not methods, so that a hook which takes less than it gets, such as a Linux, is a type error.
+  readonly profile?: (m: Machine, plan: PluginPlan) => void;
+  readonly link?: (link: PlannedLink, plan: PluginPlan) => void;
+  readonly file?: (file: PlannedFile, plan: PluginPlan) => void;
+  readonly step?: (step: PlannedStep, plan: PluginPlan) => void;
+  readonly clean?: (clean: PlannedClean, plan: PluginPlan) => void;
 }
 
 declare const rigBrand: unique symbol;
