@@ -58,7 +58,6 @@ const (
 )
 
 func whyCommand(sys *System, g *globals) *cobra.Command {
-	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "why <path>",
 		Short: "Say which line of rig.ts declared a path in the home folder",
@@ -94,19 +93,13 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 					markHeld(state.Open(sys.Home), c, holds == config.Holds, report.Declared[i].Leaves)
 				}
 			}
-			if asJSON {
-				data, err := json.MarshalIndent(report, "", "  ")
-				if err != nil {
-					return fail(ExitFailed, err)
-				}
-				_, err = fmt.Fprintln(sys.Stdout, string(data))
-				return err
+			if g.json {
+				return g.document(report)
 			}
 			printWhy(sys.Stdout, report)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the calls as one JSON object")
 	return cmd
 }
 

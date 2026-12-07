@@ -174,12 +174,15 @@ func openLog(path string) (io.WriteCloser, error) {
 }
 
 func statusCommand(sys *System, g *globals) *cobra.Command {
-	var asJSON, brief bool
+	var brief bool
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show what this machine knows about itself, without fetching",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if g.json && brief {
+				return fail(ExitUsage, errors.New("--json and --brief say the status in different ways; give one of them"))
+			}
 			repo, remembered, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -193,12 +196,10 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			switch {
-			case asJSON:
-				data, err := statusJSON(s)
-				if err != nil {
+			case g.json:
+				if err := g.document(s); err != nil {
 					return fail(ExitFailed, err)
 				}
-				_, _ = sys.Stdout.Write(data)
 			case brief:
 				if line := status.Brief(s, sys.Now()); line != "" {
 					fmt.Fprintln(sys.Stdout, line)
@@ -209,9 +210,7 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "say the status as JSON")
 	cmd.Flags().BoolVar(&brief, "brief", false, "say one line, and only when something needs the owner")
-	cmd.MarkFlagsMutuallyExclusive("json", "brief")
 	return cmd
 }
 
