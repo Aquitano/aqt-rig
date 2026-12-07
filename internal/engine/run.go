@@ -84,14 +84,10 @@ func Plan[V any](store Store[V], addresses []Address[V], opts Options) []Decided
 type cut func(Point) bool
 
 func run[V any](r rules, stop cut, store Store[V], addresses []Address[V], opts Options, save Saver[V]) Result[V] {
-	held := Records[V]{}
-	for _, a := range addresses {
-		if a.Record != nil {
-			held[a.Key] = *a.Record
-		}
-	}
 	decided := decideAll(r, store, addresses, opts)
-	records, claimed := claims(held, decided)
+	held, settled := heldRecords(r, Kind[V](store), decided)
+	records, claimed := claims(r, held, decided)
+	claimed = claimed || settled
 	if r.beforeFirst && claimed {
 		if err := saveRecords(save, records); err != nil {
 			return failed(decided, Failed, err)
@@ -123,6 +119,19 @@ func run[V any](r rules, stop cut, store Store[V], addresses []Address[V], opts 
 	return Result[V]{Decided: decided, Err: err}
 }
 
+// heldRecords are the records the run found, each pending value settled, and whether any record
+// had one, which makes the records worth saving although nothing else changes.
+func heldRecords[V any](r rules, kind Kind[V], decided []Decided[V]) (Records[V], bool) {
+	held, settled := Records[V]{}, false
+	for _, d := range decided {
+		if d.Record != nil {
+			held[d.Key] = *settle(r, kind, d.Record, d.Live)
+			settled = settled || d.Record.Pending != nil
+		}
+	}
+	return held, settled
+}
+
 func saveRecords[V any](save Saver[V], records Records[V]) error {
 	if err := save(records); err != nil {
 		return fmt.Errorf("save the records: %w", err)
@@ -130,15 +139,21 @@ func saveRecords[V any](save Saver[V], records Records[V]) error {
 	return nil
 }
 
-// claims are the records with the claims of the decisions added: before, saved before the write.
-// They are saved also when they hold nothing new but the store writes, so a store whose records
-// cannot be saved changes nothing and its base never falls behind what it holds.
-func claims[V any](held Records[V], decided []Decided[V]) (Records[V], bool) {
+// claims are the records with the claims of the decisions added: before, saved before the write,
+// and the value each declared write is about to put there. They are saved also when they hold
+// nothing new but the store writes, so a store whose records cannot be saved changes nothing and
+// its base never falls behind what it holds.
+func claims[V any](r rules, held Records[V], decided []Decided[V]) (Records[V], bool) {
 	records, claimed := maps.Clone(held), false
 	for _, d := range decided {
 		claimed = claimed || d.Writes
 		if d.Claim != nil {
 			records[d.Key], claimed = *d.Claim, true
+		}
+		if _, declared := d.Want.Declared(); r.pending && declared && d.Writes {
+			record := records[d.Key]
+			record.Pending = &d.Write
+			records[d.Key] = record
 		}
 	}
 	return records, claimed
@@ -157,11 +172,19 @@ func based[V any](r rules, kind Kind[V], records Records[V], decided []Decided[V
 			records[d.Key] = *d.Claim
 			changed = true
 		}
-		if record, ok := records[d.Key]; ok && d.Rebase && !kind.Equal(record.Base, d.Base) {
-			record.Base = d.Base
-			records[d.Key] = record
+		record, ok := records[d.Key]
+		if !ok {
+			continue
+		}
+		if record.Pending != nil {
+			record.Pending = nil
 			changed = true
 		}
+		if d.Rebase && !kind.Equal(record.Base, d.Base) {
+			record.Base = d.Base
+			changed = true
+		}
+		records[d.Key] = record
 	}
 	return changed
 }

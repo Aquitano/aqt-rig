@@ -15,9 +15,12 @@ type Kind[V any] interface {
 }
 
 // Record is what aqt-rig remembers of an address: what it held before aqt-rig first changed it,
-// and what aqt-rig last wrote there or found there already as wanted.
+// and what aqt-rig last wrote there or found there already as wanted. Pending is the value a run
+// was about to write, saved before the write and cleared with the base after it, so an address
+// that holds it after a run was cut off is known as aqt-rig's own write.
 type Record[V any] struct {
 	Before, Base V
+	Pending      *V
 }
 
 type wanting uint8
@@ -139,10 +142,10 @@ type Decision[V any] struct {
 // rules are the safety rules of the model. Every run keeps them all; the tests switch one off at
 // a time to show a scenario then fails.
 type rules struct {
-	beforeFirst, keepChanged, reclaim bool
+	beforeFirst, keepChanged, reclaim, pending bool
 }
 
-var safe = rules{beforeFirst: true, keepChanged: true, reclaim: true}
+var safe = rules{beforeFirst: true, keepChanged: true, reclaim: true, pending: true}
 
 // Decide is the one rule: what to do at one address, from its record (nil for none), the value it
 // holds, what the plan wants and what the owner agreed to.
@@ -151,6 +154,7 @@ func Decide[V any](kind Kind[V], record *Record[V], live V, want Want[V], consen
 }
 
 func decide[V any](r rules, kind Kind[V], record *Record[V], live V, want Want[V], consent Consent) Decision[V] {
+	record = settle(r, kind, record, live)
 	switch want.state {
 	case waiting:
 		return Decision[V]{Outcome: Waiting}
@@ -198,6 +202,19 @@ func declare[V any](r rules, kind Kind[V], record *Record[V], live, want V, cons
 		return Decision[V]{Outcome: InTheWay}
 	}
 	return Decision[V]{Outcome: Conflict}
+}
+
+// settle reads a record whose address holds the value a cut-off run was about to write as if
+// that write had been based, and drops a pending value the address does not hold.
+func settle[V any](r rules, kind Kind[V], record *Record[V], live V) *Record[V] {
+	if record == nil || record.Pending == nil {
+		return record
+	}
+	settled := Record[V]{Before: record.Before, Base: record.Base}
+	if r.pending && kind.Equal(live, *record.Pending) {
+		settled.Base = *record.Pending
+	}
+	return &settled
 }
 
 // unrecorded is a declared address aqt-rig has no record of, holding another value than wanted.

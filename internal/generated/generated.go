@@ -724,7 +724,15 @@ func recordOf(r state.Record) (*engine.Record[*doc.Value], error) {
 	if err != nil {
 		return nil, err
 	}
-	return &engine.Record[*doc.Value]{Before: before, Base: base}, nil
+	record := &engine.Record[*doc.Value]{Before: before, Base: base}
+	if len(r.Pending) > 0 {
+		pending, err := valueOf(r.Pending)
+		if err != nil {
+			return nil, err
+		}
+		record.Pending = &pending
+	}
+	return record, nil
 }
 
 func valueOf(raw json.RawMessage) (*doc.Value, error) {
@@ -764,11 +772,17 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 			if err != nil {
 				return err
 			}
+			var pending json.RawMessage
+			if record.Pending != nil {
+				if pending, err = rawOf(*record.Pending); err != nil {
+					return err
+				}
+			}
 			profile := env.Profile
 			if a.Want.Released() {
 				profile = profiles[doc.Key(doc.Format(file.Format), metas[a.Key].path)]
 			}
-			out.Records = append(out.Records, state.Record{Address: metas[a.Key].path, Before: before, Base: base, Profile: profile})
+			out.Records = append(out.Records, state.Record{Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
 		}
 		if err := env.Store.SaveRecords(out); err != nil || stored.Target == "" || stored.Target == file.Target {
 			return err

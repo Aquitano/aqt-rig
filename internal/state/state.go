@@ -497,6 +497,7 @@ type Record struct {
 	Address []string        `json:"address"`
 	Before  json.RawMessage `json:"before,omitempty"`
 	Base    json.RawMessage `json:"base,omitempty"`
+	Pending json.RawMessage `json:"pending,omitempty"`
 	Profile string          `json:"profile"`
 }
 
