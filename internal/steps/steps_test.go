@@ -64,6 +64,22 @@ func TestAStepRunsOnlyWhenItsCheckFails(t *testing.T) {
 }
 
 // unchanged() passes while the file or folder hashes as it did when the step last succeeded.
+// Check says no only for a check that ran to its end and said no, so a failed undo is never taken
+// for a thing already gone because its check could not start.
+func TestCheckSaysNoOnlyForACheckThatRanToItsEnd(t *testing.T) {
+	r, _ := runner(t)
+	ctx := context.Background()
+	for _, check := range []steps.Action{sh("exit 1"), {Kind: config.Exists, Arg: "~/.missing"}, {Kind: config.OnPath, Arg: "no-such-tool-aqt-rig"}} {
+		if passed, err := r.Check(ctx, check); passed || err != nil {
+			t.Errorf("%s %s: passed %v, %v; want a plain no", check.Kind, check.Arg, passed, err)
+		}
+	}
+	r.Repo = filepath.Join(r.Repo, "gone")
+	if passed, err := r.Check(ctx, sh("exit 1")); passed || err == nil {
+		t.Errorf("a check that could not start: passed %v, %v; want an error", passed, err)
+	}
+}
+
 func TestUnchangedComparesWithTheHashOfTheLastSuccess(t *testing.T) {
 	r, dir := runner(t)
 	if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte("true\n"), 0o755); err != nil {
