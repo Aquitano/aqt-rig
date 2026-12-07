@@ -1,0 +1,13 @@
+[
+  {"path": ["model"], "value": "gpt-5"},
+  {"path": ["notify"], "value": ["say", "done"]},
+  {"path": ["tools", "web_search"], "value": false},
+  {"path": ["tools", "file_search"], "value": true},
+  {"path": ["mcp_servers", "docs", "env", "KEY"], "value": "z"},
+  {"path": ["mcp_servers", "docs", "timeout"], "value": 30},
+  {"path": ["profiles", "fast", "model"]},
+  {"path": ["profiles", "fast", "site", "url"], "value": "https://example.com"},
+  {"path": ["only", "key"]},
+  {"path": ["features", "the flag"], "value": 1.0},
+  {"path": ["features", "other", "a"], "value": [1, 2]}
+]
