@@ -59,13 +59,14 @@ type Paths [][2]string
 
 // Step runs Run, a command for sh, when Check, another, fails. A step without a Check always
 // runs, unless Unchanged names the repo file its check is unchanged() of. Undo, when set, is the
-// step's undo.
+// step's undo. Env holds literal values.
 type Step struct {
 	Name      string
 	Run       string
 	Check     string
 	Unchanged string
 	Undo      string
+	Env       map[string]string
 	When      *Cond
 }
 
@@ -328,13 +329,25 @@ func (b *builder) module(m Module) {
 		if s.Unchanged != "" {
 			checkSource, checkPlan = "unchanged("+js(s.Unchanged)+")", ordered{{"unchanged", s.Unchanged}}
 		}
-		plan := ordered{{"id", "step:" + s.Name}, {"kind", "step"}, {"name", s.Name}, {"check", checkPlan}, {"run", command(s.Run)}}
+		plan := ordered{{"id", "step:" + s.Name}, {"kind", "step"}, {"name", s.Name}}
+		env := ""
+		if len(s.Env) > 0 {
+			var envPlan ordered
+			var envSource []string
+			for _, name := range slices.Sorted(maps.Keys(s.Env)) {
+				envPlan = append(envPlan, pair{name, s.Env[name]})
+				envSource = append(envSource, name+": "+js(s.Env[name]))
+			}
+			plan = append(plan, pair{"env", envPlan})
+			env = "env: { " + strings.Join(envSource, ", ") + " }, "
+		}
+		plan = append(plan, pair{"check", checkPlan}, pair{"run", command(s.Run)})
 		undo := ""
 		if s.Undo != "" {
 			undo = fmt.Sprintf(", undo: shell`%s`", commandText(s.Undo))
 			plan = append(plan, pair{"undo", command(s.Undo)})
 		}
-		args := fmt.Sprintf("%s, { check: %s, run: shell`%s`%s }", js(s.Name), checkSource, commandText(s.Run), undo)
+		args := fmt.Sprintf("%s, { %scheck: %s, run: shell`%s`%s }", js(s.Name), env, checkSource, commandText(s.Run), undo)
 		add(s.When, "m.step", args, plan)
 	}
 	for _, s := range m.Install {
