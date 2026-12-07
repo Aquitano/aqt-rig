@@ -72,23 +72,23 @@ type Result[V any] struct {
 // Addresses the plan no longer declares are decided first, so a leaf given back makes room for
 // one that takes its place.
 func Run[V any](store Store[V], addresses []Address[V], opts Options, save Saver[V]) Result[V] {
-	return run(safe, nil, store, addresses, opts, save)
+	return run(nil, store, addresses, opts, save)
 }
 
 // Plan decides every address of a store as Run does, and writes nothing.
 func Plan[V any](store Store[V], addresses []Address[V], opts Options) []Decided[V] {
-	return decideAll(safe, store, addresses, opts)
+	return decideAll(store, addresses, opts)
 }
 
 // cut stops a run at a point when it returns true; tests use it to cut a run off.
 type cut func(Point) bool
 
-func run[V any](r rules, stop cut, store Store[V], addresses []Address[V], opts Options, save Saver[V]) Result[V] {
-	decided := decideAll(r, store, addresses, opts)
-	held, settled := heldRecords(r, Kind[V](store), decided)
-	records, claimed := claims(r, held, decided)
+func run[V any](stop cut, store Store[V], addresses []Address[V], opts Options, save Saver[V]) Result[V] {
+	decided := decideAll(store, addresses, opts)
+	held, settled := heldRecords(Kind[V](store), decided)
+	records, claimed := claims(held, decided)
 	claimed = claimed || settled
-	if r.beforeFirst && claimed {
+	if claimed {
 		if err := saveRecords(save, records); err != nil {
 			return failed(decided, Failed, err)
 		}
@@ -114,7 +114,7 @@ func run[V any](r rules, stop cut, store Store[V], addresses []Address[V], opts 
 		return Result[V]{Decided: decided}
 	}
 	var err error
-	if based(r, store, records, decided) {
+	if based(store, records, decided) {
 		err = saveRecords(save, records)
 	}
 	if stop != nil {
@@ -125,11 +125,11 @@ func run[V any](r rules, stop cut, store Store[V], addresses []Address[V], opts 
 
 // heldRecords are the records the run found, each pending value settled, and whether any record
 // had one, which makes the records worth saving although nothing else changes.
-func heldRecords[V any](r rules, kind Kind[V], decided []Decided[V]) (Records[V], bool) {
+func heldRecords[V any](kind Kind[V], decided []Decided[V]) (Records[V], bool) {
 	held, settled := Records[V]{}, false
 	for _, d := range decided {
 		if d.Record != nil {
-			held[d.Key] = *settle(r, kind, d.Record, d.Live)
+			held[d.Key] = *settle(kind, d.Record, d.Live)
 			settled = settled || d.Record.Pending != nil
 		}
 	}
@@ -147,14 +147,14 @@ func saveRecords[V any](save Saver[V], records Records[V]) error {
 // and the value each declared write is about to put there. They are saved also when they hold
 // nothing new but the store writes, so a store whose records cannot be saved changes nothing and
 // its base never falls behind what it holds.
-func claims[V any](r rules, held Records[V], decided []Decided[V]) (Records[V], bool) {
+func claims[V any](held Records[V], decided []Decided[V]) (Records[V], bool) {
 	records, claimed := maps.Clone(held), false
 	for _, d := range decided {
 		claimed = claimed || d.Writes
 		if d.Claim != nil {
 			records[d.Key], claimed = *d.Claim, true
 		}
-		if _, declared := d.Want.Declared(); r.pending && declared && d.Writes {
+		if _, declared := d.Want.Declared(); declared && d.Writes {
 			record := records[d.Key]
 			record.Pending = &d.Write
 			records[d.Key] = record
@@ -165,15 +165,11 @@ func claims[V any](r rules, held Records[V], decided []Decided[V]) (Records[V], 
 
 // based sets base and drops the records the decisions drop, after the write, and says whether
 // any record changed.
-func based[V any](r rules, kind Kind[V], records Records[V], decided []Decided[V]) bool {
+func based[V any](kind Kind[V], records Records[V], decided []Decided[V]) bool {
 	changed := false
 	for _, d := range decided {
-		switch {
-		case d.Drop:
+		if d.Drop {
 			delete(records, d.Key)
-			changed = true
-		case d.Claim != nil && !r.beforeFirst:
-			records[d.Key] = *d.Claim
 			changed = true
 		}
 		record, ok := records[d.Key]
@@ -195,7 +191,7 @@ func based[V any](r rules, kind Kind[V], records Records[V], decided []Decided[V
 
 // decideAll decides the addresses no longer declared first, then the rest in order, staging
 // each write so the next address sees the store as it will be.
-func decideAll[V any](r rules, store Store[V], addresses []Address[V], opts Options) []Decided[V] {
+func decideAll[V any](store Store[V], addresses []Address[V], opts Options) []Decided[V] {
 	decided := make([]Decided[V], 0, len(addresses))
 	for _, first := range []bool{true, false} {
 		for _, a := range addresses {
@@ -210,7 +206,7 @@ func decideAll[V any](r rules, store Store[V], addresses []Address[V], opts Opti
 				continue
 			}
 			consent := Consent{Yes: a.Yes != nil && store.Equal(*a.Yes, live), Overwrite: opts.Overwrite || opts.Gone, Gone: opts.Gone}
-			d.Decision = decide(r, Kind[V](store), a.Record, live, a.Want, consent)
+			d.Decision = Decide(Kind[V](store), a.Record, live, a.Want, consent)
 			if d.Writes {
 				store.Stage(a.Key, d.Write)
 			}

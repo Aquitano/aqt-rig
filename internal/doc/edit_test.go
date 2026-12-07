@@ -235,8 +235,9 @@ func fuzzFormat(f *testing.F, format Format, seeds ...string) {
 	})
 }
 
-// TestHeaderWithCommentStays removes the last key under a header that carries a comment, and the
-// header stays. A header with no comment goes with its last key.
+// TestHeaderWithCommentStays removes the last key under a header that carries a comment, or has
+// one on a line under it, and the header stays. A header with no comment goes with its last key,
+// and the comment above the next header stays with that header.
 func TestHeaderWithCommentStays(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -244,7 +245,10 @@ func TestHeaderWithCommentStays(t *testing.T) {
 		data, want string
 	}{
 		{TOML, "a = 1\n[prefs] # keep this\nx = 1\n", "a = 1\n[prefs] # keep this\n"},
+		{TOML, "a = 1\n[prefs]\n  # keep this\nx = 1\n", "a = 1\n[prefs]\n  # keep this\n"},
 		{TOML, "a = 1\n[prefs]\nx = 1\n", "a = 1\n"},
+		{TOML, "[prefs]\nx = 1\n# about u\n[u]\nb = 2\n", "# about u\n[u]\nb = 2\n"},
+		{TOML, "[prefs]\nx = 1\n\n# about u\n[u]\nb = 2\n", "# about u\n[u]\nb = 2\n"},
 	}
 	for _, c := range cases {
 		if out, err := Edit(c.format, []byte(c.data), []Change{{Path{"prefs", "x"}, nil}}); err != nil || string(out) != c.want {
@@ -344,4 +348,21 @@ func scalarTextOnly(data, changed []byte, was *Value) bool {
 	}
 	middle := string(changed[prefix : len(changed)-suffix])
 	return strings.Replace(middle, `"fuzz value"`, was.Text, 1) == string(data[prefix:len(data)-suffix])
+}
+
+// A file an editor on Windows saved with a byte order mark is read, and an edit keeps the mark.
+func TestAByteOrderMarkIsReadAndKept(t *testing.T) {
+	t.Parallel()
+	cases := map[Format]struct{ data, want string }{
+		JSON: {"\uFEFF{\n  \"a\": 1\n}\n", "\uFEFF{\n  \"a\": 1,\n  \"b\": \"x\"\n}\n"},
+		TOML: {"\uFEFFa = 1\n", "\uFEFFa = 1\nb = \"x\"\n"},
+	}
+	for format, c := range cases {
+		if v, err := Parse(format, []byte(c.data)); err != nil || len(Leaves(v)) != 1 {
+			t.Errorf("Parse(%s, %q) = %s, %v", format, c.data, show(v), err)
+		}
+		if out, err := Edit(format, []byte(c.data), []Change{{Path{"b"}, text("x")}}); err != nil || string(out) != c.want {
+			t.Errorf("Edit(%s, %q) = %q, %v; want %q", format, c.data, out, err, c.want)
+		}
+	}
 }

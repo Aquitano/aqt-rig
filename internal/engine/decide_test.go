@@ -6,40 +6,36 @@ import (
 )
 
 // TestDecideEveryCombination decides every record, live value, wanted value and consent over a
-// few values, a dead link among them, and checks the rules of the spec that hold for each: a write
+// few values and checks the rules of the spec that hold for each: a write
 // replaces a value nobody keeps only with the consent it needs, a yes loses nothing, before is
 // never replaced once aqt-rig changed something, waiting and never touched change nothing, a
 // second run writes nothing, and removing the line then gives back before.
 func TestDecideEveryCombination(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []fakeKind{"file", "link"} {
-		values := []string{absent, "a", "b"}
-		if kind == "link" {
-			values = append(values, dead)
-		}
-		records := []*Record[string]{nil}
-		for _, before := range values {
-			for _, base := range values {
-				records = append(records, &Record[string]{Before: before, Base: base})
-				for _, pending := range values {
-					records = append(records, &Record[string]{Before: before, Base: base, Pending: &pending})
-				}
+	const kind = fakeKind("file")
+	values := []string{absent, "a", "b"}
+	records := []*Record[string]{nil}
+	for _, before := range values {
+		for _, base := range values {
+			records = append(records, &Record[string]{Before: before, Base: base})
+			for _, pending := range values {
+				records = append(records, &Record[string]{Before: before, Base: base, Pending: &pending})
 			}
 		}
-		wants := []Want[string]{Release[string](), Wait[string]()}
-		for _, v := range values {
-			wants = append(wants, Declare(v))
-		}
-		for _, record := range records {
-			for _, live := range values {
-				for _, want := range wants {
-					for consent := range 8 {
-						c := Consent{Yes: consent&1 != 0, Overwrite: consent&2 != 0, Gone: consent&4 != 0}
-						if c.Gone && live != absent {
-							continue
-						}
-						checkDecision(t, kind, record, live, want, c)
+	}
+	wants := []Want[string]{Release[string](), Wait[string]()}
+	for _, v := range values {
+		wants = append(wants, Declare(v))
+	}
+	for _, record := range records {
+		for _, live := range values {
+			for _, want := range wants {
+				for consent := range 8 {
+					c := Consent{Yes: consent&1 != 0, Overwrite: consent&2 != 0, Gone: consent&4 != 0}
+					if c.Gone && live != absent {
+						continue
 					}
+					checkDecision(t, kind, record, live, want, c)
 				}
 			}
 		}
@@ -56,7 +52,7 @@ func checkDecision(t *testing.T, kind fakeKind, record *Record[string], live str
 		t.Fatalf("%s: %v", name, err)
 	}
 	ownValue := read != nil && live == read.Base
-	if d.Writes && d.Write != live && !ownValue && live != absent && !kind.Orphan(live) && !consent.Overwrite && !consent.Gone {
+	if d.Writes && d.Write != live && !ownValue && live != absent && !consent.Overwrite && !consent.Gone {
 		if !consent.Yes {
 			t.Errorf("%s: replaced %q with no consent", name, live)
 		} else if after == nil || after.Before != live {

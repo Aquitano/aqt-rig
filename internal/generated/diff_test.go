@@ -201,6 +201,28 @@ func TestDiffAndApplyAgreeOnAFileApplyCannotWrite(t *testing.T) {
 	}
 }
 
+func TestDiffAndApplyAgreeOnAFileWhoseConditionReadsASensitiveValueAsVars(t *testing.T) {
+	home := t.TempDir()
+	part, err := config.ParseValue([]byte(`{"b": "2"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := config.Condition{Ref: config.Ref{Kind: config.RefVar, Name: "TOKEN"}, Is: config.Text("x")}
+	file := generated.Files(config.Plan{Calls: []config.Call{{ID: "file:~/.x.json", Kind: config.FileCall, Target: "~/.x.json", Format: config.JSONFile, Doc: part, When: []config.Condition{when}}}})[0]
+	env := generated.Env{Repo: t.TempDir(), Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"TOKEN": "x"}}}
+	if o := generated.Apply(env, []generated.File{file})[0]; o.State != generated.Created {
+		t.Fatalf("first apply: %v %v", o.State, o.Err)
+	}
+	env.Known.Sensitive = []string{"TOKEN"}
+	const refused = "TOKEN is sensitive; use secret.TOKEN"
+	if o := generated.Plan(env, []generated.File{file})[0]; o.State != generated.BrokenRendering || o.Err == nil || o.Err.Error() != refused || len(o.Given()) > 0 {
+		t.Errorf("apply: %v %v, gives back %v; want %q and nothing given back", o.State, o.Err, o.Given(), refused)
+	}
+	if c := generated.Compare(env, []generated.File{file}, nil)[0]; c.Difference != generated.CannotRender || c.Err == nil || c.Err.Error() != refused {
+		t.Errorf("diff: %v %v, want cannot render: %s", c.Difference, c.Err, refused)
+	}
+}
+
 // A leaf that held a secret and was kept as the app's keeps the file's mark through later runs
 // that change other keys, so diff never shows what it holds.
 func TestAnOldSecretKeptAsTheAppsStaysHiddenAfterOtherKeysChange(t *testing.T) {

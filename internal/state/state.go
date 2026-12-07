@@ -233,7 +233,8 @@ const (
 	// FileGaveBack is a file where aqt-rig gave back what was there before it, and wrote nothing
 	// else.
 	FileGaveBack FileAction = "gave-back"
-	// FileRemoved is a text file aqt-rig created that it removed again, since its line is gone.
+	// FileRemoved is a file aqt-rig created that it removed again, since no line declares it here
+	// any more: a text file or one written key by key.
 	FileRemoved FileAction = "removed"
 	// FileSetAside is a folder in the way moved aside for a write that then failed.
 	FileSetAside FileAction = "set-aside"
@@ -613,9 +614,30 @@ func WriteFile(path string, data []byte) error {
 }
 
 // ReplaceFile is WriteFile for a file that is the owner's: one that is replaced keeps its mode,
-// so a script stays executable, and a new one gets 0600.
+// so a script stays executable, and a new one gets 0600, or 0700 when it replaces a link to a
+// script.
 func ReplaceFile(path string, data []byte) error {
 	return write(path, data, true)
+}
+
+// replacedMode is the mode a new file at path takes from the file it replaces, and false when
+// nothing is there to take it from. A link it replaces gives 0600 and the owner's execute bit of
+// the file it reached: a value the new file holds must not take a readable repo file's mode, and
+// a script must still run.
+func replacedMode(path string) (os.FileMode, bool) {
+	info, err := os.Lstat(path)
+	switch {
+	case err != nil:
+		return 0, false
+	case info.Mode().IsRegular():
+		return info.Mode().Perm(), true
+	case info.Mode()&os.ModeSymlink != 0:
+		reached, err := os.Stat(path)
+		if err == nil && reached.Mode().IsRegular() {
+			return 0o600 | reached.Mode().Perm()&0o100, true
+		}
+	}
+	return 0, false
 }
 
 func write(path string, data []byte, keepMode bool) error {
@@ -627,8 +649,8 @@ func write(path string, data []byte, keepMode bool) error {
 		return err
 	}
 	_, writeErr := temp.Write(data)
-	if info, err := os.Lstat(path); keepMode && writeErr == nil && err == nil && info.Mode().IsRegular() {
-		writeErr = temp.Chmod(info.Mode().Perm())
+	if mode, ok := replacedMode(path); keepMode && writeErr == nil && ok {
+		writeErr = temp.Chmod(mode)
 	}
 	if writeErr == nil {
 		writeErr = temp.Sync()

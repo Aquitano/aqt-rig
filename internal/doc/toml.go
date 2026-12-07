@@ -60,6 +60,7 @@ func (f *tomlFile) lineBreaks(text string) string {
 
 var (
 	errTOMLNull    = errors.New("TOML has no null")
+	errTOMLInteger = errors.New("TOML holds no integer that needs more than 64 bits")
 	errTOMLNoPlace = errors.New("the leaf has no line of its own to edit")
 )
 
@@ -390,19 +391,24 @@ func (f *tomlFile) editInline(entry *tomlEntry, rest Path, value *Value) ([]byte
 }
 
 // removeEntry takes out the lines of an entry. A [table] the removal leaves without keys and
-// comments goes too, unless its header line carries a comment.
+// comments goes too, unless its header line carries a comment. The comment lines above the next
+// header belong to that header.
 func (f *tomlFile) removeEntry(entry *tomlEntry) []byte {
 	s := entry.section
 	out := splice(f.data, entry.lineStart, entry.lineEnd, "")
 	if s.path == nil || s.entries > 1 || s.comment != "" {
 		return out
 	}
+	end := s.end
+	if end < len(f.data) {
+		end = max(commentsAbove(f.data, end), entry.lineEnd)
+	}
 	removed := entry.lineEnd - entry.lineStart
-	body := string(f.data[s.headerEnd:entry.lineStart]) + string(f.data[entry.lineEnd:s.end])
+	body := string(f.data[s.headerEnd:entry.lineStart]) + string(f.data[entry.lineEnd:end])
 	if strings.TrimSpace(body) != "" {
 		return out
 	}
-	return splice(out, s.start, s.end-removed, "")
+	return splice(out, s.start, end-removed, "")
 }
 
 // insert adds a leaf the file does not hold, with a comment line above it when comment is not

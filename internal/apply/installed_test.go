@@ -195,6 +195,25 @@ func TestAnotherProfileReleasesAStepWithAnotherEnv(t *testing.T) {
 	}
 }
 
+// A step of the new profile whose env waits for a value may still be the old profile's step, so
+// its record waits with it and nothing is undone.
+func TestAnotherProfileKeepsAStepWhoseEnvWaitsForAValue(t *testing.T) {
+	m := newMachine(t)
+	withEnv := tool
+	withEnv.Env = map[string]any{"MODE": "work"}
+	m.setSteps("extra", withEnv)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	withEnv.Env = map[string]any{"MODE": rigtest.Var("MODE")}
+	m.setSteps("common", withEnv)
+	m.apply(apply.Options{})
+	if !m.hasTool() || m.printed("undone") || len(m.installed()) != 1 {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
 // A record of another profile whose undo failed stays released once the current profile has its
 // own record of that name, even after the current step's run is corrected to equal the old one.
 func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
@@ -231,6 +250,28 @@ func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
 	m.apply(apply.Options{})
 	if !m.printed("step tool: undo failed") || len(m.installed()) != 1 {
 		t.Errorf("installed %v\n%s", m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
+// A step of the new profile whose m.when does not hold here is not declared for the machine, so the
+// old profile's record is released as its own, and a failed undo keeps it so.
+func TestAnotherProfileReleasesAStepWhoseConditionDoesNotHold(t *testing.T) {
+	m := newMachine(t)
+	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
+	m.setSteps("extra", stuck)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.setSteps("extra")
+	stuck.When = &rigtest.Cond{On: rigtest.Fact("user"), Is: "nobody"}
+	m.setSteps("common", stuck)
+	m.apply(apply.Options{})
+	st, err := state.Open(m.home).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.printed("step tool: undo failed") || len(st.Installed) != 1 || st.Installed[0].Profile != "other" || !st.Installed[0].Released {
+		t.Errorf("records %+v\n%s", st.Installed, strings.Join(m.lines, "\n"))
 	}
 }
 
@@ -356,5 +397,25 @@ func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
 	}
 	if _, old := st.Unchanged["tool"]; old || st.Unchanged["tool2"] == "" || !slices.Equal(m.installed(), []string{`tool2: rm "$HOME/tool"`}) {
 		t.Errorf("installed %v, hashes %v\n%s", m.installed(), st.Unchanged, strings.Join(m.lines, "\n"))
+	}
+}
+
+// An undo that an unattended run left waiting still waits after a later run that held back and
+// decided no undo, so status and the report keep naming it.
+func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	m.setFile(settingsOf("draft"))
+	report := m.apply(apply.Options{Unattended: true})
+	if len(report.HeldBack) == 0 || !m.hasTool() || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Errorf("held back %v, tool there %v, waiting %v", report.HeldBack, m.hasTool(), report.Saved.UndoWaiting)
 	}
 }

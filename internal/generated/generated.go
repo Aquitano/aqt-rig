@@ -281,7 +281,17 @@ type decided struct {
 // its records are marked, or a part of it uses a sensitive value.
 func (d *decided) hides() bool { return d.marked || d.rendering.Secret }
 
+// decideFile refuses a file whose parts read a sensitive value as vars before it looks at the
+// target, as apply refuses it before anything changes.
 func decideFile(env Env, file File, write bool) decided {
+	if exposed := Render(env.Known, file).Exposed; len(exposed) > 0 {
+		return decided{Outcome: Outcome{File: file, State: BrokenRendering, Err: ExposedError(exposed)}}
+	}
+	return decideTarget(env, file, write)
+}
+
+// decideTarget decides a file by what is at its target.
+func decideTarget(env Env, file File, write bool) decided {
 	path, found, blocked := inspect(env, file)
 	if _, err := os.Lstat(path); err != nil && !links.Missing(err) {
 		return decided{Outcome: Outcome{File: file, State: Unreadable, Err: err}}
@@ -1117,6 +1127,18 @@ var writeFile = state.ReplaceFile
 type inTheWayError struct{ found links.Found }
 
 func (e *inTheWayError) Error() string { return e.found.String() + " is in the way" }
+
+// ExposedError names the values a file or a step reads as vars that are sensitive, which the run
+// refuses before anything of it changes.
+type ExposedError []string
+
+func (e ExposedError) Error() string {
+	problems := make([]string, len(e))
+	for i, name := range e {
+		problems[i] = fmt.Sprintf("%s is sensitive; use secret.%s", name, name)
+	}
+	return strings.Join(problems, "; ")
+}
 
 // normalizeNewlines reads CRLF as LF, so a file an editor on Windows saved compares as the same.
 func normalizeNewlines(text string) string {

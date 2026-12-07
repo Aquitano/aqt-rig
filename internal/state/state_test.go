@@ -181,27 +181,31 @@ func TestHeldBackSinceCountsFromTheFirstApplyThatHeldBack(t *testing.T) {
 	}
 }
 
-func TestAFileThatReplacesALinkGetsMode600(t *testing.T) {
+// A file that replaces a link gets mode 0600, so a token never takes the mode of a readable repo
+// file, and keeps the owner's execute bit of the file the link reached, so a script still runs.
+func TestAFileThatReplacesALinkGetsMode600OrForAScript700(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no file modes")
 	}
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "npmrc-in-repo")
-	if err := os.WriteFile(dest, []byte("registry\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, ".npmrc")
-	if err := os.Symlink(dest, path); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.ReplaceFile(path, []byte("token\n")); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		t.Errorf("%s after replacing a link: %v, want a regular file with mode 0600", path, info.Mode())
+	for reached, want := range map[os.FileMode]os.FileMode{0o644: 0o600, 0o755: 0o700} {
+		dir := t.TempDir()
+		dest := filepath.Join(dir, "in-repo")
+		if err := os.WriteFile(dest, []byte("registry\n"), reached); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "target")
+		if err := os.Symlink(dest, path); err != nil {
+			t.Fatal(err)
+		}
+		if err := state.ReplaceFile(path, []byte("token\n")); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm() != want {
+			t.Errorf("after replacing a link to a %v file: %v, want a regular file with mode %v", reached, info.Mode(), want)
+		}
 	}
 }

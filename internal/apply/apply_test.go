@@ -535,6 +535,19 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	}
 }
 
+func TestTheLinkCountIncludesTheLinksTheRunMade(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed("links 0 in place") {
+		t.Errorf("a dry run counts a link it would make:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.lines = nil
+	m.apply(apply.Options{})
+	if !m.printed("link ~/.tool.conf: created") || !m.printed("links 1 in place") {
+		t.Errorf("the first apply:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
 func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)

@@ -14,8 +14,8 @@ var (
 // Check says, with the path, what desired holds that the format cannot: for gitconfig a value
 // outside a section, a variable deeper than a subsection, a list item that is not text, or a name
 // git does not take; for INI anything deeper than one section, a list, or a key npm cannot read
-// back; for TOML a null. Check and Edit share each rule for names. Look and Edit assume a
-// checked value and return an error, never a panic, for one that is not.
+// back; for TOML a null or an integer beyond 64 bits. Check and Edit share each rule for names.
+// Look and Edit assume a checked value and return an error, never a panic, for one that is not.
 func Check(format Format, desired *Value) error {
 	switch format {
 	case JSON, TOML, INI, Gitconfig:
@@ -40,8 +40,11 @@ func checkLeaf(format Format, path Path, v *Value) error {
 	switch format {
 	case JSON:
 	case TOML:
-		if holdsNull(v) {
+		switch {
+		case holds(v, func(v *Value) bool { return v.Kind == Null }):
 			return errTOMLNull
+		case holds(v, beyondInt64):
+			return errTOMLInteger
 		}
 	case INI:
 		switch {
@@ -78,17 +81,18 @@ func checkGit(path Path, v *Value) error {
 	return nil
 }
 
-func holdsNull(v *Value) bool {
-	if v.Kind == Null {
+// holds says whether is holds for v or for a value anywhere inside it.
+func holds(v *Value, is func(*Value) bool) bool {
+	if is(v) || slices.ContainsFunc(v.Items, func(item *Value) bool { return holds(item, is) }) {
 		return true
 	}
-	if slices.ContainsFunc(v.Items, holdsNull) {
-		return true
+	return slices.ContainsFunc(v.Members, func(m Member) bool { return holds(m.Value, is) })
+}
+
+func beyondInt64(v *Value) bool {
+	if v.Kind != Integer {
+		return false
 	}
-	for _, m := range v.Members {
-		if holdsNull(m.Value) {
-			return true
-		}
-	}
-	return false
+	n, ok := integer(v.Text)
+	return !ok || !n.IsInt64()
 }

@@ -71,11 +71,6 @@ func (r *run) generatedEnv() generated.Env {
 // and says whether it failed.
 func (r *run) generated(file generated.File) (failed bool) {
 	env := r.generatedEnv()
-	if exposed := generated.Render(env.Known, file).Exposed; len(exposed) > 0 {
-		r.print(Fail, "file", file.Target+": "+exposedProblem(exposed))
-		r.fail(file.Target)
-		return true
-	}
 	decide := generated.Apply
 	if r.opts.DryRun {
 		decide = generated.Plan
@@ -245,7 +240,7 @@ func keptLeaves(o generated.Outcome, dryRun bool) (Level, string) {
 		level = Warn
 		parts = append(parts, "keeps what is in the way of "+names.List(blocked)+"; clear it by hand")
 	}
-	if o.Changes {
+	if slices.ContainsFunc(o.Addresses, func(a generated.Address) bool { return a.Writes && a.Outcome != engine.GaveBack }) {
 		parts = append(parts, would(dryRun, "would write the other keys", "wrote the other keys"))
 	}
 	return level, strings.Join(parts, "; ")

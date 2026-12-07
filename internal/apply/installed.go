@@ -14,9 +14,11 @@ import (
 // no longer declares for this machine. A record of the current profile is the step of its name, or
 // the step it was renamed to. A record of another profile moves to the current one when that
 // profile declares the same step and has no record of its name, and is released otherwise, for
-// good: a released record is never moved later. A step whose condition cannot be decided waits, and
-// so does every undo of an unattended run, with its record as it was.
+// good: a released record is never moved later. A step whose condition cannot be decided waits, so
+// does a step whose env waits for a value and may be the record's, and so does every undo of an
+// unattended run, with its record as it was.
 func (r *run) undoReleased() error {
+	r.undoWaiting = nil
 	waiting := r.renameRecords()
 	for i := len(r.installed) - 1; i >= 0; i-- {
 		recorded := r.installed[i]
@@ -25,10 +27,14 @@ func (r *run) undoReleased() error {
 			continue
 		}
 		at := r.stepAt(step.Name)
+		moves, waits := r.moves(at, step)
+		if waits {
+			continue
+		}
 		switch {
 		case step.Profile == r.plan.Profile:
 			step.Released = false
-		case !step.Released && at >= 0 && r.moves(r.plan.Calls[at], step):
+		case moves:
 			step.Profile = r.plan.Profile
 		default:
 			step.Released = true
@@ -286,15 +292,20 @@ func (r *run) putSteps(st *state.State) {
 	}
 }
 
-// moves says a record of another profile is the step c of the current profile: no record of the
-// current profile has its name, and c runs the same command or has the same undo, with the same env
-// on this machine.
-func (r *run) moves(c config.Call, recorded state.InstalledStep) bool {
-	if slices.ContainsFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == recorded.Name && s.Profile == r.plan.Profile }) {
-		return false
+// moves says a record of another profile that is not released is the step at of the current
+// profile: the step holds here or cannot be decided, no record of the current profile has its name, and the step runs the same command or has
+// the same undo, with the same env on this machine. waits says a value of that env is not known, so
+// only a later run can tell, and the record waits with the step.
+func (r *run) moves(at int, recorded state.InstalledStep) (moves, waits bool) {
+	if at < 0 || recorded.Profile == r.plan.Profile || recorded.Released || r.verdicts[at].decision == config.DoesNotHold ||
+		slices.ContainsFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == recorded.Name && s.Profile == r.plan.Profile }) {
+		return false, false
 	}
-	step, missing, _ := r.step(c)
-	return len(missing) == 0 && sameCommand(c, recorded) && maps.Equal(step.Run.Env, recorded.Env)
+	c := r.plan.Calls[at]
+	if !sameCommand(c, recorded) {
+		return false, false
+	}
+	return r.sameEnv(c, recorded.Env)
 }
 
 // recordedCheck is the check a record keeps to tell whether what the step installed is gone: one

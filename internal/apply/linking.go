@@ -149,13 +149,17 @@ func skillLinks(results []links.Result, plan *skills.Plan) map[string]links.Resu
 	return found
 }
 
-// reportLink prints what became of one link, and counts the links in place.
+// reportLink prints what became of one link, and counts the links in place, those the run made
+// included.
 func (r *run) reportLink(result links.Result) {
-	if change, ok := result.Change(); ok {
+	change, changed := result.Change()
+	if changed {
 		r.changes.Links = append(r.changes.Links, change)
 	}
-	if result.Action == links.InPlace {
+	if result.Action == links.InPlace || changed && change.Action == state.LinkMade && !r.opts.DryRun {
 		r.inPlace++
+	}
+	if result.Action == links.InPlace {
 		return
 	}
 	level, text := describeLink(result, r.opts.DryRun)
@@ -184,7 +188,10 @@ func (r *run) reportLink(result links.Result) {
 // failText is the line for an error that has its own words, or text with the error after it.
 func failText(text string, err error) string {
 	var onTheWay *links.LinkOnTheWayError
+	var exposed generated.ExposedError
 	switch {
+	case errors.As(err, &exposed):
+		return exposed.Error()
 	case errors.Is(err, links.ErrInRepo):
 		return links.ErrInRepo.Error()
 	case errors.As(err, &onTheWay):
@@ -220,7 +227,7 @@ func (r *run) sourceOf(result links.Result) string {
 	return result.Target
 }
 
-// reportLinkCount prints how many links were in place.
+// reportLinkCount prints how many links are in place.
 func (r *run) reportLinkCount() {
 	r.print(OK, "links", fmt.Sprintf("%d in place", r.inPlace))
 }
