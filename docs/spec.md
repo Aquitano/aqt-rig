@@ -17,6 +17,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ```
 aqt-rig new [<dir>] [--agents claude,codex,opencode] [--pre-push=false] [--workflow] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer] [--install-tools ask|auto|never]
+             [--id ID] [--report-url URL] [--report-token-file PATH]
 aqt-rig tools [--install-tools ask|auto|never]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
 aqt-rig sync [--dry-run] [--no-push]
@@ -703,7 +704,7 @@ waiting   12 files in skills copied from other repos, 4 files outside skills
           sync never commits these, commit them yourself
 apply     ok, 2 days ago
 files     all generated files hold what the profile wants
-skills    40 linked into claude, 40 into agents
+skills    40 linked into claude, 40 into codex
           not linked: atlas (command atlas not on PATH)
 upgrade   never ran here
 timer     off: aqt-rig timer on --repo C:\Users\me\.dotfiles
