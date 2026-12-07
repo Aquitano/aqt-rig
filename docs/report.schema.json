@@ -350,6 +350,7 @@
         "apply-failed",
         "repo-unreadable",
         "skills-unreadable",
+        "file-failing",
         "push-failing",
         "push-held",
         "sync-overdue",

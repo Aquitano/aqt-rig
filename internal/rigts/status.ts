@@ -162,7 +162,7 @@ export interface Status {
     readonly verdict: "ok" | "attention" | "failing";
     readonly findings: readonly {
       readonly severity: "attention" | "failing";
-      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "push-failing" | "push-held" | "sync-overdue" | "in-the-way" | "undo-waiting" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
+      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "file-failing" | "push-failing" | "push-held" | "sync-overdue" | "in-the-way" | "undo-waiting" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
       readonly message: string;
     }[] | null;
   };

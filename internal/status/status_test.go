@@ -316,6 +316,12 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 		})},
 		{status.RepoUnreadable, failing, with(func(s *status.Status) { s.Repo.Error = "rig.yaml: no such file" })},
 		{status.SkillsUnreadable, failing, with(func(s *status.Status) { s.Skills = status.Skills{Error: "skills.yaml does not parse"} })},
+		{status.FileFailing, failing, with(func(s *status.Status) {
+			s.Files.Differ = []status.FileDifference{{Name: "~/.claude/settings.json", Difference: status.Unreadable}}
+		})},
+		{status.FileFailing, failing, with(func(s *status.Status) {
+			s.Files.Differ = []status.FileDifference{{Name: "~/.npmrc", Difference: status.CannotRender}}
+		})},
 		{status.PushFailing, attention, with(func(s *status.Status) {
 			s.Sync.State, s.Sync.PushFailingSince = state.SyncPushFailed, ago(3*time.Hour)
 		})},

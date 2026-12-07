@@ -728,6 +728,7 @@ Intervals are `sync.every`, and they are measured in time, from the first failed
 - `apply-failed` (failing): `apply.state` is `failed` or `error`, a config that does not load included. The message says how many things failed, and `apply.failed` lists them.
 - `repo-unreadable` (failing): `repo.error` or `waiting.error` is set, such as a folder git cannot read or a `rig.yaml` that does not load.
 - `skills-unreadable` (failing): `skills.error` is set.
+- `file-failing` (failing): a generated file is `unreadable` or `cannot-render` in `files.differ`, such as a live file that does not parse, so the next apply fails on it. The message says how many.
 - `push-failing` (attention): pushing own skills has failed for three intervals.
 - `push-held` (attention): sync has held the push for three intervals while commits are still unpushed.
 - `sync-overdue` (attention): no successful sync for three intervals.
