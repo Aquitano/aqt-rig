@@ -654,12 +654,15 @@ export function plugin(hooks: Plugin): Plugin {
   }
   // A method of a class is no property of the object, so a misspelt one would go unseen.
   if (Object.getPrototypeOf(hooks) !== Object.prototype) fail(`plugin ${name} is a plain object of hooks, as in plugin({ name, step(step, plan) { ... } }), not an object of a class`);
+  const made: { [key: string]: unknown } = { name };
   for (const [key, hook] of Object.entries(hooks)) {
-    if (key === "name" || hook === undefined) continue;
+    if (key === "name") continue;
     if (!HOOKS.includes(key)) fail(`plugin ${name} takes the hooks ${HOOKS.join(", ")}, not ${key}`);
+    if (hook === undefined) continue;
     if (typeof hook !== "function") fail(`plugin ${name}: ${key} is a function`);
+    made[key] = hook;
   }
-  return Object.freeze({ ...hooks });
+  return Object.freeze(made) as unknown as Plugin;
 }
 
 function pluginsOf(listed: unknown): readonly Plugin[] {

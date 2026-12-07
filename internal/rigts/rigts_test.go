@@ -193,7 +193,7 @@ func TestBuildRefuses(t *testing.T) {
 const x = plugin(new Policy());`),
 		}},
 		{name: "a misspelt hook on a copy of a plugin", want: "plugin x takes the hooks profile, link, file, step, clean, not steps", extra: []string{
-			"rig.ts", pluginRig(`const x = { ...plugin({ name: "x" }), steps() {} };`),
+			"rig.ts", pluginRig(`const x = { ...plugin({ name: "x" }), steps: undefined };`),
 		}},
 		{name: "a hook for a call that makes a call", want: "m.link() was called after its profile was read", extra: []string{
 			"rig.ts", pluginRig(`let kept: Machine;
