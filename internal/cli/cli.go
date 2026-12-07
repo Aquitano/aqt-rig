@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -123,14 +122,24 @@ func Run(ctx context.Context, args []string, sys System) int {
 	if message != "" {
 		newPrinter(sys.Stderr, false).line(apply.Fail, "error", message)
 	}
-	// Wrong usage can stop pflag before it reads --json.
-	if g.json || code == ExitUsage && slices.Contains(args, "--json") {
+	if g.json || code == ExitUsage && jsonAsked(args) {
 		if err := g.writeEnvelope(cmd, code, message); err != nil {
 			newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
 			return cmp.Or(code, ExitFailed)
 		}
 	}
 	return code
+}
+
+// jsonAsked says args ask for --json as pflag reads them. Wrong usage can stop the command's
+// parse before it reaches --json.
+func jsonAsked(args []string) bool {
+	flags := pflag.NewFlagSet("", pflag.ContinueOnError)
+	flags.ParseErrorsAllowlist.UnknownFlags = true
+	flags.SetOutput(io.Discard)
+	asked := flags.Bool("json", false, "")
+	_ = flags.Parse(args)
+	return *asked
 }
 
 // exitCode is the exit code err ends the run with, and the message to print for it.

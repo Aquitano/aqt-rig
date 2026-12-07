@@ -38,6 +38,22 @@ func TestEveryCommandPrintsOneDocumentWithJSON(t *testing.T) {
 	}
 }
 
+// Wrong usage stops pflag before it reads a later --json, in any spelling pflag takes for true.
+// After -- it is an argument, not the flag.
+func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
+	f := setup(t)
+	for _, flag := range []string{"--json", "--json=true", "--json=1", "--json=T"} {
+		if usage := document(t, f.expect(2, "apply", "--nope", flag)); usage["exit_code"] != 2.0 || usage["error"] == nil {
+			t.Errorf("aqt-rig apply --nope %s printed %v", flag, usage)
+		}
+	}
+	for _, args := range [][]string{{"apply", "--nope", "--json=false"}, {"apply", "--nope", "--", "--json"}} {
+		if out := f.expect(2, args...); out != "" {
+			t.Errorf("aqt-rig %s printed:\n%s", strings.Join(args, " "), out)
+		}
+	}
+}
+
 // A step that starts a program which keeps its output open, as a service does, gets the files
 // aqt-rig got, so apply ends with the step and does not wait for the program.
 func TestAStepThatLeavesAProgramRunningDoesNotHoldApply(t *testing.T) {
