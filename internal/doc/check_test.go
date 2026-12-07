@@ -21,6 +21,9 @@ func TestCheck(t *testing.T) {
 		{INI, `{"k": ["x"]}`, errINIList},
 		{TOML, `{"a": [{"b": 1}], "c": {"d": "x"}}`, nil},
 		{TOML, `{"a": [{"b": null}]}`, errTOMLNull},
+		{TOML, `{"a": 9223372036854775807, "b": -9223372036854775808}`, nil},
+		{TOML, `{"a": {"b": [9223372036854776000]}}`, errTOMLInteger},
+		{JSON, `{"a": 9223372036854776000}`, nil},
 		{JSON, `{"a": null}`, nil},
 	}
 	for _, c := range cases {

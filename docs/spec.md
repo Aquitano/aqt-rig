@@ -283,7 +283,7 @@ What each format can hold. The types refuse what they can say, and the build ref
 | Call | The file | What a part may set |
 |---|---|---|
 | `m.json` | JSON | an object of any JSON values |
-| `m.toml` | TOML | tables, and values and lists without null; a list, a list of tables included, is one leaf |
+| `m.toml` | TOML | tables, and values and lists without null or an integer beyond 64 bits; a list, a list of tables included, is one leaf |
 | `m.ini` | INI in the shape of `.npmrc` | keys at the top and `[section]`s of keys, each a string, a number or a boolean; no lists |
 | `m.gitconfig` | git's config | sections that hold variables and subsections that hold variables, each a string, a number or a boolean, or a list of them for a variable set once per item |
 

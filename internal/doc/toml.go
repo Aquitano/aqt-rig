@@ -60,6 +60,7 @@ func (f *tomlFile) lineBreaks(text string) string {
 
 var (
 	errTOMLNull    = errors.New("TOML has no null")
+	errTOMLInteger = errors.New("TOML holds no integer that needs more than 64 bits")
 	errTOMLNoPlace = errors.New("the leaf has no line of its own to edit")
 )
 
