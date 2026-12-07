@@ -138,7 +138,8 @@ type run struct {
 	planned bool
 	// installed are the steps whose undo apply may run, as this run leaves them.
 	installed []state.InstalledStep
-	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run.
+	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run, and an
+	// empty one for a step whose undo succeeded, whose hash goes.
 	unchanged map[string]string
 	// layout is where this run's skill links come from and go, nil until it planned them.
 	layout *state.SkillLayout
@@ -181,6 +182,10 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 			st.Installed = r.installed
 		}
 		for name, hash := range r.unchanged {
+			if hash == "" {
+				delete(st.Unchanged, name)
+				continue
+			}
 			if st.Unchanged == nil {
 				st.Unchanged = map[string]string{}
 			}

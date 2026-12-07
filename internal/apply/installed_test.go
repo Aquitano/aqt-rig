@@ -156,3 +156,20 @@ func TestAnotherProfileKeepsOnlyTheStepsWithTheSameRun(t *testing.T) {
 		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// An undo that succeeded forgets the hash an unchanged() check saved, so the step installs again
+// once it is declared again.
+func TestAnUndoneStepWithAnUnchangedCheckInstallsAgain(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/Toolfile", "tool\n")
+	hashed := rigtest.Step{Name: "tool", Unchanged: "common/Toolfile", Run: tool.Run, Undo: tool.Undo}
+	m.setSteps("common", hashed)
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.apply(apply.Options{})
+	m.setSteps("common", hashed)
+	m.apply(apply.Options{})
+	if !m.hasTool() || len(m.installed()) != 1 {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
