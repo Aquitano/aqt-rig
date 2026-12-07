@@ -111,7 +111,6 @@ func Run(ctx context.Context, args []string, sys System) int {
 	}
 	sys.ownHome = sys.Home
 	g := &globals{stdout: sys.Stdout}
-	sys.Stdout = jsonStdout{g, sys.Stdout, sys.Stderr}
 	root := newRoot(&sys, g)
 	root.SetArgs(args)
 	// An interrupt or a stop request cancels the run, which also ends the steps it started.
@@ -158,7 +157,7 @@ type globals struct {
 	noColor bool
 	json    bool
 	// stdout is standard output. With --json it holds only the one document, and sys.Stdout
-	// writes to standard error.
+	// is standard error.
 	stdout io.Writer
 	// lines and result are the envelope --json prints, unless the command printed its own document.
 	lines   []jsonLine
@@ -188,6 +187,10 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 	root.PersistentFlags().BoolVar(&g.json, "json", false, "print one JSON document on standard output, and ask nothing")
 	root.PersistentPreRunE = func(*cobra.Command, []string) error {
 		sys.Terminal = sys.Terminal && !g.json
+		if g.json {
+			sys.Stdout = sys.Stderr
+			root.SetOut(sys.Stdout)
+		}
 		return g.applyHome(sys)
 	}
 	root.AddCommand(
