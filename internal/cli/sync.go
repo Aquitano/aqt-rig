@@ -67,15 +67,11 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				say(apply.Info, "sync", "another aqt-rig run is in progress; this sync stops")
 				return nil
 			case err != nil:
-				if scheduled && cmd.Context().Err() == nil {
-					verifyScheduledSecrets(cmd.Context(), sys, say, m.repo, opts.DryRun)
-				}
 				return fail(ExitFailed, err)
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
 			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
-				verifyScheduledSecrets(cmd.Context(), sys, say, m.repo, opts.DryRun)
 				if upgradeWhenDue(cmd.Context(), sys, m, say, opts.DryRun) {
 					events = append(events, report.Upgrade)
 				}

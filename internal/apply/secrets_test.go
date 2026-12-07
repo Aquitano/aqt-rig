@@ -18,81 +18,36 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
-const schema = `# @setValuesBulk(exec("sops -d --output-type json secrets.sops.json || echo {}"), format=json)
-# ---
-# Your email for git commits
+const schema = `# Your email for git commits
 # @required @sensitive=false
 GIT_EMAIL=
 NPM_AUTH_TOKEN=
 `
 
-// withSchema declares the values, and skips the test without sops and varlock, except in CI.
+// withSchema declares the values, and skips the test without varlock, except in CI.
 func (m *machine) withSchema() {
 	m.t.Helper()
-	for _, tool := range []string{"sops", "varlock"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			if os.Getenv("CI") != "" {
-				m.t.Fatalf("%s is not installed", tool)
-			}
-			m.t.Skipf("%s is not installed", tool)
+	if _, err := exec.LookPath("varlock"); err != nil {
+		if os.Getenv("CI") != "" {
+			m.t.Fatal("varlock is not installed")
 		}
+		m.t.Skip("varlock is not installed")
 	}
 	m.write(secrets.Schema, schema)
 	m.write(values.Local, "GIT_EMAIL=me@example.test\n")
 }
 
-// withSharedToken stores NPM_AUTH_TOKEN in the repo's encrypted file, readable by this machine.
-func (m *machine) withSharedToken() {
-	m.t.Helper()
-	m.withSchema()
-	m.setFile(gitconfigOf("[npm]\n  token = ", rigtest.Secret("NPM_AUTH_TOKEN"), "\n"))
-	ctx := context.Background()
-	tools := secrets.Tools{Home: m.home, Repo: m.repo, Getenv: m.env("main").Getenv, Environ: os.Environ()}
-	public, _, err := secrets.Key(m.home)
-	if err != nil {
-		m.t.Fatal(err)
-	}
-	if _, err := tools.Allow(ctx, public); err != nil {
-		m.t.Fatal(err)
-	}
-	if err := tools.Set(ctx, "NPM_AUTH_TOKEN", "fake-shared-token"); err != nil {
-		m.t.Fatal(err)
-	}
-}
-
-func TestASharedValueRendersAndIsMarkedSensitive(t *testing.T) {
+func TestASensitiveValueRendersAndIsMarkedSensitive(t *testing.T) {
 	m := newMachine(t)
-	m.withSharedToken()
+	m.withSchema()
+	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
+	m.setFile(gitconfigOf("[npm]\n  token = ", rigtest.Secret("NPM_AUTH_TOKEN"), "\n"))
 	report := m.apply(apply.Options{})
-	if len(report.Failed) > 0 || m.read(".gitconfig") != "[npm]\n  token = fake-shared-token\n" {
+	if len(report.Failed) > 0 || m.read(".gitconfig") != "[npm]\n  token = fake-token\n" {
 		t.Fatalf("failed %v, gitconfig %q, printed %v", report.Failed, m.read(".gitconfig"), m.lines)
 	}
 	if records, ok, _ := state.Open(m.home).Records("~/.gitconfig"); !ok || !records.Secret {
 		t.Error("the records are not marked as holding a sensitive value")
-	}
-}
-
-func TestAMachineThatCannotDecryptWaitsAndNeverAsks(t *testing.T) {
-	m := newMachine(t)
-	m.withSharedToken()
-	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Var("GIT_EMAIL")}})
-	if err := os.Remove(secrets.KeyFile(m.home)); err != nil {
-		t.Fatal(err)
-	}
-	env := m.env("main")
-	env.Prompter = refuse{t}
-	report, err := apply.Run(context.Background(), env, apply.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(report.Waiting, "~/.gitconfig") || !m.printed("no value from secrets.sops.json") || !m.printed("aqt-rig secret allow") {
-		t.Errorf("waiting %v, printed %v", report.Waiting, m.lines)
-	}
-	if strings.Contains(m.read(".gitconfig"), "token =") {
-		t.Error("gitconfig was written without the token")
-	}
-	if m.read(".config/app/settings.json") != "{\n  \"email\": \"me@example.test\"\n}\n" {
-		t.Errorf("a file without shared values waited too: %q", m.read(".config/app/settings.json"))
 	}
 }
 

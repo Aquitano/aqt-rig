@@ -1,5 +1,5 @@
 // Package values gathers the values of this machine that rig.ts names: what Varlock resolves from
-// .env.schema, .env.local and the shared values, and the facts of the machine. It decides which
+// .env.schema, .env.local and the sources the schema names, and the facts of the machine. It decides which
 // values output must hide and which make a call wait, and asks for missing ones at a terminal.
 package values
 
@@ -48,7 +48,7 @@ type Machine struct {
 // environment, so a shell and the timer render the same.
 func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[config.Fact]string) (Machine, error) {
 	used := Names(plan)
-	loaded, err := tools.Values(ctx, nil, used)
+	loaded, err := tools.Values(ctx, used)
 	if err != nil {
 		return Machine{}, err
 	}
@@ -65,7 +65,7 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	}
 	for _, name := range used {
 		_, set := m.Variables[name]
-		if !set && !slices.Contains(m.Unavailable, name) && (loaded.Unread != nil || slices.Contains(loaded.Stored, name)) {
+		if !set && !slices.Contains(m.Unavailable, name) && loaded.Unread != nil {
 			m.Unavailable = append(m.Unavailable, name)
 		}
 	}
@@ -114,8 +114,7 @@ func (m *Machine) take(name string, item secrets.Value, used []string) {
 	switch {
 	case item.Problem != "":
 		m.Unavailable = append(m.Unavailable, name)
-		// The hint on the waiting file says how to get a shared value this machine cannot read.
-		if slices.Contains(used, name) && (item.Invalid() || !slices.Contains(m.loaded.Stored, name)) {
+		if slices.Contains(used, name) {
 			m.Problems = append(m.Problems, problem(name, item))
 		}
 	case item.Set:
@@ -151,7 +150,6 @@ func (m Machine) Hidden() []string {
 
 // Hint says how to get the missing values a template waits for.
 func (m Machine) Hint(missing []string) string {
-	stored := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.loaded.Stored, name) })
 	inLocal := slices.ContainsFunc(missing, func(name string) bool {
 		return m.loaded.Items[name].Invalid() || slices.Contains(m.local, name)
 	})
@@ -166,8 +164,6 @@ func (m Machine) Hint(missing []string) string {
 		return "see the values warning"
 	case undeclared:
 		return "declare them in " + secrets.Schema
-	case stored:
-		return "this machine has no value from " + secrets.File + "; on a machine that can decrypt it, run aqt-rig secret allow with the key aqt-rig secret key prints here"
 	case inLocal:
 		return "see the values warning, then fix them in " + Local
 	}
@@ -175,8 +171,8 @@ func (m Machine) Hint(missing []string) string {
 }
 
 // Missing are the values to ask for: each required one without a value, and each one a call
-// needs, .env.schema declares and has none of, unless secrets.sops.json holds it or .env.local has a line for it. An
-// invalid value is never asked for. Without a schema that Varlock loaded, an answer would reach
+// needs, .env.schema declares and has none of, unless .env.local has a line for it. An invalid
+// value is never asked for. Without a schema that Varlock loaded, an answer would reach
 // no call, so there are none.
 func (m Machine) Missing(plan config.Plan) []string {
 	if m.loaded.Unread != nil || m.loaded.NoSchema {
@@ -185,8 +181,7 @@ func (m Machine) Missing(plan config.Plan) []string {
 	var names []string
 	add := func(name string) {
 		item, declared := m.loaded.Items[name]
-		if declared && !item.Set && !item.Invalid() && !slices.Contains(m.loaded.Stored, name) &&
-			!slices.Contains(m.local, name) && !slices.Contains(names, name) {
+		if declared && !item.Set && !item.Invalid() && !slices.Contains(m.local, name) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}

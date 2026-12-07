@@ -283,18 +283,6 @@ func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	}
 }
 
-func TestANewOnePasswordRepoValidatesWithoutThePinnedVarlock(t *testing.T) {
-	f := setup(t)
-	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir, "--secrets", "1password", "--onepassword-probe", "op://Rig/Test/token")
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.env["PATH"] = filepath.Dir(gitPath)
-	f.expect(0, "--repo", dir, "validate")
-}
-
 // shimAdvice is what aqt-rig advises for a Varlock mise shim without a version: the download
 // where aqt-rig has one for this machine, and pinning a version with mise everywhere.
 func shimAdvice(where string) string {
