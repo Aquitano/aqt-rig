@@ -240,7 +240,7 @@ func keptLeaves(o generated.Outcome, dryRun bool) (Level, string) {
 		level = Warn
 		parts = append(parts, "keeps what is in the way of "+names.List(blocked)+"; clear it by hand")
 	}
-	if o.Changes {
+	if slices.ContainsFunc(o.Addresses, func(a generated.Address) bool { return a.Writes && a.Outcome != engine.GaveBack }) {
 		parts = append(parts, would(dryRun, "would write the other keys", "wrote the other keys"))
 	}
 	return level, strings.Join(parts, "; ")

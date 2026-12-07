@@ -65,6 +65,18 @@ func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
 	}
 }
 
+// A file that keeps an app's key and gives back another writes nothing else, and says so.
+func TestAGiveBackBesideAnAppsKeyIsNotCalledWritingTheOtherKeys(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	m.writeHome(".config/app/settings.json", `{"model": "opus", "theme": "light"}`)
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"theme": "dark"}})
+	m.apply(apply.Options{})
+	if !m.printed("~/.config/app/settings.json: changed by an app, kept: theme; gave back model, since the line that set it is gone") || m.printed("wrote the other keys") {
+		t.Errorf("%s", strings.Join(m.lines, "\n"))
+	}
+}
+
 func TestAnMWhenThatTurnsFalseGivesBack(t *testing.T) {
 	m := newMachine(t)
 	guarded := func(is string) rigtest.File {
