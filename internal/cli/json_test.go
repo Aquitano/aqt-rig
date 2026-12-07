@@ -39,6 +39,16 @@ func TestEveryCommandPrintsOneDocumentWithJSON(t *testing.T) {
 	}
 }
 
+// timer on and timer off are two commands to the person who types them, so the envelope names both
+// words.
+func TestTheEnvelopeNamesTheWordAfterTimer(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	if off := document(t, f.expect(0, "--repo", f.repo, "timer", "off", "--json")); off["command"] != "timer off" {
+		t.Errorf("timer off --json printed %v", off)
+	}
+}
+
 // Wrong usage stops the parser before it reads a later --json, so any argument before -- that
 // is --json, or --json= with a true value, asks for the envelope.
 func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
