@@ -289,3 +289,21 @@ func TestAStepsRecordIsSavedBeforeTheRunEnds(t *testing.T) {
 		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// An edit of a recorded step's undo shows at the next apply, not only once the line goes.
+func TestAChangedUndoIsShown(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.apply(apply.Options{})
+	m.apply(apply.Options{})
+	if m.printed("undo changed") {
+		t.Errorf("an undo that stayed the same is shown as changed:\n%s", strings.Join(m.lines, "\n"))
+	}
+	changed := tool
+	changed.Undo = `rm -f "$HOME/tool"`
+	m.setSteps("common", changed)
+	m.apply(apply.Options{})
+	if !m.printed("step tool: undo changed") {
+		t.Errorf("a changed undo is not shown:\n%s", strings.Join(m.lines, "\n"))
+	}
+}

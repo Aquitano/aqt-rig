@@ -219,6 +219,9 @@ func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcom
 	}
 	before := r.installed[i]
 	r.installed[i] = now
+	if before.Undo != now.Undo {
+		r.print(Info, "step", c.Name+": "+would(r.opts.DryRun, "undo would change", "undo changed"))
+	}
 	return !sameRecord(before, now)
 }
 
