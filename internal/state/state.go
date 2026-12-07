@@ -233,7 +233,8 @@ const (
 	// FileGaveBack is a file where aqt-rig gave back what was there before it, and wrote nothing
 	// else.
 	FileGaveBack FileAction = "gave-back"
-	// FileRemoved is a text file aqt-rig created that it removed again, since its line is gone.
+	// FileRemoved is a file aqt-rig created that it removed again, since no line declares it here
+	// any more: a text file or one written key by key.
 	FileRemoved FileAction = "removed"
 	// FileSetAside is a folder in the way moved aside for a write that then failed.
 	FileSetAside FileAction = "set-aside"
