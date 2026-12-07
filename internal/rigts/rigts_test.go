@@ -152,7 +152,7 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a late call with an argument it refuses", want: "aqt-rig: m.link() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.link(\"/etc/a\" as never, \"base/a\"));\n}) } });\n",
 		}},
-		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default and skills, not defaut at rig.ts:2:", extra: []string{
+		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default, skills and plugins, not defaut at rig.ts:2:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}) }, defaut: { linux: \"lin\" } } as never);\n",
 		}},
 		{name: "a config of the older language", want: `cannot find $rig.ts, which rig.ts imports; aqt-rig 0.3 wrote that file`, extra: []string{
@@ -179,6 +179,32 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "an undo that is an installer", want: "not installer() at rig.ts:3:", extra: []string{
 			"rig.ts", "import { installer, onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: onPath(\"x\"), run: shell`true`, undo: installer(\"https://example.com/x.sh\") as never });\n}) } });\n",
 		}},
+		{name: "a plugin without a name", want: "a plugin takes a name of letters, digits, dots, dashes and underscores that starts with a letter or a digit", extra: []string{
+			"rig.ts", "import { rig } from \"aqt-rig\";\nexport default rig({ plugins: [{ step() {} } as never], profiles: {} });\n",
+		}},
+		{name: "a plugin listed twice", want: "rig(): plugin x is listed twice", extra: []string{
+			"rig.ts", "import { plugin, rig } from \"aqt-rig\";\nconst x = plugin({ name: \"x\" });\nexport default rig({ plugins: [x, x], profiles: {} });\n",
+		}},
+		{name: "a hook plugin() does not have", want: "plugin x takes the hooks profile, link, file, step, clean, not steps at rig.ts:2:", extra: []string{
+			"rig.ts", "import { plugin, rig } from \"aqt-rig\";\nconst x = plugin({ name: \"x\", steps() {} } as never);\nexport default rig({ plugins: [x], profiles: {} });\n",
+		}},
+		{name: "a plugin that is an object of a class", want: "plugin x is a plain object of hooks", extra: []string{
+			"rig.ts", pluginRig(`class Policy { name = "x"; steps() {} }
+const x = plugin(new Policy());`),
+		}},
+		{name: "a misspelt hook on a copy of a plugin", want: "plugin x takes the hooks profile, link, file, step, clean, not steps", extra: []string{
+			"rig.ts", pluginRig(`const x = { ...plugin({ name: "x" }), steps: undefined };`),
+		}},
+		{name: "a hook for a call that makes a call", want: "m.link() was called after its profile was read", extra: []string{
+			"rig.ts", pluginRig(`let kept: Machine;
+const x = plugin({ name: "x", profile(m) { kept = m; }, step() { kept.link("~/.late", "base/a"); } });`),
+		}},
+		{name: "an async hook", want: "plugin x: step got an async function", extra: []string{
+			"rig.ts", pluginRig(`const x = plugin({ name: "x", async step() {} });`),
+		}},
+		{name: "a problem reported after its hook returned", want: "plugin x: plan.problem() was called after its hook returned", extra: []string{
+			"rig.ts", pluginRig(`const x = plugin({ name: "x", step(step, plan) { void Promise.resolve().then(() => plan.problem("late")); } });`),
+		}},
 		{name: "TypeScript that does not parse", body: `const broken: = 1;`, want: "rig.ts:3:15: Unexpected \"=\""},
 		{name: "import = require", body: `import plain = require("./base/plain.ts");`, want: "require is not defined", extra: []string{"base/plain.ts", "export {};\n"}},
 		{name: "a type imported as a value", body: `import { Step } from "aqt-rig";`, want: "does not provide an export named \"Step\""},
@@ -191,6 +217,90 @@ func TestBuildRefuses(t *testing.T) {
 				t.Fatalf("Build = %v, want an error with %q", err, c.want)
 			}
 		})
+	}
+}
+
+// pluginRig is a rig.ts whose profile lin has the one step own, with the plugin x that define declares.
+func pluginRig(define string) string {
+	return "import { onPath, plugin, profile, rig, shell, type Machine } from \"aqt-rig\";\n" + define +
+		"\nexport default rig({ plugins: [x], profiles: { lin: profile(\"linux\", (m: Machine) => {\n  m.step(\"own\", { check: onPath(\"y\"), run: shell`true` });\n}) }, default: { linux: \"lin\" } });\n"
+}
+
+const checkedRig = `import { onPath, plugin, profile, rig, shell, type Plugin } from "aqt-rig";
+
+const noCurl = plugin({
+  name: "no-curl",
+  step(step, plan) {
+    if (step.run.kind === "shell" && step.run.text.includes(BANNED)) plan.problem("runs " + BANNED + " on " + plan.os);
+  },
+});
+const tools: Plugin = {
+  name: "tools",
+  profile(m, plan) {
+    m.link("~/.tools", "base/a");
+    m.step("fetch", { check: onPath("x"), run: shell` + "`curl -sS https://example.com`" + ` });
+    if (plan.profile === BANNED) plan.problem("has no tools");
+  },
+};
+
+export default rig({
+  plugins: [noCurl, tools],
+  profiles: {
+    lin: profile("linux", (m) => {
+      m.step("own", { check: onPath("y"), run: shell` + "`true`" + ` });
+    }),
+  },
+  default: { linux: "lin" },
+});
+`
+
+func TestAPluginAddsCallsToAProfile(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", strings.ReplaceAll(checkedRig, "BANNED", `"wget"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "lin", config.Linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range plan.Calls {
+		got = append(got, c.What()+" by "+c.Plugin+" at "+string(c.At))
+	}
+	want := []string{"step own by  at rig.ts:22:13", "link ~/.tools by tools at rig.ts:12:11", "step fetch by tools at rig.ts:13:11"}
+	if !slices.Equal(got, want) {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+// The plugin that checks is listed before the one that adds the step it refuses.
+func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
+	for banned, want := range map[string]string{
+		"curl": "rig.ts:13: profile lin: plugin no-curl: step fetch: runs curl on linux",
+		"lin":  "rig.ts:21: profile lin: plugin tools: has no tools",
+	} {
+		root, _, _, err := build(t, "", "", "rig.ts", strings.ReplaceAll(checkedRig, "BANNED", `"`+banned+`"`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Load = %v, want %q", err, want)
+		}
+	}
+}
+
+// The call spells its target another way than apply writes it.
+func TestAHookGetsATargetAsApplyWritesIt(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", pluginRig(`const x = plugin({
+  name: "x",
+  profile(m) { m.text("~/./.note", "x"); },
+  file(file, plan) { if (file.target === "~/.note") plan.problem("refused by " + this.name); },
+});`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = config.Load(root, "lin", config.Linux); err == nil || !strings.Contains(err.Error(), "plugin x: file ~/.note: refused by x") {
+		t.Errorf("Load = %v, want the problem of x with ~/.note", err)
 	}
 }
 

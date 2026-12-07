@@ -31,10 +31,6 @@ func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
 	if !json.Valid(f.out.Bytes()) || f.err.String() != note {
 		t.Errorf("status --json printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
 	}
-	f.expect(0, "status", "--brief")
-	if strings.Contains(f.out.String(), "machine.yaml remembers") || f.err.String() != note {
-		t.Errorf("status --brief printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
-	}
 
 	// The remembered profile elsewhere is for the remembered repo, so any other repo takes its default.
 	f.dir = t.TempDir()

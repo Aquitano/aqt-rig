@@ -15,7 +15,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
-	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
 // writeExample builds the example repository in a new folder next to dir and moves it into
@@ -65,7 +64,6 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 
 // The parts of the examples that the options replace, as the examples write them.
 const (
-	sopsHeader    = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
 	defaultAgents = "    agents: { claude: {}, agents: {} },\n"
 	defaultCoding = `agents: ["claude", "codex"]`
 	workflowFile  = ".github/workflows/aqt-rig.yml"
@@ -83,21 +81,6 @@ func (o newOptions) adjust(build string) error {
 	}
 	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultCoding, codingTS(o.agentDirs())); err != nil {
 		return err
-	}
-	switch o.secrets {
-	case secretsSOPS:
-	case secretsOnePassword:
-		provider, err := secrets.OnePasswordReference(o.onePasswordRef)
-		if err != nil {
-			return err
-		}
-		if err := replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, provider.Header()); err != nil {
-			return err
-		}
-	case secretsNone:
-		if err := replaceIn(filepath.Join(build, secrets.Schema), sopsHeader, ""); err != nil {
-			return err
-		}
 	}
 	if !o.workflow {
 		return nil

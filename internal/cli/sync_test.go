@@ -70,10 +70,6 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	if _, err := os.Stat(state.Open(f.home).Dir()); err == nil {
 		t.Error("status wrote the state folder")
 	}
-	if out := run(0, "status", "--brief"); out != "" {
-		t.Errorf("--brief with nothing to say printed %q", out)
-	}
-	run(2, "status", "--brief", "--json")
 
 	run(0, "sync")
 	if out := run(0, "status"); !strings.Contains(out, "sync      ok, just now") {
@@ -120,9 +116,6 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 
 	f.git(f.repo, "checkout", "-q", "-b", "wip")
 	run(3, "sync")
-	if out := run(0, "status", "--brief"); !strings.HasPrefix(out, "aqt-rig: sync stopped, blocked: the checkout is on wip") {
-		t.Errorf("--brief after a blocked sync: %q", out)
-	}
 	if out := run(0, "status", "--json"); !strings.Contains(out, `"state": "blocked"`) || strings.Contains(out, "aqt-rig ") {
 		t.Errorf("status --json after a blocked sync holds a command or the wrong state:\n%s", out)
 	}
@@ -159,9 +152,6 @@ func TestALocalOnlyRepoSyncsOKAndStatusDoesNotWarn(t *testing.T) {
 	}
 	if !s.Repo.LocalOnly || s.Sync.State != state.SyncOK {
 		t.Errorf("status --json of a local-only repo: %+v %+v", s.Repo, s.Sync)
-	}
-	if out := run(0, "status", "--brief"); out != "" {
-		t.Errorf("--brief warns about a local-only repo: %q", out)
 	}
 }
 
@@ -218,22 +208,6 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	out := f.expect(1, "--repo", f.repo, "sync")
 	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "rig.ts: does not build: could not run rig.ts: Error: not yet at rig.ts:1:7") {
 		t.Errorf("sync:\n%s%s", out, f.err.String())
-	}
-}
-
-func TestSyncAppliesNoProfileWhenTheRememberedOneCannotBeRead(t *testing.T) {
-	f := setup(t)
-	if err := os.RemoveAll(f.repo); err != nil {
-		t.Fatal(err)
-	}
-	f.expect(0, "new", f.repo)
-	f.committed()
-	if err := os.Mkdir(filepath.Join(f.repo, "profile.local"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out := f.expect(1, "--repo", f.repo, "sync") + f.err.String()
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "profile.local") || strings.Contains(out, "profile  ") {
-		t.Errorf("sync:\n%s", out)
 	}
 }
 

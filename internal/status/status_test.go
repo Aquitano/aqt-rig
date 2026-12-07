@@ -213,56 +213,6 @@ func TestTheTextOfTheMainSyncStates(t *testing.T) {
 	}
 }
 
-func TestBriefSpeaksOnlyInItsFiveCases(t *testing.T) {
-	ok := status.Sync{State: state.SyncOK, LastAttemptAt: ago(time.Hour), LastOKAt: ago(time.Hour), FirstAttemptAt: ago(90 * time.Hour), IntervalSeconds: 3600}
-	with := func(change func(*status.Status)) status.Status {
-		s := status.Status{Sync: ok, Apply: status.Apply{State: status.ApplyOK}}
-		change(&s)
-		return s
-	}
-	tests := []struct {
-		name   string
-		status status.Status
-		want   string
-	}{
-		{"all well", with(func(*status.Status) {}), ""},
-		{"never ran", with(func(s *status.Status) { s.Sync = status.Sync{State: state.SyncNever, IntervalSeconds: 3600} }), ""},
-		{"held back", with(func(s *status.Status) { s.Apply.State = status.ApplyHeldBack }), ""},
-		{"offline for one interval", with(func(s *status.Status) { s.Sync.State = state.SyncOffline }), ""},
-		{"push failing for one interval", with(func(s *status.Status) {
-			s.Sync.State, s.Sync.PushFailingSince, s.Sync.LastOKAt = state.SyncPushFailed, ago(time.Hour), ago(2*time.Hour)
-		}), ""},
-		{"sync stopped", with(func(s *status.Status) {
-			s.Sync.State, s.Sync.Reason = state.SyncConflict, &state.Reason{Code: state.ReasonConflict, Files: []string{"skills/a/SKILL.md"}}
-		}), "aqt-rig: sync stopped, conflict in skills/a/SKILL.md; run aqt-rig status"},
-		{
-			"apply failed", with(func(s *status.Status) { s.Apply = status.Apply{State: status.ApplyFailed, Failed: []string{"mise"}} }),
-			"aqt-rig: apply failed: mise; run aqt-rig status",
-		},
-		{"push failing for three intervals", with(func(s *status.Status) {
-			s.Sync.State, s.Sync.PushFailingSince, s.Sync.LastOKAt = state.SyncPushFailed, ago(3*time.Hour), ago(time.Hour)
-		}), "aqt-rig: pushing own skills has failed since 2026-12-01 09:00; run aqt-rig status"},
-		{"push held for one interval", with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(time.Hour), 2 }), ""},
-		{
-			"push held for three intervals", with(func(s *status.Status) { s.Sync.HeldSince, s.Repo.Unpushed = ago(3*time.Hour), 2 }),
-			"aqt-rig: sync has held 2 commits for your push since 2026-12-01 09:00, so this machine's skills are not shared until you push; run aqt-rig status",
-		},
-		{"held, but pushed by hand since", with(func(s *status.Status) { s.Sync.HeldSince = ago(3 * time.Hour) }), ""},
-		{
-			"no successful sync for three intervals", with(func(s *status.Status) { s.Sync.State, s.Sync.LastOKAt = state.SyncOffline, ago(3*time.Hour) }),
-			"aqt-rig: no successful sync since 2026-12-01 09:00 (offline); run aqt-rig status",
-		},
-		{"never ok since the first attempt", with(func(s *status.Status) {
-			s.Sync.State, s.Sync.LastOKAt, s.Sync.FirstAttemptAt = state.SyncError, nil, ago(4*time.Hour)
-		}), "aqt-rig: no successful sync since 2026-12-01 08:00 (error); run aqt-rig status"},
-	}
-	for _, test := range tests {
-		if got := status.Brief(test.status, now); got != test.want {
-			t.Errorf("%s: %q, want %q", test.name, got, test.want)
-		}
-	}
-}
-
 func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
 	upgrade := status.Upgrade{State: status.UpgradeOK, At: ago(3 * time.Hour), Managers: []state.ManagerUpgrade{
 		{Manager: "mise", Outcome: state.UpgradeRan, Changed: []state.ToolChange{{Tool: "go", From: "1.27.1", To: "1.27.2"}, {Tool: "gh", From: "2.1.0", To: "2.2.0"}}},

@@ -93,7 +93,7 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 	for _, plan := range plans {
 		used = append(used, values.Names(plan)...)
 	}
-	loaded, err := tools.Values(ctx, nil, used)
+	loaded, err := tools.Values(ctx, used)
 	if err != nil {
 		return nil, err
 	}
