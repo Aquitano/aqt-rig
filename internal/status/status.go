@@ -322,7 +322,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Sync:          SyncOf(st.Sync, rig, env.Repo),
 		Apply:         ApplyOf(st.Apply, env.Repo),
 		Upgrade:       collectUpgrade(env.Upgrades),
-		Timer:         collectTimer(ctx, env.Scheduler),
+		Timer:         TimerOf(ctx, env.Scheduler),
 		Report:        collectReport(st.Report),
 		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:          Logs{Sync: SyncLog(store)},
@@ -642,7 +642,8 @@ func collectExtensions(installed *state.Extensions, off bool) Extensions {
 	return e
 }
 
-func collectTimer(ctx context.Context, scheduler Scheduler) Timer {
+// TimerOf is the timer part of the status, as scheduler says it.
+func TimerOf(ctx context.Context, scheduler Scheduler) Timer {
 	if scheduler == nil {
 		return Timer{State: TimerUnknown}
 	}

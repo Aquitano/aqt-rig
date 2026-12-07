@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -138,5 +139,32 @@ func TestDiffJSONHidesWhatTheTextHides(t *testing.T) {
 	}
 	if len(diff.Result.Files) != 3 {
 		t.Errorf("diff --json: %+v", diff.Result.Files)
+	}
+}
+
+func TestNewInitTimerAndSecretsSayTheirResult(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	result := func(args ...string) map[string]any {
+		t.Helper()
+		result, _ := document(t, f.expect(0, append(args, "--json")...))["result"].(map[string]any)
+		return result
+	}
+	dir := filepath.Join(f.home, "config")
+	if made := result("new", dir, "--secrets", "none"); made["repo"] != dir || made["branch"] == "" {
+		t.Errorf("new --json: %v", made)
+	}
+	if set := result("--repo", f.repo, "init", "--profile", "main", "--id", "pc-1"); set["repo"] != f.repo || set["profile"] != "main" || set["id"] != "pc-1" {
+		t.Errorf("init --json: %v", set)
+	}
+	if timer := result("--repo", f.repo, "timer", "off"); timer["state"] != "off" {
+		t.Errorf("timer off --json: %v", timer)
+	}
+	key := strings.TrimSpace(f.expect(0, "secret", "key"))
+	if got := result("secret", "key"); got["public_key"] != key || !strings.HasPrefix(key, "age1") {
+		t.Errorf("secret key --json: %v, the text says %q", got, key)
+	}
+	if check := result("--repo", f.repo, "secret", "check"); !reflect.DeepEqual(check["problems"], []any{}) {
+		t.Errorf("secret check --json: %v", check)
 	}
 }

@@ -264,14 +264,23 @@ func statusEnv(ctx context.Context, sys *System, repo string, remembered config.
 	}
 	env.Profile, env.ProfileSource = m.profile, m.source
 	// The login line never shows the timer, so it does not wait for the scheduler.
-	if s, err := scheduler(sys, m); err == nil && !brief {
-		job := scheduledJob{Scheduler: s}
-		if spec, err := jobSpec(sys, m); err == nil {
-			job.want = &spec
-		}
+	if job, err := scheduledFor(sys, m); err == nil && !brief {
 		env.Scheduler = job
 	}
 	return env, nil
+}
+
+// scheduledFor is the scheduler as status asks it about the job of m.
+func scheduledFor(sys *System, m machine) (scheduledJob, error) {
+	s, err := scheduler(sys, m)
+	if err != nil {
+		return scheduledJob{}, err
+	}
+	job := scheduledJob{Scheduler: s}
+	if spec, err := jobSpec(sys, m); err == nil {
+		job.want = &spec
+	}
+	return job, nil
 }
 
 // scheduledJob is the scheduler as status asks it, with the job `timer on` would schedule now.
