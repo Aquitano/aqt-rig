@@ -399,3 +399,23 @@ func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
 		t.Errorf("installed %v, hashes %v\n%s", m.installed(), st.Unchanged, strings.Join(m.lines, "\n"))
 	}
 }
+
+// An undo that an unattended run left waiting still waits after a later run that held back and
+// decided no undo, so status and the report keep naming it.
+func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.commitAll()
+	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
+	}
+	m.setFile(settingsOf("draft"))
+	report := m.apply(apply.Options{Unattended: true})
+	if len(report.HeldBack) == 0 || !m.hasTool() || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
+		t.Errorf("held back %v, tool there %v, waiting %v", report.HeldBack, m.hasTool(), report.Saved.UndoWaiting)
+	}
+}

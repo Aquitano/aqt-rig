@@ -138,7 +138,8 @@ type run struct {
 	planned bool
 	// installed are the steps whose undo apply may run, as this run leaves them.
 	installed []state.InstalledStep
-	// undoWaiting names the released steps whose undo an unattended run left for apply run by hand.
+	// undoWaiting names the released steps whose undo an unattended run left for apply run by hand:
+	// the last run's, until this run decides the undos again.
 	undoWaiting []string
 	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run, and an
 	// empty one for a step whose undo succeeded, whose hash goes.
@@ -165,6 +166,9 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
+	}
+	if r.before.Apply != nil {
+		r.undoWaiting = r.before.Apply.UndoWaiting
 	}
 	err = r.run()
 	if opts.DryRun || errors.Is(err, ErrUnknownFile) {

@@ -18,6 +18,7 @@ import (
 // does a step whose env waits for a value and may be the record's, and so does every undo of an
 // unattended run, with its record as it was.
 func (r *run) undoReleased() error {
+	r.undoWaiting = nil
 	waiting := r.renameRecords()
 	for i := len(r.installed) - 1; i >= 0; i-- {
 		recorded := r.installed[i]
