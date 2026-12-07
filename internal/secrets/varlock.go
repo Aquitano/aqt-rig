@@ -154,7 +154,7 @@ func (t Tools) Values(ctx context.Context, hide []string) (Values, error) {
 		return values, nil
 	}
 	for name, item := range doc.Config {
-		if item.IsInternal || name == OnePasswordToken {
+		if item.IsInternal || isServiceToken(name) {
 			continue
 		}
 		value := Value{Sensitive: item.IsSensitive, Problem: doc.Errors.ConfigItems[name]}

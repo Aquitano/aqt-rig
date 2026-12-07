@@ -69,7 +69,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 
 Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 
-aqt-rig reads every value through [Varlock](https://varlock.dev). Secrets come from wherever `.env.schema` tells Varlock to read them: one of Varlock's plugins, such as 1Password, or a command such as `sops` through `exec()`. You run `sops`, `age-keygen` or `op` yourself. See [Values](docs/spec.md#values).
+aqt-rig reads every value through [Varlock](https://varlock.dev). Secrets come from wherever `.env.schema` tells Varlock to read them: one of Varlock's plugins, such as 1Password, or a command such as `sops` through `exec()`. You run `sops`, `age-keygen` or `op` yourself. For 1Password, the timer's runs need a service-account token they can read without a person; see Values. See [Values](docs/spec.md#values).
 
 ## Setup with a coding agent
 

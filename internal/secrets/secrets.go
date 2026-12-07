@@ -16,11 +16,17 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
+// serviceTokens are the names a 1Password service-account token goes by: 1Password's own and the
+// one Varlock's docs use. Such a token never reaches rig.ts or a --version probe, even when the
+// schema does not mark it @internal.
+var serviceTokens = []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"}
+
+func isServiceToken(name string) bool {
+	return slices.ContainsFunc(serviceTokens, func(token string) bool { return strings.EqualFold(name, token) })
+}
+
 const (
-	// OnePasswordToken is the credential Varlock's 1Password plugin reads from the environment.
-	// It never reaches rig.ts or a --version probe, even when the schema does not mark it @internal.
-	OnePasswordToken = "OP_SERVICE_ACCOUNT_TOKEN" //nolint:gosec // The name of a variable, not a credential.
-	Schema           = ".env.schema"
+	Schema = ".env.schema"
 	// Local is the gitignored file with this machine's own values, which Varlock reads by itself.
 	Local = ".env.local"
 )
@@ -142,7 +148,7 @@ func (t Tools) answerVersion(ctx context.Context, tool string) (string, error) {
 	defer cancel()
 	withoutToken := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return strings.EqualFold(key, OnePasswordToken)
+		return isServiceToken(key)
 	})
 	env := command.WithEnv(withoutToken, map[string]string{"MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false"})
 	out, err := command.Real(t.Repo, t.Getenv, env)(probe, tool, "--version")
