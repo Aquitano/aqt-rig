@@ -58,11 +58,12 @@ type Module struct {
 type Paths [][2]string
 
 // Step runs Run, a command for sh, when Check, another, fails. A step without a Check always
-// runs.
+// runs. Undo, when set, is the step's undo.
 type Step struct {
 	Name  string
 	Run   string
 	Check string
+	Undo  string
 	When  *Cond
 }
 
@@ -318,17 +319,17 @@ func (b *builder) module(m Module) {
 		if check == "" {
 			check = "false"
 		}
-		args := fmt.Sprintf("%s, { check: shell`%s`, run: shell`%s` }", js(s.Name), commandText(check), commandText(s.Run))
 		command := func(text string) ordered {
 			return ordered{{"shell", text}}
 		}
-		add(s.When, "m.step", args, ordered{
-			{"id", "step:" + s.Name},
-			{"kind", "step"},
-			{"name", s.Name},
-			{"check", command(check)},
-			{"run", command(s.Run)},
-		})
+		plan := ordered{{"id", "step:" + s.Name}, {"kind", "step"}, {"name", s.Name}, {"check", command(check)}, {"run", command(s.Run)}}
+		undo := ""
+		if s.Undo != "" {
+			undo = fmt.Sprintf(", undo: shell`%s`", commandText(s.Undo))
+			plan = append(plan, pair{"undo", command(s.Undo)})
+		}
+		args := fmt.Sprintf("%s, { check: shell`%s`, run: shell`%s`%s }", js(s.Name), commandText(check), commandText(s.Run), undo)
+		add(s.When, "m.step", args, plan)
 	}
 	for _, s := range m.Install {
 		step(s)

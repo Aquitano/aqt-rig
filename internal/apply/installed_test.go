@@ -1,0 +1,139 @@
+package apply_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// tool is a step that installs a file into the home folder and whose undo removes it.
+var tool = rigtest.Step{Name: "tool", Check: `test -e "$HOME/tool"`, Run: `touch "$HOME/tool"`, Undo: `rm "$HOME/tool"`}
+
+func (m *machine) setSteps(dir string, install ...rigtest.Step) {
+	m.t.Helper()
+	i := slices.IndexFunc(m.config.Modules, func(module rigtest.Module) bool { return module.Dir == dir })
+	module := m.config.Modules[i]
+	module.Install, module.AfterLink = install, nil
+	m.setModule(module)
+}
+
+func (m *machine) installed() []string {
+	m.t.Helper()
+	st, err := state.Open(m.home).Load()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	var names []string
+	for _, step := range st.Installed {
+		names = append(names, step.Name+": "+step.Undo)
+	}
+	return names
+}
+
+func (m *machine) hasTool() bool { return fileExists(filepath.Join(m.home, "tool")) }
+
+func TestAStepAqtRigRanIsUndoneWhenItsLineGoes(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.apply(apply.Options{})
+	if !m.hasTool() || !slices.Equal(m.installed(), []string{`tool: rm "$HOME/tool"`}) {
+		t.Fatalf("installed %v, tool there %v", m.installed(), m.hasTool())
+	}
+	m.setSteps("common")
+	report := m.apply(apply.Options{})
+	if m.hasTool() || len(m.installed()) > 0 || len(report.Failed) > 0 || !m.printed("step tool: undone, since the line that set it is gone") {
+		t.Errorf("tool there %v, installed %v, failed %v\n%s", m.hasTool(), m.installed(), report.Failed, strings.Join(m.lines, "\n"))
+	}
+	if changes := report.Saved.Changes.Steps; len(changes) != 1 || changes[0].Outcome != state.StepUndone {
+		t.Errorf("changes %+v", changes)
+	}
+}
+
+func TestAStepFoundInPlaceIsNeverUndone(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	if err := os.WriteFile(filepath.Join(m.home, "tool"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.apply(apply.Options{})
+	if !m.hasTool() || m.printed("undone") {
+		t.Errorf("what was there before aqt-rig ran the step is gone: %v\n%s", m.hasTool(), strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestAFailedUndoKeepsItsRecordAndIsTriedAgain(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`})
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	report := m.apply(apply.Options{})
+	if !slices.Equal(report.Failed, []string{"tool"}) || len(m.installed()) != 1 || !m.printed("step tool: undo failed") {
+		t.Errorf("failed %v, installed %v\n%s", report.Failed, m.installed(), strings.Join(m.lines, "\n"))
+	}
+	if err := os.WriteFile(filepath.Join(m.home, "allow"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if report := m.apply(apply.Options{}); len(report.Failed) > 0 || m.hasTool() || len(m.installed()) > 0 {
+		t.Errorf("the next run did not undo it: failed %v, installed %v", report.Failed, m.installed())
+	}
+}
+
+func TestAnotherProfileUndoesTheStepsOfTheOld(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("extra", tool)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
+		t.Fatalf("%v, tool there %v", err, m.hasTool())
+	}
+	m.apply(apply.Options{})
+	if m.hasTool() || !m.printed("step tool: undone, since the machine took another profile") {
+		t.Errorf("tool there %v\n%s", m.hasTool(), strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestAConditionThatCannotBeDecidedUndoesNothing(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.apply(apply.Options{})
+	waiting := tool
+	waiting.When = &rigtest.Cond{Var: "MODE", Is: "work"}
+	m.setSteps("common", waiting)
+	m.apply(apply.Options{})
+	if !m.hasTool() || len(m.installed()) != 1 || m.printed("undone") {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestADryRunSaysWhatItWouldUndoAndUndoesNothing(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.apply(apply.Options{DryRun: true})
+	if !m.hasTool() || len(m.installed()) != 1 || !m.printed("step tool: would be undone, since the line that set it is gone") || !m.printed(`  rm "$HOME/tool"`) {
+		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestTheUndoTheConfigDeclaresLastIsTheOneThatRuns(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.apply(apply.Options{})
+	corrected := tool
+	corrected.Undo = `rm "$HOME/tool" && touch "$HOME/corrected"`
+	m.setSteps("common", corrected)
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	m.apply(apply.Options{})
+	if m.hasTool() || !fileExists(filepath.Join(m.home, "corrected")) {
+		t.Errorf("the corrected undo did not run\n%s", strings.Join(m.lines, "\n"))
+	}
+}

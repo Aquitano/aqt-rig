@@ -38,7 +38,7 @@ func TestThePlanIsWhatTheBuildGives(t *testing.T) {
 					{Target: "~/.plain", Text: []any{"just text\n"}},
 					{Target: "~/.one", Text: []any{rigtest.Var("ONE")}},
 				}},
-				{Dir: "work", Install: []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1", When: &rigtest.Cond{Var: "ON", Is: true}}}},
+				{Dir: "work", Install: []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1", When: &rigtest.Cond{Var: "ON", Is: true}}, {Name: "tool", Run: "touch tool", Undo: "rm tool"}}},
 			},
 		},
 		"modules that use others, nested and unused": {

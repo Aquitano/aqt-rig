@@ -73,7 +73,7 @@ export interface Status {
     readonly changes: {
       readonly steps?: readonly {
         readonly name: string;
-        readonly outcome: "installed" | "failed";
+        readonly outcome: "installed" | "failed" | "undone";
         readonly duration_ms: number;
       }[];
       readonly links?: readonly {

@@ -153,12 +153,13 @@ type Call struct {
 	// Sync marks the source of a link for sync to commit by itself.
 	Sync bool
 
-	// Name, Env, Check and Run belong to a step. Env names the public values of the machine its
-	// check and command get in their environment.
+	// Name, Env, Check, Run and Undo belong to a step. Env names the public values of the machine
+	// its check and commands get in their environment. Undo is a shell or pwsh command, or nil.
 	Name  string
 	Env   map[string]Value
 	Check Action
 	Run   Action
+	Undo  *Action
 
 	Folders []string
 }
@@ -204,6 +205,7 @@ type rawCall struct {
 	Env     map[string]json.RawMessage `json:"env"`
 	Check   json.RawMessage            `json:"check"`
 	Run     json.RawMessage            `json:"run"`
+	Undo    json.RawMessage            `json:"undo"`
 	Folders []string                   `json:"folders"`
 }
 
@@ -227,18 +229,7 @@ func (raw rawCall) call() (Call, error) {
 		}
 		c.Doc, err = ParseValue(raw.Doc)
 	case StepCall:
-		if c.Check, err = parseAction(raw.Check); err == nil {
-			c.Run, err = parseAction(raw.Run)
-		}
-		for name, rawValue := range raw.Env {
-			if err != nil {
-				break
-			}
-			if c.Env == nil {
-				c.Env = map[string]Value{}
-			}
-			c.Env[name], err = ParseValue(rawValue)
-		}
+		err = c.parseStep(raw)
 	case LinkCall, CleanCall:
 	default:
 		return c, fmt.Errorf("%s: kind %q is none of link, file, step, clean", c.ID, c.Kind)
@@ -288,6 +279,40 @@ func parseCondition(raw json.RawMessage) (Condition, error) {
 		return Condition{}, err
 	}
 	return Condition{Ref: *ref.Ref, Is: literal}, nil
+}
+
+func (c *Call) parseStep(raw rawCall) error {
+	var err error
+	if c.Check, err = parseAction(raw.Check); err != nil {
+		return err
+	}
+	if c.Run, err = parseAction(raw.Run); err != nil {
+		return err
+	}
+	if raw.Undo != nil {
+		if c.Undo, err = parseUndo(raw.Undo); err != nil {
+			return err
+		}
+	}
+	for name, rawValue := range raw.Env {
+		if c.Env == nil {
+			c.Env = map[string]Value{}
+		}
+		if c.Env[name], err = ParseValue(rawValue); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseUndo reads a step's undo: a shell or pwsh command, whose text the state keeps, since the
+// config may no longer hold it when it runs.
+func parseUndo(raw json.RawMessage) (*Action, error) {
+	undo, err := parseAction(raw)
+	if err == nil && undo.Kind != Shell && undo.Kind != Pwsh {
+		err = fmt.Errorf("undo takes shell`...` or pwsh`...`, not %s()", undo.Kind)
+	}
+	return &undo, err
 }
 
 func parseAction(raw json.RawMessage) (Action, error) {

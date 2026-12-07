@@ -29,25 +29,29 @@ func (r *run) stepResult(result steps.Result) {
 		r.stepRan(result, state.StepInstalled)
 	case steps.WouldRun:
 		r.print(Warn, "step", name+": would run, since "+result.Why)
-		run := result.Step.Run
-		switch run.Kind {
-		case config.Shell, config.Pwsh:
-			for line := range strings.Lines(run.Arg) {
-				r.print(Info, "", "  "+strings.TrimRight(line, "\r\n"))
-			}
-		case config.Script, config.Installer:
-			r.print(Info, "", fmt.Sprintf("  %s(%s)", run.Kind, run.Arg))
-		case config.IsLink, config.Exists, config.OnPath, config.Unchanged:
-		}
-		if len(run.Env) > 0 {
-			r.print(Info, "", "  with "+strings.Join(slices.Sorted(maps.Keys(run.Env)), ", ")+" in its environment")
-		}
+		r.printCommand(result.Step.Run)
 	case steps.Failed:
 		r.print(Fail, "step", fmt.Sprintf("%s: failed: %v", name, result.Err))
 		r.fail(name)
 		if result.Started {
 			r.stepRan(result, state.StepFailed)
 		}
+	}
+}
+
+// printCommand prints a command as written, and the names it gets in its environment.
+func (r *run) printCommand(command steps.Action) {
+	switch command.Kind {
+	case config.Shell, config.Pwsh:
+		for line := range strings.Lines(command.Arg) {
+			r.print(Info, "", "  "+strings.TrimRight(line, "\r\n"))
+		}
+	case config.Script, config.Installer:
+		r.print(Info, "", fmt.Sprintf("  %s(%s)", command.Kind, command.Arg))
+	case config.IsLink, config.Exists, config.OnPath, config.Unchanged:
+	}
+	if len(command.Env) > 0 {
+		r.print(Info, "", "  with "+strings.Join(slices.Sorted(maps.Keys(command.Env)), ", ")+" in its environment")
 	}
 }
 

@@ -52,12 +52,19 @@ export interface Command<Sh extends "sh" | "pwsh" = "sh" | "pwsh"> extends Check
   readonly command: true;
 }
 
+/** A command whose text rig.ts holds, `shell` or `pwsh`, so aqt-rig can keep it on the machine. */
+export interface Inline<Sh extends "sh" | "pwsh" = "sh" | "pwsh"> extends Command<Sh> {
+  readonly inline: true;
+}
+
 /** The step a profile runs when `check` fails. */
 export interface Step<O extends OS> {
   /** Public values of the machine its check and command get in their environment, as "$NAME" in bash and $env:NAME in PowerShell. */
   readonly env?: { readonly [name: string]: Val<string | number | boolean> };
   readonly check: Check<ShellOf<O>>;
   readonly run: Command<ShellOf<O>>;
+  /** Removes what `run` installed, once the step is no longer declared for the machine. It runs only when aqt-rig ran `run` here. */
+  readonly undo?: Inline<ShellOf<O>>;
 }
 
 type ShellOf<O extends OS> = O extends "windows" ? "sh" | "pwsh" : "sh";
@@ -319,9 +326,9 @@ function command(kind: "shell" | "pwsh") {
 }
 
 /** A command for bash. On Windows it runs in Git Bash. A string or a number of rig.ts becomes its text; a value of the machine goes in the step's env. */
-export const shell = command("shell") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"sh">;
+export const shell = command("shell") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Inline<"sh">;
 /** A command for PowerShell. A Windows profile's steps take it. */
-export const pwsh = command("pwsh") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"pwsh">;
+export const pwsh = command("pwsh") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Inline<"pwsh">;
 
 /** A script of the repo, run with bash from the repo root. */
 export function script(path: RepoPath): Command<"sh"> {
@@ -503,19 +510,22 @@ function machine(recorder: Recorder): Machine {
     ini: file("ini"),
     gitconfig: file("gitconfig"),
     text: file("text"),
-    step(name: unknown, step: { env?: unknown; check?: unknown; run?: unknown }) {
+    step(name: unknown, step: { env?: unknown; check?: unknown; run?: unknown; undo?: unknown }) {
       const where = `m.step(${JSON.stringify(name)})`;
       for (const key of typeof step === "object" && step !== null ? Object.keys(step) : []) {
-        if (key !== "env" && key !== "check" && key !== "run") fail(`${where} takes env, check and run, not ${key}`);
+        if (key !== "env" && key !== "check" && key !== "run" && key !== "undo") fail(`${where} takes env, check, run and undo, not ${key}`);
       }
       const run = checkOf(step?.run, `${where}: run`, recorder.os);
       if ("isLink" in run || "exists" in run || "onPath" in run || "unchanged" in run) fail(`${where}: run takes a command, not a check`);
+      const undo = step.undo === undefined ? undefined : checkOf(step.undo, `${where}: undo`, recorder.os);
+      if (undo && !("shell" in undo) && !("pwsh" in undo)) fail(`${where}: undo takes shell\`...\` or pwsh\`...\`, whose text aqt-rig keeps on the machine, not ${Object.keys(undo)[0]}()`);
       record(recorder, `step:${text(name, "m.step()")}`, {
         kind: "step",
         name: name as string,
         ...(step.env !== undefined && { env: envOf(step.env, where) }),
         check: checkOf(step.check, `${where}: check`, recorder.os),
         run,
+        ...(undo && { undo }),
       });
     },
     when(condition: unknown, body: unknown) {
