@@ -129,12 +129,12 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		for _, rc := range rp.Calls {
 			c, err := rc.call()
 			site := cmp.Or(rc.At, rp.At)
+			for _, found := range rc.Problems {
+				at(repo, list, site, "profile %s: plugin %s: %s: %s", name, found.Plugin, c.What(), found.Message)
+			}
 			if err != nil {
 				at(repo, list, site, "profile %s: %v", name, err)
 				continue
-			}
-			for _, found := range rc.Problems {
-				at(repo, list, site, "profile %s: plugin %s: %s: %s", name, found.Plugin, c.What(), found.Message)
 			}
 			profile.Calls = append(profile.Calls, c)
 		}
