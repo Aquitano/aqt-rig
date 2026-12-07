@@ -31,11 +31,16 @@ func UsePlan(repo string, b Built) (stop func()) {
 }
 
 // readPlan is what rig.ts of repo built in this process. A rig.ts that did not build, or did not
-// run, is a problem, and gives nothing to read.
-func readPlan(repo string, list *Errors) Built {
+// run, is a problem, and gives nothing to read. A command does not run rig.ts while rig.yaml has
+// a problem.
+func readPlan(repo string, list *Errors, rigProblem bool) Built {
 	entry := filepath.Join(repo, EntryFile)
 	value, ok := builds.Load(links.Canonical(repo))
-	if !ok {
+	switch {
+	case !ok && rigProblem:
+		*list = append(*list, &Error{Path: entry, Message: "not run, since rig.yaml has a problem"})
+		return Built{}
+	case !ok:
 		*list = append(*list, &Error{Path: entry, Message: "has not run; run aqt-rig validate"})
 		return Built{}
 	}

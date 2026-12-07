@@ -98,13 +98,13 @@ func compare(env Env, file File, hidden []string) Comparison {
 		return c
 	}
 	// A text file shows a diff of its content. The live file may hold an old value that no
-	// current value matches, so a file that uses a sensitive value, now or in what the records
-	// remember, hides the whole diff too.
+	// current value matches, so a file that uses a sensitive value, or whose records are marked,
+	// hides the whole diff too.
 	c.Leaves = nil
 	path, found, _ := inspect(env, file)
 	content, _, err := readLive(env, path, found)
 	content = normalizeNewlines(content)
-	if err != nil || holdsAny(hidden, content, d.rendering.Text) || d.rendering.Secret || d.marked {
+	if err != nil || holdsAny(hidden, content, d.rendering.Text) || d.hides() {
 		c.Hidden = true
 		return c
 	}
@@ -113,7 +113,7 @@ func compare(env Env, file File, hidden []string) Comparison {
 }
 
 // leaves are the addresses apply would write, give back or keep.
-func (d decided) leaves(hidden []string) []Leaf {
+func (d *decided) leaves(hidden []string) []Leaf {
 	var out []Leaf
 	for _, x := range d.decisions {
 		switch x.Outcome {
@@ -128,8 +128,7 @@ func (d decided) leaves(hidden []string) []Leaf {
 			if d.tree != nil {
 				l.Holds = doc.Lookup(d.format, d.tree, m.path)
 			}
-			l.Hidden = d.marked || slices.ContainsFunc(d.rendering.SecretLeaves, func(secret doc.Path) bool { return doc.Overlaps(d.format, secret, m.path) }) ||
-				holdsAny(hidden, append(texts(l.Want), texts(l.Holds)...)...)
+			l.Hidden = d.marked || d.fromSecret(m.path) || holdsAny(hidden, append(texts(l.Want), texts(l.Holds)...)...)
 		}
 		out = append(out, l)
 	}

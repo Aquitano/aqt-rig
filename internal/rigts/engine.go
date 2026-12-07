@@ -40,10 +40,12 @@ var (
 )
 
 // evaluated is what a run of rig.ts gives: the bytes of each file of the repo it loaded, by
-// slash path, as they ran, and the config its default export describes.
+// slash path, as they ran, the files of the repo it tried to import and did not find, and the
+// config its default export describes.
 type evaluated struct {
-	Files  map[string][]byte `json:"files"`
-	Config json.RawMessage   `json:"config"`
+	Files   map[string][]byte `json:"files"`
+	Missing []string          `json:"missing"`
+	Config  json.RawMessage   `json:"config"`
 }
 
 // graph is one run of rig.ts: the modules it parsed, by file URL, and the bytes of each file of
@@ -56,6 +58,7 @@ type graph struct {
 	records map[string]sobek.ModuleRecord
 	urls    map[sobek.ModuleRecord]string
 	loaded  map[string][]byte
+	missing []string
 	jobs    []func()
 }
 
@@ -80,7 +83,7 @@ func evaluate(repo string, printed io.Writer) (result evaluated, err error) {
 	for wanted, data := range g.loaded {
 		files[g.relative(wanted)] = data
 	}
-	return evaluated{Files: files, Config: described}, nil
+	return evaluated{Files: files, Missing: g.missing, Config: described}, nil
 }
 
 func (g *graph) run() (json.RawMessage, error) {
@@ -130,12 +133,8 @@ func (g *graph) run() (json.RawMessage, error) {
 	if err := g.call(func() { done = entry.Evaluate(vm) }); err != nil {
 		return nil, uncaught(err)
 	}
-	for len(g.jobs) > 0 {
-		job := g.jobs[0]
-		g.jobs = g.jobs[1:]
-		if err := g.call(job); err != nil {
-			return nil, uncaught(err)
-		}
+	if err := g.runJobs(); err != nil {
+		return nil, err
 	}
 	switch done.State() {
 	case sobek.PromiseStateRejected:
@@ -160,7 +159,18 @@ func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 		return nil, err
 	}
 	describeRig, _ := sobek.AssertFunction(script)
-	result, err := describeRig(sobek.Undefined(), vm.NamespaceObjectFor(entry), vm.ToValue(g.sites))
+	described, err := describeRig(sobek.Undefined(), vm.NamespaceObjectFor(entry), vm.ToValue(g.sites))
+	if err != nil {
+		return nil, uncaught(err)
+	}
+	if err := g.runJobs(); err != nil {
+		return nil, err
+	}
+	plan, ok := sobek.AssertFunction(described)
+	if !ok {
+		return nil, errors.New("aqt-rig: rig.ts must export default rig({ profiles: ... })")
+	}
+	result, err := plan(sobek.Undefined())
 	if err != nil {
 		return nil, uncaught(err)
 	}
@@ -185,6 +195,18 @@ func (g *graph) sites(sobek.FunctionCall) sobek.Value {
 		sites = append(sites, fmt.Sprintf("%s:%d:%d", path.Join(path.Dir(name), path.Base(at.Filename)), at.Line, at.Column))
 	}
 	return g.vm.NewArray(sites...)
+}
+
+// runJobs loads the modules that import() asked for, until no job is left.
+func (g *graph) runJobs() error {
+	for len(g.jobs) > 0 {
+		job := g.jobs[0]
+		g.jobs = g.jobs[1:]
+		if err := g.call(job); err != nil {
+			return uncaught(err)
+		}
+	}
+	return nil
 }
 
 // call calls f as the engine calls a function, so the promise jobs it queues run before it
@@ -228,7 +250,7 @@ func uncaught(err error) error {
 			return fmt.Errorf("%s at %s", exception.Value(), at.String())
 		}
 	}
-	return err
+	return errors.New(exception.Value().String())
 }
 
 // thrown is what an uncaught value says, with the stack of an error.
@@ -304,8 +326,15 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 		return "", g.refused(wanted)
 	}
 	onDisk, err := filepath.EvalSymlinks(filePath(wanted))
+	if absent(err) {
+		g.missing = append(g.missing, g.relative(wanted))
+	}
 	if err != nil {
-		return "", fmt.Errorf("cannot find %s, which %s imports", g.relative(wanted), g.relative(from))
+		older := ""
+		if path.Base(u.Path) == "$rig.ts" {
+			older = `; aqt-rig 0.3 wrote that file. This version imports from "aqt-rig", and a profile is profile(os, (m) => { ... })`
+		}
+		return "", fmt.Errorf("cannot find %s, which %s imports%s", g.relative(wanted), g.relative(from), older)
 	}
 	if resolved := fileURL(onDisk); resolved != wanted {
 		if !g.inside(resolved) {

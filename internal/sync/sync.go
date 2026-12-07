@@ -238,7 +238,7 @@ func (r *run) commit() error {
 	}
 	r.result.Waiting = pending.Waiting
 	if n := len(pending.Waiting); n > 0 {
-		r.print(apply.Info, "waiting", countWaiting(pending.Waiting))
+		r.print(apply.Info, "waiting", countWaiting(pending.Waiting, scope))
 	}
 	if head == "" && len(pending.Ready)+len(pending.Files) > 0 {
 		skills := make([]string, 0, len(pending.Ready)+len(pending.Files))
@@ -294,31 +294,50 @@ func (r *run) commitFiles(marks []config.Mark) error {
 	return nil
 }
 
-func countWaiting(waiting []state.Waiting) string {
-	counts := map[state.WaitReason]int{}
+// countWaiting counts the waiting files by why they wait, a file a link marks with sync: true
+// apart from the files of skills, as status does.
+func countWaiting(waiting []state.Waiting, scope config.Scope) string {
+	type kind struct {
+		why    state.WaitReason
+		marked bool
+	}
+	counts := map[kind]int{}
 	for _, w := range waiting {
-		counts[w.Why]++
+		_, skill := scope.SkillOf(w.Path)
+		_, mark := scope.MarkOf(w.Path)
+		counts[kind{w.Why, mark && !skill}]++
 	}
 	var parts []string
 	for _, why := range []state.WaitReason{state.WaitQuiet, state.WaitStaged, state.WaitNestedRepo, state.WaitCopied, state.WaitOutside} {
-		if n := counts[why]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, describeWait(why, n)))
+		for _, marked := range []bool{false, true} {
+			if n := counts[kind{why, marked}]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, describeWait(why, marked, n)))
+			}
 		}
 	}
 	return strings.Join(parts, ", ")
 }
 
-func describeWait(why state.WaitReason, n int) string {
+func describeWait(why state.WaitReason, marked bool, n int) string {
 	files := "files"
 	if n == 1 {
 		files = "file"
 	}
 	switch why {
 	case state.WaitQuiet:
+		if marked {
+			return files + " marked sync: true and changed within the quiet period"
+		}
 		return files + " of own skills changed within the quiet period"
 	case state.WaitStaged:
+		if marked {
+			return files + " marked sync: true with staged changes"
+		}
 		return files + " of own skills with staged changes"
 	case state.WaitNestedRepo:
+		if marked {
+			return files + " marked sync: true in a folder that holds a git repository of its own; remove its .git"
+		}
 		return files + " of own skills that hold a git repository of their own; remove its .git"
 	case state.WaitCopied:
 		return files + " in skills copied from other repos"

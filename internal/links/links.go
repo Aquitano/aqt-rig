@@ -559,7 +559,8 @@ func link(e Entry) error {
 // Made lists the links that are aqt-rig's after execution, for the state: the links it created
 // or replaced, with where a real file or folder it replaced went, and the links in place that
 // point at their source. A link into this repo found in place is aqt-rig's too, with nothing to
-// give back, so removing its line removes it. A path that failed keeps its record as it was.
+// give back, so removing its line removes it. A path that failed, or that something else is still in
+// the way of, keeps its record exactly as it was.
 func Made(results []Result, recorded []state.Link) []state.Link {
 	before := map[string]state.Link{}
 	for _, link := range recorded {
@@ -567,7 +568,7 @@ func Made(results []Result, recorded []state.Link) []state.Link {
 	}
 	var made []state.Link
 	for _, r := range results {
-		if link, ok := before[r.Path]; ok && r.Failed() {
+		if link, ok := before[r.Path]; ok && (r.Failed() || r.Action == InTheWay && !r.Replaced) {
 			made = append(made, link)
 			continue
 		}
@@ -576,7 +577,8 @@ func Made(results []Result, recorded []state.Link) []state.Link {
 		case Create, Relink:
 			owned = true
 		case InTheWay:
-			owned, movedTo = r.Replaced, r.Moved
+			owned = r.Replaced
+			movedTo = cmp.Or(movedTo, r.Moved)
 		case InPlace:
 			_, isLink := Target(r.Path)
 			owned = isLink

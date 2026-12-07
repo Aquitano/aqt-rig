@@ -151,9 +151,6 @@ type Outcome struct {
 	Removed bool
 	// Removes says the decision removes the file, which aqt-rig created.
 	Removes bool
-	// Secret says the file may hold a value aqt-rig wrote from a secret once it is applied: the
-	// parts use one, or an address that held one may still hold it.
-	Secret  bool
 	Missing []string
 	// Changes says whether the write changes the content at the target, as opposed to making a
 	// link a real file with the content it points to.
@@ -238,7 +235,7 @@ func Apply(env Env, files []File) []Outcome {
 
 // Released lists the files that have records but are not among files, or are among them in
 // another format: the plan no longer declares that file, so apply gives back what it wrote
-// there.
+// there. Records that hold only a mark are listed once their file is gone, so apply clears it.
 //
 // A record file that cannot be read is named in the error, and the files of every other record
 // file are listed beside it.
@@ -249,7 +246,7 @@ func Released(env Env, files []File) ([]File, error) {
 	}
 	var released []File
 	for _, records := range all {
-		if len(records.Records) == 0 && records.MovedTo == "" || slices.ContainsFunc(files, func(f File) bool {
+		if len(records.Records) == 0 && records.MovedTo == "" && !gone(env, records.Target) || slices.ContainsFunc(files, func(f File) bool {
 			return string(f.Format) == records.Format && (f.Target == records.Target || sameFile(env, f.Target, records.Target))
 		}) {
 			continue
@@ -259,6 +256,11 @@ func Released(env Env, files []File) ([]File, error) {
 	return released, err
 }
 
+func gone(env Env, target string) bool {
+	_, err := os.Lstat(config.ExpandHome(target, env.Home))
+	return links.Missing(err)
+}
+
 // decided is a file as the rule decided it, with what diff shows of it.
 type decided struct {
 	Outcome
@@ -266,14 +268,18 @@ type decided struct {
 	format    doc.Format
 	tree      *doc.Value
 	meta      map[string]meta
-	// marked says the records say the file may hold a value aqt-rig wrote from a secret, and
-	// sensitive are the addresses that may.
-	marked    bool
-	sensitive [][]string
-	movedTo   string
-	hasLive   bool
+	// marked says the records mark the file: a run wrote a value that comes from a secret into it.
+	marked  bool
+	movedTo string
+	hasLive bool
+	// raced says the link the file replaces changed before it was replaced, so nothing was.
+	raced     bool
 	decisions []engine.Decided[*doc.Value]
 }
+
+// hides says no output may show a text that can quote the file, its diff or a parser's message:
+// its records are marked, or a part of it uses a sensitive value.
+func (d *decided) hides() bool { return d.marked || d.rendering.Secret }
 
 func decideFile(env Env, file File, write bool) decided {
 	path, found, blocked := inspect(env, file)
@@ -331,7 +337,7 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 	}
 	// A target that does not exist is created from what the profile wants, whatever the records
 	// say: the owner deleted the file.
-	opts := engine.Options{Overwrite: d.Overwrite || !src.hasLive}
+	opts := engine.Options{Overwrite: d.Overwrite, Gone: !src.hasLive}
 	if !d.plan(src, addresses, opts) {
 		return d
 	}
@@ -349,23 +355,27 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 
 // source is what deciding a file reads: what is at its target, and how its addresses are named.
 type source struct {
-	env     Env
-	path    string
-	found   links.Found
+	env   Env
+	path  string
+	found links.Found
+	// seen is the entry at the target as the run read it.
+	seen    links.Entry
 	format  doc.Format
 	keyWise bool
 	live    string
 	hasLive bool
-	// created says the records say the file did not exist before aqt-rig first wrote it.
+	// created says the records say the file did not exist before aqt-rig first wrote it, and
+	// secret that it is marked or its parts use a secret.
 	created bool
+	secret  bool
 	paths   map[string]doc.Path
 }
 
 // open is the file as a store of the engine, fresh for each decision.
 func (s source) open() (engine.Store[*doc.Value], *target, error) {
-	t := &target{env: s.env, path: s.path, found: s.found}
+	t := &target{env: s.env, path: s.path, found: s.found, seen: s.seen, live: s.live, hasLive: s.hasLive}
 	if !s.keyWise {
-		return &textStore{target: t, live: s.live, hasLive: s.hasLive}, t, nil
+		return &textStore{target: t}, t, nil
 	}
 	store, err := newKeyStore(t, s)
 	return store, t, err
@@ -373,7 +383,7 @@ func (s source) open() (engine.Store[*doc.Value], *target, error) {
 
 // read reads the live file and the records, and lists the addresses. It says whether it could.
 func (d *decided) read(env Env, path string, found links.Found) (source, []engine.Address[*doc.Value], bool) {
-	src := source{env: env, path: path, found: found, paths: map[string]doc.Path{}}
+	src := source{env: env, path: path, found: found, seen: links.Entry{Path: path}.Looked(), paths: map[string]doc.Path{}}
 	var err error
 	if src.live, src.hasLive, err = readLive(env, path, found); err != nil {
 		d.State, d.Err = Unreadable, err
@@ -384,7 +394,8 @@ func (d *decided) read(env Env, path string, found links.Found) (source, []engin
 		d.State, d.Err = Unreadable, err
 		return src, nil, false
 	}
-	d.hasLive, d.marked, d.sensitive, d.movedTo, src.created = src.hasLive, len(stored.Sensitive) > 0, stored.Sensitive, stored.MovedTo, stored.Created
+	d.hasLive, d.marked, d.movedTo, src.created = src.hasLive, stored.Secret, stored.MovedTo, stored.Created
+	src.secret = d.hides()
 	src.format, src.keyWise = d.Format.KeyWise()
 	addresses, metas, err := addressesOf(env, d.File, src.format, src.keyWise, d.rendering, stored)
 	if err != nil {
@@ -417,7 +428,6 @@ func (d *decided) plan(src source, addresses []engine.Address[*doc.Value], opts 
 	}
 	d.Changes = writes(d.decisions) && (!src.hasLive || content == nil || string(content) != src.live)
 	d.Removes = writes(d.decisions) && src.hasLive && content == nil
-	d.Secret = len(d.sensitiveAfter()) > 0
 	return true
 }
 
@@ -431,16 +441,20 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 	}
 	// The record of the file itself is made once, with the first records: it says the file was absent.
 	created := src.created || !src.hasLive && !slices.ContainsFunc(addresses, func(a engine.Address[*doc.Value]) bool { return a.Record != nil })
-	during := slices.Clone(d.sensitive)
-	for _, p := range d.secretPaths() {
-		during = withPath(during, p)
+	// Gone means nothing is at the path. A release leaves a link the owner put there unread, which
+	// is not gone: the file behind it may still hold the value.
+	if d.marked && !src.hasLive && gone(env, d.Target) {
+		if d.Err = unmark(env, d.File); d.Err != nil {
+			return
+		}
+	}
+	t.secret = d.writesSecret()
+	if info, err := os.Stat(src.path); err == nil && info.IsDir() {
+		t.aside = links.FreeBackup(src.path + ".pre-aqt-rig")
 	}
 	cut := &points{Store: store}
-	result := engine.Run(cut, addresses, opts, cut.saving(saver(env, d.File, addresses, d.meta, during, created, t)))
+	result := engine.Run(cut, addresses, opts, cut.saving(saver(env, d.File, addresses, d.meta, created, t)))
 	d.decisions = result.Decided
-	if result.Err == nil {
-		d.Err = remark(env, d.File, d.sensitiveAfter())
-	}
 	var blocked *inTheWayError
 	switch {
 	case errors.As(result.Err, &blocked):
@@ -450,12 +464,24 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 		d.Err = result.Err
 	}
 	d.Written, d.Removed, d.Moved = t.written, t.removed, t.moved
-	if (d.Found.Kind == links.Replaceable || d.Found.Kind == links.OtherLink) && src.hasLive && !t.written && d.Err == nil {
-		// A link the file replaces holds the live version: it becomes a real file with that
-		// content, whatever the rule decided.
-		if err := t.put([]byte(src.live)); err != nil {
-			d.Err = err
-		}
+	if !errors.Is(result.Err, engine.ErrChanged) {
+		d.replaceLink(src, t)
+	}
+}
+
+// replaceLink makes a link the file replaces a real file with the live version it holds, whatever
+// the rule decided, while the link and what it points to are still what the run read.
+func (d *decided) replaceLink(src source, t *target) {
+	if (d.Found.Kind != links.Replaceable && d.Found.Kind != links.OtherLink) || !src.hasLive || t.written || d.Err != nil {
+		return
+	}
+	switch _, _, err := t.reread(); {
+	case errors.Is(err, engine.ErrChanged):
+		d.raced = true
+	case err != nil:
+		d.Err = err
+	default:
+		d.Err = t.put([]byte(src.live))
 		d.Written, d.Moved = t.written, t.moved
 	}
 }
@@ -492,76 +518,29 @@ func (d *decided) moveBack(env Env, path string, write bool) {
 	}
 }
 
-// secretPaths are the addresses the parts set from a secret now.
-func (d *decided) secretPaths() [][]string {
-	if _, keyWise := d.Format.KeyWise(); !keyWise {
-		if d.rendering.Secret {
-			return [][]string{{}}
+// writesSecret says whether the decisions write a value that comes from a secret into the file.
+func (d *decided) writesSecret() bool {
+	_, keyWise := d.Format.KeyWise()
+	return slices.ContainsFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool {
+		if _, declared := x.Want.Declared(); !declared || !x.Writes {
+			return false
 		}
-		return nil
-	}
-	var paths [][]string
-	for _, p := range d.rendering.SecretLeaves {
-		paths = withPath(paths, p)
-	}
-	return paths
+		return !keyWise && d.rendering.Secret || d.fromSecret(d.meta[x.Key].path)
+	})
 }
 
-// sensitiveAfter are the addresses that may hold a value aqt-rig wrote from a secret once the
-// decisions are made: those the parts set from a secret, and those that held one and are neither
-// what aqt-rig wrote from public values, nor given back, nor gone.
-func (d *decided) sensitiveAfter() [][]string {
-	paths := d.secretPaths()
-	format, keyWise := d.Format.KeyWise()
-	for _, p := range d.sensitive {
-		key := ""
-		if keyWise {
-			key = doc.Key(format, p)
-		}
-		if i := slices.IndexFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool { return x.Key == key }); i >= 0 {
-			switch d.decisions[i].Outcome {
-			case engine.Wrote, engine.FoundAsDeclared, engine.Settled, engine.GaveBack, engine.Released:
-				continue
-			case engine.InTheWay, engine.ChangedOutside, engine.Conflict, engine.ChangedSince, engine.Waiting, engine.Failed, engine.Raced:
-			}
-		} else if !d.mayHold(format, keyWise, p) {
-			continue
-		}
-		paths = withPath(paths, p)
-	}
-	return paths
+// fromSecret says whether the parts set a leaf from a secret.
+func (d *decided) fromSecret(path doc.Path) bool {
+	return slices.ContainsFunc(d.rendering.SecretLeaves, func(secret doc.Path) bool { return doc.Overlaps(d.format, secret, path) })
 }
 
-// mayHold says whether the live file holds anything at an address no decision covers.
-func (d *decided) mayHold(format doc.Format, keyWise bool, p []string) bool {
-	if !keyWise {
-		return d.hasLive
-	}
-	held, _ := doc.Look(format, d.tree, p)
-	return held != nil
-}
-
-func withPath(paths [][]string, p []string) [][]string {
-	if slices.ContainsFunc(paths, func(q []string) bool { return slices.Equal(p, q) }) {
-		return paths
-	}
-	return append(paths, slices.Clone(p))
-}
-
-// remark saves the addresses that may hold a value aqt-rig wrote from a secret, once a run
-// succeeded, beside the records it saved.
-func remark(env Env, file File, sensitive [][]string) error {
-	stored, err := records(env, file)
+// unmark takes the mark from the records of a file apply found gone: nothing else clears it.
+func unmark(env Env, file File) error {
+	stored, err := recordsAt(env, file)
 	if err != nil {
 		return err
 	}
-	if slices.EqualFunc(stored.Sensitive, sensitive, slices.Equal) {
-		return nil
-	}
-	if stored.Target == "" {
-		stored = state.StoreRecords{Target: file.Target, Format: string(file.Format)}
-	}
-	stored.Target, stored.Sensitive = file.Target, sensitive
+	stored.Secret = false
 	if err := env.Store.SaveRecords(stored); err != nil {
 		return fmt.Errorf("save the records: %w", err)
 	}
@@ -599,6 +578,7 @@ func (d *decided) summarize(hasLive, keyWise bool) {
 			d.Addresses = append(d.Addresses, Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Blocked: x.Blocked, Why: m.why})
 		}
 	}
+	seen[engine.Raced] = seen[engine.Raced] || d.raced
 	d.State = stateOf(seen, hasLive, keyWise, d.Overwrite)
 }
 
@@ -627,18 +607,25 @@ func stateOf(seen map[engine.Outcome]bool, hasLive, keyWise, overwrite bool) Sta
 	return InStep
 }
 
-// records reads the records of a file, also when they were kept under another target that is
-// the same file, such as ~/.Foo for ~/.foo where names ignore case. Records made for another
-// format belong to another file, so they are none.
+// records reads the records of a file. Records made for another format belong to another file,
+// so they are none, but for the mark, which is the target's.
 func records(env Env, file File) (state.StoreRecords, error) {
+	stored, err := recordsAt(env, file)
+	if stored.Format != string(file.Format) {
+		return state.StoreRecords{Secret: stored.Secret}, err
+	}
+	return stored, err
+}
+
+// recordsAt reads what the records hold for a file's target in any format, also when they were
+// kept under another target that is the same file, such as ~/.Foo for ~/.foo where names ignore
+// case.
+func recordsAt(env Env, file File) (state.StoreRecords, error) {
 	stored, ok, err := env.Store.Records(file.Target)
 	if err == nil && !ok {
-		stored, ok = respelled(env, file)
+		stored, _ = respelled(env, file)
 	}
-	if err != nil || !ok || stored.Format != string(file.Format) {
-		return state.StoreRecords{}, err
-	}
-	return stored, nil
+	return stored, err
 }
 
 // respelled are the records kept under another target that is the same file as file's.
@@ -756,14 +743,14 @@ func rawOf(v *doc.Value) (json.RawMessage, error) {
 
 // saver saves the records of a file in the state folder, in the order of its addresses. A record
 // the plan declares is the current profile's, and one it no longer declares keeps its profile.
-func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map[string]meta, sensitive [][]string, created bool, t *target) engine.Saver[*doc.Value] {
+func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map[string]meta, created bool, t *target) engine.Saver[*doc.Value] {
 	stored, _ := records(env, file)
 	profiles := map[string]string{}
 	for _, r := range stored.Records {
 		profiles[doc.Key(doc.Format(file.Format), r.Address)] = r.Profile
 	}
 	return func(records engine.Records[*doc.Value]) error {
-		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Sensitive: sensitive, Created: created, MovedTo: cmp.Or(t.moved, stored.MovedTo)}
+		out := state.StoreRecords{Target: file.Target, Format: string(file.Format), Secret: t.marks(stored.Secret), Created: created, MovedTo: cmp.Or(stored.MovedTo, t.movedTo())}
 		for _, a := range addresses {
 			record, ok := records[a.Key]
 			if !ok {

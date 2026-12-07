@@ -2,6 +2,7 @@ package generated
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -21,11 +22,42 @@ type target struct {
 	env   Env
 	path  string
 	found links.Found
-	// moved is where a folder in the way went, and written says the write happened.
+	// seen is the entry at the path as the run read it, and live the content it read there.
+	seen    links.Entry
+	live    string
+	hasLive bool
+	// secret says the run writes a value that comes from a secret into the file.
+	secret bool
+	// aside is where a folder in the way goes, chosen before the records are saved so they name
+	// it, and tried says the write began. moved is where the folder went, and written says the
+	// write happened.
+	aside   string
+	tried   bool
 	moved   string
 	written bool
 	removed bool
 }
+
+// movedTo is where the records say a folder in the way went: where it went, or, before the write
+// began, where it will go.
+func (t *target) movedTo() string {
+	if t.tried {
+		return t.moved
+	}
+	return cmp.Or(t.moved, t.aside)
+}
+
+// marks says whether the records mark the file, given whether they did before the run. A run
+// that writes a value from a secret marks it in the save before the write, so a run cut off
+// there leaves the mark, and a write that failed takes it back. A file the run removed is gone,
+// and its mark with it.
+func (t *target) marks(marked bool) bool {
+	return marked && !t.removed || t.secret && (!t.tried || t.written)
+}
+
+// beforeMove runs between the look at where a folder in the way goes and its move; tests take
+// the path there.
+var beforeMove = func() {}
 
 // put writes content to the target, replacing what someone agreed to replace there.
 func (t *target) put(content []byte) error {
@@ -39,17 +71,32 @@ func (t *target) put(content []byte) error {
 		// The rename into place replaces a link to a file, and a failed write leaves it. Only a
 		// folder, or a link to one, has to go first.
 		if info, err := os.Stat(t.path); err == nil && info.IsDir() {
-			moved, err := links.SetAside(t.path, found, t.path+".pre-aqt-rig")
-			if err != nil {
+			if err := t.clear(found); err != nil {
 				return err
 			}
-			t.moved = moved
 		}
 	}
 	if err := writeFile(t.path, content); err != nil {
 		return err
 	}
 	t.written = true
+	return nil
+}
+
+// clear takes a folder, or a link to one, out of the way. A folder moves to exactly the path the
+// records name, and stays when that path is taken: another free path is one no record names.
+func (t *target) clear(found links.Found) error {
+	if found.Kind != links.RealFolder {
+		return os.Remove(t.path)
+	}
+	if links.Exists(t.aside) {
+		return fmt.Errorf("%s: %s is taken, so the folder in the way stays", t.path, t.aside)
+	}
+	beforeMove()
+	if err := os.Rename(t.path, t.aside); err != nil {
+		return err
+	}
+	t.moved = t.aside
 	return nil
 }
 
@@ -101,32 +148,42 @@ func (p *points) saving(save engine.Saver[*doc.Value]) engine.Saver[*doc.Value] 
 // beforeWrite runs right before the second compare; tests change the file there, as an app might.
 var beforeWrite = func() {}
 
-// reread is the target's content now, for the second compare before a write.
+// reread is the target's content now, for the second compare before a write. A link becomes a
+// real file only while it is the entry the run read and points to the content the run read, so
+// any other link there, or other content behind it, is ErrChanged.
 func (t *target) reread() ([]byte, bool, error) {
+	t.tried = true
 	beforeWrite()
+	data, hasNow, err := t.read()
+	if err != nil {
+		return nil, false, err
+	}
+	link := t.found.Kind == links.Replaceable || t.found.Kind == links.OtherLink
+	if link && (!t.seen.Unchanged() || t.hasLive && (!hasNow || string(data) != t.live)) {
+		return nil, false, engine.ErrChanged
+	}
+	return data, hasNow, nil
+}
+
+func (t *target) read() ([]byte, bool, error) {
 	if info, err := os.Stat(t.path); err == nil && info.IsDir() {
 		return nil, false, nil
 	}
 	data, err := os.ReadFile(t.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
-	case err != nil:
-		return nil, false, err
 	}
-	return data, true, nil
+	return data, err == nil, err
 }
 
 // keyStore is a file written key by key.
 type keyStore struct {
 	*target
 	format doc.Format
-	// live is the file as it was read, tree its leaves, and after the tree with the staged
-	// changes made.
-	live    []byte
-	hasLive bool
 	// created says the file did not exist before aqt-rig first wrote it.
 	created bool
+	// tree is the leaves of the file as it was read, and after the tree with the staged changes
+	// made.
 	tree    *doc.Value
 	after   *doc.Value
 	paths   map[string]doc.Path
@@ -135,10 +192,13 @@ type keyStore struct {
 
 func newKeyStore(t *target, src source) (*keyStore, error) {
 	tree, err := doc.Parse(src.format, []byte(src.live))
+	if err != nil && src.secret {
+		return nil, fmt.Errorf("the file does not parse as %s; the parser's message is not shown, since it may quote a secret the file holds", src.format)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &keyStore{target: t, format: src.format, live: []byte(src.live), hasLive: src.hasLive, created: src.created, tree: tree, after: doc.Clone(tree), paths: src.paths}, nil
+	return &keyStore{target: t, format: src.format, created: src.created, tree: tree, after: doc.Clone(tree), paths: src.paths}, nil
 }
 
 func (s *keyStore) Equal(a, b *doc.Value) bool { return doc.Equal(a, b) }
@@ -202,10 +262,8 @@ func (s *keyStore) Write() error {
 // textStore is a file written whole: one address, its content.
 type textStore struct {
 	*target
-	live    string
-	hasLive bool
-	next    *doc.Value
-	staged  bool
+	next   *doc.Value
+	staged bool
 }
 
 func text(content string) *doc.Value { return &doc.Value{Kind: doc.String, Text: content} }

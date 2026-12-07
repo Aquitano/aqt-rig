@@ -7,6 +7,12 @@ declare const mac: Mac;
 declare const lin: Linux;
 declare const win: Windows;
 
+declare module "aqt-rig" {
+  interface TomlFiles {
+    "~/.codex/config.toml": { model: number };
+  }
+}
+
 export function targets() {
   // @ts-expect-error a target is under ~/
   any.link("/etc/hosts", "base/editorconfig");
@@ -93,6 +99,11 @@ export function steps() {
   any.step("tools", { check: onPath("x"), run: installer("http://example.com/install.sh") });
 }
 
+export function knownFiles() {
+  // @ts-expect-error a repo's own type for a path wins over the one aqt-rig knows
+  any.toml("~/.codex/config.toml", { model: "gpt" });
+}
+
 function macOnly(m: Mac) {
   m.link("~/.zshrc", "base/editorconfig");
 }
@@ -124,4 +135,10 @@ export function fine() {
   any.ini("~/.npmrc", { "//registry.npmjs.org/:_authToken": secret.NPM_AUTH_TOKEN, "@scope:registry": "https://r.example", sec: { k: 1 } });
   any.gitconfig("~/.gitconfig", { user: { email: vars.GIT_EMAIL }, gpg: { format: "ssh", ssh: { allowedSignersFile: "~/.ssh/a" } }, credential: { helper: ["", "gh"] } });
   any.link("~/.editorconfig", "base/editorconfig", { sync: true });
+  any.json("~/.claude/settings.json", { includeGitInstructions: lin.wsl, cleanupPeriodDays: vars.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: secret.NPM_AUTH_TOKEN, env: { TOKEN: secret.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } });
+  any.json("~/.claude/settings.json", { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" });
+  any.toml("~/.codex/config.toml", { model: 5 });
+  any.json("~/.x.json", { retries: secret.NPM_RETRIES, strict: secret.NPM_STRICT });
+  any.toml("~/.x.toml", { retries: secret.NPM_RETRIES, strict: [secret.NPM_STRICT] });
+  any.ini("~/.npmrc", { retries: secret.NPM_RETRIES, sec: { strict: secret.NPM_STRICT } });
 }

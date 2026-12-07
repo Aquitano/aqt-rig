@@ -54,7 +54,7 @@ export interface Command<Sh extends "sh" | "pwsh" = "sh" | "pwsh"> extends Check
 
 /** The step a profile runs when `check` fails. */
 export interface Step<O extends OS> {
-  /** Public values of the machine its check and command get in their environment, as "$NAME" in sh and $env:NAME in PowerShell. */
+  /** Public values of the machine its check and command get in their environment, as "$NAME" in bash and $env:NAME in PowerShell. */
   readonly env?: { readonly [name: string]: Val<string | number | boolean> };
   readonly check: Check<ShellOf<O>>;
   readonly run: Command<ShellOf<O>>;
@@ -67,14 +67,14 @@ export type DocValue =
   | Val<string>
   | Val<number>
   | Val<boolean>
-  | Secret<string>
+  | Secret<string | number | boolean>
   | null
   | readonly DocValue[]
   | { readonly [key: string]: DocValue };
 
 /** T, with a value of the machine allowed wherever T has a string, a number or a boolean. */
 export type Doc<T> = T extends string | number | boolean
-  ? Val<T> | (T extends string ? Secret<T> : never)
+  ? Val<T> | Secret<T>
   : T extends null
     ? null
     : T extends readonly (infer E)[]
@@ -84,13 +84,16 @@ export type Doc<T> = T extends string | number | boolean
         : never;
 
 /**
- * The type of a JSON file by its path. A repo adds its own:
+ * The type of a JSON file by its path. A repo adds its own, which wins over the one aqt-rig knows:
  * declare module "aqt-rig" { interface JsonFiles { "~/.config/app/settings.json": AppSettings } }
  */
 export interface JsonFiles {}
 
+/** The type of a TOML file by its path, as JsonFiles. */
+export interface TomlFiles {}
+
 /** A value of a file that holds only text, INI and git config. A number or a boolean is written as its text. */
-type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string>;
+type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string | number | boolean>;
 
 /** What a TOML file may hold: what JSON may, but null. A list, a list of tables included, is one value. */
 export type TomlValue = Scalar | readonly TomlValue[] | { readonly [key: string]: TomlValue };
@@ -106,7 +109,7 @@ export type GitConfigDoc = {
   readonly [section: string]: { readonly [name: string]: GitVariable | { readonly [name: string]: GitVariable } };
 };
 
-type JsonDoc<P extends HomePath> = P extends keyof JsonFiles ? Doc<JsonFiles[P]> : { readonly [key: string]: DocValue };
+type FileDoc<P, Own, Known, Rest> = P extends keyof Own ? Doc<Own[P]> : P extends keyof Known ? Doc<Known[P]> : Rest;
 
 /** A link whose source sync commits by itself when it changes. */
 export interface LinkOptions {
@@ -128,9 +131,9 @@ interface Common<O extends OS> {
   /** Removes dead links into the repo from these folders. */
   clean(...folders: ("~" | HomePath)[]): void;
   /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
-  json<P extends HomePath>(target: P, doc: JsonDoc<P>): void;
+  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, KnownJsonFiles, { readonly [key: string]: DocValue }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
-  toml(target: HomePath, doc: { readonly [key: string]: TomlValue }): void;
+  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, KnownTomlFiles, { readonly [key: string]: TomlValue }>): void;
   /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
   ini(target: HomePath, doc: IniDoc): void;
   /** Writes a whole git config file from these variables. aqt-rig owns the file, as with m.text; include it from a hand-written one. */
@@ -299,31 +302,33 @@ function check(encoded: { [key: string]: Encoded }): object {
 }
 
 function command(kind: "shell" | "pwsh") {
+  // The text as written, but for \${ and \`, whose backslash only TypeScript needs.
+  const written = (raw: string | undefined) => (raw ?? "").replace(/\\(`|\$\{)/g, "$1");
   return (strings: TemplateStringsArray, ...values: unknown[]) => {
     const where = `${kind}\`...\``;
-    let text = strings[0] ?? "";
+    let text = written(strings.raw[0]);
     for (let i = 0; i < values.length; i++) {
       const value = values[i];
       if (refOf(value)) fail(`${where} cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: vars.NAME }, and read "$NAME"`);
       if (typeof value !== "string" && (typeof value !== "number" || !Number.isFinite(value))) fail(`${where} takes a string or a number between its texts`);
-      text += String(value) + strings[i + 1];
+      text += String(value) + written(strings.raw[i + 1]);
     }
     if (text.includes(OPEN) || text.includes(CLOSE)) fail(`${where} holds a value of the machine in a string, which only apply knows: name it in the step's env, and read "$NAME"`);
     return check({ [kind]: text });
   };
 }
 
-/** A command for sh. On Windows it runs in Git Bash. A string or a number of rig.ts becomes its text; a value of the machine goes in the step's env. */
+/** A command for bash. On Windows it runs in Git Bash. A string or a number of rig.ts becomes its text; a value of the machine goes in the step's env. */
 export const shell = command("shell") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"sh">;
 /** A command for PowerShell. A Windows profile's steps take it. */
 export const pwsh = command("pwsh") as (strings: TemplateStringsArray, ...values: (string | number)[]) => Command<"pwsh">;
 
-/** A script of the repo, run with sh from the repo root. */
+/** A script of the repo, run with bash from the repo root. */
 export function script(path: RepoPath): Command<"sh"> {
   return check({ script: text(path, "script()") }) as Command<"sh">;
 }
 
-/** An installer from the web, downloaded over HTTPS and run with sh. */
+/** An installer from the web, downloaded over HTTPS and run with bash. */
 export function installer(url: `https://${string}`): Command<"sh"> {
   if (!text(url, "installer()").startsWith("https://")) fail(`installer() takes an https:// URL, not ${url}`);
   return check({ installer: url }) as Command<"sh">;
@@ -427,8 +432,11 @@ const engine = globalThis as { [key: symbol]: unknown };
 let sites: () => string[] = (engine[Symbol.for("aqt-rig.sites")] as (() => string[]) | undefined) ?? (() => []);
 delete engine[Symbol.for("aqt-rig.sites")];
 
-function record(recorder: Recorder, what: string, id: string, call: Call) {
-  if (!recorder.open) fail(`${what} was called after its profile was read; a profile's calls happen while its function runs`);
+// late is the first call made after its profile was read. A promise would swallow the error such a
+// call throws, so the plan reports it once the promises have run.
+let late: string | undefined;
+
+function record(recorder: Recorder, id: string, call: Call) {
   const [at = "", ...via] = sites();
   const entry: Call = { id, at, via, ...call };
   if (recorder.conditions.length > 0) entry.when = [...recorder.conditions];
@@ -466,7 +474,7 @@ function machine(recorder: Recorder): Machine {
   const file = (format: string) => (target: unknown, doc: unknown) => {
     const where = `m.${format}()`;
     const path = homePath(target, where);
-    record(recorder, where, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, true) });
+    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, true) });
   };
   const m = {
     os: recorder.os,
@@ -482,10 +490,10 @@ function machine(recorder: Recorder): Machine {
         const sync = syncOf(options);
         if (sync !== undefined) call.sync = sync;
       }
-      record(recorder, "m.link()", `link:${path}`, call);
+      record(recorder, `link:${path}`, call);
     },
     clean(...folders: unknown[]) {
-      record(recorder, "m.clean()", `clean:${recorder.calls.length}`, {
+      record(recorder, `clean:${recorder.calls.length}`, {
         kind: "clean",
         folders: folders.map((folder) => homePath(folder, "m.clean()", true)),
       });
@@ -502,7 +510,7 @@ function machine(recorder: Recorder): Machine {
       }
       const run = checkOf(step?.run, `${where}: run`, recorder.os);
       if ("isLink" in run || "exists" in run || "onPath" in run || "unchanged" in run) fail(`${where}: run takes a command, not a check`);
-      record(recorder, where, `step:${text(name, "m.step()")}`, {
+      record(recorder, `step:${text(name, "m.step()")}`, {
         kind: "step",
         name: name as string,
         ...(step.env !== undefined && { env: envOf(step.env, where) }),
@@ -524,9 +532,14 @@ function machine(recorder: Recorder): Machine {
   };
   // The build does not check types, and JavaScript drops an argument a function does not take.
   for (const [key, call] of Object.entries(m)) {
-    if (typeof call !== "function" || key === "clean") continue;
+    if (typeof call !== "function") continue;
     (m as { [key: string]: unknown })[key] = (...args: unknown[]) => {
-      if (args.length > call.length) fail(`m.${key}() takes ${call.length} arguments, not ${args.length}`);
+      if (!recorder.open) {
+        const message = `m.${key}() was called after its profile was read; a profile's calls happen while its function runs`;
+        late ??= `${message} at ${sites()[0] ?? ""}`;
+        fail(message);
+      }
+      if (key !== "clean" && args.length > call.length) fail(`m.${key}() takes ${call.length} arguments, not ${args.length}`);
       return call(...args);
     };
   }
@@ -564,7 +577,11 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
   readonly skills?: Skills;
 }): Rig {
-  // The engine calls this once rig.ts has run, with what names the place of a call.
+  for (const key of Object.keys(spec)) {
+    if (key !== "profiles" && key !== "default" && key !== "skills") fail(`rig() takes profiles, default and skills, not ${key}`);
+  }
+  // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
+  // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {
     sites = engineSites;
     const profiles: { [name: string]: Encoded } = Object.create(null);
@@ -581,7 +598,10 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
     }
     const result: { [key: string]: Encoded } = { profiles, default: (spec.default ?? {}) as Encoded };
     if (spec.skills) result.skills = spec.skills as unknown as Encoded;
-    return result;
+    return () => {
+      if (late) fail(late);
+      return result;
+    };
   };
   return Object.freeze({ [RIG]: describe }) as unknown as Rig;
 }

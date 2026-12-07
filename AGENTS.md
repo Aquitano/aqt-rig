@@ -7,7 +7,7 @@ A Go command-line tool that makes a machine match a private config repository an
 Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 
 ```sh
-mise run check   # lint, then every test: what CI runs
+mise run check   # lint, every test with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
 mise run test
 mise run lint
 mise run fmt

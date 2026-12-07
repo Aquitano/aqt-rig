@@ -175,10 +175,10 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
 		"common/agents/skill-profiles.json: is not read any more; move agents and requires (agents, claude, requires) into skills in rig.ts and remove the file",
-		"rig.ts:21: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
-		"rig.ts:21: skills: agents: claude: exclude: expected a list",
-		"rig.ts:21: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
-		"rig.ts:21: skills: requires: pdf-tools: expected a single value",
+		"rig.ts:28: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
+		"rig.ts:28: skills: agents: claude: exclude: expected a list",
+		"rig.ts:28: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:28: skills: requires: pdf-tools: expected a single value",
 		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
@@ -311,4 +311,27 @@ func shimAdvice(where string) string {
 		return "aqt-rig tools downloads one for this checkout, or pin a version " + where
 	}
 	return "pin a version " + where
+}
+
+func TestValidateNamesAMissingScriptOfAStepsCheck(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "base/install.sh", "exit 0\n")
+	f.write(f.repo, "base/rig.ts", "import { script, type Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n"+
+		"  m.step(\"local\", { check: script(\"base/check.sh\"), run: script(\"base/install.sh\") });\n}\n")
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "base/rig.ts:4: step local: script(): base/check.sh does not exist") {
+		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
+	}
+}
+
+// With a rig.yaml that does not load, validate runs nothing and says so, rather than to run itself.
+func TestValidateSaysRigTSDidNotRunForAProblemInRigYAML(t *testing.T) {
+	f := exampleRepo(t)
+	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "rig.yaml", string(rig)+"syncc: {}\n")
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.ts: not run, since rig.yaml has a problem\n") {
+		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
+	}
 }

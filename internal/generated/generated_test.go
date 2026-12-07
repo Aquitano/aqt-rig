@@ -525,6 +525,130 @@ func TestAFolderMovedAsideForAWriteThatFailsIsAChange(t *testing.T) {
 	}
 }
 
+// The records name where the folder goes before it moves, so after a run cut off after the write
+// and the run that converges, removing the line still moves the folder back.
+func TestAFolderMovedAsideByARunCutOffMovesBackWhenTheLineGoes(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "mine"), []byte("kept\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := m.files()[1:]
+	for _, e := range generated.InTheWayOf(m.env(), files) {
+		m.replace[e.Path] = e
+	}
+	generated.CutAt(t, engine.Written)
+	func() {
+		defer func() {
+			if r, _ := recover().(error); !errors.Is(r, generated.ErrCut) {
+				t.Fatalf("the run was not cut off: %v", r)
+			}
+		}()
+		generated.Apply(m.env(), files)
+	}()
+	generated.Apply(m.env(), files)
+	released, err := generated.Released(m.env(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated.Apply(m.env(), released)
+	if kept, err := os.ReadFile(filepath.Join(home, "mine")); err != nil || string(kept) != "kept\n" {
+		t.Errorf("the folder did not move back: %q, %v", kept, err)
+	}
+}
+
+// A second yes for a folder someone put in place of the file keeps the first folder as what was
+// there before: the second one moves aside and stays where it went.
+func TestASecondFolderMovedAsideKeepsWhereTheFirstWent(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	files := m.files()[1:]
+	for _, name := range []string{"first", "second"} {
+		if err := os.RemoveAll(home); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, name), []byte("kept\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range generated.InTheWayOf(m.env(), files) {
+			m.replace[e.Path] = e
+		}
+		generated.Apply(m.env(), files)
+	}
+	released, err := generated.Released(m.env(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated.Apply(m.env(), released)
+	if kept, err := os.ReadFile(filepath.Join(home, "first")); err != nil || string(kept) != "kept\n" {
+		t.Errorf("the first folder did not move back: %q, %v", kept, err)
+	}
+	if kept, err := os.ReadFile(filepath.Join(home+".pre-aqt-rig-2", "second")); err != nil || string(kept) != "kept\n" {
+		t.Errorf("the second folder is not where it was moved: %q, %v", kept, err)
+	}
+}
+
+// The records name where the folder goes before it moves. When something takes that path before
+// the move, the folder stays and nothing is written, so the records never name another's folder.
+func TestAFolderInTheWayStaysWhenItsSavedPathIsTakenBeforeTheMove(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := m.files()[1:]
+	for _, e := range generated.InTheWayOf(m.env(), files) {
+		m.replace[e.Path] = e
+	}
+	generated.BeforeWrite(t, func() {
+		if err := os.MkdirAll(filepath.Join(home+".pre-aqt-rig", "unrelated"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	o := generated.Apply(m.env(), files)[0]
+	if info, err := os.Stat(home); o.Err == nil || err != nil || !info.IsDir() {
+		t.Errorf("the folder did not stay: %+v, %v", o, err)
+	}
+	if links, err := filepath.Glob(home + ".pre-aqt-rig-*"); err != nil || len(links) > 0 {
+		t.Errorf("the folder moved elsewhere: %v, %v", links, err)
+	}
+}
+
+// The folder moves to exactly the path its records name. When something takes that path after
+// the last look at it, the move fails: no other free path is searched for, which no record names.
+func TestAFolderInTheWayMovesOnlyToItsSavedPath(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.gitconfig")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := m.files()[1:]
+	for _, e := range generated.InTheWayOf(m.env(), files) {
+		m.replace[e.Path] = e
+	}
+	generated.BeforeMove(t, func() {
+		if err := os.MkdirAll(filepath.Join(home+".pre-aqt-rig", "unrelated"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	o := generated.Apply(m.env(), files)[0]
+	if info, err := os.Stat(home); o.Err == nil || o.Written || o.Moved != "" || err != nil || !info.IsDir() {
+		t.Errorf("the folder did not stay: written %v, moved %q, %v, %v", o.Written, o.Moved, o.Err, err)
+	}
+	if moved, err := filepath.Glob(home + ".pre-aqt-rig-*"); err != nil || len(moved) > 0 {
+		t.Errorf("the folder moved elsewhere: %v, %v", moved, err)
+	}
+	if !links.Exists(filepath.Join(home+".pre-aqt-rig", "unrelated")) {
+		t.Error("what took the saved path is gone")
+	}
+}
+
 func TestAFileThatKeepsTheAppsVersionAndReplacesALinkIsALinkReplaced(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
@@ -663,6 +787,142 @@ func TestAFileThatChangesDuringTheRunIsNotWritten(t *testing.T) {
 	got = m.apply()["~/.claude/settings.json"]
 	if settings := m.settings(); !got.Written || settings["theme"] != "light" || settings["own"] != 1.0 {
 		t.Errorf("an app's change to another key stopped the write: %v, %v", got.State, settings)
+	}
+}
+
+// A file aqt-rig found as wanted, which the owner then deleted and apply wrote again, keeps its
+// before: removing the line leaves the owner's file.
+func TestADeletedFileWrittenAgainKeepsWhatWasThereBefore(t *testing.T) {
+	m := newMachine(t)
+	m.edit("~/.gitconfig", gitconfig)
+	files := m.files()[1:]
+	generated.Apply(m.env(), files)
+	if err := os.Remove(m.target("~/.gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	generated.Apply(m.env(), files)
+	released, err := generated.Released(m.env(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := generated.Apply(m.env(), released)[0]; o.Removed || m.live("~/.gitconfig") != gitconfig {
+		t.Errorf("removing the line removed the owner's file: %v", o.State)
+	}
+}
+
+// A link into the repo that only becomes a real file, with nothing of its content to change,
+// stays a link when an app changes its file during the run.
+func TestALinkWithNothingToWriteThatChangesDuringTheRunStaysALink(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	old := filepath.Join(m.repo, "out", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte(m.live("~/.claude/settings.json")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("~/.claude/settings.json")
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, home); err != nil {
+		t.Fatal(err)
+	}
+	m.recorded[home] = true
+	raced := `{"model": "app", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`
+	generated.BeforeWrite(t, func() {
+		if err := os.WriteFile(old, []byte(raced), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := m.apply()["~/.claude/settings.json"]
+	if _, isLink := links.Target(home); got.State != generated.Raced || got.Written || !isLink || m.live("~/.claude/settings.json") != raced {
+		t.Errorf("state %v, written %v, link kept %v, file %s", got.State, got.Written, isLink, m.live("~/.claude/settings.json"))
+	}
+}
+
+// A link into the repo whose file an app changes during the run stays a link: the content read
+// before the change is not written in its place.
+func TestALinkIntoTheRepoThatChangesDuringTheRunStaysALink(t *testing.T) {
+	m := newMachine(t)
+	m.apply()
+	old := filepath.Join(m.repo, "out", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte(`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "old"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := m.target("~/.claude/settings.json")
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, home); err != nil {
+		t.Fatal(err)
+	}
+	m.recorded[home] = true
+	m.template("settings.json.template", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`)
+	raced := `{"model": "app", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "new"}`
+	generated.BeforeWrite(t, func() {
+		if err := os.WriteFile(old, []byte(raced), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := m.apply()["~/.claude/settings.json"]
+	if _, isLink := links.Target(home); got.State != generated.Raced || got.Written || !isLink || m.live("~/.claude/settings.json") != raced {
+		t.Errorf("state %v, written %v, link kept %v, file %s", got.State, got.Written, isLink, m.live("~/.claude/settings.json"))
+	}
+}
+
+// A link becomes a real file only while it is the link the run read. One that was replaced during
+// the run, by another link to the same file or by a link to another file, stays as it is.
+func TestALinkReplacedByAnotherLinkDuringTheRunStays(t *testing.T) {
+	for name, test := range map[string]struct {
+		template string
+		other    bool
+	}{
+		"by a link to the same file, with nothing to write": {settingsTemplate, false},
+		"by a link to another file, with a value to write":  {`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "light"}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			m.apply()
+			first, second := filepath.Join(m.repo, "out", "settings.json"), filepath.Join(m.repo, "out", "other.json")
+			if err := os.MkdirAll(filepath.Dir(first), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{first: settingsTemplate, second: `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "second"}`} {
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			home := m.target("~/.claude/settings.json")
+			if err := os.Remove(home); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(first, home); err != nil {
+				t.Fatal(err)
+			}
+			m.recorded[home] = true
+			m.template("settings.json.template", test.template)
+			pointee := first
+			if test.other {
+				pointee = second
+			}
+			generated.BeforeWrite(t, func() {
+				if err := os.Symlink(pointee, home+".next"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(home+".next", home); err != nil {
+					t.Fatal(err)
+				}
+			})
+			got := m.apply()["~/.claude/settings.json"]
+			if now, err := os.Readlink(home); got.State != generated.Raced || got.Written || now != pointee {
+				t.Errorf("state %v, written %v, link to %q (%v), want the link to %s kept", got.State, got.Written, now, err, pointee)
+			}
+		})
 	}
 }
 

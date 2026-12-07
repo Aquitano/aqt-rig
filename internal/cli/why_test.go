@@ -154,3 +154,28 @@ export function base(m: Machine) {
 		t.Errorf("why:\n%s", out)
 	}
 }
+
+// A file written whole holds only the leaves of the parts that hold here, so why does not say
+// aqt-rig wrote a leaf whose m.when does not hold.
+func TestWhySaysAqtRigHoldsOnlyTheLeavesAWholeFileWasWrittenWith(t *testing.T) {
+	f := whyRepo(t)
+	needVarlock(t)
+	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nMODE=\n")
+	f.write(f.repo, ".env.local", "MODE=gpg\n")
+	f.write(f.repo, "base/rig.ts", `import { vars, type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.gitconfig("~/.gitconfig", { user: { name: "me" } });
+  m.when(vars.MODE.is("ssh"), () => {
+    m.gitconfig("~/.gitconfig", { gpg: { format: "ssh" } });
+  });
+}
+`)
+	f.expect(0, "--repo", f.repo, "apply")
+	out := f.expect(0, "--repo", f.repo, "why", "~/.gitconfig")
+	for _, want := range []string{"user.name: \"me\"; aqt-rig wrote it", "gpg.format: \"ssh\"; aqt-rig does not hold it yet"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("why does not say %q:\n%s", want, out)
+		}
+	}
+}

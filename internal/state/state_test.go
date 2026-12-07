@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -108,6 +109,32 @@ func TestStoreRoundTripsAndIsPrivate(t *testing.T) {
 		if info.Mode().Perm() != 0o700 {
 			t.Errorf("state folder mode = %v, want 0700", info.Mode().Perm())
 		}
+	}
+}
+
+// An earlier version kept a mark per leaf under another key. Records that still hold it read as
+// before, and the old marks count for nothing.
+func TestRecordsWithTheOldMarksPerLeafStillRead(t *testing.T) {
+	store := state.Open(t.TempDir())
+	saved := state.StoreRecords{Target: "~/.app.json", Format: "json", Records: []state.Record{
+		{Address: []string{"token"}, Base: []byte(`"x"`), Profile: "lin"},
+	}}
+	if err := store.SaveRecords(saved); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(store.Dir(), "records", "*"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("record files = %v, %v", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files[0], bytes.Replace(data, []byte("{"), []byte(`{"sensitive":[["token"]],`), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if records, ok, err := store.Records("~/.app.json"); err != nil || !ok || !reflect.DeepEqual(records, saved) {
+		t.Errorf("records = %+v, %v, %v", records, ok, err)
 	}
 }
 

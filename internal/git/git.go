@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -957,12 +958,12 @@ func (r Repo) Departures(ctx context.Context, files []string) ([]Departed, error
 
 // onDisk lists what file, a slash path relative to Dir, holds on disk: the regular files at or
 // under it, and the paths there that are neither a regular file nor a folder. A file that does
-// not exist holds nothing.
+// not exist, also because a folder on its way is a file, holds nothing.
 func (r Repo) onDisk(file string) (regular, other []string, err error) {
 	err = filepath.WalkDir(filepath.Join(r.Dir, filepath.FromSlash(file)), func(path string, entry fs.DirEntry, err error) error {
 		rel, relErr := filepath.Rel(r.Dir, path)
 		switch rel = filepath.ToSlash(rel); {
-		case errors.Is(err, fs.ErrNotExist) && rel == file:
+		case (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) && rel == file:
 		case err != nil:
 			return err
 		case relErr != nil:

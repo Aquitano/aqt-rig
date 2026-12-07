@@ -139,6 +139,25 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a call after its profile was read", body: `let later: (() => void) | undefined; export const run = () => later?.();`, want: "aqt-rig: m.link() was called after its profile was read", extra: []string{
 			"rig.ts", "import { profile, rig, type Machine } from \"aqt-rig\";\nlet saved: Machine | undefined;\nconst config = rig({ profiles: { lin: profile(\"linux\", (m) => { saved = m; }) } });\nexport default { [Object.getOwnPropertySymbols(config)[0]]: (sites: unknown) => { const result = (config as any)[Object.getOwnPropertySymbols(config)[0]](sites); saved!.link(\"~/.a\", \"base/a\"); return result; } };\n",
 		}},
+		{name: "a call from a promise", want: "aqt-rig: m.text() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.text(\"~/late\", \"late\"));\n}) } });\n",
+		}},
+		{name: "a call after a dynamic import", want: "aqt-rig: m.text() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void import(\"./base/later.ts\").then(() => m.text(\"~/late\", \"late\"));\n}) } });\n",
+			"base/later.ts", "export {};\n",
+		}},
+		{name: "a late m.when() that calls nothing", want: "aqt-rig: m.when() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.when(vars.A.is(\"a\"), () => {}));\n}) } });\n",
+		}},
+		{name: "a late call with an argument it refuses", want: "aqt-rig: m.link() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.link(\"/etc/a\" as never, \"base/a\"));\n}) } });\n",
+		}},
+		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default and skills, not defaut at rig.ts:2:", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}) }, defaut: { linux: \"lin\" } } as never);\n",
+		}},
+		{name: "a config of the older language", want: `cannot find $rig.ts, which rig.ts imports; aqt-rig 0.3 wrote that file`, extra: []string{
+			"rig.ts", "import { rig } from \"./$rig.ts\";\nexport default rig({ profiles: {} });\n",
+		}},
 		{name: "an async profile", want: "profile lin got an async function", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
 		}},
@@ -320,6 +339,40 @@ func TestBuildKeepsAProfileNamedLikeAPrototype(t *testing.T) {
 	}
 }
 
+// A file rig.ts tried to import and did not find is an input too, so an unattended run holds back
+// while HEAD holds it and the disk does not.
+func TestAMissingFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./base/optional.ts"); } catch {}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "base/optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
+// A file a caught import did not find because a folder on its way is a file is an input too.
+func TestAFileUnderAFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./opt/optional.ts"); } catch {}`, "", "opt", "a file\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "opt/optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
+// A link that points nowhere, before and after the build, is the same "not there" both times.
+func TestACaughtImportOfADanglingLinkBuilds(t *testing.T) {
+	_, _, built, err := build(t, `try { await import("./optional.ts"); } catch {}`, "", "->optional.ts", "nowhere.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(built.Files, "optional.ts") {
+		t.Errorf("files = %v", built.Files)
+	}
+}
+
 // A file rig.ts reads only through a computed import is among the files it loaded, so an
 // unattended run holds back while it has uncommitted changes.
 func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
@@ -389,5 +442,37 @@ func TestBuildRefusesAnImportThroughALink(t *testing.T) {
 	_, _, _, err := build(t, `import "./base/linked.ts";`, "", "base/real.ts", "export {};\n", "->base/linked.ts", "real.ts")
 	if err == nil || !strings.Contains(err.Error(), "may not import through a link") {
 		t.Errorf("Build = %v", err)
+	}
+}
+
+// A backslash in a command reaches the shell as the owner wrote it, not as JavaScript reads it.
+func TestACommandKeepsItsTextByteForByte(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"${\"$\"}HOME/list\"\\n`, run: pwsh`Write-Output \"a\\tb\"` });\n}) } });\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "win", config.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := plan.Of(config.StepCall)
+	if len(steps) != 1 || steps[0].Check.Arg != `grep -q '\.json$' "$HOME/list"\n` || steps[0].Run.Arg != `Write-Output "a\tb"` {
+		t.Errorf("steps = %+v", steps)
+	}
+}
+
+// The two escapes TypeScript needs in a template, \${ and \`, reach the shell without their backslash.
+func TestACommandLosesOnlyTheBackslashesTypeScriptNeeds(t *testing.T) {
+	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"\\${VALUE}\" \\`true\\``, run: pwsh`Write-Output \"a\\`tb \\${env:VALUE} \\.\"` });\n}) } });\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := config.Load(root, "win", config.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := plan.Of(config.StepCall)
+	if len(steps) != 1 || steps[0].Check.Arg != "grep -q '\\.json$' \"${VALUE}\" `true`" || steps[0].Run.Arg != "Write-Output \"a`tb ${env:VALUE} \\.\"" {
+		t.Errorf("steps = %+v", steps)
 	}
 }

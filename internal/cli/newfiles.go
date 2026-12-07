@@ -67,6 +67,7 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 const (
 	sopsHeader    = "# @setValuesBulk(exec(\"sops -d --output-type json secrets.sops.json || echo {}\"), format=json)\n# ---\n"
 	defaultAgents = "    agents: { claude: {}, agents: {} },\n"
+	defaultCoding = `agents: ["claude", "codex"]`
 	workflowFile  = ".github/workflows/aqt-rig.yml"
 )
 
@@ -78,6 +79,9 @@ func (o newOptions) adjust(build string) error {
 		}
 	}
 	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultAgents, agentsTS(o.agentDirs())); err != nil {
+		return err
+	}
+	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultCoding, codingTS(o.agentDirs())); err != nil {
 		return err
 	}
 	switch o.secrets {
@@ -108,6 +112,16 @@ func (o newOptions) adjust(build string) error {
 // agentDirs are the chosen agents in the order new offers them, with their folders.
 func (o newOptions) agentDirs() []agentChoice {
 	return slices.DeleteFunc(slices.Clone(agentChoices), func(choice agentChoice) bool { return !slices.Contains(o.agents, choice.name) })
+}
+
+// codingTS is the agents list of the example's agents() call: the chosen agents by the app that
+// reads the instructions, which for the shared ~/.agents folder is Codex.
+func codingTS(agents []agentChoice) string {
+	names := make([]string, len(agents))
+	for i, a := range agents {
+		names[i] = `"` + strings.Replace(a.name, "agents", "codex", 1) + `"`
+	}
+	return "agents: [" + strings.Join(names, ", ") + "]"
 }
 
 // agentsTS is the agents line of rig.ts, on one line while no agent names a folder.

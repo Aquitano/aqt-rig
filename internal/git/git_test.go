@@ -236,6 +236,32 @@ func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
 	}
 }
 
+// A file HEAD holds whose folder is now a file is not on disk, like one that was deleted.
+func TestDeparturesNamesAFileWhoseFolderIsNowAFile(t *testing.T) {
+	repo := newRepo(t, "")
+	if err := os.MkdirAll(filepath.Join(repo.Dir, "opt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, "opt", "optional.ts"), []byte("export {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "--no-gpg-sign", "-m", "optional"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(repo.Dir, "opt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, "opt"), []byte("a file now\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	departed, err := repo.Departures(context.Background(), []string{"opt/optional.ts"})
+	if err != nil || len(departed) != 1 || departed[0].File != "opt/optional.ts" || departed[0].How != git.NotAsHead {
+		t.Errorf("departed = %v, %v; want opt/optional.ts as not as HEAD", departed, err)
+	}
+}
+
 // A folder input may hold more files than one command line takes.
 func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
