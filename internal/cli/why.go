@@ -93,7 +93,7 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 				report.Declared[i] = describeCall(c, known)
 				if c.Kind == config.FileCall {
 					holds, _, _ := known.Decide(c.When)
-					file, _ := generated.Find(files, c.Target, sys.Home)
+					file := files[slices.IndexFunc(files, func(f generated.File) bool { return f.Target == c.Target })]
 					markHeld(state.Open(sys.Home), c, holds == config.Holds && rendersAsWritten(state.Open(sys.Home), known, file), report.Declared[i].Leaves)
 				}
 			}

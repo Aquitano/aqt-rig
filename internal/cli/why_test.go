@@ -204,3 +204,19 @@ export function base(m: Machine) {
 		t.Errorf("why after apply:\n%s", out)
 	}
 }
+
+// The plan accepts a .. right after ~, which names a file outside the home folder, so why finds
+// the record of such a file by the plan's own target.
+func TestWhyHoldsTheLeavesOfAFileWhoseTargetLeavesTheHomeFolder(t *testing.T) {
+	f := whyRepo(t)
+	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.ini("~/../outside.ini", { fund: false });
+}
+`)
+	f.expect(0, "--repo", f.repo, "apply")
+	if out := f.expect(0, "--repo", f.repo, "why", "~/../outside.ini"); !strings.Contains(out, "sets    fund: false; aqt-rig wrote it") {
+		t.Errorf("why after apply:\n%s", out)
+	}
+}
