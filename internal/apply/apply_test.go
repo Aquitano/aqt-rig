@@ -1181,7 +1181,7 @@ func (m *machine) applied() status.Apply {
 // appliedIn is the last apply as status --json shows it for repo.
 func (m *machine) appliedIn(repo string) status.Apply {
 	m.t.Helper()
-	s, err := status.Collect(context.Background(), status.Env{Home: m.home, Repo: repo, OS: m.os, Profile: "main", Getenv: m.env("main").Getenv, Now: time.Now, Brief: true})
+	s, err := status.Collect(context.Background(), status.Env{Home: m.home, Repo: repo, OS: m.os, Profile: "main", Getenv: m.env("main").Getenv, Now: time.Now})
 	if err != nil {
 		m.t.Fatal(err)
 	}

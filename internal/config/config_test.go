@@ -289,8 +289,6 @@ func TestChooseProfile(t *testing.T) {
 		}
 	}
 	choose(config.Machine{}, config.Choice{Profile: "lin", Source: config.ProfileDefault})
-	write(t, root, "profile.local", "dev\n")
-	choose(config.Machine{}, config.Choice{Profile: "dev", Source: config.ProfileLegacy})
 	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
 	write(t, root, "machines.yaml", "m-1: dev\nm-2: lin\n")
 	choose(config.Machine{Profile: "work", ID: "m-2"}, config.Choice{Profile: "lin", Source: config.ProfileAssigned})

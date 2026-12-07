@@ -12,7 +12,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
-	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
 // exampleRepo is a copy of the example repo, which build has not run in yet.
@@ -171,10 +170,8 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
     requires: { "pdf-tools": ["pdftotext"] },
 `, 1))
 	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
-	f.write(f.repo, "common/agents/skill-profiles.json", `{"claude": {"exclude": []}, "agents": {"exclude": ["pdf-*"]}, "requires": {}}`)
 	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
-		"common/agents/skill-profiles.json: is not read any more; move agents and requires (agents, claude, requires) into skills in rig.ts and remove the file",
 		"rig.ts:28: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
 		"rig.ts:28: skills: agents: claude: exclude: expected a list",
 		"rig.ts:28: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
@@ -183,12 +180,6 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())
-	}
-	f.write(f.repo, "rig.yaml", string(rig))
-	f.write(f.repo, "rig.ts", string(entry))
-	f.expect(1, "--repo", f.repo, "validate")
-	if _, err := skills.Load(f.home, f.repo, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "skill-profiles.json: is not read any more") {
-		t.Errorf("the loader accepts a leftover skill-profiles.json: %v", err)
 	}
 }
 
