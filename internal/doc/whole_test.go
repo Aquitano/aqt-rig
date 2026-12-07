@@ -119,6 +119,7 @@ func FuzzWriteGitconfig(f *testing.F) {
 	}
 	f.Add(`{"user": {"name": "Me \"Q\" Name"}, "core": {"editor": "code ; # x", "pager": " p ", "empty": "", "path": "C:\\a\tb\nc"}}`)
 	f.Add(`{"credential": {"helper": ["", "gh auth"]}, "url": {"git@Example.com:": {"insteadOf": "https://e/"}}, "http": {"timeout": 30, "on": true}}`)
+	f.Add(`{"url": {"https://example.test.": {"insteadOf": "https://e/"}}}`)
 	dir := f.TempDir()
 	f.Fuzz(func(t *testing.T, desired string) {
 		want, err := FromJSON([]byte(desired))
@@ -131,8 +132,11 @@ func FuzzWriteGitconfig(f *testing.F) {
 		}
 		expected := map[string][]string{}
 		for _, l := range Leaves(want) {
-			key := strings.ToLower(l.Path[0]) + "." + strings.Join(l.Path[1:len(l.Path)-1], ".")
-			key = strings.TrimSuffix(key, ".") + "." + strings.ToLower(l.Path[len(l.Path)-1])
+			names := []string{strings.ToLower(l.Path[0])}
+			if len(l.Path) > 2 {
+				names = append(names, strings.Join(l.Path[1:len(l.Path)-1], "."))
+			}
+			key := strings.Join(append(names, strings.ToLower(l.Path[len(l.Path)-1])), ".")
 			v := InFormat(Gitconfig, l.Value)
 			switch {
 			case v == nil:
