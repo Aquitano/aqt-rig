@@ -27,6 +27,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
@@ -353,6 +354,9 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
+			if report.Saved != nil {
+				g.result = applyResultOf(report.Saved, m.repo)
+			}
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):
 				return err
@@ -374,6 +378,17 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
 	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with what the profile wants, even if an app changed it")
 	return cmd
+}
+
+// applyResult is what an apply changed, failed, held back, waits for and left in the way, as
+// status --json says it with the files that wait for values.
+type applyResult struct {
+	status.Apply
+	Waiting []string `json:"waiting"`
+}
+
+func applyResultOf(saved *state.ApplyResult, repo string) applyResult {
+	return applyResult{status.ApplyOf(saved, repo), saved.Waiting}
 }
 
 // exceptions says what keeps the machine from matching the checkout after an apply that did not

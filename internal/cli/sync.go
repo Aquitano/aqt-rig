@@ -72,6 +72,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				}
 				return fail(ExitFailed, err)
 			}
+			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
 			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
 				verifyScheduledSecrets(cmd.Context(), sys, say, m.repo, opts.DryRun)
@@ -87,6 +88,32 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&scheduled, timer.ScheduledFlag, false, "run as the timer does: also upgrade when an upgrade is due")
 	_ = cmd.Flags().MarkHidden(timer.ScheduledFlag)
 	return cmd
+}
+
+// syncResult is how a sync ended and what its apply did, as status --json says them.
+type syncResult struct {
+	Sync  status.Sync  `json:"sync"`
+	Apply *applyResult `json:"apply,omitempty"`
+}
+
+// syncResultOf is the result of the sync that ended with last. A dry run saves no record, so only
+// last says how it would end. The saved apply holds the changes, which last leaves out.
+func syncResultOf(sys *System, repo string, last state.SyncResult, dryRun bool) syncResult {
+	st, err := state.Open(sys.Home).Load()
+	record := &state.SyncRecord{Last: last}
+	if err == nil && st.Sync != nil && !dryRun {
+		record = st.Sync
+	}
+	rig, rigErr := config.LoadRig(repo)
+	if rigErr != nil {
+		rig = config.DefaultRig()
+	}
+	result := syncResult{Sync: status.SyncOf(record, rig, repo)}
+	if err == nil && last.Apply != nil && st.Apply != nil {
+		applied := applyResultOf(st.Apply, repo)
+		result.Apply = &applied
+	}
+	return result
 }
 
 // syncEnd prints how the run ended and picks the exit code: 3 when sync stopped safely and

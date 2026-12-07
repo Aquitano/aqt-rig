@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -29,5 +30,41 @@ func TestEveryCommandPrintsOneDocumentWithJSON(t *testing.T) {
 		if envelope["schema_version"] != 1.0 || envelope["command"] != name || envelope["exit_code"] != float64(code) {
 			t.Errorf("aqt-rig %s --json exited %d and printed:\n%s", name, code, f.out.String())
 		}
+	}
+}
+
+// document is the JSON document out, failing the test when it is none.
+func document(t *testing.T, out string) map[string]any {
+	t.Helper()
+	var document map[string]any
+	if err := json.Unmarshal([]byte(out), &document); err != nil {
+		t.Fatalf("no JSON document: %v\n%s", err, out)
+	}
+	return document
+}
+
+// What sync and apply print as their result is what status --json says of them right after.
+func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
+	f := setup(t)
+	f.withRemote()
+	repo := []string{"--repo", f.repo, "--json"}
+	synced, _ := document(t, f.expect(0, append(repo, "sync")...))["result"].(map[string]any)
+	status := document(t, f.expect(0, append(repo, "status")...))
+	if sync, _ := synced["sync"].(map[string]any); sync["state"] != "ok" || !reflect.DeepEqual(sync, status["sync"]) {
+		t.Errorf("sync --json says\n%v\nstatus --json says\n%v", synced["sync"], status["sync"])
+	}
+	apply, _ := synced["apply"].(map[string]any)
+	if changes, _ := apply["changes"].(map[string]any); len(changes) == 0 {
+		t.Errorf("sync --json's apply changed nothing: %v", apply)
+	}
+	delete(apply, "waiting")
+	if !reflect.DeepEqual(apply, status["apply"]) {
+		t.Errorf("sync --json's apply says\n%v\nstatus --json says\n%v", synced["apply"], status["apply"])
+	}
+	f.write(f.home, ".npmrc", "changed\n")
+	applied, _ := document(t, f.expect(0, append(repo, "apply")...))["result"].(map[string]any)
+	delete(applied, "waiting")
+	if status := document(t, f.expect(0, append(repo, "status")...)); applied["state"] != "ok" || !reflect.DeepEqual(applied, status["apply"]) {
+		t.Errorf("apply --json says\n%v\nstatus --json says\n%v", applied, status["apply"])
 	}
 }
