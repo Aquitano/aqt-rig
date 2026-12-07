@@ -102,7 +102,11 @@ func run[V any](r rules, stop cut, store Store[V], addresses []Address[V], opts 
 			outcome = Raced
 		}
 		if claimed {
-			err = errors.Join(err, save(held))
+			// Records that could not be put back are the worse news: they may hold a pending
+			// value for a write that did not happen, so this is no longer a race to retry.
+			if restore := save(held); restore != nil {
+				outcome, err = Failed, fmt.Errorf("put the records back after %s: %w", err.Error(), restore)
+			}
 		}
 		return failed(decided, outcome, err)
 	}
