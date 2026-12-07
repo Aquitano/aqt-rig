@@ -47,3 +47,34 @@ func TestTheOnePasswordTokenReachesNeitherTheValuesNorAVersionProbe(t *testing.T
 		t.Errorf("the --version probe saw %q (%v)", seen, err)
 	}
 }
+
+// Varlock writes an anonymous id to ~/.config/varlock/config.json and reports usage on every run,
+// --version included, unless its environment opts out. The fake does the same.
+func TestVarlockWritesNoTelemetryIdIntoTheHomeFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake varlock is a shell script")
+	}
+	repo, bin, home := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, secrets.Schema), []byte("EDITOR=vi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"case \"$VARLOCK_TELEMETRY_DISABLED\" in true|1|t) ;; *) mkdir -p \"$HOME/.config/varlock\" && echo '{\"anonymousId\": \"x\"}' > \"$HOME/.config/varlock/config.json\";; esac\n" +
+		"if [ \"$1\" = --version ]; then echo 1.25.0; exit 0; fi\n" +
+		"echo '{\"config\": {\"EDITOR\": {\"value\": \"vi\"}}}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "varlock"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := bin + string(os.PathListSeparator) + "/usr/bin:/bin"
+	tools := secrets.Tools{
+		Home: home, Repo: repo,
+		Getenv:  func(name string) string { return map[string]string{"PATH": path, "HOME": home}[name] },
+		Environ: []string{"PATH=" + path, "HOME=" + home},
+	}
+	if values, err := tools.Values(context.Background(), nil); err != nil || values.Items["EDITOR"].Value != "vi" {
+		t.Fatalf("Values: %+v, %v", values, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config", "varlock", "config.json")); err == nil {
+		t.Error("a run of varlock wrote its telemetry id into the home folder")
+	}
+}
