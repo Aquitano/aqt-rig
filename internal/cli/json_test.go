@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -51,6 +52,16 @@ func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
 		if out := f.expect(2, args...); out != "" {
 			t.Errorf("aqt-rig %s printed:\n%s", strings.Join(args, " "), out)
 		}
+	}
+}
+
+func TestVersionAndHelpGoIntoTheEnvelope(t *testing.T) {
+	f := setup(t)
+	if version, _ := document(t, f.expect(0, "--version", "--json"))["result"].(map[string]any); version["version"] != "1.2.3" || f.err.Len() > 0 {
+		t.Errorf("aqt-rig --version --json: %v\n%s", version, f.err.String())
+	}
+	if help, _ := document(t, f.expect(0, "apply", "--help", "--json"))["result"].(map[string]any); !strings.Contains(fmt.Sprint(help["help"]), "--dry-run") || f.err.Len() > 0 {
+		t.Errorf("aqt-rig apply --help --json: %v\n%s", help, f.err.String())
 	}
 }
 

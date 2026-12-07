@@ -118,6 +118,14 @@ func Run(ctx context.Context, args []string, sys System) int {
 	defer stop()
 	context.AfterFunc(ctx, stop)
 	cmd, err := root.ExecuteContextC(ctx)
+	switch {
+	case !g.json:
+		_, _ = io.WriteString(sys.Stdout, g.cobraOut.String())
+	case cmd != nil && cmd.Flags().Changed("version"):
+		g.result = map[string]string{"version": sys.Version}
+	case g.cobraOut.Len() > 0:
+		g.result = map[string]string{"help": g.cobraOut.String()}
+	}
 	code, message := exitCode(err)
 	if message != "" {
 		newPrinter(sys.Stderr, false).line(apply.Fail, "error", message)
@@ -172,6 +180,8 @@ type globals struct {
 	lines   []jsonLine
 	result  any
 	printed bool
+	// cobraOut is what cobra prints itself, help and the version, which --json puts into the envelope.
+	cobraOut strings.Builder
 }
 
 func newRoot(sys *System, g *globals) *cobra.Command {
@@ -188,7 +198,7 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
 	root.SetIn(sys.Stdin)
-	root.SetOut(sys.Stdout)
+	root.SetOut(&g.cobraOut)
 	root.SetErr(sys.Stderr)
 	root.PersistentFlags().Var(folderFlag{"repo", &g.repo}, "repo", "the config repository (default: $AQT_RIG_REPO, else the current folder or the nearest one above it with a rig.yaml, else the repo machine.yaml remembers, else ~/.dotfiles)")
 	root.PersistentFlags().Var(folderFlag{"home", &g.home}, "home", "the home folder to work on (default: $AQT_RIG_HOME, else your own)")
@@ -198,7 +208,7 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 		sys.Terminal = sys.Terminal && !g.json
 		if g.json {
 			sys.Stdout = sys.Stderr
-			root.SetOut(sys.Stdout)
+			root.SetOut(&g.cobraOut)
 		}
 		return g.applyHome(sys)
 	}
