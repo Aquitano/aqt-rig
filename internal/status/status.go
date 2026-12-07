@@ -162,8 +162,8 @@ type Apply struct {
 	// InTheWay lists the absolute paths of links and generated files the apply left in the way,
 	// which only a person at a terminal replaces.
 	InTheWay []string `json:"in_the_way"`
-	// UndoWaiting names the released steps whose undo an unattended apply left for apply at a
-	// terminal.
+	// UndoWaiting names the released steps whose undo an unattended apply left for apply run by
+	// hand.
 	UndoWaiting []string `json:"undo_waiting"`
 	Error       string   `json:"error,omitempty"`
 	// Changes is what the apply changed on the machine. A run that changed nothing, and an apply

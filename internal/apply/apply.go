@@ -138,7 +138,7 @@ type run struct {
 	planned bool
 	// installed are the steps whose undo apply may run, as this run leaves them.
 	installed []state.InstalledStep
-	// undoWaiting names the released steps whose undo an unattended run left for a terminal.
+	// undoWaiting names the released steps whose undo an unattended run left for apply run by hand.
 	undoWaiting []string
 	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run, and an
 	// empty one for a step whose undo succeeded, whose hash goes.

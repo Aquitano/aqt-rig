@@ -1009,15 +1009,15 @@ func Test_s61_step_undone(t *testing.T) {
 	pc.declareSteps("feat: no tool")
 	first := mac.sync()
 	waits := first.Apply != nil && slices.Equal(first.Apply.UndoWaiting, []string{"tool"}) && len(first.Apply.Failed) == 0
-	if !mac.hasTool() || !waits || !mac.printed("tool: undo waits for aqt-rig apply at a terminal, since the line that set it is gone") || len(mac.state().Installed) != 1 {
-		t.Errorf("a committed removal reaches the others through sync, where the undo waits for a terminal: %+v\n%s", first.Apply, strings.Join(mac.lines, "\n"))
+	if !mac.hasTool() || !waits || !mac.printed("tool: undo waits for aqt-rig apply run by hand, since the line that set it is gone") || len(mac.state().Installed) != 1 {
+		t.Errorf("a committed removal reaches the others through sync, where the undo waits for apply run by hand: %+v\n%s", first.Apply, strings.Join(mac.lines, "\n"))
 	}
 	if again := mac.sync(); again.Apply != nil {
 		t.Errorf("a waiting undo does not make sync apply again: %+v", again.Apply)
 	}
 	mac.apply()
 	if mac.hasTool() || !mac.printed("tool: undone, since the line that set it is gone") || len(mac.state().Installed) > 0 || len(mac.state().Apply.UndoWaiting) > 0 {
-		t.Errorf("apply at a terminal undoes what aqt-rig installed there:\n%s", strings.Join(mac.lines, "\n"))
+		t.Errorf("apply run by hand undoes what aqt-rig installed there:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }
 
@@ -1050,11 +1050,11 @@ func Test_s63_undo_fails(t *testing.T) {
 		t.Fatal(err)
 	}
 	if again := mac.sync(); again.Apply == nil || !mac.hasTool() || !slices.Equal(again.Apply.UndoWaiting, []string{"tool"}) {
-		t.Errorf("sync applies again since the last apply failed, and the undo still waits for a terminal: %+v\n%s", again.Apply, strings.Join(mac.lines, "\n"))
+		t.Errorf("sync applies again since the last apply failed, and the undo still waits for apply run by hand: %+v\n%s", again.Apply, strings.Join(mac.lines, "\n"))
 	}
 	mac.apply()
 	if mac.hasTool() || len(mac.state().Installed) > 0 {
-		t.Errorf("the next apply at a terminal tries it again, though nothing new arrived:\n%s", strings.Join(mac.lines, "\n"))
+		t.Errorf("the next apply run by hand tries it again, though nothing new arrived:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }
 
@@ -1073,6 +1073,6 @@ func Test_s64_step_renamed(t *testing.T) {
 	}
 	mac.apply()
 	if !mac.hasTool() || mac.printed("undone") {
-		t.Errorf("apply at a terminal undoes nothing for it:\n%s", strings.Join(mac.lines, "\n"))
+		t.Errorf("apply run by hand undoes nothing for it:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }

@@ -132,7 +132,7 @@ var checks = []struct {
 	{PathsInTheWay, when(inTheWay, "something is in the way of a link or a generated file, which only a person at a terminal replaces")},
 	{UndoWaiting, func(s Status, _ time.Time) string {
 		n := len(s.Apply.UndoWaiting)
-		return pick(n == 0, "", pick(n == 1, "1 undo waits", strconv.Itoa(n)+" undos wait")+" for aqt-rig apply at a terminal")
+		return pick(n == 0, "", pick(n == 1, "1 undo waits", strconv.Itoa(n)+" undos wait")+" for aqt-rig apply run by hand")
 	}},
 	{ValuesMissing, func(s Status, _ time.Time) string {
 		n := 0

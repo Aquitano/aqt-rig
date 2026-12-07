@@ -280,6 +280,14 @@ func TestTheTextOfTheUpgradeAndTimerLines(t *testing.T) {
 	}
 }
 
+func TestTheApplyLineSaysHowManyUndosWait(t *testing.T) {
+	var out bytes.Buffer
+	status.Text(&out, status.Status{Apply: status.Apply{State: status.ApplyOK, At: ago(time.Hour), UndoWaiting: []string{"lazygit", "fd"}}}, "/home/me", "me", "aqt-rig timer on", now)
+	if want := "apply     ok, 1 hour ago; 2 undos wait for aqt-rig apply run by hand\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("no %q in:\n%s", want, out.String())
+	}
+}
+
 func TestALongListOfSkillsStaysShort(t *testing.T) {
 	var notLinked []status.NotLinked
 	for i := range 113 {

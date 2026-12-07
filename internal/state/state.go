@@ -131,8 +131,8 @@ type ApplyResult struct {
 	Waiting []string `json:"waiting,omitempty"`
 	// InTheWay lists the absolute paths of links and generated files the run left in the way.
 	InTheWay []string `json:"in_the_way,omitempty"`
-	// UndoWaiting names the released steps whose undo an unattended run left for apply at a
-	// terminal. It is not a reason for sync to apply again.
+	// UndoWaiting names the released steps whose undo an unattended run left for apply run by
+	// hand. It is not a reason for sync to apply again.
 	UndoWaiting []string `json:"undo_waiting,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`

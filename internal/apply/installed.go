@@ -38,7 +38,7 @@ func (r *run) undoReleased() error {
 		if released && r.opts.Unattended {
 			r.installed[i] = recorded
 			r.undoWaiting = append(r.undoWaiting, step.Name)
-			r.print(Warn, "step", step.Name+": undo waits for aqt-rig apply at a terminal, since "+why)
+			r.print(Warn, "step", step.Name+": undo waits for aqt-rig apply run by hand, since "+why)
 			continue
 		}
 		if step.Profile != recorded.Profile {

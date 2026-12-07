@@ -211,6 +211,14 @@ func pick[T any](first bool, a, b T) T {
 }
 
 func (t text) apply(a Apply) string {
+	line := t.applyState(a)
+	if n := len(a.UndoWaiting); n > 0 {
+		line += fmt.Sprintf("; %s %s for aqt-rig apply run by hand", count(n, "undo"), pick(n == 1, "waits", "wait"))
+	}
+	return line
+}
+
+func (t text) applyState(a Apply) string {
 	when := t.ago(a.At)
 	switch a.State {
 	case ApplyNever:
