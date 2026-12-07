@@ -540,25 +540,29 @@ func collectFiles(ctx context.Context, env Env, store state.Store, st state.Stat
 	}
 	var files Files
 	for _, c := range generated.Compare(genEnv, append(declared, released...), machine.Hidden()) {
-		difference := Differs
-		switch c.Difference {
-		case generated.Same:
-			continue
-		case generated.Differs:
-		case generated.NotGenerated:
-			difference = NotGenerated
-		case generated.WaitsForValues:
-			difference = WaitsForValues
-		case generated.CannotRender:
-			difference = CannotRender
-		case generated.CannotRead:
-			difference = Unreadable
-		case generated.Obstructed:
-			difference = Obstructed
+		if c.Difference != generated.Same {
+			files.Differ = append(files.Differ, FileDifference{Name: c.Target, Path: config.ExpandHome(c.Target, env.Home), Difference: DifferenceOf(c.Difference)})
 		}
-		files.Differ = append(files.Differ, FileDifference{Name: c.Target, Path: config.ExpandHome(c.Target, env.Home), Difference: difference})
 	}
 	return files
+}
+
+// DifferenceOf names how a generated file differs; a file that does not differs.
+func DifferenceOf(d generated.Difference) Difference {
+	switch d {
+	case generated.NotGenerated:
+		return NotGenerated
+	case generated.WaitsForValues:
+		return WaitsForValues
+	case generated.CannotRender:
+		return CannotRender
+	case generated.CannotRead:
+		return Unreadable
+	case generated.Obstructed:
+		return Obstructed
+	case generated.Same, generated.Differs:
+	}
+	return Differs
 }
 
 func collectSkills(env Env) Skills {
