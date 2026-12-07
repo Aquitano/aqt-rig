@@ -235,8 +235,9 @@ func fuzzFormat(f *testing.F, format Format, seeds ...string) {
 	})
 }
 
-// TestHeaderWithCommentStays removes the last key under a header that carries a comment, and the
-// header stays. A header with no comment goes with its last key.
+// TestHeaderWithCommentStays removes the last key under a header that carries a comment, or has
+// one on a line under it, and the header stays. A header with no comment goes with its last key,
+// and the comment above the next header stays with that header.
 func TestHeaderWithCommentStays(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -244,7 +245,10 @@ func TestHeaderWithCommentStays(t *testing.T) {
 		data, want string
 	}{
 		{TOML, "a = 1\n[prefs] # keep this\nx = 1\n", "a = 1\n[prefs] # keep this\n"},
+		{TOML, "a = 1\n[prefs]\n  # keep this\nx = 1\n", "a = 1\n[prefs]\n  # keep this\n"},
 		{TOML, "a = 1\n[prefs]\nx = 1\n", "a = 1\n"},
+		{TOML, "[prefs]\nx = 1\n# about u\n[u]\nb = 2\n", "# about u\n[u]\nb = 2\n"},
+		{TOML, "[prefs]\nx = 1\n\n# about u\n[u]\nb = 2\n", "# about u\n[u]\nb = 2\n"},
 	}
 	for _, c := range cases {
 		if out, err := Edit(c.format, []byte(c.data), []Change{{Path{"prefs", "x"}, nil}}); err != nil || string(out) != c.want {
