@@ -306,19 +306,45 @@ func e14(c *checker) {
 	c.check("nothing printed or reported holds it", !leaked)
 }
 
-func Test_e01_first_apply_then_quiet(t *testing.T)        { scenario(t, e01) }
-func Test_e02_removed_line_gives_back(t *testing.T)       { scenario(t, e02) }
-func Test_e03_found_value_is_left(t *testing.T)           { scenario(t, e03) }
-func Test_e04_in_the_way(t *testing.T)                    { scenario(t, e04) }
-func Test_e05_changed_outside_then_conflict(t *testing.T) { scenario(t, e05) }
-func Test_e06_changed_then_removed(t *testing.T)          { scenario(t, e06) }
-func Test_e07_never_touched(t *testing.T)                 { scenario(t, e07) }
-func Test_e08_cut_off_runs(t *testing.T)                  { scenario(t, e08) }
-func Test_e09_when(t *testing.T)                          { scenario(t, e09) }
-func Test_e10_profile_switch(t *testing.T)                { scenario(t, e10) }
-func Test_e12_store_fails(t *testing.T)                   { scenario(t, e12) }
-func Test_e13_store_changes_during_run(t *testing.T)      { scenario(t, e13) }
-func Test_e14_secret(t *testing.T)                        { scenario(t, e14) }
+func e16(c *checker) {
+	plan := []decl{d(npmrc, "cache", "~/new-cache"), d(npmrc, "registry", "https://r")}
+	m := newMachine()
+	m.put(npmrc, "cache", "~/old-cache")
+	c.run(m, plan, nil, options{yes: true, crashAt: Written})
+	r := c.run(m, nil, nil, options{})
+	c.check("a write cut off before its base, then the line removed, gives back what was there before", m.get(npmrc, "cache") == "~/old-cache" && m.get(npmrc, "registry") == absent && len(m.records) == 0, r.render())
+
+	m = newMachine()
+	m.put(npmrc, "cache", "~/old-cache")
+	c.run(m, plan, nil, options{yes: true, crashAt: Written})
+	c.run(m, []decl{d(npmrc, "cache", "~/newer-cache")}, nil, options{})
+	c.run(m, nil, nil, options{})
+	c.check("a write cut off before its base, then a new value, keeps before", m.get(npmrc, "cache") == "~/old-cache")
+
+	m = newMachine()
+	m.put(npmrc, "cache", "~/old-cache")
+	c.run(m, plan[:1], nil, options{yes: true, crashAt: Claimed})
+	m.put(npmrc, "cache", "~/app-cache")
+	c.run(m, plan[:1], nil, options{})
+	m.put(npmrc, "cache", "~/new-cache")
+	c.run(m, nil, nil, options{})
+	c.check("a pending value lasts one run, so the owner's later value equal to it stays", m.get(npmrc, "cache") == "~/new-cache")
+}
+
+func Test_e01_first_apply_then_quiet(t *testing.T)            { scenario(t, e01) }
+func Test_e02_removed_line_gives_back(t *testing.T)           { scenario(t, e02) }
+func Test_e03_found_value_is_left(t *testing.T)               { scenario(t, e03) }
+func Test_e04_in_the_way(t *testing.T)                        { scenario(t, e04) }
+func Test_e05_changed_outside_then_conflict(t *testing.T)     { scenario(t, e05) }
+func Test_e06_changed_then_removed(t *testing.T)              { scenario(t, e06) }
+func Test_e07_never_touched(t *testing.T)                     { scenario(t, e07) }
+func Test_e08_cut_off_runs(t *testing.T)                      { scenario(t, e08) }
+func Test_e09_when(t *testing.T)                              { scenario(t, e09) }
+func Test_e10_profile_switch(t *testing.T)                    { scenario(t, e10) }
+func Test_e12_store_fails(t *testing.T)                       { scenario(t, e12) }
+func Test_e13_store_changes_during_run(t *testing.T)          { scenario(t, e13) }
+func Test_e14_secret(t *testing.T)                            { scenario(t, e14) }
+func Test_e16_cut_after_write_then_line_removed(t *testing.T) { scenario(t, e16) }
 
 // Test_e15_rules_can_fail switches each safety rule off in turn and shows a scenario then fails.
 // The model's redact and local_failure have no switch here: an outcome carries no value, and each
@@ -333,6 +359,7 @@ func Test_e15_rules_can_fail(t *testing.T) {
 		{"before_first", func(r *rules) { r.beforeFirst = false }, e08},
 		{"keep_changed", func(r *rules) { r.keepChanged = false }, e06},
 		{"reclaim", func(r *rules) { r.reclaim = false }, e08},
+		{"pending", func(r *rules) { r.pending = false }, e16},
 	} {
 		c := &checker{rules: safe}
 		tc.off(&c.rules)
