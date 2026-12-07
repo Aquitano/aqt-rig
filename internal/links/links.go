@@ -274,7 +274,6 @@ func decide(want Want, source, repo string, recorded map[string]bool) (Action, F
 	return InTheWay, found
 }
 
-// lexists says whether something is at path, a dead link included.
 func sameFile(a, b string) bool {
 	infoA, errA := os.Stat(a)
 	infoB, errB := os.Stat(b)
