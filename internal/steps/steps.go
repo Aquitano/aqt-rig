@@ -118,6 +118,12 @@ func (r Runner) Undo(ctx context.Context, undo Action) (started bool, took time.
 	return started, time.Since(start), err
 }
 
+// Check says whether a check passes. An error is a check that could not run to its end.
+func (r Runner) Check(ctx context.Context, check Action) (bool, error) {
+	passed, _, _, err := r.check(ctx, Step{Check: check})
+	return passed, err
+}
+
 // check says whether the step's check passes, and in words why not. An error is a check that
 // could not run to its end, such as one stopped at its limit.
 func (r Runner) check(ctx context.Context, step Step) (passed bool, why, hash string, err error) {

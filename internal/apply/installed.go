@@ -168,7 +168,12 @@ func (r *run) undo(step state.InstalledStep, why string) bool {
 	}
 	started, took, err := r.runner.Undo(r.ctx, command)
 	change := state.StepChange{Name: step.Name, Outcome: state.StepUndone, DurationMS: took.Milliseconds()}
-	if err != nil {
+	switch {
+	case err == nil:
+		r.print(OK, "step", step.Name+": undone, since "+why)
+	case started && r.gone(step):
+		r.print(OK, "step", step.Name+": undo failed, but it was already gone, so its record goes")
+	default:
 		r.print(Fail, "step", fmt.Sprintf("%s: undo failed, the next run tries again: %v", step.Name, err))
 		r.fail(step.Name)
 		if started {
@@ -179,9 +184,19 @@ func (r *run) undo(step state.InstalledStep, why string) bool {
 	}
 	delete(r.before.Unchanged, step.Name)
 	r.unchanged[step.Name] = ""
-	r.print(OK, "step", step.Name+": undone, since "+why)
 	r.changes.Steps = append(r.changes.Steps, change)
 	return true
+}
+
+// gone says whether the recorded check of a step fails, after its undo failed, so what it installed
+// is already gone. A record without a check, a check that cannot run to its end and an interrupted
+// run say nothing is gone.
+func (r *run) gone(step state.InstalledStep) bool {
+	if step.Check == nil || r.ctx.Err() != nil {
+		return false
+	}
+	passed, err := r.runner.Check(r.ctx, steps.Action{Kind: config.ActionKind(step.Check.Kind), Arg: step.Check.Arg, Env: step.Env})
+	return err == nil && !passed
 }
 
 // keepInstalled records a step whose run succeeded here with the undo it declares, keeps the undo
@@ -193,7 +208,7 @@ func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcom
 		r.installed = slices.Delete(r.installed, i, i+1)
 	case c.Undo == nil:
 	case i >= 0 || outcome == steps.Installed:
-		now := state.InstalledStep{Name: c.Name, Profile: r.plan.Profile, Run: asRecorded(c.Run), Undo: asRecorded(*c.Undo), Env: step.Run.Env}
+		now := state.InstalledStep{Name: c.Name, Profile: r.plan.Profile, Run: asRecorded(c.Run), Undo: asRecorded(*c.Undo), Check: recordedCheck(c.Check), Env: step.Run.Env}
 		if i >= 0 {
 			r.installed[i] = now
 		} else {
@@ -211,6 +226,18 @@ func (r *run) moves(c config.Call, recorded state.InstalledStep) bool {
 	}
 	step, missing, _ := r.step(c)
 	return len(missing) == 0 && sameCommand(c, recorded) && maps.Equal(step.Run.Env, recorded.Env)
+}
+
+// recordedCheck is the check a record keeps to tell whether what the step installed is gone: one
+// whose text says it all, not one that reads the repo, which may have changed by then.
+func recordedCheck(check config.Action) *state.Command {
+	switch check.Kind {
+	case config.OnPath, config.Exists, config.IsLink, config.Shell, config.Pwsh:
+		recorded := asRecorded(check)
+		return &recorded
+	case config.Unchanged, config.Script, config.Installer:
+	}
+	return nil
 }
 
 func asRecorded(a config.Action) state.Command {

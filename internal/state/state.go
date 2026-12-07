@@ -43,11 +43,14 @@ type State struct {
 // longer declared for the machine. Run and Env tell whether a step of the same name in another
 // profile is the same step.
 type InstalledStep struct {
-	Name    string            `json:"name"`
-	Profile string            `json:"profile"`
-	Run     Command           `json:"run"`
-	Undo    Command           `json:"undo"`
-	Env     map[string]string `json:"env,omitempty"`
+	Name    string  `json:"name"`
+	Profile string  `json:"profile"`
+	Run     Command `json:"run"`
+	Undo    Command `json:"undo"`
+	// Check is the step's check when its text is all it reads, which tells after a failed undo
+	// whether what the step installed is already gone; nil for an unchanged() or script() check.
+	Check *Command          `json:"check,omitempty"`
+	Env   map[string]string `json:"env,omitempty"`
 	// Released says the machine left the record's profile and the step did not move to the new
 	// one, so its undo is owed. Such a record never moves, however a step changes later.
 	Released bool `json:"released,omitempty"`

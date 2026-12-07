@@ -249,3 +249,19 @@ func TestAnotherProfileMovesAStepWithTheSameUndo(t *testing.T) {
 		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
 }
+
+// An undo that fails because the thing is already gone counts as done: the recorded check fails
+// too, so the record goes and the run does not fail.
+func TestAFailedUndoOfSomethingAlreadyGoneCountsAsDone(t *testing.T) {
+	m := newMachine(t)
+	m.setSteps("common", tool)
+	m.apply(apply.Options{})
+	m.setSteps("common")
+	if err := os.Remove(filepath.Join(m.home, "tool")); err != nil {
+		t.Fatal(err)
+	}
+	report := m.apply(apply.Options{})
+	if len(report.Failed) > 0 || len(m.installed()) > 0 || !m.printed("step tool: undo failed, but it was already gone, so its record goes") {
+		t.Errorf("failed %v, installed %v\n%s", report.Failed, m.installed(), strings.Join(m.lines, "\n"))
+	}
+}
