@@ -64,9 +64,6 @@ type Profiles struct {
 	Skills Skills
 	// skillProblems are the problems of the skills block alone.
 	skillProblems Errors
-	// leftover is a skill-profiles.json that is still there; it fails only the skills, not the
-	// profiles.
-	leftover Errors
 	// commit are the sync.commit folders of rig.yaml.
 	commit []string
 	// files are the files of the repo rig.ts loaded, as slash paths, and built says it built.
@@ -139,7 +136,6 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 	readDefaults(p.in("default"), top["default"], profiles)
 	profiles.Skills, profiles.skillProblems = readSkills(files, p.in("skills"), top["skills"], rig)
 	*list = append(*list, profiles.skillProblems...)
-	legacy(repo, &profiles.leftover)
 	return profiles
 }
 

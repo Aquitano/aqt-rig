@@ -33,7 +33,7 @@ func Check(repo string) (map[string]Plan, Errors) {
 // CheckCommit is Check for a folder that holds only the build's inputs of a commit, as the
 // pre-push hook writes it, with files everything the commit holds. It finds link sources,
 // scripts and skills in that listing, following links as a clone would, and so leaves out the
-// files the folder does not hold: machines.yaml and skill-profiles.json.
+// file the folder does not hold: machines.yaml.
 func CheckCommit(dir string, files []CommitFile) Errors {
 	_, list := check(listedTree(dir, files))
 	return list
@@ -60,7 +60,6 @@ func check(files tree) (map[string]Plan, Errors) {
 	}
 	checkMarks(repo, profiles, &list)
 	checkSkills(profiles.Skills, plans, &list)
-	list = append(list, profiles.leftover...)
 	checkMachinesFile(repo, profiles, profiles.built, &list)
 	return plans, list.InRepo(repo)
 }

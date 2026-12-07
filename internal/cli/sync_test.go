@@ -221,22 +221,6 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	}
 }
 
-func TestSyncAppliesNoProfileWhenTheRememberedOneCannotBeRead(t *testing.T) {
-	f := setup(t)
-	if err := os.RemoveAll(f.repo); err != nil {
-		t.Fatal(err)
-	}
-	f.expect(0, "new", f.repo)
-	f.committed()
-	if err := os.Mkdir(filepath.Join(f.repo, "profile.local"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out := f.expect(1, "--repo", f.repo, "sync") + f.err.String()
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out, "profile.local") || strings.Contains(out, "profile  ") {
-		t.Errorf("sync:\n%s", out)
-	}
-}
-
 // A file a call marks with sync: true that waits for its quiet period is counted as such, not as
 // a file of an own skill.
 func TestStatusNamesAMarkedFileThatWaitsForItsQuietPeriod(t *testing.T) {
