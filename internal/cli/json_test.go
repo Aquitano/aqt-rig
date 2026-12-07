@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
 
 // Every command prints one JSON document with --json, and only status, validate and why print
@@ -80,5 +81,62 @@ func TestUpgradeResultIsWhatStatusSays(t *testing.T) {
 	status := document(t, f.expect(0, "--repo", f.repo, "status", "--json"))
 	if managers, _ := upgraded["managers"].([]any); len(managers) == 0 || !reflect.DeepEqual(upgraded, status["upgrade"]) {
 		t.Errorf("upgrade --json says\n%v\nstatus --json says\n%v", upgraded, status["upgrade"])
+	}
+}
+
+// diff --json leaves out every value the text leaves out: a sensitive leaf, and the diff of a
+// file written whole that holds a sensitive value.
+func TestDiffJSONHidesWhatTheTextHides(t *testing.T) {
+	f := setup(t)
+	needVarlock(t)
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=s3cr3t-value\n")
+	f.setFile(npmrcWithToken)
+	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{"color": "always", "token": rigtest.Secret("NPM_AUTH_TOKEN")}})
+	f.write(f.home, ".npmrc", "token=an-old-value\n")
+	f.write(f.home, ".app.json", `{"color": "never", "token": "an-old-value"}`+"\n")
+	f.write(f.home, ".gitconfig", "[user]\n  name = someone else\n")
+	out := f.expect(3, "--repo", f.repo, "diff", "--exit-code", "--json")
+	if strings.Contains(out, "s3cr3t-value") || strings.Contains(out, "an-old-value") {
+		t.Errorf("diff --json showed a sensitive value:\n%s", out)
+	}
+	var diff struct {
+		Result struct {
+			Files []struct {
+				Target, Difference, Diff string
+				Leaves                   []struct {
+					Path        string
+					Want, Holds any
+					Hidden      bool
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &diff); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range diff.Result.Files {
+		switch file.Target {
+		case "~/.npmrc":
+			if file.Difference != "differs" || file.Diff != "" {
+				t.Errorf("~/.npmrc: %+v", file)
+			}
+		case "~/.gitconfig":
+			if !strings.Contains(file.Diff, "+  name = tester") {
+				t.Errorf("~/.gitconfig has no diff: %+v", file)
+			}
+		case "~/.app.json":
+			want := []any{"color", "always", "never", false, "token", nil, nil, true}
+			var got []any
+			for _, leaf := range file.Leaves {
+				got = append(got, leaf.Path, leaf.Want, leaf.Holds, leaf.Hidden)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("~/.app.json's leaves: %v, want %v", got, want)
+			}
+		}
+	}
+	if len(diff.Result.Files) != 3 {
+		t.Errorf("diff --json: %+v", diff.Result.Files)
 	}
 }
