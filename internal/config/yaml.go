@@ -199,8 +199,19 @@ func (p problems) text(node *yaml.Node) (string, bool) {
 		p.add(node, "expected a single value")
 		return "", false
 	}
+	if node.ShortTag() == binaryTag {
+		var text string
+		if err := node.Decode(&text); err != nil {
+			p.add(node, "%v", err)
+			return "", false
+		}
+		return text, true
+	}
 	return node.Value, true
 }
+
+// binaryTag is how yaml.Marshal writes text that is not UTF-8, such as a path on Linux.
+const binaryTag = "!!binary"
 
 func lookup(node *yaml.Node, key string) *yaml.Node {
 	if node == nil || node.Kind != yaml.MappingNode {
