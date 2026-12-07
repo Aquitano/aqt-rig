@@ -21,22 +21,53 @@ aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer] [--install-
 aqt-rig tools [--install-tools ask|auto|never]
 aqt-rig apply [--dry-run] [--overwrite <file>...]
 aqt-rig sync [--dry-run] [--no-push]
-aqt-rig status [--json] [--brief]
+aqt-rig status [--brief]
 aqt-rig diff [<file>] [--exit-code]
 aqt-rig upgrade [--dry-run]
 aqt-rig timer on|off
 aqt-rig secret key | allow [<public-key>] | set <name> | check | connect [--stdin]
-aqt-rig validate [--json]
-aqt-rig why <path> [--json]
+aqt-rig validate
+aqt-rig profiles
+aqt-rig why <path>
 ```
 
-Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH` (also `AQT_RIG_HOME`), `--no-color`. A `--repo` or `--home` whose value is empty or starts with `-` is wrong usage, refused before anything else, `--help` and `--version` included, since the parser takes the argument after the flag as its value even when it is another flag, as in `apply --home --dry-run`. A folder whose name starts with `-` is given as `./-x`.
+Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH` (also `AQT_RIG_HOME`), `--no-color`, `--json` (see JSON output). A `--repo` or `--home` whose value is empty or starts with `-` is wrong usage, refused before anything else, `--help` and `--version` included, since the parser takes the argument after the flag as its value even when it is another flag, as in `apply --home --dry-run`. A folder whose name starts with `-` is given as `./-x`.
 
 `--home` names the home folder `aqt-rig` works on: `machine.yaml`, the state folder, links. `$AQT_RIG_HOME` names it when `--home` does not, so a sandbox shell sets it once, and an empty one counts as unset. Without either, it is the user's own. The scheduled job passes it, because a scheduler cannot set environment variables per job. Another home is not a sandbox: the scheduler is this machine's, and steps run their commands on this machine with only `HOME` changed (see `aqt-rig apply` and `aqt-rig timer on|off`).
 
 `--version` prints the version, commit and build date a release stamps in. A `go install` of a tag prints the module version, and a build in a checkout prints `dev` with the commit and its commit time.
 
-No command asks a question when there is no terminal.
+No command asks a question when there is no terminal, or with `--json`.
+
+### JSON output
+
+With `--json`, standard output holds exactly one JSON document, indented by two spaces as `status --json` is, and ending in a newline. Standard error and the exit code are as without it. `status`, `validate` and `why` print the documents their sections describe. Every other command prints an envelope:
+
+```json
+{
+  "schema_version": 1,
+  "command": "apply",
+  "exit_code": 0,
+  "lines": [{ "level": "ok", "label": "link", "text": "~/.gitconfig: created" }],
+  "result": {},
+  "error": "the message of the error the command failed with"
+}
+```
+
+- `command` is the command as typed after `aqt-rig`, such as `secret key`, and empty for `aqt-rig` alone.
+- `lines` are the lines the command would print, in order, each with a closed `level` (`info`, `ok`, `warn`, `fail`), its `label` and its `text`. A command that prints none has an empty list. A text holds nothing the output for people hides.
+- `result` is there only for the commands below. Output a command prints besides its lines, such as `diff`'s unified diffs, is left out, since the result carries it. Output of the programs a command runs, such as install steps and extensions, goes to standard error.
+  - `apply`: the `apply` part of `status --json`, of the run that just ended, with `waiting`, the files that wait for values. A dry run saves no result and has none.
+  - `sync`: `sync`, the `sync` part of `status --json`, and `apply` when the sync applied, as for `apply`.
+  - `upgrade`: the `upgrade` part of `status --json`, for this run, a dry run included.
+  - `timer`: the `timer` part of `status --json` after `on` or `off`.
+  - `diff`: `files`, each file that differs with `target`, `difference` as `status --json` names it in `files.differ`, for a file written key by key its `leaves` (`path`, `want`, `holds`, `hidden` and `then`, what apply does), and for a file written whole its unified diff as `diff`. A value the text hides is `null` with `hidden` true, a value an apply gives back is `null`, and a diff the text hides is left out.
+  - `new` and `init`: `repo`, `branch`, and for `init` the `profile` it applied and the machine's `id`, when it has one.
+  - `profiles`: see `aqt-rig profiles`.
+  - `secret key`: `public_key`. `secret check`: `problems`, each with `file`, `line` and `message`, as `validate --json` lists them.
+- `error` is there only when the command failed with an error, and holds the message standard error shows. A command that failed in its lines has none.
+- Wrong usage prints the usage error on standard error and an envelope with `exit_code` 2 and `error`, also when the parser stopped before it read `--json`.
+- Adding a key or a line never changes `schema_version`. Removing a key, changing what a key means, or adding a value to a closed set raises it by one, here and in `status --json`, and the release notes say what changed. The `text` of a line is for people and may change between releases; its `level` and `label` are stable.
 
 ### Which repo a command works on
 
@@ -631,7 +662,7 @@ A `report` line shows only when the last report failed: when, and why. An `exten
 
 Files that wait for values are not one of the cases, however long they wait. A machine that is not meant to decrypt `secrets.sops.json` waits for the shared values for good, so a login line would repeat on every login and teach the owner to ignore `--brief`. The cost is that a `varlock` that stopped working on a machine that only the timer applies shows in the full `status`, in `apply`'s output and in `sync.log`, not in `--brief`.
 
-`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.started_at` and `apply.changes` (what the last apply changed, when it applied this checkout: `steps`, `links`, `skills` and `files`, each list left out when empty; see `aqt-rig apply`), `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), `extensions` (`commit`, the commit whose extensions are installed or empty, `failed`, each extension that failed in its last run with `name`, `event`, `error` and `at`, and `off`, true when `machine.yaml` turns extensions off), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes. `schema_version` rises whenever a key changes meaning or goes away. It became 3 when sync began to commit the repo files links mark with `sync: true`: an entry of `sync.committed` holds `file` instead of `skill` for such a file, `waiting.own_skills_ready` lists such files beside own skills, and `waiting.marked_files_quiet`, `waiting.marked_files_staged` and `waiting.marked_files_nested_repo` count those that wait, apart from own skills. It is 4 since `waiting.does_not_parse` went away with file calls that start from a repo file, and a waiting file's `why` no longer takes `does-not-parse`.
+`--json`: `schema_version`, snake_case keys, absolute paths, full commit hashes, a closed `sync.state` (`ok`, `offline`, `conflict`, `blocked`, `push-failed`, `error`, `never`), a closed `timer.state` (`on`, `outdated`, `off`, `unknown`), `timer.linger` on Linux only, `last_ok_at`, `last_attempt_at`, `push_failing_since` and `held_since`, `repo.local_only` (true when the repo has no remote, so sync neither fetches nor pushes), `machine.id` (empty when `machine.yaml` sets none), a closed `machine.profile_source` (`assigned`, `remembered`, `legacy`, `default`, or empty when no profile was chosen), `machine.aqt_rig_version` (what `--version` prints), apply and upgrade results, `apply.started_at` and `apply.changes` (what the last apply changed, when it applied this checkout: `steps`, `links`, `skills` and `files`, each list left out when empty; see `aqt-rig apply`), `apply.in_the_way` (the absolute paths of links, skill links and generated files the last apply left in the way, which only a person at a terminal replaces), `report` (`at`, the time of the last report attempt or null, and `error`, empty when it arrived), `extensions` (`commit`, the commit whose extensions are installed or empty, `failed`, each extension that failed in its last run with `name`, `event`, `error` and `at`, and `off`, true when `machine.yaml` turns extensions off), skill counts per agent, a structured `reason` (`code`, `message`, `files`), and a `hint` meant for people only. No shell commands inside JSON. The Go types in `internal/status` are the schema, and a test fails when a key changes. `schema_version` follows the rule in JSON output. It became 3 when sync began to commit the repo files links mark with `sync: true`: an entry of `sync.committed` holds `file` instead of `skill` for such a file, `waiting.own_skills_ready` lists such files beside own skills, and `waiting.marked_files_quiet`, `waiting.marked_files_staged` and `waiting.marked_files_nested_repo` count those that wait, apart from own skills. It is 4 since `waiting.does_not_parse` went away with file calls that start from a repo file, and a waiting file's `why` no longer takes `does-not-parse`.
 
 ## Report
 
@@ -699,6 +730,10 @@ Reads the whole config and reports every problem it finds, so an owner or an age
 - With a `.env.schema` and `varlock` on the tool path, it runs `varlock load` once in the repo, as `apply` does, and reports a schema Varlock cannot load, on the file a message under `errors.root` names (see Values) or else on `.env.schema`, and each value that breaks its type, on the line of `.env.local` that sets it, else the line of `.env.schema` that declares it. The message is Varlock's for a public value and only that it is invalid for a sensitive one. A required value that is unset is no problem, as in `secret check`. The names Varlock returns are the declared ones. Without `varlock`, or with a mise shim for `varlock` that has no version for the repo's folder, it says on standard error that the values went unchecked, and checks the rest. The message adds `aqt-rig tools downloads one for this checkout` when `tools` would download it: the repo has `.env.schema` and aqt-rig has a Varlock download for this OS and architecture. For the shim it also says that pinning a version with mise works. Neither is a problem, so a repo fresh from `new` validates on such a machine. `apply` still warns about the shim. Without `.env.schema`, no name is declared and Varlock does not run.
 - Exit codes: 0 without a problem, 1 with one or more, 2 for wrong usage.
 - `--json` prints a JSON list of problems, each with `file`, `line` (0 for a whole file) and `message`, and `[]` when there is none.
+
+## `aqt-rig profiles`
+
+Lists the profiles rig.ts declares, one line each with its OS, then the default profile of each OS. It builds rig.ts as `validate` does, takes no run lock and starts no program but the child that runs rig.ts, so a hub can fill its list of profiles by running the binary. A config that does not build prints its problems as `validate` does and exits 1; with `--json` they are the result's `problems`. With `--json` the result is `{"profiles": [{"name": "lin", "os": "linux"}], "default": {"linux": "lin"}}`.
 
 ## `aqt-rig diff`
 

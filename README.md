@@ -58,15 +58,18 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | `aqt-rig init [<git-url>]` | Clones the repo if missing, offers to download Varlock, sops and Node and to connect 1Password when needed, applies the profile, and turns the timer on. |
 | `aqt-rig tools [--install-tools ask\|auto\|never]` | Downloads the Varlock, sops and Node the repo needs into the state folder, and applies nothing. |
 | `aqt-rig apply [--dry-run]` | Makes each link, file and step in the order `rig.ts` declares them, then links skills. |
-| `aqt-rig why <path> [--json]` | Says which line of `rig.ts` declared a path, and where each value in it comes from. |
+| `aqt-rig why <path>` | Says which line of `rig.ts` declared a path, and where each value in it comes from. |
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
-| `aqt-rig status [--json \| --brief]` | Prints local state without fetching. |
+| `aqt-rig status [--brief]` | Prints local state without fetching. |
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with what the profile wants. Files with sensitive values show no diff. |
 | `aqt-rig upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within the versions their files allow. |
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
-| `aqt-rig validate [--json]` | Lists every problem in the config as `file:line: message`, writes the types in `.rig/aqt-rig.ts`, and runs nothing. |
+| `aqt-rig validate` | Lists every problem in the config as `file:line: message`, writes the types in `.rig/aqt-rig.ts`, and runs nothing. |
+| `aqt-rig profiles` | Lists the profiles `rig.ts` declares and the default for each OS. |
 | `aqt-rig secret key\|allow\|set\|check` | Keeps shared secrets encrypted in the repo with SOPS, typed by a Varlock schema. |
 | `aqt-rig secret connect` | Connects this checkout to its configured 1Password vault, or replaces its service-account token. |
+
+Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 
 For 1Password, choose it in `aqt-rig new` and give an existing field's `op://` reference to test the connection. Create a read-only service account for the intended vault, then paste its token at the hidden `init` prompt on each machine. Keep only the references in Git. For automation, `init --install-tools=auto` downloads the pinned Varlock without prompting; pass the token through the scheduled job's credential environment as `OP_SERVICE_ACCOUNT_TOKEN`. See [the secrets spec](docs/spec.md#aqt-rig-secret).
 
