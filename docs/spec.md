@@ -64,6 +64,7 @@ With `--json`, standard output holds exactly one JSON document, indented by two 
   - `diff`: `files`, each file that differs with `target`, `difference` as `status --json` names it in `files.differ`, for a file written key by key its `leaves` (`path`, `want`, `holds`, `hidden` and `then`, what apply does), and for a file written whole its unified diff as `diff`. A value the text hides is `null` with `hidden` true, a value an apply gives back is `null`, and a diff the text hides is left out.
   - `new` and `init`: `repo`, `branch`, and for `init` the `profile` it applied and the machine's `id`, when it has one.
   - `profiles`: see `aqt-rig profiles`.
+  - `--version`: `version`, the version, commit and build date `--version` prints. `--help`: `help`, the help text as one string.
   - `secret key`: `public_key`. `secret check`: `problems`, each with `file`, `line` and `message`, as `validate --json` lists them.
 - `error` is there only when the command failed with an error, and holds the message standard error shows. A command that failed in its lines has none.
 - Wrong usage prints the usage error on standard error and an envelope with `exit_code` 2 and `error`, also when the parser stopped before it read `--json`. Any spelling the parser takes as true counts, such as `--json=true`; after `--` it is an argument.
