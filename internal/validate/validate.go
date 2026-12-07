@@ -61,9 +61,9 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 	return report, nil
 }
 
-// checkIgnored adds what git ignores and does not track at or under an input of a plan, with the
-// rule that ignores it. An unattended run holds back while such a file is there, and no commit
-// takes it to another machine.
+// checkIgnored adds each file at or under an input of a plan that is on disk, not in HEAD, and
+// ignored by git, with the rule that ignores it. An unattended run holds back while such a file
+// is there, and no commit takes it to another machine.
 func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string]config.Plan) error {
 	if !git.InWorkTree(ctx, repo) {
 		return nil
@@ -73,12 +73,15 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		inputs = append(inputs, plan.Inputs...)
 	}
 	slices.Sort(inputs)
-	ignored, err := git.Repo{Dir: repo}.IgnoredUnder(ctx, slices.Compact(inputs))
+	departed, err := git.Repo{Dir: repo}.Departures(ctx, slices.Compact(inputs))
 	if err != nil {
-		return fmt.Errorf("list the inputs git ignores: %w", err)
+		return fmt.Errorf("compare the inputs with HEAD: %w", err)
 	}
 	var list config.Errors
-	for _, d := range ignored {
+	for _, d := range departed {
+		if d.IgnoredBy == nil {
+			continue
+		}
 		message := fmt.Sprintf("ignored by %s and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed", d.IgnoredBy)
 		list = append(list, &config.Error{Path: d.File, Message: message})
 	}

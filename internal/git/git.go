@@ -924,9 +924,9 @@ func (i Ignore) String() string {
 	return fmt.Sprintf("%s:%d (%s)", i.Source, i.Line, i.Pattern)
 }
 
-// Ignores maps each of paths, slash paths relative to Dir, that the ignore rules hide from git
+// ignoreRules maps each of paths, slash paths relative to Dir, that the ignore rules hide from git
 // add to the rule that hides it. A tracked path is never ignored.
-func (r Repo) Ignores(ctx context.Context, paths []string) (map[string]Ignore, error) {
+func (r Repo) ignoreRules(ctx context.Context, paths []string) (map[string]Ignore, error) {
 	ignores := map[string]Ignore{}
 	if len(paths) == 0 {
 		return ignores, nil
@@ -947,35 +947,6 @@ func (r Repo) Ignores(ctx context.Context, paths []string) (map[string]Ignore, e
 		}
 	}
 	return ignores, nil
-}
-
-// IgnoredUnder lists what the ignore rules hide from git add at or under files, slash paths
-// relative to Dir, with the rule that hides it. An ignored folder is one entry, its path ending
-// in a slash.
-func (r Repo) IgnoredUnder(ctx context.Context, files []string) ([]Departed, error) {
-	if len(files) == 0 {
-		return nil, nil
-	}
-	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--"}
-	for _, file := range files {
-		args = append(args, ":(literal)"+file)
-	}
-	out, err := r.run(ctx, args...)
-	if err != nil {
-		return nil, err
-	}
-	paths := splitZ(out)
-	ignores, err := r.Ignores(ctx, paths)
-	if err != nil {
-		return nil, err
-	}
-	var ignored []Departed
-	for _, path := range paths {
-		if rule, ok := ignores[path]; ok {
-			ignored = append(ignored, Departed{File: path, How: NotInHead, IgnoredBy: &rule})
-		}
-	}
-	return ignored, nil
 }
 
 // Departures compares each file, a slash path relative to Dir, with HEAD by content: git's blob id
@@ -1040,7 +1011,7 @@ func (r Repo) nameIgnoreRules(ctx context.Context, files []string, departed []De
 	if err != nil {
 		return
 	}
-	rules, err := r.Ignores(ctx, splitZ(out))
+	rules, err := r.ignoreRules(ctx, splitZ(out))
 	if err != nil {
 		return
 	}
