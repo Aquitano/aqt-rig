@@ -387,8 +387,8 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, errQuiet)
 			case opts.DryRun:
 				p.line(apply.OK, "done", "dry run, nothing changed")
-			case len(report.Waiting) > 0 || len(report.Kept) > 0:
-				p.line(apply.Warn, "done", "this machine matches the checkout, except "+exceptions(report))
+			case exceptions(sys, report) != "":
+				p.line(apply.Warn, "done", "this machine matches the checkout, except "+exceptions(sys, report))
 			default:
 				p.line(apply.OK, "done", "this machine matches the checkout")
 			}
@@ -412,9 +412,17 @@ func applyResultOf(saved *state.ApplyResult, repo string) applyResult {
 }
 
 // exceptions says what keeps the machine from matching the checkout after an apply that did not
-// fail: files that wait for values, and files that keep values of their own.
-func exceptions(done apply.Report) string {
+// fail: what is in the way, files that wait for values, and files that keep values of their own,
+// or "" when nothing does.
+func exceptions(sys *System, done apply.Report) string {
 	var parts []string
+	if len(done.InTheWay) > 0 {
+		inTheWay := make([]string, len(done.InTheWay))
+		for i, path := range done.InTheWay {
+			inTheWay[i] = homePath(sys, path)
+		}
+		parts = append(parts, "what is in the way: "+names.List(inTheWay))
+	}
 	if len(done.Waiting) > 0 {
 		parts = append(parts, "what waits for values: "+joinNames(done.Waiting))
 	}
