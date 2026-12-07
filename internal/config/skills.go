@@ -1,11 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -153,17 +153,34 @@ func SkillNames(dir string) []string {
 }
 
 // checkSkills reports what only the whole config shows: an agent folder that a profile also
-// links, and a source that is not one of the folders sync commits skills in.
+// links, that lies in a folder a profile links, or that touches aqt-rig's own folders, as that
+// profile's OS compares targets.
 func checkSkills(skills Skills, plans map[string]Plan, list *Errors) {
 	p := problems{path: skills.file, prefix: "skills: ", list: list}
 	for _, agent := range skills.Agents {
 		for _, name := range slices.Sorted(maps.Keys(plans)) {
-			if slices.ContainsFunc(plans[name].Of(LinkCall), func(l Call) bool { return path.Clean(l.Target) == path.Clean(agent.Dir) }) {
-				p.at(agent.line, "agents: %s: %s is also linked by profile %s; drop one of them", agent.Name, agent.Dir, name)
+			if problem := agentFolderProblem(agent, plans[name]); problem != "" {
+				p.at(agent.line, "agents: %s: %s %s", agent.Name, agent.Dir, problem)
 				break
 			}
 		}
 	}
+}
+
+func agentFolderProblem(agent SkillAgent, plan Plan) string {
+	if how, folder := touchesOwnFolder(agent.Dir, plan.OS); how != "" {
+		return fmt.Sprintf("%s %s, where aqt-rig keeps its own files", how, folder)
+	}
+	dir := targetKey(agent.Dir, plan.OS)
+	for _, link := range plan.Of(LinkCall) {
+		switch target := targetKey(link.Target, plan.OS); {
+		case dir == target:
+			return fmt.Sprintf("is also linked by profile %s; drop one of them", plan.Profile)
+		case inside(dir, target):
+			return fmt.Sprintf("is inside %s, which profile %s links into the repo at %s, so its skills would be linked in the repo", link.Target, plan.Profile, link.At.Short())
+		}
+	}
+	return ""
 }
 
 // checkSource reports a source that is not one of the sync.commit folders, where sync looks for
@@ -184,25 +201,16 @@ func checkSource(repo string, skills Skills, rig Rig, list *Errors) {
 func overlappingAgents(p problems, agents []SkillAgent) {
 	for i, a := range agents {
 		for _, b := range agents[i+1:] {
-			if overlap(path.Clean(a.Dir), path.Clean(b.Dir)) {
+			if overlap(a.Dir, b.Dir) {
 				p.at(b.line, "%s: %s overlaps %s of agent %s; give each agent a folder of its own", b.Name, b.Dir, a.Dir, a.Name)
 			}
 		}
 	}
 }
 
-// overlap says whether two clean paths are the same folder or one holds the other, comparing
-// each name as the file system does: macOS and Windows ignore case.
+// overlap says whether two folders are the same or one holds the other, ignoring case as macOS
+// and Windows do, so that the answer does not depend on the machine that checks.
 func overlap(a, b string) bool {
-	x, y := strings.Split(a, "/"), strings.Split(b, "/")
-	for i := range min(len(x), len(y)) {
-		same := x[i] == y[i]
-		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-			same = strings.EqualFold(x[i], y[i])
-		}
-		if !same {
-			return false
-		}
-	}
-	return true
+	x, y := targetKey(a, Mac), targetKey(b, Mac)
+	return x == y || inside(x, y) || inside(y, x)
 }
