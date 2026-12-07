@@ -33,6 +33,30 @@ type State struct {
 	// Unchanged is, by step name, the hash an unchanged() check found when the step last
 	// succeeded.
 	Unchanged map[string]string `json:"unchanged,omitempty"`
+	// Installed are the steps with an undo whose run aqt-rig ran here, in the order it first ran
+	// them.
+	Installed []InstalledStep `json:"installed,omitempty"`
+}
+
+// InstalledStep is a step whose run aqt-rig ran here and succeeded, with the undo it declares as
+// built for this machine and the profile that declared it. The undo runs once the step is no
+// longer declared for the machine. Run and Env tell whether a step of the same name in another
+// profile is the same step.
+type InstalledStep struct {
+	Name    string            `json:"name"`
+	Profile string            `json:"profile"`
+	Run     Command           `json:"run"`
+	Undo    Command           `json:"undo"`
+	Env     map[string]string `json:"env,omitempty"`
+	// Released says the machine left the record's profile and the step did not move to the new
+	// one, so its undo is owed. Such a record never moves, however a step changes later.
+	Released bool `json:"released,omitempty"`
+}
+
+// Command is a command as rig.ts built it: its kind, such as shell or script, and its text.
+type Command struct {
+	Kind string `json:"kind"`
+	Arg  string `json:"arg"`
 }
 
 // Extensions is the commit whose extensions are installed, and the extensions that failed in
@@ -124,9 +148,11 @@ type StepOutcome string
 const (
 	StepInstalled StepOutcome = "installed"
 	StepFailed    StepOutcome = "failed"
+	// StepUndone is a step no longer declared whose undo ran and succeeded.
+	StepUndone StepOutcome = "undone"
 )
 
-// StepChange is a step that ran because its check failed.
+// StepChange is a step that ran because its check failed, or whose undo ran.
 type StepChange struct {
 	Name       string      `json:"name"`
 	Outcome    StepOutcome `json:"outcome"`

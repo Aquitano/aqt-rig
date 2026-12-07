@@ -92,7 +92,7 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(run(0, "status", "--json")), &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.SchemaVersion != 4 || s.Sync.State != "ok" || s.Repo.Path != f.repo || len(s.Repo.Head) != 40 {
+	if s.SchemaVersion != status.SchemaVersion || s.Sync.State != "ok" || s.Repo.Path != f.repo || len(s.Repo.Head) != 40 {
 		t.Errorf("status --json: %+v", s)
 	}
 

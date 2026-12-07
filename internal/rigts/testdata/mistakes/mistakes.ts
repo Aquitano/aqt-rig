@@ -97,6 +97,14 @@ export function steps() {
   any.step("tools", { check: isLink("~/.x"), run: script("base/instal.sh") });
   // @ts-expect-error an installer comes over HTTPS
   any.step("tools", { check: onPath("x"), run: installer("http://example.com/install.sh") });
+  // @ts-expect-error an undo's text is kept on the machine, so it is not a script of the repo
+  any.step("tools", { check: onPath("x"), run: shell`true`, undo: script("base/install.sh") });
+  // @ts-expect-error nor an installer
+  any.step("tools", { check: onPath("x"), run: shell`true`, undo: installer("https://example.com/uninstall.sh") });
+  // @ts-expect-error nor a check
+  any.step("tools", { check: onPath("x"), run: shell`true`, undo: onPath("x") });
+  // @ts-expect-error an undo in PowerShell runs on Windows only
+  lin.step("tools", { check: onPath("x"), run: shell`true`, undo: pwsh`exit 0` });
 }
 
 export function knownFiles() {
@@ -127,6 +135,8 @@ export function fine() {
   win.step("icons", { check: pwsh`if (Get-Module -ListAvailable Terminal-Icons) { exit 0 } else { exit 1 }`, run: pwsh`Install-PSResource Terminal-Icons` });
   win.step("tools", { env: { H: win.home, EMAIL: vars.GIT_EMAIL, N: 3 }, check: onPath("x"), run: shell`echo "$H" ${"plain"} ${2}` });
   win.step("note", { env: { EMAIL: vars.GIT_EMAIL }, check: onPath("x"), run: pwsh`Write-Output $env:EMAIL` });
+  any.step("lazygit", { check: onPath("lazygit"), run: shell`brew install lazygit`, undo: shell`brew uninstall lazygit` });
+  win.step("lazygit", { check: onPath("lazygit"), run: pwsh`winget install JesseDuffield.lazygit`, undo: pwsh`winget uninstall JesseDuffield.lazygit` });
   lin.when(lin.wsl.is(true), () => {});
   any.text("~/.timeout", String(5));
   any.text("~/.timeout", fmt`${vars.BASH_TIMEOUT_MS}`);

@@ -58,12 +58,16 @@ type Module struct {
 type Paths [][2]string
 
 // Step runs Run, a command for sh, when Check, another, fails. A step without a Check always
-// runs.
+// runs, unless Unchanged names the repo file its check is unchanged() of. Undo, when set, is the
+// step's undo. Env holds literal values.
 type Step struct {
-	Name  string
-	Run   string
-	Check string
-	When  *Cond
+	Name      string
+	Run       string
+	Check     string
+	Unchanged string
+	Undo      string
+	Env       map[string]string
+	When      *Cond
 }
 
 // File is m.json when JSON is set, or the call Format names with JSON as its data, else m.text
@@ -291,7 +295,7 @@ func newBuilder(c Config) (*builder, error) {
 func (b *builder) module(m Module) {
 	t := &text{name: file(m.Dir)}
 	b.modules[m.Dir] = t
-	t.add(`import { fmt, secret, shell, vars, type Machine } from "aqt-rig";`)
+	t.add(`import { fmt, secret, shell, unchanged, vars, type Machine } from "aqt-rig";`)
 	t.add("")
 	t.add("export function %s(m: Machine) {", export(m.Dir))
 	var calls []moduleCall
@@ -318,17 +322,33 @@ func (b *builder) module(m Module) {
 		if check == "" {
 			check = "false"
 		}
-		args := fmt.Sprintf("%s, { check: shell`%s`, run: shell`%s` }", js(s.Name), commandText(check), commandText(s.Run))
 		command := func(text string) ordered {
 			return ordered{{"shell", text}}
 		}
-		add(s.When, "m.step", args, ordered{
-			{"id", "step:" + s.Name},
-			{"kind", "step"},
-			{"name", s.Name},
-			{"check", command(check)},
-			{"run", command(s.Run)},
-		})
+		checkSource, checkPlan := "shell`"+commandText(check)+"`", command(check)
+		if s.Unchanged != "" {
+			checkSource, checkPlan = "unchanged("+js(s.Unchanged)+")", ordered{{"unchanged", s.Unchanged}}
+		}
+		plan := ordered{{"id", "step:" + s.Name}, {"kind", "step"}, {"name", s.Name}}
+		env := ""
+		if len(s.Env) > 0 {
+			var envPlan ordered
+			var envSource []string
+			for _, name := range slices.Sorted(maps.Keys(s.Env)) {
+				envPlan = append(envPlan, pair{name, s.Env[name]})
+				envSource = append(envSource, name+": "+js(s.Env[name]))
+			}
+			plan = append(plan, pair{"env", envPlan})
+			env = "env: { " + strings.Join(envSource, ", ") + " }, "
+		}
+		plan = append(plan, pair{"check", checkPlan}, pair{"run", command(s.Run)})
+		undo := ""
+		if s.Undo != "" {
+			undo = fmt.Sprintf(", undo: shell`%s`", commandText(s.Undo))
+			plan = append(plan, pair{"undo", command(s.Undo)})
+		}
+		args := fmt.Sprintf("%s, { %scheck: %s, run: shell`%s`%s }", js(s.Name), env, checkSource, commandText(s.Run), undo)
+		add(s.When, "m.step", args, plan)
 	}
 	for _, s := range m.Install {
 		step(s)

@@ -111,6 +111,13 @@ func (r Runner) Run(ctx context.Context, step Step, dryRun bool) Result {
 	return Result{Step: step, Outcome: Installed, Why: why, Hash: hash, Started: true, Took: time.Since(start)}
 }
 
+// Undo runs the undo of a step, and says whether it started and how long it ran.
+func (r Runner) Undo(ctx context.Context, undo Action) (started bool, took time.Duration, err error) {
+	start := time.Now()
+	started, err = r.command(ctx, r.Limits.Step, undo, r.Stdout, r.Stderr)
+	return started, time.Since(start), err
+}
+
 // check says whether the step's check passes, and in words why not. An error is a check that
 // could not run to its end, such as one stopped at its limit.
 func (r Runner) check(ctx context.Context, step Step) (passed bool, why, hash string, err error) {

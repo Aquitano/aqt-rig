@@ -136,7 +136,10 @@ type run struct {
 	inPlace     int
 	// planned says the calls phase started, so the link records it leaves replace the saved ones.
 	planned bool
-	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run.
+	// installed are the steps whose undo apply may run, as this run leaves them.
+	installed []state.InstalledStep
+	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run, and an
+	// empty one for a step whose undo succeeded, whose hash goes.
 	unchanged map[string]string
 	// layout is where this run's skill links come from and go, nil until it planned them.
 	layout *state.SkillLayout
@@ -176,8 +179,13 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 		st.Apply = result
 		if r.planned {
 			st.Links = r.records()
+			st.Installed = r.installed
 		}
 		for name, hash := range r.unchanged {
+			if hash == "" {
+				delete(st.Unchanged, name)
+				continue
+			}
 			if st.Unchanged == nil {
 				st.Unchanged = map[string]string{}
 			}

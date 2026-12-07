@@ -131,10 +131,10 @@ def setup(name: str) -> dict[str, Machine]:
     return machines
 
 
-def declare(machine: Machine, settings: dict = SETTINGS, gitconfig: str = GITCONFIG, when: dict | None = None, age: int = QUIET * 2, steps: dict | None = None, links: dict | None = None, more: dict | None = None, synced: list | None = None) -> None:
-    """synced lists the sources of links marked sync: true."""
+def declare(machine: Machine, settings: dict = SETTINGS, gitconfig: str = GITCONFIG, when: dict | None = None, age: int = QUIET * 2, steps: dict | None = None, links: dict | None = None, more: dict | None = None, synced: list | None = None, tools: list | None = None) -> None:
+    """synced lists the sources of links marked sync: true; tools the steps that install a file of that name in the home folder and have an undo."""
     files = {"settings.json": json.dumps(settings, indent=1), "gitconfig": gitconfig, **{target: json.dumps(doc) for target, doc in (more or {}).items()}}
-    machine.write(DECLARED, json.dumps({"files": files, "when": when or {}, "steps": steps or {}, "links": links or {}, "synced": synced or []}, indent=1), age=age)
+    machine.write(DECLARED, json.dumps({"files": files, "when": when or {}, "steps": steps or {}, "links": links or {}, "synced": synced or [], "tools": tools or []}, indent=1), age=age)
 
 
 def set_value(machine: Machine, name: str, value: str) -> None:
@@ -289,7 +289,7 @@ def builds(repo: Path) -> bool:
 
 
 def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> dict:
-    report: dict = {"generated": {}, "failed": [], "waiting": []}
+    report: dict = {"generated": {}, "failed": [], "waiting": [], "undone": []}
     bases = dict(machine.state.get("bases", {}))
     records = dict(machine.state.get("records", {}))
     # The record of the file itself: a file written key by key that was absent before aqt-rig first wrote it.
@@ -403,10 +403,26 @@ def apply(machine: Machine, unattended: bool = False, overwrite: tuple = ()) -> 
             made = [t for t in made if t != target]
     for target, rendered in {**files, **released}.items():
         settle(target, rendered)
+    installed = list(machine.state.get("installed", []))
+    if not drafts:
+        tools = declared.get("tools", [])
+        # S. A step that aqt-rig ran and that the plan no longer declares is undone, latest first, before the calls; a failed undo keeps its record for the next run.
+        for name in reversed([n for n in installed if n not in tools]):
+            if (machine.home / "UNDO_FAILS").exists():
+                report["failed"].append(f"undo {name}")
+                continue
+            (machine.home / name).unlink(missing_ok=True)
+            installed.remove(name)
+            report["undone"].append(name)
+        for name in tools:
+            # S. Only a step whose run aqt-rig ran is recorded: what was there before is the owner's, and is never undone.
+            if not (machine.home / name).exists():
+                (machine.home / name).write_text("installed\n")
+                installed.append(name)
     links = sorted(p.name for p in (machine.repo / SCOPE).iterdir() if p.is_dir()) if (machine.repo / SCOPE).is_dir() else []
     if (machine.home / "FAIL_STEP").exists():
         report["failed"].append("step")
-    machine.save(bases=bases, records=records, created=sorted(created), links=links, made=made, applied_head=machine.head(), apply_failed=bool(report["failed"]), apply_pending=bool(drafts), apply_waiting=bool(report["waiting"]))
+    machine.save(bases=bases, records=records, created=sorted(created), links=links, made=made, installed=installed, applied_head=machine.head(), apply_failed=bool(report["failed"]), apply_pending=bool(drafts), apply_waiting=bool(report["waiting"]))
     return report
 
 
@@ -1327,6 +1343,62 @@ def s60_one_mark_per_path():
 
 
 SCENARIOS += [s51_marked_link_travels, s52_marked_link_quiet, s60_one_mark_per_path]
+
+
+# ---- steps with an undo: what aqt-rig installed goes when its line goes ------------------------
+
+
+def tool_world(name: str) -> dict[str, Machine]:
+    m = setup(name)
+    declare(m["pc"], tools=["tool"])
+    manual_commit(m["pc"], "feat: install tool")
+    git(m["pc"].repo, "push", "-q", "origin", "main")
+    return m
+
+
+def remove_tool(pc: Machine) -> None:
+    declare(pc)
+    manual_commit(pc, "feat: no tool")
+    git(pc.repo, "push", "-q", "origin", "main")
+
+
+def s61_step_undone():
+    m = tool_world("s61")
+    pc, mac = m["pc"], m["mac"]
+    sync(pc)
+    sync(mac)
+    check("61 step undone", "a step with an undo installs on every machine", (pc.home / "tool").exists() and (mac.home / "tool").exists())
+    remove_tool(pc)
+    result = sync(mac)
+    check("61 step undone", "a committed removal on one machine reaches the others through sync, and undoes what aqt-rig installed there", not (mac.home / "tool").exists() and result["applied"]["undone"] == ["tool"] and not mac.state["installed"])
+
+
+def s62_step_found_in_place():
+    m = tool_world("s62")
+    pc, mac = m["pc"], m["mac"]
+    (mac.home / "tool").write_text("the owner's\n")
+    sync(pc)
+    sync(mac)
+    remove_tool(pc)
+    result = sync(mac)
+    check("62 step found in place", "a step whose check passed without aqt-rig running anything is never undone", (mac.home / "tool").read_text() == "the owner's\n" and result["applied"]["undone"] == [])
+
+
+def s63_undo_fails():
+    m = tool_world("s63")
+    pc, mac = m["pc"], m["mac"]
+    sync(pc)
+    sync(mac)
+    (mac.home / "UNDO_FAILS").write_text("x")
+    remove_tool(pc)
+    first = sync(mac)
+    check("63 undo fails", "a failed undo fails the run and keeps its record", (mac.home / "tool").exists() and first["applied"]["failed"] == ["undo tool"] and mac.state["installed"] == ["tool"])
+    (mac.home / "UNDO_FAILS").unlink()
+    second = sync(mac)
+    check("63 undo fails", "the next run tries it again, though nothing new arrived", second["applied"] is not None and not (mac.home / "tool").exists() and not mac.state["installed"])
+
+
+SCENARIOS += [s61_step_undone, s62_step_found_in_place, s63_undo_fails]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]
