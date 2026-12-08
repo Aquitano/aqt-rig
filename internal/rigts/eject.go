@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,77 +21,124 @@ const EjectFolder = "lib"
 
 var ejectedHeader = regexp.MustCompile(`^// Copied from aqt-rig (\S+), module (\S+) ([0-9a-f]+)\.`)
 
-// Eject copies a module of the library into the repo at lib/<module>, with a header that names the
-// release and the module's digest, and points the repo's imports of aqt-rig/<module> at the copy.
-// It returns the files it wrote or changed, as slash paths in the repo.
-func Eject(ctx context.Context, repo, module, version string) ([]string, error) {
-	if !slices.Contains(libModules(), module) {
-		return nil, fmt.Errorf("aqt-rig has no module %s; it has %s", module, strings.Join(libModules(), ", "))
-	}
-	into := path.Join(EjectFolder, module)
-	if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(into))); !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s is there already; move it away to eject %s again", into, module)
-	}
-	header := fmt.Sprintf("// Copied from aqt-rig %s, module %s %s. This copy is the repo's own now; aqt-rig validate\n// says when the module built into aqt-rig differs from the one it was copied from.\n\n", version, module, moduleDigest(module))
-	var copied []string
-	err := walkLib(module, func(file string, data []byte) error {
-		copied = append(copied, path.Join(EjectFolder, file))
-		_, err := writeIfChanged(filepath.Join(repo, EjectFolder, filepath.FromSlash(file)), []byte(header+string(data)))
-		return err
-	})
-	if err != nil {
-		return copied, err
-	}
-	pointed, err := pointImportsAt(ctx, repo, module)
-	return append(pointed, copied...), err
+// Ejected is what Eject did: the files it wrote or changed, and the places that still name the
+// module outside an import or an import() with a plain string, which it left for a person.
+type Ejected struct {
+	Files     []string
+	Untouched []string
 }
 
-// pointImportsAt rewrites the imports of aqt-rig/<module> in the repo's code to relative paths of
-// lib/<module>, and returns the files it changed.
-func pointImportsAt(ctx context.Context, repo, module string) ([]string, error) {
+// Eject copies a module of the library into the repo at lib/<module>, with a header that names the
+// release and the module's digest, and points the repo's imports of aqt-rig/<module> at the copy.
+// It checks every path it would write before it writes any, and refuses one a link leads to.
+func Eject(ctx context.Context, repo, module, version string) (done Ejected, err error) {
+	if !slices.Contains(libModules(), module) {
+		return Ejected{}, fmt.Errorf("aqt-rig has no module %s; it has %s", module, strings.Join(libModules(), ", "))
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return Ejected{}, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	into := path.Join(EjectFolder, module)
+	if linked := linkOnPath(root, into); linked != "" {
+		return Ejected{}, fmt.Errorf("%s is a link, and eject writes only into folders of the repo", linked)
+	}
+	if _, err := root.Lstat(into); !errors.Is(err, fs.ErrNotExist) {
+		return Ejected{}, fmt.Errorf("%s is there already; move it away to eject %s again", into, module)
+	}
+	rewrites, untouched, err := importRewrites(ctx, root, repo, module)
+	if err != nil {
+		return Ejected{}, err
+	}
+	header := fmt.Sprintf("// Copied from aqt-rig %s, module %s %s. This copy is the repo's own now; aqt-rig validate\n// says when the module built into aqt-rig differs from the one it was copied from.\n\n", version, module, moduleDigest(module))
+	err = walkLib(module, func(file string, data []byte) error {
+		done.Files = append(done.Files, path.Join(EjectFolder, file))
+		return writeInRoot(root, path.Join(EjectFolder, file), []byte(header+string(data)))
+	})
+	if err != nil {
+		return done, err
+	}
+	for _, file := range slices.Sorted(maps.Keys(rewrites)) {
+		if err := writeInRoot(root, file, rewrites[file]); err != nil {
+			return done, err
+		}
+		done.Files = append(done.Files, file)
+	}
+	done.Untouched = untouched
+	return done, nil
+}
+
+// importRewrites reads the repo's code and gives, by file, the text with each import of
+// aqt-rig/<module> pointed at lib/<module>, and the places that name the module otherwise. It
+// fails on a file it would rewrite that a link leads to.
+func importRewrites(ctx context.Context, root *os.Root, repo, module string) (map[string][]byte, []string, error) {
 	files, err := repoFiles(ctx, repo)
 	if err != nil {
-		return nil, fmt.Errorf("list the files of the repo: %w", err)
+		return nil, nil, fmt.Errorf("list the files of the repo: %w", err)
 	}
-	imports := regexp.MustCompile(`["']` + regexp.QuoteMeta(helperName+"/"+module) + `(/[^"'\s]*)?["']`)
-	var changed []string
+	name := regexp.QuoteMeta(helperName + "/" + module)
+	specifier := regexp.MustCompile(`(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)("` + name + `(/[^"\s]*)?"|'` + name + `(/[^'\s]*)?')`)
+	rewrites := map[string][]byte{}
+	var untouched []string
 	for _, file := range files {
 		if !code.MatchString(file) || strings.HasPrefix(file, EjectFolder+"/"+module+"/") {
 			continue
 		}
+		linked := linkOnPath(root, file)
 		data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
 		if err != nil {
-			return changed, err
+			return nil, nil, err
 		}
-		rewritten := imports.ReplaceAllStringFunc(string(data), func(spec string) string {
-			quote, name := spec[:1], spec[1:len(spec)-1]
-			target, ok := libModule(strings.TrimPrefix(name, helperName+"/"))
-			if !ok {
-				return spec
-			}
+		rewritten := specifier.ReplaceAllStringFunc(string(data), func(match string) string {
+			at := strings.IndexAny(match, `"'`)
+			quoted := match[at:]
+			target, ok := libModule(strings.TrimPrefix(quoted[1:len(quoted)-1], helperName+"/"))
 			rel, err := filepath.Rel(path.Dir(file), path.Join(EjectFolder, target))
-			if err != nil {
-				return spec
+			if !ok || err != nil {
+				return match
 			}
 			if rel = filepath.ToSlash(rel); !strings.HasPrefix(rel, ".") {
 				rel = "./" + rel
 			}
-			return quote + rel + quote
+			return match[:at] + quoted[:1] + rel + quoted[:1]
 		})
+		for i, line := range strings.Split(rewritten, "\n") {
+			if strings.Contains(line, helperName+"/"+module) {
+				untouched = append(untouched, fmt.Sprintf("%s:%d", file, i+1))
+			}
+		}
 		if rewritten == string(data) {
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(file)), []byte(rewritten), 0o600); err != nil {
-			return changed, err
+		if linked != "" {
+			return nil, nil, fmt.Errorf("%s imports %s/%s through the link %s; eject rewrites only files of the repo", file, helperName, module, linked)
 		}
-		changed = append(changed, file)
+		rewrites[file] = []byte(rewritten)
 	}
-	return changed, nil
+	return rewrites, untouched, nil
 }
 
-// Ejected says, for each module the repo has a copy of at lib/<module> whose module built into
+// linkOnPath names the first part of the slash path name below root that is neither a folder nor
+// a regular file, such as a link or a junction, or is "".
+func linkOnPath(root *os.Root, name string) string {
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		prefix := path.Join(parts[:i+1]...)
+		info, err := root.Lstat(prefix)
+		if err != nil {
+			return ""
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return prefix
+		}
+	}
+	return ""
+}
+
+// Outdated says, for each module the repo has a copy of at lib/<module> whose module built into
 // aqt-rig has changed since, which release the copy came from, in the order of the modules.
-func Ejected(repo string) []string {
+func Outdated(repo string) []string {
 	var differs []string
 	for _, module := range libModules() {
 		data, err := os.ReadFile(filepath.Join(repo, EjectFolder, module, "index.ts"))

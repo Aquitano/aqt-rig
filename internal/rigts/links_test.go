@@ -3,6 +3,8 @@ package rigts_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/links"
@@ -40,5 +42,51 @@ func TestTheLibraryIsNeverWrittenThroughALinkInsideRigLib(t *testing.T) {
 	}
 	if _, err := os.Lstat(stale); err != nil {
 		t.Errorf("the cleanup removed a link aqt-rig never wrote: %v", err)
+	}
+}
+
+func TestEjectRefusesALinkedFolderBeforeItWritesAnything(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "modules/agents.ts", "import { agents } from \"aqt-rig/agents\";\n")
+	if err := links.Make(filepath.Join(root, "lib"), outside); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	if _, err := rigts.Eject(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "lib is a link") {
+		t.Errorf("Eject = %v, want it to refuse lib", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("eject wrote outside the repo: %v", entries)
+	}
+	if module, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); !strings.Contains(string(module), `from "aqt-rig/agents"`) {
+		t.Errorf("eject rewrote an import before it refused:\n%s", module)
+	}
+}
+
+func TestEjectRewritesOnlyImportsAndNamesWhatItLeft(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "modules/agents.ts", `import { agents } from "aqt-rig/agents";
+export { opencode } from 'aqt-rig/agents/adapters/opencode';
+const lazy = import("aqt-rig/agents/adapters/codex");
+const name = "aqt-rig/agents";
+const later = import(`+"`aqt-rig/agents`"+`);
+`)
+	done, err := rigts.Eject(t.Context(), root, "agents", "1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `import { agents } from "../lib/agents/index.ts";
+export { opencode } from '../lib/agents/adapters/opencode.ts';
+const lazy = import("../lib/agents/adapters/codex.ts");
+const name = "aqt-rig/agents";
+const later = import(` + "`aqt-rig/agents`" + `);
+`
+	if got, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); string(got) != want {
+		t.Errorf("modules/agents.ts:\n%s\nwant:\n%s", got, want)
+	}
+	if !slices.Equal(done.Untouched, []string{"modules/agents.ts:4", "modules/agents.ts:5"}) {
+		t.Errorf("untouched %v, want the data string and the template literal", done.Untouched)
 	}
 }

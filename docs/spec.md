@@ -913,8 +913,10 @@ Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo wit
 Copies a module of the library built into aqt-rig, such as `agents`, into the repo at `lib/<module>/`, for an owner who wants to change it freely or keep it as it is. It refuses a module the library does not have and a `lib/<module>` that is already there.
 
 - Each copied file starts with a header that names the release it came from and a digest of the module: `// Copied from aqt-rig 1.4.0, module agents 3f2a9c1d0b7e.`
-- It copies the module first, then rewrites the repo's imports of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.
-- It prints each file it wrote or changed, and with `--json` lists them as `module` and `files`. It commits nothing.
+- It rewrites only module specifiers of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, after `from`, after a bare `import`, and in `import("...")` with a plain string, in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.
+- Before it writes anything it checks every path it would write: `lib/<module>` and each file it would rewrite. A link or a junction on the way, or a file it would rewrite that a link leads to, refuses the whole eject. It writes through the repo folder and follows no link out of it, and copies the module before it rewrites an import.
+- A place that still names the module after the rewrite, such as a template literal or a string that is data, is left as it is and listed as `file:line`; eject then exits 3, since only a person can tell whether it is an import.
+- It prints each file it wrote or changed, and with `--json` lists them as `module`, `files` and `untouched`. It commits nothing.
 - From then on the repo runs its own copy, and a call it makes names the copy's line. `validate` says in one line on standard error when the module built into this aqt-rig differs from the one the copy came from, which it reads from the digest in the header of `lib/<module>/index.ts`.
 
 ## `aqt-rig upgrade`
