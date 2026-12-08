@@ -67,13 +67,16 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 }
 
 // validate loads the values as apply would on each profile, so a value one profile's file pins
-// that breaks its type is a problem on that line, though no machine here applies that profile.
+// that breaks its type is a problem on that line, though no machine here applies that profile,
+// and a name only another profile's file adds is not there for this one.
 func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
-		"rig.yaml":    "",
-		".env.schema": "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n",
-		".env.mac":    "# signing\nGIT_SIGNING_FORMAT=x509\n",
+		"rig.yaml":       "",
+		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n",
+		".env.mac":       "# signing\nGIT_SIGNING_FORMAT=x509\n",
+		".env.mac.local": "GIT_SIGNING_FORMAT=\n",
+		".env.lin":       "EDITOR=vi\n",
 	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
@@ -82,7 +85,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	}
 	rigtest.Write(t, repo, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
-		Modules:  []rigtest.Module{{Dir: "base"}},
+		Modules:  []rigtest.Module{{Dir: "base", Files: []rigtest.File{{Target: "~/.editor", Text: []any{rigtest.Var("EDITOR")}}}}},
 	})
 	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
 	if err != nil {
@@ -91,7 +94,10 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	if report.Unchecked != "" {
 		t.Skipf("varlock did not run: %s", report.Unchecked)
 	}
-	want := []validate.Problem{{File: ".env.mac", Line: 2, Message: "GIT_SIGNING_FORMAT: Current value is not in list of possible values"}}
+	want := []validate.Problem{
+		{File: ".env.mac", Line: 2, Message: "GIT_SIGNING_FORMAT: Current value is not in list of possible values"},
+		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema; profile mac reads it"},
+	}
 	if !reflect.DeepEqual(report.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)
 	}
