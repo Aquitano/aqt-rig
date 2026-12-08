@@ -251,7 +251,7 @@ func TestADryRunWritesNothing(t *testing.T) {
 	if after := snapshot(t, m.home); !reflect.DeepEqual(before, after) {
 		t.Error("an unattended dry run changed files")
 	}
-	for _, want := range []string{"early: would run", "~/.gitconfig: would be created", "~/dead: dead link would be removed", "agents: 0 linked, 1 to link"} {
+	for _, want := range []string{"early: would run", "~/.gitconfig: would be created", "~/dead: dead link would be removed", "~/.agents/skills: 0 linked, 1 to link"} {
 		if !m.printed(want) {
 			t.Errorf("the plan does not say %q:\n%s", want, strings.Join(m.lines, "\n"))
 		}
@@ -448,7 +448,7 @@ func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 			t.Errorf("~/%s reads %q, want %q", path, got, want)
 		}
 	}
-	if !m.printed("~/.tool.conf: a real file was in the way, replaced with a link; it moved to ~/.tool.conf.pre-aqt-rig-2") || !m.printed("claude: 1 in the way moved to ~/.claude/skills.pre-aqt-rig") {
+	if !m.printed("~/.tool.conf: a real file was in the way, replaced with a link; it moved to ~/.tool.conf.pre-aqt-rig-2") || !m.printed("~/.claude/skills: 1 in the way moved to ~/.claude/skills.pre-aqt-rig") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
 }
@@ -507,7 +507,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	before := snapshot(t, old)
 
 	report := m.apply(apply.Options{DryRun: true})
-	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("claude: in the way, kept: alpha (a link to ") || !m.printed("agents: in the way, kept: delta (a real folder), alpha (a link to ") {
+	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("~/.claude/skills: in the way, kept: alpha (a link to ") || !m.printed("~/.agents/skills: in the way, kept: delta (a real folder), alpha (a link to ") {
 		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
 	}
 	report = m.apply(apply.Options{Unattended: true})
@@ -1278,8 +1278,8 @@ func TestAnApplyRecordsWhatItChangedAndNoContent(t *testing.T) {
 		"file created ~/.config/app/settings.json .config/app/settings.json",
 		"file created ~/.gitconfig .gitconfig",
 		"link made .tool.conf " + filepath.Join(m.repo, "common", "tool.conf") + " .tool.conf.pre-aqt-rig",
-		"skill linked agents/alpha .agents/skills/alpha",
-		"skill linked claude/alpha .claude/skills/alpha",
+		"skill linked ~/.agents/skills/alpha .agents/skills/alpha",
+		"skill linked ~/.claude/skills/alpha .claude/skills/alpha",
 		"step early installed",
 		"step late installed",
 	}
@@ -1467,7 +1467,7 @@ func TestALaterApplyRecordsWhatItRemovedMergedAndRanInVain(t *testing.T) {
 	want := []string{
 		"file merged ~/.config/app/settings.json .config/app/settings.json",
 		"link removed .extra.conf",
-		"skill unlinked claude/alpha .claude/skills/alpha",
+		"skill unlinked ~/.claude/skills/alpha .claude/skills/alpha",
 		"step broken failed",
 	}
 	if lines := m.describe(m.applied().Changes); !slices.Equal(lines, want) {

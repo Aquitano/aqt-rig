@@ -16,10 +16,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// Load plans the skill links the config's skills block asks for, with the commands skills need
-// looked up on the tool path. Without agents in the block nothing is linked.
-func Load(home, repo string, getenv func(string) string) (Plan, error) {
-	settings, err := config.LoadSkills(repo)
+// Load plans the skill links the m.skills calls of a profile ask for, with the commands skills
+// need looked up on the tool path. Without such calls nothing is linked.
+func Load(home, repo, profile string, getenv func(string) string) (Plan, error) {
+	settings, err := config.LoadSkills(repo, profile)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -113,18 +113,18 @@ func MakePlan(home, repo string, settings config.Skills, found func(command stri
 	managed := []string{source}
 	for _, agent := range settings.Agents {
 		if !insideHome(home, agent.Path(home)) {
-			return Plan{}, fmt.Errorf("skills: agent %s: %s leads out of the home folder through a link", agent.Name, agent.Dir)
+			return Plan{}, fmt.Errorf("skills: %s leads out of the home folder through a link", agent.Dir)
 		}
 		managed = append(managed, links.Canonical(agent.Path(home)))
 	}
-	missing := map[string]string{}
-	for skill, command := range settings.Requires {
-		if !found(command) {
-			missing[skill] = command
-		}
-	}
 	plan := Plan{Source: settings.Source}
 	for _, agent := range settings.Agents {
+		missing := map[string]string{}
+		for skill, command := range agent.Requires {
+			if !found(command) {
+				missing[skill] = command
+			}
+		}
 		plan.Agents = append(plan.Agents, planAgent(agent, agent.Path(home), source, names, missing, managed))
 	}
 	return plan, nil
@@ -146,7 +146,7 @@ func Names(source string) ([]string, error) {
 }
 
 func planAgent(settings config.SkillAgent, dir, source string, skills []string, missing map[string]string, managed []string) Agent {
-	agent := Agent{Name: settings.Name, Dir: dir}
+	agent := Agent{Name: settings.Dir, Dir: dir}
 	if target, ok := links.Target(dir); ok {
 		agent.Blocked, agent.LinkTarget = true, target
 		return agent
@@ -310,7 +310,7 @@ func sameRealFolder(home string, agents []config.SkillAgent) error {
 		for _, b := range agents[i+1:] {
 			x, y := links.Canonical(a.Path(home)), links.Canonical(b.Path(home))
 			if links.SamePath(x, y) || inside(x, y) || inside(y, x) {
-				return fmt.Errorf("skills: agents %s and %s link into the same folder %s through a link; give each agent a folder of its own", a.Name, b.Name, x)
+				return fmt.Errorf("skills: %s and %s link into the same folder %s through a link; give each its own folder", a.Dir, b.Dir, x)
 			}
 		}
 	}

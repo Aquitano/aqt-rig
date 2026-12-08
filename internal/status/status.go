@@ -616,7 +616,7 @@ func DifferenceOf(d generated.Difference) Difference {
 }
 
 func collectSkills(env Env) Skills {
-	plan, err := skills.Load(env.Home, env.Repo, env.Getenv)
+	plan, err := skills.Load(env.Home, env.Repo, env.Profile, env.Getenv)
 	if err != nil {
 		return Skills{Error: err.Error()}
 	}

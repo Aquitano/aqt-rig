@@ -70,7 +70,7 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		"profiles: {lin: {os: linux}}\n":   "profiles: belongs in rig.ts now: write it in rig({ profiles })",
 		"default: {linux: lin}\n":          "default: belongs in rig.ts now: write it in rig({ default })",
 		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: declare each with module() in a file rig.ts imports",
-		"skills: {agents: {claude: {}}}\n": "skills: agents: belongs in rig.ts now: write it in rig({ skills }); rig.yaml holds only skills.source",
+		"skills: {agents: {claude: {}}}\n": "skills: agents: belongs in rig.ts now: call m.skills(dir, { only, exclude, requires }) in each profile that links them; rig.yaml holds only skills.source",
 		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
 		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",
 		"sync: {}\n---\nprofiles: {}\n":    "a second YAML document, which rig.yaml does not take",
@@ -85,12 +85,12 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 	}
 }
 
-func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
+func TestTheSkillFoldersOfAProfileAreItsMSkillsCalls(t *testing.T) {
 	root := repo(t)
 	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
-	settings, err := config.LoadSkills(root)
+	settings, err := config.LoadSkills(root, "lin")
 	if err != nil || len(settings.Agents) != 0 || settings.Source != config.DefaultSkillSource {
-		t.Errorf("without a skills block: %+v %v", settings, err)
+		t.Errorf("without m.skills: %+v %v", settings, err)
 	}
 	withSkills(t, root, rigtest.Skills{
 		Agents: map[string]rigtest.Agent{
@@ -99,25 +99,28 @@ func TestTheSkillsBlockAndItsDefaults(t *testing.T) {
 		},
 		Requires: map[string]string{"review": "gh"},
 	})
-	settings, err = config.LoadSkills(root)
+	settings, err = config.LoadSkills(root, "lin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
 	for _, a := range settings.Agents {
-		got = append(got, a.Name+" "+a.Dir+" only "+strings.Join(a.Only, ",")+" exclude "+strings.Join(a.Exclude, ","))
+		got = append(got, a.Dir+" only "+strings.Join(a.Only, ",")+" exclude "+strings.Join(a.Exclude, ",")+" requires "+a.Requires["review"])
 	}
 	want := []string{
-		"claude ~/.claude/skills only  exclude pdf-*", "codex ~/.agents/skills only review,git-* exclude ",
-		"cursor ~/.cursor/skills only  exclude ", "opencode ~/.config/opencode/skills only  exclude ", "own ~/own/skills only  exclude ",
+		"~/.claude/skills only  exclude pdf-* requires gh", "~/.agents/skills only review,git-* exclude  requires gh",
+		"~/.cursor/skills only  exclude  requires gh", "~/.config/opencode/skills only  exclude  requires gh", "~/own/skills only  exclude  requires gh",
 	}
-	if !reflect.DeepEqual(got, want) || settings.Requires["review"] != "gh" {
-		t.Errorf("agents %q, requires %v", got, settings.Requires)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("folders %q", got)
+	}
+	if _, err := config.LoadSkills(root, "nope"); err == nil || !strings.Contains(err.Error(), "profile nope does not exist") {
+		t.Errorf("LoadSkills of a missing profile = %v", err)
 	}
 }
 
 // A key of the same name earlier in rig.ts, here in a file's object, is not where the problem is.
-func TestAProblemOfTheDefaultsOrTheSkillsIsOnTheLineOfRig(t *testing.T) {
+func TestAProblemOfTheDefaultsIsOnTheLineOfRigAndOneOfMSkillsOnItsOwn(t *testing.T) {
 	root := repo(t)
 	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
 	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
@@ -126,17 +129,19 @@ const lin = profile("linux", (m) => {
     skills: 1,
     default: 2,
   });
+  m.skills("~/.claude/skills", { requires: { reviwe: "gh" } } as never);
 });
 export default rig({
   profiles: { lin },
   default: { linux: "lni" } as never,
-  skills: { requires: { reviwe: "gh" } } as never,
-});
+  skills: { requires: { review: "gh" } },
+} as never);
 `)
 	build(t, root)
 	want := []string{
-		"rig.ts:8: default: linux: no profile is called lni; did you mean lin?",
-		"rig.ts:8: skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
+		"rig.ts:9: default: linux: no profile is called lni; did you mean lin?",
+		"rig.ts:7: skills ~/.claude/skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
+		"rig.ts:9: skills: rig() takes no skills now; call m.skills(dir, { only, exclude, requires }) in each profile that links them",
 	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -146,7 +151,7 @@ export default rig({
 func TestAnAgentFolderThatClimbsOutOfHomeIsAProblem(t *testing.T) {
 	root := repo(t)
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"shared": {Dir: "~/../shared"}}})
-	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "~/../shared is not in the home folder") {
+	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "skills ~/../shared: is not in the home folder") {
 		t.Errorf("LoadSkills = %v", err)
 	}
 }
@@ -155,7 +160,7 @@ func TestAMalformedPatternIsAProblem(t *testing.T) {
 	root := repo(t)
 	for field, agent := range map[string]rigtest.Agent{"only": {Only: []string{"review["}}, "exclude": {Exclude: []string{"review["}}} {
 		withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": agent}})
-		if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "claude: "+field+": review[ is not a glob pattern") {
+		if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "skills ~/.claude/skills: "+field+": review[ is not a glob pattern") {
 			t.Errorf("%s: LoadSkills = %v", field, err)
 		}
 	}
@@ -164,8 +169,8 @@ func TestAMalformedPatternIsAProblem(t *testing.T) {
 func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
 	root := repo(t)
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/skills"}, "b": {Dir: "~/skills/inner"}, "c": {Dir: "~/skills/"}}})
-	_, err := config.LoadSkills(root)
-	if err == nil || !strings.Contains(err.Error(), "b: ~/skills/inner overlaps ~/skills of agent a") {
+	_, err := config.LoadSkills(root, "lin")
+	if err == nil || !strings.Contains(err.Error(), "skills ~/skills/inner overlaps ~/skills of the m.skills call at rig.ts:") {
 		t.Errorf("LoadSkills = %v", err)
 	}
 }
@@ -183,16 +188,16 @@ func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
 	}
 }
 
-// Skills are one block for every machine, so the answer is the same on Linux as on a Mac.
+// The answer does not depend on the OS of the profile, so it is the same on Linux as on a Mac.
 func TestAgentFoldersThatDifferOnlyInCaseOverlap(t *testing.T) {
 	root := repo(t)
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Skills"}, "b": {Dir: "~/skills/inner"}}})
-	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "b: ~/skills/inner overlaps ~/Skills of agent a") {
+	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "skills ~/skills/inner overlaps ~/Skills of the m.skills call") {
 		t.Errorf("LoadSkills = %v", err)
 	}
 	// The two small sigmas and the capital one are one letter to such a file system.
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Σ"}, "b": {Dir: "~/ς/inner"}}})
-	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "overlaps") {
+	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "overlaps") {
 		t.Errorf("LoadSkills with sigmas = %v", err)
 	}
 }
@@ -212,11 +217,12 @@ func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 		}},
 	})
 	want := []string{
-		"rig.ts:5: skills: agents: x: ~/.claude/skills/x overlaps ~/.claude/skills of agent claude; give each agent a folder of its own",
-		"rig.ts:5: skills: agents: claude: ~/.claude/skills is also linked by profile mac; drop one of them",
-		"rig.ts:5: skills: agents: cursor: ~/.cursor/skills is inside ~/.cursor, which profile lin links into the repo at lin/rig.ts:4, so its skills would be linked in the repo",
-		"rig.ts:5: skills: agents: own: ~/.Config/aqt-rig is ~/.config/aqt-rig, where aqt-rig keeps its own files",
-		"rig.ts:5: skills: agents: x: ~/.claude/skills/x is inside ~/.Claude/skills, which profile mac links into the repo at mac/rig.ts:4, so its skills would be linked in the repo",
+		"rig.ts:12: skills ~/.claude/skills/x overlaps ~/.claude/skills of the m.skills call at rig.ts:9; give each its own folder",
+		"rig.ts:19: skills ~/.claude/skills/x overlaps ~/.claude/skills of the m.skills call at rig.ts:16; give each its own folder",
+		"rig.ts:10: skills ~/.cursor/skills is inside ~/.cursor, which profile lin links into the repo at lin/rig.ts:4, so its skills would be linked in the repo",
+		"rig.ts:16: skills ~/.claude/skills is also linked by profile mac; drop one of them",
+		"rig.ts:18: skills ~/.Config/aqt-rig is ~/.config/aqt-rig, where aqt-rig keeps its own files",
+		"rig.ts:19: skills ~/.claude/skills/x is inside ~/.Claude/skills, which profile mac links into the repo at mac/rig.ts:4, so its skills would be linked in the repo",
 	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -227,11 +233,11 @@ func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
 	root := repo(t)
 	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
 	write(t, root, "rig.yaml", "skills:\n  source: shared/skills\n")
-	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "source: shared/skills is not one of the sync.commit folders") {
+	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "source: shared/skills is not one of the sync.commit folders") {
 		t.Errorf("LoadSkills without agents = %v", err)
 	}
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}})
-	if _, err := config.LoadSkills(root); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
+	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
 		t.Errorf("LoadSkills with an agent = %v", err)
 	}
 }

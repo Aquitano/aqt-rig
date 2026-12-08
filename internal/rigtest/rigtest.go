@@ -24,8 +24,9 @@ import (
 type Config struct {
 	Profiles map[string]Profile
 	Default  map[config.OS]string
-	Skills   *Skills
-	Modules  []Module
+	// Skills makes every profile call m.skills for each agent, after its modules, by the agent's name.
+	Skills  *Skills
+	Modules []Module
 }
 
 // Profile calls the modules it uses by their Dir, each after the modules that one uses, and
@@ -116,10 +117,11 @@ type Skills struct {
 	Requires map[string]string `json:"requires,omitempty"`
 }
 
+// Agent gets the skills in Dir, by default the folder config.SkillFolder gives for its name.
 type Agent struct {
-	Dir     string   `json:"dir,omitempty"`
-	Only    []string `json:"only,omitempty"`
-	Exclude []string `json:"exclude,omitempty"`
+	Dir     string
+	Only    []string
+	Exclude []string
 }
 
 // Write writes rig.ts and the modules into repo, makes this process read what a build of them
@@ -274,8 +276,12 @@ func newBuilder(c Config) (*builder, error) {
 				calls = append(calls, slices.Concat(ordered{{"id", id}, {"at", mc.at}, {"via", sites}}, mc.call[1:]))
 			}
 		}
+		profile := ordered{{"os", p.OS}, {"at", at}, {"calls", calls}}
+		if c.Skills != nil {
+			profile = append(profile, pair{"skills", b.skills(*c.Skills)})
+		}
 		b.entry.add("    }),")
-		profiles = append(profiles, pair{name, ordered{{"os", p.OS}, {"at", at}, {"calls", calls}}})
+		profiles = append(profiles, pair{name, profile})
 	}
 	b.entry.add("  },")
 	def := map[config.OS]string{}
@@ -284,12 +290,31 @@ func newBuilder(c Config) (*builder, error) {
 		b.entry.add("  default: %s,", js(c.Default))
 	}
 	b.result = ordered{{"at", at}, {"profiles", profiles}, {"default", def}}
-	if c.Skills != nil {
-		b.entry.add("  skills: %s,", js(c.Skills))
-		b.result = append(b.result, pair{"skills", c.Skills})
-	}
 	b.entry.add("});")
 	return b, nil
+}
+
+// skills adds the m.skills calls of a profile to its body and returns them as the plan holds them.
+func (b *builder) skills(s Skills) []any {
+	calls := []any{}
+	for _, name := range slices.Sorted(maps.Keys(s.Agents)) {
+		agent := s.Agents[name]
+		dir := cmp.Or(agent.Dir, config.SkillFolder(name))
+		options := ordered{}
+		if len(agent.Only) > 0 {
+			options = append(options, pair{"only", agent.Only})
+		}
+		if len(agent.Exclude) > 0 {
+			options = append(options, pair{"exclude", agent.Exclude})
+		}
+		if len(s.Requires) > 0 {
+			options = append(options, pair{"requires", s.Requires})
+		}
+		source := fmt.Sprintf("      m.skills(%s, %s);", js(dir), js(options))
+		b.entry.add("%s", source)
+		calls = append(calls, ordered{{"at", b.entry.site(source, "m.skills")}, {"via", []string{}}, {"dir", dir}, {"options", options}})
+	}
+	return calls
 }
 
 func (b *builder) module(m Module) {

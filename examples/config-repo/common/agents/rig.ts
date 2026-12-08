@@ -1,4 +1,4 @@
-import type { HomePath, Machine, RepoPath, Secret, SkillAgent, Skills, Var } from "aqt-rig";
+import type { HomePath, Machine, RepoPath, Secret, SkillsOptions, Var } from "aqt-rig";
 
 export type Agent = "claude" | "codex" | "opencode";
 
@@ -16,7 +16,7 @@ export interface McpServer {
 
 export interface AgentOptions {
   /** The shared skills this agent gets: only those only matches, when it is given, and none that exclude matches. */
-  readonly skills?: Pick<SkillAgent, "only" | "exclude">;
+  readonly skills?: Pick<SkillsOptions, "only" | "exclude">;
 }
 
 export interface AgentsOptions {
@@ -24,8 +24,8 @@ export interface AgentsOptions {
   readonly instructions: RepoPath;
   /** The agents to set up, each with its own options. Nothing is linked or written for any other. */
   readonly agents: { readonly [A in Agent]?: AgentOptions };
-  /** Shared skills that no agent gets, on top of each agent's own exclude. */
-  readonly skills?: Pick<SkillAgent, "exclude">;
+  /** Shared skills that no agent gets, on top of each agent's own exclude, and the command a skill needs. */
+  readonly skills?: Pick<SkillsOptions, "exclude" | "requires">;
   /** MCP servers by name, set as one key in each agent's own config file. */
   readonly mcp?: { readonly [name: string]: McpServer };
   /**
@@ -57,19 +57,20 @@ const instructionsFile: { readonly [A in Agent]: HomePath } = {
   opencode: "~/.config/opencode/AGENTS.md",
 };
 
-/** The value for rig({ skills }): the chosen agents, each with the shared exclude and its own skills options. */
-export function skillsFor({ agents, skills: shared = {} }: AgentsOptions): Skills {
-  const entries = Object.entries(agents).map(([agent, options]): [string, SkillAgent] => {
-    const { only, exclude = [] } = options?.skills ?? {};
-    return [agent, { ...(only && { only }), exclude: [...(shared.exclude ?? []), ...exclude] }];
-  });
-  return { agents: Object.fromEntries(entries) };
-}
+const skillsDir: { readonly [A in Agent]: HomePath } = {
+  claude: "~/.claude/skills",
+  codex: "~/.agents/skills",
+  opencode: "~/.config/opencode/skills",
+};
 
-// Skills are not linked here: rig({ skills: skillsFor(options) }) links them, the same for every profile.
-export function agents(m: Machine, { instructions, agents, mcp = {}, gateway = {} }: AgentsOptions) {
+export function agents(m: Machine, { instructions, agents, skills: shared = {}, mcp = {}, gateway = {} }: AgentsOptions) {
   for (const [agent, file] of Object.entries(instructionsFile)) {
     if (agent in agents) m.link(file, instructions);
+  }
+
+  for (const [agent, options] of Object.entries(agents) as [Agent, AgentOptions | undefined][]) {
+    const { only, exclude = [] } = options?.skills ?? {};
+    m.skills(skillsDir[agent], { ...(only && { only }), exclude: [...(shared.exclude ?? []), ...exclude], ...(shared.requires && { requires: shared.requires }) });
   }
 
   // Each agent gets the key in its own config file, so no helper command runs it and Windows works too.

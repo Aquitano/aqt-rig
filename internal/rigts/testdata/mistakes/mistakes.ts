@@ -126,9 +126,14 @@ export const profiles = rig({
   },
   // @ts-expect-error the default for Windows is a Windows profile
   default: { windows: "mac" },
-  // @ts-expect-error a skill that does not exist
-  skills: { requires: { reveiw: "git" } },
 });
+
+export function skills() {
+  // @ts-expect-error a skill that does not exist
+  any.skills("~/.claude/skills", { requires: { reveiw: "git" } });
+  // @ts-expect-error rig() takes no skills
+  rig({ profiles: {}, skills: {} });
+}
 
 export const hooks = plugin({
   name: "hooks",
@@ -187,7 +192,7 @@ export function fine() {
   any.json("~/.x.json", { retries: env.NPM_RETRIES, strict: env.NPM_STRICT });
   any.toml("~/.x.toml", { retries: env.NPM_RETRIES, strict: [env.NPM_STRICT] });
   any.ini("~/.npmrc", { retries: env.NPM_RETRIES, sec: { strict: env.NPM_STRICT } });
-  rig({ profiles: {}, skills: { agents: { codex: { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] } } } });
+  any.skills("~/.agents/skills", { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] });
   // A key whose value is undefined is left out, as JSON.stringify leaves it out.
   const signing = any.os === "mac" ? { user: { email: env.GIT_EMAIL }, gpg: { format: "ssh" } } : { user: { email: env.GIT_EMAIL } };
   any.gitconfig("~/.gitconfig", signing);

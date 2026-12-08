@@ -15,7 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
-// agentsOf names the agents a new repo links skills into, with their folders as written.
+// agentsOf names the folders the lin profile of a new repo links skills into, as written.
 func agentsOf(t *testing.T, dir string) []string {
 	t.Helper()
 	built, err := rigts.Runtime{Home: t.TempDir()}.Evaluate(t.Context(), dir)
@@ -23,13 +23,13 @@ func agentsOf(t *testing.T, dir string) []string {
 		t.Fatal(err)
 	}
 	t.Cleanup(config.UsePlan(dir, built))
-	skills, err := config.LoadSkills(dir)
+	skills, err := config.LoadSkills(dir, "lin")
 	if err != nil {
 		t.Fatalf("skills: %v", err)
 	}
 	var agents []string
 	for _, a := range skills.Agents {
-		agents = append(agents, a.Name+"="+a.Dir)
+		agents = append(agents, a.Dir)
 	}
 	return agents
 }
@@ -54,7 +54,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 		}},
 		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
-			want := []string{"codex=~/.agents/skills", "opencode=~/.config/opencode/skills"}
+			want := []string{"~/.agents/skills", "~/.config/opencode/skills"}
 			if got := agentsOf(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "rig.ts")), "agents: { codex: {}, opencode: {} } }") {
 				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.ts")))
 			}

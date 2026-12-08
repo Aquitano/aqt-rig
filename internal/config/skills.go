@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -13,32 +14,28 @@ import (
 )
 
 const (
-	// DefaultSkillSource is where the shared skills live when the skills block names no source.
+	// DefaultSkillSource is where the shared skills live when rig.yaml names no source.
 	DefaultSkillSource = "common/agents/skills"
 )
 
-// Skills is the config's skills block: where the shared skills are, which agent gets which,
-// and the command each skill needs.
+// Skills are the folders a profile links the shared skills into, and where those skills are.
 type Skills struct {
 	// Source is a slash path from the repo root.
 	Source string
-	// Agents are sorted by name.
-	Agents   []SkillAgent
-	Requires map[string]string
-
-	file       string
-	sourceLine int
+	// Agents are in the order the profile declared them.
+	Agents []SkillAgent
 }
 
-// SkillAgent is one agent that gets the shared skills.
+// SkillAgent is one folder that gets the shared skills, as an m.skills call of a profile declares
+// it.
 type SkillAgent struct {
-	Name string
-	// Dir is the agent's skills folder as written, under ~/.
+	// Dir is the folder as written, under ~/.
 	Dir string
 	// Only and Exclude are glob patterns of skill names.
 	Only, Exclude []string
-
-	line int
+	// Requires maps a skill to the command that must be on the tool path before the folder gets it.
+	Requires map[string]string
+	At       Site
 }
 
 // SkillFolder is the skills folder an agent reads, as written under ~/: the one aqt-rig knows for
@@ -68,9 +65,9 @@ func matchesAny(skill string, patterns []string) bool {
 	})
 }
 
-// LoadSkills reads the skills block. Unlike LoadProfiles it does not fail on a problem of a
-// profile, so a run that holds back still links skills.
-func LoadSkills(repo string) (Skills, error) {
+// LoadSkills reads the m.skills calls of a profile. Unlike LoadProfiles it does not fail on a
+// problem of a profile, so a run that holds back still links skills.
+func LoadSkills(repo, profile string) (Skills, error) {
 	var ignored Errors
 	profiles := readProfiles(repo, tree{repo: repo}, &ignored)
 	var list Errors
@@ -82,46 +79,53 @@ func LoadSkills(repo string) (Skills, error) {
 	if len(list) > 0 {
 		return Skills{}, list.InRepo(repo)
 	}
-	return profiles.Skills, nil
+	named, ok := profiles.Named[profile]
+	switch {
+	case profile == "":
+		return Skills{}, errors.New("no profile is chosen, so no skills are linked")
+	case !ok:
+		return Skills{}, fmt.Errorf("profile %s does not exist, so no skills are linked", profile)
+	}
+	return Skills{Source: profiles.skillSource, Agents: named.Skills}, nil
 }
 
-// readSkills reads the skills block.
-func readSkills(files tree, p problems, node *yaml.Node, rig Rig) (Skills, Errors) {
-	repo := files.repo
+// readSkills reads the m.skills calls of a profile from its node in the plan, sites holding where
+// each was made.
+func readSkills(files tree, node *yaml.Node, sites []Site, rig Rig) ([]SkillAgent, Errors) {
 	var list Errors
-	p.list = &list
-	skills := Skills{Source: rig.SkillSource, Requires: map[string]string{}, file: p.path, sourceLine: rig.skillSourceLine}
-	m := p.mapping(node, "agents", "requires")
-	for _, e := range p.in("agents").pairs(m["agents"]) {
-		ap := p.in("agents").in(e.key)
-		fields := ap.mapping(e.value, "dir", "only", "exclude")
-		agent := SkillAgent{Name: e.key, Dir: SkillFolder(e.key), line: e.keyNode.Line}
-		if dir, ok := ap.in("dir").text(fields["dir"]); ok {
-			if cleaned := path.Clean(dir); !strings.HasPrefix(dir, "~/") || !strings.HasPrefix(cleaned, "~/") || strings.Contains(cleaned, "..") {
-				ap.in("dir").add(fields["dir"], "%s is not in the home folder; write it as ~/...", dir)
-			} else {
-				agent.Dir = dir
+	if node == nil || node.Kind != yaml.SequenceNode || len(node.Content) != len(sites) {
+		return nil, nil
+	}
+	known := files.skillNames(filepath.Join(files.repo, filepath.FromSlash(rig.SkillSource)))
+	var agents []SkillAgent
+	for i, call := range node.Content {
+		at := sites[i]
+		setLine(call, at.Line())
+		cp := problems{path: filepath.Join(files.repo, filepath.FromSlash(at.File())), list: &list}
+		fields := cp.mapping(call, "at", "via", "dir", "options")
+		dir, _ := cp.text(fields["dir"])
+		cp = cp.in("skills " + dir)
+		agent := SkillAgent{Dir: dir, Requires: map[string]string{}, At: at}
+		if cleaned := path.Clean(dir); !strings.HasPrefix(cleaned, "~/") || strings.Contains(cleaned, "..") {
+			cp.add(fields["dir"], "is not in the home folder; write it as ~/...")
+		}
+		options := cp.mapping(fields["options"], "only", "exclude", "requires")
+		agent.Only = patterns(cp.in("only"), options["only"])
+		agent.Exclude = patterns(cp.in("exclude"), options["exclude"])
+		for _, e := range cp.in("requires").pairs(options["requires"]) {
+			command, ok := cp.in("requires").in(e.key).text(e.value)
+			if !ok {
+				continue
 			}
+			if !slices.Contains(known, e.key) {
+				cp.in("requires").add(e.keyNode, "%s is not a skill in %s%s", e.key, rig.SkillSource, Suggest(e.key, known))
+			}
+			agent.Requires[e.key] = command
 		}
-		agent.Only = patterns(ap.in("only"), fields["only"])
-		agent.Exclude = patterns(ap.in("exclude"), fields["exclude"])
-		skills.Agents = append(skills.Agents, agent)
+		agents = append(agents, agent)
 	}
-	slices.SortFunc(skills.Agents, func(a, b SkillAgent) int { return strings.Compare(a.Name, b.Name) })
-	overlappingAgents(p.in("agents"), skills.Agents)
-	checkSource(repo, skills, rig, &list)
-	known := files.skillNames(filepath.Join(repo, filepath.FromSlash(skills.Source)))
-	for _, e := range p.in("requires").pairs(m["requires"]) {
-		command, ok := p.in("requires").in(e.key).text(e.value)
-		if !ok {
-			continue
-		}
-		if !slices.Contains(known, e.key) {
-			p.in("requires").add(e.keyNode, "%s is not a skill in %s%s", e.key, skills.Source, Suggest(e.key, known))
-		}
-		skills.Requires[e.key] = command
-	}
-	return skills, list
+	overlappingAgents(files.repo, agents, &list)
+	return agents, list
 }
 
 // patterns reads a list of glob patterns of skill names, and reports a malformed one.
@@ -152,16 +156,14 @@ func SkillNames(dir string) []string {
 	return names
 }
 
-// checkSkills reports what only the whole config shows: an agent folder that a profile also
-// links, that lies in a folder a profile links, or that touches aqt-rig's own folders, as that
-// profile's OS compares targets.
-func checkSkills(skills Skills, plans map[string]Plan, list *Errors) {
-	p := problems{path: skills.file, prefix: "skills: ", list: list}
-	for _, agent := range skills.Agents {
-		for _, name := range slices.Sorted(maps.Keys(plans)) {
+// checkSkills reports what only the whole config shows: a skills folder of a profile that the
+// profile also links, that lies in a folder it links, or that touches aqt-rig's own folders, as the
+// profile's OS compares targets. A module that several profiles call reports a problem once.
+func checkSkills(repo string, profiles map[string]Profile, plans map[string]Plan, list *Errors) {
+	for _, name := range slices.Sorted(maps.Keys(plans)) {
+		for _, agent := range profiles[name].Skills {
 			if problem := agentFolderProblem(agent, plans[name]); problem != "" {
-				p.at(agent.line, "agents: %s: %s %s", agent.Name, agent.Dir, problem)
-				break
+				at(repo, list, agent.At, "skills %s %s", agent.Dir, problem)
 			}
 		}
 	}
@@ -184,25 +186,25 @@ func agentFolderProblem(agent SkillAgent, plan Plan) string {
 }
 
 // checkSource reports a source that is not one of the sync.commit folders, where sync looks for
-// skills, when agents link from it or rig.yaml sets it.
-func checkSource(repo string, skills Skills, rig Rig, list *Errors) {
-	if len(skills.Agents) == 0 && rig.skillSourceLine == 0 {
+// skills, when a profile links from it or rig.yaml sets it.
+func checkSource(repo string, rig Rig, linked bool, list *Errors) {
+	if !linked && rig.skillSourceLine == 0 {
 		return
 	}
-	isCommitFolder := slices.ContainsFunc(rig.Sync.Commit, func(c string) bool { return skills.Source == strings.TrimSuffix(path.Clean(c), "/") })
+	isCommitFolder := slices.ContainsFunc(rig.Sync.Commit, func(c string) bool { return rig.SkillSource == strings.TrimSuffix(path.Clean(c), "/") })
 	if !isCommitFolder {
 		at := problems{path: filepath.Join(repo, rigFile), prefix: "skills: ", list: list}
-		at.at(rig.skillSourceLine, "source: %s is not one of the sync.commit folders (%s), where sync looks for skills", skills.Source, strings.Join(rig.Sync.Commit, ", "))
+		at.at(rig.skillSourceLine, "source: %s is not one of the sync.commit folders (%s), where sync looks for skills", rig.SkillSource, strings.Join(rig.Sync.Commit, ", "))
 	}
 }
 
-// overlappingAgents reports two agents whose folders are the same or one inside the other, which
-// would link and remove each other's skills.
-func overlappingAgents(p problems, agents []SkillAgent) {
+// overlappingAgents reports two skills folders of a profile that are the same or one inside the
+// other, which would link and remove each other's skills.
+func overlappingAgents(repo string, agents []SkillAgent, list *Errors) {
 	for i, a := range agents {
 		for _, b := range agents[i+1:] {
 			if overlap(a.Dir, b.Dir) {
-				p.at(b.line, "%s: %s overlaps %s of agent %s; give each agent a folder of its own", b.Name, b.Dir, a.Dir, a.Name)
+				at(repo, list, b.At, "skills %s overlaps %s of the m.skills call at %s; give each its own folder", b.Dir, a.Dir, a.At.Short())
 			}
 		}
 	}

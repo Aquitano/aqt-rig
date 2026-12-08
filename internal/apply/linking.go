@@ -19,7 +19,7 @@ import (
 // skillPlan decides which skill goes to which agent and removes the links of skills an agent
 // no longer gets. It is nil when the plan cannot be read.
 func (r *run) skillPlan() *skills.Plan {
-	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Getenv)
+	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Profile, r.env.Getenv)
 	if err != nil {
 		r.print(Fail, "skills", err.Error())
 		r.fail("skills")
@@ -60,7 +60,7 @@ func (r *run) planLinks(wants []links.Want, recorded []state.Link) []links.Entry
 // skillWants are the skill links as they stand before the calls run, for the one question
 // about what is in the way. Which skill an agent gets is decided again after the calls.
 func (r *run) skillWants() []links.Want {
-	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Getenv)
+	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Profile, r.env.Getenv)
 	if err != nil {
 		return nil
 	}
