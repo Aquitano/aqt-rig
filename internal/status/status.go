@@ -91,6 +91,10 @@ type Machine struct {
 	OS            config.OS            `json:"os"`
 	// AqtRigVersion is what aqt-rig --version prints.
 	AqtRigVersion string `json:"aqt_rig_version"`
+	// AqtRigPin is the release this machine has to run: the one the last sync held for while it
+	// holds, else the one the checkout's rig.yaml pins, and empty when it pins none.
+	AqtRigPin        config.Pin        `json:"aqt_rig_pin"`
+	AqtRigPinVerdict config.PinVerdict `json:"aqt_rig_pin_verdict"`
 }
 
 type Repo struct {
@@ -349,19 +353,26 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		return Status{}, err
 	}
 	rig, rigErr := config.LoadRig(env.Repo)
+	pin := PinCheck(st.Sync, rig, env.Version)
 	if rigErr != nil {
 		rig = config.DefaultRig()
 	}
 	s := Status{
 		SchemaVersion: SchemaVersion,
-		Machine:       Machine{Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS, AqtRigVersion: env.Version},
-		Sync:          SyncOf(st.Sync, rig, env.Repo),
-		Apply:         ApplyOf(st.Apply, env.Repo),
-		Upgrade:       collectUpgrade(env.Upgrades),
-		Timer:         TimerOf(ctx, env.Scheduler),
-		Report:        collectReport(st.Report),
-		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
-		Logs:          Logs{Sync: SyncLog(store)},
+		Machine: Machine{
+			Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS,
+			AqtRigVersion: env.Version, AqtRigPin: pin.Want, AqtRigPinVerdict: pin.Verdict,
+		},
+		Sync:       SyncOf(st.Sync, rig, env.Repo),
+		Apply:      ApplyOf(st.Apply, env.Repo),
+		Upgrade:    collectUpgrade(env.Upgrades),
+		Timer:      TimerOf(ctx, env.Scheduler),
+		Report:     collectReport(st.Report),
+		Extensions: collectExtensions(st.Extensions, env.ExtensionsOff),
+		Logs:       Logs{Sync: SyncLog(store)},
+	}
+	if heldForPin(s.Sync) && pin.Verdict == config.PinMatches {
+		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}
 	repo := git.Repo{Dir: env.Repo}
 	s.Repo = collectRepo(ctx, repo, rig)

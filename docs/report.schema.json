@@ -355,6 +355,7 @@
     "FindingCode": {
       "enum": [
         "sync-stopped",
+        "rig-version-held",
         "apply-failed",
         "repo-unreadable",
         "skills-unreadable",
@@ -439,6 +440,12 @@
     },
     "Machine": {
       "properties": {
+        "aqt_rig_pin": {
+          "type": "string"
+        },
+        "aqt_rig_pin_verdict": {
+          "$ref": "#/$defs/PinVerdict"
+        },
         "aqt_rig_version": {
           "type": "string"
         },
@@ -464,7 +471,9 @@
         "profile",
         "profile_source",
         "os",
-        "aqt_rig_version"
+        "aqt_rig_version",
+        "aqt_rig_pin",
+        "aqt_rig_pin_verdict"
       ],
       "type": "object"
     },
@@ -523,6 +532,15 @@
         "linux",
         "mac",
         "windows"
+      ],
+      "type": "string"
+    },
+    "PinVerdict": {
+      "enum": [
+        "unpinned",
+        "matches",
+        "mismatch",
+        "dev"
       ],
       "type": "string"
     },

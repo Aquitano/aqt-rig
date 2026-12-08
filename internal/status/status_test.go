@@ -108,7 +108,7 @@ func TestTheJSONSchemaKeepsItsKeys(t *testing.T) {
 		"health", "health.verdict", "health.findings", "health.findings.severity", "health.findings.code", "health.findings.message",
 		"files", "files.differ", "files.differ.difference", "files.differ.name", "files.differ.path", "files.error",
 		"logs", "logs.sync",
-		"machine", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",
+		"machine", "machine.aqt_rig_pin", "machine.aqt_rig_pin_verdict", "machine.aqt_rig_version", "machine.id", "machine.name", "machine.os", "machine.profile", "machine.profile_source",
 		"report", "report.at", "report.error",
 		"repo", "repo.behind", "repo.branch", "repo.error", "repo.head", "repo.local_only", "repo.path", "repo.unpushed", "repo.unpushed_own_skills_only", "repo.upstream",
 		"schema_version",
