@@ -15,7 +15,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>] [--agents claude,codex,opencode] [--pre-push=false] [--workflow] [--yes]
+aqt-rig new [<dir>] [--agents claude,codex,opencode] [--pre-push=false] [--workflow] [--skill local|global|none] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer] [--install-tools ask|auto|never]
              [--id ID] [--report-url URL] [--report-token-file PATH]
 aqt-rig tools [--install-tools ask|auto|never]
@@ -30,6 +30,8 @@ aqt-rig profiles
 aqt-rig why <path>
 aqt-rig pin [<version>] [--dry-run]
 aqt-rig eject <module>
+aqt-rig skill install [--global | --local]
+aqt-rig skill print
 ```
 
 Global: `--help`, `--version`, `--repo PATH` (also `AQT_RIG_REPO`), `--home PATH` (also `AQT_RIG_HOME`), `--no-color`, `--json` (see JSON output). A `--repo` or `--home` whose value is empty or starts with `-` is wrong usage, refused before anything else, `--help` and `--version` included, since the parser takes the argument after the flag as its value even when it is another flag, as in `apply --home --dry-run`. A folder whose name starts with `-` is given as `./-x`.
@@ -66,6 +68,8 @@ With `--json`, standard output holds exactly one JSON document, indented by two 
   - `new` and `init`: `repo`, `branch`, and for `init` the `profile` it applied and the machine's `id`, when it has one.
   - `profiles`: see `aqt-rig profiles`.
   - `pin`: `pin`, the release it wrote into `rig.yaml` or would write in a dry run, and `changed`, whether that changes the file.
+  - `skill install`: `scope` (`global` or `local`), `version`, `repo` when `local`, and `targets`, each with `path` and `outcome` (`installed`, `updated`, `unchanged` or `foreign`).
+  - `skill print`: `text`, the embedded `SKILL.md`, as one string.
   - `--version` and `--help`: `text`, what was printed, as one string.
 - `error` is there only when the command failed with an error, and holds the message standard error shows. A command that failed in its lines has none.
 - Wrong usage prints the usage error on standard error and an envelope with `exit_code` 2 and `error`, also when the parser stopped before it read `--json`. After wrong usage, an envelope is printed when any argument before `--` is `--json`, or is `--json=` with a value Go's `strconv.ParseBool` reads as true, such as `--json=1`. Nothing parses the arguments again, so `apply --home --json` also gets one.
@@ -575,6 +579,7 @@ It asks these questions at a terminal, in this order, each one only when its fla
 | Which coding agents get the instructions and the shared skills | `--agents claude,codex,opencode` | `claude,codex` | always |
 | A pre-push hook that refuses a push whose rig.ts does not build | `--pre-push=true\|false` | `true` | always |
 | A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
+| Where to install the aqt-rig agent skill | `--skill local\|global\|none` | `local` | always |
 
 Without a terminal no question is asked and the flags and defaults decide; `--yes` does the same at a terminal. The form is drawn with `huh`, which draws its menu even when standard input is not a terminal, so `new` checks for a terminal itself, as every other question does.
 
@@ -586,6 +591,7 @@ What each answer writes:
 - The pre-push hook is `hooks: {pre-push: true}` in `rig.yaml`, which the example has; `false` writes `pre-push: false`.
 - A release of `aqt-rig` pins itself: `rig.yaml` gets `rig: "<version>"` at its end, as `aqt-rig pin` writes it (see The pinned release). A dev build pins nothing, and the example in this repository pins nothing either.
 - The workflow is `.github/workflows/aqt-rig.yml`, which runs on every push and pull request on `ubuntu-latest`. It downloads the release of the aqt-rig that ran `new`, `aqt-rig_<version>_linux_amd64.tar.gz` from the GitHub release `v<version>`, checks it against the release's `checksums.txt`, and, with `AQT_RIG_REPO` naming the checkout, runs `aqt-rig tools --install-tools auto`, `aqt-rig validate` and `mise exec -- tsc --noEmit` after `jdx/mise-action` installed the repo's `mise.toml`. `tools` downloads the Varlock this aqt-rig pins, so `validate` checks the values, a sensitive one outside a file's content included, and Varlock writes the types `tsc` checks. Without it both would pass a secret in a step's `env`. Both actions are pinned to full commit SHAs, with the release tag in a comment, as this repo's own workflows pin them. A rig.ts that does not parse or throws fails `validate`, and so the job. `validate` comes before `tsc`, since it writes `.rig/aqt-rig.ts` and the source types for `tsc`. A build that is not a release, such as `dev` or a version with a suffix, has no release to download, so `new` does not offer the workflow and refuses `--workflow`.
+- The skill choice defaults to `local`, which writes the embedded `aqt-rig` agent skill into `common/agents/skills/aqt-rig/SKILL.md` in the new repo so sync and apply carry it to every machine. `global` installs it into `~/.claude/skills/aqt-rig` and `~/.agents/skills/aqt-rig` after writing the repo. `none` installs no skill.
 
 It ends with the commands to type next, which work from any folder: `aqt-rig apply --dry-run --repo <dir>`, which shows what would change on this machine, and `aqt-rig init --repo <dir>`, which sets the machine up, remembers the repo and turns the timer on. When `--home` or `$AQT_RIG_HOME` chose the home, both add `--home <home>`, so they reach that home from the same shell, and when it is not the user's own, `init` on Linux adds `--no-timer` (see `aqt-rig timer on|off`). The commands are for PowerShell on Windows, which a line under them says, and for POSIX sh elsewhere. A path with anything but ASCII letters, digits and `-_./:` (and backslash on Windows) is printed in single quotes. Inside them, sh gets each `'` as `'\''`, and PowerShell gets each of `'`, `’`, `‘`, `‚` and `‛` doubled, since it ends a single-quoted string at any of them. So `$`, `[`, spaces and quotes reach the command as written. A path with a line break cannot be copied that way, since the output indents the line after it, so `new` then prints no command and says to type them by hand. A last line says the first commit is the owner's and a remote is optional.
 
@@ -917,6 +923,16 @@ Copies a module of the library built into aqt-rig, such as `agents`, into the re
 - A place that still names the module after the rewrite, such as a string that is data or a computed `import()`, is left as it is and listed as `file:line`; eject then exits 3, since only a person can tell whether it is an import.
 - It prints each file it wrote or changed, and with `--json` lists them as `module`, `files` and `untouched`. It commits nothing.
 - From then on the repo runs its own copy, and a call it makes names the copy's line. `validate` says in one line on standard error when the module built into this aqt-rig differs from the one the copy came from, which it reads from the digest in the header of `lib/<module>/index.ts`.
+
+## `aqt-rig skill`
+
+The binary embeds `skills/aqt-rig/SKILL.md`, so the skill matches the installed release.
+
+- `aqt-rig skill install --global` writes the skill into `~/.claude/skills/aqt-rig` and `~/.agents/skills/aqt-rig`, the folders Claude, Codex and OpenCode read. It needs no config repo.
+- `aqt-rig skill install --local` writes the skill into `<skills.source>/aqt-rig` in the config repo (default `common/agents/skills/aqt-rig`), so sync and apply carry it to every machine like any own skill.
+- Without `--global` or `--local`, `skill install` asks at a terminal and refuses as wrong usage without one, or with `--json`. Passing both flags is wrong usage.
+- `skill install` marks the `SKILL.md` it writes with an HTML comment after the frontmatter that carries the release version, or `dev`. Re-running updates a copy with this marker whenever the version or text differs, and says so. An existing `aqt-rig` folder, file or link that `aqt-rig` did not write stays untouched, with a warning line.
+- `aqt-rig skill print` writes the embedded `SKILL.md` to standard output, or into `result.text` with `--json`, for agents that read it without installing.
 
 ## `aqt-rig upgrade`
 
