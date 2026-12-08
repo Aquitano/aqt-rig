@@ -73,6 +73,9 @@ func TestEjectRewritesOnlyImportsAndNamesWhatItLeft(t *testing.T) {
 export { opencode } from 'aqt-rig/agents/adapters/opencode';
 const lazy = import("aqt-rig/agents/adapters/codex");
 const name = "aqt-rig/agents";
+const text = 'import "aqt-rig/agents"';
+import"aqt-rig/agents/adapters/claude";
+import { type Adapter } from "aqt-rig/agents";
 const later = import(`+"`aqt-rig/agents`"+`);
 `)
 	done, err := rigts.Eject(t.Context(), root, "agents", "1.2.3")
@@ -83,13 +86,16 @@ const later = import(`+"`aqt-rig/agents`"+`);
 export { opencode } from '../lib/agents/adapters/opencode.ts';
 const lazy = import("../lib/agents/adapters/codex.ts");
 const name = "aqt-rig/agents";
-const later = import(` + "`aqt-rig/agents`" + `);
+const text = 'import "aqt-rig/agents"';
+import"../lib/agents/adapters/claude.ts";
+import { type Adapter } from "../lib/agents/index.ts";
+const later = import(` + "`../lib/agents/index.ts`" + `);
 `
 	if got, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); string(got) != want {
 		t.Errorf("modules/agents.ts:\n%s\nwant:\n%s", got, want)
 	}
 	if !slices.Equal(done.Untouched, []string{"modules/agents.ts:4", "modules/agents.ts:5"}) {
-		t.Errorf("untouched %v, want the data string and the template literal", done.Untouched)
+		t.Errorf("untouched %v, want the two strings that only hold the name", done.Untouched)
 	}
 }
 

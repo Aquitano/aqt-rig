@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/evanw/esbuild/pkg/api"
 )
 
 // EjectFolder is where eject copies a module of the library into the repo.
@@ -77,8 +79,6 @@ func importRewrites(ctx context.Context, root *os.Root, repo, module string) (ma
 	if err != nil {
 		return nil, nil, fmt.Errorf("list the files of the repo: %w", err)
 	}
-	name := regexp.QuoteMeta(helperName + "/" + module)
-	specifier := regexp.MustCompile(`(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)("` + name + `(/[^"\s]*)?"|'` + name + `(/[^'\s]*)?')`)
 	rewrites := map[string]rewrite{}
 	var untouched []string
 	for _, file := range files {
@@ -90,19 +90,10 @@ func importRewrites(ctx context.Context, root *os.Root, repo, module string) (ma
 		if err != nil {
 			return nil, nil, err
 		}
-		rewritten := specifier.ReplaceAllStringFunc(string(data), func(match string) string {
-			at := strings.IndexAny(match, `"'`)
-			quoted := match[at:]
-			target, ok := libModule(strings.TrimPrefix(quoted[1:len(quoted)-1], helperName+"/"))
-			rel, err := filepath.Rel(path.Dir(file), path.Join(EjectFolder, target))
-			if !ok || err != nil {
-				return match
-			}
-			if rel = filepath.ToSlash(rel); !strings.HasPrefix(rel, ".") {
-				rel = "./" + rel
-			}
-			return match[:at] + quoted[:1] + rel + quoted[:1]
-		})
+		rewritten, err := pointSpecifiers(file, string(data), module)
+		if err != nil {
+			return nil, nil, err
+		}
 		for i, line := range strings.Split(rewritten, "\n") {
 			if strings.Contains(line, helperName+"/"+module) {
 				untouched = append(untouched, fmt.Sprintf("%s:%d", file, i+1))
@@ -121,6 +112,81 @@ func importRewrites(ctx context.Context, root *os.Root, repo, module string) (ma
 		rewrites[file] = rewrite{[]byte(rewritten), info.Mode().Perm()}
 	}
 	return rewrites, untouched, nil
+}
+
+// pointSpecifiers rewrites each module specifier of aqt-rig/<module> in the code of file to the
+// relative path of its copy in lib/<module>. esbuild finds the specifiers by the syntax of the
+// file, as a build reads it, so a string that only holds the name stays. It reports a path once
+// per kind of import, so the scan runs again until a pass changes nothing.
+func pointSpecifiers(file, text, module string) (string, error) {
+	loader := api.LoaderTS
+	if ext := path.Ext(file); ext == ".js" || ext == ".mjs" {
+		loader = api.LoaderJS
+	}
+	for {
+		found, err := specifiers(file, text, helperName+"/"+module, loader)
+		if err != nil {
+			return "", err
+		}
+		pointed := text
+		for i := len(found) - 1; i >= 0; i-- {
+			start, end := found[i][0], found[i][1]
+			quoted := pointed[start:end]
+			target, ok := libModule(strings.TrimPrefix(quoted[1:len(quoted)-1], helperName+"/"))
+			rel, err := filepath.Rel(path.Dir(file), path.Join(EjectFolder, target))
+			if !ok || err != nil {
+				continue
+			}
+			if rel = filepath.ToSlash(rel); !strings.HasPrefix(rel, ".") {
+				rel = "./" + rel
+			}
+			pointed = pointed[:start] + quoted[:1] + rel + quoted[:1] + pointed[end:]
+		}
+		if pointed == text {
+			return text, nil
+		}
+		text = pointed
+	}
+}
+
+// specifiers gives the byte range, quotes included, of each module specifier in text that names
+// name or a path below it, in the order of the text.
+func specifiers(file, text, name string, loader api.Loader) ([][2]int, error) {
+	result := api.Build(api.BuildOptions{
+		Stdin:       &api.StdinOptions{Contents: text, Sourcefile: file, Loader: loader},
+		Bundle:      true,
+		LogLevel:    api.LogLevelSilent,
+		TsconfigRaw: `{"compilerOptions": {"verbatimModuleSyntax": true}}`,
+		Plugins: []api.Plugin{{Name: "eject", Setup: func(build api.PluginBuild) {
+			build.OnResolve(api.OnResolveOptions{Filter: ".*"}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
+				found := api.OnResolveResult{Path: args.Path, External: true}
+				if args.Path == name || strings.HasPrefix(args.Path, name+"/") {
+					found.Warnings = []api.Message{{Text: args.Path}}
+				}
+				return found, nil
+			})
+		}}},
+	})
+	if len(result.Errors) > 0 {
+		return nil, fmt.Errorf("%s: %s", file, result.Errors[0].Text)
+	}
+	lineStarts := []int{0}
+	for i, c := range text {
+		if c == '\n' {
+			lineStarts = append(lineStarts, i+1)
+		}
+	}
+	var found [][2]int
+	for _, warning := range result.Warnings {
+		at := warning.Location
+		if at == nil || at.Line < 1 || at.Line > len(lineStarts) {
+			continue
+		}
+		start := lineStarts[at.Line-1] + at.Column
+		found = append(found, [2]int{start, start + at.Length})
+	}
+	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })
+	return found, nil
 }
 
 // rewrite is the new text of a file and the mode it keeps.
