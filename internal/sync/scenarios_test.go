@@ -672,7 +672,7 @@ func Test_s40_first_apply_keeps_app_keys(t *testing.T) {
 	}
 	before := mac.readHome("tool.json")
 	mac.apply()
-	if mac.readHome("tool.json") != before || !mac.printed("tool.json: in step") {
+	if mac.readHome("tool.json") != before || !mac.printed("tool.json: up to date") {
 		t.Errorf("a second apply changes nothing:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }
@@ -723,7 +723,7 @@ func Test_s43_removed_line(t *testing.T) {
 		t.Errorf("a leaf the profile no longer sets is given back while it is as aqt-rig wrote it: removed, since nothing was there: %s", pc.readHome("settings.json"))
 	}
 	mac.sync()
-	if mac.setting("theme") != "light" || !mac.printed("settings.json: in step; kept theme, changed since aqt-rig wrote it") {
+	if mac.setting("theme") != "light" || !mac.printed("settings.json: up to date; kept theme, changed since aqt-rig wrote it") {
 		t.Errorf("one the app changed since is kept and reported, and is the app's from then on: %s\n%s", mac.readHome("settings.json"), strings.Join(mac.lines, "\n"))
 	}
 	mac.apply()
