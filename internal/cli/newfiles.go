@@ -64,7 +64,8 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 
 // The parts of the examples that the options replace, as the examples write them.
 const (
-	defaultCoding = "agents: { claude: {}, codex: {} }"
+	defaultCoding = "for: { claude: {}, codex: {} }"
+	codingModule  = "modules/agents.ts"
 	workflowFile  = ".github/workflows/aqt-rig.yml"
 )
 
@@ -75,7 +76,7 @@ func (o newOptions) adjust(build string) error {
 			return err
 		}
 	}
-	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultCoding, o.codingTS()); err != nil {
+	if err := replaceIn(filepath.Join(build, filepath.FromSlash(codingModule)), defaultCoding, o.codingTS()); err != nil {
 		return err
 	}
 	if o.release != "" {
@@ -93,7 +94,7 @@ func (o newOptions) adjust(build string) error {
 	return os.WriteFile(path, []byte(o.workflowYAML()), 0o600)
 }
 
-// codingTS is the agents of the example's coding options: the chosen ones, in the order new offers them.
+// codingTS is the agents the example's agents() call sets up: the chosen ones, in the order new offers them.
 func (o newOptions) codingTS() string {
 	var entries []string
 	for _, name := range agentChoices {
@@ -102,9 +103,9 @@ func (o newOptions) codingTS() string {
 		}
 	}
 	if len(entries) == 0 {
-		return "agents: {}"
+		return "for: {}"
 	}
-	return "agents: { " + strings.Join(entries, ", ") + " }"
+	return "for: { " + strings.Join(entries, ", ") + " }"
 }
 
 // workflowYAML is a GitHub Actions workflow that checks the config with this aqt-rig's release,

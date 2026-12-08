@@ -586,7 +586,7 @@ func TestApplyUsesAnEditOfRigTSWithoutABuild(t *testing.T) {
 	f.expect(0, "new", dir)
 	f.writeIn(dir, "base/inputrc", "set editing-mode vi\n")
 	editorconfig := `m.link("~/.editorconfig", "base/editorconfig");`
-	f.writeIn(dir, "base/rig.ts", strings.Replace(mustRead(t, filepath.Join(dir, "base", "rig.ts")), editorconfig, editorconfig+`
+	f.writeIn(dir, "modules/base.ts", strings.Replace(mustRead(t, filepath.Join(dir, "modules", "base.ts")), editorconfig, editorconfig+`
   m.link("~/.inputrc", "base/inputrc");`, 1))
 	if out := f.expect(0, "--repo", dir, "apply", "--dry-run"); !strings.Contains(out, "~/.inputrc: would be created") {
 		t.Errorf("the dry run did not plan from rig.ts:\n%s", out)
@@ -615,7 +615,7 @@ func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 	f.expect(0, "new", dir)
 	f.expect(0, "--repo", dir, "validate")
 
-	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
+	f.writeIn(dir, "modules/base.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "modules", "base.ts")))
 	out := f.expect(0, "--repo", dir, "init", "--no-timer")
 	if !strings.Contains(out, "this machine is set up") {
 		t.Errorf("init:\n%s", out)
@@ -697,7 +697,7 @@ func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir)
-	f.writeIn(dir, "base/rig.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "base", "rig.ts")))
+	f.writeIn(dir, "modules/base.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "modules", "base.ts")))
 	helper := filepath.Join(dir, ".rig", "aqt-rig.ts")
 	if err := os.Remove(helper); err != nil {
 		t.Fatal(err)
