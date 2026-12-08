@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -366,5 +367,21 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 			h.Findings[0].Severity != test.severity || string(h.Verdict) != string(test.severity) {
 			t.Errorf("%s: %+v", test.code, h)
 		}
+	}
+}
+
+func TestASkillChangeSavedBeforeSchema7IsNamedByItsFolder(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	last := &state.ApplyResult{Repo: repo, Changes: state.Changes{Skills: []state.SkillChange{
+		{Action: state.SkillLinked, Agent: "claude", Skill: "alpha", Path: filepath.Join(home, ".claude", "skills", "alpha")},
+		{Action: state.SkillLinked, Agent: "~/.agents/skills", Skill: "alpha", Path: filepath.Join(home, ".agents", "skills", "alpha")},
+		{Action: state.SkillUnlinked, Skill: "beta", Path: filepath.Join(home, "old", "beta")},
+	}}}
+	var got []string
+	for _, change := range status.ApplyOf(last, repo, home).Changes.Skills {
+		got = append(got, change.Agent)
+	}
+	if want := []string{"~/.claude/skills", "~/.agents/skills", ""}; !slices.Equal(got, want) {
+		t.Errorf("agents %q, want %q", got, want)
 	}
 }
