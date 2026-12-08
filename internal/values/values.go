@@ -64,13 +64,6 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	if loaded.Unread != nil {
 		m.Problems = append(m.Problems, loaded.Unread.Error())
 	}
-	unguarded, err := Unguarded(ctx, tools.Repo, plan.Profile)
-	if err != nil {
-		return Machine{}, err
-	}
-	for _, file := range unguarded {
-		m.Problems = append(m.Problems, UnguardedProblem(file))
-	}
 	for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
 		m.take(name, loaded.Items[name], used)
 	}
@@ -83,10 +76,31 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	return m, nil
 }
 
-// Unguarded are the files of this machine's own values for profile, .env.local and
-// .env.<profile>.local, that are on disk and that git does not ignore, so that a commit could take
-// them to the remote. Outside a git checkout there are none.
-func Unguarded(ctx context.Context, repo, profile string) ([]string, error) {
+// Unguarded is a file of this machine's own values that git does not ignore, so that a commit
+// could take it to the remote, or already did when git tracks it.
+type Unguarded struct {
+	File    string
+	Tracked bool
+}
+
+// Problem says what to do about the file: add the rule that ignores it, and take a tracked one out
+// of the index, which keeps the file on this machine.
+func (u Unguarded) Problem() string {
+	rule := ".env.*.local"
+	if strings.EqualFold(u.File, Local) {
+		rule = Local
+	}
+	if u.Tracked {
+		return u.File + " holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached " + u.File + ", which keeps the file here, and add " + rule + " to .gitignore"
+	}
+	return u.File + " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add " + rule + " to .gitignore"
+}
+
+// FindUnguarded finds the files of this machine's own values for profile, .env.local and
+// .env.<profile>.local, that are on disk and that git does not ignore. Each is named as the disk
+// spells it, since on a filesystem that ignores case git may track it under that spelling only.
+// Outside a git checkout there are none.
+func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, error) {
 	if !git.InWorkTree(ctx, repo) {
 		return nil, nil
 	}
@@ -97,20 +111,45 @@ func Unguarded(ctx context.Context, repo, profile string) ([]string, error) {
 	}
 	var present []string
 	for _, file := range files {
-		if _, err := stdos.Lstat(filepath.Join(repo, file)); err == nil {
-			present = append(present, file)
+		if spelled, ok := onDisk(repo, file); ok {
+			present = append(present, spelled)
 		}
 	}
-	return git.Repo{Dir: repo}.NotIgnored(ctx, present)
+	r := git.Repo{Dir: repo}
+	exposed, err := r.NotIgnored(ctx, present)
+	if err != nil {
+		return nil, err
+	}
+	found := make([]Unguarded, len(exposed))
+	for i, file := range exposed {
+		tracked, err := r.InIndex(ctx, file)
+		if err != nil {
+			return nil, err
+		}
+		found[i] = Unguarded{File: file, Tracked: tracked}
+	}
+	return found, nil
 }
 
-// UnguardedProblem says that git does not ignore file and names the rule that makes it.
-func UnguardedProblem(file string) string {
-	rule := ".env.*.local"
-	if file == Local {
-		rule = Local
+// onDisk is the name of the entry of repo that file opens, as the folder spells it.
+func onDisk(repo, file string) (string, bool) {
+	info, err := stdos.Lstat(filepath.Join(repo, file))
+	if err != nil {
+		return "", false
 	}
-	return file + " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add " + rule + " to .gitignore"
+	entries, err := stdos.ReadDir(repo)
+	if err != nil {
+		return file, true
+	}
+	for _, entry := range entries {
+		if !strings.EqualFold(entry.Name(), file) {
+			continue
+		}
+		if other, err := entry.Info(); err == nil && stdos.SameFile(info, other) {
+			return entry.Name(), true
+		}
+	}
+	return file, true
 }
 
 // Names are the names of .env.schema the plan's calls use, as vars or as secrets.
@@ -191,9 +230,8 @@ func (m Machine) Hidden() []string {
 
 // Hint says how to get the missing values a template waits for.
 func (m Machine) Hint(missing []string) string {
-	inLocal := slices.ContainsFunc(missing, func(name string) bool {
-		return m.loaded.Items[name].Invalid() || slices.Contains(m.local, name)
-	})
+	invalid := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].Invalid() })
+	inLocal := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.local, name) })
 	undeclared := slices.ContainsFunc(missing, func(name string) bool {
 		_, declared := m.loaded.Items[name]
 		return !declared
@@ -205,6 +243,8 @@ func (m Machine) Hint(missing []string) string {
 		return "see the values warning"
 	case undeclared:
 		return "declare them in " + secrets.Schema
+	case invalid:
+		return "see the values warning, then fix them where aqt-rig validate names the file and line that set them"
 	case inLocal:
 		return "see the values warning, then fix them in " + Local
 	}

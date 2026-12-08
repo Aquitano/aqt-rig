@@ -201,8 +201,12 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"NPM_AUTH_TOKEN"}) {
 		t.Errorf("asked for %v; an invalid value and a name .env.local sets are never asked for", got)
 	}
-	if hint := m.Hint([]string{"GIT_EMAIL", "TIMEOUT_MS"}); !strings.Contains(hint, "fix them in .env.local") {
-		t.Errorf("hint %q", hint)
+	// An invalid value may come from a profile's file that wins over .env.local, which validate names.
+	if hint := m.Hint([]string{"GIT_EMAIL", "TIMEOUT_MS"}); !strings.Contains(hint, "where aqt-rig validate names the file and line") {
+		t.Errorf("hint for an invalid value %q", hint)
+	}
+	if hint := m.Hint([]string{"GIT_EMAIL"}); !strings.Contains(hint, "fix them in .env.local") {
+		t.Errorf("hint for a value .env.local leaves empty %q", hint)
 	}
 }
 

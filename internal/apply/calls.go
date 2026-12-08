@@ -390,6 +390,13 @@ func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
 // Varlock it installs, is read by the next run.
 func (r *run) readValues() error {
 	r.known = config.Known{Facts: r.facts}
+	unguarded, err := values.FindUnguarded(r.ctx, r.env.Repo, r.plan.Profile)
+	if err != nil {
+		return err
+	}
+	for _, u := range unguarded {
+		r.print(Warn, "values", u.Problem())
+	}
 	if len(values.Names(r.plan)) == 0 {
 		return nil
 	}
