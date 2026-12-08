@@ -3,6 +3,7 @@ package rigts
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"embed"
 	"errors"
 	"fmt"
@@ -88,10 +89,18 @@ func WriteLib(repo, version string) error {
 	if err != nil {
 		return err
 	}
-	err = walkLib("", func(file string, data []byte) error {
-		module, _, _ := strings.Cut(file, "/")
-		return writeInRoot(root, file, []byte(fmt.Sprintf(libHeader, version, module)+string(data)))
+	err = walkLib("", func(file string, _ []byte) error {
+		if linked := linkOnPath(root, file); linked != "" {
+			return fmt.Errorf("%s/%s is a link, and aqt-rig writes %s only into folders of its own", LibFolder, linked, LibFolder)
+		}
+		return nil
 	})
+	if err == nil {
+		err = walkLib("", func(file string, data []byte) error {
+			module, _, _ := strings.Cut(file, "/")
+			return writeInRoot(root, file, []byte(fmt.Sprintf(libHeader, version, module)+string(data)), 0o600)
+		})
+	}
 	if err != nil {
 		return errors.Join(err, root.Close())
 	}
@@ -107,24 +116,40 @@ func WriteLib(repo, version string) error {
 	return errors.Join(err, root.Close())
 }
 
-// writeInRoot writes data to the slash path name below root when its bytes differ, through a
-// temporary file it renames into place. root follows no link out of its folder, so neither does
-// the write.
-func writeInRoot(root *os.Root, name string, data []byte) error {
+// writeInRoot writes data with perm to the slash path name below root when its bytes differ,
+// through a temporary file of its own that it renames into place. root follows no link out of its
+// folder, so neither does the write.
+func writeInRoot(root *os.Root, name string, data []byte, perm fs.FileMode) error {
 	if old, err := root.ReadFile(name); err == nil && bytes.Equal(old, data) {
 		return nil
 	}
 	if err := root.MkdirAll(path.Dir(name), 0o750); err != nil {
 		return err
 	}
-	temp := path.Join(path.Dir(name), fmt.Sprintf(".%s.%d", path.Base(name), os.Getpid()))
-	if err := root.WriteFile(temp, data, 0o600); err != nil {
+	temp, file, err := createTemp(root, name)
+	if err != nil {
 		return err
 	}
-	if err := root.Rename(temp, name); err != nil {
+	_, err = file.Write(data)
+	err = errors.Join(err, file.Close(), root.Chmod(temp, perm))
+	if err == nil {
+		err = root.Rename(temp, name)
+	}
+	if err != nil {
 		return errors.Join(fmt.Errorf("write %s: %w", name, err), root.Remove(temp))
 	}
 	return nil
+}
+
+// createTemp creates a file beside name that did not exist before, as os.CreateTemp does.
+func createTemp(root *os.Root, name string) (string, *os.File, error) {
+	for {
+		temp := path.Join(path.Dir(name), "."+path.Base(name)+"."+rand.Text())
+		file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if !errors.Is(err, fs.ErrExist) {
+			return temp, file, err
+		}
+	}
 }
 
 var libImport = regexp.MustCompile(`["']` + regexp.QuoteMeta(helperName) + `/`)

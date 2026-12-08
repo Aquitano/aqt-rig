@@ -1,8 +1,10 @@
 package rigts_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -88,5 +90,56 @@ const later = import(` + "`aqt-rig/agents`" + `);
 	}
 	if !slices.Equal(done.Untouched, []string{"modules/agents.ts:4", "modules/agents.ts:5"}) {
 		t.Errorf("untouched %v, want the data string and the template literal", done.Untouched)
+	}
+}
+
+func TestTheLibraryIsNeverWrittenThroughALinkWithinTheRepo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "other/claude.ts", "mine\n")
+	if err := links.Make(filepath.Join(root, ".rig", "lib", "agents", "adapters"), filepath.Join(root, "other")); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	if err := rigts.WriteLib(root, "1.2.3"); err == nil || !strings.Contains(err.Error(), ".rig/lib/agents/adapters is a link") {
+		t.Errorf("WriteLib = %v, want it to refuse the link", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "other", "claude.ts")); err != nil || string(data) != "mine\n" {
+		t.Errorf("a file the link leads to was overwritten or removed: %q, %v", data, err)
+	}
+}
+
+func TestAWriteNeverTakesAFileBesideItsTarget(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	beside := fmt.Sprintf(".rig/lib/agents/.index.ts.%d", os.Getpid())
+	write(t, root, beside, "unrelated\n")
+	if err := rigts.WriteLib(root, "1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(beside))); err != nil || string(data) != "unrelated\n" {
+		t.Errorf("the write took a file beside its target: %q, %v", data, err)
+	}
+}
+
+func TestEjectKeepsTheModeOfAFileItRewrites(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no executable bit")
+	}
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "modules/agents.ts", "import { agents } from \"aqt-rig/agents\";\n")
+	module := filepath.Join(root, "modules", "agents.ts")
+	if err := os.Chmod(module, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rigts.Eject(t.Context(), root, "agents", "1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("modules/agents.ts mode %v, want 0755", info.Mode().Perm())
 	}
 }

@@ -54,13 +54,13 @@ func Eject(ctx context.Context, repo, module, version string) (done Ejected, err
 	header := fmt.Sprintf("// Copied from aqt-rig %s, module %s %s. This copy is the repo's own now; aqt-rig validate\n// says when the module built into aqt-rig differs from the one it was copied from.\n\n", version, module, moduleDigest(module))
 	err = walkLib(module, func(file string, data []byte) error {
 		done.Files = append(done.Files, path.Join(EjectFolder, file))
-		return writeInRoot(root, path.Join(EjectFolder, file), []byte(header+string(data)))
+		return writeInRoot(root, path.Join(EjectFolder, file), []byte(header+string(data)), 0o600)
 	})
 	if err != nil {
 		return done, err
 	}
 	for _, file := range slices.Sorted(maps.Keys(rewrites)) {
-		if err := writeInRoot(root, file, rewrites[file]); err != nil {
+		if err := writeInRoot(root, file, rewrites[file].data, rewrites[file].perm); err != nil {
 			return done, err
 		}
 		done.Files = append(done.Files, file)
@@ -72,14 +72,14 @@ func Eject(ctx context.Context, repo, module, version string) (done Ejected, err
 // importRewrites reads the repo's code and gives, by file, the text with each import of
 // aqt-rig/<module> pointed at lib/<module>, and the places that name the module otherwise. It
 // fails on a file it would rewrite that a link leads to.
-func importRewrites(ctx context.Context, root *os.Root, repo, module string) (map[string][]byte, []string, error) {
+func importRewrites(ctx context.Context, root *os.Root, repo, module string) (map[string]rewrite, []string, error) {
 	files, err := repoFiles(ctx, repo)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list the files of the repo: %w", err)
 	}
 	name := regexp.QuoteMeta(helperName + "/" + module)
 	specifier := regexp.MustCompile(`(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)("` + name + `(/[^"\s]*)?"|'` + name + `(/[^'\s]*)?')`)
-	rewrites := map[string][]byte{}
+	rewrites := map[string]rewrite{}
 	var untouched []string
 	for _, file := range files {
 		if !code.MatchString(file) || strings.HasPrefix(file, EjectFolder+"/"+module+"/") {
@@ -114,9 +114,19 @@ func importRewrites(ctx context.Context, root *os.Root, repo, module string) (ma
 		if linked != "" {
 			return nil, nil, fmt.Errorf("%s imports %s/%s through the link %s; eject rewrites only files of the repo", file, helperName, module, linked)
 		}
-		rewrites[file] = []byte(rewritten)
+		info, err := root.Stat(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		rewrites[file] = rewrite{[]byte(rewritten), info.Mode().Perm()}
 	}
 	return rewrites, untouched, nil
+}
+
+// rewrite is the new text of a file and the mode it keeps.
+type rewrite struct {
+	data []byte
+	perm fs.FileMode
 }
 
 // linkOnPath names the first part of the slash path name below root that is neither a folder nor
