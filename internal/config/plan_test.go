@@ -140,7 +140,7 @@ export default rig({
 	build(t, root)
 	want := []string{
 		"rig.ts:9: default: linux: no profile is called lni; did you mean lin?",
-		"rig.ts:7: skills ~/.claude/skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
+		"rig.ts:7: skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
 		"rig.ts:9: skills: rig() takes no skills now; pass them to agents(m, { skills }) from \"aqt-rig/agents\", or call m.skills(dir, { only, exclude, requires }) in each profile that links them; with agents(), map \"aqt-rig/*\" to ./.rig/lib/* in tsconfig.json too",
 	}
 	if got := problemsOf(root); !slices.Equal(got, want) {

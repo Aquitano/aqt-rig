@@ -86,12 +86,9 @@ func LoadProfiles(repo string) (Profiles, error) {
 type rawPlan struct {
 	At       Site `json:"at"`
 	Profiles map[string]struct {
-		OS     OS        `json:"os"`
-		At     Site      `json:"at"`
-		Calls  []rawCall `json:"calls"`
-		Skills []struct {
-			At Site `json:"at"`
-		} `json:"skills"`
+		OS       OS              `json:"os"`
+		At       Site            `json:"at"`
+		Calls    []rawCall       `json:"calls"`
 		Problems []pluginProblem `json:"problems"`
 	} `json:"profiles"`
 }
@@ -120,6 +117,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 	}
 	setLine(top["default"], raw.At.Line())
 	rigCall := problems{path: filepath.Join(repo, filepath.FromSlash(cmp.Or(raw.At.File(), EntryFile))), list: list}
+	linksSkills := false
 	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
 		rp := raw.Profiles[name]
 		profile := Profile{OS: rp.OS, At: rp.At}
@@ -142,12 +140,9 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 			}
 			profile.Calls = append(profile.Calls, c)
 		}
-		sites := make([]Site, len(rp.Skills))
-		for i, call := range rp.Skills {
-			sites[i] = call.At
-		}
 		var problems Errors
-		profile.Skills, problems = readSkills(files, lookup(lookup(top["profiles"], name), "skills"), sites, rig)
+		profile.Skills, problems = readSkills(files, lookup(lookup(top["profiles"], name), "skills"), rig)
+		linksSkills = linksSkills || len(profile.Skills) > 0
 		for _, problem := range problems {
 			if !slices.ContainsFunc(profiles.skillProblems, func(e *Error) bool { return *e == *problem }) {
 				profiles.skillProblems = append(profiles.skillProblems, problem)
@@ -158,7 +153,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 	if top["skills"] != nil {
 		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from \"aqt-rig/agents\", or call m.skills(dir, { only, exclude, requires }) in each profile that links them; with agents(), map \"aqt-rig/*\" to ./.rig/lib/* in tsconfig.json too")
 	}
-	checkSource(repo, rig, slices.ContainsFunc(slices.Collect(maps.Values(profiles.Named)), func(p Profile) bool { return len(p.Skills) > 0 }), &profiles.skillProblems)
+	checkSource(repo, rig, linksSkills, &profiles.skillProblems)
 	readDefaults(rigCall.in("default"), top["default"], profiles)
 	*list = append(*list, profiles.skillProblems...)
 	return profiles

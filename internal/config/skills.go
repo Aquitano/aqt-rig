@@ -89,20 +89,23 @@ func LoadSkills(repo, profile string) (Skills, error) {
 	return Skills{Source: profiles.skillSource, Agents: named.Skills}, nil
 }
 
-// readSkills reads the m.skills calls of a profile from its node in the plan, sites holding where
-// each was made.
-func readSkills(files tree, node *yaml.Node, sites []Site, rig Rig) ([]SkillAgent, Errors) {
+// readSkills reads the m.skills calls of a profile from its node in the plan.
+func readSkills(files tree, node *yaml.Node, rig Rig) ([]SkillAgent, Errors) {
 	var list Errors
-	if node == nil || node.Kind != yaml.SequenceNode || len(node.Content) != len(sites) {
+	if node == nil || node.Kind != yaml.SequenceNode {
 		return nil, nil
 	}
 	known := files.skillNames(filepath.Join(files.repo, filepath.FromSlash(rig.SkillSource)))
 	var agents []SkillAgent
-	for i, call := range node.Content {
-		at := sites[i]
+	for _, call := range node.Content {
+		var at Site
+		if site := lookup(call, "at"); site != nil {
+			at = Site(site.Value)
+		}
 		setLine(call, at.Line())
-		cp := problems{path: filepath.Join(files.repo, filepath.FromSlash(at.File())), list: &list}
-		fields := cp.mapping(call, "at", "via", "dir", "options")
+		file := problems{path: filepath.Join(files.repo, filepath.FromSlash(at.File())), list: &list}
+		cp := file
+		fields := cp.mapping(call, "at", "dir", "options")
 		dir, _ := cp.text(fields["dir"])
 		cp = cp.in("skills " + dir)
 		agent := SkillAgent{Dir: dir, Requires: map[string]string{}, At: at}
@@ -118,7 +121,7 @@ func readSkills(files tree, node *yaml.Node, sites []Site, rig Rig) ([]SkillAgen
 				continue
 			}
 			if !slices.Contains(known, e.key) {
-				cp.in("requires").add(e.keyNode, "%s is not a skill in %s%s", e.key, rig.SkillSource, Suggest(e.key, known))
+				file.in("skills").in("requires").add(e.keyNode, "%s is not a skill in %s%s", e.key, rig.SkillSource, Suggest(e.key, known))
 			}
 			agent.Requires[e.key] = command
 		}
@@ -203,7 +206,11 @@ func checkSource(repo string, rig Rig, linked bool, list *Errors) {
 func overlappingAgents(repo string, agents []SkillAgent, list *Errors) {
 	for i, a := range agents {
 		for _, b := range agents[i+1:] {
-			if overlap(a.Dir, b.Dir) {
+			switch {
+			case !overlap(a.Dir, b.Dir):
+			case a.At == b.At:
+				at(repo, list, b.At, "skills %s overlaps %s; when agents read one skills folder, set skills: false on all but one of them", b.Dir, a.Dir)
+			default:
 				at(repo, list, b.At, "skills %s overlaps %s of the m.skills call at %s; give each its own folder", b.Dir, a.Dir, a.At.Short())
 			}
 		}

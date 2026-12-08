@@ -553,9 +553,11 @@ function machine(recorder: Recorder): Machine {
     },
     skills(dir: unknown, options?: unknown) {
       const path = homePath(dir, "m.skills()");
-      if (recorder.conditions.length > 0) fail("m.skills() cannot be inside m.when(): which skills a folder gets is decided when rig.ts runs");
-      const [at = "", ...via] = sites();
-      recorder.skills.push({ at, via, dir: path, ...(options !== undefined && { options: encode(options, "m.skills()") }) });
+      if (recorder.conditions.length > 0) {
+        fail("m.skills() cannot be inside m.when(), since which skills a folder gets is decided when rig.ts runs; agents() calls it for each agent with a skills folder, so call agents() outside m.when, or set skills: false on each agent there");
+      }
+      const [at = ""] = sites();
+      recorder.skills.push({ at, dir: path, ...(options !== undefined && { options: encode(options, "m.skills()") }) });
     },
     clean(...folders: unknown[]) {
       record(recorder, `clean:${recorder.calls.length}`, {

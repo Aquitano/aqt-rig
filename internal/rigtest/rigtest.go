@@ -312,7 +312,7 @@ func (b *builder) skills(s Skills) []any {
 		}
 		source := fmt.Sprintf("      m.skills(%s, %s);", js(dir), js(options))
 		b.entry.add("%s", source)
-		calls = append(calls, ordered{{"at", b.entry.site(source, "m.skills")}, {"via", []string{}}, {"dir", dir}, {"options", options}})
+		calls = append(calls, ordered{{"at", b.entry.site(source, "m.skills")}, {"dir", dir}, {"options", options}})
 	}
 	return calls
 }

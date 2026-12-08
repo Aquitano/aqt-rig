@@ -70,8 +70,8 @@ func TestValidateListsEveryProblem(t *testing.T) {
 		"machines.yaml:3: m-91bc: no profile is called lni; did you mean lin?",
 		"rig.ts:4: default: mac: no profile is called mca; did you mean mac?",
 		"rig.ts:4: default: windows: profile lin is for linux",
-		"rig.ts:9: skills ~/.agents/skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
 		"rig.ts:9: skills ~/.agents/skills: unknown key exlude; did you mean exclude?",
+		"rig.ts:9: skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())
@@ -88,7 +88,7 @@ func TestValidateListsEveryProblem(t *testing.T) {
 	if err := json.Unmarshal(f.out.Bytes(), &problems); err != nil || len(problems) != len(want) {
 		t.Fatalf("--json printed %d problems, %v:\n%s", len(problems), err, f.out.String())
 	}
-	if last := problems[len(problems)-1]; last.File != "rig.ts" || last.Line != 9 || last.Message != "skills ~/.agents/skills: unknown key exlude; did you mean exclude?" {
+	if last := problems[len(problems)-1]; last.File != "rig.ts" || last.Line != 9 || last.Message != "skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?" {
 		t.Errorf("--json: last problem %+v", last)
 	}
 }
