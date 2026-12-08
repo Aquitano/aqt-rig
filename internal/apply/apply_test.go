@@ -978,6 +978,19 @@ func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheTypeScript(t *testing.T
 	}
 }
 
+// apply names a file of this machine's own values that git does not ignore, also for a profile
+// whose calls read no value, so it never loads Varlock.
+func TestApplyNamesAValuesFileThatGitDoesNotIgnore(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.commitAll()
+	m.write(".env.main.local", "EDITOR=nano\n")
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed(".env.main.local holds this machine's values and git does not ignore it") {
+		t.Errorf("no warning:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
 // The committed values of the profile it applies are an input; another profile's are not, and
 // neither is this machine's own .env.main.local.
 func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheProfilesValues(t *testing.T) {

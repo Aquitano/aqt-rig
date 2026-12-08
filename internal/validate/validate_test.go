@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -183,39 +185,91 @@ func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
 	}
 }
 
-// A repo from an older example ignores only .env.local, so a profile's .env.<profile>.local, which
-// holds this machine's values, would go into the next commit. Another profile's file is no
-// concern of this repo's profiles.
-func TestAProfilesLocalValuesFileThatGitDoesNotIgnoreIsAProblem(t *testing.T) {
+// committedRepo writes files and a rig.ts with profiles into a new git repo, commits them all and
+// then writes after, which stay untracked.
+func committedRepo(t *testing.T, files map[string]string, profiles map[string]rigtest.Profile, after ...string) string {
+	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := t.TempDir()
-	for name, text := range map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.rig/\n", ".env.schema": "EDITOR=vi\n"} {
-		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rigtest.Write(t, repo, rigtest.Config{
-		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
-		Modules:  []rigtest.Module{{Dir: "base"}},
-	})
-	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "config"}} {
+	for name, text := range files {
+		write(name, text)
+	}
+	rigtest.Write(t, repo, rigtest.Config{Profiles: profiles, Modules: []rigtest.Module{{Dir: "base"}}})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A", "-f"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "config"}} {
 		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	for _, name := range []string{".env.local", ".env.lin.local", ".env.mac.local"} {
-		if err := os.WriteFile(filepath.Join(repo, name), []byte("EDITOR=nano\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	for _, name := range after {
+		write(name, "EDITOR=nano\n")
 	}
+	return repo
+}
+
+func validateWithoutVarlock(t *testing.T, repo string) []validate.Problem {
+	t.Helper()
 	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []validate.Problem{{File: ".env.lin.local", Message: ".env.lin.local holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.*.local to .gitignore"}}
-	if !reflect.DeepEqual(report.Problems, want) {
-		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	return report.Problems
+}
+
+const notIgnored = " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.*.local to .gitignore"
+
+// A repo from an older example ignores only .env.local, so a profile's .env.<profile>.local, which
+// holds this machine's values, would go into the next commit, and one git already tracks went into
+// the last. Another profile's file is no concern of this repo's profiles.
+func TestAProfilesLocalValuesFileThatGitDoesNotIgnoreIsAProblem(t *testing.T) {
+	linux := rigtest.Profile{OS: config.Linux, Use: []string{"base"}}
+	repo := committedRepo(t,
+		map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.rig/\n", ".env.schema": "EDITOR=vi\n", ".env.mac.local": "EDITOR=vi\n"},
+		map[string]rigtest.Profile{"lin": linux, "mac": {OS: config.Mac, Use: []string{"base"}}},
+		".env.local", ".env.lin.local", ".env.dev.local")
+	want := []validate.Problem{
+		{File: ".env.lin.local", Message: ".env.lin.local" + notIgnored},
+		{File: ".env.mac.local", Message: ".env.mac.local holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached .env.mac.local, which keeps the file here, and add .env.*.local to .gitignore"},
+	}
+	if got := validateWithoutVarlock(t, repo); !reflect.DeepEqual(got, want) {
+		t.Errorf("problems = %+v, want %+v", got, want)
+	}
+}
+
+// .env.local needs no profile, so it is checked even when rig.ts builds none.
+func TestAValuesFileGitDoesNotIgnoreIsAProblemWhenNoProfileBuilds(t *testing.T) {
+	repo := committedRepo(t, map[string]string{"rig.yaml": "", ".gitignore": ".rig/\n"}, nil, ".env.local")
+	if err := os.WriteFile(filepath.Join(repo, "rig.ts"), []byte("throw new Error(\"broken\");\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := validate.Problem{File: ".env.local", Message: ".env.local holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.local to .gitignore"}
+	if got := validateWithoutVarlock(t, repo); !slices.Contains(got, want) {
+		t.Errorf("problems = %+v, want %+v among them", got, want)
+	}
+}
+
+// On a filesystem that ignores case, profile dev reads .env.dev.local through the file git tracks
+// as .env.DEV.local, which an ignore rule for the lower-case name does not untrack.
+func TestAValuesFileIsJudgedAsTheDiskSpellsIt(t *testing.T) {
+	probe := filepath.Join(t.TempDir(), "Case")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(probe), "case")); err != nil {
+		t.Skip("this filesystem tells case apart")
+	}
+	repo := committedRepo(t,
+		map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.env.*.local\n.rig/\n", ".env.DEV.local": "EDITOR=vi\n"},
+		map[string]rigtest.Profile{"dev": {OS: config.Linux, Use: []string{"base"}}})
+	got := validateWithoutVarlock(t, repo)
+	if len(got) != 1 || got[0].File != ".env.DEV.local" || !strings.Contains(got[0].Message, "git rm --cached .env.DEV.local") {
+		t.Errorf("problems = %+v, want .env.DEV.local as tracked", got)
 	}
 }
 
