@@ -32,6 +32,11 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		}
 		agentOptions[i] = huh.NewOption(name+" ("+folder+")", name).Selected(chosen)
 	}
+	skillOptions := []huh.Option[skillInstall]{
+		huh.NewOption("Local (in this repo's shared skills, default)", skillLocal),
+		huh.NewOption("Global ("+config.SkillFolder("claude")+" and "+config.SkillFolder("codex")+")", skillGlobal),
+		huh.NewOption("None (install later with aqt-rig skill install)", skillNone),
+	}
 	form := huh.NewForm(
 		huh.NewGroup(huh.NewMultiSelect[string]().Title("Coding agents").
 			Description("Agents that get your instructions and shared skills, linked into their skill folders.").Options(agentOptions...).
@@ -44,6 +49,10 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 			Description("Validates the config in CI with aqt-rig "+o.release+".").
 			Affirmative("Yes").Negative("No (default)").
 			Value(&o.workflow)).WithHideFunc(skip("workflow", func() bool { return o.release != "" })),
+		huh.NewGroup(huh.NewSelect[skillInstall]().Title("Install the aqt-rig agent skill?").
+			Description("Lets coding agents operate aqt-rig and resolve sync issues.").
+			Options(skillOptions...).
+			Value(&o.skill)).WithHideFunc(skip("skill", always)),
 	).WithInput(sys.Stdin).WithOutput(sys.Stdout)
 	err := form.RunWithContext(ctx)
 	if errors.Is(err, huh.ErrUserAborted) {

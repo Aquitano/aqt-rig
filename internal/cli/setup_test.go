@@ -23,8 +23,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/sync"
+	rigskill "github.com/Aquitano/aqt-rig/skills"
 )
 
 const binary = "/opt/aqt-rig/aqt-rig"
@@ -526,6 +528,7 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo"))
 	maps.DeleteFunc(example, func(path, _ string) bool { return strings.HasPrefix(path, ".rig"+string(filepath.Separator)) })
 	example["rig.yaml"] += "rig: \"1.2.3\"\n"
+	example[filepath.Join("common", "agents", "skills", "aqt-rig", "SKILL.md")] = string(skills.Render(rigskill.Markdown, "1.2.3"))
 	if !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
 	}

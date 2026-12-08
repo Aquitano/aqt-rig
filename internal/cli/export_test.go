@@ -28,6 +28,18 @@ func AnswerSkillScopeWith(scope string) (restore func()) {
 	return func() { askSkillScope = old }
 }
 
+// AnswerNewSkillWith makes `new` at a terminal set its skill option to choice ("local", "global",
+// or "none") and sets asked when the form runs, until restore is called.
+func AnswerNewSkillWith(choice string, asked *bool) (restore func()) {
+	old := askForm
+	askForm = func(_ context.Context, _ *System, o *newOptions, _ func(string) bool) error {
+		*asked = true
+		o.skill = skillInstall(choice)
+		return nil
+	}
+	return func() { askForm = old }
+}
+
 // Rename is how new moves what it built into place.
 var Rename = rename
 
