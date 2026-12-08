@@ -76,7 +76,7 @@ func (o newOptions) adjust(build string) error {
 			return err
 		}
 	}
-	if err := replaceIn(filepath.Join(build, filepath.FromSlash(codingModule)), defaultCoding, o.codingTS()); err != nil {
+	if err := replaceIn(filepath.Join(build, filepath.FromSlash(codingModule)), defaultCoding, o.agentsForField()); err != nil {
 		return err
 	}
 	if o.release != "" {
@@ -94,8 +94,7 @@ func (o newOptions) adjust(build string) error {
 	return os.WriteFile(path, []byte(o.workflowYAML()), 0o600)
 }
 
-// codingTS is the agents the example's agents() call sets up: the chosen ones, in the order new offers them.
-func (o newOptions) codingTS() string {
+func (o newOptions) agentsForField() string {
 	var entries []string
 	for _, name := range agentChoices {
 		if slices.Contains(o.agents, name) {

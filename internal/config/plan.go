@@ -174,7 +174,7 @@ func at(repo string, list *Errors, site Site, format string, args ...any) {
 }
 
 // setLine puts every node of a tree on one line, so a problem in a part of the plan is reported on
-// the line of the rig() call that took it.
+// the line of the call that took it.
 func setLine(node *yaml.Node, line int) {
 	if node == nil {
 		return

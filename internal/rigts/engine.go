@@ -321,7 +321,7 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 		return "", fmt.Errorf("aqt-rig: %s is not a path: %w", specifier, err)
 	}
 	wanted := u.String()
-	if served, err := g.builtInFile(wanted, from); served {
+	if served, err := g.servedFromAqtRig(wanted, from); served {
 		return wanted, err
 	}
 	if path.Ext(u.Path) == ".json" {
@@ -363,9 +363,7 @@ func (g *graph) served(specifier string) (string, error) {
 	return g.repo + LibFolder + "/" + file, nil
 }
 
-// builtInFile says whether wanted is a file of the repo's .rig that aqt-rig serves, and fails
-// when the library has no such file.
-func (g *graph) builtInFile(wanted, from string) (bool, error) {
+func (g *graph) servedFromAqtRig(wanted, from string) (served bool, missingFromLibrary error) {
 	name := g.relative(wanted)
 	if !strings.HasPrefix(wanted, g.repo) || !builtIn(name) {
 		return false, nil

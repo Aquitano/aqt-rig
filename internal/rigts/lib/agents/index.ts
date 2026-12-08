@@ -62,7 +62,6 @@ export function agents(m: Machine, options: AgentsOptions): void {
   for (const a of chosen) if (options.subagents && a.subagentsDir) m.link(a.subagentsDir, options.subagents);
   for (const a of chosen) if (a.settings && a.settingsFile) write(m, { file: a.settingsFile, keys: a.settings });
 
-  // Each agent gets the key in its own config file, so no helper command runs it and Windows works too.
   if (options.gateway) for (const a of chosen) for (const keys of (a.gateway && a.gateway(options.gateway)) || []) write(m, keys);
 
   for (const [name, server] of Object.entries(options.mcp ?? {})) {

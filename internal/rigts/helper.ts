@@ -752,8 +752,7 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   const [at = ""] = sites();
   // Taken now, so that no hook and no code that runs later can change them.
   const defaults = encode(spec.default ?? {}, "rig(): default");
-  // A repo written before m.skills still has skills here, which validate reports on this line.
-  const skills = (spec as { skills?: unknown }).skills !== undefined;
+  const oldSkillsBlock = (spec as { skills?: unknown }).skills !== undefined;
   // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
   // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {
@@ -775,7 +774,7 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
       profiles[name] = { os: made.os, at: made.at, calls: recorder.calls, ...(recorder.skills.length > 0 && { skills: recorder.skills }), ...(problems.length > 0 && { problems }) };
     }
     const result: { [key: string]: Encoded } = { at, profiles, default: defaults };
-    if (skills) result.skills = true;
+    if (oldSkillsBlock) result.skills = true;
     return () => {
       if (late) fail(late);
       return result;

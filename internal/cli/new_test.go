@@ -15,8 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
-// agentsOf names the folders the lin profile of a new repo links skills into, as written.
-func agentsOf(t *testing.T, dir string) []string {
+func skillFoldersOfLin(t *testing.T, dir string) []string {
 	t.Helper()
 	built, err := rigts.Runtime{Home: t.TempDir()}.Evaluate(t.Context(), dir)
 	if err != nil {
@@ -55,13 +54,13 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
 			want := []string{"~/.agents/skills", "~/.config/opencode/skills"}
-			if got := agentsOf(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "modules", "agents.ts")), "for: { codex: {}, opencode: {} } }") {
+			if got := skillFoldersOfLin(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "modules", "agents.ts")), "for: { codex: {}, opencode: {} } }") {
 				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.ts")))
 			}
 		}},
 		{"no agent", []string{"--agents="}, func(t *testing.T, dir string) {
 			t.Helper()
-			if got := agentsOf(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "modules", "agents.ts")), "for: {} }") {
+			if got := skillFoldersOfLin(t, dir); len(got) > 0 || !strings.Contains(mustRead(t, filepath.Join(dir, "modules", "agents.ts")), "for: {} }") {
 				t.Errorf("agents %v", got)
 			}
 		}},

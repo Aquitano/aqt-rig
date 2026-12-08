@@ -158,7 +158,7 @@ func SkillNames(dir string) []string {
 
 // checkSkills reports what only the whole config shows: a skills folder of a profile that the
 // profile also links, that lies in a folder it links, or that touches aqt-rig's own folders, as the
-// profile's OS compares targets. A module that several profiles call reports a problem once.
+// profile's OS compares targets.
 func checkSkills(repo string, profiles map[string]Profile, plans map[string]Plan, list *Errors) {
 	for _, name := range slices.Sorted(maps.Keys(plans)) {
 		for _, agent := range profiles[name].Skills {

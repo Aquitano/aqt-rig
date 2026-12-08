@@ -188,8 +188,7 @@ func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
 	}
 }
 
-// The answer does not depend on the OS of the profile, so it is the same on Linux as on a Mac.
-func TestAgentFoldersThatDifferOnlyInCaseOverlap(t *testing.T) {
+func TestFoldersThatDifferOnlyInCaseOverlapOnEveryOS(t *testing.T) {
 	root := repo(t)
 	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"a": {Dir: "~/Skills"}, "b": {Dir: "~/skills/inner"}}})
 	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "skills ~/skills/inner overlaps ~/Skills of the m.skills call") {
