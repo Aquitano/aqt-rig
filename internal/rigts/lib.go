@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -157,8 +158,19 @@ var libImport = regexp.MustCompile(`["']` + regexp.QuoteMeta(helperName) + `/`)
 // UnmappedLibImport names a file of the repo that imports aqt-rig/<module> when the repo's
 // tsconfig.json maps no "aqt-rig/*", so tsc cannot find what the build serves, and is "" otherwise.
 func UnmappedLibImport(ctx context.Context, repo string) string {
-	tsconfig, err := os.ReadFile(filepath.Join(repo, "tsconfig.json"))
-	if err != nil || strings.Contains(string(tsconfig), `"`+helperName+`/*"`) {
+	data, err := os.ReadFile(filepath.Join(repo, "tsconfig.json"))
+	if err != nil {
+		return ""
+	}
+	var tsconfig struct {
+		CompilerOptions struct {
+			Paths map[string]json.RawMessage `json:"paths"`
+		} `json:"compilerOptions"`
+	}
+	if json.Unmarshal(jsonOfJSONC(data), &tsconfig) != nil {
+		return ""
+	}
+	if _, mapped := tsconfig.CompilerOptions.Paths[helperName+"/*"]; mapped {
 		return ""
 	}
 	files, _ := repoFiles(ctx, repo)
@@ -171,4 +183,51 @@ func UnmappedLibImport(ctx context.Context, repo string) string {
 		}
 	}
 	return ""
+}
+
+// jsonOfJSONC is the JSON of a file tsc reads, such as tsconfig.json, without its comments and
+// without a comma before a closing bracket, which tsc allows and JSON does not.
+func jsonOfJSONC(data []byte) []byte {
+	var out []byte
+	for i := 0; i < len(data); {
+		rest := data[i:]
+		var skip int
+		switch {
+		case rest[0] == '"':
+			skip = stringLength(rest)
+			out = append(out, rest[:skip]...)
+		case bytes.HasPrefix(rest, []byte("//")):
+			skip = through(rest, "\n")
+		case bytes.HasPrefix(rest, []byte("/*")):
+			skip = through(rest, "*/")
+		default:
+			skip = 1
+			out = append(out, rest[0])
+		}
+		i += skip
+	}
+	return trailingComma.ReplaceAll(out, []byte("$1"))
+}
+
+var trailingComma = regexp.MustCompile(`,(\s*[}\]])`)
+
+// through is the length of text up to and with the first end in it, or of all of text.
+func through(text []byte, end string) int {
+	if i := bytes.Index(text, []byte(end)); i >= 0 {
+		return i + len(end)
+	}
+	return len(text)
+}
+
+// stringLength is the length of the JSON string text starts with, its quotes included.
+func stringLength(text []byte) int {
+	for i := 1; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '"':
+			return i + 1
+		}
+	}
+	return len(text)
 }

@@ -55,8 +55,11 @@ func Eject(ctx context.Context, repo, module, version string) (done Ejected, err
 	}
 	header := fmt.Sprintf("// Copied from aqt-rig %s, module %s %s. This copy is the repo's own now; aqt-rig validate\n// says when the module built into aqt-rig differs from the one it was copied from.\n\n", version, module, moduleDigest(module))
 	err = walkLib(module, func(file string, data []byte) error {
+		if err := writeInRoot(root, path.Join(EjectFolder, file), []byte(header+string(data)), 0o600); err != nil {
+			return err
+		}
 		done.Files = append(done.Files, path.Join(EjectFolder, file))
-		return writeInRoot(root, path.Join(EjectFolder, file), []byte(header+string(data)), 0o600)
+		return nil
 	})
 	if err != nil {
 		return done, err

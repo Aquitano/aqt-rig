@@ -193,3 +193,16 @@ func TestBuildWritesTheLibraryForAnEditorAndRemovesWhatItNoLongerHas(t *testing.
 		t.Errorf("another release did not rewrite the header:\n%s", data)
 	}
 }
+
+func TestValidateReadsThePathsOfTsconfigAsTscDoes(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "modules/agents.ts", "import { agents } from \"aqt-rig/agents\";\n")
+	write(t, root, "tsconfig.json", "{\n  // tsc reads comments and a comma before a bracket\n  \"compilerOptions\": { \"paths\": { \"aqt-rig/*\": [\"./.rig/lib/*\"], }, },\n}\n")
+	if file := rigts.UnmappedLibImport(t.Context(), root); file != "" {
+		t.Errorf("UnmappedLibImport = %q for a tsconfig.json that maps aqt-rig/*", file)
+	}
+	write(t, root, "tsconfig.json", "{ \"compilerOptions\": { \"paths\": { \"aqt-rig\": [\"./.rig/aqt-rig.ts\"] } }, \"exclude\": [\"aqt-rig/*\"] }\n")
+	if file := rigts.UnmappedLibImport(t.Context(), root); file != "modules/agents.ts" {
+		t.Errorf("UnmappedLibImport = %q, want modules/agents.ts when only exclude names aqt-rig/*", file)
+	}
+}
