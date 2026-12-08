@@ -211,4 +211,6 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v3" } } });
   // @ts-expect-error skills is false or what an agent gets
   agents(any, { instructions: "base/editorconfig", for: { codex: { skills: true } } });
+  agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } } });
+  agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } } });
 }

@@ -28,7 +28,7 @@ export interface AgentsOptions {
     readonly claude?: AgentOptions;
     readonly codex?: AgentOptions;
     readonly opencode?: AgentOptions & Partial<Pick<OpencodeAdapter, "format">>;
-    readonly [name: string]: AgentOptions | undefined;
+    readonly [name: string]: AgentOptions | (AgentOptions & Partial<Pick<OpencodeAdapter, "format">>) | undefined;
   };
   /** Adapters of your own by agent name, used instead of the shipped one of that name. */
   readonly adapters?: { readonly [name: string]: Adapter };
