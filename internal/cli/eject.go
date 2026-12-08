@@ -23,7 +23,7 @@ func ejectCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			files, err := rigts.Eject(cmd.Context(), repo, args[0], sys.Version)
+			files, err := rigts.Eject(cmd.Context(), repo, args[0], release(sys.Version))
 			p := g.printer(sys)
 			for _, file := range files {
 				p.line(apply.OK, "eject", file)
