@@ -150,7 +150,7 @@ func helperIsCurrent(ctx context.Context, dir string) bool {
 	if err != nil {
 		return false
 	}
-	fresh, err := rigts.Helper(ctx, dir)
+	fresh, err := rigts.Helper(ctx, dir, rigts.ValueTypes{})
 	return err == nil && string(installed) == fresh
 }
 
@@ -173,7 +173,7 @@ func unpack(ctx context.Context, r git.Repo, head string, entries []git.TreeEntr
 	if err := r.WriteFiles(ctx, head, entries, temp); err != nil {
 		return "", err
 	}
-	helper, err := rigts.Helper(ctx, temp)
+	helper, err := rigts.Helper(ctx, temp, rigts.ValueTypes{})
 	if err != nil {
 		return "", err
 	}

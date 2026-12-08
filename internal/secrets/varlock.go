@@ -188,6 +188,16 @@ func text(raw json.RawMessage) string {
 	return string(raw)
 }
 
+// Codegen has Varlock write the TypeScript types the schema in dir, a slash path of the repo, asks
+// for with @generateTsTypes. Its output can quote the schema, so the error says only that it failed.
+func (t Tools) Codegen(ctx context.Context, dir string) error {
+	_, _, err := t.varlock(ctx, "codegen", "--path", dir)
+	if err == nil || errors.Is(err, command.ErrNotFound) {
+		return err
+	}
+	return fmt.Errorf("varlock codegen failed (%w); run varlock codegen --path %s in the repo to see why", err, dir)
+}
+
 // Describe is the description .env.schema gives name, or nothing. Of `varlock explain` it reads
 // only the Description line, since the rest shows the first characters of a sensitive value.
 // Varlock exits 1 while the value is invalid, which is when it is asked for, so the exit code

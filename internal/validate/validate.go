@@ -181,6 +181,23 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	return true
 }
 
+// Untyped notes that .rig/aqt-rig.ts types every value as public text, and why, after anything
+// else that went unchecked.
+func (r *Report) Untyped(why error) {
+	if why == nil {
+		return
+	}
+	note := "the value types in .rig/aqt-rig.ts fell back to text"
+	switch {
+	case r.Unchecked == "":
+		r.Unchecked = note + ", since " + why.Error()
+	case errors.Is(why, command.ErrNotFound):
+		r.Unchecked += ", and " + note
+	default:
+		r.Unchecked += "; " + note + ", since " + why.Error()
+	}
+}
+
 // valueError puts a value's problem on the line that sets it in the file Varlock takes it from
 // for the profile, the one that wins first, else on the line of .env.schema that declares it.
 func valueError(repo, profile, name, message string) *config.Error {

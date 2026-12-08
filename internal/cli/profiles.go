@@ -34,7 +34,7 @@ func profilesCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if err := runRig(cmd.Context(), sys, repo, true); err != nil {
+			if _, err := runRig(cmd.Context(), sys, repo, true); err != nil {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)

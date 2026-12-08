@@ -20,7 +20,8 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if err := runRig(cmd.Context(), sys, repo, true); err != nil {
+			built, err := runRig(cmd.Context(), sys, repo, true)
+			if err != nil {
 				return fail(ExitFailed, err)
 			}
 			// A rig.ts that does not build is a problem Run reports.
@@ -28,6 +29,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			report.Untyped(built.Untyped)
 			if report.Unchecked != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
 			}

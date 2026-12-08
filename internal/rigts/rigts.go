@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
 // Timeout bounds each run of rig.ts.
@@ -32,6 +33,10 @@ const Timeout = 3 * time.Minute
 // Runtime runs rig.ts.
 type Runtime struct {
 	Home string
+	// Getenv and Environ are the environment Varlock writes the types of the values in. Without
+	// Getenv, Build types every value as public text.
+	Getenv  func(string) string
+	Environ []string
 	// Stderr receives what rig.ts prints.
 	Stderr io.Writer
 }
@@ -41,10 +46,16 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 	if _, err := config.LoadRig(repo); err != nil {
 		return config.Built{}, err
 	}
-	if _, err := WriteHelper(ctx, repo); err != nil {
+	types := ValueTypes{Loose: errors.New("aqt-rig ran varlock in no environment")}
+	if rt.Getenv != nil {
+		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
+	}
+	if _, err := WriteHelper(ctx, repo, types); err != nil {
 		return config.Built{}, err
 	}
-	return rt.Evaluate(ctx, repo)
+	built, err := rt.Evaluate(ctx, repo)
+	built.Untyped = types.Loose
+	return built, err
 }
 
 // Evaluate runs rig.ts and returns what it built, and writes nothing.

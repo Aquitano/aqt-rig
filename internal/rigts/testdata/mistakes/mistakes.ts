@@ -27,6 +27,8 @@ export function targets() {
 export function values() {
   // @ts-expect-error a misspelled value
   any.text("~/.name", vars.GIT_EMIAL);
+  // @ts-expect-error a value only some profiles require may be unset, so it takes a fallback first
+  any.text("~/.note", vars.DEVBOX_NOTE);
   // @ts-expect-error a secret is not among the public values
   any.text("~/.token", vars.NPM_AUTH_TOKEN);
   // @ts-expect-error a value that may be unset needs a fallback first

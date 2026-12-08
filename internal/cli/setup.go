@@ -201,7 +201,7 @@ func (g *globals) profileNeedsName(ctx context.Context, sys *System) error {
 	if err != nil {
 		return fail(ExitFailed, err)
 	}
-	if err := runRig(ctx, sys, repo, false); err != nil {
+	if _, err := runRig(ctx, sys, repo, false); err != nil {
 		return fail(ExitFailed, err)
 	}
 	profiles, err := config.LoadProfiles(repo)
@@ -283,7 +283,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 		return apply.Report{}, err
 	}
 	prepareClone(ctx, p, m.repo)
-	if err := runRig(ctx, sys, m.repo, true); err != nil {
+	if _, err := runRig(ctx, sys, m.repo, true); err != nil {
 		return apply.Report{}, err
 	}
 	var assigned bool

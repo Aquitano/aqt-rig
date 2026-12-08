@@ -13,7 +13,7 @@ import (
 )
 
 func runtimeFor(sys *System) rigts.Runtime {
-	return rigts.Runtime{Home: sys.Home, Stderr: sys.Stderr}
+	return rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 }
 
 // builtMachine is g.machine after running rig.ts, and with write also making the hook match
@@ -26,7 +26,7 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (ma
 	if write {
 		prepareClone(ctx, g.printer(sys), repo)
 	}
-	if err := runRig(ctx, sys, repo, write); err != nil {
+	if _, err := runRig(ctx, sys, repo, write); err != nil {
 		return machine{}, err
 	}
 	return machineAt(repo, remembered)
@@ -35,9 +35,9 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (ma
 // runRig runs rig.ts, so that what it gives, a plan or why it does not build, is what this
 // process reads, and with write also writes .rig/aqt-rig.ts. A rig.yaml that does not load is
 // left to the command that reads it.
-func runRig(ctx context.Context, sys *System, repo string, write bool) error {
+func runRig(ctx context.Context, sys *System, repo string, write bool) (config.Built, error) {
 	if _, err := config.LoadRig(repo); err != nil {
-		return nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
+		return config.Built{}, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
 	}
 	rt := runtimeFor(sys)
 	run := rt.Evaluate
@@ -46,11 +46,11 @@ func runRig(ctx context.Context, sys *System, repo string, write bool) error {
 	}
 	built, err := run(ctx, repo)
 	if ctx.Err() != nil {
-		return fmt.Errorf("interrupted: %w", ctx.Err())
+		return config.Built{}, fmt.Errorf("interrupted: %w", ctx.Err())
 	}
 	built.Err = err
 	config.UsePlan(repo, built)
-	return nil
+	return built, nil
 }
 
 // prepareClone makes the clone's pre-push hook match rig.yaml.
