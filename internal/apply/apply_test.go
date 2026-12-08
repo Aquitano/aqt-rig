@@ -1549,3 +1549,33 @@ func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
 		t.Errorf("a held run lost a skill the last apply linked: %v", err)
 	}
 }
+
+// A held run takes no skill from a draft source, and does not report a removal it skipped.
+func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("other/skills/alpha/SKILL.md", "# alpha, the draft\n")
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+
+	m.write("rig.yaml", "sync: {commit: [common/agents/skills, other/skills]}\nskills: {source: other/skills}\n")
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if target, _ := links.Target(filepath.Join(m.home, ".claude", "skills", "alpha")); !strings.Contains(filepath.ToSlash(target), "common/agents/skills") {
+		t.Errorf("a held run linked alpha from a draft source: %s", target)
+	}
+
+	m.write("rig.yaml", "")
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{Unattended: true})
+	if m.printed("stale removed") {
+		t.Error("a held run reported a removal it did not make")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run removed a link: %v", err)
+	}
+}

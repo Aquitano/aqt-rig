@@ -37,21 +37,24 @@ func (r *run) skillPlan() *skills.Plan {
 	return plan
 }
 
-// heldSkillPlan is the skill plan of a run that holds back. The checkout's skills folders and
-// their selection may be a draft, so it links only the skills the last apply gave each folder it
-// recorded, and removes no link and records no layout.
+// heldSkillPlan is the skill plan of a run that holds back. The checkout's skills folders, their
+// selection and their source may be a draft, so it links only the skills the last apply gave each
+// folder it recorded, from the source it recorded, and removes no link and records no layout.
 func (r *run) heldSkillPlan() *skills.Plan {
 	plan := r.loadSkills()
 	if plan == nil {
 		return nil
 	}
 	recorded := r.before.Skills
-	if recorded == nil {
+	if recorded == nil || !links.SamePath(recorded.Source, plan.Layout(r.env.Repo).Source) {
 		recorded = &state.SkillLayout{}
 	}
 	plan.Agents = slices.DeleteFunc(plan.Agents, func(agent skills.Agent) bool {
 		return !slices.ContainsFunc(recorded.Dirs, func(dir string) bool { return links.SamePath(dir, agent.Dir) })
 	})
+	for i := range plan.Agents {
+		plan.Agents[i].Removals = nil
+	}
 	for _, agent := range plan.Agents {
 		var selected []string
 		for dir, names := range recorded.Selected {
