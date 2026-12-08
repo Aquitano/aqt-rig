@@ -27,8 +27,11 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Show how generated files differ from what the profile wants",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys, false)
-			if err != nil {
+			m, err := g.builtMachine(cmd.Context(), sys, false, true)
+			switch {
+			case errors.Is(err, errQuiet):
+				return err
+			case err != nil:
 				return fail(ExitFailed, err)
 			}
 			plan, err := config.Load(m.repo, m.profile, m.os)

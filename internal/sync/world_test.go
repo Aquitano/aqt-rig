@@ -67,6 +67,7 @@ type machine struct {
 	lines []string
 	// buildFails makes an unattended run of rig.ts fail, as one that runs out of time.
 	buildFails bool
+	version    string
 }
 
 func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
@@ -370,7 +371,7 @@ func (m *machine) sync() state.SyncResult {
 func (m *machine) syncWith(opts sync.Options) state.SyncResult {
 	m.w.t.Helper()
 	m.lines = nil
-	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name}, opts)
+	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
 	if err != nil {
 		m.w.t.Fatalf("sync on %s: %v", m.name, err)
 	}

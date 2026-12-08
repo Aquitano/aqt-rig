@@ -263,12 +263,6 @@ func needs(tool Tool) string {
 }
 
 func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asset Asset) error {
-	if client == nil {
-		return errors.New("this build cannot download")
-	}
-	if u, err := url.Parse(asset.URL); err != nil || u.Scheme != "https" {
-		return fmt.Errorf("refusing to download %s, which is not an HTTPS URL", asset.URL)
-	}
 	dir := t.folder(tool)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
@@ -299,12 +293,27 @@ func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asse
 	return os.Rename(staging, dir)
 }
 
-func fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+// Found says whether raw answers 200 OK, asked as a download is. It reads none of the body.
+func Found(ctx context.Context, client *http.Client, raw string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
+	resp, err := get(ctx, client, raw)
 	if err != nil {
 		return err
+	}
+	return resp.Body.Close()
+}
+
+func get(ctx context.Context, client *http.Client, raw string) (*http.Response, error) {
+	if client == nil {
+		return nil, errors.New("this build cannot download")
+	}
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" {
+		return nil, fmt.Errorf("refusing to download %s, which is not an HTTPS URL", raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil, err
 	}
 	httpsOnly := *client
 	httpsOnly.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -318,12 +327,23 @@ func fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) 
 	}
 	resp, err := httpsOnly.Do(req)
 	if err != nil {
-		return fmt.Errorf("download: %w", err)
+		return nil, fmt.Errorf("download: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("download %s: %s", raw, resp.Status)
+	}
+	return resp, nil
+}
+
+func fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	resp, err := get(ctx, client, asset.URL)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: %s", asset.URL, resp.Status)
-	}
 	sum := sha256.New()
 	size, err := io.Copy(io.MultiWriter(to, sum), io.LimitReader(resp.Body, asset.Size+1))
 	if err != nil {

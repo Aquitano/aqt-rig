@@ -58,7 +58,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			}
 			// Sync's apply step chooses the profile, since machines.yaml and the profiles may change
 			// with the update.
-			env := sync.Env{Apply: m.applyEnv(sys, say), Machine: sys.Hostname}
+			env := sync.Env{Apply: m.applyEnv(sys, say), Machine: sys.Hostname, Version: sys.Version}
 			env.Apply.Machine = remembered
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
@@ -72,7 +72,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
 			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
-				if upgradeWhenDue(cmd.Context(), sys, m, say, opts.DryRun) {
+				if upgradeWhenDue(cmd.Context(), sys, m, result, say, opts.DryRun) {
 					events = append(events, report.Upgrade)
 				}
 			}
@@ -149,9 +149,13 @@ func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) erro
 // upgradeWhenDue runs the upgrade an unattended sync owes when none ran here or the last one is
 // at least `upgrade.every` old, and says whether one ran. What goes wrong is said in lines and
 // never changes sync's exit code; another upgrade holding the lock is no failure.
-func upgradeWhenDue(ctx context.Context, sys *System, m machine, say apply.Printer, dryRun bool) bool {
+func upgradeWhenDue(ctx context.Context, sys *System, m machine, last state.SyncResult, say apply.Printer, dryRun bool) bool {
 	failed := func(err error) { say(apply.Fail, "upgrade", "failed: "+err.Error()) }
 	rig, err := config.LoadRig(m.repo)
+	if status.HeldBack(&state.SyncRecord{Last: last}, rig, sys.Version) {
+		say(apply.Info, "upgrade", "waits until this machine runs the release the repo pins")
+		return false
+	}
 	if err != nil {
 		failed(err)
 		return false

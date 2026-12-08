@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
@@ -30,6 +31,15 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			}
 			if report.Unchecked != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
+			}
+			rig, _ := config.LoadRig(repo)
+			check := config.CheckPin(rig.Pin, sys.Version)
+			switch check.Verdict {
+			case config.PinMismatch:
+				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", "this machine differs from the pin: "+check.Held())
+			case config.PinDev:
+				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
+			case config.Unpinned, config.PinMatches:
 			}
 			newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
 			if err := printProblems(sys, g, report.Problems); err != nil {

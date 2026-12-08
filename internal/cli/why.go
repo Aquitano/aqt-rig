@@ -65,7 +65,7 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Say which line of rig.ts declared a path in the home folder",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys, false)
+			m, err := g.builtMachine(cmd.Context(), sys, false, false)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

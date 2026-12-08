@@ -17,19 +17,34 @@ func runtimeFor(sys *System) rigts.Runtime {
 }
 
 // builtMachine is g.machine after running rig.ts, and with write also making the hook match
-// rig.yaml and writing .rig/aqt-rig.ts.
-func (g *globals) builtMachine(ctx context.Context, sys *System, write bool) (machine, error) {
+// rig.yaml and writing .rig/aqt-rig.ts. With pinned it first refuses, as holdForPin does, before
+// it builds or writes anything.
+func (g *globals) builtMachine(ctx context.Context, sys *System, write, pinned bool) (machine, error) {
 	repo, remembered, err := g.repoPath(sys)
 	if err != nil {
 		return machine{}, err
 	}
+	p := g.printer(sys)
+	if pinned {
+		if err := holdForPin(p, repo, sys.Version); err != nil {
+			return machine{}, err
+		}
+	}
 	if write {
-		prepareClone(ctx, g.printer(sys), repo)
+		prepareClone(ctx, p, repo)
 	}
 	if err := runRig(ctx, sys, repo, write); err != nil {
 		return machine{}, err
 	}
 	return machineAt(repo, remembered)
+}
+
+func holdForPin(p printer, repo, version string) error {
+	rig, _ := config.LoadRig(repo)
+	if apply.HeldByPin(p.line, config.CheckPin(rig.Pin, version)) {
+		return fail(ExitAttention, errQuiet)
+	}
+	return nil
 }
 
 // runRig runs rig.ts, so that what it gives, a plan or why it does not build, is what this
