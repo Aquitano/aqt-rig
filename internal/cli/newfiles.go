@@ -127,6 +127,8 @@ jobs:
           curl -fsSL "$url/checksums.txt" | grep ' %[2]s$' | sha256sum -c -
           tar -xzf %[2]s aqt-rig
           sudo install aqt-rig /usr/local/bin/aqt-rig
+      # The Varlock this aqt-rig pins, so validate checks the values and Varlock writes their types.
+      - run: aqt-rig tools --install-tools auto
       # Also writes .rig/aqt-rig.ts and the source types for tsc.
       - run: aqt-rig validate
       - run: mise exec -- tsc --noEmit
