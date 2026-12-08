@@ -2,10 +2,13 @@ package rigts
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -22,6 +25,8 @@ const LibFolder = ".rig/lib"
 
 const libHeader = "// Written by aqt-rig %s from the library built into it, for an editor and tsc. Do not edit or\n" +
 	"// commit it: rig.ts runs the copy built into aqt-rig. aqt-rig eject %s makes the module the repo's own.\n\n"
+
+var writtenByLib = regexp.MustCompile(`^// Written by aqt-rig \S+ from the library built into it,`)
 
 // libFile says whether file, a slash path below the library's root, is a file of the library.
 func libFile(file string) bool {
@@ -53,14 +58,9 @@ func libModules() []string {
 	return modules
 }
 
-// WriteLib writes the library into .rig/lib, each file only when its bytes differ, with a header
-// that names the release, and says whether it changed a file.
-func WriteLib(repo, version string) (bool, error) {
-	if err := insideRepo(repo, filepath.FromSlash(LibFolder)); err != nil {
-		return false, err
-	}
-	changed := false
-	err := fs.WalkDir(lib, libRoot, func(name string, d fs.DirEntry, err error) error {
+// walkLib calls fn with each file of the library below dir, by its slash path below the root.
+func walkLib(dir string, fn func(file string, data []byte) error) error {
+	return fs.WalkDir(lib, path.Join(libRoot, dir), func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -68,11 +68,37 @@ func WriteLib(repo, version string) (bool, error) {
 		if err != nil {
 			return err
 		}
-		file := strings.TrimPrefix(name, libRoot+"/")
+		return fn(strings.TrimPrefix(name, libRoot+"/"), data)
+	})
+}
+
+// WriteLib writes the library into .rig/lib, each file only when its bytes differ, with a header
+// that names the release, and removes a file it wrote there that the library no longer has.
+func WriteLib(repo, version string) error {
+	if err := insideRepo(repo, filepath.FromSlash(LibFolder)); err != nil {
+		return err
+	}
+	dir := filepath.Join(repo, filepath.FromSlash(LibFolder))
+	err := walkLib("", func(file string, data []byte) error {
 		module, _, _ := strings.Cut(file, "/")
-		wrote, err := writeIfChanged(filepath.Join(repo, filepath.FromSlash(LibFolder), filepath.FromSlash(file)), []byte(fmt.Sprintf(libHeader, version, module)+string(data)))
-		changed = changed || wrote
+		_, err := writeIfChanged(filepath.Join(dir, filepath.FromSlash(file)), []byte(fmt.Sprintf(libHeader, version, module)+string(data)))
 		return err
 	})
-	return changed, err
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	err = fs.WalkDir(root.FS(), ".", func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || libFile(file) {
+			return err
+		}
+		if data, err := root.ReadFile(file); err != nil || !writtenByLib.Match(data) {
+			return err
+		}
+		return root.Remove(file)
+	})
+	return errors.Join(err, root.Close())
 }

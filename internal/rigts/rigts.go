@@ -55,7 +55,7 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 	if _, err := WriteHelper(ctx, repo, types); err != nil {
 		return config.Built{}, err
 	}
-	if _, err := WriteLib(repo, rt.Version); err != nil {
+	if err := WriteLib(repo, rt.Version); err != nil {
 		return config.Built{}, err
 	}
 	built, err := rt.Evaluate(ctx, repo)

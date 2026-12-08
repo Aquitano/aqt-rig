@@ -565,7 +565,7 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	if _, err := rigts.WriteHelper(t.Context(), dir, types(dir)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.WriteLib(dir, "dev"); err != nil {
+	if err := rigts.WriteLib(dir, "dev"); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("tsc", "-p", ".", "--pretty", "false")

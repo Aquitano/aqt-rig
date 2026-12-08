@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -47,9 +45,8 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
 			case config.Unpinned, config.PinMatches:
 			}
-			ejected := rigts.Ejected(repo)
-			for _, module := range slices.Sorted(maps.Keys(ejected)) {
-				newPrinter(sys.Stderr, false).line(apply.Warn, "eject", fmt.Sprintf("%s/%s came from aqt-rig %s, and the %s module built into this aqt-rig differs from it", rigts.EjectFolder, module, ejected[module], module))
+			for _, differs := range rigts.Ejected(repo) {
+				newPrinter(sys.Stderr, false).line(apply.Warn, "eject", differs)
 			}
 			newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
 			if err := printProblems(sys, g, report.Problems); err != nil {

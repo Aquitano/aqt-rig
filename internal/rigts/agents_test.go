@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
@@ -156,21 +157,39 @@ func TestAnImportOfAModuleAqtRigDoesNotServeFails(t *testing.T) {
 	}
 }
 
-func TestBuildWritesTheLibraryForAnEditorOnlyWhenItChanged(t *testing.T) {
+func TestBuildWritesTheLibraryForAnEditorAndRemovesWhatItNoLongerHas(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	index := filepath.Join(root, ".rig", "lib", "agents", "index.ts")
-	if changed, err := rigts.WriteLib(root, "1.2.3"); err != nil || !changed {
-		t.Fatalf("WriteLib = %t, %v", changed, err)
+	if err := rigts.WriteLib(root, "1.2.3"); err != nil {
+		t.Fatal(err)
 	}
 	data, err := os.ReadFile(index)
 	if err != nil || !strings.HasPrefix(string(data), "// Written by aqt-rig 1.2.3 from the library built into it") || !strings.Contains(string(data), "export function agents(") {
 		t.Fatalf("%s: %v\n%s", index, err, data)
 	}
-	if changed, err := rigts.WriteLib(root, "1.2.3"); err != nil || changed {
-		t.Errorf("WriteLib again = %t, %v; want no change", changed, err)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(index, old, old); err != nil {
+		t.Fatal(err)
 	}
-	if changed, err := rigts.WriteLib(root, "1.2.4"); err != nil || !changed {
-		t.Errorf("WriteLib of another release = %t, %v; want a change", changed, err)
+	write(t, root, ".rig/lib/agents/adapters/gone.ts", strings.Replace(string(data), "export function agents(", "export function gone(", 1))
+	write(t, root, ".rig/lib/agents/mine.ts", "export const mine = 1;\n")
+	if err := rigts.WriteLib(root, "1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(index); err != nil || !info.ModTime().Equal(old) {
+		t.Errorf("a file whose bytes did not change was written again: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rig", "lib", "agents", "adapters", "gone.ts")); !os.IsNotExist(err) {
+		t.Errorf("a file aqt-rig wrote and the library no longer has is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rig", "lib", "agents", "mine.ts")); err != nil {
+		t.Errorf("a file aqt-rig did not write was removed: %v", err)
+	}
+	if err := rigts.WriteLib(root, "1.2.4"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(index); !strings.HasPrefix(string(data), "// Written by aqt-rig 1.2.4 ") {
+		t.Errorf("another release did not rewrite the header:\n%s", data)
 	}
 }

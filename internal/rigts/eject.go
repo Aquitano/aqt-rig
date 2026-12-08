@@ -31,28 +31,18 @@ func Eject(ctx context.Context, repo, module, version string) ([]string, error) 
 	if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(into))); !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s is there already; move it away to eject %s again", into, module)
 	}
-	changed, err := pointImportsAt(ctx, repo, module)
-	if err != nil {
-		return changed, err
-	}
 	header := fmt.Sprintf("// Copied from aqt-rig %s, module %s %s. This copy is the repo's own now; aqt-rig validate\n// says when the module built into aqt-rig differs from the one it was copied from.\n\n", version, module, moduleDigest(module))
-	err = fs.WalkDir(lib, path.Join(libRoot, module), func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := lib.ReadFile(name)
-		if err != nil {
-			return err
-		}
-		file := path.Join(EjectFolder, strings.TrimPrefix(name, libRoot+"/"))
-		target := filepath.Join(repo, filepath.FromSlash(file))
-		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-			return err
-		}
-		changed = append(changed, file)
-		return os.WriteFile(target, []byte(header+string(data)), 0o600)
+	var copied []string
+	err := walkLib(module, func(file string, data []byte) error {
+		copied = append(copied, path.Join(EjectFolder, file))
+		_, err := writeIfChanged(filepath.Join(repo, EjectFolder, filepath.FromSlash(file)), []byte(header+string(data)))
+		return err
 	})
-	return changed, err
+	if err != nil {
+		return copied, err
+	}
+	pointed, err := pointImportsAt(ctx, repo, module)
+	return append(pointed, copied...), err
 }
 
 // pointImportsAt rewrites the imports of aqt-rig/<module> in the repo's code to relative paths of
@@ -62,16 +52,17 @@ func pointImportsAt(ctx context.Context, repo, module string) ([]string, error) 
 	if err != nil {
 		return nil, fmt.Errorf("list the files of the repo: %w", err)
 	}
+	imports := regexp.MustCompile(`["']` + regexp.QuoteMeta(helperName+"/"+module) + `(/[^"'\s]*)?["']`)
 	var changed []string
 	for _, file := range files {
-		if !code.MatchString(file) {
+		if !code.MatchString(file) || strings.HasPrefix(file, EjectFolder+"/"+module+"/") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
 		if err != nil {
 			return changed, err
 		}
-		rewritten := importOf(module).ReplaceAllStringFunc(string(data), func(spec string) string {
+		rewritten := imports.ReplaceAllStringFunc(string(data), func(spec string) string {
 			quote, name := spec[:1], spec[1:len(spec)-1]
 			target, ok := libModule(strings.TrimPrefix(name, helperName+"/"))
 			if !ok {
@@ -97,36 +88,28 @@ func pointImportsAt(ctx context.Context, repo, module string) ([]string, error) 
 	return changed, nil
 }
 
-// Ejected says, for each module of the library the repo has a copy of at lib/<module>, the
-// release it was copied from when the module built into aqt-rig differs from that copy's.
-func Ejected(repo string) map[string]string {
-	differs := map[string]string{}
+// Ejected says, for each module the repo has a copy of at lib/<module> whose module built into
+// aqt-rig has changed since, which release the copy came from, in the order of the modules.
+func Ejected(repo string) []string {
+	var differs []string
 	for _, module := range libModules() {
 		data, err := os.ReadFile(filepath.Join(repo, EjectFolder, module, "index.ts"))
 		if err != nil {
 			continue
 		}
 		if m := ejectedHeader.FindStringSubmatch(string(data)); m != nil && m[2] == module && m[3] != moduleDigest(module) {
-			differs[module] = m[1]
+			differs = append(differs, fmt.Sprintf("%s/%s came from aqt-rig %s, and the %s module built into this aqt-rig differs from it", EjectFolder, module, m[1], module))
 		}
 	}
 	return differs
 }
 
-func importOf(module string) *regexp.Regexp {
-	return regexp.MustCompile(`["']` + regexp.QuoteMeta(helperName+"/"+module) + `(/[^"'\s]*)?["']`)
-}
-
 // moduleDigest names the content of a module of the library: its files' paths and bytes.
 func moduleDigest(module string) string {
 	sum := sha256.New()
-	_ = fs.WalkDir(lib, path.Join(libRoot, module), func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := lib.ReadFile(name)
-		fmt.Fprintf(sum, "%s\x00%d\x00", name, len(data))
-		sum.Write(data)
+	_ = walkLib(module, func(file string, data []byte) error {
+		fmt.Fprintf(sum, "%s\x00%d\x00", path.Join(libRoot, file), len(data))
+		_, err := sum.Write(data)
 		return err
 	})
 	return hex.EncodeToString(sum.Sum(nil))[:12]
