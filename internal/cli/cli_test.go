@@ -334,11 +334,11 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 		},
 		{
 			"no output", "", "Invalid item NPM_AUTH_TOKEN: " + secret + "\n",
-			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo with RIG_PROFILE=main to see why",
 		},
 		{
 			"broken JSON", `{"config": {"NPM_AUTH_TOKEN": "` + secret, "\n  └ " + secret + "\n",
-			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo with RIG_PROFILE=main to see why",
 		},
 	}
 	for _, test := range tests {
@@ -365,19 +365,23 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 	}{
 		{
 			"a .env.local that does not parse", `.env.local: Parse error: Expected \"#\" but \"` + secret + `\" found.`, ".env.local",
-			"varlock could not read .env.local; run varlock load in the repo to see why",
+			"varlock could not read .env.local; run varlock load in the repo with RIG_PROFILE=main to see why",
+		},
+		{
+			"a profile's file that does not parse", `.env.main: Parse error: Expected \"#\" but \"` + secret + `\" found.`, ".env.main",
+			"varlock could not read .env.main; run varlock load in the repo with RIG_PROFILE=main to see why",
 		},
 		{
 			"a loader that fails", `Loader failed: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo to see why",
+			"varlock could not load .env.schema; run varlock load in the repo with RIG_PROFILE=main to see why",
 		},
 		{
 			"a Windows path", `C:\\repo\\.env.local: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo to see why",
+			"varlock could not load .env.schema; run varlock load in the repo with RIG_PROFILE=main to see why",
 		},
 		{
 			"a label that is another repo file", `rig.yaml: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo to see why",
+			"varlock could not load .env.schema; run varlock load in the repo with RIG_PROFILE=main to see why",
 		},
 	}
 	for _, test := range tests {

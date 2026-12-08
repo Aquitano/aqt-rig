@@ -66,6 +66,37 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	}
 }
 
+// validate loads the values as apply would on each profile, so a value one profile's file pins
+// that breaks its type is a problem on that line, though no machine here applies that profile.
+func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
+	repo := t.TempDir()
+	files := map[string]string{
+		"rig.yaml":    "",
+		".env.schema": "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n",
+		".env.mac":    "# signing\nGIT_SIGNING_FORMAT=x509\n",
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base"}},
+	})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Unchecked != "" {
+		t.Skipf("varlock did not run: %s", report.Unchecked)
+	}
+	want := []validate.Problem{{File: ".env.mac", Line: 2, Message: "GIT_SIGNING_FORMAT: Current value is not in list of possible values"}}
+	if !reflect.DeepEqual(report.Problems, want) {
+		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	}
+}
+
 // The port of a real config hit both: a .env.schema that a .env.* rule ignores, and a build
 // output that a folder's own .gitignore ignores inside an unchanged() folder. Each holds every
 // unattended run back while it is there, and no commit takes it to another machine.

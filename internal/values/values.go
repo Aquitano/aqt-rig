@@ -40,13 +40,16 @@ type Machine struct {
 	// Problems say, one line each, why values the templates use wait.
 	Problems []string
 	loaded   secrets.Values
+	// tools run Varlock for the profile the values were loaded for.
+	tools secrets.Tools
 	// local are the names .env.local has a line for, which are never asked for again.
 	local []string
 }
 
-// Load runs Varlock once for the plan. Names the plan uses are left out of Varlock's
-// environment, so a shell and the timer render the same.
+// Load runs Varlock once for the plan, with its profile as RIG_PROFILE. Names the plan uses are
+// left out of Varlock's environment, so a shell and the timer render the same.
 func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[config.Fact]string) (Machine, error) {
+	tools.Profile = plan.Profile
 	used := Names(plan)
 	loaded, err := tools.Values(ctx, used)
 	if err != nil {
@@ -56,7 +59,7 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	if err != nil {
 		return Machine{}, err
 	}
-	m := Machine{Variables: map[string]string{}, Raw: map[string]jsontext.Value{}, Facts: facts, loaded: loaded, local: local}
+	m := Machine{Variables: map[string]string{}, Raw: map[string]jsontext.Value{}, Facts: facts, loaded: loaded, tools: tools, local: local}
 	if loaded.Unread != nil {
 		m.Problems = append(m.Problems, loaded.Unread.Error())
 	}
@@ -248,12 +251,12 @@ var ErrCancelled = errors.New("cancelled, so nothing was saved")
 // Ask asks for each value, showing its description from .env.schema, and appends the answers to
 // .env.local. A value that is not declared counts as sensitive, as Varlock counts it. A cancelled
 // question saves nothing.
-func (m Machine) Ask(ctx context.Context, tools secrets.Tools, names []string, prompter Prompter, out io.Writer) error {
+func (m Machine) Ask(ctx context.Context, names []string, prompter Prompter, out io.Writer) error {
 	answers := map[string]string{}
 	for _, name := range names {
 		item, declared := m.loaded.Items[name]
 		if declared {
-			if description := tools.Describe(ctx, name); description != "" {
+			if description := m.tools.Describe(ctx, name); description != "" {
 				fmt.Fprintln(out, description)
 			}
 		}
@@ -270,7 +273,7 @@ func (m Machine) Ask(ctx context.Context, tools secrets.Tools, names []string, p
 		}
 		answers[name] = answer
 	}
-	return save(filepath.Join(tools.Repo, Local), names, answers)
+	return save(filepath.Join(m.tools.Repo, Local), names, answers)
 }
 
 // assignment is a line of an .env file that sets a name, as Varlock reads it.

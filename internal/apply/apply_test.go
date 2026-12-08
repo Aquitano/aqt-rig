@@ -978,6 +978,26 @@ func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheTypeScript(t *testing.T
 	}
 }
 
+// The committed values of the profile it applies are an input; another profile's are not, and
+// neither is this machine's own .env.main.local.
+func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheProfilesValues(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write(".env.main", "EDITOR=vi\n")
+	m.commitAll()
+
+	m.write(".env.other", "EDITOR=nano\n")
+	m.write(".env.main.local", "EDITOR=nano\n")
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) > 0 {
+		t.Errorf("held back %v for files the profile does not commit", report.HeldBack)
+	}
+	m.write(".env.main", "EDITOR=code\n")
+	report := m.apply(apply.Options{Unattended: true})
+	if !reflect.DeepEqual(report.HeldBack, []string{".env.main"}) {
+		t.Errorf("held back %v", report.HeldBack)
+	}
+}
+
 func TestAnUnattendedRunHoldsBackOnAnInputThatIsALink(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)

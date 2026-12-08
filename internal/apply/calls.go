@@ -401,7 +401,7 @@ func (r *run) readValues() error {
 	missing := loaded.Missing(r.plan)
 	if len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil {
 		r.print(Info, "values", "this machine needs "+names.List(missing))
-		if err := loaded.Ask(r.ctx, tools, missing, r.env.Prompter, r.env.Stdout); err != nil {
+		if err := loaded.Ask(r.ctx, missing, r.env.Prompter, r.env.Stdout); err != nil {
 			return err
 		}
 		if loaded, err = values.Load(r.ctx, tools, r.plan, r.facts); err != nil {

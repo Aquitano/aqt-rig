@@ -69,7 +69,9 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		return nil
 	}
 	inputs := []string{secrets.Schema, config.MachinesFile}
-	for _, plan := range plans {
+	for profile, plan := range plans {
+		committed, _ := secrets.ProfileFiles(profile)
+		inputs = append(inputs, committed)
 		inputs = append(inputs, plan.Inputs...)
 	}
 	slices.Sort(inputs)
@@ -118,37 +120,45 @@ func (r *Report) add(list config.Errors) {
 	})
 }
 
-// checkValues runs Varlock once, without a profile's vars, and adds each value that breaks its
-// type. It returns the declared names, which are nil when they could not be read.
+// checkValues runs Varlock once per profile, as apply runs it there, and adds each value that
+// breaks its type. A value a machine has not set yet is no problem of the repo. It returns the
+// names any profile declares, which are nil when they could not be read.
 func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map[string]config.Plan) ([]string, error) {
-	var used []string
-	for _, plan := range plans {
-		used = append(used, values.Names(plan)...)
+	profiles := slices.Sorted(maps.Keys(plans))
+	if len(profiles) == 0 {
+		profiles = []string{""}
 	}
-	loaded, err := tools.Values(ctx, used)
-	if err != nil {
-		return nil, err
-	}
-	if loaded.NoSchema {
-		return []string{}, nil
-	}
-	if r.unread(tools, loaded.Unread) {
-		return nil, nil
-	}
-	var list config.Errors
-	for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
-		item := loaded.Items[name]
-		if item.Problem == "" || !item.Set {
-			continue
+	declared := []string{}
+	for _, profile := range profiles {
+		tools.Profile = profile
+		loaded, err := tools.Values(ctx, values.Names(plans[profile]))
+		if err != nil {
+			return nil, err
 		}
-		message := name + ": " + item.Problem
-		if item.Sensitive {
-			message = name + ": the value is invalid"
+		if loaded.NoSchema {
+			return []string{}, nil
 		}
-		list = append(list, valueError(tools.Repo, name, message))
+		if r.unread(tools, loaded.Unread) {
+			return nil, nil
+		}
+		var list config.Errors
+		for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
+			if !slices.Contains(declared, name) {
+				declared = append(declared, name)
+			}
+			item := loaded.Items[name]
+			if item.Problem == "" || !item.Set {
+				continue
+			}
+			message := name + ": " + item.Problem
+			if item.Sensitive {
+				message = name + ": the value is invalid"
+			}
+			list = append(list, valueError(tools.Repo, profile, name, message))
+		}
+		r.add(list.InRepo(tools.Repo))
 	}
-	r.add(list.InRepo(tools.Repo))
-	return slices.Collect(maps.Keys(loaded.Items)), nil
+	return declared, nil
 }
 
 // unread notes why Varlock gave no values, and says whether it gave none.
@@ -173,11 +183,16 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	return true
 }
 
-// valueError puts a value's problem on the line of .env.local that sets it, else on the line
-// of .env.schema that declares it.
-func valueError(repo, name, message string) *config.Error {
+// valueError puts a value's problem on the line that sets it in the file Varlock takes it from
+// for the profile, the one that wins first, else on the line of .env.schema that declares it.
+func valueError(repo, profile, name, message string) *config.Error {
 	setting := regexp.MustCompile(`^\s*(?:export\s+)?` + regexp.QuoteMeta(name) + `\s*=`)
-	for _, file := range []string{values.Local, secrets.Schema} {
+	files := []string{values.Local, secrets.Schema}
+	if profile != "" {
+		committed, local := secrets.ProfileFiles(profile)
+		files = append([]string{local, committed}, files...)
+	}
+	for _, file := range files {
 		path := filepath.Join(repo, file)
 		data, err := os.ReadFile(path)
 		if err != nil {
