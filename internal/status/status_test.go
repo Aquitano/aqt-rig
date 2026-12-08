@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/report"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
@@ -372,7 +373,12 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 
 func TestASkillChangeSavedBeforeSchema7IsNamedByItsFolder(t *testing.T) {
 	home, repo := t.TempDir(), t.TempDir()
-	last := &state.ApplyResult{Repo: repo, Changes: state.Changes{Skills: []state.SkillChange{
+	// apply saves the repo as its real path, which on macOS is /private/var for a temporary /var.
+	saved, err := links.Real(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := &state.ApplyResult{Repo: saved, Changes: state.Changes{Skills: []state.SkillChange{
 		{Action: state.SkillLinked, Agent: "claude", Skill: "alpha", Path: filepath.Join(home, ".claude", "skills", "alpha")},
 		{Action: state.SkillLinked, Agent: "~/.agents/skills", Skill: "alpha", Path: filepath.Join(home, ".agents", "skills", "alpha")},
 		{Action: state.SkillUnlinked, Skill: "beta", Path: filepath.Join(home, "old", "beta")},
