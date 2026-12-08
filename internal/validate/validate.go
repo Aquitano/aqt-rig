@@ -149,7 +149,7 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 		var list config.Errors
 		for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
 			item := loaded.Items[name]
-			if item.Problem == "" || !item.Set {
+			if item.Problem == "" || item.Missing() {
 				continue
 			}
 			message := name + ": " + item.Problem
@@ -205,37 +205,39 @@ func (r *Report) Untyped(why error) {
 // valueError puts a value's problem on the line that sets it in the file Varlock takes it from
 // for the profile, the one that wins first, else on the line of .env.schema that declares it.
 func valueError(repo, profile, name, message string) *config.Error {
-	declaring := `^\s*(?:export\s+)?` + regexp.QuoteMeta(name) + `\s*=`
-	// An empty value sets nothing in Varlock, so a line that sets the value holds one.
-	setting := regexp.MustCompile(declaring + `\s*[^\s#]`)
+	declaring := regexp.MustCompile(`^\s*(?:export\s+)?` + regexp.QuoteMeta(name) + `\s*=`)
+	// An empty value sets nothing in Varlock, so a file whose last line for the name is empty
+	// leaves the value to the files before it.
+	empty := regexp.MustCompile(`^[^=]*=\s*(?:#.*)?$`)
 	files := []string{values.Local}
 	if profile != "" {
 		committed, local := secrets.ProfileFiles(profile)
 		files = []string{local, committed, values.Local}
 	}
 	for _, file := range files {
-		if line := lineOf(filepath.Join(repo, file), setting); line > 0 {
+		if line, text := lastLine(filepath.Join(repo, file), declaring); line > 0 && !empty.MatchString(text) {
 			return &config.Error{Path: filepath.Join(repo, file), Line: line, Message: message}
 		}
 	}
 	schema := filepath.Join(repo, secrets.Schema)
-	return &config.Error{Path: schema, Line: lineOf(schema, regexp.MustCompile(declaring)), Message: message}
+	line, _ := lastLine(schema, declaring)
+	return &config.Error{Path: schema, Line: line, Message: message}
 }
 
-// lineOf is the number of the last line of the file that pattern matches, or 0. Varlock takes the
-// last line that sets a name.
-func lineOf(path string, pattern *regexp.Regexp) int {
+// lastLine is the number and text of the last line of the file that pattern matches, or 0. Varlock
+// takes the last line that sets a name.
+func lastLine(path string, pattern *regexp.Regexp) (int, string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0
+		return 0, ""
 	}
-	last := 0
+	number, text := 0, ""
 	for i, line := range strings.Split(string(data), "\n") {
 		if pattern.MatchString(line) {
-			last = i + 1
+			number, text = i+1, line
 		}
 	}
-	return last
+	return number, text
 }
 
 // use is a name of .env.schema a call reads, at the place of the call.
