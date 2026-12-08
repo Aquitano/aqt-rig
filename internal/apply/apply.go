@@ -331,8 +331,7 @@ func (r *run) heldBack(plan config.Plan, loadErr error) ([]git.Departed, error) 
 		return nil, nil
 	}
 	inputs := slices.Concat(plan.Inputs, []string{secrets.Schema, config.MachinesFile})
-	if r.env.Profile != "" {
-		committed, _ := secrets.ProfileFiles(r.env.Profile)
+	if committed, ok := secrets.CommittedValues(r.env.Profile); ok {
 		inputs = append(inputs, committed)
 	}
 	var configErr *config.Error

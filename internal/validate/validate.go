@@ -70,8 +70,9 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 	}
 	inputs := []string{secrets.Schema, config.MachinesFile}
 	for profile, plan := range plans {
-		committed, _ := secrets.ProfileFiles(profile)
-		inputs = append(inputs, committed)
+		if committed, ok := secrets.CommittedValues(profile); ok {
+			inputs = append(inputs, committed)
+		}
 		inputs = append(inputs, plan.Inputs...)
 	}
 	slices.Sort(inputs)

@@ -41,6 +41,13 @@ func ProfileFiles(profile string) (committed, local string) {
 	return ".env." + profile, ".env." + profile + ".local"
 }
 
+// CommittedValues is the committed values file of profile, an input of its plan, and false for
+// no profile, or for the profile named local, whose file would be this machine's own .env.local.
+func CommittedValues(profile string) (string, bool) {
+	committed, _ := ProfileFiles(profile)
+	return committed, profile != "" && committed != Local
+}
+
 const timeout = 2 * time.Minute
 
 // quiet is the environment every run of a tool gets, the --version probe included: Varlock sends
