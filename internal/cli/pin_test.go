@@ -1,0 +1,56 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+func TestApplyAndDiffRefuseACheckoutPinnedToAnotherReleaseAndChangeNothing(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\nunknown: true\n")
+	for _, args := range [][]string{{"apply"}, {"apply", "--dry-run"}, {"diff"}} {
+		out := f.expect(3, append([]string{"--repo", f.repo}, args...)...)
+		if !strings.Contains(out, "pins release 0.7.0 and this is release 1.2.3") || !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@0.7.0") {
+			t.Errorf("aqt-rig %s does not name both releases and how to install 0.7.0:\n%s", strings.Join(args, " "), out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".npmrc")); err == nil {
+		t.Error("a refused apply wrote a file")
+	}
+	if _, err := os.Stat(filepath.Join(f.repo, ".rig")); err == nil {
+		t.Error("a refused apply wrote .rig/aqt-rig.ts")
+	}
+	if st, err := state.Open(f.home).Load(); err != nil || st.Apply != nil {
+		t.Errorf("a refused apply saved a result: %+v, %v", st.Apply, err)
+	}
+}
+
+func TestADevBuildAppliesAPinnedCheckoutWithAWarning(t *testing.T) {
+	f := setup(t)
+	f.version = "dev (commit abc)"
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	out := f.expect(0, "--repo", f.repo, "apply")
+	if !strings.Contains(out, "pins release 0.7.0 and this is a dev build") {
+		t.Errorf("no warning:\n%s", out)
+	}
+}
+
+func TestInitOnACheckoutPinnedToAnotherReleaseSetsNothingUp(t *testing.T) {
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	out := f.expect(3, "--repo", f.repo, "init", "--profile", "main")
+	if !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@0.7.0") || len(f.machine.loaded) > 0 {
+		t.Errorf("init turned the timer on, or did not say how to install 0.7.0:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".npmrc")); err == nil {
+		t.Error("init applied a checkout pinned to another release")
+	}
+	if st, err := state.Open(f.home).Load(); err != nil || st.Apply != nil {
+		t.Errorf("init saved an apply: %+v, %v", st.Apply, err)
+	}
+}

@@ -361,7 +361,10 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
 			}
-			m, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
+			m, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun, true)
+			if errors.Is(err, errQuiet) {
+				return err
+			}
 			if err != nil && !opts.DryRun {
 				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
 				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
