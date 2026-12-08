@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -33,16 +32,6 @@ func defaultNewOptions(release string) newOptions {
 	return newOptions{agents: []string{"claude", "codex"}, prePush: true, release: release}
 }
 
-// releaseVersion is the version a GitHub release of this aqt-rig has, or "" for a build that is
-// no release, such as dev or a version with a suffix.
-func releaseVersion(described string) string {
-	version, _, _ := strings.Cut(described, " ")
-	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(version) {
-		return ""
-	}
-	return version
-}
-
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
 	agents                 []string
@@ -56,7 +45,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Start a config repository from the example",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o, err := f.options(cmd, releaseVersion(sys.Version))
+			o, err := f.options(cmd, config.ReleaseVersion(sys.Version))
 			if err != nil {
 				return fail(ExitUsage, err)
 			}
