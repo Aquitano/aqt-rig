@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -34,6 +35,7 @@ func (r *run) skillPlan() *skills.Plan {
 		for _, path := range slices.Concat(retired, pruned) {
 			r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: state.SkillUnlinked, Agent: agentOf(plan, path), Skill: filepath.Base(path), Path: path})
 		}
+		r.retired = retired
 		layout := plan.Layout(r.env.Repo)
 		r.layout = &layout
 	}
@@ -265,6 +267,22 @@ func (r *run) reportSkills(plan *skills.Plan, results map[string]links.Result) {
 	}
 	for _, agent := range plan.Agents {
 		r.reportAgent(agent, results)
+	}
+	r.reportUnlinked(*plan)
+}
+
+func (r *run) reportUnlinked(plan skills.Plan) {
+	var order []string
+	counts := map[string]int{}
+	for _, path := range r.retired {
+		who := cmp.Or(agentOf(plan, path), skills.Display(filepath.Dir(path), r.env.Home))
+		if counts[who] == 0 {
+			order = append(order, who)
+		}
+		counts[who]++
+	}
+	for _, who := range order {
+		r.print(OK, "skills", fmt.Sprintf("%s: %d unlinked", who, counts[who]))
 	}
 }
 

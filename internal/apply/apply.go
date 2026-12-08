@@ -163,6 +163,8 @@ type run struct {
 	unchanged map[string]string
 	// layout is where this run's skill links come from and go, nil until it planned them.
 	layout *state.SkillLayout
+	// retired are the skill link paths Retire removed in this run, printed with the skill lines.
+	retired []string
 }
 
 // reached runs at each point of a run where a link's record is saved or its real file moved, where

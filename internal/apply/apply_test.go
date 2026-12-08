@@ -1418,6 +1418,9 @@ func TestASkillLinkRemovedFromAFolderThatIsNoAgentsNamesNoAgent(t *testing.T) {
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, m.repo, m.config)
 	m.apply(apply.Options{})
+	if !m.printed("skills ~/.agents/skills: 1 unlinked") {
+		t.Errorf("apply did not report the unlinked skills:\n%s", strings.Join(m.lines, "\n"))
+	}
 	skills := m.applied().Changes.Skills
 	if lines := m.describe(state.Changes{Skills: skills}); !slices.Equal(lines, []string{"skill unlinked /alpha .agents/skills/alpha"}) {
 		t.Fatalf("skill changes %v", lines)
@@ -1428,6 +1431,18 @@ func TestASkillLinkRemovedFromAFolderThatIsNoAgentsNamesNoAgent(t *testing.T) {
 	}
 	if strings.Contains(string(out), `"agent"`) {
 		t.Errorf("the change names an agent: %s", out)
+	}
+}
+
+func TestApplyReportsUnlinkedSkillsPerDroppedAgent(t *testing.T) {
+	m := newMachine(t)
+	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	if !m.printed("skills ~/.agents/skills: 2 unlinked") {
+		t.Errorf("apply did not report 2 unlinked skills:\n%s", strings.Join(m.lines, "\n"))
 	}
 }
 
