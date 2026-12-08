@@ -124,9 +124,44 @@ func TestAFailedUpgradeKeepsWhatChangedBeforeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := result.Managers[0]
-	if got.Outcome != state.UpgradeFailed || !strings.Contains(got.Message, "wget: no bottle") || strings.Contains(got.Message, "more") ||
+	if got.Outcome != state.UpgradeFailed || !strings.Contains(got.Message, "wget: no bottle") || !strings.Contains(got.Message, "more") ||
 		fmt.Sprint(got.Changed) != fmt.Sprint([]state.ToolChange{{Tool: "git", From: "2.55.0", To: "2.56.0"}}) {
 		t.Errorf("result %+v", got)
+	}
+}
+
+func TestAFailedUpgradeKeepsTheCauseFromStderrAndDropsBoilerplate(t *testing.T) {
+	stderr := strings.Join([]string{
+		`mise ERROR error parsing config file: C:\home\.config\mise\conf.d\common.toml`,
+		`mise ERROR Config files in C:\home\.config\mise\conf.d\common.toml are not trusted.`,
+		"Trust them with `mise trust`. See https://mise.jdx.dev/cli/trust.html for more information.",
+		"mise ERROR Version: 2026.9.18 windows-x64 (2026-09-30)",
+		"mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information",
+	}, "\n")
+	m := &managers{answers: map[string][]answer{
+		miseOutdated: {{err: &command.Error{Name: "mise", Args: []string{"outdated", "--json"}, Code: 1, Err: errors.New("exit status 1"), Stderr: stderr}}},
+	}}
+	r := newRun(t, m, config.Mise)
+	result, err := upgrade.Run(context.Background(), r.env, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.Managers[0]
+	if got.Outcome != state.UpgradeFailed {
+		t.Fatalf("outcome = %v, want failed", got.Outcome)
+	}
+	for _, want := range []string{"mise outdated --json:", "error parsing config file", "are not trusted", "mise trust"} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("message missing %q:\n%s", want, got.Message)
+		}
+	}
+	for _, drop := range []string{"Version: 2026", "--verbose"} {
+		if strings.Contains(got.Message, drop) {
+			t.Errorf("message kept boilerplate %q:\n%s", drop, got.Message)
+		}
+	}
+	if len(r.lines) != 1 || r.lines[0] != "mise failed: "+got.Message {
+		t.Errorf("printed %q, want %q", r.lines, "mise failed: "+got.Message)
 	}
 }
 

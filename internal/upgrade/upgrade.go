@@ -186,7 +186,7 @@ func ended(env Env, name config.Manager, err error) state.ManagerUpgrade {
 		env.Print(apply.Info, string(name), "skipped, "+message)
 		return state.ManagerUpgrade{Manager: string(name), Outcome: state.UpgradeSkipped, Message: message}
 	}
-	message := firstLine(err.Error())
+	message := failureMessage(err)
 	env.Print(apply.Fail, string(name), "failed: "+message)
 	return state.ManagerUpgrade{Manager: string(name), Outcome: state.UpgradeFailed, Message: message}
 }
@@ -217,9 +217,40 @@ func describe(c state.ToolChange) string {
 	return fmt.Sprintf("%s %s to %s", c.Tool, c.From, c.To)
 }
 
-func firstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return line
+// failureMessage keeps a failed manager's stderr so the cause shows in the terminal, status
+// --json and the log, without mise's footer lines.
+func failureMessage(err error) string {
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		var parts []string
+		for _, e := range joined.Unwrap() {
+			if e != nil {
+				parts = append(parts, failureMessage(e))
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	var failed *command.Error
+	if errors.As(err, &failed) && !errors.Is(err, context.DeadlineExceeded) {
+		if body := meaningful(failed.Stderr); body != "" {
+			cmd := strings.TrimSpace(failed.Name + " " + strings.Join(failed.Args, " "))
+			return cmd + ": " + body
+		}
+	}
+	return strings.TrimSpace(err.Error())
+}
+
+// meaningful drops empty lines and the footer lines every mise failure ends with.
+func meaningful(stderr string) string {
+	var kept []string
+	for line := range strings.SplitSeq(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "mise ERROR Version:") || strings.HasPrefix(line, "mise ERROR Run with --verbose") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
 }
 
 // readMiseInstalled reads `mise ls --current --json`: per tool, the versions the config asks
