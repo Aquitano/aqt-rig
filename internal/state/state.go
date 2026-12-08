@@ -274,7 +274,9 @@ const (
 	ReasonFetchFailed ReasonCode = "fetch-failed"
 	ReasonConflict    ReasonCode = "conflict"
 	// ReasonRefused is git refusing to update the checkout, such as a local file in the way.
-	ReasonRefused    ReasonCode = "update-refused"
+	ReasonRefused ReasonCode = "update-refused"
+	// ReasonRigVersion is a rig.yaml that pins an aqt-rig release other than the one that ran.
+	ReasonRigVersion ReasonCode = "rig-version"
 	ReasonPushFailed ReasonCode = "push-failed"
 	// ReasonUnfinished is a run that did not finish: it was interrupted, or it was cut off and
 	// never saved how it ended.
@@ -350,6 +352,10 @@ type SyncResult struct {
 	HeldBy []string `json:"held_by,omitempty"`
 	// LocalOnly is a run in a repo without a remote, which neither fetches nor pushes.
 	LocalOnly bool `json:"local_only,omitempty"`
+	// WantedRelease is the aqt-rig release a run held for: the one the commit it would move to
+	// pins. It stays through runs that stop before they check a pin, and that release has to run
+	// the next sync until one gets past it.
+	WantedRelease string `json:"wanted_release,omitempty"`
 	// Apply is what apply reported, when it ran.
 	Apply *ApplyResult `json:"apply,omitempty"`
 }
@@ -371,7 +377,7 @@ func (r *SyncRecord) Start(at time.Time) {
 	if r.FirstAttemptAt.IsZero() {
 		r.FirstAttemptAt = at
 	}
-	r.Last = SyncResult{State: SyncError, At: at, Reason: &Reason{
+	r.Last = SyncResult{State: SyncError, At: at, WantedRelease: r.Last.WantedRelease, Reason: &Reason{
 		Code:    ReasonUnfinished,
 		Message: "a sync started at " + at.Format(time.RFC3339) + " and has not finished; if none is running, it was cut off",
 	}}

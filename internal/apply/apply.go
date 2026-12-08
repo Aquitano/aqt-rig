@@ -48,6 +48,23 @@ const (
 // Printer prints one line of the report.
 type Printer func(level Level, label, text string)
 
+// HeldByPin says whether the pin holds a run back, and prints why and how to install the pinned
+// release, or the warning a dev build gets.
+func HeldByPin(say Printer, check config.PinCheck) bool {
+	switch check.Verdict {
+	case config.PinMismatch:
+		say(Fail, "pin", check.Held())
+		if install := check.Want.Install(); install != "" {
+			say(Info, "", install)
+		}
+		return true
+	case config.PinDev:
+		say(Warn, "pin", check.DevWarning())
+	case config.Unpinned, config.PinMatches:
+	}
+	return false
+}
+
 // Env is the machine apply works on. Home and Repo are explicit, so a test never touches the
 // real ones.
 type Env struct {

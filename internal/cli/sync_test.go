@@ -230,3 +230,41 @@ export function base(m: Machine) {
 		t.Errorf("status:\n%s", out)
 	}
 }
+
+func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	f.withRemote()
+	f.machine = newFakeMachine()
+	f.expect(3, "--repo", f.repo, "sync", "--scheduled")
+	if slices.Contains(f.machine.ran, "mise upgrade --yes") || !strings.Contains(f.out.String(), "mise use -g github:Aquitano/aqt-rig@0.7.0") {
+		t.Errorf("a held sync upgraded, or said nothing about installing 0.7.0:\n%s", f.out.String())
+	}
+	var s status.Status
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Sync.State != state.SyncBlocked || s.Sync.Reason.Code != state.ReasonRigVersion || strings.Contains(s.Sync.Reason.Message+s.Sync.Hint, "aqt-rig ") {
+		t.Errorf("status --json after the held sync: %+v", s.Sync)
+	}
+	codes := make([]status.FindingCode, len(s.Health.Findings))
+	for i, finding := range s.Health.Findings {
+		codes[i] = finding.Code
+	}
+	if !slices.Contains(codes, status.RigVersionHeld) || slices.Contains(codes, status.SyncStopped) {
+		t.Errorf("health after the held sync: %v", codes)
+	}
+}
+
+func TestATimersSyncThatStopsBeforeItReadsThePinUpgradesNothing(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	if err := os.RemoveAll(f.withRemote()); err != nil {
+		t.Fatal(err)
+	}
+	f.machine = newFakeMachine()
+	f.run("--repo", f.repo, "sync", "--scheduled")
+	if slices.Contains(f.machine.ran, "mise upgrade --yes") || strings.Contains(f.out.String(), "pins release 0.7.0") {
+		t.Errorf("a sync that stopped before the pin upgraded, or got to the pin:\n%s", f.out.String())
+	}
+}

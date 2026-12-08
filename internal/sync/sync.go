@@ -22,10 +22,12 @@ import (
 )
 
 // Env is the machine sync works on. Apply's Env carries the home folder, the checkout and the
-// printer; Machine names this machine in commit messages.
+// printer; Machine names this machine in commit messages, and Version is what this aqt-rig's
+// --version prints, which the pin in rig.yaml is checked against.
 type Env struct {
 	Apply   apply.Env
 	Machine string
+	Version string
 }
 
 type Options struct {
@@ -53,6 +55,9 @@ func Run(ctx context.Context, env Env, opts Options) (state.SyncResult, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, repo: git.Repo{Dir: env.Apply.Repo}, store: state.Open(env.Apply.Home)}
 	r.result.At = env.Apply.Now()
 	if opts.DryRun {
+		if st, err := r.store.Load(); err == nil && st.Sync != nil {
+			r.result.WantedRelease = st.Sync.Last.WantedRelease
+		}
 		// The merge test writes objects; a dry run sends them to a folder it removes.
 		scratch, err := os.MkdirTemp("", "aqt-rig-dry-run-")
 		if err != nil {
@@ -72,6 +77,7 @@ func Run(ctx context.Context, env Env, opts Options) (state.SyncResult, error) {
 			st.Sync = &state.SyncRecord{}
 		}
 		st.Sync.Start(r.result.At)
+		r.result.WantedRelease = st.Sync.Last.WantedRelease
 	}); err != nil {
 		return state.SyncResult{}, fmt.Errorf("save the state: %w", err)
 	}
@@ -152,6 +158,9 @@ func reasonOf(err error) state.ReasonCode {
 func (r *run) steps() error {
 	var err error
 	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
+		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict == config.PinMismatch {
+			return r.holdForPin(r.rig.Pin)
+		}
 		return err
 	}
 	// Step 1 reads the marks from what rig.ts builds.
@@ -217,7 +226,10 @@ func (r *run) ready() error {
 func (r *run) stayLocal() error {
 	r.target = git.Head(r.ctx, r.repo.Dir)
 	r.print(apply.Info, "remote", "none, the repo is local only; sync commits and applies, and fetches and pushes nothing")
-	return nil
+	if r.target == "" {
+		return r.holdForPin(r.rig.Pin)
+	}
+	return r.holdForPinAt(r.target)
 }
 
 // commit is step 1: commit each own skill that has been quiet, one commit per skill, limited
@@ -383,13 +395,17 @@ func (r *run) update() error {
 	}
 	r.target = head
 	ahead, behind, err := r.repo.AheadBehind(r.ctx, head, upstream)
-	if err != nil || behind == 0 {
+	switch {
+	case err != nil:
 		return err
+	case behind == 0:
+		return r.holdForPinAt(head)
 	}
-	update, target := state.FastForward, upstream
+	update, target, tree := state.FastForward, upstream, upstream
 	if ahead > 0 {
 		update = state.MergeCommit
-		tree, conflicts, err := r.repo.TestMerge(r.ctx, head, upstream)
+		var conflicts []string
+		tree, conflicts, err = r.repo.TestMerge(r.ctx, head, upstream)
 		switch {
 		case refused(err):
 			return r.stopRefused("git refused to test the merge: ", err)
@@ -399,6 +415,11 @@ func (r *run) update() error {
 			r.print(apply.Fail, "conflict", strings.Join(conflicts, ", "))
 			return stop(state.SyncConflict, state.ReasonConflict, "this machine and the remote changed the same files", conflicts...)
 		}
+	}
+	if err := r.holdForPinAt(tree); err != nil {
+		return err
+	}
+	if ahead > 0 {
 		message := fmt.Sprintf("chore(sync): merge %s on %s", strings.TrimPrefix(r.upstream.Tracking, "refs/remotes/"), r.env.Machine)
 		if target, err = r.repo.CommitTree(r.ctx, tree, message, head, upstream); err != nil {
 			return err
@@ -410,6 +431,26 @@ func (r *run) update() error {
 	r.target, r.result.Update, r.result.Incoming = target, update, behind
 	r.print(apply.OK, "update", fmt.Sprintf("%s %s, %s incoming", would(r.opts.DryRun, "would", "did a"), update, commits(behind)))
 	return nil
+}
+
+func (r *run) holdForPinAt(commit string) error {
+	data, _, err := r.repo.Show(r.ctx, commit, "rig.yaml")
+	if err != nil {
+		return err
+	}
+	// Apply reports the other problems, since the pinned release may know keys this one does not.
+	rig, _ := config.ParseRig(data)
+	return r.holdForPin(rig.Pin)
+}
+
+func (r *run) holdForPin(pin config.Pin) error {
+	check := config.CheckPin(pin, r.env.Version)
+	if !apply.HeldByPin(r.print, check) {
+		r.result.WantedRelease = ""
+		return nil
+	}
+	r.result.WantedRelease = string(check.Want)
+	return stop(state.SyncBlocked, state.ReasonRigVersion, check.Held())
 }
 
 // refused says whether git ran and refused, rather than being stopped or not starting.

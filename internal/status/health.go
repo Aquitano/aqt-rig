@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -45,6 +46,7 @@ type FindingCode string
 
 const (
 	SyncStopped      FindingCode = "sync-stopped"
+	RigVersionHeld   FindingCode = "rig-version-held"
 	ApplyFailing     FindingCode = "apply-failed"
 	RepoUnreadable   FindingCode = "repo-unreadable"
 	SkillsUnreadable FindingCode = "skills-unreadable"
@@ -68,7 +70,7 @@ const (
 
 func (c FindingCode) severity() Severity {
 	switch c {
-	case SyncStopped, ApplyFailing, RepoUnreadable, SkillsUnreadable, FileFailing:
+	case SyncStopped, RigVersionHeld, ApplyFailing, RepoUnreadable, SkillsUnreadable, FileFailing:
 		return Failing
 	case PushFailing, PushHeld, ApplyHeld, SyncOverdue, PathsInTheWay, UndoWaiting, ValuesMissing, FilesUnchecked, TimerIsOff, TimerIsOutdated, TimerIsUnknown,
 		LingerOff, ExtensionFailed, UpgradeFailing, ReportFailed:
@@ -100,12 +102,21 @@ var checks = []struct {
 	message func(s Status, now time.Time) string
 }{
 	{SyncStopped, func(s Status, _ time.Time) string {
+		if heldForPin(s.Sync) {
+			return ""
+		}
 		switch s.Sync.State {
 		case state.SyncConflict, state.SyncBlocked, state.SyncError:
 			return fmt.Sprintf("sync stopped, %s, so this machine takes in nothing new", s.Sync.State)
 		case state.SyncOK, state.SyncOffline, state.SyncPushFailed, state.SyncNever:
 		}
 		return ""
+	}},
+	{RigVersionHeld, func(s Status, _ time.Time) string {
+		if s.Machine.AqtRigPinVerdict != config.PinMismatch {
+			return ""
+		}
+		return config.CheckPin(s.Machine.AqtRigPin, s.Machine.AqtRigVersion).Held()
 	}},
 	{ApplyFailing, func(s Status, _ time.Time) string {
 		switch s.Apply.State {
@@ -200,4 +211,8 @@ func inTheWay(s Status) bool {
 		}
 	}
 	return len(s.Apply.InTheWay) > 0 || slices.ContainsFunc(s.Files.Differ, func(f FileDifference) bool { return f.Difference == Obstructed })
+}
+
+func heldForPin(s Sync) bool {
+	return s.Reason != nil && s.Reason.Code == state.ReasonRigVersion
 }
