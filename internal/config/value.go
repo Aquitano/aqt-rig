@@ -43,10 +43,9 @@ type Member struct {
 type RefKind int
 
 const (
-	// RefVar is a public value of .env.schema, vars.NAME.
-	RefVar RefKind = iota
-	// RefSecret is a sensitive value of .env.schema, secret.NAME.
-	RefSecret
+	// RefEnv is a value .env.schema declares, env.NAME. Varlock decides at apply whether it is
+	// sensitive.
+	RefEnv RefKind = iota
 	// RefFact is a fact of the machine, such as m.home.
 	RefFact
 	// RefFmt is text and values joined, fmt`...`.
@@ -67,9 +66,9 @@ const (
 // Ref is a value of the machine.
 type Ref struct {
 	Kind RefKind
-	// Name is the name of a var or a secret, or the fact.
+	// Name is the name of a value of .env.schema, or the fact.
 	Name string
-	// Or is the fallback of an optional var, nil when rig.ts gave none.
+	// Or is the fallback of an optional value, nil when rig.ts gave none.
 	Or *Value
 	// Parts are the texts and values of fmt, in order.
 	Parts []Value
@@ -156,15 +155,12 @@ func readRef(v Value) (*Ref, error) {
 		text, _ := value.Text()
 		return text
 	}
-	if _, ok := get("var"); ok {
-		ref := &Ref{Kind: RefVar, Name: name("var")}
+	if _, ok := get("env"); ok {
+		ref := &Ref{Kind: RefEnv, Name: name("env")}
 		if fallback, ok := get("or"); ok {
 			ref.Or = &fallback
 		}
 		return ref, nil
-	}
-	if _, ok := get("secret"); ok {
-		return &Ref{Kind: RefSecret, Name: name("secret")}, nil
 	}
 	if _, ok := get("fact"); ok {
 		return &Ref{Kind: RefFact, Name: name("fact")}, nil
@@ -172,7 +168,7 @@ func readRef(v Value) (*Ref, error) {
 	if parts, ok := get("fmt"); ok && parts.Kind == List {
 		return &Ref{Kind: RefFmt, Parts: parts.Items}, nil
 	}
-	return nil, errors.New("a $rig value that is none of var, secret, fact and fmt")
+	return nil, errors.New("a $rig value that is none of env, fact and fmt")
 }
 
 // Text is the string a literal holds.
@@ -212,17 +208,14 @@ func (v Value) Refs() []Ref {
 	return refs
 }
 
-// String is the value as rig.ts names it: a literal as written, vars.NAME, secret.NAME, m.home or
-// fmt`...`.
+// String is the value as rig.ts names it: a literal as written, env.NAME, m.home or fmt`...`.
 func (r Ref) String() string {
 	switch r.Kind {
-	case RefVar:
+	case RefEnv:
 		if r.Or != nil {
-			return "vars." + r.Name + ".or(" + r.Or.String() + ")"
+			return "env." + r.Name + ".or(" + r.Or.String() + ")"
 		}
-		return "vars." + r.Name
-	case RefSecret:
-		return "secret." + r.Name
+		return "env." + r.Name
 	case RefFact:
 		return "m." + r.Name
 	case RefFmt:

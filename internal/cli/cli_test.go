@@ -79,7 +79,7 @@ func setup(t *testing.T) *fixture {
 }
 
 // npmrcWithToken is ~/.npmrc holding the secret NPM_AUTH_TOKEN.
-var npmrcWithToken = rigtest.File{Target: "~/.npmrc", Text: []any{"token=", rigtest.Secret("NPM_AUTH_TOKEN"), "\n"}}
+var npmrcWithToken = rigtest.File{Target: "~/.npmrc", Text: []any{"token=", rigtest.Env("NPM_AUTH_TOKEN"), "\n"}}
 
 // setFile replaces the file of the same target in module base, or adds it, and writes the
 // config again.
@@ -257,7 +257,7 @@ func TestDiffShowsAFileWrittenKeyByKeyLeafByLeaf(t *testing.T) {
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 	f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=s3cr3t-value\n")
 	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{
-		"registry": "https://r.example/", "color": "always", "token": rigtest.Secret("NPM_AUTH_TOKEN"),
+		"registry": "https://r.example/", "color": "always", "token": rigtest.Env("NPM_AUTH_TOKEN"),
 	}})
 	f.write(f.home, ".app.json", `{"color": "never", "token": "an-old-value", "fund": false}`+"\n")
 	if code := f.run("--repo", f.repo, "diff", "~/.app.json", "--exit-code"); code != 3 {

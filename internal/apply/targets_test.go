@@ -22,7 +22,7 @@ func TestTheQuestionNamesOnlyWhatAYesReplaces(t *testing.T) {
 	elsewhere := &rigtest.Cond{On: rigtest.Fact("home"), Is: "/nowhere"}
 	m.setModule(rigtest.Module{Dir: "common", Link: rigtest.Paths{{"~/.tool.conf", "tool.conf"}}, LinkWhen: here, Files: []rigtest.File{
 		{Target: "~/.here.json", JSON: map[string]any{"a": 1}, When: here},
-		{Target: "~/.mail.json", JSON: map[string]any{"email": rigtest.Var("GIT_EMAIL")}},
+		{Target: "~/.mail.json", JSON: map[string]any{"email": rigtest.Env("GIT_EMAIL")}},
 	}})
 	m.write("other/other.conf", "other\n")
 	m.config.Modules = append(m.config.Modules, rigtest.Module{

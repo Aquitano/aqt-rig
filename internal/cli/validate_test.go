@@ -45,11 +45,11 @@ export default rig({
   },
 });
 `)
-	f.write(f.repo, "base/rig.ts", `import { fmt, vars, type Machine } from "aqt-rig";
+	f.write(f.repo, "base/rig.ts", `import { env, fmt, type Machine } from "aqt-rig";
 
 export function base(m: Machine) {
   m.link("~/.editorconfig", "base/editorconfg");
-  m.text("~/.gitconfig", fmt`+"`"+`[user]\n\temail = ${vars.GIT_EMAIL}\n\tformat = ${(vars as any).GIT_SIGNING_FORMT}\n`+"`"+`);
+  m.text("~/.gitconfig", fmt`+"`"+`[user]\n\temail = ${env.GIT_EMAIL}\n\tformat = ${(env as any).GIT_SIGNING_FORMT}\n`+"`"+`);
   m.link("~/.gitconfig", "base/editorconfig");
 }
 `)

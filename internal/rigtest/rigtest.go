@@ -59,7 +59,7 @@ type Paths [][2]string
 
 // Step runs Run, a command for sh, when Check, another, fails. A step without a Check always
 // runs, unless Unchanged names the repo file its check is unchanged() of. Undo, when set, is the
-// step's undo. Env holds literal values.
+// step's undo. Env holds literals and Refs.
 type Step struct {
 	Name      string
 	Run       string
@@ -80,35 +80,33 @@ type File struct {
 	When   *Cond
 }
 
-// Ref is a value of the machine: vars.NAME, secret.NAME or m.fact, as Var, Secret and Fact make
-// them.
+// Ref is a value of the machine: env.NAME or m.fact, as Env and Fact make them.
 type Ref struct {
 	kind, name string
 	or         any
 }
 
-func Var(name string) Ref    { return Ref{kind: "var", name: name} }
-func Secret(name string) Ref { return Ref{kind: "secret", name: name} }
-func Fact(name string) Ref   { return Ref{kind: "fact", name: name} }
+func Env(name string) Ref  { return Ref{kind: "env", name: name} }
+func Fact(name string) Ref { return Ref{kind: "fact", name: name} }
 
-// Or is vars.NAME.or(fallback).
+// Or is env.NAME.or(fallback).
 func (r Ref) Or(fallback any) Ref {
 	r.or = fallback
 	return r
 }
 
-// Cond is m.when(vars.Var.is(Is), ...), or m.when(On.is(Is), ...) for any other value of the
-// machine, such as Fact("home"), when Var is empty.
+// Cond is m.when(env.Env.is(Is), ...), or m.when(On.is(Is), ...) for any other value of the
+// machine, such as Fact("home"), when Env is empty.
 type Cond struct {
-	Var string
+	Env string
 	On  Ref
 	Is  any
 }
 
 // ref is what the condition compares, as rig.ts writes it and as the plan holds it.
 func (c Cond) ref() Ref {
-	if c.Var != "" {
-		return Var(c.Var)
+	if c.Env != "" {
+		return Env(c.Env)
 	}
 	return c.On
 }
@@ -297,7 +295,7 @@ func newBuilder(c Config) (*builder, error) {
 func (b *builder) module(m Module) {
 	t := &text{name: file(m.Dir)}
 	b.modules[m.Dir] = t
-	t.add(`import { fmt, secret, shell, unchanged, vars, type Machine } from "aqt-rig";`)
+	t.add(`import { env, fmt, shell, unchanged, type Machine } from "aqt-rig";`)
 	t.add("")
 	t.add("export function %s(m: Machine) {", export(m.Dir))
 	var calls []moduleCall
@@ -464,14 +462,11 @@ func source(value any) string {
 }
 
 func (r Ref) source() string {
-	switch r.kind {
-	case "var":
-		if r.or != nil {
-			return "vars." + r.name + ".or(" + source(r.or) + ")"
-		}
-		return "vars." + r.name
-	case "secret":
-		return "secret." + r.name
+	switch {
+	case r.kind == "env" && r.or != nil:
+		return "env." + r.name + ".or(" + source(r.or) + ")"
+	case r.kind == "env":
+		return "env." + r.name
 	}
 	return "m." + r.name
 }
@@ -499,7 +494,7 @@ func encode(value any) any {
 
 func (r Ref) encode() ordered {
 	if r.or != nil {
-		return ordered{{"$rig", ordered{{"var", r.name}, {"or", encode(r.or)}}}}
+		return ordered{{"$rig", ordered{{"env", r.name}, {"or", encode(r.or)}}}}
 	}
 	return ordered{{"$rig", ordered{{r.kind, r.name}}}}
 }

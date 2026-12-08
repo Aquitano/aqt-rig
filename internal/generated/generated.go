@@ -281,11 +281,11 @@ type decided struct {
 // its records are marked, or a part of it uses a sensitive value.
 func (d *decided) hides() bool { return d.marked || d.rendering.Secret }
 
-// decideFile refuses a file whose parts read a sensitive value as vars before it looks at the
+// decideFile refuses a file whose conditions read a sensitive value before it looks at the
 // target, as apply refuses it before anything changes.
 func decideFile(env Env, file File, write bool) decided {
 	if exposed := Render(env.Known, file).Exposed; len(exposed) > 0 {
-		return decided{Outcome: Outcome{File: file, State: BrokenRendering, Err: ExposedError(exposed)}}
+		return decided{Outcome: Outcome{File: file, State: BrokenRendering, Err: config.ExposedError(exposed)}}
 	}
 	return decideTarget(env, file, write)
 }
@@ -989,7 +989,7 @@ type Rendering struct {
 	Secret  bool
 	// SecretLeaves are the leaves that hold a sensitive value.
 	SecretLeaves []doc.Path
-	// Exposed are the names a part reads as vars that are sensitive.
+	// Exposed are the sensitive names a part's conditions read.
 	Exposed []string
 	// None says that no part holds on this machine.
 	None bool
@@ -1017,13 +1017,12 @@ func Render(known config.Known, file File) Rendering {
 		held = true
 		resolved := known.Resolve(part.Doc)
 		out.Missing = appendNew(out.Missing, resolved.Missing...)
-		out.Exposed = appendNew(out.Exposed, resolved.Exposed...)
-		out.Secret = out.Secret || resolved.Secret
+		out.Secret = out.Secret || len(resolved.Sensitive) > 0
 		if len(resolved.Missing) > 0 {
 			continue
 		}
 		if format, object := file.Format.Object(); object {
-			out.addLeaves(format, part.Doc, resolved.Value)
+			out.addLeaves(known, format, part.Doc, resolved.Value)
 		} else {
 			out.Text = resolved.Plain()
 		}
@@ -1050,9 +1049,9 @@ func (out *Rendering) writeWhole(format config.FileFormat) {
 }
 
 // addLeaves folds the leaves of a part into what a file written key by key wants.
-func (out *Rendering) addLeaves(format doc.Format, part, resolved config.Value) {
+func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, resolved config.Value) {
 	for _, leaf := range part.Leaves() {
-		if slices.ContainsFunc(leaf.Value.Refs(), func(r config.Ref) bool { return r.Kind == config.RefSecret }) {
+		if len(known.Resolve(leaf.Value).Sensitive) > 0 {
 			out.SecretLeaves = append(out.SecretLeaves, leaf.Path)
 		}
 	}
@@ -1127,18 +1126,6 @@ var writeFile = state.ReplaceFile
 type inTheWayError struct{ found links.Found }
 
 func (e *inTheWayError) Error() string { return e.found.String() + " is in the way" }
-
-// ExposedError names the values a file or a step reads as vars that are sensitive, which the run
-// refuses before anything of it changes.
-type ExposedError []string
-
-func (e ExposedError) Error() string {
-	problems := make([]string, len(e))
-	for i, name := range e {
-		problems[i] = fmt.Sprintf("%s is sensitive; use secret.%s", name, name)
-	}
-	return strings.Join(problems, "; ")
-}
 
 // normalizeNewlines reads CRLF as LF, so a file an editor on Windows saved compares as the same.
 func normalizeNewlines(text string) string {

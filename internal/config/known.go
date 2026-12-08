@@ -30,16 +30,14 @@ type Resolved struct {
 	Value Value
 	// Missing are the names a value waits for.
 	Missing []string
-	// Secret says the value holds a sensitive value.
-	Secret bool
-	// Exposed are the names read as vars that Varlock reports as sensitive.
-	Exposed []string
+	// Sensitive are the names it reads that Varlock reports as sensitive, which only a file's
+	// content may take.
+	Sensitive []string
 }
 
 func (r *Resolved) add(other Resolved) {
 	r.Missing = appendNew(r.Missing, other.Missing...)
-	r.Exposed = appendNew(r.Exposed, other.Exposed...)
-	r.Secret = r.Secret || other.Secret
+	r.Sensitive = appendNew(r.Sensitive, other.Sensitive...)
 }
 
 func appendNew(list []string, names ...string) []string {
@@ -84,7 +82,7 @@ func (k Known) resolveRef(ref Ref, v Value) Resolved {
 		return k.resolveFact(ref, v)
 	case RefFmt:
 		return k.resolveFmt(ref, v)
-	case RefVar, RefSecret:
+	case RefEnv:
 	}
 	return k.resolveValue(ref, v)
 }
@@ -117,13 +115,12 @@ func (k Known) resolveFmt(ref Ref, v Value) Resolved {
 	return out
 }
 
-// resolveValue resolves vars.NAME and secret.NAME, with the fallback of or for a declared value
-// that is optional and unset here, and for nothing else.
+// resolveValue resolves env.NAME, with the fallback of or for a declared value that is optional
+// and unset here, and for nothing else.
 func (k Known) resolveValue(ref Ref, v Value) Resolved {
-	secret := ref.Kind == RefSecret || slices.Contains(k.Sensitive, ref.Name)
-	out := Resolved{Value: v, Secret: secret}
-	if ref.Kind == RefVar && slices.Contains(k.Sensitive, ref.Name) {
-		out.Exposed = []string{ref.Name}
+	out := Resolved{Value: v}
+	if slices.Contains(k.Sensitive, ref.Name) {
+		out.Sensitive = []string{ref.Name}
 	}
 	if value, ok := k.Values[ref.Name]; ok && !slices.Contains(k.Unavailable, ref.Name) {
 		if raw, ok := k.Raw[ref.Name]; ok {
@@ -135,8 +132,7 @@ func (k Known) resolveValue(ref Ref, v Value) Resolved {
 	}
 	if ref.Or != nil && slices.Contains(k.Unset, ref.Name) && !slices.Contains(k.Unavailable, ref.Name) {
 		fallback := k.Resolve(*ref.Or)
-		fallback.Secret = fallback.Secret || secret
-		fallback.Exposed = appendNew(fallback.Exposed, out.Exposed...)
+		fallback.Sensitive = appendNew(fallback.Sensitive, out.Sensitive...)
 		return fallback
 	}
 	out.Missing = []string{ref.Name}
@@ -164,25 +160,24 @@ const (
 	DoesNotHold
 	// Undecided is a condition whose value is missing or cannot be used here.
 	Undecided
-	// Exposes is a condition that reads a sensitive value as vars, which no call may do: the
-	// call fails before the value is compared.
+	// Exposes is a condition that reads a sensitive value, which only a file's content may take:
+	// the call fails before the value is compared.
 	Exposes
 )
 
 // Decide says whether every condition holds. The one that does not hold, the names an undecided
-// one waits for, or the sensitive names a condition reads as vars, a fallback's included, come
-// with it.
+// one waits for, or the sensitive names a condition reads, a fallback's included, come with it.
 func (k Known) Decide(conditions []Condition) (Decision, Condition, []string) {
 	var exposed []string
 	for _, c := range conditions {
-		exposed = appendNew(exposed, k.resolveRef(c.Ref, Value{Kind: Reference, Ref: &c.Ref}).Exposed...)
+		exposed = appendNew(exposed, k.resolveRef(c.Ref, Value{Kind: Reference, Ref: &c.Ref}).Sensitive...)
 	}
 	if len(exposed) > 0 {
 		return Exposes, Condition{}, exposed
 	}
 	var missing []string
 	for _, c := range conditions {
-		if c.Ref.Kind == RefVar && c.Ref.Or == nil && slices.Contains(k.Unset, c.Ref.Name) && !slices.Contains(k.Unavailable, c.Ref.Name) {
+		if c.Ref.Kind == RefEnv && c.Ref.Or == nil && slices.Contains(k.Unset, c.Ref.Name) && !slices.Contains(k.Unavailable, c.Ref.Name) {
 			return DoesNotHold, c, nil
 		}
 		r := k.resolveRef(c.Ref, Value{Kind: Reference, Ref: &c.Ref})
@@ -198,6 +193,18 @@ func (k Known) Decide(conditions []Condition) (Decision, Condition, []string) {
 		return Undecided, Condition{}, missing
 	}
 	return Holds, Condition{}, nil
+}
+
+// ExposedError names the sensitive values a call puts outside a file's content, in a step's env or
+// a condition, which the run refuses before anything of the call changes.
+type ExposedError []string
+
+func (e ExposedError) Error() string {
+	problems := make([]string, len(e))
+	for i, name := range e {
+		problems[i] = "env." + name + " is sensitive, so it may go only into a file's content"
+	}
+	return strings.Join(problems, "; ")
 }
 
 // sameLiteral compares a value of the machine with what rig.ts compares it to. Varlock gives a

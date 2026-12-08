@@ -150,7 +150,7 @@ func TestBuildRefuses(t *testing.T) {
 			"base/later.ts", "export {};\n",
 		}},
 		{name: "a late m.when() that calls nothing", want: "aqt-rig: m.when() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
-			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.when(vars.A.is(\"a\"), () => {}));\n}) } });\n",
+			"rig.ts", "import { env, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.when(env.A.is(\"a\"), () => {}));\n}) } });\n",
 		}},
 		{name: "a late call with an argument it refuses", want: "aqt-rig: m.link() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.link(\"/etc/a\" as never, \"base/a\"));\n}) } });\n",
@@ -165,9 +165,9 @@ func TestBuildRefuses(t *testing.T) {
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
 		}},
 		{name: "a value of the machine as a key", want: "aqt-rig: ~/.k.json has a key that holds a value of the machine, which only apply knows; a key is text the build knows at rig.ts:3:", extra: []string{
-			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { [`${vars.GIT_EMAIL}`]: 1 });\n}) } });\n",
+			"rig.ts", "import { env, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { [`${env.GIT_EMAIL}`]: 1 });\n}) } });\n",
 		}},
-		{name: "a value of the machine in a command", want: "aqt-rig: shell`...` cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: vars.NAME }, and read \"$NAME\" at rig.ts:3:", extra: []string{
+		{name: "a value of the machine in a command", want: "aqt-rig: shell`...` cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: env.NAME }, and read \"$NAME\" at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: shell`false`, run: shell`echo ${m.user}` });\n}) } });\n",
 		}},
 		{name: "an argument a call does not take", want: "aqt-rig: m.json() takes 2 arguments, not 3 at rig.ts:3:", extra: []string{

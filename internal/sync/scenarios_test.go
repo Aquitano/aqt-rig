@@ -579,7 +579,7 @@ func signingWorld(t *testing.T, required string) *machine {
 	w := setup(t)
 	pc := w.pc
 	pc.write(".env.schema", "# ---\n\n# @sensitive=false "+required+" @type=enum(ssh, gpg)\nGIT_SIGNING_FORMAT=\n")
-	pc.declare(settings, gitconfig, rigtest.File{Target: "~/signing", Text: []any{signingConfig}, When: &rigtest.Cond{Var: "GIT_SIGNING_FORMAT", Is: "ssh"}})
+	pc.declare(settings, gitconfig, rigtest.File{Target: "~/signing", Text: []any{signingConfig}, When: &rigtest.Cond{Env: "GIT_SIGNING_FORMAT", Is: "ssh"}})
 	pc.commitAll("feat: ssh signing")
 	pc.git("push", "-q", "origin", "main")
 	return w.mac
@@ -633,7 +633,7 @@ func Test_s36_when_after_step(t *testing.T) {
 	w := setup(t)
 	pc, mac := w.pc, w.mac
 	pc.write(".env.schema", "# ---\n\n# @sensitive=false @required @type=enum(ssh, gpg)\nGIT_SIGNING_FORMAT=\n")
-	declared := worldConfig(t, settings, gitconfig, rigtest.File{Target: "~/signing", Text: []any{signingConfig}, When: &rigtest.Cond{Var: "GIT_SIGNING_FORMAT", Is: "ssh"}})
+	declared := worldConfig(t, settings, gitconfig, rigtest.File{Target: "~/signing", Text: []any{signingConfig}, When: &rigtest.Cond{Env: "GIT_SIGNING_FORMAT", Is: "ssh"}})
 	declared.Modules[0].Install = append(declared.Modules[0].Install, rigtest.Step{
 		Name: "signing-format", Check: `grep -qs GIT_SIGNING_FORMAT "$DOTFILES/.env.local"`, Run: `echo GIT_SIGNING_FORMAT=ssh >> "$DOTFILES/.env.local"`,
 	})

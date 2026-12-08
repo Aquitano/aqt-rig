@@ -162,16 +162,14 @@ func (v ValueTypes) declarations() string {
 		}
 		public := cmp.Or(strings.Join(quoted, " | "), "never")
 		return "\nimport type { CoercedEnvSchema } from \"./" + path.Base(typesFile) + "\";\n" +
+			"/** The values Varlock may show. */\n" +
 			"type PublicNames = " + public + ";\n" +
-			"/** The public values .env.schema declares. One that may be unset is optional. */\n" +
-			"export type Vars = Pick<CoercedEnvSchema, PublicNames>;\n" +
-			"/** The sensitive values .env.schema declares. */\n" +
-			"export type Secrets = Omit<CoercedEnvSchema, PublicNames>;\n"
+			"type Env = EnvOf<CoercedEnvSchema, PublicNames>;\n"
 	case v.Loose != nil:
-		return "\n/** Varlock wrote no types for .env.schema, so every name is allowed. */\n" +
-			"export type Vars = { readonly [name: string]: string };\nexport type Secrets = Vars;\n"
+		return "\n/** Varlock wrote no types for .env.schema, so every name is allowed as public text. */\n" +
+			"type Env = { readonly [name: string]: Var<string> & OptionalVar<string> };\n"
 	}
-	return "\nexport type Vars = {};\nexport type Secrets = {};\n"
+	return "\n/** The repo has no .env.schema, so it declares no value. */\ntype Env = {};\n"
 }
 
 // skillUnion is the union of the skill names found where a skills source may be, or string when

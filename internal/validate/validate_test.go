@@ -49,8 +49,8 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	rigtest.Write(t, repo, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
 		Modules: []rigtest.Module{{Dir: "base", Files: []rigtest.File{
-			{Target: "~/.gitconfig", Text: []any{"[user]\n\temail = ", rigtest.Var("GIT_EMIAL"), "\n"}},
-			{Target: "~/.npmrc", Text: []any{rigtest.Secret("GIT_EMAIL")}},
+			{Target: "~/.gitconfig", Text: []any{"[user]\n\temail = ", rigtest.Env("GIT_EMIAL"), "\n"}},
+			{Target: "~/.npmrc", Text: []any{rigtest.Env("GIT_EMAIL")}},
 		}}},
 	})
 	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
@@ -61,6 +61,37 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	if report.Unchecked != "" {
 		t.Skipf("varlock did not run: %s", report.Unchecked)
 	}
+	if !reflect.DeepEqual(report.Problems, want) {
+		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	}
+}
+
+// A sensitive value in a step's env is a problem on the line of the call, once, with the profiles
+// that put it there; the same value in a file's content is none.
+func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".env.schema"), []byte("NPM_TOKEN=x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
+		Modules: []rigtest.Module{{
+			Dir:     "base",
+			Files:   []rigtest.File{{Target: "~/.npmrc", Text: []any{"token=", rigtest.Env("NPM_TOKEN"), "\n"}}},
+			Install: []rigtest.Step{{Name: "login", Run: `npm login --token "$TOKEN"`, Env: map[string]any{"TOKEN": rigtest.Env("NPM_TOKEN")}}},
+		}},
+	})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Unchecked != "" {
+		t.Skipf("varlock did not run: %s", report.Unchecked)
+	}
+	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "env.NPM_TOKEN is sensitive, so it may go only into a file's content; profiles lin, mac put it there"}}
 	if !reflect.DeepEqual(report.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)
 	}
@@ -85,7 +116,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	}
 	rigtest.Write(t, repo, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
-		Modules:  []rigtest.Module{{Dir: "base", Files: []rigtest.File{{Target: "~/.editor", Text: []any{rigtest.Var("EDITOR")}}}}},
+		Modules:  []rigtest.Module{{Dir: "base", Files: []rigtest.File{{Target: "~/.editor", Text: []any{rigtest.Env("EDITOR")}}}}},
 	})
 	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
 	if err != nil {

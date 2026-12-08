@@ -472,9 +472,6 @@ func (s seenCalls) checkStep(repo string, c Call, problem func(format string, ar
 		if i > 0 && strings.EqualFold(name, names[i-1]) {
 			problem("env: %s and %s differ only in case, which Windows reads as one variable", names[i-1], name)
 		}
-		if slices.ContainsFunc(c.Env[name].Refs(), func(r Ref) bool { return r.Kind == RefSecret }) {
-			problem("env: %s cannot take a secret: a step's environment shows in the process list and in logs", name)
-		}
 	}
 }
 

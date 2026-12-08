@@ -1,4 +1,4 @@
-import { onPath, shell, vars, type Machine } from "aqt-rig";
+import { env, onPath, shell, type Machine } from "aqt-rig";
 
 export interface BaseOptions {
   /** How long an agent's shell command may run. */
@@ -13,7 +13,7 @@ export function base(m: Machine, { bashTimeoutMs = 120_000 }: BaseOptions = {}) 
 
   // The hand-written ~/.gitconfig includes this file, which aqt-rig writes whole for this machine.
   m.link("~/.gitconfig", "base/gitconfig");
-  m.gitconfig("~/.config/git/machine.gitconfig", { user: { name: m.user, email: vars.GIT_EMAIL } });
+  m.gitconfig("~/.config/git/machine.gitconfig", { user: { name: m.user, email: env.GIT_EMAIL } });
   if (m.os === "windows") m.gitconfig("~/.config/git/machine.gitconfig", { core: { autocrlf: true } });
 
   // aqt-rig writes ~/.npmrc whole from these keys.
@@ -28,7 +28,7 @@ export function base(m: Machine, { bashTimeoutMs = 120_000 }: BaseOptions = {}) 
   m.step("git", { check: onPath("git"), run: shell`echo "install git with your package manager"` });
 
   // .env.local decides how this machine signs, so only the machine can decide this.
-  m.when(vars.GIT_SIGNING_FORMAT.is("ssh"), () => {
+  m.when(env.GIT_SIGNING_FORMAT.is("ssh"), () => {
     m.gitconfig("~/.config/git/machine.gitconfig", { gpg: { format: "ssh" } });
   });
 }

@@ -534,10 +534,10 @@ func TestTheQuestionNamesAFoundKeyAValueOfTheMachineSets(t *testing.T) {
 	m.write(".env.schema", "# ---\n\n# @sensitive=false\nGIT_EMAIL=\n# @sensitive=false @optional\nOTHER_EMAIL=\n")
 	m.write(".env.local", "GIT_EMAIL=a@example.test\nOTHER_EMAIL=b@example.test\n")
 	m.writeHome(".config/app/settings.json", `{"email": "a@example.test"}`)
-	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Var("GIT_EMAIL")}})
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Env("GIT_EMAIL")}})
 	m.apply(apply.Options{})
 	m.writeHome(".config/app/settings.json", `{"email": "app@example.test"}`)
-	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Var("OTHER_EMAIL")}})
+	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Env("OTHER_EMAIL")}})
 	yes := m.applyAtTerminal("main")
 	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "settings.json email") || !strings.Contains(m.read(".config/app/settings.json"), "b@example.test") {
 		t.Errorf("questions: %q, settings %s\n%s", yes.asked, m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))

@@ -41,7 +41,7 @@ func TestASensitiveValueRendersAndIsMarkedSensitive(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
-	m.setFile(gitconfigOf("[npm]\n  token = ", rigtest.Secret("NPM_AUTH_TOKEN"), "\n"))
+	m.setFile(gitconfigOf("[npm]\n  token = ", rigtest.Env("NPM_AUTH_TOKEN"), "\n"))
 	report := m.apply(apply.Options{})
 	if len(report.Failed) > 0 || m.read(".gitconfig") != "[npm]\n  token = fake-token\n" {
 		t.Fatalf("failed %v, gitconfig %q, printed %v", report.Failed, m.read(".gitconfig"), m.lines)
@@ -55,7 +55,7 @@ func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "")
-	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL"), "\n"))
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n"))
 	env := m.env("main")
 	env.Prompter = &prompter{answers: []string{"asked@example.test", "fake-token"}}
 	report, err := apply.Run(context.Background(), env, apply.Options{})
@@ -77,7 +77,7 @@ func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
 	m := newMachine(t)
 	m.write(".env.schema", "# ---\n\n# @sensitive=false @optional @type=enum(ssh, gpg)\nGIT_SIGNING_FORMAT=\n")
 	m.write(values.Local, "")
-	m.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"ssh\n"}, When: &rigtest.Cond{Var: "GIT_SIGNING_FORMAT", Is: "ssh"}})
+	m.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"ssh\n"}, When: &rigtest.Cond{Env: "GIT_SIGNING_FORMAT", Is: "ssh"}})
 	env := m.env("main")
 	env.Prompter = &prompter{}
 	report, err := apply.Run(context.Background(), env, apply.Options{})
@@ -92,7 +92,7 @@ func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
 func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
-	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL").Or("nobody"), "\n"))
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL").Or("nobody"), "\n"))
 	empty := t.TempDir()
 	env := m.env("main")
 	env.Getenv = func(name string) string {
@@ -118,7 +118,7 @@ func TestVarlockThatAStepInstallsServesTheNextRun(t *testing.T) {
 	m.withSchema()
 	m.setModule(rigtest.Module{
 		Dir:       "common",
-		Files:     []rigtest.File{gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL"), "\n")},
+		Files:     []rigtest.File{gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n")},
 		AfterLink: []rigtest.Step{{Name: "varlock", Check: `test -e "$HOME/installed"`, Run: `: > "$HOME/installed"`}},
 	})
 	empty := t.TempDir()
@@ -167,7 +167,7 @@ func TestATerminalAsksForTheMissingValuesBeforeWhatIsInTheWay(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "")
-	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL"), "\n"))
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n"))
 	if err := os.WriteFile(filepath.Join(m.home, ".tool.conf"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -186,38 +186,56 @@ func TestATerminalAsksForTheMissingValuesBeforeWhatIsInTheWay(t *testing.T) {
 	}
 }
 
-func TestAConditionThatReadsASensitiveValueAsVarsFailsTheCall(t *testing.T) {
+const onlyInContent = "env.NPM_AUTH_TOKEN is sensitive, so it may go only into a file's content"
+
+func TestAConditionThatReadsASensitiveValueFailsTheCall(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
 	m.setModule(rigtest.Module{
 		Dir:   "common",
-		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{Var: "NPM_AUTH_TOKEN", Is: "fake-token"}}},
+		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{Env: "NPM_AUTH_TOKEN", Is: "fake-token"}}},
 	})
 	report := m.apply(apply.Options{})
-	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed("NPM_AUTH_TOKEN is sensitive; use secret.NPM_AUTH_TOKEN") {
+	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed(onlyInContent) {
 		t.Errorf("npmrc %q, failed %v, printed %v", m.read(".npmrc"), report.Failed, m.lines)
 	}
 }
 
-func TestAConditionThatReadsASensitiveFallbackAsVarsFailsTheCall(t *testing.T) {
+// A step's environment shows in the process list, so a step whose env takes a sensitive value
+// fails before its check runs, and shows nothing of the value.
+func TestAStepWhoseEnvTakesASensitiveValueFailsBeforeItRuns(t *testing.T) {
+	m := newMachine(t)
+	m.withSchema()
+	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
+	withToken := tool
+	withToken.Check = `touch "$HOME/checked"; test -e "$HOME/tool"`
+	withToken.Env = map[string]any{"TOKEN": rigtest.Env("NPM_AUTH_TOKEN")}
+	m.setSteps("common", withToken)
+	report := m.apply(apply.Options{})
+	if fileExists(filepath.Join(m.home, "checked")) || m.hasTool() || !slices.Contains(report.Failed, "tool") || !m.printed("tool: "+onlyInContent) || m.printed("fake-token") {
+		t.Errorf("checked %v, tool %v, failed %v, printed %v", fileExists(filepath.Join(m.home, "checked")), m.hasTool(), report.Failed, m.lines)
+	}
+}
+
+func TestAConditionThatReadsASensitiveFallbackFailsTheCall(t *testing.T) {
 	m := newMachine(t)
 	m.withSchema()
 	m.write(secrets.Schema, schema+"# @optional @sensitive=false\nOPTIONAL=\n")
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
 	m.setModule(rigtest.Module{
 		Dir:   "common",
-		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{On: rigtest.Var("OPTIONAL").Or(rigtest.Var("NPM_AUTH_TOKEN")), Is: "fake-token"}}},
+		Files: []rigtest.File{{Target: "~/.npmrc", Text: []any{"guarded\n"}, When: &rigtest.Cond{On: rigtest.Env("OPTIONAL").Or(rigtest.Env("NPM_AUTH_TOKEN")), Is: "fake-token"}}},
 	})
 	report := m.apply(apply.Options{})
-	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed("NPM_AUTH_TOKEN is sensitive; use secret.NPM_AUTH_TOKEN") {
+	if m.read(".npmrc") != "" || !slices.Contains(report.Failed, "~/.npmrc") || !m.printed(onlyInContent) {
 		t.Errorf("npmrc %q, failed %v, printed %v", m.read(".npmrc"), report.Failed, m.lines)
 	}
 }
 
 func TestWithoutASchemaAFallbackIsNoValue(t *testing.T) {
 	m := newMachine(t)
-	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("GIT_EMAIL").Or("nobody"), "\n"))
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL").Or("nobody"), "\n"))
 	report := m.apply(apply.Options{})
 	if m.read(".gitconfig") != "" || !slices.Contains(report.Waiting, "~/.gitconfig") {
 		t.Errorf("gitconfig %q, waiting %v, printed %v", m.read(".gitconfig"), report.Waiting, m.lines)

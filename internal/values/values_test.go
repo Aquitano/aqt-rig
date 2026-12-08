@@ -49,8 +49,7 @@ func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error
 
 func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
 
-// repo writes a repo with the schema, and a plan whose one text file reads names as vars, or as
-// secret when the schema marks them sensitive.
+// repo writes a repo with the schema, and a plan whose one text file reads the names.
 func repo(t *testing.T, names ...string) (secrets.Tools, config.Plan) {
 	t.Helper()
 	if _, err := exec.LookPath("varlock"); err != nil {
@@ -67,11 +66,7 @@ func repo(t *testing.T, names ...string) (secrets.Tools, config.Plan) {
 func fileUsing(names ...string) config.Plan {
 	parts := []config.Value{config.Text("")}
 	for _, name := range names {
-		kind := config.RefVar
-		if name == "NPM_AUTH_TOKEN" || name == "TIMEOUT_MS" {
-			kind = config.RefSecret
-		}
-		parts = append(parts, config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: kind, Name: name}}, config.Text("\n"))
+		parts = append(parts, config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: config.RefEnv, Name: name}}, config.Text("\n"))
 	}
 	doc := config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: config.RefFmt, Parts: parts}}
 	return config.Plan{OS: config.Linux, Calls: []config.Call{{ID: "file:~/.file", Kind: config.FileCall, Target: "~/.file", Format: config.TextFile, Doc: doc}}}

@@ -86,8 +86,8 @@ func fileOf(target string, format config.FileFormat, parts []config.Value) gener
 	return generated.Files(plan)[0]
 }
 
-func ref(kind config.RefKind, name string) config.Value {
-	return config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: kind, Name: name}}
+func envRef(name string) config.Value {
+	return config.Value{Kind: config.Reference, Ref: &config.Ref{Kind: config.RefEnv, Name: name}}
 }
 
 func fmtOf(parts ...config.Value) config.Value {
@@ -310,7 +310,7 @@ func TestTheParts(t *testing.T) {
 		}
 		return config.Call{ID: "file:~/.x.json", Kind: config.FileCall, Target: "~/.x.json", Format: config.JSONFile, Doc: doc, When: when}
 	}
-	work := config.Condition{Ref: config.Ref{Kind: config.RefVar, Name: "MODE"}, Is: config.Text("work")}
+	work := config.Condition{Ref: config.Ref{Kind: config.RefEnv, Name: "MODE"}, Is: config.Text("work")}
 	file := generated.Files(config.Plan{Calls: []config.Call{
 		part(`{"env": {"A": "1", "B": "1"}, "list": [1]}`), part(`{"env": {"B": "2"}, "list": [2]}`), part(`{"work": "yes"}`, work),
 	}})[0]
@@ -341,7 +341,7 @@ func TestTheParts(t *testing.T) {
 
 func TestAFileWaitsForItsValues(t *testing.T) {
 	m := newMachine(t)
-	file := textFile("~/.gitconfig", fmtOf(config.Text("[user]\n\temail = "), ref(config.RefVar, "GIT_EMAIL"), config.Text("\n")))
+	file := textFile("~/.gitconfig", fmtOf(config.Text("[user]\n\temail = "), envRef("GIT_EMAIL"), config.Text("\n")))
 	env := m.env()
 	got := generated.Apply(env, []generated.File{file})[0]
 	if got.State != generated.NeedsValues || !reflect.DeepEqual(got.Missing, []string{"GIT_EMAIL"}) {
@@ -477,7 +477,7 @@ func TestATargetInTheWayIsReportedBeforeMissingValues(t *testing.T) {
 	if err := os.MkdirAll(m.target("~/.gitconfig"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	file := textFile("~/.gitconfig", fmtOf(config.Text("[user]\n\temail = "), ref(config.RefVar, "GIT_EMAIL")))
+	file := textFile("~/.gitconfig", fmtOf(config.Text("[user]\n\temail = "), envRef("GIT_EMAIL")))
 	got := map[string]generated.Outcome{}
 	for _, o := range generated.Apply(m.env(), []generated.File{file}) {
 		got[o.Target] = o

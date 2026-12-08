@@ -610,7 +610,7 @@ func TestThePartsOfAGitConfigFileNameLeavesAsGitDoes(t *testing.T) {
 		Profiles: map[string]rigtest.Profile{"dev": {OS: config.Linux, Use: []string{"git"}}},
 		Default:  map[config.OS]string{config.Linux: "dev"},
 		Modules: []rigtest.Module{{Dir: "git", Files: []rigtest.File{
-			{Target: "~/.gitconfig.local", Format: "gitconfig", JSON: twice, When: &rigtest.Cond{Var: "MODE", Is: "x"}},
+			{Target: "~/.gitconfig.local", Format: "gitconfig", JSON: twice, When: &rigtest.Cond{Env: "MODE", Is: "x"}},
 		}}},
 	})
 	if _, err := config.Load(root, "dev", config.Linux); err == nil || !strings.Contains(err.Error(), "set it once in this call") {
