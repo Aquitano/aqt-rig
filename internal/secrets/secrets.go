@@ -45,7 +45,7 @@ func ProfileFiles(profile string) (committed, local string) {
 // no profile, or for the profile named local, whose file would be this machine's own .env.local.
 func CommittedValues(profile string) (string, bool) {
 	committed, _ := ProfileFiles(profile)
-	return committed, profile != "" && committed != Local
+	return committed, profile != "" && !strings.EqualFold(committed, Local)
 }
 
 const timeout = 2 * time.Minute

@@ -183,6 +183,42 @@ func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
 	}
 }
 
+// A repo from an older example ignores only .env.local, so a profile's .env.<profile>.local, which
+// holds this machine's values, would go into the next commit. Another profile's file is no
+// concern of this repo's profiles.
+func TestAProfilesLocalValuesFileThatGitDoesNotIgnoreIsAProblem(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo := t.TempDir()
+	for name, text := range map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.rig/\n", ".env.schema": "EDITOR=vi\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base"}},
+	})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "config"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for _, name := range []string{".env.local", ".env.lin.local", ".env.mac.local"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("EDITOR=nano\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []validate.Problem{{File: ".env.lin.local", Message: ".env.lin.local holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.*.local to .gitignore"}}
+	if !reflect.DeepEqual(report.Problems, want) {
+		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	}
+}
+
 // An unattended run holds back only on a file on disk that HEAD does not hold, so neither a
 // committed schema that is no longer in the index nor an empty ignored folder is a problem.
 func TestAnIgnoredInputThatHEADHoldsOrThatIsAnEmptyFolderIsNoProblem(t *testing.T) {

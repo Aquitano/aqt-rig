@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -63,6 +64,13 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	if loaded.Unread != nil {
 		m.Problems = append(m.Problems, loaded.Unread.Error())
 	}
+	unguarded, err := Unguarded(ctx, tools.Repo, plan.Profile)
+	if err != nil {
+		return Machine{}, err
+	}
+	for _, file := range unguarded {
+		m.Problems = append(m.Problems, UnguardedProblem(file))
+	}
 	for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
 		m.take(name, loaded.Items[name], used)
 	}
@@ -73,6 +81,36 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 		}
 	}
 	return m, nil
+}
+
+// Unguarded are the files of this machine's own values for profile, .env.local and
+// .env.<profile>.local, that are on disk and that git does not ignore, so that a commit could take
+// them to the remote. Outside a git checkout there are none.
+func Unguarded(ctx context.Context, repo, profile string) ([]string, error) {
+	if !git.InWorkTree(ctx, repo) {
+		return nil, nil
+	}
+	files := []string{Local}
+	if profile != "" {
+		_, local := secrets.ProfileFiles(profile)
+		files = append(files, local)
+	}
+	var present []string
+	for _, file := range files {
+		if _, err := stdos.Lstat(filepath.Join(repo, file)); err == nil {
+			present = append(present, file)
+		}
+	}
+	return git.Repo{Dir: repo}.NotIgnored(ctx, present)
+}
+
+// UnguardedProblem says that git does not ignore file and names the rule that makes it.
+func UnguardedProblem(file string) string {
+	rule := ".env.*.local"
+	if file == Local {
+		rule = Local
+	}
+	return file + " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add " + rule + " to .gitignore"
 }
 
 // Names are the names of .env.schema the plan's calls use.
