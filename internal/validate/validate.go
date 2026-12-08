@@ -222,18 +222,20 @@ func valueError(repo, profile, name, message string) *config.Error {
 	return &config.Error{Path: schema, Line: lineOf(schema, regexp.MustCompile(declaring)), Message: message}
 }
 
-// lineOf is the number of the first line of the file that pattern matches, or 0.
+// lineOf is the number of the last line of the file that pattern matches, or 0. Varlock takes the
+// last line that sets a name.
 func lineOf(path string, pattern *regexp.Regexp) int {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0
 	}
+	last := 0
 	for i, line := range strings.Split(string(data), "\n") {
 		if pattern.MatchString(line) {
-			return i + 1
+			last = i + 1
 		}
 	}
-	return 0
+	return last
 }
 
 // use is a name of .env.schema a call reads, at the place of the call.
