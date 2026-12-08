@@ -565,6 +565,7 @@
         "fetch-failed",
         "conflict",
         "update-refused",
+        "rig-version",
         "push-failed",
         "unfinished",
         "config-invalid",
@@ -735,7 +736,7 @@
           "$ref": "#/$defs/Report"
         },
         "schema_version": {
-          "const": 5
+          "const": 6
         },
         "skills": {
           "$ref": "#/$defs/Skills"
@@ -952,7 +953,7 @@
           "$ref": "#/$defs/Sender"
         },
         "schema_version": {
-          "const": 5
+          "const": 6
         }
       },
       "required": [
