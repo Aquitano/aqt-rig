@@ -1,6 +1,7 @@
 package rigts
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -80,20 +81,22 @@ func WriteLib(repo, version string) error {
 		return err
 	}
 	dir := filepath.Join(repo, filepath.FromSlash(LibFolder))
-	err := walkLib("", func(file string, data []byte) error {
-		module, _, _ := strings.Cut(file, "/")
-		_, err := writeIfChanged(filepath.Join(dir, filepath.FromSlash(file)), []byte(fmt.Sprintf(libHeader, version, module)+string(data)))
-		return err
-	})
-	if err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
+	err = walkLib("", func(file string, data []byte) error {
+		module, _, _ := strings.Cut(file, "/")
+		return writeInRoot(root, file, []byte(fmt.Sprintf(libHeader, version, module)+string(data)))
+	})
+	if err != nil {
+		return errors.Join(err, root.Close())
+	}
 	err = fs.WalkDir(root.FS(), ".", func(file string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || libFile(file) {
+		if err != nil || !d.Type().IsRegular() || libFile(file) {
 			return err
 		}
 		if data, err := root.ReadFile(file); err != nil || !writtenByLib.Match(data) {
@@ -102,6 +105,26 @@ func WriteLib(repo, version string) error {
 		return root.Remove(file)
 	})
 	return errors.Join(err, root.Close())
+}
+
+// writeInRoot writes data to the slash path name below root when its bytes differ, through a
+// temporary file it renames into place. root follows no link out of its folder, so neither does
+// the write.
+func writeInRoot(root *os.Root, name string, data []byte) error {
+	if old, err := root.ReadFile(name); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	if err := root.MkdirAll(path.Dir(name), 0o750); err != nil {
+		return err
+	}
+	temp := path.Join(path.Dir(name), fmt.Sprintf(".%s.%d", path.Base(name), os.Getpid()))
+	if err := root.WriteFile(temp, data, 0o600); err != nil {
+		return err
+	}
+	if err := root.Rename(temp, name); err != nil {
+		return errors.Join(fmt.Errorf("write %s: %w", name, err), root.Remove(temp))
+	}
+	return nil
 }
 
 var libImport = regexp.MustCompile(`["']` + regexp.QuoteMeta(helperName) + `/`)
