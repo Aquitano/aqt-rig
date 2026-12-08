@@ -3,6 +3,7 @@
 package status
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -22,7 +23,7 @@ import (
 )
 
 // SchemaVersion changes whenever a key of the JSON output changes meaning or goes away.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 // Status is the JSON output of `aqt-rig status --json`. Paths are absolute, commit hashes
 // full, and a hint is for people only.
@@ -90,6 +91,10 @@ type Machine struct {
 	OS            config.OS            `json:"os"`
 	// AqtRigVersion is what aqt-rig --version prints.
 	AqtRigVersion string `json:"aqt_rig_version"`
+	// AqtRigPin is the release this machine has to run: the one the last sync held for while it
+	// holds, else the one the checkout's rig.yaml pins, and empty when it pins none.
+	AqtRigPin        config.Pin        `json:"aqt_rig_pin"`
+	AqtRigPinVerdict config.PinVerdict `json:"aqt_rig_pin_verdict"`
 }
 
 type Repo struct {
@@ -318,6 +323,22 @@ type Env struct {
 	Scheduler     Scheduler
 }
 
+// PinCheck is how this aqt-rig, whose --version prints version, stands to the release it has to
+// run: the one the last sync held for while it holds, else the one rig.yaml pins.
+func PinCheck(sync *state.SyncRecord, rig config.Rig, version string) config.PinCheck {
+	pin := rig.Pin
+	if sync != nil {
+		pin = cmp.Or(config.Pin(sync.Last.WantedRelease), pin)
+	}
+	return config.CheckPin(pin, version)
+}
+
+// HeldBack says whether the pin holds this machine back: the release the last sync held for, or
+// the one the checkout pins, is not this aqt-rig.
+func HeldBack(sync *state.SyncRecord, rig config.Rig, version string) bool {
+	return PinCheck(sync, rig, version).Verdict == config.PinMismatch || config.CheckPin(rig.Pin, version).Verdict == config.PinMismatch
+}
+
 // SyncLog is where sync writes its log.
 func SyncLog(store state.Store) string {
 	return filepath.Join(store.Dir(), "sync.log")
@@ -332,19 +353,26 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		return Status{}, err
 	}
 	rig, rigErr := config.LoadRig(env.Repo)
+	pin := PinCheck(st.Sync, rig, env.Version)
 	if rigErr != nil {
 		rig = config.DefaultRig()
 	}
 	s := Status{
 		SchemaVersion: SchemaVersion,
-		Machine:       Machine{Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS, AqtRigVersion: env.Version},
-		Sync:          SyncOf(st.Sync, rig, env.Repo),
-		Apply:         ApplyOf(st.Apply, env.Repo),
-		Upgrade:       collectUpgrade(env.Upgrades),
-		Timer:         TimerOf(ctx, env.Scheduler),
-		Report:        collectReport(st.Report),
-		Extensions:    collectExtensions(st.Extensions, env.ExtensionsOff),
-		Logs:          Logs{Sync: SyncLog(store)},
+		Machine: Machine{
+			Name: env.Machine, ID: env.ID, Profile: env.Profile, ProfileSource: env.ProfileSource, OS: env.OS,
+			AqtRigVersion: env.Version, AqtRigPin: pin.Want, AqtRigPinVerdict: pin.Verdict,
+		},
+		Sync:       SyncOf(st.Sync, rig, env.Repo),
+		Apply:      ApplyOf(st.Apply, env.Repo),
+		Upgrade:    collectUpgrade(env.Upgrades),
+		Timer:      TimerOf(ctx, env.Scheduler),
+		Report:     collectReport(st.Report),
+		Extensions: collectExtensions(st.Extensions, env.ExtensionsOff),
+		Logs:       Logs{Sync: SyncLog(store)},
+	}
+	if heldForPin(s.Sync) && pin.Verdict == config.PinMatches {
+		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}
 	repo := git.Repo{Dir: env.Repo}
 	s.Repo = collectRepo(ctx, repo, rig)
@@ -392,6 +420,9 @@ func syncHint(last state.SyncResult) string {
 	case state.SyncConflict:
 		return "this machine and the remote changed the same files; merge them with git, then the next sync continues"
 	case state.SyncBlocked:
+		if last.Reason != nil && last.Reason.Code == state.ReasonRigVersion {
+			return "sync took in nothing and applied nothing, and its commits stay local; install the release the repo pins and turn the timer on again, then the next sync continues"
+		}
 		return "sync changed nothing; fix what the reason names, then the next sync continues"
 	case state.SyncOffline:
 		return "the remote could not be reached; the next sync tries again"
@@ -417,7 +448,7 @@ func errorHint(reason *state.Reason) string {
 	case state.ReasonProfileUnknown:
 		return "the profile this machine should use does not exist; fix machines.yaml or machine.yaml, or add the profile"
 	case state.ReasonUnfinished, state.ReasonNotOnBranch, state.ReasonDetached, state.ReasonNoUpstream, state.ReasonInProgress, state.ReasonFetchFailed,
-		state.ReasonConflict, state.ReasonRefused, state.ReasonPushFailed, state.ReasonUnexpected:
+		state.ReasonConflict, state.ReasonRefused, state.ReasonRigVersion, state.ReasonPushFailed, state.ReasonUnexpected:
 	}
 	return "sync stopped on something it did not expect; the next sync tries again"
 }

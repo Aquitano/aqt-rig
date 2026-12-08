@@ -9,6 +9,8 @@ export interface Status {
     readonly profile_source: "assigned" | "remembered" | "default" | "";
     readonly os: "linux" | "mac" | "windows";
     readonly aqt_rig_version: string;
+    readonly aqt_rig_pin: string;
+    readonly aqt_rig_pin_verdict: "unpinned" | "matches" | "mismatch" | "dev";
   };
   readonly repo: {
     readonly path: string;
@@ -30,7 +32,7 @@ export interface Status {
     readonly held_since: string | null;
     readonly interval_seconds: number;
     readonly reason: {
-      readonly code: "not-on-branch" | "detached-head" | "no-upstream" | "operation-in-progress" | "fetch-failed" | "conflict" | "update-refused" | "push-failed" | "unfinished" | "config-invalid" | "profile-unknown" | "unexpected";
+      readonly code: "not-on-branch" | "detached-head" | "no-upstream" | "operation-in-progress" | "fetch-failed" | "conflict" | "update-refused" | "rig-version" | "push-failed" | "unfinished" | "config-invalid" | "profile-unknown" | "unexpected";
       readonly message: string;
       readonly files?: readonly string[];
     } | null;
@@ -163,7 +165,7 @@ export interface Status {
     readonly verdict: "ok" | "attention" | "failing";
     readonly findings: readonly {
       readonly severity: "attention" | "failing";
-      readonly code: "sync-stopped" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "file-failing" | "push-failing" | "push-held" | "apply-held" | "sync-overdue" | "in-the-way" | "undo-waiting" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
+      readonly code: "sync-stopped" | "rig-version-held" | "apply-failed" | "repo-unreadable" | "skills-unreadable" | "file-failing" | "push-failing" | "push-held" | "apply-held" | "sync-overdue" | "in-the-way" | "undo-waiting" | "waiting-for-values" | "files-unchecked" | "timer-off" | "timer-outdated" | "timer-unknown" | "linger-off" | "extension-failed" | "upgrade-failed" | "report-failed";
       readonly message: string;
     }[] | null;
   };

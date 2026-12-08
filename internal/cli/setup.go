@@ -72,7 +72,10 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				return statusOf(sys, m.repo, rememberedFor(saved, m.repo, sys.Home))(ctx)
 			})
 			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args, install)
-			if err != nil {
+			switch {
+			case errors.Is(err, errQuiet):
+				return err
+			case err != nil:
 				return fail(ExitFailed, err)
 			}
 			branch, _ := git.Repo{Dir: m.repo}.Branch(ctx)
@@ -280,6 +283,9 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *machine, remembered config.Machine, profile string, args []string, install toolInstall) (apply.Report, error) {
 	defer func() { _ = held.Release() }()
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
+		return apply.Report{}, err
+	}
+	if err := holdForPin(p, m.repo, sys.Version); err != nil {
 		return apply.Report{}, err
 	}
 	prepareClone(ctx, p, m.repo)

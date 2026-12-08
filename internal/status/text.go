@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
@@ -17,6 +18,7 @@ import (
 func Text(w io.Writer, s Status, home, user, timerAdvice string, now time.Time) {
 	t := text{w: w, home: home, user: user, timerAdvice: timerAdvice, repoPath: s.Repo.Path, now: now}
 	t.line("machine", fmt.Sprintf("%s (profile %s, %s)", s.Machine.Name, s.Machine.Profile, s.Machine.OS))
+	t.pin(s.Machine)
 	t.line("repo", t.repo(s.Repo))
 	t.syncLines(s.Sync)
 	t.waiting(s.Waiting, s.Repo.Head == "")
@@ -48,6 +50,21 @@ type text struct {
 
 func (t text) line(label, text string) {
 	fmt.Fprintf(t.w, "%-10s%s\n", label, strings.ReplaceAll(text, "\n", "\n"+strings.Repeat(" ", 10)))
+}
+
+func (t text) pin(m Machine) {
+	switch m.AqtRigPinVerdict {
+	case config.Unpinned:
+	case config.PinMatches:
+		t.line("aqt-rig", m.AqtRigVersion+", the release the repo pins")
+	case config.PinDev:
+		t.line("aqt-rig", m.AqtRigVersion+", a dev build, and the repo pins "+string(m.AqtRigPin))
+	case config.PinMismatch:
+		t.line("aqt-rig", m.AqtRigVersion+", and the repo pins "+string(m.AqtRigPin)+", so sync and apply hold back")
+		if install := m.AqtRigPin.Install(); install != "" {
+			t.more(install)
+		}
+	}
 }
 
 func (t text) more(text string) {

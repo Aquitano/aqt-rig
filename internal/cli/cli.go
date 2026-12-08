@@ -218,7 +218,7 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), hookCommand(sys),
+		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), pinCommand(sys, g), hookCommand(sys),
 	)
 	return root
 }
@@ -361,7 +361,10 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
 			}
-			m, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun)
+			m, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun, true)
+			if errors.Is(err, errQuiet) {
+				return err
+			}
 			if err != nil && !opts.DryRun {
 				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
 				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
