@@ -1526,3 +1526,26 @@ func TestAHeldBackRunKeepsTheSkillsOfTheCommittedFolders(t *testing.T) {
 		t.Errorf("a held run changed the recorded layout: %+v", st.Skills)
 	}
 }
+
+// A held run keeps to the skills the last apply gave each folder: a draft that widens a folder's
+// selection links nothing more.
+func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Only: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "beta")); err == nil {
+		t.Error("a held run linked a skill only the draft selects")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run lost a skill the last apply linked: %v", err)
+	}
+}

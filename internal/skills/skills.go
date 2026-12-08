@@ -225,10 +225,16 @@ func insideHome(home, dir string) bool {
 // Layout is where the plan links skills from and into. An agent whose folder is blocked gets no
 // link, so it is not part of it.
 func (p Plan) Layout(repo string) state.SkillLayout {
-	layout := state.SkillLayout{Source: links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source)))}
+	layout := state.SkillLayout{Source: links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source))), Selected: map[string][]string{}}
 	for _, agent := range p.Agents {
-		if !agent.Blocked {
-			layout.Dirs = append(layout.Dirs, agent.Dir)
+		if agent.Blocked {
+			continue
+		}
+		layout.Dirs = append(layout.Dirs, agent.Dir)
+		for _, skill := range agent.Skills {
+			if skill.Status != Excluded {
+				layout.Selected[agent.Dir] = append(layout.Selected[agent.Dir], skill.Name)
+			}
 		}
 	}
 	return layout
