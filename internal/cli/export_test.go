@@ -18,6 +18,16 @@ func AnswerProfileWith(name string, offered *[]string) (restore func()) {
 	return func() { askProfile = old }
 }
 
+// AnswerSkillScopeWith makes `skill install` at a terminal choose scope ("global" or "local")
+// until restore is called.
+func AnswerSkillScopeWith(scope string) (restore func()) {
+	old := askSkillScope
+	askSkillScope = func(context.Context, *System) (skillScope, error) {
+		return skillScope(scope), nil
+	}
+	return func() { askSkillScope = old }
+}
+
 // Rename is how new moves what it built into place.
 var Rename = rename
 

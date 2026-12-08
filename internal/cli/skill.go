@@ -1,0 +1,187 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"charm.land/huh/v2"
+	"github.com/spf13/cobra"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/skills"
+	rigskill "github.com/Aquitano/aqt-rig/skills"
+)
+
+type skillScope string
+
+const (
+	scopeGlobal skillScope = "global"
+	scopeLocal  skillScope = "local"
+)
+
+// askSkillScope is askSkillScopeForm; tests replace it, since they never drive the form.
+var askSkillScope = askSkillScopeForm
+
+var errSkillCancelled = errors.New("cancelled, so nothing was written")
+
+type skillInstallResult struct {
+	Scope   skillScope           `json:"scope"`
+	Version string               `json:"version"`
+	Repo    string               `json:"repo,omitempty"`
+	Targets []skillInstallTarget `json:"targets"`
+}
+
+type skillInstallTarget struct {
+	Path    string                `json:"path"`
+	Outcome skills.InstallOutcome `json:"outcome"`
+}
+
+type skillPrintResult struct {
+	Text string `json:"text"`
+}
+
+func skillCommand(sys *System, g *globals) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "skill",
+		Short: "Install or print the embedded aqt-rig agent skill",
+		Args:  cobra.NoArgs,
+	}
+	cmd.AddCommand(skillInstallCommand(sys, g), skillPrintCommand(sys, g))
+	return cmd
+}
+
+func skillInstallCommand(sys *System, g *globals) *cobra.Command {
+	var global, local bool
+	cmd := &cobra.Command{
+		Use:   "install",
+		Short: "Write the embedded aqt-rig agent skill globally or into the config repository",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			scope, err := resolveSkillScope(cmd.Context(), sys, global, local)
+			if err != nil {
+				return err
+			}
+			return runSkillInstall(sys, g, scope)
+		},
+	}
+	cmd.Flags().BoolVar(&global, "global", false, "install into each agent's user skills folder (~/.claude/skills and ~/.agents/skills)")
+	cmd.Flags().BoolVar(&local, "local", false, "install into the config repository's shared skills folder (skills.source in rig.yaml)")
+	return cmd
+}
+
+func skillPrintCommand(sys *System, g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "print",
+		Short: "Write the embedded aqt-rig agent skill to standard output",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			if g.json {
+				g.result = skillPrintResult{Text: string(rigskill.Markdown)}
+				return nil
+			}
+			if _, err := sys.Stdout.Write(rigskill.Markdown); err != nil {
+				return fail(ExitFailed, err)
+			}
+			return nil
+		},
+	}
+}
+
+func resolveSkillScope(ctx context.Context, sys *System, global, local bool) (skillScope, error) {
+	switch {
+	case global && local:
+		return "", fail(ExitUsage, errors.New("pass either --global or --local, not both"))
+	case global:
+		return scopeGlobal, nil
+	case local:
+		return scopeLocal, nil
+	case !sys.Terminal:
+		return "", fail(ExitUsage, errors.New("pass --global or --local to choose where to install the skill"))
+	}
+	scope, err := askSkillScope(ctx, sys)
+	if err != nil {
+		return "", fail(ExitFailed, err)
+	}
+	return scope, nil
+}
+
+func askSkillScopeForm(ctx context.Context, sys *System) (skillScope, error) {
+	chosen := scopeLocal
+	err := huh.NewForm(huh.NewGroup(huh.NewSelect[skillScope]().Title("Install the aqt-rig agent skill").
+		Description("Choose where to write the skill.").
+		Options(
+			huh.NewOption("Local (config repository's shared skills folder)", scopeLocal),
+			huh.NewOption("Global ("+config.SkillFolder("claude")+" and "+config.SkillFolder("codex")+")", scopeGlobal),
+		).Value(&chosen))).
+		WithInput(sys.Stdin).WithOutput(sys.Stdout).RunWithContext(ctx)
+	if errors.Is(err, huh.ErrUserAborted) {
+		return "", errSkillCancelled
+	}
+	return chosen, err
+}
+
+func runSkillInstall(sys *System, g *globals, scope skillScope) error {
+	p := g.printer(sys)
+	switch scope {
+	case scopeGlobal:
+		results, err := skills.InstallGlobal(sys.Home, sys.Version)
+		if err != nil {
+			return fail(ExitFailed, err)
+		}
+		printSkillResults(p, results)
+		g.result = skillInstallResultOf(scopeGlobal, "", sys.Version, results)
+		return nil
+	case scopeLocal:
+		repo, _, err := g.repoPath(sys)
+		if err != nil {
+			return fail(ExitFailed, err)
+		}
+		rig, err := config.LoadRig(repo)
+		if err != nil {
+			return fail(ExitFailed, err)
+		}
+		res, err := skills.InstallLocal(repo, rig.SkillSource, sys.Version)
+		if err != nil {
+			return fail(ExitFailed, err)
+		}
+		results := []skills.InstallResult{res}
+		printSkillResults(p, results)
+		g.result = skillInstallResultOf(scopeLocal, repo, sys.Version, results)
+		return nil
+	}
+	return nil
+}
+
+func skillInstallResultOf(scope skillScope, repo, versionLine string, results []skills.InstallResult) skillInstallResult {
+	targets := make([]skillInstallTarget, len(results))
+	for i, r := range results {
+		targets[i] = skillInstallTarget{Path: r.Display, Outcome: r.Outcome}
+	}
+	return skillInstallResult{
+		Scope:   scope,
+		Version: skills.VersionTag(versionLine),
+		Repo:    repo,
+		Targets: targets,
+	}
+}
+
+func printSkillResults(p printer, results []skills.InstallResult) {
+	for _, r := range results {
+		switch r.Outcome {
+		case skills.Installed:
+			p.line(apply.OK, "skill", fmt.Sprintf("%s: installed (%s)", r.Display, r.Version))
+		case skills.Updated:
+			if r.Previous != "" && r.Previous != r.Version {
+				p.line(apply.OK, "skill", fmt.Sprintf("%s: updated from %s to %s", r.Display, r.Previous, r.Version))
+			} else {
+				p.line(apply.OK, "skill", fmt.Sprintf("%s: updated (%s)", r.Display, r.Version))
+			}
+		case skills.Unchanged:
+			p.line(apply.Info, "skill", fmt.Sprintf("%s: already up to date (%s)", r.Display, r.Version))
+		case skills.Foreign:
+			p.line(apply.Warn, "skill", r.Display+": not written by aqt-rig, so it stays")
+		}
+	}
+}
