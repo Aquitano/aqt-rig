@@ -78,6 +78,11 @@ func (o newOptions) adjust(build string) error {
 	if err := replaceIn(filepath.Join(build, config.EntryFile), defaultCoding, o.codingTS()); err != nil {
 		return err
 	}
+	if o.release != "" {
+		if err := appendTo(filepath.Join(build, "rig.yaml"), `rig: "`+o.release+`"`+"\n"); err != nil {
+			return err
+		}
+	}
 	if !o.workflow {
 		return nil
 	}
@@ -122,7 +127,7 @@ jobs:
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
       - name: Install aqt-rig %[1]s
         run: |
-          url=https://github.com/Aquitano/aqt-rig/releases/download/v%[1]s
+          url=%[3]s/download/v%[1]s
           curl -fsSLO "$url/%[2]s"
           curl -fsSL "$url/checksums.txt" | grep ' %[2]s$' | sha256sum -c -
           tar -xzf %[2]s aqt-rig
@@ -130,7 +135,7 @@ jobs:
       # Also writes .rig/aqt-rig.ts and the source types for tsc.
       - run: aqt-rig validate
       - run: mise exec -- tsc --noEmit
-`, o.release, archive)
+`, o.release, archive, config.Releases)
 }
 
 // moveInto renames build to dir, or moves its entries into dir when dir is an existing folder,
@@ -212,4 +217,13 @@ func replaceIn(path, old, replacement string) error {
 		return fmt.Errorf("%s has no %q to replace", path, old)
 	}
 	return os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o600)
+}
+
+func appendTo(path, text string) error {
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(text)
+	return errors.Join(err, file.Close())
 }

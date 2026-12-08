@@ -507,6 +507,7 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	})
 	example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo"))
 	maps.DeleteFunc(example, func(path, _ string) bool { return strings.HasPrefix(path, ".rig"+string(filepath.Separator)) })
+	example["rig.yaml"] += "rig: \"1.2.3\"\n"
 	if !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
 	}

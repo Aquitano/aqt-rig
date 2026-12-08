@@ -195,6 +195,10 @@ func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 	if !strings.Contains(f.err.String(), "this build is none") {
 		t.Errorf("--workflow from a dev build:\n%s", f.err.String())
 	}
+	f.expect(0, "new", filepath.Join(f.home, "config"))
+	if rig := mustRead(t, filepath.Join(f.home, "config", "rig.yaml")); strings.Contains(rig, "rig:") {
+		t.Errorf("a dev build pinned itself:\n%s", rig)
+	}
 }
 
 // Without a terminal, and at one with --yes, new asks nothing and takes the defaults.
@@ -212,7 +216,7 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 			t.Errorf("new asked:\n%s%s", out, f.err.String())
 		}
 		rig := mustRead(t, filepath.Join(dir, "rig.yaml"))
-		if !strings.Contains(rig, "pre-push: true") || exists(dir, ".github") {
+		if !strings.Contains(rig, "pre-push: true") || !strings.Contains(rig, "\nrig: \"1.2.3\"\n") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
 		}
 	}
