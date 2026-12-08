@@ -12,8 +12,8 @@ export const codex: Adapter = {
     return { file: "~/.codex/config.toml", keys: { mcp_servers: { [name]: { url, ...(token && { http_headers_helper: tokenHelper(name) }) } } } };
   },
   gateway({ openai, key }) {
-    if (!openai) return [];
-    const auth = { ...(key && { experimental_bearer_token: key }), ...(!key && { requires_openai_auth: true }) };
-    return [{ file: "~/.codex/config.toml", keys: { model_provider: "gateway", model_providers: { gateway: { name: "gateway", base_url: openai, ...auth } } } }];
+    if (!openai) return undefined;
+    const auth = key ? { experimental_bearer_token: key } : { requires_openai_auth: true };
+    return { file: "~/.codex/config.toml", keys: { model_provider: "gateway", model_providers: { gateway: { name: "gateway", base_url: openai, ...auth } } } };
   },
 };

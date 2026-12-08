@@ -91,26 +91,27 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 		{
 			"settings in the agent's own file and format", "linux", `{ instructions: "AGENTS.md", for: { claude: { skills: false, settings: { model: "opus" } }, codex: { skills: false, settings: { model: "gpt" } } } }`,
 			[]string{
-				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", "link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9",
-				`json ~/.claude/settings.json {"model":"opus"}`, `toml ~/.codex/config.toml {"model":"gpt"}`,
+				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", `json ~/.claude/settings.json {"model":"opus"}`,
+				"link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9", `toml ~/.codex/config.toml {"model":"gpt"}`,
 			},
 		},
 		{
 			"subagents into each agent that has a folder", "linux", `{ instructions: "AGENTS.md", subagents: "agents", for: { claude: { skills: false }, codex: { skills: false } } }`,
 			[]string{
-				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", "link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9",
-				"link ~/.claude/agents agents at rig.ts:6:9",
+				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", "link ~/.claude/agents agents at rig.ts:6:9",
+				"link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9",
 			},
 		},
 		{
 			"MCP servers and a gateway", "linux", `{ instructions: "AGENTS.md", for: { claude: { skills: false }, codex: { skills: false }, opencode: { skills: false } },
   mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } }, gateway: { anthropic: "https://gw.example.com", openai: "https://gw.example.com/v1" } }`,
 			[]string{
-				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", "link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9", "link ~/.config/opencode/AGENTS.md AGENTS.md at rig.ts:6:9",
+				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9",
 				`json ~/.claude/settings.json {"env":{"ANTHROPIC_BASE_URL":"https://gw.example.com"}}`,
+				"link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9",
 				`toml ~/.codex/config.toml {"model_provider":"gateway","model_providers":{"gateway":{"name":"gateway","base_url":"https://gw.example.com/v1","requires_openai_auth":true}}}`,
-				`json ~/.config/opencode/opencode.json {"providers":{"anthropic":{"settings":{"baseURL":"https://gw.example.com/v1"}}}}`,
-				`json ~/.config/opencode/opencode.json {"providers":{"openai":{"settings":{"baseURL":"https://gw.example.com/v1"}}}}`,
+				"link ~/.config/opencode/AGENTS.md AGENTS.md at rig.ts:6:9",
+				`json ~/.config/opencode/opencode.json {"providers":{"anthropic":{"settings":{"baseURL":"https://gw.example.com/v1"}},"openai":{"settings":{"baseURL":"https://gw.example.com/v1"}}}}`,
 				`text ~/.config/mcp-tokens/token-docs {"$rig":{"env":"DOCS"}}`,
 				`json ~/.claude.json {"mcpServers":{"docs":{"type":"http","url":"https://mcp.example.com","headersHelper":"printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat \"$HOME/.config/mcp-tokens/token-docs\")\""}}}`,
 				`toml ~/.codex/config.toml {"mcp_servers":{"docs":{"url":"https://mcp.example.com","http_headers_helper":"printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat \"$HOME/.config/mcp-tokens/token-docs\")\""}}}`,

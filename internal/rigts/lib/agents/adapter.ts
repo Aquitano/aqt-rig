@@ -49,7 +49,7 @@ export interface Adapter {
   /** The file and keys that declare one MCP server, in this agent's own format, on a machine of this OS. */
   mcp?(name: string, server: McpServer, os: OS): FileKeys;
   /** The file and keys that point the agent at a model gateway. */
-  gateway?(gateway: Gateway): readonly FileKeys[];
+  gateway?(gateway: Gateway): FileKeys | undefined;
 }
 
 /** The file an MCP server's token goes to. */

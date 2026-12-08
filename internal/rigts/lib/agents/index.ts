@@ -1,4 +1,4 @@
-import type { HomePath, Machine, RepoPath, SkillsOptions } from "aqt-rig";
+import type { Machine, RepoPath, SkillsOptions } from "aqt-rig";
 import { tokenFile, type Adapter, type FileKeys, type Gateway, type Keys, type McpServer } from "./adapter.ts";
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
@@ -46,40 +46,35 @@ export interface AgentsOptions {
   readonly gateway?: Gateway;
 }
 
-type Agent = AgentOptions & { readonly name: string; readonly instructionsFile: HomePath };
-
 /** Sets up each agent of options.for: its instructions, skills, subagents, settings, MCP servers and gateway. */
 export function agents(m: Machine, options: AgentsOptions): void {
-  const chosen = Object.entries(options.for).flatMap(([name, entry]) => (entry ? [agent(name, entry, options.adapters)] : []));
   const { exclude = [], requires } = options.skills ?? {};
+  const mcpWriters: NonNullable<Adapter["mcp"]>[] = [];
+  for (const [name, entry] of Object.entries(options.for)) {
+    if (!entry) continue;
+    const a = { ...(options.adapters?.[name] ?? shipped[name]), ...entry };
+    if (!a.instructionsFile) throw new Error(`agents(): aqt-rig knows no agent ${name}; give it instructionsFile, and skillsDir if it reads skills`);
+    if (entry.skills && !a.skillsDir) throw new Error(`agents(): ${name} has no skills folder; give it skillsDir, or leave out its skills`);
+    if (entry.settings && !a.settingsFile) throw new Error(`agents(): ${name} has no settings file; give it settingsFile, or leave out its settings`);
 
-  for (const a of chosen) m.link(a.instructionsFile, options.instructions);
-  for (const a of chosen) {
-    if (!a.skillsDir || a.skills === false) continue;
-    const { only, exclude: own = [] } = a.skills ?? {};
-    m.skills(a.skillsDir, { ...(only && { only }), exclude: [...exclude, ...own], ...(requires && { requires }) });
+    m.link(a.instructionsFile, options.instructions);
+    if (a.skillsDir && a.skills !== false) {
+      const { only, exclude: own = [] } = a.skills ?? {};
+      m.skills(a.skillsDir, { ...(only && { only }), exclude: [...exclude, ...own], ...(requires && { requires }) });
+    }
+    if (options.subagents && a.subagentsDir) m.link(a.subagentsDir, options.subagents);
+    if (a.settings && a.settingsFile) write(m, { file: a.settingsFile, keys: a.settings });
+    const gateway = options.gateway && a.gateway && a.gateway(options.gateway);
+    if (gateway) write(m, gateway);
+    if (a.mcp) mcpWriters.push(a.mcp.bind(a));
   }
-  for (const a of chosen) if (options.subagents && a.subagentsDir) m.link(a.subagentsDir, options.subagents);
-  for (const a of chosen) if (a.settings && a.settingsFile) write(m, { file: a.settingsFile, keys: a.settings });
-
-  if (options.gateway) for (const a of chosen) for (const keys of (a.gateway && a.gateway(options.gateway)) || []) write(m, keys);
 
   for (const [name, server] of Object.entries(options.mcp ?? {})) {
     // The name is a file name and a word of a shell command.
     if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error(`agents(): the MCP server name ${JSON.stringify(name)} must be letters, digits, - and _`);
-    const using = chosen.filter((a) => a.mcp);
-    if (server.token && using.length > 0) m.text(tokenFile(name), server.token);
-    for (const a of using) if (a.mcp) write(m, a.mcp(name, server, m.os));
+    if (server.token && mcpWriters.length > 0) m.text(tokenFile(name), server.token);
+    for (const mcp of mcpWriters) write(m, mcp(name, server, m.os));
   }
-}
-
-function agent(name: string, entry: AgentOptions, own: AgentsOptions["adapters"] = {}): Agent {
-  const merged = { ...(own[name] ?? shipped[name]), ...entry };
-  const { instructionsFile } = merged;
-  if (!instructionsFile) throw new Error(`agents(): aqt-rig knows no agent ${name}; give it instructionsFile, and skillsDir if it reads skills`);
-  if (entry.skills && !merged.skillsDir) throw new Error(`agents(): ${name} has no skills folder; give it skillsDir, or leave out its skills`);
-  if (entry.settings && !merged.settingsFile) throw new Error(`agents(): ${name} has no settings file; give it settingsFile, or leave out its settings`);
-  return { ...merged, name, instructionsFile };
 }
 
 function write(m: Machine, { file, keys }: FileKeys) {

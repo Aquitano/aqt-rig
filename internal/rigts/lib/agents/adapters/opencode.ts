@@ -1,5 +1,5 @@
 import type { Var } from "aqt-rig";
-import { tokenFile, type Adapter, type FileKeys } from "../adapter.ts";
+import { tokenFile, type Adapter } from "../adapter.ts";
 
 export interface OpencodeAdapter extends Adapter {
   /** Where opencode.json keeps MCP servers: v1 under mcp.<name>, v2 under mcp.servers.<name>. */
@@ -19,11 +19,9 @@ export const opencode: OpencodeAdapter = {
     return { file: config, keys: { mcp: this.format === "v1" ? { [name]: server } : { servers: { [name]: server } } } };
   },
   gateway({ anthropic, openai, key }) {
+    if (!anthropic && !openai) return undefined;
     const provider = (baseURL: string | Var<string>) => ({ settings: { baseURL, ...(key && { apiKey: key }) } });
-    const files: FileKeys[] = [];
     // OpenCode's Anthropic client adds only /messages to its base URL, where Claude adds /v1/messages.
-    if (anthropic) files.push({ file: config, keys: { providers: { anthropic: provider(`${anthropic}/v1`) } } });
-    if (openai) files.push({ file: config, keys: { providers: { openai: provider(openai) } } });
-    return files;
+    return { file: config, keys: { providers: { ...(anthropic && { anthropic: provider(`${anthropic}/v1`) }), ...(openai && { openai: provider(openai) }) } } };
   },
 };

@@ -9,7 +9,7 @@ export const claude: Adapter = {
     return { file: "~/.claude.json", keys: { mcpServers: { [name]: { type: "http", url, ...(token && { headersHelper: tokenHelper(name) }) } } } };
   },
   gateway({ anthropic, key }) {
-    if (!anthropic) return [];
-    return [{ file: "~/.claude/settings.json", keys: { env: { ANTHROPIC_BASE_URL: anthropic, ...(key && { ANTHROPIC_AUTH_TOKEN: key }) } } }];
+    if (!anthropic) return undefined;
+    return { file: "~/.claude/settings.json", keys: { env: { ANTHROPIC_BASE_URL: anthropic, ...(key && { ANTHROPIC_AUTH_TOKEN: key }) } } };
   },
 };
