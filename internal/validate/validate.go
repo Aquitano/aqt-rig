@@ -88,6 +88,15 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		message := fmt.Sprintf("ignored by %s and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed", d.IgnoredBy)
 		list = append(list, &config.Error{Path: d.File, Message: message})
 	}
+	for profile := range plans {
+		unguarded, err := values.Unguarded(ctx, repo, profile)
+		if err != nil {
+			return fmt.Errorf("ask git which values files it ignores: %w", err)
+		}
+		for _, file := range unguarded {
+			list = append(list, &config.Error{Path: file, Message: values.UnguardedProblem(file)})
+		}
+	}
 	r.add(list)
 	return nil
 }

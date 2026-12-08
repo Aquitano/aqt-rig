@@ -924,6 +924,19 @@ func (i Ignore) String() string {
 	return fmt.Sprintf("%s:%d (%s)", i.Source, i.Line, i.Pattern)
 }
 
+// NotIgnored are those of paths, slash paths relative to Dir, that the ignore rules do not hide
+// from git add, a tracked one included.
+func (r Repo) NotIgnored(ctx context.Context, paths []string) ([]string, error) {
+	ignores, err := r.ignoreRules(ctx, paths)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(paths), func(path string) bool {
+		_, ignored := ignores[path]
+		return ignored
+	}), nil
+}
+
 // ignoreRules maps each of paths, slash paths relative to Dir, that the ignore rules hide from git
 // add to the rule that hides it. A tracked path is never ignored.
 func (r Repo) ignoreRules(ctx context.Context, paths []string) (map[string]Ignore, error) {
