@@ -19,25 +19,48 @@ import (
 // skillPlan decides which skill goes to which agent and removes the links of skills an agent
 // no longer gets. It is nil when the plan cannot be read.
 func (r *run) skillPlan() *skills.Plan {
-	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Profile, r.env.Getenv)
-	if err != nil {
-		r.print(Fail, "skills", err.Error())
-		r.fail("skills")
-		return nil
-	}
-	if !r.opts.DryRun {
-		retired, retireErrs := skills.Retire(r.before.Skills, plan, r.env.Home, r.env.Repo)
-		pruned, pruneErrs := skills.Prune(plan)
+	plan := r.loadSkills()
+	if plan != nil && !r.opts.DryRun {
+		retired, retireErrs := skills.Retire(r.before.Skills, *plan, r.env.Home, r.env.Repo)
+		pruned, pruneErrs := skills.Prune(*plan)
 		for _, err := range slices.Concat(retireErrs, pruneErrs) {
 			r.print(Fail, "skills", err.Error())
 			r.fail("skills")
 		}
 		for _, path := range slices.Concat(retired, pruned) {
-			r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: state.SkillUnlinked, Agent: agentOf(plan, path), Skill: filepath.Base(path), Path: path})
+			r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: state.SkillUnlinked, Agent: agentOf(*plan, path), Skill: filepath.Base(path), Path: path})
 		}
 		r.retired = retired
 		layout := plan.Layout(r.env.Repo)
 		r.layout = &layout
+	}
+	return plan
+}
+
+// heldSkillPlan is the skill plan of a run that holds back. The checkout's skills folders may be
+// a draft, so it links only into the folders the last apply recorded, and removes no link and
+// records no layout.
+func (r *run) heldSkillPlan() *skills.Plan {
+	plan := r.loadSkills()
+	if plan == nil {
+		return nil
+	}
+	var recorded []string
+	if r.before.Skills != nil {
+		recorded = r.before.Skills.Dirs
+	}
+	plan.Agents = slices.DeleteFunc(plan.Agents, func(agent skills.Agent) bool {
+		return !slices.ContainsFunc(recorded, func(dir string) bool { return links.SamePath(dir, agent.Dir) })
+	})
+	return plan
+}
+
+func (r *run) loadSkills() *skills.Plan {
+	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Profile, r.env.Getenv)
+	if err != nil {
+		r.print(Fail, "skills", err.Error())
+		r.fail("skills")
+		return nil
 	}
 	return &plan
 }

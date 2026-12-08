@@ -311,7 +311,7 @@ func (r *run) skillLinks() error {
 
 // skillsOnly links skills and nothing else, and leaves the link records alone.
 func (r *run) skillsOnly() error {
-	skillPlan := r.skillPlan()
+	skillPlan := r.heldSkillPlan()
 	if skillPlan == nil {
 		return nil
 	}

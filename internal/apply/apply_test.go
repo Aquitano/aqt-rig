@@ -1500,3 +1500,29 @@ func settingsRecords(t *testing.T, records string) state.StoreRecords {
 	}
 	return out
 }
+
+// A held run applies nothing uncommitted: a draft that moves the skills to another folder neither
+// removes the links of the committed folder nor links into the draft one.
+func TestAHeldBackRunKeepsTheSkillsOfTheCommittedFolders(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run removed a link of the committed folder: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err == nil {
+		t.Error("a held run linked into a folder only the draft declares")
+	}
+	st, _ := state.Open(m.home).Load()
+	if st.Skills == nil || len(st.Skills.Dirs) != 1 || filepath.Base(filepath.Dir(st.Skills.Dirs[0])) != ".claude" {
+		t.Errorf("a held run changed the recorded layout: %+v", st.Skills)
+	}
+}
