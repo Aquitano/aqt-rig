@@ -489,3 +489,79 @@ func TestApplyDoesNotSayTheMachineMatchesWhileSomethingIsInTheWay(t *testing.T) 
 		t.Errorf("apply with a file in the way:\n%s", out)
 	}
 }
+
+func TestDryRunWithMissingValuesPrintsTheValuesBlockOnce(t *testing.T) {
+	for _, terminal := range []bool{false, true} {
+		f := setup(t)
+		f.terminal = terminal
+		bin := t.TempDir()
+		fakeVarlock(t, bin, 1, `{"config":{"GIT_EMAIL":{"isSensitive":false},"NPM_AUTH_TOKEN":{"isSensitive":true}},"errors":{"configItems":{"GIT_EMAIL":"Value is required but is currently empty","NPM_AUTH_TOKEN":"Value is required but is currently empty"}}}`)
+		f.env["PATH"] = bin
+		f.write(f.repo, ".env.schema", "# @required @sensitive=false\nGIT_EMAIL=\nNPM_AUTH_TOKEN=\n")
+		f.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"email=", rigtest.Env("GIT_EMAIL"), "\n"}})
+		f.setFile(npmrcWithToken)
+		out := f.expect(0, "--repo", f.repo, "apply", "--dry-run")
+		if n := strings.Count(out, "profile  "); n != 1 {
+			t.Errorf("terminal=%v: profile printed %d times:\n%s", terminal, n, out)
+		}
+		for _, line := range []string{"values   GIT_EMAIL is required and has no value", "values   NPM_AUTH_TOKEN is required and has no value"} {
+			if n := strings.Count(out, line); n != 1 {
+				t.Errorf("terminal=%v: %q printed %d times:\n%s", terminal, line, n, out)
+			}
+		}
+	}
+}
+
+func TestUsageErrorsPrintUsageWithExampleAndSuggestClosestCommand(t *testing.T) {
+	f := setup(t)
+	tests := []struct {
+		args []string
+		want []string
+		drop []string
+	}{
+		{
+			[]string{"aply"},
+			[]string{`error    unknown command "aply" for "aqt-rig"; did you mean apply?`, "usage    aqt-rig <command> [flags], for example: aqt-rig status"},
+			nil,
+		},
+		{
+			[]string{"nope"},
+			[]string{`error    unknown command "nope" for "aqt-rig"`, "usage    aqt-rig <command> [flags], for example: aqt-rig status"},
+			[]string{"did you mean"},
+		},
+		{
+			[]string{""},
+			[]string{`error    unknown command "" for "aqt-rig"`},
+			[]string{"did you mean"},
+		},
+		{
+			[]string{"why"},
+			[]string{"error    accepts 1 arg(s), received 0", "usage    aqt-rig why <path> [flags], for example: aqt-rig why ~/.gitconfig"},
+			nil,
+		},
+		{
+			[]string{"timer"},
+			[]string{"error    accepts 1 arg(s), received 0", "usage    aqt-rig timer on|off [flags], for example: aqt-rig timer on"},
+			nil,
+		},
+		{
+			[]string{"timer", "maybe"},
+			[]string{`error    invalid argument "maybe" for "aqt-rig timer"`, "usage    aqt-rig timer on|off [flags], for example: aqt-rig timer on"},
+			nil,
+		},
+	}
+	for _, tc := range tests {
+		f.expect(2, tc.args...)
+		stderr := f.err.String()
+		for _, w := range tc.want {
+			if !strings.Contains(stderr, w) {
+				t.Errorf("aqt-rig %s: stderr missing %q:\n%s", strings.Join(tc.args, " "), w, stderr)
+			}
+		}
+		for _, d := range tc.drop {
+			if strings.Contains(stderr, d) {
+				t.Errorf("aqt-rig %s: stderr unexpectedly contained %q:\n%s", strings.Join(tc.args, " "), d, stderr)
+			}
+		}
+	}
+}

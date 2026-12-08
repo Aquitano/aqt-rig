@@ -32,9 +32,10 @@ func secretTools(sys *System, repo string) secrets.Tools {
 func toolsCommand(sys *System, g *globals) *cobra.Command {
 	var installFlag string
 	cmd := &cobra.Command{
-		Use:   "tools",
-		Short: "Download the Varlock or Node the repo needs, and apply nothing",
-		Args:  cobra.NoArgs,
+		Use:     "tools",
+		Short:   "Download the Varlock or Node the repo needs, and apply nothing",
+		Example: "aqt-rig tools",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			install := installAsk
 			if err := choose(&install, installFlag, installAsk, installAuto, installNever); err != nil {

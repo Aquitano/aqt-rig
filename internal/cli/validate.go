@@ -13,9 +13,10 @@ import (
 
 func validateCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "validate",
-		Short: "Report every problem in the config, write .rig/aqt-rig.ts, and run nothing",
-		Args:  cobra.NoArgs,
+		Use:     "validate",
+		Short:   "Report every problem in the config, write .rig/aqt-rig.ts, and run nothing",
+		Example: "aqt-rig validate",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			repo, _, err := g.repoPath(sys)
 			if err != nil {

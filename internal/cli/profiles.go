@@ -26,9 +26,10 @@ type listedProfile struct {
 // no lock and runs nothing but rig.ts.
 func profilesCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use:   "profiles",
-		Short: "List the profiles rig.ts declares, and the default for each OS",
-		Args:  cobra.NoArgs,
+		Use:     "profiles",
+		Short:   "List the profiles rig.ts declares, and the default for each OS",
+		Example: "aqt-rig profiles",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			repo, _, err := g.repoPath(sys)
 			if err != nil {

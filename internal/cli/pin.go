@@ -23,9 +23,10 @@ type pinResult struct {
 func pinCommand(sys *System, g *globals) *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "pin [<version>]",
-		Short: "Pin the aqt-rig release every machine applies the repo with, in rig.yaml",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "pin [<version>]",
+		Short:   "Pin the aqt-rig release every machine applies the repo with, in rig.yaml",
+		Example: "aqt-rig pin 0.6.1",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pin := config.Pin(config.ReleaseVersion(sys.Version))
 			switch {

@@ -100,6 +100,15 @@ func (e *exitError) Unwrap() error { return e.err }
 
 func fail(code int, err error) error { return &exitError{code, err} }
 
+// argError is a wrong command name or positional argument count, which gets a usage line.
+type argError struct {
+	err error
+}
+
+func (e *argError) Error() string { return e.err.Error() }
+
+func (e *argError) Unwrap() error { return e.err }
+
 // errQuiet ends a command whose lines already said what went wrong.
 var errQuiet = errors.New("")
 
@@ -127,7 +136,14 @@ func Run(ctx context.Context, args []string, sys System) int {
 	}
 	code, message := exitCode(err)
 	if message != "" {
-		newPrinter(sys.Stderr, false).line(apply.Fail, "error", message)
+		errOut := newPrinter(sys.Stderr, false)
+		errOut.line(apply.Fail, "error", message)
+		var argErr *argError
+		if errors.As(err, &argErr) {
+			if line := usageLine(cmd); line != "" {
+				errOut.line(apply.Info, "usage", line)
+			}
+		}
 	}
 	if g.json || code == ExitUsage && jsonAsked(args) {
 		if err := g.writeEnvelope(cmd, code, message); err != nil {
@@ -190,12 +206,14 @@ type globals struct {
 
 func newRoot(sys *System, g *globals) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "aqt-rig",
-		Short:         "Make this machine match its config repository",
-		Version:       sys.Version,
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		Args:          cobra.NoArgs,
+		Use:                        "aqt-rig",
+		Short:                      "Make this machine match its config repository",
+		Example:                    "aqt-rig status",
+		Version:                    sys.Version,
+		SilenceUsage:               true,
+		SilenceErrors:              true,
+		SuggestionsMinimumDistance: 2,
+		Args:                       unknownCommand,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
@@ -220,7 +238,52 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
 		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), pinCommand(sys, g), hookCommand(sys),
 	)
+	wrapArgs(root)
 	return root
+}
+
+// unknownCommand refuses an unknown subcommand and suggests the closest ones.
+func unknownCommand(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+	if suggestions := cmd.SuggestionsFor(args[0]); args[0] != "" && len(suggestions) > 0 {
+		msg += "; did you mean " + strings.Join(suggestions, ", ") + "?"
+	}
+	return errors.New(msg)
+}
+
+// wrapArgs marks positional argument errors so Run prints one usage line for them without
+// changing flag errors.
+func wrapArgs(cmd *cobra.Command) {
+	if check := cmd.Args; check != nil {
+		cmd.Args = func(c *cobra.Command, args []string) error {
+			err := check(c, args)
+			var exit *exitError
+			if err != nil && !errors.As(err, &exit) {
+				return &argError{err}
+			}
+			return err
+		}
+	}
+	for _, sub := range cmd.Commands() {
+		wrapArgs(sub)
+	}
+}
+
+func usageLine(cmd *cobra.Command) string {
+	if cmd == nil {
+		return ""
+	}
+	use := cmd.UseLine()
+	if !cmd.HasParent() {
+		use = cmd.CommandPath() + " <command> [flags]"
+	}
+	if cmd.Example == "" {
+		return use
+	}
+	return use + ", for example: " + cmd.Example
 }
 
 // machine is the checkout, profile and OS a command works on, and where the profile came from.
@@ -348,9 +411,10 @@ func (g *globals) printer(sys *System) printer {
 func applyCommand(sys *System, g *globals) *cobra.Command {
 	var opts apply.Options
 	cmd := &cobra.Command{
-		Use:   "apply",
-		Short: "Make this machine match the checkout as it is",
-		Args:  cobra.NoArgs,
+		Use:     "apply",
+		Short:   "Make this machine match the checkout as it is",
+		Example: "aqt-rig apply --dry-run",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
 			if !opts.DryRun {
