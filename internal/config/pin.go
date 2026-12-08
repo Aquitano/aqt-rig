@@ -1,10 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // Releases is where aqt-rig's releases are published.
@@ -89,4 +94,64 @@ func (p Pin) Install() string {
 
 func (c PinCheck) DevWarning() string {
 	return fmt.Sprintf("the repo pins release %s and this is a dev build, which applies anyway", c.Want)
+}
+
+// WithPin is rig.yaml's data with rig: set to pin and every other line as it was: it replaces a
+// rig: line of its own, keeping its comment, or adds one at the end. It refuses a layout where
+// that would change anything else.
+func WithPin(data []byte, pin Pin) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", rigFile, err)
+	}
+	newline := "\n"
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	entry := `rig: "` + string(pin) + `"`
+	cannot := errors.New(rigFile + " is written in a way this edit cannot keep; write " + entry + " there yourself")
+	var top *yaml.Node
+	if len(doc.Content) > 0 {
+		top = doc.Content[0]
+		if top.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("%s holds no mapping to add rig: to", rigFile)
+		}
+	}
+	out := slices.Clone(data)
+	if len(out) > 0 && !bytes.HasSuffix(out, []byte("\n")) {
+		out = append(out, newline...)
+	}
+	out = append(out, entry+newline...)
+	for i := 0; top != nil && i+1 < len(top.Content); i += 2 {
+		key, value := top.Content[i], top.Content[i+1]
+		if key.Value != "rig" {
+			continue
+		}
+		if key.Column != 1 || value.Line != key.Line || value.Kind != yaml.ScalarNode {
+			return nil, cannot
+		}
+		lines := bytes.SplitAfter(slices.Clone(data), []byte("\n"))
+		old := lines[key.Line-1]
+		ending := old[len(bytes.TrimRight(old, "\r\n")):]
+		if value.LineComment != "" {
+			entry += " " + value.LineComment
+		}
+		lines[key.Line-1] = append([]byte(entry), ending...)
+		out = bytes.Join(lines, nil)
+		break
+	}
+	if !onlyPinChanged(data, out, pin) {
+		return nil, cannot
+	}
+	return out, nil
+}
+
+func onlyPinChanged(before, after []byte, pin Pin) bool {
+	var was, is map[string]any
+	if yaml.Unmarshal(before, &was) != nil || yaml.Unmarshal(after, &is) != nil || is["rig"] != string(pin) {
+		return false
+	}
+	delete(was, "rig")
+	delete(is, "rig")
+	return len(was) == 0 && len(is) == 0 || reflect.DeepEqual(was, is)
 }

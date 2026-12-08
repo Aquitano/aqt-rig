@@ -1,13 +1,18 @@
 package cli_test
 
 import (
+	"context"
 	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
@@ -123,5 +128,61 @@ func TestValidateReportsABadPinOnItsLineAndPassesAMachineThatDiffersFromAGoodOne
 	f.expect(0, "--repo", f.repo, "validate")
 	if !strings.Contains(f.err.String(), "this machine differs from the pin") {
 		t.Errorf("stderr:\n%s", f.err.String())
+	}
+}
+
+func releases(t *testing.T, versions ...string) func(*cli.System) {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, version := range versions {
+			if r.Host == "github.com" && r.URL.Path == "/Aquitano/aqt-rig/releases/download/v"+version+"/checksums.txt" {
+				_, _ = w.Write([]byte("abc  aqt-rig_" + version + "_linux_amd64.tar.gz\n"))
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	client := server.Client()
+	transport := client.Transport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	transport.TLSClientConfig.ServerName = "example.com"
+	client.Transport = transport
+	return func(sys *cli.System) { sys.HTTP = client }
+}
+
+func TestPinWritesTheReleaseIntoRigYAMLAndKeepsTheRest(t *testing.T) {
+	f := exampleRepo(t)
+	f.configure = releases(t, "0.7.0", "1.2.3")
+	path := filepath.Join(f.repo, "rig.yaml")
+	before := mustRead(t, path)
+	read := func() string { return mustRead(t, path) }
+
+	f.expect(0, "--repo", f.repo, "pin", "0.7.0", "--dry-run")
+	if read() != before || !strings.Contains(f.out.String(), `would add rig: "0.7.0" to rig.yaml`) {
+		t.Errorf("a dry run wrote rig.yaml, or did not say what it would write:\n%s", f.out.String())
+	}
+	f.expect(0, "--repo", f.repo, "pin", "0.7.0")
+	if read() != before+"rig: \"0.7.0\"\n" {
+		t.Errorf("rig.yaml after pin 0.7.0:\n%s", read())
+	}
+	f.expect(0, "--repo", f.repo, "pin", "--json")
+	if read() != before+"rig: \"1.2.3\"\n" || !strings.Contains(f.out.String(), `"pin": "1.2.3"`) {
+		t.Errorf("pin without a version did not pin this release, 1.2.3:\n%s\n%s", read(), f.out.String())
+	}
+
+	pinned := read()
+	f.expect(1, "--repo", f.repo, "pin", "0.9.9")
+	if read() != pinned || !strings.Contains(f.err.String(), "0.9.9 has no release") {
+		t.Errorf("a version without a release: rig.yaml\n%s\nstderr: %s", read(), f.err.String())
+	}
+	f.expect(2, "--repo", f.repo, "pin", "v0.7.0")
+	f.expect(2, "--repo", f.repo, "pin", "")
+	f.version = "dev (commit abc)"
+	f.expect(2, "--repo", f.repo, "pin")
+	if read() != pinned {
+		t.Errorf("a refused pin wrote rig.yaml:\n%s", read())
 	}
 }

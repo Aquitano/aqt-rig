@@ -42,3 +42,23 @@ func TestRigYAMLPinsOneExactReleaseAndKeepsOneItCannotRead(t *testing.T) {
 		}
 	}
 }
+
+func TestWithPinChangesOnlyTheRigLine(t *testing.T) {
+	for _, tc := range []struct{ name, data, want string }{
+		{"added at the end", "# settings\nsync:\n  branch: main\n", "# settings\nsync:\n  branch: main\nrig: \"0.7.0\"\n"},
+		{"added after a last line without a line break", "sync: {branch: main}", "sync: {branch: main}\nrig: \"0.7.0\"\n"},
+		{"added with CRLF", "# settings\r\nsync:\r\n  branch: main\r\n", "# settings\r\nsync:\r\n  branch: main\r\nrig: \"0.7.0\"\r\n"},
+		{"replaced with its comment", "rig: 0.6.1 # the fleet\r\n\r\nsync: {}\r\n", "rig: \"0.7.0\" # the fleet\r\n\r\nsync: {}\r\n"},
+		{"into an empty file", "", "rig: \"0.7.0\"\n"},
+	} {
+		got, err := config.WithPin([]byte(tc.data), "0.7.0")
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+	for _, data := range []string{"rig:\n  0.6.1\n", "rig: >-\n  0.6.1\n", "{sync: {branch: main}}\n"} {
+		if got, err := config.WithPin([]byte(data), "0.7.0"); err == nil {
+			t.Errorf("%q was rewritten as %q", data, got)
+		}
+	}
+}
