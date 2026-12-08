@@ -10,7 +10,7 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
-    "paths": { "aqt-rig": ["./.rig/aqt-rig.ts"] }
+    "paths": { "aqt-rig": ["./.rig/aqt-rig.ts"], "aqt-rig/*": ["./.rig/lib/*"] }
   },
   "files": ["mistakes.ts"]
 }

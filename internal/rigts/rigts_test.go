@@ -551,8 +551,8 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	}
 }
 
-// tsc runs tsc on dir, a copy of testdata/name, after writing its helper with types, and fails the
-// test with what tsc printed.
+// tsc runs tsc on dir, a copy of testdata/name, after writing its helper with types and the library,
+// and fails the test with what tsc printed.
 func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	t.Helper()
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
@@ -565,6 +565,9 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	if _, err := rigts.WriteHelper(t.Context(), dir, types(dir)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := rigts.WriteLib(dir, "dev"); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("tsc", "-p", ".", "--pretty", "false")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -573,7 +576,8 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 }
 
 // testdata/mistakes holds a file of mistakes, each marked @ts-expect-error, so a change to the
-// helper or to the types Varlock writes that weakens an error fails tsc.
+// helper, the library or the types Varlock writes that weakens an error, or a type error in the
+// library, fails tsc.
 func TestTypeScriptReportsEachMistake(t *testing.T) {
 	tsc(t, "mistakes", func(dir string) rigts.ValueTypes {
 		types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: dir, Getenv: os.Getenv, Environ: os.Environ()})

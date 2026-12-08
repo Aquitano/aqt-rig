@@ -1,0 +1,78 @@
+package rigts
+
+import (
+	"embed"
+	"fmt"
+	"io/fs"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+// lib is the library a config repo imports as aqt-rig/<module>, such as aqt-rig/agents.
+//
+//go:embed lib
+var lib embed.FS
+
+const libRoot = "lib"
+
+// LibFolder is where the library's modules resolve in the repo, and where it is written for an
+// editor and tsc.
+const LibFolder = ".rig/lib"
+
+const libHeader = "// Written by aqt-rig %s from the library built into it, for an editor and tsc. Do not edit or\n" +
+	"// commit it: rig.ts runs the copy built into aqt-rig. aqt-rig eject %s makes the module the repo's own.\n\n"
+
+// libFile says whether file, a slash path below the library's root, is a file of the library.
+func libFile(file string) bool {
+	if !fs.ValidPath(file) {
+		return false
+	}
+	info, err := fs.Stat(lib, path.Join(libRoot, file))
+	return err == nil && !info.IsDir()
+}
+
+// libModule is the file an import of aqt-rig/<module> names: the file, the file with .ts, or the
+// index.ts of the folder, as tsc finds it through the path tsconfig.json maps aqt-rig/* to.
+func libModule(module string) (string, bool) {
+	for _, file := range []string{module, module + ".ts", module + "/index.ts"} {
+		if libFile(file) {
+			return file, true
+		}
+	}
+	return "", false
+}
+
+// libModules names the modules of the library, such as agents, which a repo imports as aqt-rig/agents.
+func libModules() []string {
+	entries, _ := lib.ReadDir(libRoot)
+	modules := make([]string, len(entries))
+	for i, entry := range entries {
+		modules[i] = entry.Name()
+	}
+	return modules
+}
+
+// WriteLib writes the library into .rig/lib, each file only when its bytes differ, with a header
+// that names the release, and says whether it changed a file.
+func WriteLib(repo, version string) (bool, error) {
+	if err := insideRepo(repo, filepath.FromSlash(LibFolder)); err != nil {
+		return false, err
+	}
+	changed := false
+	err := fs.WalkDir(lib, libRoot, func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := lib.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		file := strings.TrimPrefix(name, libRoot+"/")
+		module, _, _ := strings.Cut(file, "/")
+		wrote, err := writeIfChanged(filepath.Join(repo, filepath.FromSlash(LibFolder), filepath.FromSlash(file)), []byte(fmt.Sprintf(libHeader, version, module)+string(data)))
+		changed = changed || wrote
+		return err
+	})
+	return changed, err
+}

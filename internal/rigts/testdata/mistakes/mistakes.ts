@@ -1,6 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first.
 import { env, exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
+import { agents } from "aqt-rig/agents";
 
 declare const any: Machine;
 declare const mac: Mac;
@@ -201,4 +202,13 @@ export function fine() {
   any.json("~/.x.json", { a: undefined, b: { c: undefined } });
   any.toml("~/.x.toml", { a: undefined, t: { b: undefined } });
   any.json("~/.claude/settings.json", { model: undefined });
+}
+
+export function agentOptions() {
+  // @ts-expect-error instructions is a file of the repo
+  agents(any, { instructions: "AGENTS.md", for: { claude: {} } });
+  // @ts-expect-error OpenCode's format is v1 or v2
+  agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v3" } } });
+  // @ts-expect-error skills is false or what an agent gets
+  agents(any, { instructions: "base/editorconfig", for: { codex: { skills: true } } });
 }

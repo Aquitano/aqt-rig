@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -13,7 +14,8 @@ import (
 )
 
 func runtimeFor(sys *System) rigts.Runtime {
-	return rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
+	release, _, _ := strings.Cut(sys.Version, " ")
+	return rigts.Runtime{Home: sys.Home, Version: release, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 }
 
 // builtMachine is g.machine after running rig.ts, and with write also making the hook match
