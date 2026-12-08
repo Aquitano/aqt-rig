@@ -1,6 +1,7 @@
 package rigts
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -101,4 +102,25 @@ func WriteLib(repo, version string) error {
 		return root.Remove(file)
 	})
 	return errors.Join(err, root.Close())
+}
+
+var libImport = regexp.MustCompile(`["']` + regexp.QuoteMeta(helperName) + `/`)
+
+// UnmappedLibImport names a file of the repo that imports aqt-rig/<module> when the repo's
+// tsconfig.json maps no "aqt-rig/*", so tsc cannot find what the build serves, and is "" otherwise.
+func UnmappedLibImport(ctx context.Context, repo string) string {
+	tsconfig, err := os.ReadFile(filepath.Join(repo, "tsconfig.json"))
+	if err != nil || strings.Contains(string(tsconfig), `"`+helperName+`/*"`) {
+		return ""
+	}
+	files, _ := repoFiles(ctx, repo)
+	for _, file := range files {
+		if !code.MatchString(file) {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file))); err == nil && libImport.Match(data) {
+			return file
+		}
+	}
+	return ""
 }

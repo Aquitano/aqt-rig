@@ -45,6 +45,9 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
 			case config.Unpinned, config.PinMatches:
 			}
+			if file := rigts.UnmappedLibImport(cmd.Context(), repo); file != "" {
+				newPrinter(sys.Stderr, false).line(apply.Warn, "types", file+" imports from aqt-rig/, which tsconfig.json does not map, so tsc cannot find it; add \"aqt-rig/*\": [\"./.rig/lib/*\"] to compilerOptions.paths")
+			}
 			for _, differs := range rigts.Ejected(repo) {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "eject", differs)
 			}

@@ -314,3 +314,17 @@ func TestValidateSaysRigTSDidNotRunForAProblemInRigYAML(t *testing.T) {
 		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
 	}
 }
+
+func TestValidateSaysWhenTsconfigCannotFindTheLibrary(t *testing.T) {
+	f := exampleRepo(t)
+	f.expect(0, "--repo", f.repo, "validate")
+	if strings.Contains(f.err.String(), "tsconfig.json does not map") {
+		t.Errorf("validate warns about a tsconfig.json that maps aqt-rig/*:\n%s", f.err.String())
+	}
+	tsconfig := mustRead(t, filepath.Join(f.repo, "tsconfig.json"))
+	f.write(f.repo, "tsconfig.json", strings.Replace(tsconfig, `, "aqt-rig/*": ["./.rig/lib/*"]`, "", 1))
+	f.expect(0, "--repo", f.repo, "validate")
+	if want := `modules/agents.ts imports from aqt-rig/, which tsconfig.json does not map, so tsc cannot find it; add "aqt-rig/*": ["./.rig/lib/*"] to compilerOptions.paths`; !strings.Contains(f.err.String(), want) {
+		t.Errorf("validate does not name the missing path:\n%s", f.err.String())
+	}
+}

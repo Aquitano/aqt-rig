@@ -156,7 +156,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		profiles.Named[name] = profile
 	}
 	if top["skills"] != nil {
-		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from \"aqt-rig/agents\", or call m.skills(dir, { only, exclude, requires }) in each profile that links them")
+		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from \"aqt-rig/agents\", or call m.skills(dir, { only, exclude, requires }) in each profile that links them; with agents(), map \"aqt-rig/*\" to ./.rig/lib/* in tsconfig.json too")
 	}
 	checkSource(repo, rig, slices.ContainsFunc(slices.Collect(maps.Values(profiles.Named)), func(p Profile) bool { return len(p.Skills) > 0 }), &profiles.skillProblems)
 	readDefaults(rigCall.in("default"), top["default"], profiles)
