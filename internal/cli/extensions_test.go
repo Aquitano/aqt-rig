@@ -164,6 +164,30 @@ func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
 	}
 }
 
+func TestAMachineThePinHoldsBackRunsNoExtensions(t *testing.T) {
+	f, dir := tsRepo(t, "record", recorder)
+	store := state.Open(f.home)
+	heldFor := func(release string) {
+		t.Helper()
+		last := state.SyncResult{State: state.SyncBlocked, Reason: &state.Reason{Code: state.ReasonRigVersion}, WantedRelease: release}
+		if err := store.Update(func(st *state.State) { st.Sync = &state.SyncRecord{Last: last} }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heldFor("1.3.0")
+	f.version = "1.3.0"
+	f.expect(3, "--repo", dir, "apply")
+	if entries, _ := os.ReadDir(filepath.Join(f.home, ".local", "state", "aqt-rig", "extensions")); f.events() != "" || len(entries) != 0 {
+		t.Errorf("an apply refused for the checkout's pin, on the release sync held for, ran extensions %q, or installed %v", f.events(), entries)
+	}
+	heldFor("")
+	f.version = ""
+	f.expect(0, "--repo", dir, "apply")
+	if f.events() == "" {
+		t.Error("the pinned release ran no extensions")
+	}
+}
+
 // A failing extension changes no exit code, shows in status until it runs without failing, and an
 // aqt-rig an extension starts runs no extensions. The reason is the error's message, also when
 // Node prints the error's properties after its stack, or the extension logged an error before.

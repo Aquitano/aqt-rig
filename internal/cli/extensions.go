@@ -69,6 +69,16 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 // state the config and the working tree are in.
 func (g *globals) installAndRun(ctx context.Context, sys *System, store state.Store, repo string, remembered config.Machine, events []report.Event, say apply.Printer) {
 	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
+	st, err := store.Load()
+	if err != nil {
+		failed(err)
+		return
+	}
+	rig, _ := config.LoadRig(repo)
+	if status.HeldBack(st.Sync, rig, sys.Version) {
+		say(apply.Info, "extension", "none run until this machine runs the release the repo pins")
+		return
+	}
 	if config.HasRig(repo) {
 		if err := extensions.Install(ctx, store, repo); err != nil {
 			failed(err)
