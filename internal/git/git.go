@@ -931,7 +931,7 @@ type Unignored struct {
 	Tracked bool
 }
 
-// Unignored lists the files on disk that match paths, slash paths relative to Dir compared
+// Unignored lists the files on disk that are one of paths, slash paths relative to Dir compared
 // without regard to case, and that git tracks or would add.
 func (r Repo) Unignored(ctx context.Context, paths []string) ([]Unignored, error) {
 	if len(paths) == 0 {
@@ -948,7 +948,10 @@ func (r Repo) Unignored(ctx context.Context, paths []string) ([]Unignored, error
 	var found []Unignored
 	for _, entry := range splitZ(out) {
 		tag, path, _ := strings.Cut(entry, " ")
-		if _, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(path))); err == nil {
+		// An unmerged file is listed once per stage, and a folder of that name by its files.
+		named := slices.ContainsFunc(paths, func(p string) bool { return strings.EqualFold(p, path) })
+		listed := slices.ContainsFunc(found, func(u Unignored) bool { return u.Path == path })
+		if _, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(path))); named && !listed && err == nil {
 			found = append(found, Unignored{Path: path, Tracked: tag != "?"})
 		}
 	}
