@@ -54,6 +54,16 @@ var quietEnv = []string{
 	"GIT_OPTIONAL_LOCKS=0",
 }
 
+// magicPathspecs lets the pathspec magic aqt-rig writes, such as :(literal), take effect, which a
+// global pathspec setting of the environment would turn off or refuse. git reads an empty value as
+// unset.
+var magicPathspecs = []string{
+	"GIT_LITERAL_PATHSPECS=",
+	"GIT_GLOB_PATHSPECS=",
+	"GIT_NOGLOB_PATHSPECS=",
+	"GIT_ICASE_PATHSPECS=",
+}
+
 type scaffold struct{}
 
 // Scaffold marks the git commands that run with the context it returns as commands in a folder
@@ -105,7 +115,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	if r.own || ctx.Value(scaffold{}) != nil {
 		inherited = withoutRepoLocation(inherited)
 	}
-	cmd.Env = append(append(append(inherited, quietEnv...), r.env...), extra...)
+	cmd.Env = slices.Concat(inherited, quietEnv, magicPathspecs, r.env, extra)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr

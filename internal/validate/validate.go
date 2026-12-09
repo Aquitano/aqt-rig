@@ -174,7 +174,7 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 			}
 			path, line, text := takenFrom(tools.Repo, profile, name)
 			machineMade := callsFunction.MatchString(text) || dependencyFailed.MatchString(item.Problem)
-			if !item.Set && machineMade && !unknownName.MatchString(item.Problem) {
+			if !item.Set && machineMade && !misused.MatchString(item.Problem) {
 				continue
 			}
 			list = append(list, &config.Error{Path: path, Line: line, Message: message})
@@ -216,7 +216,7 @@ func (r *Report) Untyped(why error) {
 	switch {
 	case r.Unchecked == "":
 		r.Unchecked = note + ", since " + why.Error()
-	case errors.Is(why, command.ErrNotFound):
+	case errors.Is(why, command.ErrNotFound), errors.Is(why, secrets.ErrNoMiseVersion):
 		r.Unchecked += ", and " + note
 	default:
 		r.Unchecked += "; " + note + ", since " + why.Error()
@@ -229,9 +229,19 @@ var (
 	// dependencyFailed is Varlock's problem for a value made of another that has a problem of its
 	// own, such as "Bearer ${TOKEN}". That one is reported where it is wrong.
 	dependencyFailed = regexp.MustCompile(`^Dependency \S+ is invalid$`)
-	// unknownName is Varlock's problem for a reference to a name the schema does not have, a
-	// mistake of the repo wherever it is, also inside a function call.
-	unknownName = regexp.MustCompile(`^ref\(\): invalid dependency: `)
+	// misused is Varlock's problem for a function called in a way that fails on every machine: a
+	// reference to a name the schema does not have, the wrong number or kind of arguments, or an
+	// argument that has to be written out or is out of range. An unknown function is not one,
+	// since a plugin's function is unknown only where the plugin did not load.
+	misused = regexp.MustCompile(`^(?:` + strings.Join([]string{
+		`\w+\(\): expects (?:exactly|at least|at most) \d+ `,
+		`\w+\(\): Resolver (?:does not support|expects only) key-value args`,
+		`After switching to key-value function args`,
+		`\w+\(\): (?:\w+\(\) )?[\w ]*(?:must be|expects) a (?:single )?static `,
+		`(?:ref|regex|randomNum|randomHex|randomString)\(\): `,
+		`generateOtp\(\): (?:digits|period|algorithm|encoding) `,
+		`cache\(\): cannot cache `,
+	}, "|") + `)`)
 )
 
 // takenFrom is the file, line number and text of the line Varlock takes the value of name from
