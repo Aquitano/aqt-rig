@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -46,14 +47,29 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 	if _, err := config.LoadRig(repo); err != nil {
 		return config.Built{}, err
 	}
-	types := ValueTypes{Loose: errors.New("aqt-rig ran varlock in no environment")}
-	if rt.Getenv != nil {
-		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
+	evalCtx, cancelEval := context.WithCancel(ctx)
+	defer cancelEval()
+	var (
+		types    ValueTypes
+		writeErr error
+		wg       sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		types = ValueTypes{Loose: errors.New("aqt-rig ran varlock in no environment")}
+		if rt.Getenv != nil {
+			types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
+		}
+		if _, writeErr = WriteHelper(ctx, repo, types); writeErr != nil {
+			cancelEval()
+		}
+	}()
+	built, err := rt.Evaluate(evalCtx, repo)
+	wg.Wait()
+	if writeErr != nil {
+		return config.Built{}, writeErr
 	}
-	if _, err := WriteHelper(ctx, repo, types); err != nil {
-		return config.Built{}, err
-	}
-	built, err := rt.Evaluate(ctx, repo)
 	built.Untyped = types.Loose
 	return built, err
 }

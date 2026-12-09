@@ -16,10 +16,44 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evanw/esbuild/pkg/api"
+
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
-var update = flag.Bool("update", false, "write status.ts and docs/report.schema.json from the Go types in internal/status")
+var update = flag.Bool("update", false, "write helper.js, status.ts and docs/report.schema.json from their sources")
+
+// helper.js is helper.ts + status.ts + files.ts with its types removed by esbuild, so every run
+// of rig.ts skips stripping it.
+func TestTheHelperRuntimeMatchesHelperTS(t *testing.T) {
+	t.Parallel()
+	var source strings.Builder
+	for _, name := range []string{"helper.ts", "status.ts", "files.ts"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source.Write(data)
+	}
+	result := api.Transform(source.String(), api.TransformOptions{
+		Loader:      api.LoaderTS,
+		Supported:   map[string]bool{"async-generator": false, "for-await": false, "using": false, "import-attributes": false},
+		Sourcemap:   api.SourceMapNone,
+		TsconfigRaw: `{"compilerOptions": {"verbatimModuleSyntax": true}}`,
+	})
+	if len(result.Errors) > 0 {
+		t.Fatalf("strip helper.ts: %v", result.Errors)
+	}
+	if *update {
+		if err := os.WriteFile("helper.js", result.Code, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if got, err := os.ReadFile("helper.js"); err != nil || !bytes.Equal(got, result.Code) {
+		t.Errorf("internal/rigts/helper.js is not what helper.ts, status.ts and files.ts give; run mise exec -- go test ./internal/rigts -run %s -update", t.Name())
+	}
+}
 
 // The Status type an extension reads is generated from the Go types status --json marshals, so
 // the two cannot drift.
