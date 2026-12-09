@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -268,7 +269,15 @@ func meaningful(stderr string) string {
 	for len(kept) > 1 && len(strings.Join(kept, "\n")) > tailBytes {
 		kept = kept[1:]
 	}
-	return strings.Join(kept, "\n")
+	text := strings.Join(kept, "\n")
+	if len(text) <= tailBytes {
+		return text
+	}
+	start := len(text) - tailBytes
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return "..." + text[start:]
 }
 
 // readMiseInstalled reads `mise ls --current --json`: per tool, the versions the config asks

@@ -169,6 +169,22 @@ func TestAFailedUpgradeKeepsTheCauseFromStderrAndDropsBoilerplate(t *testing.T) 
 	}
 }
 
+// A manager that dumps a whole response body on one line still leaves a message of bounded size,
+// since the message goes into the report a hub receives.
+func TestAFailedUpgradeKeepsTheEndOfOneLongStderrLine(t *testing.T) {
+	stderr := "mise ERROR " + strings.Repeat("x", 10000) + " the cause"
+	m := &managers{answers: map[string][]answer{
+		miseOutdated: {{err: &command.Error{Name: "mise", Args: []string{"outdated", "--json"}, Code: 1, Err: errors.New("exit status 1"), Stderr: stderr}}},
+	}}
+	result, err := upgrade.Run(context.Background(), newRun(t, m, config.Mise).env, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Managers[0].Message; len(got) > 2100 || !strings.HasSuffix(got, "the cause") {
+		t.Errorf("message of %d bytes ends %q", len(got), got[max(0, len(got)-20):])
+	}
+}
+
 func TestAPackageManagerThatHangsFailsAtItsDeadline(t *testing.T) {
 	m := &managers{answers: map[string][]answer{miseList: {{out: miseTools("1.27.1")}, {out: miseTools("1.27.1")}}}}
 	r := newRun(t, m, config.Mise)
