@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -69,6 +70,11 @@ type Tools struct {
 	Profile string
 	// hide are variables left out of Varlock's environment.
 	hide []string
+	// resolved caches the Varlock lookup across calls on copies returned by Resolve.
+	resolved bool
+	found    bool
+	program  string
+	path     string
 }
 
 // toolPath ends with aqt-rig's own copy of Varlock.
@@ -94,12 +100,25 @@ func (t Tools) findIn(dir, name string) (string, bool) {
 // else aqt-rig's own copy. With neither, the first that failed is still returned, since what it
 // prints says why.
 func (t Tools) find(ctx context.Context, name, path string) (string, bool) {
+	seen := map[string]bool{}
+	keyOf := func(p string) string {
+		p = filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(p)
+		}
+		return p
+	}
 	var failed string
 	for _, dir := range filepath.SplitList(path) {
 		tool, ok := t.findIn(dir, name)
 		if !ok {
 			continue
 		}
+		key := keyOf(tool)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		if t.version(ctx, tool) != "" {
 			return tool, true
 		}
@@ -107,18 +126,34 @@ func (t Tools) find(ctx context.Context, name, path string) (string, bool) {
 			failed = tool
 		}
 	}
-	if t.HasOwn(ctx, Tool(name)) {
-		return t.Own(Tool(name)), true
+	own := t.Own(Tool(name))
+	if !seen[keyOf(own)] && t.HasOwn(ctx, Tool(name)) {
+		return own, true
 	}
 	return failed, false
+}
+
+// Resolve looks up Varlock once and returns a copy of t that reuses the result across calls,
+// together with whether a working Varlock was found.
+func (t Tools) Resolve(ctx context.Context) (Tools, bool) {
+	if t.resolved {
+		return t, t.found
+	}
+	t.path = t.toolPath()
+	t.program, t.found = t.find(ctx, string(Varlock), t.path)
+	t.resolved = true
+	return t, t.found
 }
 
 // varlock returns what Varlock wrote. Callers decide whether its stderr may be shown.
 // It comes from PATH first, so the version a terminal runs wins over mise's shims, which fail in
 // a folder that pins no version; the timer's short PATH still finds the shims.
 func (t Tools) varlock(ctx context.Context, args ...string) (stdout []byte, stderr string, err error) {
-	path := t.toolPath()
-	program, _ := t.find(ctx, string(Varlock), path)
+	path, program := t.path, t.program
+	if !t.resolved {
+		path = t.toolPath()
+		program, _ = t.find(ctx, string(Varlock), path)
+	}
 	if program == "" {
 		err := fmt.Errorf("varlock is not on the tool path: %w", command.ErrNotFound)
 		if hint := t.MissingHint(Varlock); hint != "" {
@@ -162,6 +197,9 @@ func (t Tools) HasSchema() bool {
 
 // HasVarlock says Varlock can run here.
 func (t Tools) HasVarlock(ctx context.Context) bool {
+	if t.resolved {
+		return t.found
+	}
 	_, ok := t.find(ctx, string(Varlock), t.toolPath())
 	return ok
 }
