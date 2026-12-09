@@ -173,7 +173,8 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 				message = name + ": the value is invalid"
 			}
 			path, line, text := takenFrom(tools.Repo, profile, name)
-			if !item.Set && (callsFunction.MatchString(text) || dependencyFailed.MatchString(item.Problem)) {
+			machineMade := callsFunction.MatchString(text) || dependencyFailed.MatchString(item.Problem)
+			if !item.Set && machineMade && !unknownName.MatchString(item.Problem) {
 				continue
 			}
 			list = append(list, &config.Error{Path: path, Line: line, Message: message})
@@ -228,6 +229,9 @@ var (
 	// dependencyFailed is Varlock's problem for a value made of another that has a problem of its
 	// own, such as "Bearer ${TOKEN}". That one is reported where it is wrong.
 	dependencyFailed = regexp.MustCompile(`^Dependency \S+ is invalid$`)
+	// unknownName is Varlock's problem for a reference to a name the schema does not have, a
+	// mistake of the repo wherever it is, also inside a function call.
+	unknownName = regexp.MustCompile(`^ref\(\): invalid dependency: `)
 )
 
 // takenFrom is the file, line number and text of the line Varlock takes the value of name from
