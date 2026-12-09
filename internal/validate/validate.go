@@ -140,8 +140,8 @@ func (r *Report) add(list config.Errors) {
 type declared map[string]map[string]secrets.Value
 
 // checkValues runs Varlock once per profile, as apply runs it there, and adds each value that
-// breaks its type. A value a machine has not set yet is no problem of the repo, and neither is a
-// function such as exec() that gave no value here. It returns the values Varlock gives each
+// breaks its type. A value a machine has not set yet is no problem of the repo, and neither is one
+// Varlock works out, such as exec() or a value made of it, that gave no value here. It returns the values Varlock gives each
 // profile, which are nil when they could not be read.
 func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map[string]config.Plan) (declared, error) {
 	profiles := slices.Sorted(maps.Keys(plans))
@@ -173,7 +173,7 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 				message = name + ": the value is invalid"
 			}
 			path, line, text := takenFrom(tools.Repo, profile, name)
-			if !item.Set && callsFunction.MatchString(text) {
+			if !item.Set && derived.MatchString(text) {
 				continue
 			}
 			list = append(list, &config.Error{Path: path, Line: line, Message: message})
@@ -222,8 +222,9 @@ func (r *Report) Untyped(why error) {
 	}
 }
 
-// callsFunction matches a line whose value is a function call, such as exec(`pass show token`).
-var callsFunction = regexp.MustCompile(`^[^=]*=\s*[A-Za-z_]\w*\(`)
+// derived matches a line whose value Varlock works out: a function call such as
+// exec(`pass show token`), or one that reads another value, such as $TOKEN or "a-${TOKEN}".
+var derived = regexp.MustCompile(`^[^=]*=\s*(?:[A-Za-z_]\w*\(|.*\$)`)
 
 // takenFrom is the file, line number and text of the line Varlock takes the value of name from
 // for the profile: the line that sets it in the file that wins first, else the line of

@@ -109,7 +109,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
 		"rig.yaml":       "",
-		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n",
+		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n",
 		".env.mac":       "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=x509\nPORT=bad\n",
 		".env.mac.local": "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=\n",
 		".env.lin":       "EDITOR=vi\n",
