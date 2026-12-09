@@ -392,7 +392,7 @@ func (r *run) readValues() error {
 	r.known = config.Known{Facts: r.facts}
 	unguarded, err := values.FindUnguarded(r.ctx, r.env.Repo, r.plan.Profile)
 	if err != nil {
-		return err
+		r.print(Warn, "values", err.Error())
 	}
 	for _, u := range unguarded {
 		r.print(Warn, "values", u.Problem())

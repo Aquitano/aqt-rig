@@ -58,7 +58,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			p := g.printer(sys)
 			unguarded, err := values.FindUnguarded(cmd.Context(), m.repo, plan.Profile)
 			if err != nil {
-				return fail(ExitFailed, err)
+				p.line(apply.Warn, "values", err.Error())
 			}
 			for _, u := range unguarded {
 				p.line(apply.Warn, "values", u.Problem())

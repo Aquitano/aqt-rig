@@ -924,17 +924,35 @@ func (i Ignore) String() string {
 	return fmt.Sprintf("%s:%d (%s)", i.Source, i.Line, i.Pattern)
 }
 
-// NotIgnored are those of paths, slash paths relative to Dir, that the ignore rules do not hide
-// from git add, a tracked one included.
-func (r Repo) NotIgnored(ctx context.Context, paths []string) ([]string, error) {
-	ignores, err := r.ignoreRules(ctx, paths)
+// Unignored is a file on disk that git tracks, named as the index spells it, or that the ignore
+// rules do not hide from git add.
+type Unignored struct {
+	Path    string
+	Tracked bool
+}
+
+// Unignored lists the files on disk that match paths, slash paths relative to Dir compared
+// without regard to case, and that git tracks or would add.
+func (r Repo) Unignored(ctx context.Context, paths []string) ([]Unignored, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	args := []string{"ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard", "--"}
+	for _, path := range paths {
+		args = append(args, ":(literal,icase)"+path)
+	}
+	out, err := r.run(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(slices.Clone(paths), func(path string) bool {
-		_, ignored := ignores[path]
-		return ignored
-	}), nil
+	var found []Unignored
+	for _, entry := range splitZ(out) {
+		tag, path, _ := strings.Cut(entry, " ")
+		if _, err := os.Lstat(filepath.Join(r.Dir, filepath.FromSlash(path))); err == nil {
+			found = append(found, Unignored{Path: path, Tracked: tag != "?"})
+		}
+	}
+	return found, nil
 }
 
 // ignoreRules maps each of paths, slash paths relative to Dir, that the ignore rules hide from git

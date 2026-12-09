@@ -97,9 +97,9 @@ func (u Unguarded) Problem() string {
 }
 
 // FindUnguarded finds the files of this machine's own values for profile, .env.local and
-// .env.<profile>.local, that are on disk and that git does not ignore. Each is named as the disk
-// spells it, since on a filesystem that ignores case git may track it under that spelling only.
-// Outside a git checkout there are none.
+// .env.<profile>.local, that are on disk and that git does not ignore. A tracked one is named as
+// the index spells it, which on a filesystem that ignores case may differ from the profile's
+// spelling. Outside a git checkout there are none.
 func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, error) {
 	if !git.InWorkTree(ctx, repo) {
 		return nil, nil
@@ -109,47 +109,15 @@ func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, erro
 		_, local := secrets.ProfileFiles(profile)
 		files = append(files, local)
 	}
-	var present []string
-	for _, file := range files {
-		if spelled, ok := onDisk(repo, file); ok {
-			present = append(present, spelled)
-		}
-	}
-	r := git.Repo{Dir: repo}
-	exposed, err := r.NotIgnored(ctx, present)
+	listed, err := git.Repo{Dir: repo}.Unignored(ctx, files)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ask git which values files it ignores: %w", err)
 	}
-	found := make([]Unguarded, len(exposed))
-	for i, file := range exposed {
-		tracked, err := r.InIndex(ctx, file)
-		if err != nil {
-			return nil, err
-		}
-		found[i] = Unguarded{File: file, Tracked: tracked}
+	found := make([]Unguarded, len(listed))
+	for i, l := range listed {
+		found[i] = Unguarded{File: l.Path, Tracked: l.Tracked}
 	}
 	return found, nil
-}
-
-// onDisk is the name of the entry of repo that file opens, as the folder spells it.
-func onDisk(repo, file string) (string, bool) {
-	info, err := stdos.Lstat(filepath.Join(repo, file))
-	if err != nil {
-		return "", false
-	}
-	entries, err := stdos.ReadDir(repo)
-	if err != nil {
-		return file, true
-	}
-	for _, entry := range entries {
-		if !strings.EqualFold(entry.Name(), file) {
-			continue
-		}
-		if other, err := entry.Info(); err == nil && stdos.SameFile(info, other) {
-			return entry.Name(), true
-		}
-	}
-	return file, true
 }
 
 // Names are the names of .env.schema the plan's calls use.
