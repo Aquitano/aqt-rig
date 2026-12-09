@@ -88,6 +88,10 @@ import type { A } from "aqt-rig/agents"
 export type N = number
 // copy this: from "aqt-rig/agents"
 import type from "aqt-rig/agents/adapters/codex";
+import type { Url }
+  from "aqt-rig/agents/adapter";
+import type
+from "aqt-rig/agents/adapters/opencode";
 `)
 	done, err := rigts.Eject(t.Context(), root, "agents", "1.2.3")
 	if err != nil {
@@ -112,6 +116,10 @@ import type { A } from "aqt-rig/agents"
 export type N = number
 // copy this: from "aqt-rig/agents"
 import type from "../lib/agents/adapters/codex.ts";
+import type { Url }
+  from "../lib/agents/adapter.ts";
+import type
+from "../lib/agents/adapters/opencode.ts";
 `
 	if got, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); string(got) != want {
 		t.Errorf("modules/agents.ts:\n%s\nwant:\n%s", got, want)

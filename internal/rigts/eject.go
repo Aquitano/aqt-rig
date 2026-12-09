@@ -227,8 +227,8 @@ func scan(text, file, name string, loader api.Loader) api.BuildResult {
 }
 
 // typeOnly matches an import or export of types alone up to its specifier, with the type keyword
-// as its group. Its braces may span lines, nothing else may.
-var typeOnly = regexp.MustCompile(`\b(?:import|export)[ \t]+(type)\b[^;'"=\n{` + "`" + `]*(?:\{[^}]*\}[^;'"=\n` + "`" + `]*)?\bfrom\s*["']`)
+// as its group. Its braces may span lines, and so may the space before the braces and before from.
+var typeOnly = regexp.MustCompile(`\b(?:import|export)[ \t]+(type)\b[^;'"=\n{` + "`" + `]*\s*(?:\{[^}]*\}[^;'"=\n` + "`" + `]*)?\s*\bfrom\s*["']`)
 
 // withoutTypeKeyword blanks the type keyword of each import type and export type ... from, which
 // esbuild drops before it resolves anything, so esbuild reports their specifiers too. The text
@@ -238,7 +238,7 @@ func withoutTypeKeyword(text string) string {
 	blanked := []byte(text)
 	for _, m := range typeOnly.FindAllStringSubmatchIndex(text, -1) {
 		// import type from "x" and import type, { y } from "x" import a value named type.
-		if after := strings.TrimLeft(text[m[3]:], " \t"); !strings.HasPrefix(after, "from") && !strings.HasPrefix(after, ",") {
+		if after := strings.TrimLeft(text[m[3]:], " \t\r\n"); !strings.HasPrefix(after, "from") && !strings.HasPrefix(after, ",") {
 			copy(blanked[m[2]:m[3]], "    ")
 		}
 	}
