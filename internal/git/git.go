@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -455,27 +456,133 @@ const (
 	Revert      Operation = "revert"
 )
 
+// SyncState holds what sync's step 0 checks about the checkout, collected in as few git calls as
+// possible.
+type SyncState struct {
+	Operation   Operation
+	Branch      string
+	Head        string
+	HooksDir    string
+	CommonDir   string
+	Upstream    Upstream
+	HasUpstream bool
+	Repo        Repo
+}
+
+var operationMarkers = []struct {
+	file string
+	op   Operation
+}{
+	{"MERGE_HEAD", Merge},
+	{"rebase-merge", Rebase},
+	{"rebase-apply", Rebase},
+	{"CHERRY_PICK_HEAD", CherryPick},
+	{"REVERT_HEAD", Revert},
+}
+
+// SyncReady reads the checkout's in-progress operation, current branch, HEAD commit, hooks folder
+// and upstream configuration, batching the common case into one rev-parse and one config call.
+func (r Repo) SyncReady(ctx context.Context, wantBranch string) (SyncState, error) {
+	if wantBranch != "" && !strings.HasPrefix(wantBranch, "-") && !strings.ContainsAny(wantBranch, "\r\n") {
+		if st, ok, err := r.syncReadyFast(ctx, wantBranch); err != nil || ok {
+			return st, err
+		}
+	}
+	op, err := r.InProgress(ctx)
+	if err != nil || op != NoOperation {
+		return SyncState{Operation: op, Repo: r}, err
+	}
+	branch, err := r.Branch(ctx)
+	if err != nil || branch == "" || branch != wantBranch {
+		return SyncState{Branch: branch, Repo: r}, err
+	}
+	upstream, ok, repo, err := r.UpstreamAndNetwork(ctx, branch)
+	if err != nil {
+		return SyncState{Repo: r}, err
+	}
+	return SyncState{Branch: branch, Upstream: upstream, HasUpstream: ok, Repo: repo}, nil
+}
+
+func (r Repo) syncReadyFast(ctx context.Context, wantBranch string) (SyncState, bool, error) {
+	args := make([]string, 0, 2+2*len(operationMarkers)+7)
+	args = append(args, "rev-parse", "--path-format=absolute")
+	for _, m := range operationMarkers {
+		args = append(args, "--git-path", m.file)
+	}
+	args = append(args,
+		"--git-path", "hooks",
+		"--git-common-dir",
+		"HEAD^{commit}",
+		"--symbolic-full-name", "HEAD", wantBranch+"@{upstream}",
+	)
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return SyncState{}, false, nil //nolint:nilerr // Unborn HEAD or missing upstream falls back to individual checks.
+	}
+	wantLines := len(operationMarkers) + 5
+	lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
+	if len(lines) != wantLines {
+		return SyncState{}, false, nil
+	}
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	for i, m := range operationMarkers {
+		if _, err := os.Lstat(lines[i]); err == nil {
+			return SyncState{Operation: m.op, Repo: r}, true, nil
+		}
+	}
+	base := len(operationMarkers)
+	hooksDir := filepath.Clean(lines[base])
+	commonDir := lines[base+1]
+	head := lines[base+2]
+	headRef := lines[base+3]
+	tracking := lines[base+4]
+	if headRef == "HEAD" {
+		return SyncState{Head: head, HooksDir: hooksDir, CommonDir: commonDir, Repo: r}, true, nil
+	}
+	branch, ok := strings.CutPrefix(headRef, "refs/heads/")
+	if !ok {
+		return SyncState{}, false, nil
+	}
+	if branch != wantBranch {
+		return SyncState{Branch: branch, Head: head, HooksDir: hooksDir, CommonDir: commonDir, Repo: r}, true, nil
+	}
+	cfg, err := r.configMap(ctx, `^(core\.sshcommand|branch\..*\.(remote|merge))$`)
+	if err != nil {
+		return SyncState{}, false, err
+	}
+	r.sshSet = true
+	r.sshEnv = sshEnvFrom(cfg["core.sshcommand"])
+	remote := cfg["branch."+branch+".remote"]
+	merge := cfg["branch."+branch+".merge"]
+	hasUpstream := remote != "" && remote != "." && merge != "" && strings.HasPrefix(tracking, "refs/remotes/")
+	var upstream Upstream
+	if hasUpstream {
+		upstream = Upstream{Remote: remote, Merge: merge, Tracking: tracking}
+	}
+	return SyncState{
+		Branch:      branch,
+		Head:        head,
+		HooksDir:    hooksDir,
+		CommonDir:   commonDir,
+		Upstream:    upstream,
+		HasUpstream: hasUpstream,
+		Repo:        r,
+	}, true, nil
+}
+
 // InProgress names a merge, rebase, cherry-pick or revert that is in progress.
 func (r Repo) InProgress(ctx context.Context) (Operation, error) {
-	markers := []struct {
-		file string
-		op   Operation
-	}{
-		{"MERGE_HEAD", Merge},
-		{"rebase-merge", Rebase},
-		{"rebase-apply", Rebase},
-		{"CHERRY_PICK_HEAD", CherryPick},
-		{"REVERT_HEAD", Revert},
-	}
-	names := make([]string, len(markers))
-	for i, m := range markers {
+	names := make([]string, len(operationMarkers))
+	for i, m := range operationMarkers {
 		names[i] = m.file
 	}
 	paths, err := r.gitPaths(ctx, names)
 	if err != nil {
 		return NoOperation, err
 	}
-	for i, m := range markers {
+	for i, m := range operationMarkers {
 		if _, err := os.Lstat(paths[i]); err == nil {
 			return m.op, nil
 		}
@@ -516,6 +623,9 @@ func (r Repo) Resolve(ctx context.Context, rev string) (string, error) {
 
 // AheadBehind counts the commits in local and not in upstream, and the other way round.
 func (r Repo) AheadBehind(ctx context.Context, local, upstream string) (ahead, behind int, err error) {
+	if local == upstream && isObjectID(local) {
+		return 0, 0, nil
+	}
 	out, err := r.text(ctx, "rev-list", "--left-right", "--count", "--end-of-options", local+"..."+upstream)
 	if err != nil {
 		return 0, 0, err
@@ -765,11 +875,29 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 	cmd.Env = env
 	cmd.WaitDelay = command.OutputWait
 	var stderr bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, progress, io.MultiWriter(progress, &stderr)
+	var stdout, stderrOut io.Writer
+	if progress != nil {
+		w := &syncWriter{w: progress}
+		stdout, stderrOut = w, io.MultiWriter(w, &stderr)
+	} else {
+		stderrOut = &stderr
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, stdout, stderrOut
 	if err := cmd.Run(); err != nil {
 		return command.NewError("git", args, stderr.String(), err)
 	}
 	return nil
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 // networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a
@@ -852,11 +980,15 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 	return files, nil
 }
 
-// ReadObjects reads objects by the names git cat-file --batch takes, such as an object id, in one
-// run. An object git does not have is missing from the result.
-func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byte, error) {
+type batchObject struct {
+	oid  string
+	kind string
+	data []byte
+}
+
+func (r Repo) readBatch(ctx context.Context, names []string) (map[string]batchObject, error) {
 	if len(names) == 0 {
-		return map[string][]byte{}, nil
+		return map[string]batchObject{}, nil
 	}
 	var input strings.Builder
 	for _, name := range names {
@@ -866,7 +998,7 @@ func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byt
 	if err != nil {
 		return nil, fmt.Errorf("git cat-file --batch: %w", err)
 	}
-	objects := map[string][]byte{}
+	objects := make(map[string]batchObject, len(names))
 	for _, name := range names {
 		header, rest, ok := bytes.Cut(out, []byte("\n"))
 		if !ok {
@@ -874,7 +1006,7 @@ func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byt
 		}
 		// "<name> missing" has three fields too when the name holds one space.
 		fields := strings.Fields(string(header))
-		if len(fields) != 3 || bytes.HasSuffix(header, []byte(" missing")) {
+		if len(fields) != 3 || bytes.HasSuffix(header, []byte(" missing")) || bytes.HasSuffix(header, []byte(" ambiguous")) {
 			out = rest
 			continue
 		}
@@ -882,9 +1014,69 @@ func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byt
 		if err != nil || size+1 > len(rest) {
 			return nil, fmt.Errorf("git cat-file --batch: unexpected output for %s", name)
 		}
-		objects[name], out = rest[:size], rest[size+1:]
+		objects[name], out = batchObject{oid: fields[0], kind: fields[1], data: rest[:size]}, rest[size+1:]
 	}
 	return objects, nil
+}
+
+// ReadObjects reads objects by the names git cat-file --batch takes, such as an object id, in one
+// run. An object git does not have is missing from the result.
+func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byte, error) {
+	batch, err := r.readBatch(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	objects := make(map[string][]byte, len(batch))
+	for name, obj := range batch {
+		objects[name] = obj.data
+	}
+	return objects, nil
+}
+
+func isObjectID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func isRootFileName(p string) bool {
+	return p != "" && !strings.ContainsAny(p, "/:\r\n")
+}
+
+// treeEntryModes parses a raw git tree object into a map from entry name to octal mode string.
+func treeEntryModes(treeOID string, raw []byte) (map[string]string, bool) {
+	hashBytes := len(treeOID) / 2
+	if len(treeOID)%2 != 0 || (hashBytes != 20 && hashBytes != 32) {
+		return nil, false
+	}
+	modes := map[string]string{}
+	for len(raw) > 0 {
+		sp := bytes.IndexByte(raw, ' ')
+		if sp <= 0 {
+			return nil, false
+		}
+		mode := string(raw[:sp])
+		rest := raw[sp+1:]
+		nul := bytes.IndexByte(rest, 0)
+		if nul <= 0 {
+			return nil, false
+		}
+		name := string(rest[:nul])
+		after := rest[nul+1:]
+		if len(after) < hashBytes {
+			return nil, false
+		}
+		modes[name] = mode
+		raw = after[hashBytes:]
+	}
+	return modes, true
 }
 
 // TreeEntry is a path in a commit, as a slash path from the repo root, its git mode, such as
@@ -1017,6 +1209,11 @@ func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[
 	if len(paths) == 0 {
 		return map[string][]byte{}, nil
 	}
+	if !strings.ContainsAny(rev, "\r\n") && !slices.ContainsFunc(paths, func(p string) bool { return !isRootFileName(p) }) {
+		if files, ok, err := r.readRootFilesAt(ctx, rev, paths); err != nil || ok {
+			return files, err
+		}
+	}
 	args := []string{"ls-tree", "-z", "--full-tree", "--end-of-options", rev, "--"}
 	for _, p := range paths {
 		args = append(args, ":(literal)"+p)
@@ -1033,6 +1230,73 @@ func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[
 		}
 	}
 	return r.ReadAt(ctx, rev, regular)
+}
+
+func (r Repo) readRootFilesAt(ctx context.Context, rev string, paths []string) (map[string][]byte, bool, error) {
+	treeQuery := rev + "^{tree}"
+	queries := make([]string, 0, len(paths)+1)
+	queries = append(queries, treeQuery)
+	for _, p := range paths {
+		queries = append(queries, rev+":"+p)
+	}
+	batch, err := r.readBatch(ctx, queries)
+	if err != nil {
+		return nil, false, err
+	}
+	treeObj, ok := batch[treeQuery]
+	if !ok || treeObj.kind != "tree" {
+		return nil, false, nil
+	}
+	modes, ok := treeEntryModes(treeObj.oid, treeObj.data)
+	if !ok {
+		return nil, false, nil
+	}
+	files := map[string][]byte{}
+	for _, p := range paths {
+		if mode := modes[p]; mode == "100644" || mode == "100755" {
+			if blob, ok := batch[rev+":"+p]; ok && blob.kind == "blob" {
+				files[p] = blob.data
+			}
+		}
+	}
+	return files, true, nil
+}
+
+// ResolveAndReadFile resolves commitRev to a commit hash and reads the regular root file fileName
+// at fileRev in one git cat-file --batch call. fileChecked is false when fileRev's tree could not
+// be read directly and the caller should fall back to ReadFilesAt.
+func (r Repo) ResolveAndReadFile(ctx context.Context, commitRev, fileRev, fileName string) (commitOID string, data []byte, fileChecked bool, err error) {
+	if strings.ContainsAny(commitRev, "\r\n") || fileRev == "" || strings.ContainsAny(fileRev, "\r\n") || !isRootFileName(fileName) {
+		oid, err := r.Resolve(ctx, commitRev)
+		return oid, nil, false, err
+	}
+	commitQuery := commitRev + "^{commit}"
+	treeQuery := fileRev + "^{tree}"
+	blobQuery := fileRev + ":" + fileName
+	batch, err := r.readBatch(ctx, []string{commitQuery, treeQuery, blobQuery})
+	if err != nil {
+		return "", nil, false, err
+	}
+	commitObj, ok := batch[commitQuery]
+	if !ok || commitObj.kind != "commit" {
+		oid, err := r.Resolve(ctx, commitRev)
+		return oid, nil, false, err
+	}
+	treeObj, ok := batch[treeQuery]
+	if !ok || treeObj.kind != "tree" {
+		return commitObj.oid, nil, false, nil
+	}
+	modes, ok := treeEntryModes(treeObj.oid, treeObj.data)
+	if !ok {
+		return commitObj.oid, nil, false, nil
+	}
+	if mode := modes[fileName]; mode == "100644" || mode == "100755" {
+		if blob, ok := batch[blobQuery]; ok && blob.kind == "blob" {
+			return commitObj.oid, blob.data, true, nil
+		}
+		return commitObj.oid, nil, false, nil
+	}
+	return commitObj.oid, nil, true, nil
 }
 
 // InIndex says whether the index holds path.

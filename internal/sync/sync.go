@@ -115,6 +115,9 @@ type run struct {
 	// headRigYAML is the committed rig.yaml of target, reused by ensureHook.
 	headRigYAML    []byte
 	hasHeadRigYAML bool
+	// hooksDir and commonDir are resolved in ready and reused by ensureHook.
+	hooksDir  string
+	commonDir string
 	// scratch receives the objects a dry run writes.
 	scratch string
 }
@@ -193,30 +196,26 @@ func (r *run) steps() error {
 // ready is step 0: sync touches nothing unless the checkout is on its branch, with an
 // upstream or without any remote, and no git command is half done.
 func (r *run) ready() error {
-	op, err := r.repo.InProgress(r.ctx)
-	if err != nil {
-		return err
-	}
-	if op != git.NoOperation {
-		return stop(state.SyncBlocked, state.ReasonInProgress, fmt.Sprintf("a %s is in progress; finish or abort it", op))
-	}
 	want := r.rig.Sync.Branch
-	branch, err := r.repo.Branch(r.ctx)
-	switch {
-	case err != nil:
-		return err
-	case branch == "":
-		return stop(state.SyncBlocked, state.ReasonDetached, "HEAD is detached; sync works only on "+want)
-	case branch != want:
-		return stop(state.SyncBlocked, state.ReasonNotOnBranch, fmt.Sprintf("the checkout is on %s; sync works only on %s", branch, want))
-	}
-	upstream, ok, repo, err := r.repo.UpstreamAndNetwork(r.ctx, branch)
+	st, err := r.repo.SyncReady(r.ctx, want)
 	if err != nil {
 		return err
 	}
-	r.repo = repo
-	if ok {
-		r.upstream = upstream
+	if st.Operation != git.NoOperation {
+		return stop(state.SyncBlocked, state.ReasonInProgress, fmt.Sprintf("a %s is in progress; finish or abort it", st.Operation))
+	}
+	switch {
+	case st.Branch == "":
+		return stop(state.SyncBlocked, state.ReasonDetached, "HEAD is detached; sync works only on "+want)
+	case st.Branch != want:
+		return stop(state.SyncBlocked, state.ReasonNotOnBranch, fmt.Sprintf("the checkout is on %s; sync works only on %s", st.Branch, want))
+	}
+	r.repo = st.Repo
+	r.head = st.Head
+	r.hooksDir = st.HooksDir
+	r.commonDir = st.CommonDir
+	if st.HasUpstream {
+		r.upstream = st.Upstream
 		return nil
 	}
 	hasRemote, err := r.repo.HasRemote(r.ctx)
@@ -224,7 +223,7 @@ func (r *run) ready() error {
 	case err != nil:
 		return err
 	case hasRemote:
-		return stop(state.SyncBlocked, state.ReasonNoUpstream, branch+" has no upstream on a remote")
+		return stop(state.SyncBlocked, state.ReasonNoUpstream, st.Branch+" has no upstream on a remote")
 	}
 	r.result.LocalOnly = true
 	return nil
@@ -244,8 +243,11 @@ func (r *run) stayLocal() error {
 // commit is step 1: commit each own skill that has been quiet, one commit per skill, limited
 // to its folder, then each repo file a link marks with sync: true.
 func (r *run) commit() error {
-	head := git.Head(r.ctx, r.repo.Dir)
-	r.head = head
+	head := r.head
+	if head == "" {
+		head = git.Head(r.ctx, r.repo.Dir)
+		r.head = head
+	}
 	changes, err := r.repo.Status(r.ctx)
 	if err != nil {
 		return err
@@ -401,14 +403,7 @@ func (r *run) useScratch() error {
 // update is step 3: take in what the remote has without opening a merge in the working tree.
 // A merge is tested in memory and, when clean, committed and fast-forwarded to.
 func (r *run) update() error {
-	head := r.head
-	if head == "" {
-		var err error
-		if head, err = r.repo.Resolve(r.ctx, "HEAD"); err != nil {
-			return err
-		}
-	}
-	upstream, err := r.repo.Resolve(r.ctx, r.upstream.Tracking)
+	head, upstream, headRig, rigChecked, err := r.resolveUpdate()
 	if err != nil {
 		return err
 	}
@@ -419,6 +414,11 @@ func (r *run) update() error {
 		return err
 	case behind == 0:
 		r.ahead, r.aheadKnown = ahead, true
+		if rigChecked {
+			r.headRigYAML, r.hasHeadRigYAML = headRig, true
+			rig, _ := config.ParseRig(headRig)
+			return r.holdForPin(rig.Pin)
+		}
 		return r.holdForPinAt(head)
 	}
 	update, target, tree := state.FastForward, upstream, upstream
@@ -453,6 +453,21 @@ func (r *run) update() error {
 	r.target, r.result.Update, r.result.Incoming = target, update, behind
 	r.print(apply.OK, "update", fmt.Sprintf("%s %s, %s incoming", would(r.opts.DryRun, "would", "did a"), update, commits(behind)))
 	return nil
+}
+
+func (r *run) resolveUpdate() (head, upstream string, headRig []byte, rigChecked bool, err error) {
+	head = r.head
+	if head == "" {
+		if head, err = r.repo.Resolve(r.ctx, "HEAD"); err != nil {
+			return "", "", nil, false, err
+		}
+	}
+	if r.opts.DryRun {
+		upstream, err = r.repo.Resolve(r.ctx, r.upstream.Tracking)
+		return head, upstream, nil, false, err
+	}
+	upstream, headRig, rigChecked, err = r.repo.ResolveAndReadFile(r.ctx, r.upstream.Tracking, head, "rig.yaml")
+	return head, upstream, headRig, rigChecked, err
 }
 
 func (r *run) holdForPinAt(commit string) error {
@@ -668,7 +683,7 @@ func (r *run) apply() error {
 		return nil
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
-	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
+	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true, Head: r.target})
 	if saved := report.Saved; saved != nil {
 		withoutChanges := *saved
 		withoutChanges.Changes = state.Changes{}
@@ -776,7 +791,12 @@ func (r *run) ensureHook() error {
 	if err != nil {
 		return nil //nolint:nilerr // Push and apply report a rig.yaml that does not load.
 	}
-	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, rig.Hooks.PrePush)
+	var result hook.Result
+	if r.hooksDir != "" && r.commonDir != "" {
+		result, err = hook.EnsureIn(r.hooksDir, r.commonDir, rig.Hooks.PrePush)
+	} else {
+		result, err = hook.Ensure(r.ctx, r.env.Apply.Repo, rig.Hooks.PrePush)
+	}
 	switch {
 	case err != nil:
 		r.print(apply.Warn, "hook", err.Error())

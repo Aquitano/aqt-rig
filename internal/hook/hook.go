@@ -89,10 +89,17 @@ func (r Result) NeedsOwner() bool {
 // Ensure makes the clone's pre-push hook match want: it writes aqt-rig's hook, or removes it, and
 // leaves a hook someone else wrote alone.
 func Ensure(ctx context.Context, repo string, want bool) (Result, error) {
-	dir, inside, err := hooksDir(ctx, repo)
+	dir, gitDir, err := git.Repo{Dir: repo}.HooksDir(ctx)
 	if err != nil {
 		return Result{}, err
 	}
+	return EnsureIn(dir, gitDir, want)
+}
+
+// EnsureIn is Ensure when the caller already resolved the clone's hooks folder and git common dir.
+func EnsureIn(dir, gitDir string, want bool) (Result, error) {
+	rel, err := filepath.Rel(links.Canonical(gitDir), links.Canonical(dir))
+	inside := err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	path := filepath.Join(dir, "pre-push")
 	found, err := inspect(path)
 	if err != nil {
@@ -171,18 +178,6 @@ func inspect(path string) (existing, error) {
 func isOurs(data []byte) bool {
 	lines := strings.SplitN(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n", 3)
 	return len(lines) > 1 && lines[1] == marker
-}
-
-// hooksDir is the folder git takes hooks from, core.hooksPath included, and whether it is inside
-// the clone's git folder, where aqt-rig may write.
-func hooksDir(ctx context.Context, repo string) (dir string, inside bool, err error) {
-	dir, gitDir, err := git.Repo{Dir: repo}.HooksDir(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	rel, err := filepath.Rel(links.Canonical(gitDir), links.Canonical(dir))
-	inside = err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	return dir, inside, nil
 }
 
 // zero is the object name git gives a ref that does not exist on one side of a push, in either

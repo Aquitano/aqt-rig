@@ -334,3 +334,114 @@ func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) 
 		t.Errorf("departed = %+v; want vendor/sub/tool not in HEAD, with no rule", departed)
 	}
 }
+
+func TestReadFilesAtAndResolveAndReadFileHandleRegularLinksAndMissing(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t, "")
+	gitIn := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := os.WriteFile(filepath.Join(repo.Dir, "rig.yaml"), []byte("pin: v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	targetBlob := gitIn("hash-object", "-w", "--stdin")
+	gitIn("add", "rig.yaml")
+	gitIn("update-index", "--add", "--cacheinfo", "120000,"+targetBlob+",link.yaml")
+	gitIn("commit", "-q", "--no-gpg-sign", "-m", "files")
+	head, err := repo.Resolve(ctx, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := gitIn("rev-parse", "HEAD^{tree}")
+
+	for _, rev := range []string{head, tree} {
+		files, err := repo.ReadFilesAt(ctx, rev, []string{"rig.yaml", "link.yaml", "missing.yaml"})
+		if err != nil {
+			t.Fatalf("ReadFilesAt(%s): %v", rev, err)
+		}
+		if string(files["rig.yaml"]) != "pin: v1\n" {
+			t.Errorf("rig.yaml at %s = %q, want %q", rev, files["rig.yaml"], "pin: v1\n")
+		}
+		if _, ok := files["link.yaml"]; ok {
+			t.Errorf("link.yaml at %s was read as a regular file", rev)
+		}
+		if _, ok := files["missing.yaml"]; ok {
+			t.Errorf("missing.yaml at %s was returned", rev)
+		}
+	}
+
+	oid, data, checked, err := repo.ResolveAndReadFile(ctx, "HEAD", head, "rig.yaml")
+	if err != nil || oid != head || !checked || string(data) != "pin: v1\n" {
+		t.Errorf("ResolveAndReadFile(rig.yaml) = (%q, %q, %v, %v), want (%q, %q, true, nil)", oid, data, checked, err, head, "pin: v1\n")
+	}
+	oid, data, checked, err = repo.ResolveAndReadFile(ctx, "HEAD", head, "link.yaml")
+	if err != nil || oid != head || !checked || len(data) != 0 {
+		t.Errorf("ResolveAndReadFile(link.yaml) = (%q, %q, %v, %v), want (%q, empty, true, nil)", oid, data, checked, err, head)
+	}
+	if ahead, behind, err := repo.AheadBehind(ctx, head, head); err != nil || ahead != 0 || behind != 0 {
+		t.Errorf("AheadBehind(head, head) = (%d, %d, %v), want (0, 0, nil)", ahead, behind, err)
+	}
+}
+
+func TestSyncReadyCoversNormalDetachedInProgressAndLocalOnly(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	remote := filepath.Join(base, "remote.git")
+	clone := filepath.Join(base, "clone")
+	gitRun := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	gitRun(base, "init", "-q", "--bare", "--initial-branch=main", remote)
+	gitRun(base, "clone", "-q", remote, clone)
+	gitRun(clone, "config", "user.name", "t")
+	gitRun(clone, "config", "user.email", "t@example.test")
+	if err := os.WriteFile(filepath.Join(clone, "rig.yaml"), []byte("sync:\n  branch: main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(clone, "add", "-A")
+	gitRun(clone, "commit", "-q", "--no-gpg-sign", "-m", "init")
+	gitRun(clone, "push", "-q", "-u", "origin", "main")
+
+	repo := git.Repo{Dir: clone}
+	st, err := repo.SyncReady(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Operation != git.NoOperation || st.Branch != "main" || st.Head == "" || !st.HasUpstream ||
+		st.Upstream.Remote != "origin" || st.Upstream.Tracking != "refs/remotes/origin/main" || st.HooksDir == "" || st.CommonDir == "" {
+		t.Errorf("SyncReady(main) = %+v", st)
+	}
+
+	mergeHead := filepath.Join(clone, ".git", "MERGE_HEAD")
+	if err := os.WriteFile(mergeHead, []byte(st.Head+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if opSt, err := repo.SyncReady(ctx, "main"); err != nil || opSt.Operation != git.Merge {
+		t.Errorf("SyncReady with MERGE_HEAD = (%+v, %v), want merge", opSt, err)
+	}
+	if err := os.Remove(mergeHead); err != nil {
+		t.Fatal(err)
+	}
+
+	gitRun(clone, "checkout", "-q", "--detach", "HEAD")
+	if detSt, err := repo.SyncReady(ctx, "main"); err != nil || detSt.Branch != "" {
+		t.Errorf("SyncReady(detached) = (%+v, %v), want empty branch", detSt, err)
+	}
+
+	localDir := filepath.Join(t.TempDir(), "local")
+	if err := git.Init(ctx, localDir, "main"); err != nil {
+		t.Fatal(err)
+	}
+	local := git.Repo{Dir: localDir}
+	if locSt, err := local.SyncReady(ctx, "main"); err != nil || locSt.Branch != "main" || locSt.HasUpstream {
+		t.Errorf("SyncReady(local) = (%+v, %v), want main without upstream", locSt, err)
+	}
+}

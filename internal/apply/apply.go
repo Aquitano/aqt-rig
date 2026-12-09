@@ -33,6 +33,8 @@ type Options struct {
 	ReplaceInTheWay bool
 	// Overwrite names generated files, by output name or target, that take the profile's version.
 	Overwrite []string
+	// Head, when non-empty, is the checkout's HEAD commit already resolved by the caller.
+	Head string
 }
 
 // Level says how a printed line reads: as information, as done, as a warning or as a failure.
@@ -176,8 +178,12 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	started := env.Now()
 	// A checkout whose real path is unknown is saved as none, so no status shows the changes.
 	checkout, _ := links.Real(env.Repo)
+	head := opts.Head
+	if head == "" {
+		head = git.Head(ctx, env.Repo)
+	}
 	r := &run{
-		ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Entry{},
+		ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: head, replace: map[string]links.Entry{},
 		unchanged: map[string]string{}, facts: values.Facts(env.Home, values.User(env.Getenv), env.OS),
 	}
 	var err error
