@@ -1,7 +1,7 @@
 import type { HomePath, OS, Secret, TomlValue, Var } from "aqt-rig";
 
 /** An address a token may be sent to: HTTPS, or HTTP on this machine. */
-export type Url = `https://${string}` | `http://127.0.0.1${string}` | `http://localhost${string}`;
+export type Url = `https://${string}` | `http://${"localhost" | "127.0.0.1" | "[::1]"}${"" | `:${number}`}${"" | `/${string}`}`;
 
 export interface McpServer {
   /** The server's Streamable HTTP endpoint. */

@@ -212,6 +212,9 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } } });
+  agents(any, { instructions: "base/editorconfig", for: {}, mcp: { a: { url: "https://docs.example.com/mcp" }, b: { url: "http://localhost:8080/mcp" }, c: { url: "http://127.0.0.1" }, d: { url: "http://[::1]:3000/mcp" } } });
+  // @ts-expect-error a token goes over HTTP only to this machine, and localhost.example.com is another
+  agents(any, { instructions: "base/editorconfig", for: {}, mcp: { docs: { url: "http://localhost.example.com/mcp" } } });
   const annotated: AgentsOptions = { instructions: "base/editorconfig", for: { opencode: { format: "v1" }, claude: { settings: { model: "opus" } } } };
   agents(any, annotated);
   // @ts-expect-error an annotation names an agent aqt-rig does not ship in its type argument
