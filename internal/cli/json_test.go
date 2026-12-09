@@ -19,6 +19,7 @@ import (
 // Every command prints one JSON document with --json, and only status, validate and why print
 // one that is not the envelope.
 func TestEveryCommandPrintsOneDocumentWithJSON(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	for _, path := range cli.CommandPaths() {
@@ -42,6 +43,7 @@ func TestEveryCommandPrintsOneDocumentWithJSON(t *testing.T) {
 // timer on and timer off are two commands to the person who types them, so the envelope names both
 // words.
 func TestTheEnvelopeNamesTheWordAfterTimer(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	if off := document(t, f.expect(0, "--repo", f.repo, "timer", "off", "--json")); off["command"] != "timer off" {
@@ -52,6 +54,7 @@ func TestTheEnvelopeNamesTheWordAfterTimer(t *testing.T) {
 // Wrong usage stops the parser before it reads a later --json, so any argument before -- that
 // is --json, or --json= with a true value, asks for the envelope.
 func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	for _, args := range [][]string{
 		{"apply", "--nope", "--json"},
@@ -74,6 +77,7 @@ func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
 
 // The envelope holds what was printed, whichever flag printed it.
 func TestVersionAndHelpGoIntoTheEnvelope(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	for args, want := range map[string]string{"--version --json": "1.2.3", "apply --help --json": "--dry-run", "--version --help --json": "Usage:"} {
 		result, _ := document(t, f.expect(0, strings.Fields(args)...))["result"].(map[string]any)
@@ -86,6 +90,7 @@ func TestVersionAndHelpGoIntoTheEnvelope(t *testing.T) {
 // A step that starts a program which keeps its output open, as a service does, gets the files
 // aqt-rig got, so apply ends with the step and does not wait for the program.
 func TestAStepThatLeavesAProgramRunningDoesNotHoldApply(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the program left running holds the output file, and Windows cannot remove the test's folder then")
 	}
@@ -115,6 +120,7 @@ func document(t *testing.T, out string) map[string]any {
 
 // What sync and apply print as their result is what status --json says of them right after.
 func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.withRemote()
 	repo := []string{"--repo", f.repo, "--json"}
@@ -140,6 +146,7 @@ func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 }
 
 func TestUpgradeResultIsWhatStatusSays(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	tools := func(version string) string {
@@ -156,6 +163,7 @@ func TestUpgradeResultIsWhatStatusSays(t *testing.T) {
 // diff --json leaves out every value the text leaves out: a sensitive leaf, and the diff of a
 // file written whole that holds a sensitive value.
 func TestDiffJSONHidesWhatTheTextHides(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
@@ -211,6 +219,7 @@ func TestDiffJSONHidesWhatTheTextHides(t *testing.T) {
 }
 
 func TestNewInitAndTimerSayTheirResult(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	result := func(args ...string) map[string]any {
@@ -231,6 +240,7 @@ func TestNewInitAndTimerSayTheirResult(t *testing.T) {
 }
 
 func TestProfilesListsTheProfilesAndTheDefaults(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	system := string(f.config.Profiles["main"].OS)
 	if out := f.expect(0, "--repo", f.repo, "profiles"); out != "profile  main, for "+system+"\nprofile  work, for "+system+"\ndefault  main for "+system+"\n" {
@@ -254,6 +264,7 @@ func TestProfilesListsTheProfilesAndTheDefaults(t *testing.T) {
 // A value JSON cannot hold, such as a TOML inf, is null in diff --json: the command still prints
 // its document and keeps its exit code.
 func TestDiffJSONGivesNullForAValueJSONCannotHold(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.setFile(rigtest.File{Target: "~/.app.toml", Format: "toml", JSON: map[string]any{"limit": 1}})
 	f.write(f.home, ".app.toml", "limit = inf\n")
@@ -281,6 +292,7 @@ func TestDiffJSONGivesNullForAValueJSONCannotHold(t *testing.T) {
 
 // An apply that stops because rig.ts does not build saved a result, and --json gives it.
 func TestApplyJSONGivesTheResultOfARunThatCouldNotBuild(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "rig.ts", "throw new Error(\"broken\");\n")
 	result, _ := document(t, f.expect(1, "--repo", f.repo, "apply", "--json"))["result"].(map[string]any)
@@ -291,6 +303,7 @@ func TestApplyJSONGivesTheResultOfARunThatCouldNotBuild(t *testing.T) {
 
 // status --json gives aqt-rig's own verdict, worst first, so a hub need not derive it.
 func TestStatusJSONSaysAFailedApplyIsFailing(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: work\n")
 	f.expect(1, "--repo", f.repo, "apply")

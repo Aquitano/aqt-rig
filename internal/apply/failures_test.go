@@ -14,6 +14,7 @@ import (
 )
 
 func TestAFolderSavedOverAReleasedFileIsKeptAndItsRecordDropped(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"mine\n"}})
@@ -37,6 +38,7 @@ func TestAFolderSavedOverAReleasedFileIsKeptAndItsRecordDropped(t *testing.T) {
 }
 
 func TestRemovingAFileLineMovesBackTheFolderAYesMovedAside(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
@@ -58,6 +60,7 @@ func TestRemovingAFileLineMovesBackTheFolderAYesMovedAside(t *testing.T) {
 }
 
 func TestAReleasedFileWhoseTargetIsTheOwnersLeavesItsCopyAndDropsTheRecord(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
@@ -88,6 +91,7 @@ func TestAReleasedFileWhoseTargetIsTheOwnersLeavesItsCopyAndDropsTheRecord(t *te
 }
 
 func TestAFileBehindAFolderLinkIntoTheRepoIsNotAskedAbout(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
@@ -103,6 +107,7 @@ func TestAFileBehindAFolderLinkIntoTheRepoIsNotAskedAbout(t *testing.T) {
 }
 
 func TestAFolderBehindAnOwnersFolderLinkIsNeitherAskedAboutNorMoved(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
@@ -121,6 +126,7 @@ func TestAFolderBehindAnOwnersFolderLinkIsNeitherAskedAboutNorMoved(t *testing.T
 }
 
 func TestALinkBehindAnOwnersFolderLinkIsNeitherAskedAboutNorMade(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Link = append(common.Link, [2]string{"~/cfg/x", "x"})
@@ -140,6 +146,7 @@ func TestALinkBehindAnOwnersFolderLinkIsNeitherAskedAboutNorMade(t *testing.T) {
 }
 
 func TestCleanRemovesNoLinkBehindAFolderThatIsALink(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Clean = append(common.Clean, "~/cfg")
@@ -162,6 +169,7 @@ func TestCleanRemovesNoLinkBehindAFolderThatIsALink(t *testing.T) {
 }
 
 func TestAFolderMovedAsideIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
@@ -185,6 +193,7 @@ func TestAFolderMovedAsideIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
 }
 
 func TestALinksCopyIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Link = append(common.Link, [2]string{"~/cfg/x", "x"})
@@ -208,6 +217,7 @@ func TestALinksCopyIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
 }
 
 func TestAReleasedLinkKeepsItsRecordWhileItsFolderCannotBeRead(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("a folder nobody can read needs file modes that hold for the user")
 	}
@@ -235,6 +245,7 @@ func TestAReleasedLinkKeepsItsRecordWhileItsFolderCannotBeRead(t *testing.T) {
 }
 
 func TestAFileWhoseRecordsCannotBeSavedIsNotWritten(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("a read-only folder needs file modes that hold for the user")
 	}
@@ -261,6 +272,7 @@ func TestAFileWhoseRecordsCannotBeSavedIsNotWritten(t *testing.T) {
 }
 
 func TestRemovingATOMLLineGivesBackTheFileByteForByte(t *testing.T) {
+	t.Parallel()
 	findingsOnly(t)
 	for _, test := range []struct {
 		start string
@@ -294,6 +306,7 @@ func findingsOnly(t *testing.T) {
 }
 
 func TestALinkTheOwnerPutAtAReleasedFileStays(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
@@ -320,6 +333,7 @@ func TestALinkTheOwnerPutAtAReleasedFileStays(t *testing.T) {
 }
 
 func TestAFolderMovedAsideKeepsItsRecordWhileItsFolderCannotBeRead(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("an unreadable folder needs file modes that hold for the user")
 	}
@@ -350,6 +364,7 @@ func TestAFolderMovedAsideKeepsItsRecordWhileItsFolderCannotBeRead(t *testing.T)
 }
 
 func TestAYesMovesAsideOnlyTheFolderTheQuestionSaw(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the step is a shell command")
 	}

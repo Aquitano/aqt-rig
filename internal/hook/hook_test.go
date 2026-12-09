@@ -9,18 +9,17 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/hook"
 	"github.com/Aquitano/aqt-rig/internal/links"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(rigtest.Run(m, "")) //nolint:forbidigo // A test binary has no main to return the code to.
+}
 
 // A pre-push that is a link, even one that leads nowhere, is not aqt-rig's: it stays, and no
 // hook is written through it.
 func TestAPrePushThatIsALinkStaysAndIsNeverWrittenThrough(t *testing.T) {
 	base := t.TempDir()
-	gitconfig := filepath.Join(base, "gitconfig")
-	if err := os.WriteFile(gitconfig, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := filepath.Join(base, "repo")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
@@ -50,8 +49,6 @@ func TestAPrePushThatIsALinkStaysAndIsNeverWrittenThrough(t *testing.T) {
 
 func TestAHooksPathThatLinksOutOfTheGitFolderGetsNoHook(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(base, "gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := filepath.Join(base, "repo")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
@@ -79,8 +76,6 @@ func TestAHooksPathThatLinksOutOfTheGitFolderGetsNoHook(t *testing.T) {
 
 func TestAHookOffNeverRemovesAqtRigsHookOutsideTheGitFolder(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(base, "gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := filepath.Join(base, "repo")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
