@@ -128,6 +128,9 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 			return res, fmt.Errorf("create %s: %w", dir, err)
 		}
 		if err := writeNewFile(file, want); err != nil {
+			// An empty folder left here would count as foreign, and no later install would write it.
+			_ = os.Remove(file)
+			_ = os.Remove(dir)
 			return res, fmt.Errorf("write %s: %w", file, err)
 		}
 		res.Outcome = Installed
