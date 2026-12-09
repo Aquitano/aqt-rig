@@ -28,6 +28,7 @@ export function base(m: Machine) {
 }
 
 func TestWhyNamesTheLineOfEachCallForAPath(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	want := "link ~/.toolrc\n  at      base/rig.ts:4:9\n  via     rig.ts:8:9\n  source  base/toolrc\n" +
 		"step tool\n  at      base/rig.ts:5:9\n  via     rig.ts:8:9\n"
@@ -42,6 +43,7 @@ func TestWhyNamesTheLineOfEachCallForAPath(t *testing.T) {
 }
 
 func TestWhyOfAPathNothingDeclaresExitsOne(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	f.expect(1, "--repo", f.repo, "why", "~/.toolr")
 	if !strings.Contains(f.err.String(), "~/.toolr: no call of profile main declares it; did you mean ~/.toolrc?") {
@@ -51,6 +53,7 @@ func TestWhyOfAPathNothingDeclaresExitsOne(t *testing.T) {
 
 // --json says where each leaf of a file comes from, and never shows a secret's value.
 func TestWhyJSONSaysWhereEachLeafComesFrom(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nGIT_EMAIL=\nNPM_AUTH_TOKEN=\n")
@@ -116,6 +119,7 @@ func boolText(b bool) string {
 // why says for each leaf whether aqt-rig wrote it, found it already so, or does not hold it yet,
 // and never what was there before.
 func TestWhySaysWhichLeavesAqtRigHolds(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
 
@@ -141,6 +145,7 @@ export function base(m: Machine) {
 
 // A key that holds a dot is one key: why finds its record by the key, not by its printed name.
 func TestWhyFindsTheRecordOfAKeyThatHoldsADot(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
 
@@ -158,6 +163,7 @@ export function base(m: Machine) {
 // A file written whole holds only the leaves of the parts that hold here, so why does not say
 // aqt-rig wrote a leaf whose m.when does not hold.
 func TestWhySaysAqtRigHoldsOnlyTheLeavesAWholeFileWasWrittenWith(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nMODE=\n")
@@ -183,6 +189,7 @@ export function base(m: Machine) {
 // A file written whole is held only while it renders as aqt-rig wrote it, so a leaf added to
 // rig.ts since the last apply is not said to be written.
 func TestWhyHoldsNoLeafOfAWholeFileThatRendersOtherwiseNow(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	write := func(leaves string) {
 		f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
@@ -208,6 +215,7 @@ export function base(m: Machine) {
 // The plan accepts a .. right after ~, which names a file outside the home folder, so why finds
 // the record of such a file by the plan's own target.
 func TestWhyHoldsTheLeavesOfAFileWhoseTargetLeavesTheHomeFolder(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
 
@@ -224,6 +232,7 @@ export function base(m: Machine) {
 // Records saved for another format belong to another file, so a file that changed format since
 // the last apply is not held yet, even when it renders to the same text.
 func TestWhyHoldsNoLeafOfAWholeFileWhoseRecordIsOfAnotherFormat(t *testing.T) {
+	t.Parallel()
 	f := whyRepo(t)
 	write := func(call string) {
 		f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";

@@ -19,6 +19,7 @@ import (
 )
 
 func TestApplyAndDiffRefuseACheckoutPinnedToAnotherReleaseAndChangeNothing(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\nunknown: true\n")
 	for _, args := range [][]string{{"apply"}, {"apply", "--dry-run"}, {"diff"}} {
@@ -39,6 +40,7 @@ func TestApplyAndDiffRefuseACheckoutPinnedToAnotherReleaseAndChangeNothing(t *te
 }
 
 func TestADevBuildAppliesAPinnedCheckoutWithAWarning(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.version = "dev (commit abc)"
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
@@ -49,6 +51,7 @@ func TestADevBuildAppliesAPinnedCheckoutWithAWarning(t *testing.T) {
 }
 
 func TestInitOnACheckoutPinnedToAnotherReleaseSetsNothingUp(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
@@ -65,6 +68,7 @@ func TestInitOnACheckoutPinnedToAnotherReleaseSetsNothingUp(t *testing.T) {
 }
 
 func TestStatusShowsThePinAndHoldsAMachineThatDiffersFromIt(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
 	out := f.expect(0, "--repo", f.repo, "status")
@@ -82,6 +86,7 @@ func TestStatusShowsThePinAndHoldsAMachineThatDiffersFromIt(t *testing.T) {
 }
 
 func TestStatusFollowsThePinASyncHeldForUntilThatReleaseRuns(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.version = "0.6.0"
 	f.write(f.repo, "rig.yaml", "rig: \"0.6.0\"\n")
@@ -118,6 +123,7 @@ func TestStatusFollowsThePinASyncHeldForUntilThatReleaseRuns(t *testing.T) {
 }
 
 func TestValidateReportsABadPinOnItsLineAndPassesAMachineThatDiffersFromAGoodOne(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	rig := mustRead(t, filepath.Join(f.repo, "rig.yaml"))
 	f.write(f.repo, "rig.yaml", "rig: \"^0.7\"\n"+rig)
@@ -154,6 +160,7 @@ func releases(t *testing.T, versions ...string) func(*cli.System) {
 }
 
 func TestPinWritesTheReleaseIntoRigYAMLAndKeepsTheRest(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	f.configure = releases(t, "0.7.0", "1.2.3")
 	path := filepath.Join(f.repo, "rig.yaml")

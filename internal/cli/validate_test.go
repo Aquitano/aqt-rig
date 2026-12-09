@@ -59,6 +59,7 @@ export function base(m: Machine) {
 }
 
 func TestValidateListsEveryProblem(t *testing.T) {
+	t.Parallel()
 	f := brokenExample(t)
 	if err := os.Remove(filepath.Join(f.repo, ".env.schema")); err != nil {
 		t.Fatal(err)
@@ -96,6 +97,7 @@ func TestValidateListsEveryProblem(t *testing.T) {
 }
 
 func TestValidateReportsAMisspeltKeyInRigYAML(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	f.expect(0, "--repo", f.repo, "validate")
 	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
@@ -109,6 +111,7 @@ func TestValidateReportsAMisspeltKeyInRigYAML(t *testing.T) {
 }
 
 func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
+	t.Parallel()
 	f := brokenExample(t)
 	getenv := func(name string) string { return f.env[name] }
 	if _, found := command.Find("varlock", strings.Join(command.ToolDirs(f.home, getenv), string(os.PathListSeparator)), getenv); found {
@@ -131,6 +134,7 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 
 // A key rig.yaml no longer holds does not hide what rig.ts builds.
 func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	module, err := os.ReadFile(filepath.Join(f.repo, "base", "rig.ts"))
 	if err != nil {
@@ -151,6 +155,7 @@ func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
 }
 
 func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
 	if err != nil {
@@ -186,6 +191,7 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 }
 
 func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
+	t.Parallel()
 	needVarlock(t)
 	f := brokenExample(t)
 	f.env = map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}
@@ -197,6 +203,7 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 
 // validate checks rig.ts as it is, so a fix needs no build first.
 func TestValidateChecksRigTSAsItIs(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	module := mustRead(t, filepath.Join(f.repo, "base", "rig.ts"))
 	f.write(f.repo, "base/rig.ts", strings.Replace(module, "m.link(", "m.lnk(", 1))
@@ -215,6 +222,7 @@ func TestValidateChecksRigTSAsItIs(t *testing.T) {
 // build reports what validate finds without tools, so a typo never reaches a push, and a
 // problem between two calls names the lines of both.
 func TestBuildNamesBothLinesOfAProblemBetweenTwoCalls(t *testing.T) {
+	t.Parallel()
 	step := func(name string) string {
 		return `m.step("` + name + `", { check: onPath("` + name + `"), run: shell` + "`true`" + ` });`
 	}
@@ -239,6 +247,7 @@ func TestBuildNamesBothLinesOfAProblemBetweenTwoCalls(t *testing.T) {
 		{"an env name aqt-rig sets", []string{"m.step(\"q\", { env: { HOME: m.user }, check: onPath(\"q\"), run: shell`true` });"}, "base/rig.ts:4: step q: env: HOME is a variable aqt-rig sets itself"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			f := setup(t)
 			f.write(f.repo, "base/a", "a\n")
 			f.write(f.repo, "base/b", "b\n")
@@ -253,6 +262,7 @@ func TestBuildNamesBothLinesOfAProblemBetweenTwoCalls(t *testing.T) {
 
 // A key that holds a dot is one key, not a path of two.
 func TestAKeyWithADotIsNotThePathOfTwoKeys(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "base/rig.ts", "import { type Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n  m.json(\"~/.a\", { \"a.b\": 1 });\n  m.json(\"~/.a\", { a: { b: 2 } });\n}\n")
 	if code := f.run("--repo", f.repo, "validate"); code != 0 {
@@ -261,6 +271,7 @@ func TestAKeyWithADotIsNotThePathOfTwoKeys(t *testing.T) {
 }
 
 func TestValidatePassesTheExampleRepo(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	f.expect(0, "--repo", f.repo, "validate")
 	if code := f.run("--repo", f.repo, "validate", "--json"); code != 0 || strings.TrimSpace(f.out.String()) != "[]" {
@@ -272,6 +283,7 @@ func TestValidatePassesTheExampleRepo(t *testing.T) {
 }
 
 func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir)
@@ -299,6 +311,7 @@ func shimAdvice(where string) string {
 }
 
 func TestValidateNamesAMissingScriptOfAStepsCheck(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "base/install.sh", "exit 0\n")
 	f.write(f.repo, "base/rig.ts", "import { script, type Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n"+
@@ -310,6 +323,7 @@ func TestValidateNamesAMissingScriptOfAStepsCheck(t *testing.T) {
 
 // With a rig.yaml that does not load, validate runs nothing and says so, rather than to run itself.
 func TestValidateSaysRigTSDidNotRunForAProblemInRigYAML(t *testing.T) {
+	t.Parallel()
 	f := exampleRepo(t)
 	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
 	if err != nil {
