@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/sync"
+	syncpkg "github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 // The scenarios of sim/sim.py, on real git: three machines with their own home folder and
@@ -79,11 +80,20 @@ func TestMain(m *testing.M) {
 	if code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr); child {
 		os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 	}
+	os.Exit(runMain(m)) //nolint:forbidigo // A test binary has no main to return the code to.
+}
+
+func runMain(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "aqt-rig-sync-git-")
 	if err != nil {
 		panic(err)
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() {
+		_ = os.RemoveAll(dir)
+		if worldTemplate.root != "" {
+			_ = os.RemoveAll(worldTemplate.root)
+		}
+	}()
 	config := filepath.Join(dir, "gitconfig")
 	text := "[user]\n name = sim\n email = sim@example.test\n[init]\n defaultBranch = main\n[core]\n autocrlf = false\n fsmonitor = false\n" +
 		"[commit]\n gpgsign = true\n[gpg]\n program = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n[credential]\n helper =\n"
@@ -95,7 +105,7 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
-	m.Run()
+	return m.Run()
 }
 
 // rigYAML is the world's rig.yaml with more sync settings.
@@ -107,6 +117,11 @@ func rigYAML(sync string) string {
 // ~/settings.json and ~/gitconfig, and the files of more.
 func worldConfig(t *testing.T, settings, gitconfig string, more ...rigtest.File) rigtest.Config {
 	t.Helper()
+	return worldConfigWithSteps(t, settings, gitconfig, nil, more...)
+}
+
+func worldConfigWithSteps(t *testing.T, settings, gitconfig string, install []rigtest.Step, more ...rigtest.File) rigtest.Config {
+	t.Helper()
 	var data any
 	if err := json.Unmarshal([]byte(settings), &data); err != nil {
 		t.Fatal(err)
@@ -117,7 +132,7 @@ func worldConfig(t *testing.T, settings, gitconfig string, more ...rigtest.File)
 		Skills:   &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}}},
 		Modules: []rigtest.Module{{
 			Dir:     "common",
-			Install: []rigtest.Step{{Name: "flaky", Check: `test ! -e "$HOME/FAIL_STEP"`, Run: "exit 1"}},
+			Install: install,
 			Files:   append([]rigtest.File{{Target: "~/settings.json", JSON: data}, {Target: "~/gitconfig", Text: []any{gitconfig}}}, more...),
 		}},
 	}
@@ -138,8 +153,279 @@ func (m *machine) declareAged(age time.Duration, settings, gitconfig string, mor
 	m.writeAged(module, string(files[module]), age)
 }
 
+var (
+	worldTemplate struct {
+		once   sync.Once
+		root   string
+		remote string
+		plan   config.Built
+		err    error
+	}
+	evalCache sync.Map
+)
+
+func ensureTemplate() {
+	worldTemplate.once.Do(func() {
+		system, err := config.CurrentOS()
+		if err != nil {
+			worldTemplate.err = err
+			return
+		}
+		rawDir, err := os.MkdirTemp("", "aqt-rig-sync-tmpl-")
+		if err != nil {
+			worldTemplate.err = err
+			return
+		}
+		worldTemplate.root = links.Canonical(rawDir)
+		worldTemplate.remote = filepath.Join(worldTemplate.root, "remote.git")
+		if _, err := tryGitIn(worldTemplate.root, "init", "-q", "--bare", "remote.git"); err != nil {
+			worldTemplate.err = err
+			return
+		}
+		repo := filepath.Join(worldTemplate.root, "repo")
+		if _, err := tryGitIn(worldTemplate.root, "clone", "-q", "remote.git", repo); err != nil {
+			worldTemplate.err = err
+			return
+		}
+		var data any
+		if err := json.Unmarshal([]byte(settings), &data); err != nil {
+			worldTemplate.err = err
+			return
+		}
+		cfg := rigtest.Config{
+			Profiles: map[string]rigtest.Profile{"main": {OS: system, Use: []string{"common"}}},
+			Skills:   &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}}},
+			Modules: []rigtest.Module{{
+				Dir:   "common",
+				Files: []rigtest.File{{Target: "~/settings.json", JSON: data}, {Target: "~/gitconfig", Text: []any{gitconfig}}},
+			}},
+		}
+		files, _, err := rigtest.Files(cfg)
+		if err != nil {
+			worldTemplate.err = err
+			return
+		}
+		clock := time.Now()
+		writes := 0
+		writeDated := func(rel, text string) error {
+			file := filepath.Join(repo, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+				return err
+			}
+			writes += 2
+			stamp := clock.Add(-2*quiet - time.Duration(writes)*time.Second)
+			for p := file; p != repo; p = filepath.Dir(p) {
+				if err := os.Chtimes(p, stamp, stamp); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := writeDated("rig.yaml", rigYAML("  quiet: 10m\n")); err != nil {
+			worldTemplate.err = err
+			return
+		}
+		for rel, content := range files {
+			if err := writeDated(rel, string(content)); err != nil {
+				worldTemplate.err = err
+				return
+			}
+		}
+		for rel, text := range map[string]string{
+			"zshrc":      "alias v1\n",
+			".gitignore": "out/\n.rig/\n.env.local\n",
+			manifest:     `{"sources": [{"skills": {"copied": "skills/copied"}}]}`,
+		} {
+			if err := writeDated(rel, text); err != nil {
+				worldTemplate.err = err
+				return
+			}
+		}
+		for _, skill := range []string{"own-a", "own-b", "copied"} {
+			if err := writeDated(skills+"/"+skill+"/SKILL.md", fmt.Sprintf("line1\nline2 %s v1\nline3\n", skill)); err != nil {
+				worldTemplate.err = err
+				return
+			}
+		}
+		home := filepath.Join(worldTemplate.root, "home")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			worldTemplate.err = err
+			return
+		}
+		built, err := rigts.Runtime{Home: home}.Build(context.Background(), repo)
+		if err != nil {
+			worldTemplate.err = err
+			return
+		}
+		worldTemplate.plan = built
+		if key, ok := evalCacheKey(repo); ok {
+			evalCache.Store(key, built)
+		}
+		for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "base"}, {"push", "-q", "origin", "main"}} {
+			if _, err := tryGitIn(repo, args...); err != nil {
+				worldTemplate.err = err
+				return
+			}
+		}
+	})
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, data, info.Mode().Perm()); err != nil {
+			return err
+		}
+		return os.Chtimes(target, info.ModTime(), info.ModTime())
+	})
+}
+
+// evalCacheKey hashes rig.yaml and every JS/TS file in repo when no symlink is present, so
+// identical configs reuse a real rigts.Runtime.Evaluate result across tests and sync phases.
+func evalCacheKey(repo string) (string, bool) {
+	type entry struct {
+		rel  string
+		path string
+	}
+	var list []entry
+	symlink := false
+	err := filepath.WalkDir(repo, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			symlink = true
+			return fs.SkipAll
+		}
+		if d.IsDir() {
+			if p != repo && (d.Name() == ".git" || d.Name() == ".rig") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(repo, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "rig.yaml" || strings.HasSuffix(rel, ".ts") || strings.HasSuffix(rel, ".mts") || strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".mjs") {
+			list = append(list, entry{rel: rel, path: p})
+		}
+		return nil
+	})
+	if err != nil || symlink {
+		return "", false
+	}
+	slices.SortFunc(list, func(a, b entry) int { return strings.Compare(a.rel, b.rel) })
+	sum := sha256.New()
+	for _, e := range list {
+		data, err := os.ReadFile(e.path)
+		if err != nil {
+			return "", false
+		}
+		sum.Write([]byte(e.rel))
+		sum.Write([]byte{0})
+		sum.Write(data)
+		sum.Write([]byte{0})
+	}
+	return hex.EncodeToString(sum.Sum(nil)), true
+}
+
+func evaluateCached(ctx context.Context, home, repo string) (config.Built, error) {
+	key, cacheable := evalCacheKey(repo)
+	if cacheable {
+		if cached, ok := evalCache.Load(key); ok {
+			return cached.(config.Built), nil
+		}
+	}
+	built, err := rigts.Runtime{Home: home}.Evaluate(ctx, repo)
+	if err == nil && cacheable && allRegular(repo, built.Files) {
+		evalCache.Store(key, built)
+	}
+	return built, err
+}
+
+func allRegular(repo string, files []string) bool {
+	for _, file := range files {
+		info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(file)))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
+
 // setup makes a world in a folder of its own, so the test runs in parallel with the others.
 func setup(t *testing.T) *world {
+	t.Helper()
+	t.Parallel()
+	ensureTemplate()
+	if worldTemplate.err != nil {
+		t.Fatal(worldTemplate.err)
+	}
+	base := links.Canonical(t.TempDir())
+	w := &world{t: t, base: base, remote: filepath.Join(base, "remote.git"), clock: time.Now()}
+	if err := copyTree(worldTemplate.remote, w.remote); err != nil {
+		t.Fatal(err)
+	}
+	newMachine := func(name string) *machine {
+		m := &machine{w: w, name: name, repo: filepath.Join(base, name, "repo"), home: filepath.Join(base, name, "home")}
+		if err := os.MkdirAll(m.home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyTree(filepath.Join(worldTemplate.root, "repo"), m.repo); err != nil {
+			t.Fatal(err)
+		}
+		cfgPath := filepath.Join(m.repo, ".git", "config")
+		cfgBytes, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.ReplaceAll(string(cfgBytes), worldTemplate.remote, filepath.ToSlash(w.remote))
+		text = strings.ReplaceAll(text, filepath.ToSlash(worldTemplate.remote), filepath.ToSlash(w.remote))
+		if err := os.WriteFile(cfgPath, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(config.UsePlan(m.repo, worldTemplate.plan))
+		return m
+	}
+	w.pc, w.mac, w.devbox = newMachine("pc"), newMachine("mac"), newMachine("devbox")
+	w.build = func(m *machine) {
+		built, err := evaluateCached(context.Background(), m.home, m.repo)
+		built.Err = err
+		t.Cleanup(config.UsePlan(m.repo, built))
+	}
+	for _, m := range w.all() {
+		if _, err := apply.Run(context.Background(), m.applyEnv(), apply.Options{}); err != nil {
+			t.Fatalf("apply on %s: %v", m.name, err)
+		}
+	}
+	return w
+}
+
+// setupWithSteps builds a fresh world whose common module starts with install steps.
+func setupWithSteps(t *testing.T, install []rigtest.Step) *world {
 	t.Helper()
 	t.Parallel()
 	base := links.Canonical(t.TempDir())
@@ -159,9 +445,9 @@ func setup(t *testing.T) *world {
 	}
 	pc := w.pc
 	pc.write("rig.yaml", rigYAML("  quiet: 10m\n"))
-	rigtest.Write(t, pc.repo, worldConfig(t, settings, gitconfig))
+	rigtest.Write(t, pc.repo, worldConfigWithSteps(t, settings, gitconfig, install))
 	w.build = func(m *machine) {
-		built, err := rigts.Runtime{Home: m.home}.Build(context.Background(), m.repo)
+		built, err := evaluateCached(context.Background(), m.home, m.repo)
 		built.Err = err
 		t.Cleanup(config.UsePlan(m.repo, built))
 	}
@@ -340,7 +626,7 @@ func (m *machine) applyEnv() apply.Env {
 			built := config.Built{Err: errors.New("could not run rig.ts: stopped after 3m0s")}
 			if !m.buildFails {
 				var err error
-				built, err = rigts.Runtime{Home: m.home}.Evaluate(ctx, m.repo)
+				built, err = evaluateCached(ctx, m.home, m.repo)
 				built.Err = err
 			}
 			config.UsePlan(m.repo, built)
@@ -365,13 +651,13 @@ func (m *machine) applyWith(opts apply.Options) {
 
 func (m *machine) sync() state.SyncResult {
 	m.w.t.Helper()
-	return m.syncWith(sync.Options{})
+	return m.syncWith(syncpkg.Options{})
 }
 
-func (m *machine) syncWith(opts sync.Options) state.SyncResult {
+func (m *machine) syncWith(opts syncpkg.Options) state.SyncResult {
 	m.w.t.Helper()
 	m.lines = nil
-	result, err := sync.Run(context.Background(), sync.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
+	result, err := syncpkg.Run(context.Background(), syncpkg.Env{Apply: m.applyEnv(), Machine: m.name, Version: m.version}, opts)
 	if err != nil {
 		m.w.t.Fatalf("sync on %s: %v", m.name, err)
 	}
