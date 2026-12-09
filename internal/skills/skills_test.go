@@ -183,10 +183,18 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	for _, agent := range f.profiles.Agents {
 		agent.Requires["alpha"] = "no-such-command"
 	}
-	f.profiles.Agents[1].Exclude = []string{"synced", "gam*"}
+	f.profiles.Agents[1].Exclude = []string{"synced", "gam*", "alpha"}
 	plan := f.apply(t)
-	if s := status(plan, "claude", "alpha"); s != skills.CommandMissing {
-		t.Errorf("alpha: %v, want CommandMissing", s)
+	if s := status(plan, "agents", "alpha"); s != skills.CommandMissing {
+		t.Errorf("alpha for agents: %v, want CommandMissing", s)
+	}
+	if s := status(plan, "claude", "alpha"); s != skills.Excluded {
+		t.Errorf("alpha for claude, excluded and without its command: %v, want Excluded", s)
+	}
+	for dir, selected := range plan.Layout(f.repo).Selected {
+		if filepath.Base(filepath.Dir(dir)) == ".claude" && slices.Contains(selected, "alpha") {
+			t.Errorf("the layout records excluded alpha as selected for claude: %v", selected)
+		}
 	}
 	if s := status(plan, "claude", "gamma"); s != skills.Excluded {
 		t.Errorf("gamma for claude: %v, want Excluded", s)

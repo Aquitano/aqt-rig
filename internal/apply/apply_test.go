@@ -1569,6 +1569,45 @@ func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
 	}
 }
 
+// A held run links what the last apply selected also where the draft excludes it.
+func TestAHeldBackRunKeepsASkillTheDraftExcludes(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	alpha := filepath.Join(m.home, ".claude", "skills", "alpha")
+	if err := os.Remove(alpha); err != nil {
+		t.Fatal(err)
+	}
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if _, err := os.Lstat(alpha); err != nil {
+		t.Errorf("a held run did not link a skill the last apply selected: %v", err)
+	}
+	if !m.printed("1 newly linked") {
+		t.Errorf("a held run did not count the skill:\n%s", strings.Join(m.lines, "\n"))
+	}
+
+	// A recorded skill whose command is missing stays unlinked, though the draft excludes it too.
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}, Requires: map[string]string{"alpha": "no-such-command"}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}, Requires: map[string]string{"alpha": "no-such-command"}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the second run did not hold back")
+	}
+	if _, err := os.Lstat(alpha); err == nil {
+		t.Error("a held run linked a skill whose command is missing")
+	}
+}
+
 // A held run takes no skill from a draft source, and does not report a removal it skipped.
 func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) {
 	isolateGit(t)

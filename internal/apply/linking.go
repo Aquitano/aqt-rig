@@ -82,8 +82,13 @@ func limitHeldAgent(agent skills.Agent, recorded map[string][]string, source str
 		}
 	}
 	for i, skill := range agent.Skills {
-		if !slices.Contains(selected, skill.Name) {
+		switch {
+		case !slices.Contains(selected, skill.Name):
 			agent.Skills[i].Status = skills.Excluded
+		case skill.Status == skills.Excluded && skill.Command != "":
+			agent.Skills[i].Status = skills.CommandMissing
+		case skill.Status == skills.Excluded:
+			agent.Skills[i].Status = skills.Link
 		}
 	}
 }

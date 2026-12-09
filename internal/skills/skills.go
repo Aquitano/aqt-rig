@@ -48,7 +48,8 @@ const (
 type Skill struct {
 	Name   string
 	Status Status
-	// Command is the missing command for CommandMissing.
+	// Command is the missing command, for CommandMissing and for an Excluded skill whose command is
+	// missing too, which a held run that the last apply selected it for must not link.
 	Command string
 	Path    string
 }
@@ -161,10 +162,10 @@ func planAgent(settings config.SkillAgent, dir, source string, skills []string, 
 	for _, skill := range skills {
 		entry := Skill{Name: skill, Path: filepath.Join(dir, skill)}
 		switch command, gone := missing[skill]; {
+		case !settings.Gets(skill):
+			entry.Status, entry.Command = Excluded, command
 		case gone:
 			entry.Status, entry.Command = CommandMissing, command
-		case !selected[skill]:
-			entry.Status = Excluded
 		default:
 			entry.Status = Link
 		}
