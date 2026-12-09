@@ -1139,7 +1139,7 @@ func (r Repo) onDisk(file string) (regular, other []string, err error) {
 // Before the first commit HEAD holds nothing.
 func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string, error) {
 	head := map[string]string{}
-	if len(files) == 0 || Head(ctx, r.Dir) == "" {
+	if len(files) == 0 {
 		return head, nil
 	}
 	args := []string{"ls-tree", "-r", "-z", "--full-tree", "--end-of-options", "HEAD", "--"}
@@ -1147,6 +1147,9 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 		args = append(args, ":(literal)"+file)
 	}
 	out, err := r.run(ctx, args...)
+	if err != nil && Head(ctx, r.Dir) == "" {
+		return head, nil
+	}
 	if err != nil {
 		return nil, err
 	}
