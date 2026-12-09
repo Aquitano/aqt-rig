@@ -480,14 +480,13 @@ func (r Repo) Changes(ctx context.Context, from, to string) ([]TreeChange, error
 // Show reads a file as it is in a commit or tree. ok is false when there is no such file.
 func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool, err error) {
 	object := rev + ":" + file
-	if _, err := r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", object); err != nil {
-		if ExitCode(err) == 1 {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if data, err = r.run(ctx, "cat-file", "blob", object); err == nil {
+		return data, true, nil
 	}
-	data, err = r.run(ctx, "cat-file", "blob", object)
-	return data, err == nil, err
+	if _, missing := r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", object); ExitCode(missing) == 1 {
+		return nil, false, nil
+	}
+	return nil, false, err
 }
 
 // FoldersWith lists, as slash paths, the folders directly under dirs that hold a regular file
