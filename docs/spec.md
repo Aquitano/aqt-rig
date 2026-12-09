@@ -929,7 +929,7 @@ Copies a module of the library built into aqt-rig, such as `agents`, into the re
 The binary embeds `skills/aqt-rig/SKILL.md`, so the skill matches the installed release.
 
 - `aqt-rig skill install --global` writes the skill into `~/.claude/skills/aqt-rig` and `~/.agents/skills/aqt-rig`, the folders Claude, Codex and OpenCode read. It needs no config repo.
-- `aqt-rig skill install --local` writes the skill into `<skills.source>/aqt-rig` in the config repo (default `common/agents/skills/aqt-rig`), so sync and apply carry it to every machine like any own skill.
+- `aqt-rig skill install --local` writes the skill into `<skills.source>/aqt-rig` in the config repo (default `common/agents/skills/aqt-rig`), so sync and apply carry it to every machine like any own skill. It refuses a `skills.source` that is not one of the `sync.commit` folders, and a link or junction between the repo and the skill folder, since git stages nothing behind one.
 - Without `--global` or `--local`, `skill install` asks at a terminal and refuses as wrong usage without one, or with `--json`. Passing both flags is wrong usage.
 - `skill install` marks the `SKILL.md` it writes with an HTML comment after the frontmatter that carries the release version, or `dev`. Re-running updates a copy with this marker whenever the version or text differs, and says so. An existing `aqt-rig` folder, file or link that `aqt-rig` did not write stays untouched, with a warning line.
 - `aqt-rig skill print` writes the embedded `SKILL.md` to standard output, or into `result.text` with `--json`, for agents that read it without installing.

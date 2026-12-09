@@ -93,7 +93,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("new --skill global wrote the skill into the repo")
 			}
 			for _, rel := range []string{".claude/skills/aqt-rig/SKILL.md", ".agents/skills/aqt-rig/SKILL.md"} {
-				if !exists(f.home, rel) {
+				if !exists(filepath.Dir(dir), rel) {
 					t.Errorf("new --skill global did not write ~/%s", rel)
 				}
 			}

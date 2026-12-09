@@ -83,6 +83,23 @@ func TestInstallLocalUsesConfiguredSkillSource(t *testing.T) {
 	}
 }
 
+// Git stages nothing behind a link, so sync would never commit a skill written there.
+func TestInstallLocalRefusesALinkOnTheWayInsideTheRepo(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "shared"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Make(filepath.Join(repo, "common"), filepath.Join(repo, "shared")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skills.InstallLocal(repo, "common/agents/skills", "1.2.3"); err == nil || !strings.Contains(err.Error(), "is a link") {
+		t.Fatalf("got %v, want a refusal that names the link", err)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, "shared", "agents")); !os.IsNotExist(err) {
+		t.Errorf("wrote behind the link: %v", err)
+	}
+}
+
 func TestInstallNeverOverwritesForeignSkillFolderOrLink(t *testing.T) {
 	home := t.TempDir()
 	// Put a foreign folder at ~/.claude/skills/aqt-rig and a link at ~/.agents/skills/aqt-rig.

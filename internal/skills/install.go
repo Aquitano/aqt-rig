@@ -105,12 +105,8 @@ func InstallLocal(repo, source, versionLine string) (InstallResult, error) {
 		return InstallResult{}, fmt.Errorf("skills.source %s is outside the repository", source)
 	}
 	parent := filepath.Join(repo, cleaned)
-	rel, err := filepath.Rel(links.Canonical(repo), links.Canonical(parent))
-	if err != nil || (rel != "." && !filepath.IsLocal(rel)) {
-		return InstallResult{}, fmt.Errorf("skills.source %s leads out of the repository through a link", source)
-	}
-	if target, ok := links.Target(parent); ok {
-		return InstallResult{}, fmt.Errorf("%s is a link to %s, so aqt-rig writes no skill there", source, target)
+	if err := links.OnTheWay(filepath.Join(parent, rigskill.Name), repo); err != nil {
+		return InstallResult{}, fmt.Errorf("skills.source %s: %w", source, err)
 	}
 	return installInto(parent, path.Join(filepath.ToSlash(cleaned), rigskill.Name), VersionTag(versionLine))
 }

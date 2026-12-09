@@ -52,7 +52,7 @@ func TestSkillInstallGlobalInstallsUpdatesAndSkipsForeign(t *testing.T) {
 
 func TestSkillInstallLocalUsesSkillsSource(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "skills:\n  source: shared/skills\n")
+	f.write(f.repo, "rig.yaml", "sync:\n  commit: [shared/skills]\nskills:\n  source: shared/skills\n")
 
 	out := f.expect(0, "--repo", f.repo, "skill", "install", "--local")
 	if !strings.Contains(out, "shared/skills/aqt-rig: installed (1.2.3)") {
@@ -61,6 +61,15 @@ func TestSkillInstallLocalUsesSkillsSource(t *testing.T) {
 	got := mustRead(t, filepath.Join(f.repo, "shared", "skills", "aqt-rig", "SKILL.md"))
 	if !strings.Contains(got, "Written by aqt-rig 1.2.3;") {
 		t.Errorf("installed SKILL.md:\n%s", got)
+	}
+}
+
+func TestSkillInstallLocalRefusesASourceSyncDoesNotCommit(t *testing.T) {
+	f := setup(t)
+	f.write(f.repo, "rig.yaml", "skills:\n  source: shared/skills\n")
+	f.expect(1, "--repo", f.repo, "skill", "install", "--local")
+	if !strings.Contains(f.err.String(), "not one of the sync.commit folders") || exists(f.repo, "shared") {
+		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
@@ -127,10 +128,10 @@ func runSkillInstall(sys *System, g *globals, scope skillScope) error {
 	switch scope {
 	case scopeGlobal:
 		results, err := skills.InstallGlobal(sys.Home, sys.Version)
+		printSkillResults(p, results)
 		if err != nil {
 			return fail(ExitFailed, err)
 		}
-		printSkillResults(p, results)
 		g.result = skillInstallResultOf(scopeGlobal, "", sys.Version, results)
 		return nil
 	case scopeLocal:
@@ -141,6 +142,9 @@ func runSkillInstall(sys *System, g *globals, scope skillScope) error {
 		rig, err := config.LoadRig(repo)
 		if err != nil {
 			return fail(ExitFailed, err)
+		}
+		if !rig.SkillSourceIsCommitFolder() {
+			return fail(ExitFailed, fmt.Errorf("skills.source %s is not one of the sync.commit folders (%s), where sync looks for skills", rig.SkillSource, strings.Join(rig.Sync.Commit, ", ")))
 		}
 		res, err := skills.InstallLocal(repo, rig.SkillSource, sys.Version)
 		if err != nil {

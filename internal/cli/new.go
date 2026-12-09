@@ -110,10 +110,10 @@ func finishNewSkill(sys *System, p printer, choice skillInstall) error {
 		p.line(apply.OK, "skill", fmt.Sprintf("%s/%s: installed (%s)", config.DefaultSkillSource, rigskill.Name, skills.VersionTag(sys.Version)))
 	case skillGlobal:
 		results, err := skills.InstallGlobal(sys.Home, sys.Version)
+		printSkillResults(p, results)
 		if err != nil {
 			return err
 		}
-		printSkillResults(p, results)
 	case skillNone:
 	}
 	return nil
