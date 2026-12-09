@@ -382,16 +382,16 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
-	plan, err := config.Load(env.Repo, env.Profile, env.OS)
-	switch {
-	case env.ProfileError != "":
+	if env.ProfileError != "" {
 		s.Files.Error = env.ProfileError
-	case err != nil:
-		s.Files.Error = err.Error()
-	default:
-		s.Files = collectFiles(ctx, env, store, st, plan)
+	} else {
+		if plan, err := config.Load(env.Repo, env.Profile, env.OS); err != nil {
+			s.Files.Error = err.Error()
+		} else {
+			s.Files = collectFiles(ctx, env, store, st, plan)
+		}
+		s.Skills = collectSkills(env)
 	}
-	s.Skills = collectSkills(env)
 	s.Health = HealthOf(s, env.Now())
 	return s, nil
 }

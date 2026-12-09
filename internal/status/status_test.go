@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/report"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
@@ -389,5 +391,42 @@ func TestASkillChangeSavedBeforeSchema7IsNamedByItsFolder(t *testing.T) {
 	}
 	if want := []string{"~/.claude/skills", "~/.agents/skills", ""}; !slices.Equal(got, want) {
 		t.Errorf("agents %q, want %q", got, want)
+	}
+}
+
+func TestProfileErrorDoesNotAddSkillsUnreadable(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(repo, "common", "agents", "skills", "alpha")
+	if err := os.MkdirAll(skill, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("# alpha\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"main": {OS: config.Linux}},
+		Skills:   &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}},
+	})
+	s, err := status.Collect(t.Context(), status.Env{
+		Home:         home,
+		Repo:         repo,
+		OS:           config.Linux,
+		Profile:      "gone",
+		ProfileError: "profile gone does not exist",
+		Now:          func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Files.Error != "profile gone does not exist" || s.Skills.Error != "" {
+		t.Errorf("files.error = %q, skills.error = %q; want only files.error", s.Files.Error, s.Skills.Error)
+	}
+	hasFiles := slices.ContainsFunc(s.Health.Findings, func(f status.Finding) bool { return f.Code == status.FilesUnchecked })
+	hasSkills := slices.ContainsFunc(s.Health.Findings, func(f status.Finding) bool { return f.Code == status.SkillsUnreadable })
+	if !hasFiles || hasSkills {
+		t.Errorf("findings = %+v; want files-unchecked without skills-unreadable", s.Health.Findings)
 	}
 }
