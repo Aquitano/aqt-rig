@@ -60,7 +60,12 @@ func newPushWorld(t *testing.T) *pushWorld {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	copyFile(t, exe, filepath.Join(bin, name))
+	// A link saves a copy of the test binary per test, and a file written here could still be open
+	// for writing in a process another test forked, which Linux then refuses to start. Windows may
+	// not let the test remove a link to a program that is running, so it gets the copy.
+	if runtime.GOOS == "windows" || os.Link(exe, filepath.Join(bin, name)) != nil {
+		copyFile(t, exe, filepath.Join(bin, name))
+	}
 	var path []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if _, err := exec.LookPath(filepath.Join(dir, "aqt-rig")); err != nil {
