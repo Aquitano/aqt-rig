@@ -47,6 +47,8 @@ type whyLeaf struct {
 	// Held says, from the records, whether aqt-rig wrote the leaf, found it already as wanted, or
 	// does not hold it yet. It never says what was there before.
 	Held heldState `json:"held,omitempty"`
+	// Fallback says Value comes from .or(), because the value is optional and unset here.
+	Fallback bool `json:"fallback,omitempty"`
 	// path is the leaf's path, which Key prints.
 	path []string
 }
@@ -61,9 +63,10 @@ const (
 
 func whyCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "why <path>",
-		Short: "Say which line of rig.ts declared a path in the home folder",
-		Args:  cobra.ExactArgs(1),
+		Use:     "why <path>",
+		Short:   "Say which line of rig.ts declared a path in the home folder",
+		Example: "aqt-rig why ~/.gitconfig",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := g.builtMachine(cmd.Context(), sys, false, false)
 			if err != nil {
@@ -193,16 +196,31 @@ func describeLeaf(leaf config.Leaf, known config.Known) []whyLeaf {
 				item.Value, _ = json.Marshal(value)
 			}
 		case config.RefEnv, config.RefFmt:
-			item.Source = "env"
-			value, ok := known.Values[ref.Name]
-			item.Available = ok && !slices.Contains(known.Unavailable, ref.Name)
-			if item.Available && !slices.Contains(known.Sensitive, ref.Name) {
-				item.Value, _ = json.Marshal(value)
-			}
+			describeEnv(ref, known, &item)
 		}
 		described = append(described, item)
 	}
 	return described
+}
+
+func describeEnv(ref config.Ref, known config.Known, item *whyLeaf) {
+	item.Source = "env"
+	value, ok := known.Values[ref.Name]
+	item.Available = ok && !slices.Contains(known.Unavailable, ref.Name)
+	switch {
+	case item.Available:
+		if !slices.Contains(known.Sensitive, ref.Name) {
+			item.Value, _ = json.Marshal(value)
+		}
+	case ref.Or != nil && slices.Contains(known.Unset, ref.Name) && !slices.Contains(known.Unavailable, ref.Name):
+		resolved := known.Resolve(config.Value{Kind: config.Reference, Ref: &ref})
+		if len(resolved.Missing) == 0 {
+			item.Fallback = true
+			if len(resolved.Sensitive) == 0 {
+				item.Value = json.RawMessage(resolved.Value.JSON())
+			}
+		}
+	}
 }
 
 // machineValues are the values of the machine v reads, with fmt opened into its parts and a
@@ -323,6 +341,10 @@ func leafText(leaf whyLeaf) string {
 	switch {
 	case leaf.Source == "literal":
 		return string(leaf.Value)
+	case leaf.Fallback && leaf.Value != nil:
+		return name + ", not set here, falls back to " + string(leaf.Value)
+	case leaf.Fallback:
+		return name + ", not set here, uses fallback"
 	case leaf.Value != nil:
 		return name + ", here " + string(leaf.Value)
 	case leaf.Available:

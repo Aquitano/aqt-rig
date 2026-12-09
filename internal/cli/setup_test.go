@@ -317,6 +317,8 @@ func TestARealApplyForAnotherHomeWarnsThatStepsRunOnThisMachine(t *testing.T) {
 	}
 	if out := f.expect(0, "--home", other, "--repo", f.repo, "apply"); strings.Count(out, warning) != 1 {
 		t.Errorf("an apply for another home did not warn once:\n%s", out)
+	} else if strings.Contains(out, "USERPROFILE") != (runtime.GOOS == "windows") {
+		t.Errorf("USERPROFILE in --home warning on %s:\n%s", runtime.GOOS, out)
 	}
 	if _, err := os.Stat(state.Open(other).Dir()); err != nil {
 		t.Errorf("apply with --home kept no state there: %v", err)

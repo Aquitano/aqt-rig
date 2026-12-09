@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -186,7 +187,7 @@ func ended(env Env, name config.Manager, err error) state.ManagerUpgrade {
 		env.Print(apply.Info, string(name), "skipped, "+message)
 		return state.ManagerUpgrade{Manager: string(name), Outcome: state.UpgradeSkipped, Message: message}
 	}
-	message := firstLine(err.Error())
+	message := failureMessage(err)
 	env.Print(apply.Fail, string(name), "failed: "+message)
 	return state.ManagerUpgrade{Manager: string(name), Outcome: state.UpgradeFailed, Message: message}
 }
@@ -217,9 +218,66 @@ func describe(c state.ToolChange) string {
 	return fmt.Sprintf("%s %s to %s", c.Tool, c.From, c.To)
 }
 
-func firstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return line
+// failureMessage keeps the end of a failed manager's stderr so the cause shows in the terminal,
+// status --json, the log and the report, without mise's footer lines.
+func failureMessage(err error) string {
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		var parts []string
+		for _, e := range joined.Unwrap() {
+			if e != nil {
+				parts = append(parts, failureMessage(e))
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	var failed *command.Error
+	if errors.As(err, &failed) {
+		head := strings.TrimSpace(failed.Name + " " + strings.Join(failed.Args, " "))
+		stopped := errors.Is(err, context.DeadlineExceeded)
+		if stopped {
+			head = strings.TrimSuffix(err.Error(), ": "+failed.Stderr)
+		}
+		if body := meaningful(failed.Stderr); body != "" {
+			return head + ": " + body
+		}
+		if stopped {
+			return head
+		}
+	}
+	return strings.TrimSpace(err.Error())
+}
+
+const (
+	tailLines = 12
+	tailBytes = 2000
+)
+
+// meaningful is the last lines of stderr, where a manager prints why it failed, without empty
+// lines and the footer lines every mise failure ends with. It drops the progress lines before
+// them, which can run to hundreds.
+func meaningful(stderr string) string {
+	var kept []string
+	for line := range strings.SplitSeq(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "mise ERROR Version:") || strings.HasPrefix(line, "mise ERROR Run with --verbose") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	kept = kept[max(0, len(kept)-tailLines):]
+	for len(kept) > 1 && len(strings.Join(kept, "\n")) > tailBytes {
+		kept = kept[1:]
+	}
+	text := strings.Join(kept, "\n")
+	if len(text) <= tailBytes {
+		return text
+	}
+	start := len(text) - tailBytes
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return "..." + text[start:]
 }
 
 // readMiseInstalled reads `mise ls --current --json`: per tool, the versions the config asks

@@ -142,7 +142,7 @@ func describeState(o generated.Outcome, dryRun bool, machine values.Machine) (Le
 	case generated.Created:
 		return OK, would(dryRun, "would be created", "created")
 	case generated.InStep:
-		return OK, "in step"
+		return OK, "up to date"
 	case generated.Updated:
 		return OK, would(dryRun, "would be updated", "updated")
 	case generated.GaveBack:

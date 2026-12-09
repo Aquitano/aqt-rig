@@ -34,12 +34,13 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 	var installFlag string
 	var fleet fleetFlags
 	cmd := &cobra.Command{
-		Use:   "init [<git-url>]",
-		Short: "Set this machine up from the config repository and turn the timer on",
+		Use:     "init [<git-url>]",
+		Short:   "Set this machine up from the config repository and turn the timer on",
+		Example: "aqt-rig init https://github.com/you/dotfiles.git",
 		Args: func(cmd *cobra.Command, args []string) error {
 			// pflag takes the flag after a bare --profile as its name, and that flag's value as an argument.
 			if name, _, _ := strings.Cut(profile, "="); strings.HasPrefix(name, "--") && cmd.Flag(name[2:]) != nil {
-				return fmt.Errorf("--profile needs a name, and got %s, which is another flag", name)
+				return fail(ExitUsage, fmt.Errorf("--profile needs a name, and got %s, which is another flag", name))
 			}
 			return cobra.MaximumNArgs(1)(cmd, args)
 		},
@@ -339,13 +340,20 @@ func initProfile(p printer, remembered config.Machine, m machine, flag string) (
 // runApply runs apply; the caller holds the run lock unless this is a dry run.
 func runApply(ctx context.Context, sys *System, m machine, p printer, opts apply.Options) (apply.Report, error) {
 	if !opts.DryRun && !sys.atOwnHome() {
-		p.line(apply.Warn, "home", "install steps run their commands on this machine; --home only changes HOME for them")
+		p.line(apply.Warn, "home", homeWarning(m.os))
 	}
 	env := m.applyEnv(sys, p.line)
 	if sys.Terminal && !opts.DryRun {
 		env.Prompter = sys.Prompter
 	}
 	return apply.Run(ctx, env, opts)
+}
+
+func homeWarning(system config.OS) string {
+	if system == config.Windows {
+		return "install steps run their commands on this machine; --home only changes HOME for them, not USERPROFILE, which Windows tools read"
+	}
+	return "install steps run their commands on this machine; --home only changes HOME for them"
 }
 
 var errNoRunner = errors.New("this build cannot run other programs")
@@ -427,6 +435,7 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:       "timer on|off",
 		Short:     "Schedule sync, or remove it from the scheduler",
+		Example:   "aqt-rig timer on",
 		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 		ValidArgs: []string{"on", "off"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -472,9 +481,10 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 func upgradeCommand(sys *System, g *globals) *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "upgrade",
-		Short: "Upgrade the tools mise and Homebrew installed, within the versions their files allow",
-		Args:  cobra.NoArgs,
+		Use:     "upgrade",
+		Short:   "Upgrade the tools mise and Homebrew installed, within the versions their files allow",
+		Example: "aqt-rig upgrade --dry-run",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
 			busy := false

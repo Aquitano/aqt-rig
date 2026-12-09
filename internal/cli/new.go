@@ -41,9 +41,10 @@ type newFlags struct {
 func newCommand(sys *System, g *globals) *cobra.Command {
 	var f newFlags
 	cmd := &cobra.Command{
-		Use:   "new [<dir>]",
-		Short: "Start a config repository from the example",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "new [<dir>]",
+		Short:   "Start a config repository from the example",
+		Example: "aqt-rig new ~/.dotfiles",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := f.options(cmd, config.ReleaseVersion(sys.Version))
 			if err != nil {

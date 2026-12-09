@@ -600,7 +600,7 @@ func TestACopyThatWasNotMovedBackIsMovedBackLater(t *testing.T) {
 	}
 }
 
-// A file whose records cannot be saved says what failed, not that it is in step.
+// A file whose records cannot be saved says what failed, not that it is up to date.
 func TestAFileWhoseRecordsCannotBeSavedSaysSo(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		t.Skip("needs a folder this user cannot write")
@@ -614,8 +614,17 @@ func TestAFileWhoseRecordsCannotBeSavedSaysSo(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	m.declareFile(rigtest.File{Target: "~/.p", Text: []any{"p\n"}})
 	report := m.apply(apply.Options{})
-	if !slices.Contains(report.Failed, "~/.p") || m.printed("~/.p: in step") || !m.printed("~/.p: not applied") || !m.printed("save the records") {
+	if !slices.Contains(report.Failed, "~/.p") || m.printed("~/.p: up to date") || !m.printed("~/.p: not applied") || !m.printed("save the records") {
 		t.Errorf("failed %v\n%s", report.Failed, strings.Join(m.lines, "\n"))
+	}
+}
+
+func TestAnUnchangedGeneratedFileSaysUpToDate(t *testing.T) {
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	m.apply(apply.Options{})
+	if !m.printed("file ~/.gitconfig: up to date") {
+		t.Errorf("unchanged file did not say up to date:\n%s", strings.Join(m.lines, "\n"))
 	}
 }
 

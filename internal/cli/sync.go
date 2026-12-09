@@ -26,9 +26,10 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 	var opts sync.Options
 	var scheduled bool
 	cmd := &cobra.Command{
-		Use:   "sync",
-		Short: "Commit own skills, take in the remote's changes, push own skills, and apply",
-		Args:  cobra.NoArgs,
+		Use:     "sync",
+		Short:   "Commit own skills, take in the remote's changes, push own skills, and apply",
+		Example: "aqt-rig sync --dry-run",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
 			say := p.line
@@ -202,9 +203,10 @@ func openLog(path string) (io.WriteCloser, error) {
 
 func statusCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use:   "status",
-		Short: "Show what this machine knows about itself, without fetching",
-		Args:  cobra.NoArgs,
+		Use:     "status",
+		Short:   "Show what this machine knows about itself, without fetching",
+		Example: "aqt-rig status",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			repo, remembered, err := g.repoPath(sys)
 			if err != nil {

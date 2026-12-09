@@ -2,7 +2,10 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -238,5 +241,66 @@ export function base(m: Machine) {
 	write(`m.ini("~/.npmrc", { fund: false })`)
 	if out := f.expect(0, "--repo", f.repo, "why", "~/.npmrc"); !strings.Contains(out, "sets    fund: false; aqt-rig does not hold it yet") {
 		t.Errorf("why of a file whose format changed:\n%s", out)
+	}
+}
+
+// fakeVarlock writes a varlock into dir that answers --version with 1.25.0 and prints stdout with exitCode.
+func fakeVarlock(t *testing.T, dir string, exitCode int, stdout string) {
+	t.Helper()
+	out := filepath.Join(dir, "varlock.out")
+	path := filepath.Join(dir, "varlock")
+	text := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.25.0; exit 0; fi\n/bin/cat '%s'\nexit %d\n", out, exitCode)
+	if runtime.GOOS == "windows" {
+		path += ".cmd"
+		text = fmt.Sprintf("@echo off\r\nif \"%%~1\"==\"--version\" (\r\n  echo 1.25.0\r\n  exit /b 0\r\n)\r\ntype \"%s\"\r\nexit /b %d\r\n", out, exitCode)
+	}
+	for file, content := range map[string]string{out: stdout, path: text} {
+		if err := os.WriteFile(file, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestWhyShowsTheOrFallbackWhenAnOptionalValueIsUnset(t *testing.T) {
+	f := whyRepo(t)
+	bin := t.TempDir()
+	fakeVarlock(t, bin, 0, `{"config":{"GIT_SIGNING_FORMAT":{"isSensitive":false},"GIT_EDITOR":{"value":"nvim","isSensitive":false}}}`)
+	f.env["PATH"] = bin
+	f.write(f.repo, ".env.schema", "# ---\n# @optional @sensitive=false\nGIT_SIGNING_FORMAT=\n# @optional @sensitive=false\nGIT_EDITOR=\n")
+	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
+
+export function base(m: Machine) {
+  m.gitconfig("~/.gitconfig", {
+    gpg: { format: env.GIT_SIGNING_FORMAT.or("openpgp") },
+    core: { editor: env.GIT_EDITOR.or("vi") },
+  });
+}
+`)
+	f.expect(0, "--repo", f.repo, "apply")
+	out := f.expect(0, "--repo", f.repo, "why", "~/.gitconfig")
+	for _, want := range []string{
+		`gpg.format: env.GIT_SIGNING_FORMAT, not set here, falls back to "openpgp"; aqt-rig wrote it`,
+		`core.editor: env.GIT_EDITOR, here "nvim"; aqt-rig wrote it`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("why did not say %q:\n%s", want, out)
+		}
+	}
+	raw := f.expect(0, "--repo", f.repo, "why", "--json", "~/.gitconfig")
+	var report struct {
+		Declared []struct {
+			Leaves []struct {
+				Key       string `json:"key"`
+				Value     any    `json:"value"`
+				Available bool   `json:"available"`
+				Fallback  bool   `json:"fallback"`
+			} `json:"leaves"`
+		} `json:"declared"`
+	}
+	if err := json.Unmarshal([]byte(raw), &report); err != nil || len(report.Declared) != 1 || len(report.Declared[0].Leaves) != 2 {
+		t.Fatalf("why --json: %v\n%s", err, raw)
+	}
+	if got := report.Declared[0].Leaves[0]; got.Key != "gpg.format" || got.Value != "openpgp" || got.Available || !got.Fallback {
+		t.Errorf("fallback leaf in --json = %+v", got)
 	}
 }

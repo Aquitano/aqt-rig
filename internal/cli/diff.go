@@ -23,9 +23,10 @@ import (
 func diffCommand(sys *System, g *globals) *cobra.Command {
 	var exitCode bool
 	cmd := &cobra.Command{
-		Use:   "diff [<file>]",
-		Short: "Show how generated files differ from what the profile wants",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "diff [<file>]",
+		Short:   "Show how generated files differ from what the profile wants",
+		Example: "aqt-rig diff ~/.gitconfig",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := g.builtMachine(cmd.Context(), sys, false, true)
 			switch {
