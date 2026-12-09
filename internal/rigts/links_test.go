@@ -99,6 +99,51 @@ const later = import(` + "`../lib/agents/index.ts`" + `);
 	}
 }
 
+func TestEjectCountsAllLineBreaksAndRefusesUnquotedSpecifiers(t *testing.T) {
+	for _, c := range []struct {
+		name, in, want string
+	}{
+		{
+			"U+2028 right before an import at the end of a file",
+			"// a\u2028b\nimport { agents } from \"aqt-rig/agents\";\n",
+			"// a\u2028b\nimport { agents } from \"../lib/agents/index.ts\";\n",
+		},
+		{
+			"U+2028 earlier in the file",
+			"// a\u2028b\nimport { agents } from \"aqt-rig/agents\";\nexport const x = 1;\n",
+			"// a\u2028b\nimport { agents } from \"../lib/agents/index.ts\";\nexport const x = 1;\n",
+		},
+		{
+			"CRLF, lone CR and U+2029 line breaks",
+			"// crlf\r\n// cr\r// ps\u2029import { agents } from \"aqt-rig/agents\";\r\n",
+			"// crlf\r\n// cr\r// ps\u2029import { agents } from \"../lib/agents/index.ts\";\r\n",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			write(t, root, "rig.yaml", "")
+			write(t, root, "modules/agents.ts", c.in)
+			done, err := rigts.Eject(t.Context(), root, "agents", "1.2.3")
+			if err != nil {
+				t.Fatalf("Eject: %v", err)
+			}
+			if len(done.Untouched) > 0 {
+				t.Errorf("untouched = %v, want none", done.Untouched)
+			}
+			if got, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); string(got) != c.want {
+				t.Errorf("modules/agents.ts = %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "modules/agents.ts", "import { agents } from \"\\x61qt-rig/agents\";\n")
+	if _, err := rigts.Eject(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "modules/agents.ts") {
+		t.Errorf("Eject on escaped specifier = %v, want an error naming modules/agents.ts", err)
+	}
+}
+
 func TestTheLibraryIsNeverWrittenThroughALinkWithinTheRepo(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")

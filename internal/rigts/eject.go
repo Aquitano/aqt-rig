@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/evanw/esbuild/pkg/api"
 )
@@ -126,15 +127,24 @@ func pointSpecifiers(file, text, module string) (string, error) {
 	if ext := path.Ext(file); ext == ".js" || ext == ".mjs" {
 		loader = api.LoaderJS
 	}
+	prefix := helperName + "/" + module
 	for {
-		found, err := specifiers(file, text, helperName+"/"+module, loader)
+		found, err := specifiers(file, text, prefix, loader)
 		if err != nil {
 			return "", err
 		}
 		pointed := text
+		lastStart := len(pointed)
 		for i := len(found) - 1; i >= 0; i-- {
 			start, end := found[i][0], found[i][1]
+			if start < 0 || end < start+2 || end > lastStart {
+				return "", fmt.Errorf("%s: could not locate import specifier for %s", file, prefix)
+			}
 			quoted := pointed[start:end]
+			if !isQuotedSpecifier(quoted, prefix) {
+				return "", fmt.Errorf("%s: could not locate import specifier for %s (found %q)", file, prefix, quoted)
+			}
+			lastStart = start
 			target, ok := libModule(strings.TrimPrefix(quoted[1:len(quoted)-1], helperName+"/"))
 			rel, err := filepath.Rel(path.Dir(file), path.Join(EjectFolder, target))
 			if !ok || err != nil {
@@ -150,6 +160,18 @@ func pointSpecifiers(file, text, module string) (string, error) {
 		}
 		text = pointed
 	}
+}
+
+func isQuotedSpecifier(quoted, prefix string) bool {
+	if len(quoted) < 2 {
+		return false
+	}
+	quote := quoted[0]
+	if (quote != '"' && quote != '\'' && quote != '`') || quoted[len(quoted)-1] != quote {
+		return false
+	}
+	inner := quoted[1 : len(quoted)-1]
+	return inner == prefix || strings.HasPrefix(inner, prefix+"/")
 }
 
 // specifiers gives the byte range, quotes included, of each module specifier in text that names
@@ -173,23 +195,52 @@ func specifiers(file, text, name string, loader api.Loader) ([][2]int, error) {
 	if len(result.Errors) > 0 {
 		return nil, fmt.Errorf("%s: %s", file, result.Errors[0].Text)
 	}
-	lineStarts := []int{0}
-	for i, c := range text {
-		if c == '\n' {
-			lineStarts = append(lineStarts, i+1)
-		}
-	}
+	starts := lineStarts(text)
 	var found [][2]int
 	for _, warning := range result.Warnings {
-		at := warning.Location
-		if at == nil || at.Line < 1 || at.Line > len(lineStarts) {
+		if warning.PluginName != "eject" {
 			continue
 		}
-		start := lineStarts[at.Line-1] + at.Column
+		at := warning.Location
+		if at == nil || at.Line < 1 || at.Line > len(starts) || at.Column < 0 || at.Length < 0 {
+			return nil, fmt.Errorf("%s: could not locate import specifier for %s", file, name)
+		}
+		start := starts[at.Line-1] + at.Column
 		found = append(found, [2]int{start, start + at.Length})
 	}
-	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })
-	return found, nil
+	slices.SortFunc(found, func(a, b [2]int) int {
+		if a[0] != b[0] {
+			return a[0] - b[0]
+		}
+		return a[1] - b[1]
+	})
+	return slices.Compact(found), nil
+}
+
+// lineStarts returns the byte offset of each line in text, breaking on the same terminators
+// esbuild does: \n, \r\n, a lone \r, U+2028 and U+2029.
+func lineStarts(text string) []int {
+	starts := []int{0}
+	for i := 0; i < len(text); {
+		switch text[i] {
+		case '\n':
+			i++
+			starts = append(starts, i)
+		case '\r':
+			i++
+			if i < len(text) && text[i] == '\n' {
+				i++
+			}
+			starts = append(starts, i)
+		default:
+			r, size := utf8.DecodeRuneInString(text[i:])
+			i += size
+			if r == '\u2028' || r == '\u2029' {
+				starts = append(starts, i)
+			}
+		}
+	}
+	return starts
 }
 
 // rewrite is the new text of a file and the mode it keeps.
