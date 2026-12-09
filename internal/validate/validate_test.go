@@ -26,7 +26,7 @@ func runMain(m *testing.M) int {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	cfg := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(cfg, []byte("[core]\n fsmonitor = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfg, []byte("[core]\n fsmonitor = false\n fscache = true\n preloadIndex = true\n[gc]\n auto = 0\n[maintenance]\n auto = false\n"), 0o644); err != nil {
 		panic(err)
 	}
 	for name, value := range map[string]string{"GIT_CONFIG_GLOBAL": cfg, "GIT_CONFIG_NOSYSTEM": "1"} {

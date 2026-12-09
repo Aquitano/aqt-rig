@@ -28,7 +28,7 @@ func runMain(m *testing.M) int {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	global := filepath.Join(dir, "gitconfig")
-	text := "[user]\n name = test\n email = test@example.test\n[credential]\n helper =\n[core]\n fsmonitor = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n"
+	text := "[user]\n name = test\n email = test@example.test\n[credential]\n helper =\n[core]\n fsmonitor = false\n fscache = true\n preloadIndex = true\n[gc]\n auto = 0\n[maintenance]\n auto = false\n"
 	if err := os.WriteFile(global, []byte(text), 0o644); err != nil {
 		panic(err)
 	}
@@ -377,6 +377,7 @@ func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) 
 }
 
 func TestReadFilesAtAndResolveAndReadFileHandleRegularLinksAndMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newRepo(t, "")
 	gitIn := func(args ...string) string {
@@ -430,6 +431,7 @@ func TestReadFilesAtAndResolveAndReadFileHandleRegularLinksAndMissing(t *testing
 }
 
 func TestSyncReadyCoversNormalDetachedInProgressAndLocalOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")

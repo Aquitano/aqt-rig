@@ -54,7 +54,7 @@ func runMain(m *testing.M) int {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	cfg := filepath.Join(dir, "gitconfig")
-	text := "[user]\n name = test\n email = test@example.test\n[core]\n autocrlf = false\n fsmonitor = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n[commit]\n gpgsign = false\n"
+	text := "[user]\n name = test\n email = test@example.test\n[core]\n autocrlf = false\n fsmonitor = false\n fscache = true\n preloadIndex = true\n[gc]\n auto = 0\n[maintenance]\n auto = false\n[commit]\n gpgsign = false\n"
 	if err := os.WriteFile(cfg, []byte(text), 0o644); err != nil {
 		panic(err)
 	}

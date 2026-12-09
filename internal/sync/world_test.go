@@ -95,7 +95,7 @@ func runMain(m *testing.M) int {
 		}
 	}()
 	config := filepath.Join(dir, "gitconfig")
-	text := "[user]\n name = sim\n email = sim@example.test\n[init]\n defaultBranch = main\n[core]\n autocrlf = false\n fsmonitor = false\n" +
+	text := "[user]\n name = sim\n email = sim@example.test\n[init]\n defaultBranch = main\n[core]\n autocrlf = false\n fsmonitor = false\n fscache = true\n preloadIndex = true\n" +
 		"[commit]\n gpgsign = true\n[gpg]\n program = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n[credential]\n helper =\n"
 	if err := os.WriteFile(config, []byte(text), 0o644); err != nil {
 		panic(err)
@@ -269,6 +269,10 @@ func ensureTemplate() {
 				worldTemplate.err = err
 				return
 			}
+		}
+		for _, hooks := range []string{filepath.Join(worldTemplate.remote, "hooks"), filepath.Join(repo, ".git", "hooks")} {
+			_ = os.RemoveAll(hooks)
+			_ = os.MkdirAll(hooks, 0o755)
 		}
 	})
 }
