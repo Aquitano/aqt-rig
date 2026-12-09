@@ -176,12 +176,7 @@ func isOurs(data []byte) bool {
 // hooksDir is the folder git takes hooks from, core.hooksPath included, and whether it is inside
 // the clone's git folder, where aqt-rig may write.
 func hooksDir(ctx context.Context, repo string) (dir string, inside bool, err error) {
-	r := git.Repo{Dir: repo}
-	dir, err = r.GitPath(ctx, "hooks")
-	if err != nil {
-		return "", false, err
-	}
-	gitDir, err := r.GitPath(ctx, ".")
+	dir, gitDir, err := git.Repo{Dir: repo}.HooksDir(ctx)
 	if err != nil {
 		return "", false, err
 	}
