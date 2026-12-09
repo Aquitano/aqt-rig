@@ -13,7 +13,7 @@ import (
 )
 
 func runtimeFor(sys *System) rigts.Runtime {
-	return rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
+	return rigts.Runtime{Home: sys.Home, Version: release(sys.Version), Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 }
 
 // builtMachine is g.machine after running rig.ts, and with write also making the hook match

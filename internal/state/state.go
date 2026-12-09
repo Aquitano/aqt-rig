@@ -92,6 +92,8 @@ type ReportResult struct {
 type SkillLayout struct {
 	Source string   `json:"source"`
 	Dirs   []string `json:"dirs"`
+	// Selected are the skills each folder got, by folder, which a run that holds back keeps to.
+	Selected map[string][]string `json:"selected,omitempty"`
 }
 
 // Link is a link in the home folder that aqt-rig made. Every path is absolute. MovedTo is where

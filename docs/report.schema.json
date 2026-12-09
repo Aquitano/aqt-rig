@@ -754,7 +754,7 @@
           "$ref": "#/$defs/Report"
         },
         "schema_version": {
-          "const": 6
+          "const": 7
         },
         "skills": {
           "$ref": "#/$defs/Skills"
@@ -971,7 +971,7 @@
           "$ref": "#/$defs/Sender"
         },
         "schema_version": {
-          "const": 6
+          "const": 7
         }
       },
       "required": [

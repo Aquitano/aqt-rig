@@ -152,7 +152,7 @@ func rigFrom(node *yaml.Node, p problems) Rig {
 	top := p.mapping(node, slices.Concat(rigKeys, slices.Collect(maps.Keys(movedToEntry)))...)
 	for _, e := range p.in("skills").pairs(top["skills"]) {
 		if e.key != "source" {
-			p.in("skills").in(e.key).add(e.keyNode, "belongs in %s now: write it in rig({ skills }); rig.yaml holds only skills.source", EntryFile)
+			p.in("skills").in(e.key).add(e.keyNode, "belongs in %s now: call m.skills(dir, { only, exclude, requires }) in each profile that links them; rig.yaml holds only skills.source", EntryFile)
 		}
 	}
 	if source, ok := p.in("skills").in("source").text(lookupOrNil(top["skills"], "source")); ok {

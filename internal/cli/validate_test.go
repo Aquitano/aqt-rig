@@ -36,13 +36,11 @@ export default rig({
   profiles: {
     lin: profile("linux", (m) => base(m)),
     mac: profile("mac", (m) => base(m)),
-    win: profile("windows", () => {}),
+    win: profile("windows", (m) => {
+      m.skills("~/.agents/skills", { exlude: [], requires: { "pdf-tool": "pdftotext" } } as {});
+    }),
   },
   default: { linux: "lin", mac: "mca" as "mac", windows: "lin" },
-  skills: {
-    agents: { claude: {}, agents: { exlude: [] } as {} },
-    requires: { "pdf-tool": "pdftotext" } as {},
-  },
 });
 `)
 	f.write(f.repo, "base/rig.ts", `import { env, fmt, type Machine } from "aqt-rig";
@@ -72,8 +70,8 @@ func TestValidateListsEveryProblem(t *testing.T) {
 		"machines.yaml:3: m-91bc: no profile is called lni; did you mean lin?",
 		"rig.ts:4: default: mac: no profile is called mca; did you mean mac?",
 		"rig.ts:4: default: windows: profile lin is for linux",
-		"rig.ts:4: skills: agents: agents: unknown key exlude; did you mean exclude?",
-		"rig.ts:4: skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
+		"rig.ts:9: skills ~/.agents/skills: unknown key exlude; did you mean exclude?",
+		"rig.ts:9: skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())
@@ -90,7 +88,7 @@ func TestValidateListsEveryProblem(t *testing.T) {
 	if err := json.Unmarshal(f.out.Bytes(), &problems); err != nil || len(problems) != len(want) {
 		t.Fatalf("--json printed %d problems, %v:\n%s", len(problems), err, f.out.String())
 	}
-	if last := problems[len(problems)-1]; last.File != "rig.ts" || last.Line != 4 || last.Message != "skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?" {
+	if last := problems[len(problems)-1]; last.File != "rig.ts" || last.Line != 9 || last.Message != "skills: requires: pdf-tool is not a skill in common/agents/skills; did you mean pdf-tools?" {
 		t.Errorf("--json: last problem %+v", last)
 	}
 }
@@ -132,18 +130,18 @@ func TestValidateWithoutVarlockSaysWhatWentUnchecked(t *testing.T) {
 // A key rig.yaml no longer holds does not hide what rig.ts builds.
 func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
 	f := exampleRepo(t)
-	module, err := os.ReadFile(filepath.Join(f.repo, "base", "rig.ts"))
+	module, err := os.ReadFile(filepath.Join(f.repo, "modules", "base.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.write(f.repo, "base/rig.ts", strings.Replace(string(module), `"base/editorconfig"`, `"base/editorconfg"`, 1))
+	f.write(f.repo, "modules/base.ts", strings.Replace(string(module), `"base/editorconfig"`, `"base/editorconfg"`, 1))
 	f.expect(1, "--repo", f.repo, "validate")
 	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.write(f.repo, "rig.yaml", string(rig)+"profiles: {}\n")
-	want := "base/rig.ts:12: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?\n" +
+	want := "modules/base.ts:12: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?\n" +
 		"rig.yaml:18: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s", code, f.out.String(), want)
@@ -161,23 +159,19 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.write(f.repo, "rig.ts", strings.Replace(string(entry), `  skills: skillsFor(coding),
-`, `  skills: {
-    agents: {
-      claude: { exclude: "review" },
-      agents: { dir: "/etc/skills" },
-      opencode: { dir: "~/.editorconfig" },
-    },
-    requires: { "pdf-tools": ["pdftotext"] },
-  },
+	f.write(f.repo, "rig.ts", strings.Replace(string(entry), `      codingAgents(m);
+`, `      m.skills("~/.claude/skills", { exclude: "review" } as never);
+      m.skills("~/../etc/skills");
+      m.skills("~/.editorconfig");
+      m.skills("~/.agents/skills", { requires: { "pdf-tools": ["pdftotext"] } } as never);
 `, 1))
 	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
 	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
-		"rig.ts:10: skills: agents: agents: dir: /etc/skills is not in the home folder; write it as ~/...",
-		"rig.ts:10: skills: agents: claude: exclude: expected a list",
-		"rig.ts:10: skills: agents: opencode: ~/.editorconfig is also linked by profile lin; drop one of them",
-		"rig.ts:10: skills: requires: pdf-tools: expected a single value",
+		"rig.ts:10: skills ~/.claude/skills: exclude: expected a list",
+		"rig.ts:11: skills ~/../etc/skills: is not in the home folder; write it as ~/...",
+		"rig.ts:12: skills ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:13: skills ~/.agents/skills: requires: pdf-tools: expected a single value",
 		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
@@ -198,15 +192,15 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 // validate checks rig.ts as it is, so a fix needs no build first.
 func TestValidateChecksRigTSAsItIs(t *testing.T) {
 	f := exampleRepo(t)
-	module := mustRead(t, filepath.Join(f.repo, "base", "rig.ts"))
-	f.write(f.repo, "base/rig.ts", strings.Replace(module, "m.link(", "m.lnk(", 1))
+	module := mustRead(t, filepath.Join(f.repo, "modules", "base.ts"))
+	f.write(f.repo, "modules/base.ts", strings.Replace(module, "m.link(", "m.lnk(", 1))
 	f.expect(1, "--repo", f.repo, "validate")
-	f.write(f.repo, "base/rig.ts", module)
+	f.write(f.repo, "modules/base.ts", module)
 	if code := f.run("--repo", f.repo, "validate"); code != 0 {
 		t.Errorf("exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
 	}
-	f.write(f.repo, "base/rig.ts", throwing)
-	want := "rig.ts: does not build: could not run rig.ts:\nError: not yet at base/rig.ts:1:7\n"
+	f.write(f.repo, "modules/base.ts", throwing)
+	want := "rig.ts: does not build: could not run rig.ts:\nError: not yet at modules/base.ts:1:7\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("a rig.ts that throws: exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
 	}
@@ -318,5 +312,19 @@ func TestValidateSaysRigTSDidNotRunForAProblemInRigYAML(t *testing.T) {
 	f.write(f.repo, "rig.yaml", string(rig)+"syncc: {}\n")
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.ts: not run, since rig.yaml has a problem\n") {
 		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
+	}
+}
+
+func TestValidateSaysWhenTsconfigCannotFindTheLibrary(t *testing.T) {
+	f := exampleRepo(t)
+	f.expect(0, "--repo", f.repo, "validate")
+	if strings.Contains(f.err.String(), "tsconfig.json does not map") {
+		t.Errorf("validate warns about a tsconfig.json that maps aqt-rig/*:\n%s", f.err.String())
+	}
+	tsconfig := mustRead(t, filepath.Join(f.repo, "tsconfig.json"))
+	f.write(f.repo, "tsconfig.json", strings.Replace(tsconfig, `, "aqt-rig/*": ["./.rig/lib/*"]`, "", 1))
+	f.expect(0, "--repo", f.repo, "validate")
+	if want := `modules/agents.ts imports from aqt-rig/, which tsconfig.json does not map, so tsc cannot find it; add "aqt-rig/*": ["./.rig/lib/*"] to compilerOptions.paths`; !strings.Contains(f.err.String(), want) {
+		t.Errorf("validate does not name the missing path:\n%s", f.err.String())
 	}
 }

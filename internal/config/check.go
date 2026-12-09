@@ -59,7 +59,7 @@ func check(files tree) (map[string]Plan, Errors) {
 		}
 	}
 	checkMarks(repo, profiles, &list)
-	checkSkills(profiles.Skills, plans, &list)
+	checkSkills(repo, profiles.Named, plans, &list)
 	checkMachinesFile(repo, profiles, profiles.built, &list)
 	return plans, list.InRepo(repo)
 }

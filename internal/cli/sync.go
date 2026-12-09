@@ -107,7 +107,7 @@ func syncResultOf(sys *System, repo string, last state.SyncResult, dryRun bool) 
 	}
 	result := syncResult{Sync: status.SyncOf(record, rig, repo)}
 	if err == nil && last.Apply != nil && st.Apply != nil {
-		applied := applyResultOf(st.Apply, repo)
+		applied := applyResultOf(st.Apply, repo, sys.Home)
 		result.Apply = &applied
 	}
 	return result

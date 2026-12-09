@@ -19,25 +19,86 @@ import (
 // skillPlan decides which skill goes to which agent and removes the links of skills an agent
 // no longer gets. It is nil when the plan cannot be read.
 func (r *run) skillPlan() *skills.Plan {
-	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Getenv)
-	if err != nil {
-		r.print(Fail, "skills", err.Error())
-		r.fail("skills")
-		return nil
-	}
-	if !r.opts.DryRun {
-		retired, retireErrs := skills.Retire(r.before.Skills, plan, r.env.Home, r.env.Repo)
-		pruned, pruneErrs := skills.Prune(plan)
+	plan := r.loadSkills()
+	if plan != nil && !r.opts.DryRun {
+		retired, retireErrs := skills.Retire(r.before.Skills, *plan, r.env.Home, r.env.Repo)
+		pruned, pruneErrs := skills.Prune(*plan)
 		for _, err := range slices.Concat(retireErrs, pruneErrs) {
 			r.print(Fail, "skills", err.Error())
 			r.fail("skills")
 		}
 		for _, path := range slices.Concat(retired, pruned) {
-			r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: state.SkillUnlinked, Agent: agentOf(plan, path), Skill: filepath.Base(path), Path: path})
+			r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: state.SkillUnlinked, Agent: agentOf(*plan, path), Skill: filepath.Base(path), Path: path})
 		}
 		r.retired = retired
 		layout := plan.Layout(r.env.Repo)
 		r.layout = &layout
+	}
+	return plan
+}
+
+// heldSkillPlan is the skill plan of a run that holds back. The checkout's skills folders, their
+// selection and their source may be a draft, so it links only the skills the last apply gave each
+// folder it recorded, from the source it recorded, and removes no link and records no layout.
+func (r *run) heldSkillPlan() *skills.Plan {
+	plan := r.loadSkills()
+	if plan == nil {
+		return nil
+	}
+	source := plan.Layout(r.env.Repo).Source
+	recorded := r.before.Skills
+	if recorded == nil || !links.SamePath(links.Canonical(recorded.Source), source) {
+		recorded = &state.SkillLayout{}
+	}
+	plan.Agents = slices.DeleteFunc(plan.Agents, func(agent skills.Agent) bool {
+		return !slices.ContainsFunc(recorded.Dirs, func(dir string) bool { return links.SamePath(dir, agent.Dir) })
+	})
+	for i := range plan.Agents {
+		plan.Agents[i].Removals = nil
+		limitHeldAgent(plan.Agents[i], recorded.Selected, source)
+	}
+	return plan
+}
+
+// limitHeldAgent restricts agent to the skills the last apply selected, or when the state predates
+// Selected, to the links already in place from source so the run links nothing new and still counts
+// what is linked.
+func limitHeldAgent(agent skills.Agent, recorded map[string][]string, source string) {
+	if recorded == nil {
+		for i, skill := range agent.Skills {
+			target, isLink := links.Target(skill.Path)
+			if isLink && links.SamePath(target, filepath.Join(source, skill.Name)) {
+				agent.Skills[i].Status = skills.Link
+			} else {
+				agent.Skills[i].Status = skills.Excluded
+			}
+		}
+		return
+	}
+	var selected []string
+	for dir, names := range recorded {
+		if links.SamePath(dir, agent.Dir) {
+			selected = names
+		}
+	}
+	for i, skill := range agent.Skills {
+		switch {
+		case !slices.Contains(selected, skill.Name):
+			agent.Skills[i].Status = skills.Excluded
+		case skill.Status == skills.Excluded && skill.Command != "":
+			agent.Skills[i].Status = skills.CommandMissing
+		case skill.Status == skills.Excluded:
+			agent.Skills[i].Status = skills.Link
+		}
+	}
+}
+
+func (r *run) loadSkills() *skills.Plan {
+	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Profile, r.env.Getenv)
+	if err != nil {
+		r.print(Fail, "skills", err.Error())
+		r.fail("skills")
+		return nil
 	}
 	return &plan
 }
@@ -60,7 +121,7 @@ func (r *run) planLinks(wants []links.Want, recorded []state.Link) []links.Entry
 // skillWants are the skill links as they stand before the calls run, for the one question
 // about what is in the way. Which skill an agent gets is decided again after the calls.
 func (r *run) skillWants() []links.Want {
-	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Getenv)
+	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Profile, r.env.Getenv)
 	if err != nil {
 		return nil
 	}

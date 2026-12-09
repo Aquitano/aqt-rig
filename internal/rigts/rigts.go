@@ -33,6 +33,8 @@ const Timeout = 3 * time.Minute
 // Runtime runs rig.ts.
 type Runtime struct {
 	Home string
+	// Version names the release in the header of each file of .rig/lib.
+	Version string
 	// Getenv and Environ are the environment Varlock writes the types of the values in. Without
 	// Getenv, Build types every value as public text.
 	Getenv  func(string) string
@@ -41,7 +43,7 @@ type Runtime struct {
 	Stderr io.Writer
 }
 
-// Build writes .rig/aqt-rig.ts for an editor and tsc, and runs rig.ts.
+// Build writes .rig/aqt-rig.ts and .rig/lib for an editor and tsc, and runs rig.ts.
 func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) {
 	if _, err := config.LoadRig(repo); err != nil {
 		return config.Built{}, err
@@ -51,6 +53,9 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
 	}
 	if _, err := WriteHelper(ctx, repo, types); err != nil {
+		return config.Built{}, err
+	}
+	if err := WriteLib(repo, rt.Version); err != nil {
 		return config.Built{}, err
 	}
 	built, err := rt.Evaluate(ctx, repo)

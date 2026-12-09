@@ -183,12 +183,12 @@ func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 }
 
 // sites names where rig.ts stands, innermost first, as file:line:column of the TypeScript source,
-// without the frames of the helper and of aqt-rig's own scripts.
+// without the frames of the helper, the library and aqt-rig's own scripts.
 func (g *graph) sites(sobek.FunctionCall) sobek.Value {
 	var sites []any
 	for _, frame := range g.vm.CaptureCallStack(0, nil) {
 		name := frame.SrcName()
-		if name == "" || name == HelperFile || name == "describe.js" || !code.MatchString(name) {
+		if name == "" || builtIn(name) || name == "describe.js" || !code.MatchString(name) {
 			continue
 		}
 		at := frame.Position()
@@ -229,7 +229,7 @@ func (g *graph) jsError(err error) sobek.Value {
 }
 
 // uncaught names an error the engine throws past every catch, which says only its stack. One the
-// helper throws names the place in rig.ts that called it.
+// helper or the library throws names the place in the repo that called it.
 func uncaught(err error) error {
 	var overflow *sobek.StackOverflowError
 	if errors.As(err, &overflow) {
@@ -240,11 +240,11 @@ func uncaught(err error) error {
 		return err
 	}
 	stack := exception.Stack()
-	if len(stack) == 0 || stack[0].SrcName() != HelperFile {
+	if len(stack) == 0 || !builtIn(stack[0].SrcName()) {
 		return err
 	}
 	for _, frame := range stack[1:] {
-		if name := frame.SrcName(); name != "" && name != HelperFile {
+		if name := frame.SrcName(); name != "" && !builtIn(name) && code.MatchString(name) {
 			var at bytes.Buffer
 			frame.Write(&at)
 			return fmt.Errorf("%s at %s", exception.Value(), at.String())
@@ -295,11 +295,16 @@ func (g *graph) load(referrer any, specifier string) (sobek.ModuleRecord, error)
 	return m, nil
 }
 
+// builtIn says whether a module is one aqt-rig serves: the helper, or a file of the library.
+func builtIn(name string) bool {
+	return name == HelperFile || strings.HasPrefix(name, LibFolder+"/")
+}
+
 // resolve applies the import rules: only TypeScript and JavaScript files of the repo, outside
-// node_modules, by their path, and not through a link.
+// node_modules, by their path, and not through a link, and the helper and the library aqt-rig serves.
 func (g *graph) resolve(from, specifier string) (string, error) {
-	if specifier == helperName {
-		return g.repo + HelperFile, nil
+	if specifier == helperName || strings.HasPrefix(specifier, helperName+"/") {
+		return g.served(specifier)
 	}
 	if !importable.MatchString(specifier) {
 		return "", fmt.Errorf("aqt-rig: rig.ts may import only files inside the repo, not %s", specifier)
@@ -316,8 +321,8 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 		return "", fmt.Errorf("aqt-rig: %s is not a path: %w", specifier, err)
 	}
 	wanted := u.String()
-	if wanted == g.repo+HelperFile {
-		return wanted, nil
+	if served, err := g.servedFromAqtRig(wanted, from); served {
+		return wanted, err
 	}
 	if path.Ext(u.Path) == ".json" {
 		return "", fmt.Errorf("aqt-rig: rig.ts cannot import JSON, as %s does with %s; export the data from a .ts file instead", g.relative(from), specifier)
@@ -345,6 +350,30 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 	return wanted, nil
 }
 
+// served resolves the bare name of the helper, and aqt-rig/<module> to the file of the library
+// it names.
+func (g *graph) served(specifier string) (string, error) {
+	if specifier == helperName {
+		return g.repo + HelperFile, nil
+	}
+	file, found := libModule(strings.TrimPrefix(specifier, helperName+"/"))
+	if !found {
+		return "", fmt.Errorf("aqt-rig: aqt-rig has no module %s; it serves %s/%s", specifier, helperName, strings.Join(libModules(), ", "+helperName+"/"))
+	}
+	return g.repo + LibFolder + "/" + file, nil
+}
+
+func (g *graph) servedFromAqtRig(wanted, from string) (served bool, missingFromLibrary error) {
+	name := g.relative(wanted)
+	if !strings.HasPrefix(wanted, g.repo) || !builtIn(name) {
+		return false, nil
+	}
+	if name != HelperFile && !libFile(strings.TrimPrefix(name, LibFolder+"/")) {
+		return true, fmt.Errorf("cannot find %s, which %s imports", name, g.relative(from))
+	}
+	return true, nil
+}
+
 func (g *graph) inside(wanted string) bool {
 	return strings.HasPrefix(wanted, g.repo) && !strings.Contains(wanted, "/node_modules/") && code.MatchString(wanted)
 }
@@ -353,10 +382,18 @@ func (g *graph) refused(wanted string) error {
 	return fmt.Errorf("aqt-rig: rig.ts may import only .ts, .mts, .js and .mjs files inside the repo, not %s", filePath(wanted))
 }
 
-// source is the JavaScript of a module: a file of the repo without its types, or the helpers.
+// source is the JavaScript of a module: a file of the repo without its types, the helpers, or a
+// file of the library.
 func (g *graph) source(wanted, name string) (string, error) {
 	if wanted == g.repo+HelperFile {
 		return strip(g.helper, name, api.LoaderTS)
+	}
+	if file, ok := strings.CutPrefix(wanted, g.repo+LibFolder+"/"); ok {
+		data, err := lib.ReadFile(path.Join(libRoot, file))
+		if err != nil {
+			return "", err
+		}
+		return strip(string(data), name, api.LoaderTS)
 	}
 	data, err := os.ReadFile(filePath(wanted))
 	if err != nil {

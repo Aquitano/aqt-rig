@@ -67,6 +67,12 @@ func readBuildInfo(info *debug.BuildInfo) Build {
 	return found
 }
 
+// release is the first word of the version line: the release, or dev for a build that is none.
+func release(version string) string {
+	name, _, _ := strings.Cut(version, " ")
+	return name
+}
+
 // Version describes the running binary.
 func Version(b Build) string {
 	info, _ := debug.ReadBuildInfo()

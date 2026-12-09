@@ -59,10 +59,9 @@ func reportOn(ctx context.Context, sys *System, machine config.Machine, event re
 	if machine.ReportURL == "" {
 		return
 	}
-	version, _, _ := strings.Cut(sys.Version, " ")
 	// An interrupted run still reports how it ended; the report's own timeout bounds the wait.
 	err := postStatus(context.WithoutCancel(ctx), sys, machine.ID, collect, report.Report{
-		URL: machine.ReportURL, Event: event, Source: source, Version: version,
+		URL: machine.ReportURL, Event: event, Source: source, Version: release(sys.Version),
 	})
 	result := &state.ReportResult{At: sys.Now()}
 	if err != nil {

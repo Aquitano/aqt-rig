@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -23,7 +25,7 @@ import (
 )
 
 // SchemaVersion changes whenever a key of the JSON output changes meaning or goes away.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 // Status is the JSON output of `aqt-rig status --json`. Paths are absolute, commit hashes
 // full, and a hint is for people only.
@@ -364,7 +366,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 			AqtRigVersion: env.Version, AqtRigPin: pin.Want, AqtRigPinVerdict: pin.Verdict,
 		},
 		Sync:       SyncOf(st.Sync, rig, env.Repo),
-		Apply:      ApplyOf(st.Apply, env.Repo),
+		Apply:      ApplyOf(st.Apply, env.Repo, env.Home),
 		Upgrade:    collectUpgrade(env.Upgrades),
 		Timer:      TimerOf(ctx, env.Scheduler),
 		Report:     collectReport(st.Report),
@@ -380,16 +382,16 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
-	plan, err := config.Load(env.Repo, env.Profile, env.OS)
-	switch {
-	case env.ProfileError != "":
+	if env.ProfileError != "" {
 		s.Files.Error = env.ProfileError
-	case err != nil:
-		s.Files.Error = err.Error()
-	default:
-		s.Files = collectFiles(ctx, env, store, st, plan)
+	} else {
+		if plan, err := config.Load(env.Repo, env.Profile, env.OS); err != nil {
+			s.Files.Error = err.Error()
+		} else {
+			s.Files = collectFiles(ctx, env, store, st, plan)
+		}
+		s.Skills = collectSkills(env)
 	}
-	s.Skills = collectSkills(env)
 	s.Health = HealthOf(s, env.Now())
 	return s, nil
 }
@@ -453,8 +455,9 @@ func errorHint(reason *state.Reason) string {
 	return "sync stopped on something it did not expect; the next sync tries again"
 }
 
-// ApplyOf is the apply part of the status: the apply last saved, with its paths in repo.
-func ApplyOf(last *state.ApplyResult, repo string) Apply {
+// ApplyOf is the apply part of the status: the apply last saved, with its paths in repo and its
+// skill changes named by their folder under home.
+func ApplyOf(last *state.ApplyResult, repo, home string) Apply {
 	if last == nil {
 		return Apply{State: ApplyNever}
 	}
@@ -465,6 +468,13 @@ func ApplyOf(last *state.ApplyResult, repo string) Apply {
 	}
 	if resolved, err := links.Real(repo); err == nil && last.Repo != "" && links.SamePath(last.Repo, resolved) {
 		a.Changes = last.Changes
+		a.Changes.Skills = slices.Clone(last.Changes.Skills)
+		for i, change := range a.Changes.Skills {
+			// An apply saved before schema_version 7 named the agent, such as claude, where the folder now stands.
+			if change.Agent != "" && !strings.HasPrefix(change.Agent, "~/") && change.Path != "" {
+				a.Changes.Skills[i].Agent = skills.Display(filepath.Dir(change.Path), home)
+			}
+		}
 	}
 	switch {
 	case last.Error != "":
@@ -616,7 +626,7 @@ func DifferenceOf(d generated.Difference) Difference {
 }
 
 func collectSkills(env Env) Skills {
-	plan, err := skills.Load(env.Home, env.Repo, env.Getenv)
+	plan, err := skills.Load(env.Home, env.Repo, env.Profile, env.Getenv)
 	if err != nil {
 		return Skills{Error: err.Error()}
 	}

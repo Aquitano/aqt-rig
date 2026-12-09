@@ -236,7 +236,7 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 	}
 	root.AddCommand(
 		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
-		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), pinCommand(sys, g), hookCommand(sys),
+		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), pinCommand(sys, g), ejectCommand(sys, g), hookCommand(sys),
 	)
 	wrapArgs(root)
 	return root
@@ -434,7 +434,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
 					err = errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
 				} else {
-					g.result = applyResultOf(stopped, "")
+					g.result = applyResultOf(stopped, "", sys.Home)
 				}
 			}
 			if err != nil {
@@ -442,7 +442,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			}
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
 			if report.Saved != nil {
-				g.result = applyResultOf(report.Saved, m.repo)
+				g.result = applyResultOf(report.Saved, m.repo, sys.Home)
 			}
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):
@@ -474,8 +474,8 @@ type applyResult struct {
 	Waiting []string `json:"waiting"`
 }
 
-func applyResultOf(saved *state.ApplyResult, repo string) applyResult {
-	return applyResult{status.ApplyOf(saved, repo), saved.Waiting}
+func applyResultOf(saved *state.ApplyResult, repo, home string) applyResult {
+	return applyResult{status.ApplyOf(saved, repo, home), saved.Waiting}
 }
 
 // exceptions says what keeps the machine from matching the checkout after an apply that did not

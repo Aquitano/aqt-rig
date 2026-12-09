@@ -7,6 +7,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
@@ -43,6 +44,12 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			case config.PinDev:
 				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
 			case config.Unpinned, config.PinMatches:
+			}
+			if file := rigts.UnmappedLibImport(cmd.Context(), repo); file != "" {
+				newPrinter(sys.Stderr, false).line(apply.Warn, "types", file+" imports from aqt-rig/, which tsconfig.json does not map, so tsc cannot find it; add \"aqt-rig/*\": [\"./.rig/lib/*\"] to compilerOptions.paths")
+			}
+			for _, differs := range rigts.Outdated(repo) {
+				newPrinter(sys.Stderr, false).line(apply.Warn, "eject", differs)
 			}
 			newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
 			if err := printProblems(sys, g, report.Problems); err != nil {

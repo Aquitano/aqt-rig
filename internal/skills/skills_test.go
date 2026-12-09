@@ -24,9 +24,9 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{home: t.TempDir(), repo: links.Canonical(t.TempDir())}
 	f.source = filepath.Join(f.repo, filepath.FromSlash(config.DefaultSkillSource))
-	f.profiles = config.Skills{Source: config.DefaultSkillSource, Requires: map[string]string{}, Agents: []config.SkillAgent{
-		{Name: "agents", Dir: "~/.agents/skills", Exclude: []string{"synced"}},
-		{Name: "claude", Dir: "~/.claude/skills", Exclude: []string{"synced"}},
+	f.profiles = config.Skills{Source: config.DefaultSkillSource, Agents: []config.SkillAgent{
+		{Dir: "~/.agents/skills", Exclude: []string{"synced"}, Requires: map[string]string{}},
+		{Dir: "~/.claude/skills", Exclude: []string{"synced"}, Requires: map[string]string{}},
 	}}
 	for _, name := range []string{"alpha", "beta"} {
 		f.skill(t, name)
@@ -96,10 +96,11 @@ func linksTo(path, target string) bool {
 	return ok && links.SamePath(links.Canonical(got), links.Canonical(target))
 }
 
+// status is what happens to skill in ~/.<agent>/skills.
 func status(plan skills.Plan, agent, skill string) skills.Status {
 	for _, a := range plan.Agents {
 		for _, s := range a.Skills {
-			if a.Name == agent && s.Name == skill {
+			if a.Name == "~/."+agent+"/skills" && s.Name == skill {
 				return s.Status
 			}
 		}
@@ -160,7 +161,7 @@ func TestAnAgentFolderLinkedElsewhereIsLeftAlone(t *testing.T) {
 	}
 	plan := f.apply(t)
 	for _, agent := range plan.Agents {
-		if agent.Name == "claude" && !agent.Blocked {
+		if agent.Name == "~/.claude/skills" && !agent.Blocked {
 			t.Error("the claude folder is not reported as blocked")
 		}
 	}
@@ -179,11 +180,21 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.source, "beta")); err != nil {
 		t.Fatal(err)
 	}
-	f.profiles.Requires["alpha"] = "no-such-command"
-	f.profiles.Agents[1].Exclude = []string{"synced", "gam*"}
+	for _, agent := range f.profiles.Agents {
+		agent.Requires["alpha"] = "no-such-command"
+	}
+	f.profiles.Agents[1].Exclude = []string{"synced", "gam*", "alpha"}
 	plan := f.apply(t)
-	if s := status(plan, "claude", "alpha"); s != skills.CommandMissing {
-		t.Errorf("alpha: %v, want CommandMissing", s)
+	if s := status(plan, "agents", "alpha"); s != skills.CommandMissing {
+		t.Errorf("alpha for agents: %v, want CommandMissing", s)
+	}
+	if s := status(plan, "claude", "alpha"); s != skills.Excluded {
+		t.Errorf("alpha for claude, excluded and without its command: %v, want Excluded", s)
+	}
+	for dir, selected := range plan.Layout(f.repo).Selected {
+		if filepath.Base(filepath.Dir(dir)) == ".claude" && slices.Contains(selected, "alpha") {
+			t.Errorf("the layout records excluded alpha as selected for claude: %v", selected)
+		}
 	}
 	if s := status(plan, "claude", "gamma"); s != skills.Excluded {
 		t.Errorf("gamma for claude: %v, want Excluded", s)
@@ -333,7 +344,7 @@ func TestCleanupLeavesALinkNamedOtherThanItsSkill(t *testing.T) {
 	if err := os.Symlink(filepath.Join(f.source, "alpha"), mine); err != nil {
 		t.Skipf("this machine cannot make links: %v", err)
 	}
-	f.profiles.Agents = []config.SkillAgent{{Name: "tools", Dir: "~/bin", Exclude: []string{"*"}}}
+	f.profiles.Agents = []config.SkillAgent{{Dir: "~/bin", Exclude: []string{"*"}}}
 	f.apply(t)
 	if _, err := os.Lstat(mine); err != nil {
 		t.Errorf("cleanup removed the owner's link: %v", err)
@@ -346,8 +357,8 @@ func TestAgentsWhoseFoldersMeetThroughALinkAreRefused(t *testing.T) {
 	if err := links.Make(filepath.Join(f.home, ".b"), filepath.Join(f.home, ".a")); err != nil {
 		t.Fatal(err)
 	}
-	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/.a/skills"}, {Name: "b", Dir: "~/.b/skills"}}
-	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "agents a and b link into the same folder") {
+	f.profiles.Agents = []config.SkillAgent{{Dir: "~/.a/skills"}, {Dir: "~/.b/skills"}}
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "~/.a/skills and ~/.b/skills link into the same folder") {
 		t.Errorf("MakePlan = %v", err)
 	}
 }
@@ -358,7 +369,7 @@ func TestAgentFoldersNestedButForCaseMeetWhereCaseIsIgnored(t *testing.T) {
 	}
 	f := setup(t)
 	mkdir(t, filepath.Join(f.home, "Skills", "inner"))
-	f.profiles.Agents = []config.SkillAgent{{Name: "a", Dir: "~/Skills"}, {Name: "b", Dir: "~/skills/inner"}}
+	f.profiles.Agents = []config.SkillAgent{{Dir: "~/Skills"}, {Dir: "~/skills/inner"}}
 	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil {
 		t.Error("MakePlan accepted nested agent folders that differ only in case")
 	}

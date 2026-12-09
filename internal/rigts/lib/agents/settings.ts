@@ -1,9 +1,9 @@
+import type { Doc } from "aqt-rig";
 
-// ---- Files aqt-rig knows: types only, so an editor suggests their keys and options. ----
-// Each is taken from the app's published JSON schema, shallow: the top-level keys and one level
-// below them. They suggest and never refuse: an app reads more than its schema lists, so every
-// key also takes any other value, and any other key passes. A repo's JsonFiles or TomlFiles entry
-// for the same path wins, and that one is checked.
+// Each agent's settings, from the app's published JSON schema: types only, so an editor suggests
+// their keys and options. Shallow: the top-level keys and one level below them. They suggest and
+// never refuse: an app reads more than its schema lists, so every key also takes any other value,
+// and any other key passes.
 
 /** Any JSON value. */
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json | undefined };
@@ -276,10 +276,8 @@ interface CodexConfig {
   [key: string]: Toml | undefined;
 }
 
-interface KnownJsonFiles {
-  "~/.claude/settings.json": Hints<ClaudeSettings, OtherJson>;
-}
+/** Keys of ~/.claude/settings.json, as for.claude.settings takes them. */
+export type ClaudeKeys = Doc<Hints<ClaudeSettings, OtherJson>>;
 
-interface KnownTomlFiles {
-  "~/.codex/config.toml": Hints<CodexConfig, OtherToml>;
-}
+/** Keys of ~/.codex/config.toml, as for.codex.settings takes them. */
+export type CodexKeys = Doc<Hints<CodexConfig, OtherToml>>;

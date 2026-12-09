@@ -155,7 +155,7 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a late call with an argument it refuses", want: "aqt-rig: m.link() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.link(\"/etc/a\" as never, \"base/a\"));\n}) } });\n",
 		}},
-		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default, skills and plugins, not defaut at rig.ts:2:", extra: []string{
+		{name: "a key rig() does not take", want: "aqt-rig: rig() takes profiles, default and plugins, not defaut at rig.ts:2:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}) }, defaut: { linux: \"lin\" } } as never);\n",
 		}},
 		{name: "a config of the older language", want: `cannot find $rig.ts, which rig.ts imports; aqt-rig 0.3 wrote that file`, extra: []string{
@@ -292,19 +292,23 @@ func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
 	}
 }
 
-// A hook reads and reports; what it changes in the objects rig() took does not reach the plan.
+// A hook reads and reports; what it changes in the objects a profile and rig() took does not reach the plan.
 func TestAHookCannotChangeTheSkillsOrTheDefaults(t *testing.T) {
 	root, _, _, err := build(t, "", "", "rig.ts", `import { plugin, profile, rig } from "aqt-rig";
-const skills: { agents: { [name: string]: object } } = { agents: {} };
+const skills: { exclude: string[] } = { exclude: [] };
 const defaults: { linux?: "lin" } = {};
-const x = plugin({ name: "x", link() { skills.agents.late = {}; defaults.linux = "lin"; } });
-export default rig({ plugins: [x], profiles: { lin: profile("linux", (m) => { m.link("~/.a", "base/a"); }) }, default: defaults, skills });
+const x = plugin({ name: "x", link() { skills.exclude.push("late"); defaults.linux = "lin"; } });
+const lin = profile("linux", (m) => {
+  m.link("~/.a", "base/a");
+  m.skills("~/.claude/skills", skills);
+});
+export default rig({ plugins: [x], profiles: { lin }, default: defaults });
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if skills, err := config.LoadSkills(root); err != nil || len(skills.Agents) != 0 {
-		t.Errorf("LoadSkills = %+v, %v; want no agent", skills.Agents, err)
+	if skills, err := config.LoadSkills(root, "lin"); err != nil || len(skills.Agents) != 1 || len(skills.Agents[0].Exclude) != 0 {
+		t.Errorf("LoadSkills = %+v, %v; want one folder that excludes nothing", skills.Agents, err)
 	}
 	if profiles, err := config.LoadProfiles(root); err != nil || len(profiles.Default) != 0 {
 		t.Errorf("LoadProfiles = %v, %v; want no default", profiles.Default, err)
@@ -547,8 +551,8 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	}
 }
 
-// tsc runs tsc on dir, a copy of testdata/name, after writing its helper with types, and fails the
-// test with what tsc printed.
+// tsc runs tsc on dir, a copy of testdata/name, after writing its helper with types and the library,
+// and fails the test with what tsc printed.
 func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	t.Helper()
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
@@ -561,6 +565,9 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	if _, err := rigts.WriteHelper(t.Context(), dir, types(dir)); err != nil {
 		t.Fatal(err)
 	}
+	if err := rigts.WriteLib(dir, "dev"); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("tsc", "-p", ".", "--pretty", "false")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -569,7 +576,8 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 }
 
 // testdata/mistakes holds a file of mistakes, each marked @ts-expect-error, so a change to the
-// helper or to the types Varlock writes that weakens an error fails tsc.
+// helper, the library or the types Varlock writes that weakens an error, or a type error in the
+// library, fails tsc.
 func TestTypeScriptReportsEachMistake(t *testing.T) {
 	tsc(t, "mistakes", func(dir string) rigts.ValueTypes {
 		types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: dir, Getenv: os.Getenv, Environ: os.Environ()})

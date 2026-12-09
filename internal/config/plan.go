@@ -54,15 +54,17 @@ type Profile struct {
 	OS    OS
 	At    Site
 	Calls []Call
+	// Skills are the folders its m.skills calls link the shared skills into.
+	Skills []SkillAgent
 }
 
 // Profiles are the profiles rig.ts declares, and the one each OS uses by default.
 type Profiles struct {
 	Named   map[string]Profile
 	Default map[OS]string
-	// Skills is the skills block, the same for every profile.
-	Skills Skills
-	// skillProblems are the problems of the skills block alone.
+	// skillSource is skills.source of rig.yaml.
+	skillSource string
+	// skillProblems are the problems of the m.skills calls alone.
 	skillProblems Errors
 	// commit are the sync.commit folders of rig.yaml.
 	commit []string
@@ -93,15 +95,14 @@ type rawPlan struct {
 
 func readProfiles(repo string, files tree, list *Errors) Profiles {
 	profiles := Profiles{
-		Named: map[string]Profile{}, Default: map[OS]string{},
-		Skills: Skills{Source: DefaultSkillSource, Requires: map[string]string{}},
+		Named: map[string]Profile{}, Default: map[OS]string{}, skillSource: DefaultSkillSource,
 	}
 	if !HasRig(repo) {
 		return profiles
 	}
 	before := len(*list)
 	rig := readRig(repo, list)
-	profiles.commit = rig.Sync.Commit
+	profiles.commit, profiles.skillSource = rig.Sync.Commit, rig.SkillSource
 	built := readPlan(repo, list, len(*list) > before)
 	profiles.files, profiles.built = built.Files, built.Plan != nil
 	entry := filepath.Join(repo, EntryFile)
@@ -115,8 +116,8 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		top, _ = parseMapping(entry, built.Plan, list, "at", "profiles", "default", "skills")
 	}
 	setLine(top["default"], raw.At.Line())
-	setLine(top["skills"], raw.At.Line())
 	rigCall := problems{path: filepath.Join(repo, filepath.FromSlash(cmp.Or(raw.At.File(), EntryFile))), list: list}
+	linksSkills := false
 	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
 		rp := raw.Profiles[name]
 		profile := Profile{OS: rp.OS, At: rp.At}
@@ -139,10 +140,21 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 			}
 			profile.Calls = append(profile.Calls, c)
 		}
+		var problems Errors
+		profile.Skills, problems = readSkills(files, lookup(lookup(top["profiles"], name), "skills"), rig)
+		linksSkills = linksSkills || len(profile.Skills) > 0
+		for _, problem := range problems {
+			if !slices.ContainsFunc(profiles.skillProblems, func(e *Error) bool { return *e == *problem }) {
+				profiles.skillProblems = append(profiles.skillProblems, problem)
+			}
+		}
 		profiles.Named[name] = profile
 	}
+	if top["skills"] != nil {
+		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from \"aqt-rig/agents\", or call m.skills(dir, { only, exclude, requires }) in each profile that links them; with agents(), map \"aqt-rig/*\" to ./.rig/lib/* in tsconfig.json too")
+	}
+	checkSource(repo, rig, linksSkills, &profiles.skillProblems)
 	readDefaults(rigCall.in("default"), top["default"], profiles)
-	profiles.Skills, profiles.skillProblems = readSkills(files, rigCall.in("skills"), top["skills"], rig)
 	*list = append(*list, profiles.skillProblems...)
 	return profiles
 }
@@ -157,7 +169,7 @@ func at(repo string, list *Errors, site Site, format string, args ...any) {
 }
 
 // setLine puts every node of a tree on one line, so a problem in a part of the plan is reported on
-// the line of the rig() call that took it.
+// the line of the call that took it.
 func setLine(node *yaml.Node, line int) {
 	if node == nil {
 		return

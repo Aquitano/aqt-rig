@@ -251,7 +251,7 @@ func TestADryRunWritesNothing(t *testing.T) {
 	if after := snapshot(t, m.home); !reflect.DeepEqual(before, after) {
 		t.Error("an unattended dry run changed files")
 	}
-	for _, want := range []string{"early: would run", "~/.gitconfig: would be created", "~/dead: dead link would be removed", "agents: 0 linked, 1 to link"} {
+	for _, want := range []string{"early: would run", "~/.gitconfig: would be created", "~/dead: dead link would be removed", "~/.agents/skills: 0 linked, 1 to link"} {
 		if !m.printed(want) {
 			t.Errorf("the plan does not say %q:\n%s", want, strings.Join(m.lines, "\n"))
 		}
@@ -448,7 +448,7 @@ func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 			t.Errorf("~/%s reads %q, want %q", path, got, want)
 		}
 	}
-	if !m.printed("~/.tool.conf: a real file was in the way, replaced with a link; it moved to ~/.tool.conf.pre-aqt-rig-2") || !m.printed("claude: 1 in the way moved to ~/.claude/skills.pre-aqt-rig") {
+	if !m.printed("~/.tool.conf: a real file was in the way, replaced with a link; it moved to ~/.tool.conf.pre-aqt-rig-2") || !m.printed("~/.claude/skills: 1 in the way moved to ~/.claude/skills.pre-aqt-rig") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
 }
@@ -507,7 +507,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	before := snapshot(t, old)
 
 	report := m.apply(apply.Options{DryRun: true})
-	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("claude: in the way, kept: alpha (a link to ") || !m.printed("agents: in the way, kept: delta (a real folder), alpha (a link to ") {
+	if len(report.Failed) > 0 || !m.printed("~/.tool.conf: a link to ") || !m.printed("~/.claude/skills: in the way, kept: alpha (a link to ") || !m.printed("~/.agents/skills: in the way, kept: delta (a real folder), alpha (a link to ") {
 		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
 	}
 	report = m.apply(apply.Options{Unattended: true})
@@ -1278,8 +1278,8 @@ func TestAnApplyRecordsWhatItChangedAndNoContent(t *testing.T) {
 		"file created ~/.config/app/settings.json .config/app/settings.json",
 		"file created ~/.gitconfig .gitconfig",
 		"link made .tool.conf " + filepath.Join(m.repo, "common", "tool.conf") + " .tool.conf.pre-aqt-rig",
-		"skill linked agents/alpha .agents/skills/alpha",
-		"skill linked claude/alpha .claude/skills/alpha",
+		"skill linked ~/.agents/skills/alpha .agents/skills/alpha",
+		"skill linked ~/.claude/skills/alpha .claude/skills/alpha",
 		"step early installed",
 		"step late installed",
 	}
@@ -1467,7 +1467,7 @@ func TestALaterApplyRecordsWhatItRemovedMergedAndRanInVain(t *testing.T) {
 	want := []string{
 		"file merged ~/.config/app/settings.json .config/app/settings.json",
 		"link removed .extra.conf",
-		"skill unlinked claude/alpha .claude/skills/alpha",
+		"skill unlinked ~/.claude/skills/alpha .claude/skills/alpha",
 		"step broken failed",
 	}
 	if lines := m.describe(m.applied().Changes); !slices.Equal(lines, want) {
@@ -1499,4 +1499,141 @@ func settingsRecords(t *testing.T, records string) state.StoreRecords {
 		out.Records[i] = r
 	}
 	return out
+}
+
+// A held run applies nothing uncommitted: a draft that moves the skills to another folder neither
+// removes the links of the committed folder nor links into the draft one.
+func TestAHeldBackRunKeepsTheSkillsOfTheCommittedFolders(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run removed a link of the committed folder: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err == nil {
+		t.Error("a held run linked into a folder only the draft declares")
+	}
+	st, _ := state.Open(m.home).Load()
+	if st.Skills == nil || len(st.Skills.Dirs) != 1 || filepath.Base(filepath.Dir(st.Skills.Dirs[0])) != ".claude" {
+		t.Errorf("a held run changed the recorded layout: %+v", st.Skills)
+	}
+}
+
+// A held run keeps to the skills the last apply gave each folder: a draft that widens a folder's
+// selection links nothing more.
+func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Only: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "beta")); err == nil {
+		t.Error("a held run linked a skill only the draft selects")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run lost a skill the last apply linked: %v", err)
+	}
+
+	// A state written before Selected was recorded has Dirs only: the held run keeps and counts the
+	// links already in place without linking anything new.
+	if err := state.Open(m.home).Update(func(st *state.State) { st.Skills.Selected = nil }); err != nil {
+		t.Fatal(err)
+	}
+	report := m.apply(apply.Options{Unattended: true})
+	if len(report.HeldBack) == 0 {
+		t.Fatal("the run without Selected did not hold back")
+	}
+	if !m.printed("~/.claude/skills: 1 linked") {
+		t.Errorf("a held run without Selected did not count the link in place:\n%s", strings.Join(m.lines, "\n"))
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "beta")); err == nil {
+		t.Error("a held run without Selected linked a skill that was not in place")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run without Selected lost the link in place: %v", err)
+	}
+}
+
+// A held run links what the last apply selected also where the draft excludes it.
+func TestAHeldBackRunKeepsASkillTheDraftExcludes(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	alpha := filepath.Join(m.home, ".claude", "skills", "alpha")
+	if err := os.Remove(alpha); err != nil {
+		t.Fatal(err)
+	}
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if _, err := os.Lstat(alpha); err != nil {
+		t.Errorf("a held run did not link a skill the last apply selected: %v", err)
+	}
+	if !m.printed("1 newly linked") {
+		t.Errorf("a held run did not count the skill:\n%s", strings.Join(m.lines, "\n"))
+	}
+
+	// A recorded skill whose command is missing stays unlinked, though the draft excludes it too.
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}, Requires: map[string]string{"alpha": "no-such-command"}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}, Requires: map[string]string{"alpha": "no-such-command"}}
+	rigtest.Write(t, m.repo, m.config)
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the second run did not hold back")
+	}
+	if _, err := os.Lstat(alpha); err == nil {
+		t.Error("a held run linked a skill whose command is missing")
+	}
+}
+
+// A held run takes no skill from a draft source, and does not report a removal it skipped.
+func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) {
+	isolateGit(t)
+	m := newMachine(t)
+	m.write("other/skills/alpha/SKILL.md", "# alpha, the draft\n")
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.commitAll()
+	m.apply(apply.Options{})
+
+	m.write("rig.yaml", "sync: {commit: [common/agents/skills, other/skills]}\nskills: {source: other/skills}\n")
+	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
+		t.Fatal("the run did not hold back")
+	}
+	if target, _ := links.Target(filepath.Join(m.home, ".claude", "skills", "alpha")); !strings.Contains(filepath.ToSlash(target), "common/agents/skills") {
+		t.Errorf("a held run linked alpha from a draft source: %s", target)
+	}
+
+	m.write("rig.yaml", "")
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{Unattended: true})
+	if m.printed("stale removed") {
+		t.Error("a held run reported a removal it did not make")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run removed a link: %v", err)
+	}
 }

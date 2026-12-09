@@ -100,7 +100,7 @@ export type Doc<T> = T extends string | number | boolean
         : never;
 
 /**
- * The type of a JSON file by its path. A repo adds its own, which wins over the one aqt-rig knows:
+ * The type of a JSON file by its path. A repo adds its own:
  * declare module "aqt-rig" { interface JsonFiles { "~/.config/app/settings.json": AppSettings } }
  */
 export interface JsonFiles {}
@@ -125,7 +125,7 @@ export type GitConfigDoc = {
   readonly [section: string]: { readonly [name: string]: GitVariable | undefined | { readonly [name: string]: GitVariable | undefined } } | undefined;
 };
 
-type FileDoc<P, Own, Known, Rest> = P extends keyof Own ? Doc<Own[P]> : P extends keyof Known ? Doc<Known[P]> : Rest;
+type FileDoc<P, Own, Rest> = P extends keyof Own ? Doc<Own[P]> : Rest;
 
 /** A link whose source sync commits by itself when it changes. */
 export interface LinkOptions {
@@ -146,10 +146,12 @@ interface Common<O extends OS> {
   link(target: HomePath, source: RepoPath, options?: LinkOptions): void;
   /** Removes dead links into the repo from these folders. */
   clean(...folders: ("~" | HomePath)[]): void;
+  /** Links each shared skill into `dir`, one link per skill, and leaves every other entry of `dir` alone. */
+  skills(dir: HomePath, options?: SkillsOptions): void;
   /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
-  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, KnownJsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
+  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
-  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, KnownTomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
+  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
   /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
   ini(target: HomePath, doc: IniDoc): void;
   /** Writes a whole git config file from these variables. aqt-rig owns the file, as with m.text; include it from a hand-written one. */
@@ -182,21 +184,13 @@ export interface Profile<O extends OS> {
 /** A skill, or a glob pattern of skill names. */
 export type SkillPattern = SkillName | `${string}*${string}` | `${string}?${string}` | `${string}[${string}`;
 
-/** An agent that gets the shared skills, one link per skill in its folder. */
-export interface SkillAgent {
-  /** Its skills folder. aqt-rig knows those of claude, codex and opencode; any other agent's is ~/.<name>/skills. */
-  readonly dir?: HomePath;
+/** Which of the shared skills a folder gets, and the command a skill needs. Where the skills are is skills.source in rig.yaml. */
+export interface SkillsOptions {
   /** The skills it gets; every skill when left out or empty. */
   readonly only?: readonly SkillPattern[];
   /** The skills it leaves out, also when only names them. */
   readonly exclude?: readonly SkillPattern[];
-}
-
-/** Which agent gets which shared skill, and the command a skill needs. Where the skills are is skills.source in rig.yaml. */
-export interface Skills {
-  /** The agents by program, such as claude, codex or opencode. */
-  readonly agents?: { readonly [name: string]: SkillAgent };
-  /** A skill, and the command that must be on the tool path before any agent gets it. */
+  /** A skill, and the command that must be on the tool path before the folder gets it. */
   readonly requires?: { readonly [skill in SkillName]?: string };
 }
 
@@ -482,6 +476,7 @@ type Call = { [key: string]: Encoded };
 interface Recorder {
   readonly os: OS;
   readonly calls: Call[];
+  readonly skills: Call[];
   readonly conditions: Encoded[];
   open: boolean;
   /** The plugin whose profile hook runs, which marks every call recorded meanwhile. */
@@ -555,6 +550,14 @@ function machine(recorder: Recorder): Machine {
         if (sync !== undefined) call.sync = sync;
       }
       record(recorder, `link:${path}`, call);
+    },
+    skills(dir: unknown, options?: unknown) {
+      const path = homePath(dir, "m.skills()");
+      if (recorder.conditions.length > 0) {
+        fail("m.skills() cannot be inside m.when(), since which skills a folder gets is decided when rig.ts runs; agents() calls it for each agent with a skills folder, so call agents() outside m.when, or set skills: false on each agent there");
+      }
+      const [at = ""] = sites();
+      recorder.skills.push({ at, dir: path, ...(options !== undefined && { options: encode(options, "m.skills()") }) });
     },
     clean(...folders: unknown[]) {
       record(recorder, `clean:${recorder.calls.length}`, {
@@ -742,17 +745,16 @@ function runPlugins(plugins: readonly Plugin[], name: string, recorder: Recorder
 export function rig<const P extends { readonly [name: string]: Profile<OS> }>(spec: {
   readonly profiles: P;
   readonly default?: { readonly [S in OS]?: { [K in keyof P]: P[K] extends Profile<S> ? K : never }[keyof P] };
-  readonly skills?: Skills;
   /** Experimental: the plugins, in the order their hooks run. */
   readonly plugins?: readonly Plugin[];
 }): Rig {
   for (const key of Object.keys(spec)) {
-    if (key !== "profiles" && key !== "default" && key !== "skills" && key !== "plugins") fail(`rig() takes profiles, default, skills and plugins, not ${key}`);
+    if (key !== "profiles" && key !== "default" && key !== "skills" && key !== "plugins") fail(`rig() takes profiles, default and plugins, not ${key}`);
   }
   const [at = ""] = sites();
   // Taken now, so that no hook and no code that runs later can change them.
   const defaults = encode(spec.default ?? {}, "rig(): default");
-  const skills = spec.skills ? encode(spec.skills, "rig(): skills") : undefined;
+  const oldSkillsBlock = (spec as { skills?: unknown }).skills !== undefined;
   // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
   // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {
@@ -762,7 +764,7 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
     for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
       const made = (declared as { [PROFILE]?: { os: OS; body: (m: Machine) => unknown; at: string } } | null)?.[PROFILE];
       if (!made) fail(`profile ${name} is not a profile(os, (m) => { ... })`);
-      const recorder: Recorder = { os: made.os, calls: [], conditions: [], open: true };
+      const recorder: Recorder = { os: made.os, calls: [], skills: [], conditions: [], open: true };
       let problems: Encoded[] = [];
       try {
         const m = machine(recorder);
@@ -771,10 +773,10 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
       } finally {
         recorder.open = false;
       }
-      profiles[name] = { os: made.os, at: made.at, calls: recorder.calls, ...(problems.length > 0 && { problems }) };
+      profiles[name] = { os: made.os, at: made.at, calls: recorder.calls, ...(recorder.skills.length > 0 && { skills: recorder.skills }), ...(problems.length > 0 && { problems }) };
     }
     const result: { [key: string]: Encoded } = { at, profiles, default: defaults };
-    if (skills !== undefined) result.skills = skills;
+    if (oldSkillsBlock) result.skills = true;
     return () => {
       if (late) fail(late);
       return result;

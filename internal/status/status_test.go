@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/report"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
@@ -366,5 +370,63 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 			h.Findings[0].Severity != test.severity || string(h.Verdict) != string(test.severity) {
 			t.Errorf("%s: %+v", test.code, h)
 		}
+	}
+}
+
+func TestASkillChangeSavedBeforeSchema7IsNamedByItsFolder(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	// apply saves the repo as its real path, which on macOS is /private/var for a temporary /var.
+	saved, err := links.Real(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := &state.ApplyResult{Repo: saved, Changes: state.Changes{Skills: []state.SkillChange{
+		{Action: state.SkillLinked, Agent: "claude", Skill: "alpha", Path: filepath.Join(home, ".claude", "skills", "alpha")},
+		{Action: state.SkillLinked, Agent: "~/.agents/skills", Skill: "alpha", Path: filepath.Join(home, ".agents", "skills", "alpha")},
+		{Action: state.SkillUnlinked, Skill: "beta", Path: filepath.Join(home, "old", "beta")},
+	}}}
+	var got []string
+	for _, change := range status.ApplyOf(last, repo, home).Changes.Skills {
+		got = append(got, change.Agent)
+	}
+	if want := []string{"~/.claude/skills", "~/.agents/skills", ""}; !slices.Equal(got, want) {
+		t.Errorf("agents %q, want %q", got, want)
+	}
+}
+
+func TestProfileErrorDoesNotAddSkillsUnreadable(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(repo, "common", "agents", "skills", "alpha")
+	if err := os.MkdirAll(skill, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("# alpha\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"main": {OS: config.Linux}},
+		Skills:   &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}},
+	})
+	s, err := status.Collect(t.Context(), status.Env{
+		Home:         home,
+		Repo:         repo,
+		OS:           config.Linux,
+		Profile:      "gone",
+		ProfileError: "profile gone does not exist",
+		Now:          func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Files.Error != "profile gone does not exist" || s.Skills.Error != "" {
+		t.Errorf("files.error = %q, skills.error = %q; want only files.error", s.Files.Error, s.Skills.Error)
+	}
+	hasFiles := slices.ContainsFunc(s.Health.Findings, func(f status.Finding) bool { return f.Code == status.FilesUnchecked })
+	hasSkills := slices.ContainsFunc(s.Health.Findings, func(f status.Finding) bool { return f.Code == status.SkillsUnreadable })
+	if !hasFiles || hasSkills {
+		t.Errorf("findings = %+v; want files-unchecked without skills-unreadable", s.Health.Findings)
 	}
 }
