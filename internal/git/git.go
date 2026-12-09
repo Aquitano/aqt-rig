@@ -319,13 +319,18 @@ type Upstream struct {
 // Upstream reads the upstream of branch. ok is false when it has none, or when it is a local
 // branch.
 func (r Repo) Upstream(ctx context.Context, branch string) (Upstream, bool, error) {
-	remote, err := r.config(ctx, "branch."+branch+".remote")
-	if err != nil || remote == "" || remote == "." {
+	out, err := r.run(ctx, "config", "--null", "--get-regexp", `^branch\..*\.(remote|merge)$`)
+	if err != nil && ExitCode(err) != 1 {
 		return Upstream{}, false, err
 	}
-	merge, err := r.config(ctx, "branch."+branch+".merge")
-	if err != nil || merge == "" {
-		return Upstream{}, false, err
+	config := map[string]string{}
+	for _, entry := range splitZ(out) {
+		key, value, _ := strings.Cut(entry, "\n")
+		config[key] = strings.TrimSpace(value)
+	}
+	remote, merge := config["branch."+branch+".remote"], config["branch."+branch+".merge"]
+	if remote == "" || remote == "." || merge == "" {
+		return Upstream{}, false, nil
 	}
 	tracking, err := r.text(ctx, "rev-parse", "--symbolic-full-name", branch+"@{upstream}")
 	if ExitCode(err) == 128 {
@@ -362,59 +367,95 @@ const (
 	Revert      Operation = "revert"
 )
 
-// InProgress names a merge, rebase, cherry-pick or revert that is in progress.
-func (r Repo) InProgress(ctx context.Context) (Operation, error) {
-	markers := []struct {
-		file string
-		op   Operation
-	}{
-		{"MERGE_HEAD", Merge},
-		{"rebase-merge", Rebase},
-		{"rebase-apply", Rebase},
-		{"CHERRY_PICK_HEAD", CherryPick},
-		{"REVERT_HEAD", Revert},
+// Checkout is what sync reads about a checkout before it touches it.
+type Checkout struct {
+	// Operation is the merge, rebase, cherry-pick or revert in progress, or NoOperation.
+	Operation Operation
+	// Branch is the branch HEAD is on, or "" for a detached HEAD.
+	Branch string
+	// Head is the commit HEAD points at, or "" before the first commit.
+	Head string
+}
+
+var markers = []struct {
+	file string
+	op   Operation
+}{
+	{"MERGE_HEAD", Merge},
+	{"rebase-merge", Rebase},
+	{"rebase-apply", Rebase},
+	{"CHERRY_PICK_HEAD", CherryPick},
+	{"REVERT_HEAD", Revert},
+}
+
+// Checkout reads the operation in progress, HEAD and the branch in two calls: one rev-parse, and
+// symbolic-ref, which names the branch before its first commit too.
+func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
+	var queries [][]string
+	for _, m := range markers {
+		queries = append(queries, []string{"--git-path", m.file})
 	}
-	queries := make([][]string, len(markers))
-	for i, m := range markers {
-		queries[i] = []string{"--git-path", m.file}
-	}
-	paths, err := r.gitPaths(ctx, queries...)
+	paths, head, err := r.gitPaths(ctx, true, queries...)
 	if err != nil {
-		return NoOperation, err
+		return Checkout{}, err
 	}
+	branch, err := r.Branch(ctx)
+	if err != nil {
+		return Checkout{}, err
+	}
+	c := Checkout{Branch: branch, Head: head}
 	for i, m := range markers {
 		if _, err := os.Lstat(paths[i]); err == nil {
-			return m.op, nil
+			c.Operation = m.op
+			break
 		}
 	}
-	return NoOperation, nil
+	return c, nil
 }
 
 // gitPaths is the absolute path rev-parse gives for each query, such as --git-path hooks or
-// --git-common-dir, asked in one call. A checkout path with a line break splits that call's
-// output, and then each query is asked on its own.
-func (r Repo) gitPaths(ctx context.Context, queries ...[]string) ([]string, error) {
+// --git-common-dir, and with head the commit HEAD points at, "" before the first commit, asked in
+// one call. A checkout path with a line break splits that call's output, and then each is asked on
+// its own.
+func (r Repo) gitPaths(ctx context.Context, head bool, queries ...[]string) (paths []string, commit string, err error) {
 	args := []string{"rev-parse", "--path-format=absolute"}
 	for _, query := range queries {
 		args = append(args, query...)
 	}
+	lines := len(queries)
+	if head {
+		args = append(args, "--verify", "-q", "HEAD^{commit}")
+		lines++
+	}
 	out, err := r.run(ctx, args...)
-	if err != nil {
-		return nil, err
+	switch {
+	case head && ExitCode(err) == 1:
+		// --verify -q prints nothing and exits 1 for a HEAD without a commit.
+		lines--
+	case err != nil:
+		return nil, "", err
 	}
-	if paths := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(paths) == len(queries) {
-		for i := range paths {
-			paths[i] = strings.TrimSuffix(paths[i], "\r")
+	if got := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(got) == lines {
+		for i := range got {
+			got[i] = strings.TrimSuffix(got[i], "\r")
 		}
-		return paths, nil
+		if lines > len(queries) {
+			commit = got[len(queries)]
+		}
+		return got[:len(queries)], commit, nil
 	}
-	paths := make([]string, len(queries))
+	paths = make([]string, len(queries))
 	for i, query := range queries {
 		if paths[i], err = r.text(ctx, append([]string{"rev-parse", "--path-format=absolute"}, query...)...); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return paths, nil
+	if head {
+		if commit, err = r.Resolve(ctx, "HEAD"); err != nil {
+			commit = ""
+		}
+	}
+	return paths, commit, nil
 }
 
 // Resolve turns a revision into a full commit hash.
@@ -853,7 +894,7 @@ func (e TreeEntry) kind() string {
 // HooksDir is the absolute folder git takes hooks from, which core.hooksPath moves, and the git
 // folder that worktrees share.
 func (r Repo) HooksDir(ctx context.Context) (hooks, common string, err error) {
-	paths, err := r.gitPaths(ctx, []string{"--git-path", "hooks"}, []string{"--git-common-dir"})
+	paths, _, err := r.gitPaths(ctx, false, []string{"--git-path", "hooks"}, []string{"--git-common-dir"})
 	if err != nil {
 		return "", "", err
 	}
