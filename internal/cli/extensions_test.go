@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -27,9 +28,48 @@ const { event, status } = await readEvent();
 appendFileSync(process.env.HOME + "/events.log", [event, status.sync.state, status.sync.reason?.code].join(" ").trim() + "\n");
 `
 
-// tsRepo is a repo from new, committed with the extensions given by name and source,
-// and pushed to a bare remote. It needs Node 22.18 or later on PATH, so the test runs only with
-// AQT_RIG_TEST_NODE=1.
+var (
+	pathNodeExec = sync.OnceValues(func() (string, error) {
+		out, err := exec.Command("node", "-p", "process.execPath").Output()
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(out)), nil
+	})
+	nodeRunsTS sync.Map // string -> bool
+)
+
+func canNodeRunTS(ctx context.Context, program string) bool {
+	if cached, ok := nodeRunsTS.Load(program); ok {
+		return cached.(bool)
+	}
+	ok := exec.CommandContext(ctx, program, "-e", "process.exit(process.features.typescript ? 0 : 1)").Run() == nil
+	nodeRunsTS.Store(program, ok)
+	return ok
+}
+
+const extensionRigYAML = `rig: "1.2.3"
+sync:
+  branch: main
+upgrade:
+  every: weekly
+  managers: [mise, brew-formulae]
+`
+
+const extensionRigTS = `import { profile, rig } from "aqt-rig";
+
+export default rig({
+  profiles: {
+    linux: profile("linux", () => {}),
+    mac: profile("mac", () => {}),
+    windows: profile("windows", () => {}),
+  },
+  default: { linux: "linux", mac: "mac", windows: "windows" },
+});
+`
+
+// tsRepo is a committed repo with the extensions given by name and source, pushed to a bare
+// remote. It needs Node 22.18 or later on PATH, so the test runs only with AQT_RIG_TEST_NODE=1.
 func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 	t.Helper()
 	if os.Getenv("AQT_RIG_TEST_NODE") != "1" {
@@ -44,18 +84,17 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 	// Homebrew's, runs the extensions instead of the one linked above.
 	getenv := func(name string) string { return f.env[name] }
 	first, _ := command.Find("node", command.ToolPath(f.home, getenv), getenv)
-	if err := exec.CommandContext(t.Context(), first, "-e", "process.exit(process.features.typescript ? 0 : 1)").Run(); err != nil {
+	if !canNodeRunTS(t.Context(), first) {
 		t.Skipf("the tool path finds %s before the Node of PATH, and it does not run .ts files; remove it or update it", first)
 	}
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir)
+	f.write(dir, "rig.yaml", extensionRigYAML)
+	f.write(dir, ".gitignore", ".rig/\n")
+	f.write(dir, "rig.ts", extensionRigTS)
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = false\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	f.git(dir, "init", "-q", "-b", "main")
 	f.git(dir, "add", "-A")
 	f.git(dir, "commit", "-qm", "feat: config with extensions")
 	remote := filepath.Join(t.TempDir(), "remote.git")
@@ -70,7 +109,7 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 // /usr/local/bin, where a CI runner keeps an older Node of its own.
 func linkNode(t *testing.T, home string) {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "node", "-p", "process.execPath").Output()
+	target, err := pathNodeExec()
 	if err != nil {
 		t.Fatalf("find the Node on PATH: %v", err)
 	}
@@ -78,13 +117,15 @@ func linkNode(t *testing.T, home string) {
 	if err := os.MkdirAll(bin, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	target := strings.TrimSpace(string(out))
 	if runtime.GOOS == "windows" {
-		// A hard link cannot cross drives, and Node may sit on another drive than the temp folder.
-		if err = os.Link(target, filepath.Join(bin, "node.exe")); err != nil {
-			var program []byte
-			if program, err = os.ReadFile(target); err == nil {
-				err = os.WriteFile(filepath.Join(bin, "node.exe"), program, 0o700)
+		dst := filepath.Join(bin, "node.exe")
+		// Prefer a symlink (works across drives on CI runners), then hard link, then copy.
+		if err = os.Symlink(target, dst); err != nil {
+			if err = os.Link(target, dst); err != nil {
+				var program []byte
+				if program, err = os.ReadFile(target); err == nil {
+					err = os.WriteFile(dst, program, 0o700)
+				}
 			}
 		}
 	} else {
@@ -137,6 +178,7 @@ func (f *fixture) extensionsStatus(repo string) extensionsJSON {
 // An extension runs after a sync that ends ok, one that stops blocked, and one whose config does
 // not load, and reads the status each ended with.
 func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	f.expect(0, "--repo", dir, "sync")
 	f.git(dir, "checkout", "-q", "-b", "wip")
@@ -153,6 +195,7 @@ func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
 // A command on another repo neither installs nor runs its extensions, since this machine has one
 // install, of the checkout machine.yaml remembers.
 func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(filepath.Join(f.home, "elsewhere"))+"\n")
 	f.expect(0, "--repo", dir, "sync")
@@ -165,6 +208,7 @@ func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
 }
 
 func TestAMachineThePinHoldsBackRunsNoExtensions(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	store := state.Open(f.home)
 	heldFor := func(release string) {
@@ -192,6 +236,7 @@ func TestAMachineThePinHoldsBackRunsNoExtensions(t *testing.T) {
 // aqt-rig an extension starts runs no extensions. The reason is the error's message, also when
 // Node prints the error's properties after its stack, or the extension logged an error before.
 func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "fail", "console.warn(new Error(\"setup warning\"));\nthrow Object.assign(new Error(\"boom\"), { code: \"E_BOOM\" });\n", "record", recorder)
 	out := f.expect(0, "--repo", dir, "apply")
 	if !strings.Contains(out, "extension fail failed after apply: exit status 1: Error: boom") {
@@ -232,6 +277,7 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 
 // A sync the timer started that also upgraded runs the extensions for sync, then for upgrade.
 func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	rig, err := os.ReadFile(filepath.Join(dir, "rig.yaml"))
 	if err != nil {
@@ -248,6 +294,7 @@ func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) 
 
 // The report goes out after the extensions, so it carries the failures of the run it follows.
 func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "fail", "process.exit(2);\n")
 	h := newHub(t)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nreport: {url: '"+h.endpoint+"'}\n")
@@ -263,6 +310,7 @@ func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
 
 // extensions: off in machine.yaml installs and runs none, and status says so.
 func TestExtensionsOffInMachineYAMLInstallAndRunNone(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nextensions: off\n")
 	f.expect(0, "--repo", dir, "apply")
@@ -280,6 +328,7 @@ func TestExtensionsOffInMachineYAMLInstallAndRunNone(t *testing.T) {
 // While another run installs or runs the extensions, a run skips them, so it never removes an
 // install an extension is running from.
 func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	held, err := lock.Take(extensions.LockFile(state.Open(f.home)))
 	if err != nil {
@@ -300,6 +349,7 @@ func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
 // At a terminal an interrupt stops the extension that runs and the next one never starts. The
 // report still goes out, and it and status say which extension was stopped and which never ran.
 func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
+	t.Parallel()
 	ctx, interrupt := context.WithCancel(t.Context())
 	started := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { interrupt() }))
 	defer started.Close()
@@ -329,6 +379,7 @@ func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
 // Without a terminal an interrupt does not reach the extensions: those of an interrupted run run
 // as always and see that it did not finish.
 func TestWithoutATerminalTheExtensionsOfAnInterruptedRunStillRun(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	ctx, interrupt := context.WithCancel(t.Context())
 	interrupt()
