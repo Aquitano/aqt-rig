@@ -34,13 +34,43 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Disable Windows Defender scanning and enable git fscache
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true
+          } catch {
+            Write-Warning "DisableRealtimeMonitoring failed: $_"
+          }
+          try {
+            Set-MpPreference -DisableIOAVProtection $true -DisableBehaviorMonitoring $true -DisableScriptScanning $true -DisableArchiveScanning $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend
+          } catch {
+            Write-Warning "Set-MpPreference extras failed: $_"
+          }
+          try {
+            $drives = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root })
+            if ($drives.Count -gt 0) {
+              Add-MpPreference -ExclusionPath $drives
+            }
+          } catch {
+            Write-Warning "Add-MpPreference failed: $_"
+          }
+          try {
+            Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled
+            Write-Host "ExclusionPath: $((Get-MpPreference).ExclusionPath -join ', ')"
+          } catch {
+            Write-Warning "Get-MpComputerStatus failed: $_"
+          }
+          git config --global core.fscache true
+          git config --global core.preloadIndex true
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           install_args: github:dmno-dev/varlock node npm:typescript
-      - run: go test ./...
+      - run: go test ./internal/sync ./internal/cli ./internal/apply ./...
         env:
           AQT_RIG_TEST_NODE: "1"
           AQT_RIG_TEST_TSC: "1"
@@ -56,6 +86,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: release-go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            release-go-${{ runner.os }}-
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.3
