@@ -17,23 +17,53 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 )
 
+func TestMain(m *testing.M) {
+	os.Exit(runMain(m)) //nolint:forbidigo // A test binary has no main to return the code to.
+}
+
+func runMain(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "aqt-rig-git-test-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	global := filepath.Join(dir, "gitconfig")
+	text := "[user]\n name = test\n email = test@example.test\n[credential]\n helper =\n[core]\n fsmonitor = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n"
+	if err := os.WriteFile(global, []byte(text), 0o644); err != nil {
+		panic(err)
+	}
+	for name, value := range map[string]string{
+		"GIT_CONFIG_GLOBAL":   global,
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_SSH_COMMAND":     "",
+		"GIT_SSH":             "",
+	} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+	return m.Run()
+}
+
 // newRepo makes an empty checkout with a git config of its own and the given remote.
 func newRepo(t *testing.T, remote string, config ...string) git.Repo {
 	t.Helper()
 	dir := t.TempDir()
-	global := filepath.Join(dir, "gitconfig")
-	text := "[user]\n name = test\n email = test@example.test\n[credential]\n helper =\n" + strings.Join(config, "\n") + "\n"
-	if err := os.WriteFile(global, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_SSH_COMMAND", "")
-	t.Setenv("GIT_SSH", "")
 	repo := filepath.Join(dir, "repo")
 	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "remote", "add", "origin", remote}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if len(config) > 0 {
+		cfgPath := filepath.Join(repo, ".git", "config")
+		existing, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		extra := "\n" + strings.Join(config, "\n") + "\n"
+		if err := os.WriteFile(cfgPath, append(existing, extra...), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 	return git.Repo{Dir: repo}
@@ -56,6 +86,7 @@ func read(path string) string {
 }
 
 func TestFetchNeverAsksButUsesTheOwnersCredentialHelper(t *testing.T) {
+	t.Parallel()
 	var authorized atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
@@ -88,6 +119,7 @@ func TestFetchNeverAsksButUsesTheOwnersCredentialHelper(t *testing.T) {
 }
 
 func TestACommitInterruptedDuringItsHookLeavesNothingStaged(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t, "unused")
 	git := func(args ...string) string {
 		t.Helper()
@@ -136,6 +168,8 @@ func TestSSHRunsInBatchModeWithTheOwnersCommand(t *testing.T) {
 		repo := newRepo(t, "ssh://example.invalid/repo.git", config...)
 		if test.env != nil {
 			t.Setenv("GIT_SSH_COMMAND", test.env(program))
+		} else {
+			t.Setenv("GIT_SSH_COMMAND", "")
 		}
 		if err := repo.Fetch(context.Background(), "origin"); err == nil {
 			t.Errorf("%s: the fetch succeeded", test.name)
@@ -149,6 +183,7 @@ func TestSSHRunsInBatchModeWithTheOwnersCommand(t *testing.T) {
 
 // InProgress names each operation by the file git leaves in its folder while it is under way.
 func TestInProgressNamesEachOperationByItsMarker(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t, "https://example.test/repo.git")
 	ctx := context.Background()
 	if op, err := r.InProgress(ctx); err != nil || op != git.NoOperation {
@@ -172,6 +207,7 @@ func TestInProgressNamesEachOperationByItsMarker(t *testing.T) {
 }
 
 func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t, "unused")
 	if err := os.WriteFile(filepath.Join(repo.Dir, "rig.ts"), []byte("export {}\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -188,6 +224,7 @@ func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
 }
 
 func TestInIndexReportsAnIndexItCannotRead(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t, "unused")
 	if in, err := repo.InIndex(context.Background(), "a"); in || err != nil {
 		t.Errorf("InIndex of a path the index lacks = %v, %v; want false, nil", in, err)
@@ -203,6 +240,7 @@ func TestInIndexReportsAnIndexItCannotRead(t *testing.T) {
 // Git reads a path from standard input differently when it starts with a quote, ends in a
 // carriage return or holds a line break: each must still name its own file.
 func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows allows none of these names")
 	}
@@ -238,6 +276,7 @@ func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
 
 // A file HEAD holds whose folder is now a file is not on disk, like one that was deleted.
 func TestDeparturesNamesAFileWhoseFolderIsNowAFile(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t, "")
 	if err := os.MkdirAll(filepath.Join(repo.Dir, "opt"), 0o755); err != nil {
 		t.Fatal(err)
@@ -264,6 +303,7 @@ func TestDeparturesNamesAFileWhoseFolderIsNowAFile(t *testing.T) {
 
 // A folder input may hold more files than one command line takes.
 func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the long paths that fill a command line here are longer than Windows allows a path to be")
 	}
@@ -292,6 +332,7 @@ func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
 // git check-ignore refuses a path inside a submodule, so a folder input that holds a populated
 // one must still hold back, and still name the rule of a file beside it that git ignores.
 func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) {
+	t.Parallel()
 	sub := newRepo(t, "")
 	repo := newRepo(t, "")
 	gitIn := func(dir string, args ...string) {

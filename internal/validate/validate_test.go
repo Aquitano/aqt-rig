@@ -15,6 +15,28 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
+func TestMain(m *testing.M) {
+	os.Exit(runMain(m)) //nolint:forbidigo // A test binary has no main to return the code to.
+}
+
+func runMain(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "aqt-rig-validate-git-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	cfg := filepath.Join(dir, "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[core]\n fsmonitor = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n"), 0o644); err != nil {
+		panic(err)
+	}
+	for name, value := range map[string]string{"GIT_CONFIG_GLOBAL": cfg, "GIT_CONFIG_NOSYSTEM": "1"} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+	return m.Run()
+}
+
 func TestARelativeRepoNamesEachFileOnce(t *testing.T) {
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "base")
@@ -41,6 +63,7 @@ func TestARelativeRepoNamesEachFileOnce(t *testing.T) {
 // A value rig.ts reads that .env.schema does not declare is a problem on the line of the call,
 // once, with the profiles that read it.
 func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -71,6 +94,7 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 // A sensitive value in a step's env is a problem on the line of the call, once, with the profiles
 // that put it there; the same value in a file's content is none.
 func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -106,6 +130,7 @@ func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *test
 // profile's file adds is not there for this one. A function that fails on this machine, as
 // exec() of a password manager does in CI, is no problem of the repo, nor is a value made of it.
 func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	files := map[string]string{
 		"rig.yaml":       "",
@@ -146,8 +171,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 // output that a folder's own .gitignore ignores inside an unchanged() folder. Each holds every
 // unattended run back while it is there, and no commit takes it to another machine.
 func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Parallel()
 	repo := t.TempDir()
 	write := func(file, text string) {
 		t.Helper()
@@ -192,8 +216,6 @@ func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
 // then writes after, which stay untracked.
 func committedRepo(t *testing.T, files map[string]string, profiles map[string]rigtest.Profile, after ...string) string {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := t.TempDir()
 	write := func(name, text string) {
 		t.Helper()
@@ -231,6 +253,7 @@ const notIgnored = " holds this machine's values and git does not ignore it, so 
 // holds this machine's values, would go into the next commit, and one git already tracks went into
 // the last. Another profile's file is no concern of this repo's profiles.
 func TestAProfilesLocalValuesFileThatGitDoesNotIgnoreIsAProblem(t *testing.T) {
+	t.Parallel()
 	linux := rigtest.Profile{OS: config.Linux, Use: []string{"base"}}
 	repo := committedRepo(t,
 		map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.rig/\n", ".env.schema": "EDITOR=vi\n", ".env.mac.local": "EDITOR=vi\n"},
@@ -247,6 +270,7 @@ func TestAProfilesLocalValuesFileThatGitDoesNotIgnoreIsAProblem(t *testing.T) {
 
 // .env.local needs no profile, so it is checked even when rig.ts builds none.
 func TestAValuesFileGitDoesNotIgnoreIsAProblemWhenNoProfileBuilds(t *testing.T) {
+	t.Parallel()
 	repo := committedRepo(t, map[string]string{"rig.yaml": "", ".gitignore": ".rig/\n"}, nil, ".env.local")
 	if err := os.WriteFile(filepath.Join(repo, "rig.ts"), []byte("throw new Error(\"broken\");\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -260,6 +284,7 @@ func TestAValuesFileGitDoesNotIgnoreIsAProblemWhenNoProfileBuilds(t *testing.T) 
 // On a filesystem that ignores case, profile dev reads .env.dev.local through the file git tracks
 // as .env.DEV.local, which an ignore rule for the lower-case name does not untrack.
 func TestAValuesFileIsJudgedAsTheDiskSpellsIt(t *testing.T) {
+	t.Parallel()
 	probe := filepath.Join(t.TempDir(), "Case")
 	if err := os.WriteFile(probe, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -279,8 +304,7 @@ func TestAValuesFileIsJudgedAsTheDiskSpellsIt(t *testing.T) {
 // An unattended run holds back only on a file on disk that HEAD does not hold, so neither a
 // committed schema that is no longer in the index nor an empty ignored folder is a problem.
 func TestAnIgnoredInputThatHEADHoldsOrThatIsAnEmptyFolderIsNoProblem(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Parallel()
 	repo := t.TempDir()
 	write := func(file, text string) {
 		t.Helper()

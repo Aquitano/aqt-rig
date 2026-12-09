@@ -13,6 +13,7 @@ import (
 )
 
 func TestTheRealRunnerTellsAMissingProgramFromAFailedOne(t *testing.T) {
+	t.Parallel()
 	run := command.Real(t.TempDir(), os.Getenv, os.Environ())
 	_, err := run(context.Background(), "aqt-rig-no-such-program")
 	if !errors.Is(err, command.ErrNotFound) || command.Exited(err) {
@@ -37,6 +38,7 @@ func bash(t *testing.T) string {
 }
 
 func TestAProgramWithoutADeadlineMayLeaveAChildHoldingItsOutput(t *testing.T) {
+	t.Parallel()
 	run := command.Real(t.TempDir(), os.Getenv, os.Environ())
 	if _, err := run(context.Background(), bash(t), "-c", "sleep 6 & exit 0"); err != nil {
 		t.Errorf("a program that started a service and exited 0: %v", err)
@@ -44,6 +46,7 @@ func TestAProgramWithoutADeadlineMayLeaveAChildHoldingItsOutput(t *testing.T) {
 }
 
 func TestAProgramStoppedAtItsDeadlineTakesItsChildrenWithIt(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	run := command.Real(home, os.Getenv, os.Environ())
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -58,6 +61,7 @@ func TestAProgramStoppedAtItsDeadlineTakesItsChildrenWithIt(t *testing.T) {
 }
 
 func TestADeadlineStillEndsAChildThatHoldsTheOutputAfterItsProgramExited(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	run := command.Real(home, os.Getenv, os.Environ())
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -72,6 +76,7 @@ func TestADeadlineStillEndsAChildThatHoldsTheOutputAfterItsProgramExited(t *test
 }
 
 func TestADeadlineThatEndsAChildIsTheErrorEvenWhenItsProgramFailed(t *testing.T) {
+	t.Parallel()
 	run := command.Real(t.TempDir(), os.Getenv, os.Environ())
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
