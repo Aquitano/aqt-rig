@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +22,41 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *syncBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Clone(b.buf.Bytes())
+}
+
+func (b *syncBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
 type fixture struct {
 	t    *testing.T
 	home string
@@ -28,8 +64,8 @@ type fixture struct {
 	// dir is the folder aqt-rig runs in, an empty one unless a test says otherwise.
 	dir string
 	env map[string]string
-	out bytes.Buffer
-	err bytes.Buffer
+	out syncBuffer
+	err syncBuffer
 	// machine stands in for the scheduler and the package managers. It is nil unless a test
 	// sets it, so no test reaches the real ones.
 	machine *fakeMachine
@@ -55,10 +91,6 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, home: t.TempDir(), repo: t.TempDir(), dir: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, executable: binary}
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[init]\n defaultBranch = main\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.write(f.repo, "rig.yaml", "")
 	f.config = rigtest.Config{
 		Profiles: map[string]rigtest.Profile{
@@ -164,6 +196,7 @@ func (f *fixture) run(args ...string) int {
 }
 
 func TestExitCodes(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	tests := []struct {
 		args []string
@@ -200,6 +233,7 @@ func TestExitCodes(t *testing.T) {
 }
 
 func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.env["AQT_RIG_REPO"] = f.repo
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: work\n")
@@ -211,16 +245,25 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 	}
 }
 
+var probeVarlock = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "aqt-rig-varlock-probe-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	cmd := exec.Command("varlock", "--version")
+	cmd.Dir = dir
+	cmd.Env = command.WithEnv(os.Environ(), map[string]string{
+		"VARLOCK_TELEMETRY_DISABLED": "true", "DO_NOT_TRACK": "1", "MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false",
+	})
+	return cmd.CombinedOutput()
+})
+
 // needVarlock skips a test without a varlock that runs outside this repo, whose mise.toml pins
 // one, except in CI, where it must be there. It runs varlock with the settings aqt-rig gives it.
 func needVarlock(t *testing.T) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "varlock", "--version")
-	cmd.Dir = t.TempDir()
-	cmd.Env = command.WithEnv(os.Environ(), map[string]string{
-		"VARLOCK_TELEMETRY_DISABLED": "true", "DO_NOT_TRACK": "1", "MISE_AUTO_INSTALL": "false", "MISE_NOT_FOUND_AUTO_INSTALL": "false",
-	})
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := probeVarlock(); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatalf("varlock does not run: %v\n%s", err, out)
 		}
@@ -229,6 +272,7 @@ func needVarlock(t *testing.T) {
 }
 
 func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
@@ -252,6 +296,7 @@ func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
 // A file written key by key shows, leaf by leaf, what apply would write and what it keeps, never a
 // sensitive value, and nothing of the keys the profile does not set.
 func TestDiffShowsAFileWrittenKeyByKeyLeafByLeaf(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
@@ -284,6 +329,7 @@ func TestDiffShowsAFileWrittenKeyByKeyLeafByLeaf(t *testing.T) {
 }
 
 func TestNoQuestionWithoutATerminal(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.setFile(npmrcWithToken)
 	if code := f.run("--repo", f.repo, "apply", "--dry-run"); code != 0 || !strings.Contains(f.out.String(), "~/.npmrc: waits for NPM_AUTH_TOKEN") {
@@ -295,6 +341,7 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 }
 
 func TestADryRunNamesTheScriptAndTheInstallerAStepWouldRun(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "base/install.sh", "exit 0\n")
 	f.write(f.repo, "base/rig.ts", "import { installer, onPath, script, type Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n"+
@@ -324,6 +371,7 @@ func failingVarlock(t *testing.T, dir, stdout, stderr string) {
 }
 
 func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
+	t.Parallel()
 	const secret = "npm_sentinel_value"
 	tests := []struct {
 		name, stdout, stderr, want string
@@ -343,6 +391,7 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			f := setup(t)
 			bin := t.TempDir()
 			failingVarlock(t, bin, test.stdout, test.stderr)
@@ -359,6 +408,7 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 }
 
 func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
+	t.Parallel()
 	const secret = "npm_sentinel_value"
 	tests := []struct {
 		name, root, file, want string
@@ -386,6 +436,7 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			f := setup(t)
 			bin := t.TempDir()
 			failingVarlock(t, bin, `{"config": {"NPM_AUTH_TOKEN": {"isSensitive": true}}, "errors": {"root": ["`+test.root+`"]}}`, secret+"\n")
@@ -408,6 +459,7 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 // A target inside a folder link into the repo that someone made by hand, which the config check
 // does not know of, is made neither as a link nor as a file inside the repo.
 func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "base/nvim/init.lua", "init\n")
 	f.write(f.repo, "base/other.lua", "other\n")
@@ -440,6 +492,7 @@ func TestNothingIsMadeInTheRepoThroughAFolderLink(t *testing.T) {
 // A target that is the repo or a folder above it is never offered for replacing, since a yes
 // would move the repo aside: rig.ts refuses a target that is not under ~/, and apply stops.
 func TestATargetThatHoldsTheRepoIsNeverOfferedForReplacing(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "base/other.lua", "other\n")
 	f.setModule(rigtest.Module{
@@ -458,6 +511,7 @@ func TestATargetThatHoldsTheRepoIsNeverOfferedForReplacing(t *testing.T) {
 // A file that keeps a value of its own does not match the checkout, and the last line of apply
 // says so.
 func TestApplyEndsByNamingTheFilesThatKeepValuesOfTheirOwn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.setFile(rigtest.File{Target: "~/.npmrc", Format: "ini", JSON: map[string]any{"color": "always"}})
 	f.write(f.home, ".npmrc", "color=never\n")
@@ -469,6 +523,7 @@ func TestApplyEndsByNamingTheFilesThatKeepValuesOfTheirOwn(t *testing.T) {
 // aqt-rig writes an INI file whole from its object, as it writes a text file, so diff shows a text
 // diff of it.
 func TestDiffShowsAnINIFileAsText(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.setFile(rigtest.File{Target: "~/.npmrc", Format: "ini", JSON: map[string]any{"fund": false}})
 	f.write(f.home, ".npmrc", "fund=true\n")
@@ -481,6 +536,7 @@ func TestDiffShowsAnINIFileAsText(t *testing.T) {
 // Something left in the way keeps the machine from matching the checkout, so the last line of
 // apply names it.
 func TestApplyDoesNotSayTheMachineMatchesWhileSomethingIsInTheWay(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "base/toolrc", "tool\n")
 	f.setModule(rigtest.Module{Dir: "base", Link: rigtest.Paths{{"~/.toolrc", "toolrc"}}})

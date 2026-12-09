@@ -126,6 +126,7 @@ func (f *fixture) expect(want int, args ...string) string {
 }
 
 func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	remote := f.withRemote()
 	f.machine = newFakeMachine()
@@ -180,6 +181,7 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 }
 
 func TestTimerOffRemovesTheJobAfterTheCheckoutIsGone(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.expect(0, "--repo", f.repo, "init", "--profile", "main")
@@ -204,6 +206,7 @@ func mapsEqual(a, b map[string]string) bool {
 }
 
 func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.setModule(rigtest.Module{Dir: "work", Link: rigtest.Paths{{"~/.workrc", "workrc"}}})
 	f.write(f.repo, "work/workrc", "work\n")
@@ -231,6 +234,7 @@ func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t
 }
 
 func TestInitStopsBeforeWritingAnythingWhenItCannot(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if out := f.expect(1, "--repo", filepath.Join(f.home, "missing"), "init"); out != "" || !strings.Contains(f.err.String(), "which has no rig.yaml") {
 		t.Errorf("init without a checkout or URL:\n%s%s", out, f.err.String())
@@ -242,6 +246,7 @@ func TestInitStopsBeforeWritingAnythingWhenItCannot(t *testing.T) {
 }
 
 func TestTheHomeFlagAndTheTimerNameReachAJobOfThatHomesOwn(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "linux" {
 		t.Skip("systemd has no timer for another home")
 	}
@@ -283,6 +288,7 @@ func TestTheHomeFlagAndTheTimerNameReachAJobOfThatHomesOwn(t *testing.T) {
 }
 
 func TestOnLinuxAnotherHomeGetsNoTimer(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("systemd loads user units only from the user's own home")
 	}
@@ -306,6 +312,7 @@ func TestOnLinuxAnotherHomeGetsNoTimer(t *testing.T) {
 }
 
 func TestARealApplyForAnotherHomeWarnsThatStepsRunOnThisMachine(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	other := t.TempDir()
 	const warning = "--home only changes HOME"
@@ -325,6 +332,7 @@ func TestARealApplyForAnotherHomeWarnsThatStepsRunOnThisMachine(t *testing.T) {
 
 // Typed in another checkout, a bare timer on would schedule that one instead.
 func TestStatusAdvisesTimerOnForTheRepoItShows(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.dir = t.TempDir()
@@ -335,6 +343,7 @@ func TestStatusAdvisesTimerOnForTheRepoItShows(t *testing.T) {
 }
 
 func TestStatusSaysTheJobIsOutdatedUntilTimerOnSchedulesThisBinary(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.executable = "/opt/aqt-rig/1.0.0/aqt-rig"
@@ -352,6 +361,7 @@ func TestStatusSaysTheJobIsOutdatedUntilTimerOnSchedulesThisBinary(t *testing.T)
 const lingerHint = "runs only while you are logged in; to run it at boot: sudo loginctl enable-linger tester"
 
 func TestStatusOnLinuxSaysWhenTheJobRunsOnlyWhileYouAreLoggedIn(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("lingering is systemd's")
 	}
@@ -372,6 +382,7 @@ func TestStatusOnLinuxSaysWhenTheJobRunsOnlyWhileYouAreLoggedIn(t *testing.T) {
 }
 
 func TestTimerOnOnLinuxWarnsWhenTheJobRunsOnlyWhileYouAreLoggedIn(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("lingering is systemd's")
 	}
@@ -388,6 +399,7 @@ func TestTimerOnOnLinuxWarnsWhenTheJobRunsOnlyWhileYouAreLoggedIn(t *testing.T) 
 }
 
 func TestUpgradeRunsThePackageManagersFromTheHomeFlag(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	other := t.TempDir()
@@ -398,6 +410,7 @@ func TestUpgradeRunsThePackageManagersFromTheHomeFlag(t *testing.T) {
 }
 
 func TestUpgradeFromTheCommandLineShowsInStatus(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	tools := func(version string) string {
@@ -414,6 +427,7 @@ func TestUpgradeFromTheCommandLineShowsInStatus(t *testing.T) {
 }
 
 func TestVersionSaysWhatTheBuildKnows(t *testing.T) {
+	t.Parallel()
 	checkout := &debug.BuildInfo{Main: debug.Module{Version: "v0.0.0-20261201162256-7742a1e06e77+dirty"}, Settings: []debug.BuildSetting{
 		{Key: "vcs.revision", Value: "7742a1e06e77aaaabbbbccccddddeeeeffff0000"}, {Key: "vcs.time", Value: "2026-12-01T16:22:56Z"}, {Key: "vcs.modified", Value: "true"},
 	}}
@@ -435,6 +449,7 @@ func TestVersionSaysWhatTheBuildKnows(t *testing.T) {
 }
 
 func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	if out := f.expect(1, "--repo", f.repo, "init", "--profile", "work"); !strings.Contains(out, "failed   broken") {
@@ -446,6 +461,7 @@ func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
 }
 
 func TestInitWithoutATerminalMovesARealFileAsideAndLinks(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.setModule(rigtest.Module{
@@ -579,6 +595,7 @@ func TestNewWritesARepoThatAppliesWithoutARuntime(t *testing.T) {
 
 // apply, a dry run and diff run rig.ts as it is, so an edit needs no build first.
 func TestApplyUsesAnEditOfRigTSWithoutABuild(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir)
@@ -607,6 +624,7 @@ func (f *fixture) writeIn(dir, path, text string) {
 // A repo from new builds and is valid; init on it after an edit runs rig.ts as it is and sets the
 // machine up, with no runtime on PATH.
 func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.env["PATH"] = t.TempDir()
 	dir := filepath.Join(f.home, "config")
@@ -625,13 +643,10 @@ func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 
 // Sync runs rig.ts and applies, or records why rig.ts does not build.
 func TestSyncRunsRigTSOrRecordsWhyItDoesNotBuild(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir)
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	commit := func(message string) {
 		f.git(dir, "add", "-A")
 		f.git(dir, "commit", "-qm", message)
@@ -692,6 +707,7 @@ func mustRead(t *testing.T, path string) string {
 // A run that writes takes the run lock before it runs rig.ts, so it never writes .rig/aqt-rig.ts
 // under a running sync.
 func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir)
@@ -720,6 +736,7 @@ func TestARunThatWritesTakesTheRunLockBeforeItBuilds(t *testing.T) {
 // Neither command reads a profile, so neither needs rig.ts to have run in this process. A repo
 // that new wrote has a rig.ts nothing ran yet, unlike the fixture's.
 func TestUpgradeAndTimerOnRunBeforeRigTSHasRun(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	dir := filepath.Join(t.TempDir(), "repo")
@@ -731,6 +748,7 @@ func TestUpgradeAndTimerOnRunBeforeRigTSHasRun(t *testing.T) {
 // A machine without systemd, such as a container, has no scheduler to ask, so its status has no
 // timer finding and no lingering advice.
 func TestStatusWithoutASchedulerHasNoTimerFinding(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
 	f.machine.noScheduler = true
