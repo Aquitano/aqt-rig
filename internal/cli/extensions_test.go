@@ -52,10 +52,6 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = false\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.git(dir, "add", "-A")
 	f.git(dir, "commit", "-qm", "feat: config with extensions")
 	remote := filepath.Join(t.TempDir(), "remote.git")

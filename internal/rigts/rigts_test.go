@@ -16,6 +16,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
@@ -35,7 +36,7 @@ func write(t *testing.T, root, path, text string) {
 func TestMain(m *testing.M) {
 	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
 	if !child {
-		code = m.Run()
+		code = rigtest.Run(m, "")
 	}
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }

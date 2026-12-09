@@ -276,7 +276,7 @@ func TestToolsIgnoresAGitCommonDirFromTheEnvironment(t *testing.T) {
 	offerNode(f)
 	other := t.TempDir()
 	f.git(other, "init", "-q", "-b", "main")
-	f.git(other, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "no extension")
+	f.git(other, "commit", "-q", "--allow-empty", "-m", "no extension")
 	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
 	if out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
 		t.Errorf("tools did not read the checkout's own extension:\n%s%s", out, f.err.String())

@@ -404,7 +404,6 @@ func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
 // An undo that an unattended run left waiting still waits after a later run that held back and
 // decided no undo, so status and the report keep naming it.
 func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.commitAll()
@@ -424,7 +423,6 @@ func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
 // An apply interrupted while it loads the values decides no undo, so it keeps naming the undo an
 // unattended run left waiting.
 func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.commitAll()
@@ -455,7 +453,6 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing
 
 // An apply interrupted after one undo keeps naming the waiting undo it did not reach.
 func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `rm "$HOME/second"`}
 	m.setSteps("common", tool, second)
@@ -503,7 +500,6 @@ func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testin
 
 // An apply interrupted while an undo runs keeps naming that undo, since its record stays.
 func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedDuringItsUndo(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	slow := rigtest.Step{Name: "slow", Check: `test -e "$HOME/slow"`, Run: `touch "$HOME/slow"`, Undo: `echo undoing; exec sleep 30`}
 	m.setSteps("common", slow)

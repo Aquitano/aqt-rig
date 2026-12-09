@@ -13,6 +13,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
@@ -20,6 +21,8 @@ import (
 const asBinary = "AQT_RIG_TEST_AS_BINARY"
 
 // TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
+// Signing is required but impossible, as on a timer without a key agent, so any commit aqt-rig
+// makes proves it needs no key.
 func TestMain(m *testing.M) {
 	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
 	switch {
@@ -27,7 +30,7 @@ func TestMain(m *testing.M) {
 	case os.Getenv(asBinary) == "1":
 		code = cli.Run(context.Background(), os.Args[1:], cli.Terminal(cli.Version(cli.Build{})))
 	default:
-		code = m.Run()
+		code = rigtest.Run(m, "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
 	}
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
@@ -65,10 +68,6 @@ func newPushWorld(t *testing.T) *pushWorld {
 	}
 	w := &pushWorld{t: t, f: f, gitOnly: strings.Join(path, string(os.PathListSeparator))}
 	w.withRig = bin + string(os.PathListSeparator) + w.gitOnly
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[init]\n defaultBranch = main\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv(asBinary, "1")
 	t.Setenv("PATH", w.withRig)
 
@@ -124,7 +123,7 @@ func moduleWith(calls ...string) string {
 
 func (w *pushWorld) git(dir string, args ...string) string {
 	w.t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
 	if err != nil {
 		w.t.Fatalf("git %v: %v\n%s", args, err, out)
 	}

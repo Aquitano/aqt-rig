@@ -47,7 +47,7 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	f.git(f.repo, "clone", "-q", remote, hub)
 	f.write(hub, "machines.yaml", "m-91bc: main\nm-7f3a: lab\n")
 	f.git(hub, "add", "machines.yaml")
-	f.git(hub, "-c", "commit.gpgsign=false", "commit", "-qm", "assign lab")
+	f.git(hub, "commit", "-qm", "assign lab")
 	f.git(hub, "push", "-q", "origin", "main")
 
 	out := f.expect(0, "--repo", f.repo, "sync")
@@ -84,7 +84,7 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	}
 
 	f.write(hub, "machines.yaml", "m-7f3a: lba\n")
-	f.git(hub, "-c", "commit.gpgsign=false", "commit", "-qam", "assign a typo")
+	f.git(hub, "commit", "-qam", "assign a typo")
 	f.git(hub, "push", "-q", "origin", "main")
 	f.expect(1, "--repo", f.repo, "sync")
 	var s struct {
@@ -270,7 +270,7 @@ func TestABrokenMachineYAMLStopsSyncRatherThanDropTheAssignment(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "sync")
 	f.write(f.repo, "notes.md", "a commit the next sync applies\n")
 	f.git(f.repo, "add", "notes.md")
-	f.git(f.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "notes")
+	f.git(f.repo, "commit", "-qm", "notes")
 
 	f.write(f.home, ".config/aqt-rig/machine.yaml", machineYAML+"id: [\n")
 	f.expect(1, "--repo", f.repo, "sync")

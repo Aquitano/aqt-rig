@@ -27,6 +27,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
+func TestMain(m *testing.M) {
+	os.Exit(rigtest.Run(m, "")) //nolint:forbidigo // A test binary has no main to return the code to.
+}
+
 // machine is a home folder and a checkout, both temporary.
 type machine struct {
 	t     *testing.T
@@ -170,17 +174,6 @@ func (m *machine) commitAll() {
 	m.git("commit", "-q", "-m", "base")
 }
 
-// isolateGit keeps the owner's git config, and its signing, out of the tests.
-func isolateGit(t *testing.T) {
-	t.Helper()
-	config := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(config, []byte("[user]\n name = test\n email = test@example.test\n[core]\n autocrlf = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-}
-
 func (m *machine) printed(text string) bool {
 	return slices.ContainsFunc(m.lines, func(line string) bool { return strings.Contains(line, text) })
 }
@@ -235,7 +228,6 @@ func TestASkillGetsTheCommandAStepInstallsOnTheSameRun(t *testing.T) {
 }
 
 func TestADryRunWritesNothing(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	if err := os.Symlink(filepath.Join(m.repo, "gone"), filepath.Join(m.home, "dead")); err != nil {
 		t.Fatal(err)
@@ -386,7 +378,6 @@ func TestAMissingLinkSourceIsNamedAsWrittenWithTheNameValidateSuggests(t *testin
 }
 
 func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("git_email"), "\n"))
 	m.commitAll()
@@ -411,7 +402,6 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 }
 
 func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.write("common/agents/skills/alpha/SKILL.md", "# alpha\n")
 	m.commitAll()
@@ -466,7 +456,6 @@ func (c *confirmer) Confirm(_ context.Context, question string) (bool, error) {
 }
 
 func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	skillNames := []string{"alpha", "beta", "gamma", "delta"}
 	for _, name := range skillNames[1:] {
@@ -549,7 +538,6 @@ func TestTheLinkCountIncludesTheLinksTheRunMade(t *testing.T) {
 }
 
 func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.commitAll()
 	m.apply(apply.Options{})
@@ -566,7 +554,6 @@ func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
 
 // Scenario 24 of sim/sim.py.
 func TestDraftTemplate(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.commitAll()
 	m.apply(apply.Options{})
@@ -599,7 +586,6 @@ func TestDraftTemplate(t *testing.T) {
 
 // Scenario 28 of sim/sim.py.
 func TestDraftConfig(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.commitAll()
 	m.apply(apply.Options{})
@@ -618,7 +604,6 @@ func TestDraftConfig(t *testing.T) {
 }
 
 func TestApplyRecordsTheCommitItRead(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.commitAll()
 	head := func() string {
@@ -690,7 +675,6 @@ func TestAnInterruptedApplyStopsBeforeTheNextCallAndKeepsTheLinksItMade(t *testi
 }
 
 func TestAnUnattendedRunInterruptedBeforeItHoldsBackLinksNoSkill(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.commitAll()
 	m.setFile(settingsOf("draft"))
@@ -801,7 +785,6 @@ func TestOverwriteNeedsAGeneratedFile(t *testing.T) {
 }
 
 func TestRemindsOfOwnSkillsNotCommitted(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.write("common/agents/upstream-skills.json", `{"sources": [{"skills": {"copied": "skills/copied"}}]}`)
 	m.write("common/agents/skills/copied/SKILL.md", "# copied\n")
@@ -915,7 +898,6 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 }
 
 func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("git_email"), "\n"))
 	m.commitAll()
@@ -967,7 +949,6 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 }
 
 func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheTypeScript(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.commitAll()
 
@@ -981,7 +962,6 @@ func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheTypeScript(t *testing.T
 // apply names a file of this machine's own values that git does not ignore, also for a profile
 // whose calls read no value, so it never loads Varlock.
 func TestApplyNamesAValuesFileThatGitDoesNotIgnore(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.commitAll()
 	m.write(".env.main.local", "EDITOR=nano\n")
@@ -994,7 +974,6 @@ func TestApplyNamesAValuesFileThatGitDoesNotIgnore(t *testing.T) {
 // The committed values of the profile it applies are an input; another profile's are not, and
 // neither is this machine's own .env.main.local.
 func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheProfilesValues(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.write(".env.main", "EDITOR=vi\n")
 	m.commitAll()
@@ -1012,7 +991,6 @@ func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheProfilesValues(t *testi
 }
 
 func TestAnUnattendedRunHoldsBackOnAnInputThatIsALink(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.write("schema", "# @defaultRequired=false\n")
 	if err := os.Symlink("schema", filepath.Join(m.repo, ".env.schema")); err != nil {
@@ -1069,7 +1047,6 @@ func TestAnUnattendedRunAppliesAnImportOnlyWhenItEqualsHead(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			isolateGit(t)
 			m := newMachine(t)
 			_, built, err := rigtest.Files(m.config)
 			if err != nil {
@@ -1111,7 +1088,6 @@ func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			isolateGit(t)
 			m := newMachine(t)
 			_, built, err := rigtest.Files(m.config)
 			if err != nil {
@@ -1301,7 +1277,6 @@ func TestAnApplyRecordsWhatItChangedAndNoContent(t *testing.T) {
 }
 
 func TestAQuietApplyRecordsNothingAndAHeldBackOneOnlyWhatItDid(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	quiet := rigtest.Module{
 		Dir:     "common",
@@ -1504,7 +1479,6 @@ func settingsRecords(t *testing.T, records string) state.StoreRecords {
 // A held run applies nothing uncommitted: a draft that moves the skills to another folder neither
 // removes the links of the committed folder nor links into the draft one.
 func TestAHeldBackRunKeepsTheSkillsOfTheCommittedFolders(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, m.repo, m.config)
@@ -1530,7 +1504,6 @@ func TestAHeldBackRunKeepsTheSkillsOfTheCommittedFolders(t *testing.T) {
 // A held run keeps to the skills the last apply gave each folder: a draft that widens a folder's
 // selection links nothing more.
 func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Only: []string{"alpha"}}}}
@@ -1571,7 +1544,6 @@ func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
 
 // A held run links what the last apply selected also where the draft excludes it.
 func TestAHeldBackRunKeepsASkillTheDraftExcludes(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, m.repo, m.config)
@@ -1610,7 +1582,6 @@ func TestAHeldBackRunKeepsASkillTheDraftExcludes(t *testing.T) {
 
 // A held run takes no skill from a draft source, and does not report a removal it skipped.
 func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) {
-	isolateGit(t)
 	m := newMachine(t)
 	m.write("other/skills/alpha/SKILL.md", "# alpha, the draft\n")
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}

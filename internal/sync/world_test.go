@@ -72,30 +72,14 @@ type machine struct {
 
 func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
 
-// TestMain gives the package's tests one git config, set before any of them runs, since a test
-// that sets the environment cannot run in parallel. Signing is required but impossible, as on a
-// timer without a key agent, so any commit sync makes proves it needs no key.
+// TestMain gives the package's tests one git config, in which signing is required but impossible,
+// as on a timer without a key agent, so any commit sync makes proves it needs no key.
 func TestMain(m *testing.M) {
-	if code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr); child {
-		os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
+	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
+	if !child {
+		code = rigtest.Run(m, "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
 	}
-	dir, err := os.MkdirTemp("", "aqt-rig-sync-git-")
-	if err != nil {
-		panic(err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	config := filepath.Join(dir, "gitconfig")
-	text := "[user]\n name = sim\n email = sim@example.test\n[init]\n defaultBranch = main\n[core]\n autocrlf = false\n fsmonitor = false\n" +
-		"[commit]\n gpgsign = true\n[gpg]\n program = false\n[gc]\n auto = 0\n[maintenance]\n auto = false\n[credential]\n helper =\n"
-	if err := os.WriteFile(config, []byte(text), 0o644); err != nil {
-		panic(err)
-	}
-	for name, value := range map[string]string{"GIT_CONFIG_GLOBAL": config, "GIT_CONFIG_NOSYSTEM": "1"} {
-		if err := os.Setenv(name, value); err != nil {
-			panic(err)
-		}
-	}
-	m.Run()
+	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
 // rigYAML is the world's rig.yaml with more sync settings.

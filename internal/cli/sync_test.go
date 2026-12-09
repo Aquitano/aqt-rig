@@ -16,19 +16,14 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
-// committed makes the fixture's repo a git checkout with one commit and no remote, with
-// signing required but impossible.
+// committed makes the fixture's repo a git checkout with one commit and no remote.
 func (f *fixture) committed() {
 	f.t.Helper()
-	config := filepath.Join(f.t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(config), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = true\n[gpg]\n program = false\n")
-	f.t.Setenv("GIT_CONFIG_GLOBAL", config)
-	f.t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.write(f.repo, ".gitignore", "out/\n.rig/\n")
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},
 		{"add", "-A"},
-		{"-c", "commit.gpgsign=false", "commit", "-qm", "base"},
+		{"commit", "-qm", "base"},
 	} {
 		f.git(f.repo, args...)
 	}
@@ -45,9 +40,10 @@ func (f *fixture) withRemote() string {
 	return remote
 }
 
+// git runs git in dir for the test, whose own commits are not signed.
 func (f *fixture) git(dir string, args ...string) {
 	f.t.Helper()
-	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
 		f.t.Fatalf("git %v: %v %s", args, err, out)
 	}
 }

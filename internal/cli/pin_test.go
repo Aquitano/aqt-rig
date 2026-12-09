@@ -89,7 +89,7 @@ func TestStatusFollowsThePinASyncHeldForUntilThatReleaseRuns(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "other")
 	f.git(f.repo, "clone", "-q", remote, other)
 	f.write(other, "rig.yaml", "rig: \"0.7.0\"\n")
-	f.git(other, "-c", "commit.gpgsign=false", "commit", "-qam", "chore: pin aqt-rig 0.7.0")
+	f.git(other, "commit", "-qam", "chore: pin aqt-rig 0.7.0")
 	f.git(other, "push", "-q")
 	f.expect(3, "--repo", f.repo, "sync")
 	statusJSON := func() status.Status {

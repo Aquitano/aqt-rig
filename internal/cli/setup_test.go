@@ -630,10 +630,6 @@ func TestSyncRunsRigTSOrRecordsWhyItDoesNotBuild(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
 	f.expect(0, "new", dir)
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	commit := func(message string) {
 		f.git(dir, "add", "-A")
 		f.git(dir, "commit", "-qm", message)

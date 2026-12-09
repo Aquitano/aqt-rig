@@ -133,7 +133,7 @@ func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
 
 	f.git(f.repo, "checkout", "-q", "main")
 	f.setProfiles(map[string]rigtest.Profile{"main": {OS: "bsd", Use: []string{"base"}}}, nil)
-	f.git(f.repo, "-c", "commit.gpgsign=false", "commit", "-qam", "break the profiles")
+	f.git(f.repo, "commit", "-qam", "break the profiles")
 	f.expect(1, "--repo", f.repo, "sync")
 	got = h.last(t, 2)
 	body := reportOf(t, got.body)
