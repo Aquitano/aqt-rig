@@ -88,12 +88,15 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		message := fmt.Sprintf("ignored by %s and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed", d.IgnoredBy)
 		list = append(list, &config.Error{Path: d.File, Message: message})
 	}
-	// The profile "" checks .env.local alone, which needs no profile, so also a repo whose rig.ts
-	// builds no profile.
-	for _, profile := range append([]string{""}, slices.Sorted(maps.Keys(plans))...) {
+	profiles := slices.Sorted(maps.Keys(plans))
+	if len(profiles) == 0 {
+		// The profile "" checks .env.local alone, which needs no profile.
+		profiles = []string{""}
+	}
+	for _, profile := range profiles {
 		unguarded, err := values.FindUnguarded(ctx, repo, profile)
 		if err != nil {
-			return fmt.Errorf("ask git which values files it ignores: %w", err)
+			return err
 		}
 		for _, u := range unguarded {
 			list = append(list, &config.Error{Path: u.File, Message: u.Problem()})
