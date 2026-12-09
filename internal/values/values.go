@@ -51,6 +51,9 @@ type Machine struct {
 // left out of Varlock's environment, so a shell and the timer render the same.
 func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[config.Fact]string) (Machine, error) {
 	tools.Profile = plan.Profile
+	if tools.HasSchema() {
+		tools, _ = tools.Resolve(ctx)
+	}
 	used := Names(plan)
 	loaded, err := tools.Values(ctx, used)
 	if err != nil {
@@ -101,13 +104,13 @@ func (u Unguarded) Problem() string {
 // the index spells it, which on a filesystem that ignores case may differ from the profile's
 // spelling. Outside a git checkout there are none.
 func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, error) {
-	if !git.InWorkTree(ctx, repo) {
-		return nil, nil
-	}
 	files := []string{Local}
 	if profile != "" {
 		_, local := secrets.ProfileFiles(profile)
 		files = append(files, local)
+	}
+	if !anyOnDisk(repo, files) || !git.InWorkTree(ctx, repo) {
+		return nil, nil
 	}
 	listed, err := git.Repo{Dir: repo}.Unignored(ctx, files)
 	if err != nil {
@@ -118,6 +121,21 @@ func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, erro
 		found[i] = Unguarded{File: l.Path, Tracked: l.Tracked}
 	}
 	return found, nil
+}
+
+// anyOnDisk says whether any top-level entry in repo matches one of files, without regard to case,
+// so a checkout without .env.local or .env.<profile>.local avoids running git.
+func anyOnDisk(repo string, files []string) bool {
+	entries, err := stdos.ReadDir(repo)
+	if err != nil {
+		return true
+	}
+	for _, entry := range entries {
+		if slices.ContainsFunc(files, func(f string) bool { return strings.EqualFold(entry.Name(), f) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // Names are the names of .env.schema the plan's calls use.

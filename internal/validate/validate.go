@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -143,43 +144,85 @@ type declared map[string]map[string]secrets.Value
 // breaks its type. A value a machine has not set yet is no problem of the repo, and neither is one
 // a function such as exec() or a plugin's gave none here, or one made of such a value. It returns
 // the values Varlock gives each profile, which are nil when they could not be read.
+type profileValues struct {
+	loaded secrets.Values
+	err    error
+}
+
+func loadProfileValues(ctx context.Context, tools secrets.Tools, plans map[string]config.Plan, profiles []string) []profileValues {
+	results := make([]profileValues, len(profiles))
+	sequential := func(base secrets.Tools) []profileValues {
+		for i, profile := range profiles {
+			t := base
+			t.Profile = profile
+			results[i].loaded, results[i].err = t.Values(ctx, values.Names(plans[profile]))
+			if results[i].err != nil || results[i].loaded.NoSchema || results[i].loaded.Unread != nil {
+				return results[:i+1]
+			}
+		}
+		return results
+	}
+	if len(profiles) == 1 || !tools.HasSchema() {
+		return sequential(tools)
+	}
+	resolved, ok := tools.Resolve(ctx)
+	if !ok {
+		return sequential(resolved)
+	}
+	var wg sync.WaitGroup
+	for i, profile := range profiles {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			t := resolved
+			t.Profile = profile
+			results[i].loaded, results[i].err = t.Values(ctx, values.Names(plans[profile]))
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+func valueProblems(repo, profile string, items map[string]secrets.Value) config.Errors {
+	var list config.Errors
+	for _, name := range slices.Sorted(maps.Keys(items)) {
+		item := items[name]
+		if item.Problem == "" || item.Missing() {
+			continue
+		}
+		message := name + ": " + item.Problem
+		if item.Sensitive {
+			message = name + ": the value is invalid"
+		}
+		path, line, text := takenFrom(repo, profile, name)
+		machineMade := callsFunction.MatchString(text) || dependencyFailed.MatchString(item.Problem)
+		if !item.Set && machineMade && !unknownName.MatchString(item.Problem) {
+			continue
+		}
+		list = append(list, &config.Error{Path: path, Line: line, Message: message})
+	}
+	return list
+}
+
 func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map[string]config.Plan) (declared, error) {
 	profiles := slices.Sorted(maps.Keys(plans))
 	if len(profiles) == 0 {
 		profiles = []string{""}
 	}
 	byProfile := declared{}
-	for _, profile := range profiles {
-		tools.Profile = profile
-		loaded, err := tools.Values(ctx, values.Names(plans[profile]))
-		if err != nil {
-			return nil, err
+	for i, res := range loadProfileValues(ctx, tools, plans, profiles) {
+		profile := profiles[i]
+		if res.err != nil {
+			return nil, res.err
 		}
-		if loaded.NoSchema {
+		if res.loaded.NoSchema {
 			return byProfile, nil
 		}
-		if r.unread(tools, loaded.Unread) {
+		if r.unread(tools, res.loaded.Unread) {
 			return nil, nil
 		}
-		byProfile[profile] = loaded.Items
-		var list config.Errors
-		for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
-			item := loaded.Items[name]
-			if item.Problem == "" || item.Missing() {
-				continue
-			}
-			message := name + ": " + item.Problem
-			if item.Sensitive {
-				message = name + ": the value is invalid"
-			}
-			path, line, text := takenFrom(tools.Repo, profile, name)
-			machineMade := callsFunction.MatchString(text) || dependencyFailed.MatchString(item.Problem)
-			if !item.Set && machineMade && !unknownName.MatchString(item.Problem) {
-				continue
-			}
-			list = append(list, &config.Error{Path: path, Line: line, Message: message})
-		}
-		r.add(list.InRepo(tools.Repo))
+		byProfile[profile] = res.loaded.Items
+		r.add(valueProblems(tools.Repo, profile, res.loaded.Items).InRepo(tools.Repo))
 	}
 	return byProfile, nil
 }
