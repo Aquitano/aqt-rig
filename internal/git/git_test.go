@@ -334,3 +334,16 @@ func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) 
 		t.Errorf("departed = %+v; want vendor/sub/tool not in HEAD, with no rule", departed)
 	}
 }
+
+// git reads :(literal,icase).env.local as a file of that name while GIT_LITERAL_PATHSPECS is set.
+func TestUnignoredFindsAFileWhileTheEnvironmentMakesPathspecsLiteral(t *testing.T) {
+	repo := newRepo(t, "")
+	if err := os.WriteFile(filepath.Join(repo.Dir, ".ENV.local"), []byte("A=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+	found, err := repo.Unignored(context.Background(), []string{".env.local"})
+	if err != nil || len(found) != 1 || found[0].Path != ".ENV.local" || found[0].Tracked {
+		t.Errorf("Unignored = %+v, %v; want .ENV.local untracked", found, err)
+	}
+}
