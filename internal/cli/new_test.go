@@ -81,6 +81,23 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				at += next
 			}
 		}},
+		{"skill none", []string{"--skill", "none"}, func(t *testing.T, dir string) {
+			t.Helper()
+			if exists(dir, "common/agents/skills/aqt-rig/SKILL.md") {
+				t.Errorf("new --skill none wrote the skill into the repo")
+			}
+		}},
+		{"skill global", []string{"--skill", "global"}, func(t *testing.T, dir string) {
+			t.Helper()
+			if exists(dir, "common/agents/skills/aqt-rig/SKILL.md") {
+				t.Errorf("new --skill global wrote the skill into the repo")
+			}
+			for _, rel := range []string{".claude/skills/aqt-rig/SKILL.md", ".agents/skills/aqt-rig/SKILL.md"} {
+				if !exists(filepath.Dir(dir), rel) {
+					t.Errorf("new --skill global did not write ~/%s", rel)
+				}
+			}
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -188,6 +205,7 @@ func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 	f := setup(t)
 	for _, args := range [][]string{
 		{"--agents", "cursor"},
+		{"--skill", "elsewhere"},
 	} {
 		dir := filepath.Join(f.home, "config")
 		f.expect(2, append([]string{"new", dir}, args...)...)
@@ -225,6 +243,27 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 		if !strings.Contains(rig, "pre-push: true") || !strings.Contains(rig, "\nrig: \"1.2.3\"\n") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
 		}
+		if !exists(dir, "common/agents/skills/aqt-rig/SKILL.md") || exists(f.home, ".claude/skills/aqt-rig/SKILL.md") {
+			t.Errorf("the default skill choice should be local")
+		}
+	}
+}
+
+func TestNewAsksSkillChoiceAtATerminal(t *testing.T) {
+	f := setup(t)
+	var asked bool
+	t.Cleanup(cli.AnswerNewSkillWith("global", &asked))
+	f.terminal = true
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir)
+	if !asked {
+		t.Fatal("new did not open its form at a terminal")
+	}
+	if exists(dir, "common/agents/skills/aqt-rig/SKILL.md") {
+		t.Errorf("global choice should not write local skill")
+	}
+	if !exists(f.home, ".claude/skills/aqt-rig/SKILL.md") || !exists(f.home, ".agents/skills/aqt-rig/SKILL.md") {
+		t.Errorf("global choice did not install user skills")
 	}
 }
 

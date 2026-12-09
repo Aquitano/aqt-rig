@@ -12,6 +12,16 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/skills"
+	rigskill "github.com/Aquitano/aqt-rig/skills"
+)
+
+type skillInstall string
+
+const (
+	skillLocal  skillInstall = "local"
+	skillGlobal skillInstall = "global"
+	skillNone   skillInstall = "none"
 )
 
 // newOptions are everything new writes differently. The flags and the defaults fill them, and at
@@ -21,6 +31,7 @@ type newOptions struct {
 	agents   []string
 	prePush  bool
 	workflow bool
+	skill    skillInstall
 	// release is the version of this aqt-rig, which the workflow downloads; "" for a build that
 	// is no release.
 	release string
@@ -29,12 +40,13 @@ type newOptions struct {
 var agentChoices = []string{"claude", "codex", "opencode"}
 
 func defaultNewOptions(release string) newOptions {
-	return newOptions{agents: []string{"claude", "codex"}, prePush: true, release: release}
+	return newOptions{agents: []string{"claude", "codex"}, prePush: true, skill: skillLocal, release: release}
 }
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
 	agents                 []string
+	skill                  string
 	prePush, workflow, yes bool
 }
 
@@ -74,6 +86,9 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			g.result = setupResult{Repo: dir, Branch: branch}
 			p := g.printer(sys)
 			p.line(apply.OK, "new", "example config repository in "+dir+", branch "+branch)
+			if err := finishNewSkill(sys, p, o.skill); err != nil {
+				return fail(ExitFailed, err)
+			}
 			for i, line := range nextSteps(sys, g, dir) {
 				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
@@ -84,8 +99,24 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	flags.StringSliceVar(&f.agents, "agents", nil, "the coding agents that get the instructions and the shared skills, of claude, codex and opencode (default claude,codex)")
 	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
+	flags.StringVar(&f.skill, "skill", "", "where to install the aqt-rig agent skill: local, global or none (default local)")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
 	return cmd
+}
+
+func finishNewSkill(sys *System, p printer, choice skillInstall) error {
+	switch choice {
+	case skillLocal:
+		p.line(apply.OK, "skill", fmt.Sprintf("%s/%s: installed (%s)", config.DefaultSkillSource, rigskill.Name, skills.VersionTag(sys.Version)))
+	case skillGlobal:
+		results, err := skills.InstallGlobal(sys.Home, sys.Version)
+		printSkillResults(p, results)
+		if err != nil {
+			return err
+		}
+	case skillNone:
+	}
+	return nil
 }
 
 // options checks the flags and turns them into the options, with the defaults for the rest.
@@ -102,6 +133,9 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 		}
 	}
 	o.prePush, o.workflow = f.prePush, f.workflow
+	if err := choose(&o.skill, f.skill, skillLocal, skillGlobal, skillNone); err != nil {
+		return o, fmt.Errorf("--skill: %w", err)
+	}
 	if o.workflow && o.release == "" {
 		return o, errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")
 	}

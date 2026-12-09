@@ -15,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
 // writeExample builds the example repository in a new folder next to dir and moves it into
@@ -81,6 +82,11 @@ func (o newOptions) adjust(build string) error {
 	}
 	if o.release != "" {
 		if err := appendTo(filepath.Join(build, "rig.yaml"), `rig: "`+o.release+`"`+"\n"); err != nil {
+			return err
+		}
+	}
+	if o.skill == skillLocal {
+		if _, err := skills.InstallLocal(build, config.DefaultSkillSource, o.release); err != nil {
 			return err
 		}
 	}

@@ -70,6 +70,8 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | `aqt-rig profiles` | Lists the profiles `rig.ts` declares and the default for each OS. |
 | `aqt-rig pin [<version>] [--dry-run]` | Writes the aqt-rig release every machine applies the repo with into `rig.yaml`, after checking that GitHub has that release. A machine on another release holds its sync and apply until it has the pinned one. |
 | `aqt-rig eject <module>` | Copies a module of aqt-rig's library, such as `agents`, into `lib/` of the repo and points the repo's imports at the copy. |
+| `aqt-rig skill install [--global \| --local]` | Writes the embedded aqt-rig agent skill globally (`~/.claude/skills` and `~/.agents/skills`) or into the config repo's shared skills folder. |
+| `aqt-rig skill print` | Writes the embedded aqt-rig agent skill to standard output. |
 
 Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 
@@ -77,12 +79,13 @@ aqt-rig reads every value through [Varlock](https://varlock.dev). Secrets come f
 
 ## Setup with a coding agent
 
+Install the embedded agent skill globally with `aqt-rig skill install --global`, or into your config repository with `aqt-rig skill install --local` (`aqt-rig new` does the local install by default). An agent can also read the skill without installing by running `aqt-rig skill print`.
+
 Paste this prompt into Claude Code, Codex, or another coding agent:
 
 ```text
-Read skills/aqt-rig/SKILL.md from github.com/Aquitano/aqt-rig and run
-`aqt-rig status --json`. If this machine is not set up yet, read
-docs/spec.md and examples/config-repo, then help me build a config
+Run `aqt-rig skill print` if the aqt-rig skill is not installed yet, then run
+`aqt-rig status --json`. If this machine is not set up yet, help me build a config
 repository and run `aqt-rig apply --dry-run` before changing anything.
 If a sync stopped, follow the skill to inspect the reason and resolve any
 conflict without rebasing or force-pushing.

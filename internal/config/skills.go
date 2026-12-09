@@ -194,11 +194,16 @@ func checkSource(repo string, rig Rig, linked bool, list *Errors) {
 	if !linked && rig.skillSourceLine == 0 {
 		return
 	}
-	isCommitFolder := slices.ContainsFunc(rig.Sync.Commit, func(c string) bool { return rig.SkillSource == strings.TrimSuffix(path.Clean(c), "/") })
-	if !isCommitFolder {
+	if !rig.SkillSourceIsCommitFolder() {
 		at := problems{path: filepath.Join(repo, rigFile), prefix: "skills: ", list: list}
 		at.at(rig.skillSourceLine, "source: %s is not one of the sync.commit folders (%s), where sync looks for skills", rig.SkillSource, strings.Join(rig.Sync.Commit, ", "))
 	}
+}
+
+// SkillSourceIsCommitFolder says whether skills.source is one of the sync.commit folders, where
+// sync looks for skills.
+func (r Rig) SkillSourceIsCommitFolder() bool {
+	return slices.ContainsFunc(r.Sync.Commit, func(c string) bool { return r.SkillSource == strings.TrimSuffix(path.Clean(c), "/") })
 }
 
 // overlappingAgents reports two skills folders of a profile that are the same or one inside the
