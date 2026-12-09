@@ -38,6 +38,7 @@ func (m *machine) withSchema() {
 }
 
 func TestASensitiveValueRendersAndIsMarkedSensitive(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
@@ -52,6 +53,7 @@ func TestASensitiveValueRendersAndIsMarkedSensitive(t *testing.T) {
 }
 
 func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "")
@@ -74,6 +76,7 @@ func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 // The example repo guards a file with a condition on an optional value. A machine that leaves
 // it unset is never asked for it, at a terminal either.
 func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.write(".env.schema", "# ---\n\n# @sensitive=false @optional @type=enum(ssh, gpg)\nGIT_SIGNING_FORMAT=\n")
 	m.write(values.Local, "")
@@ -90,6 +93,7 @@ func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
 }
 
 func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL").Or("nobody"), "\n"))
@@ -114,6 +118,7 @@ func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 
 // Varlock loads once, before the first call, so a Varlock a step installs serves the next run.
 func TestVarlockThatAStepInstallsServesTheNextRun(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.setModule(rigtest.Module{
@@ -164,6 +169,7 @@ func (p *transcript) Confirm(_ context.Context, question string) (bool, error) {
 }
 
 func TestATerminalAsksForTheMissingValuesBeforeWhatIsInTheWay(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "")
@@ -189,6 +195,7 @@ func TestATerminalAsksForTheMissingValuesBeforeWhatIsInTheWay(t *testing.T) {
 const onlyInContent = "env.NPM_AUTH_TOKEN is sensitive, so it may go only into a file's content"
 
 func TestAConditionThatReadsASensitiveValueFailsTheCall(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
@@ -205,6 +212,7 @@ func TestAConditionThatReadsASensitiveValueFailsTheCall(t *testing.T) {
 // A step's environment shows in the process list, so a step whose env takes a sensitive value
 // fails before its check runs, and shows nothing of the value.
 func TestAStepWhoseEnvTakesASensitiveValueFailsBeforeItRuns(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=fake-token\n")
@@ -219,6 +227,7 @@ func TestAStepWhoseEnvTakesASensitiveValueFailsBeforeItRuns(t *testing.T) {
 }
 
 func TestAConditionThatReadsASensitiveFallbackFailsTheCall(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.write(secrets.Schema, schema+"# @optional @sensitive=false\nOPTIONAL=\n")
@@ -234,6 +243,7 @@ func TestAConditionThatReadsASensitiveFallbackFailsTheCall(t *testing.T) {
 }
 
 func TestWithoutASchemaAFallbackIsNoValue(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL").Or("nobody"), "\n"))
 	report := m.apply(apply.Options{})
