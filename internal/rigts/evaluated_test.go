@@ -10,6 +10,7 @@ import (
 
 // A save while rig.ts runs must not give the old result the new file's hash.
 func TestAFileSavedWhileRigTSRanFailsTheBuild(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "rig.ts"), []byte("saved after the run\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -23,6 +24,7 @@ func TestAFileSavedWhileRigTSRanFailsTheBuild(t *testing.T) {
 }
 
 func TestAPathOfThisMachineEndsAtAPathBoundary(t *testing.T) {
+	t.Parallel()
 	for value, leaks := range map[string]bool{
 		"/tmp/rig":                    true,
 		"/tmp/rig/base":               true,
@@ -42,6 +44,7 @@ func TestAPathOfThisMachineEndsAtAPathBoundary(t *testing.T) {
 
 // A home folder of /, as a container may have, holds no path of this machine.
 func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
+	t.Parallel()
 	evaluated, _ := json.Marshal(map[string]string{"URL": "https://example.com/"})
 	if got := machinePath(evaluated, "/tmp/rig", "/"); got != "" {
 		t.Errorf("a path of this machine = %q", got)
@@ -51,6 +54,7 @@ func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
 // The skill names the types allow are those of skills.source in rig.yaml, where the linker
 // looks, and no other folder's.
 func TestSkillNameComesFromTheSkillSource(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	for name, text := range map[string]string{
 		"rig.yaml":                          "sync: {commit: [shared, other]}\nskills: {source: shared}\n",

@@ -89,6 +89,7 @@ func indented(t *testing.T, built config.Built) string {
 }
 
 func TestBuildGivesAPlanThatLoads(t *testing.T) {
+	t.Parallel()
 	root, printed, _, err := build(t, `console.log("hello from rig.ts");`, "")
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +108,7 @@ func TestBuildGivesAPlanThatLoads(t *testing.T) {
 }
 
 func TestBuildRefuses(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, body, leak, want string
 		extra                  []string
@@ -216,6 +218,7 @@ const x = plugin({ name: "x", profile(m) { kept = m; }, step() { kept.link("~/.l
 		{name: "a file URL of this machine", leak: `import.meta.url`, want: "a path of this machine"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			_, _, _, err := build(t, c.body, c.leak, c.extra...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Build = %v, want an error with %q", err, c.want)
@@ -259,6 +262,7 @@ export default rig({
 `
 
 func TestAPluginAddsCallsToAProfile(t *testing.T) {
+	t.Parallel()
 	root, _, _, err := build(t, "", "", "rig.ts", strings.ReplaceAll(checkedRig, "BANNED", `"wget"`))
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +283,7 @@ func TestAPluginAddsCallsToAProfile(t *testing.T) {
 
 // The plugin that checks is listed before the one that adds the step it refuses.
 func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
+	t.Parallel()
 	for banned, want := range map[string]string{
 		"curl": "rig.ts:13: profile lin: plugin no-curl: step fetch: runs curl on linux",
 		"lin":  "rig.ts:21: profile lin: plugin tools: has no tools",
@@ -295,6 +300,7 @@ func TestAPluginsProblemStopsThePlanOnItsLine(t *testing.T) {
 
 // A hook reads and reports; what it changes in the objects a profile and rig() took does not reach the plan.
 func TestAHookCannotChangeTheSkillsOrTheDefaults(t *testing.T) {
+	t.Parallel()
 	root, _, _, err := build(t, "", "", "rig.ts", `import { plugin, profile, rig } from "aqt-rig";
 const skills: { exclude: string[] } = { exclude: [] };
 const defaults: { linux?: "lin" } = {};
@@ -318,6 +324,7 @@ export default rig({ plugins: [x], profiles: { lin }, default: defaults });
 
 // The call spells its target another way than apply writes it.
 func TestAHookGetsATargetAsApplyWritesIt(t *testing.T) {
+	t.Parallel()
 	root, _, _, err := build(t, "", "", "rig.ts", pluginRig(`const x = plugin({
   name: "x",
   profile(m) { m.text("~/./.note", "x"); },
@@ -334,6 +341,7 @@ func TestAHookGetsATargetAsApplyWritesIt(t *testing.T) {
 // The engine has one locale and reads local time as UTC, so the plan holds the same value on every
 // machine.
 func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, leak, want string }{
 		{"the time zone", `new Date(0).getTimezoneOffset()`, "0"},
 		{"a date as text", `new Date(0).toString()`, "Thu Jan 01 1970 00:00:00 GMT+0000 (UTC)"},
@@ -348,6 +356,7 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 		{"a computed import", `(await import("./base/" + ["da", "ta"].join("") + ".ts")).value`, "data"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			_, _, built, err := build(t, "", c.leak, "base/data.ts", "export const value = \"data\";\n",
 				"package.json", `{"type": "commonjs"}`, "base/esm.js", "export const value = \"esm\";\n")
 			if err != nil {
@@ -362,6 +371,7 @@ func TestBuildPinsTheLocaleAndTheTimeZone(t *testing.T) {
 
 // rig.ts has the globals of the language and console, and nothing of Node or the web.
 func TestRigTSHasOnlyTheGlobalsOfTheLanguage(t *testing.T) {
+	t.Parallel()
 	_, _, built, err := build(t, "", `[...Object.getOwnPropertyNames(globalThis), ...Object.getOwnPropertySymbols(globalThis).map(String)].sort().join(",")`)
 	if err != nil {
 		t.Fatal(err)
@@ -379,6 +389,7 @@ func TestRigTSHasOnlyTheGlobalsOfTheLanguage(t *testing.T) {
 // A deadline shorter than Timeout stops rig.ts, and the message names the time it had left, which
 // writing the repo first cuts below the caller's second.
 func TestBuildSaysWhenTheCallersDeadlineStoppedIt(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_, _, _, err := buildWithin(ctx, t, `while (true) {}`, "")
@@ -391,6 +402,7 @@ func TestBuildSaysWhenTheCallersDeadlineStoppedIt(t *testing.T) {
 // A rig.ts may catch the failed import of a file that does not parse, throws, or imports a file
 // that is missing or throws, and then build.
 func TestBuildKeepsAnImportRigTSCaught(t *testing.T) {
+	t.Parallel()
 	for _, broken := range []string{
 		"export const = ;\n",
 		"throw new Error(\"no\");\nexport const value = 1;\n",
@@ -407,6 +419,7 @@ func TestBuildKeepsAnImportRigTSCaught(t *testing.T) {
 
 // eval and Function read no source map, which a comment could name anywhere on the machine.
 func TestEvalReadsNoSourceMap(t *testing.T) {
+	t.Parallel()
 	leak := `(() => { try { eval("throw new Error('x')\n//# sourceMappingURL=" + import.meta.url.replace(/[^/]*$/, "../outside.map")); } ` +
 		`catch (e) { return String((e as Error).stack).includes("mapped.ts"); } })()`
 	_, _, built, err := build(t, "", leak, "../outside.map", `{"version":3,"sources":["mapped.ts"],"names":[],"mappings":"AAAA"}`)
@@ -420,6 +433,7 @@ func TestEvalReadsNoSourceMap(t *testing.T) {
 
 // No message names the home folder, which a report would send to the hub; it reads as ~/.
 func TestNoMessageNamesTheHomeFolder(t *testing.T) {
+	t.Parallel()
 	root, _, _, err := build(t, `import "../outside.ts";`, "")
 	home := filepath.Dir(root)
 	if err == nil || !strings.Contains(err.Error(), "not ~/outside.ts") || strings.Contains(err.Error(), home) {
@@ -430,11 +444,13 @@ func TestNoMessageNamesTheHomeFolder(t *testing.T) {
 // A rig.ts that allocates without end ends its own process, also inside one builtin, and aqt-rig
 // reports it. Which of the two readings passes first depends on when the collector runs.
 func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{
 		"a loop":           `const kept: Uint8Array[] = []; while (true) kept.push(new Uint8Array(4 << 20));`,
 		"inside a builtin": `new Float64Array(90 << 20).fill(1);`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			_, _, _, err := build(t, body, "")
 			if err == nil || !strings.Contains(err.Error(), "rig.ts used more than 512 MiB of memory") && !strings.Contains(err.Error(), "rig.ts made the heap pass 640 MiB") {
 				t.Errorf("Build = %v", err)
@@ -444,6 +460,7 @@ func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
 }
 
 func TestBuildShowsTheReasonAfterTooMuchOutput(t *testing.T) {
+	t.Parallel()
 	_, _, _, err := build(t, `for (let i = 0; i < 2048; i++) console.log("x".repeat(1023)); throw new Error("after the output");`, "")
 	if err == nil {
 		t.Fatal("Build succeeded")
@@ -457,11 +474,13 @@ func TestBuildShowsTheReasonAfterTooMuchOutput(t *testing.T) {
 // What rig.ts evaluates to and why it failed are bounded, so a rig.ts that runs away cannot
 // fill aqt-rig's memory.
 func TestBuildBoundsWhatRigTSSendsBack(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ body, leak, want string }{
 		"a result": {leak: fmt.Sprintf(`"x".repeat(%d)`, rigts.ResultLimit+1), want: "rig.ts evaluated to more than 16 MiB"},
 		"an error": {body: `throw new Error("x".repeat(3 << 20));`, want: "bytes more than the 2048 KiB shown"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			_, _, _, err := build(t, c.body, c.leak)
 			if err == nil || !strings.Contains(err.Error(), c.want) || len(err.Error()) > 2*rigts.PrintLimit+4096 {
 				text := fmt.Sprint(err)
@@ -472,6 +491,7 @@ func TestBuildBoundsWhatRigTSSendsBack(t *testing.T) {
 }
 
 func TestBuildKeepsAProfileNamedLikeAPrototype(t *testing.T) {
+	t.Parallel()
 	_, _, built, err := build(t, "", "", "rig.ts", "import { profile, rig } from \"aqt-rig\";\nimport { base } from \"./base/rig.ts\";\n"+
 		"export default rig({ profiles: { [\"__proto__\"]: profile(\"linux\", (m) => base(m)) } });\n")
 	if err != nil {
@@ -485,6 +505,7 @@ func TestBuildKeepsAProfileNamedLikeAPrototype(t *testing.T) {
 // A file rig.ts tried to import and did not find is an input too, so an unattended run holds back
 // while HEAD holds it and the disk does not.
 func TestAMissingFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	t.Parallel()
 	_, _, built, err := build(t, `try { await import("./base/optional.ts"); } catch {}`, "")
 	if err != nil {
 		t.Fatal(err)
@@ -496,6 +517,7 @@ func TestAMissingFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
 
 // A file a caught import did not find because a folder on its way is a file is an input too.
 func TestAFileUnderAFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
+	t.Parallel()
 	_, _, built, err := build(t, `try { await import("./opt/optional.ts"); } catch {}`, "", "opt", "a file\n")
 	if err != nil {
 		t.Fatal(err)
@@ -507,6 +529,7 @@ func TestAFileUnderAFileACaughtImportTriedIsAmongTheFilesLoaded(t *testing.T) {
 
 // A link that points nowhere, before and after the build, is the same "not there" both times.
 func TestACaughtImportOfADanglingLinkBuilds(t *testing.T) {
+	t.Parallel()
 	_, _, built, err := build(t, `try { await import("./optional.ts"); } catch {}`, "", "->optional.ts", "nowhere.ts")
 	if err != nil {
 		t.Fatal(err)
@@ -519,6 +542,7 @@ func TestACaughtImportOfADanglingLinkBuilds(t *testing.T) {
 // A file rig.ts reads only through a computed import is among the files it loaded, so an
 // unattended run holds back while it has uncommitted changes.
 func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
+	t.Parallel()
 	_, _, built, err := build(t, `await import("./base/" + "data.ts");`, "", "base/data.ts", "export {};\n")
 	if err != nil {
 		t.Fatal(err)
@@ -529,6 +553,7 @@ func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
 }
 
 func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "repo")
 	outside := filepath.Join(parent, "outside")
@@ -580,6 +605,7 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 // helper, the library or the types Varlock writes that weakens an error, or a type error in the
 // library, fails tsc.
 func TestTypeScriptReportsEachMistake(t *testing.T) {
+	t.Parallel()
 	tsc(t, "mistakes", func(dir string) rigts.ValueTypes {
 		types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: dir, Getenv: os.Getenv, Environ: os.Environ()})
 		if types.Loose != nil {
@@ -594,6 +620,7 @@ func TestTypeScriptReportsEachMistake(t *testing.T) {
 
 // Without Varlock, the helper is still written, and allows every name as public text.
 func TestWithoutVarlockTheHelperAllowsEveryName(t *testing.T) {
+	t.Parallel()
 	tsc(t, "loose", func(dir string) rigts.ValueTypes {
 		types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: dir, Getenv: func(string) string { return "" }})
 		if !errors.Is(types.Loose, command.ErrNotFound) {
@@ -604,6 +631,7 @@ func TestWithoutVarlockTheHelperAllowsEveryName(t *testing.T) {
 }
 
 func TestBuildRefusesAnImportThroughALink(t *testing.T) {
+	t.Parallel()
 	_, _, _, err := build(t, `import "./base/linked.ts";`, "", "base/real.ts", "export {};\n", "->base/linked.ts", "real.ts")
 	if err == nil || !strings.Contains(err.Error(), "may not import through a link") {
 		t.Errorf("Build = %v", err)
@@ -612,6 +640,7 @@ func TestBuildRefusesAnImportThroughALink(t *testing.T) {
 
 // A backslash in a command reaches the shell as the owner wrote it, not as JavaScript reads it.
 func TestACommandKeepsItsTextByteForByte(t *testing.T) {
+	t.Parallel()
 	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"${\"$\"}HOME/list\"\\n`, run: pwsh`Write-Output \"a\\tb\"` });\n}) } });\n")
 	if err != nil {
 		t.Fatal(err)
@@ -628,6 +657,7 @@ func TestACommandKeepsItsTextByteForByte(t *testing.T) {
 
 // The two escapes TypeScript needs in a template, \${ and \`, reach the shell without their backslash.
 func TestACommandLosesOnlyTheBackslashesTypeScriptNeeds(t *testing.T) {
+	t.Parallel()
 	root, _, _, err := build(t, "", "", "rig.ts", "import { profile, pwsh, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { win: profile(\"windows\", (m) => {\n  m.step(\"s\", { check: shell`grep -q '\\.json$' \"\\${VALUE}\" \\`true\\``, run: pwsh`Write-Output \"a\\`tb \\${env:VALUE} \\.\"` });\n}) } });\n")
 	if err != nil {
 		t.Fatal(err)
