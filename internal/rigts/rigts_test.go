@@ -431,8 +431,8 @@ func TestNoMessageNamesTheHomeFolder(t *testing.T) {
 // reports it. Which of the two readings passes first depends on when the collector runs.
 func TestBuildStopsARigTSThatAllocatesWithoutEnd(t *testing.T) {
 	for name, body := range map[string]string{
-		"a loop":           `const kept: string[] = []; while (true) kept.push("x".repeat(4096) + kept.length);`,
-		"inside a builtin": `new Array(2 ** 30).fill(0);`,
+		"a loop":           `const kept: Uint8Array[] = []; while (true) kept.push(new Uint8Array(4 << 20));`,
+		"inside a builtin": `new Float64Array(90 << 20).fill(1);`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, _, err := build(t, body, "")
