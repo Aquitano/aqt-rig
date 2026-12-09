@@ -1,7 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first.
 import { env, exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
-import { agents } from "aqt-rig/agents";
+import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 
 declare const any: Machine;
@@ -109,8 +109,8 @@ export function steps() {
   lin.step("tools", { check: onPath("x"), run: shell`true`, undo: pwsh`exit 0` });
 }
 
-export function knownFiles() {
-  // @ts-expect-error a repo's own type for a path wins over the one aqt-rig knows
+export function ownFiles() {
+  // @ts-expect-error a repo's own type for a path is checked
   any.toml("~/.codex/config.toml", { model: "gpt" });
 }
 
@@ -188,8 +188,6 @@ export function fine() {
   any.ini("~/.npmrc", { "//registry.npmjs.org/:_authToken": env.NPM_AUTH_TOKEN, "@scope:registry": "https://r.example", sec: { k: 1 } });
   any.gitconfig("~/.gitconfig", { user: { email: env.GIT_EMAIL }, gpg: { format: "ssh", ssh: { allowedSignersFile: "~/.ssh/a" } }, credential: { helper: ["", "gh"] } });
   any.link("~/.editorconfig", "base/editorconfig", { sync: true });
-  any.json("~/.claude/settings.json", { includeGitInstructions: lin.wsl, cleanupPeriodDays: env.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: env.NPM_AUTH_TOKEN, env: { TOKEN: env.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } });
-  any.json("~/.claude/settings.json", { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" });
   any.toml("~/.codex/config.toml", { model: 5 });
   any.json("~/.x.json", { retries: env.NPM_RETRIES, strict: env.NPM_STRICT });
   any.toml("~/.x.toml", { retries: env.NPM_RETRIES, strict: [env.NPM_STRICT] });
@@ -202,7 +200,6 @@ export function fine() {
   any.ini("~/.npmrc", { a: undefined, sec: { k: undefined } });
   any.json("~/.x.json", { a: undefined, b: { c: undefined } });
   any.toml("~/.x.toml", { a: undefined, t: { b: undefined } });
-  any.json("~/.claude/settings.json", { model: undefined });
 }
 
 export function agentOptions() {
@@ -215,4 +212,13 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } } });
+  const annotated: AgentsOptions = { instructions: "base/editorconfig", for: { opencode: { format: "v1" }, claude: { settings: { model: "opus" } } } };
+  agents(any, annotated);
+  // @ts-expect-error an annotation names an agent aqt-rig does not ship in its type argument
+  const unnamed: AgentsOptions = { instructions: "base/editorconfig", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md" } } };
+  const named: AgentsOptions<"cursor"> = { instructions: "base/editorconfig", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md" } } };
+  agents(any, named);
+  // An agent's settings suggest the keys of its app's schema and refuse none: a key the schema does not list, or another value, passes.
+  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { model: "opus", advisorModel: undefined, includeGitInstructions: lin.wsl, cleanupPeriodDays: env.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: env.NPM_AUTH_TOKEN, env: { TOKEN: env.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } } } } });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" } }, codex: { settings: { model: 5, sandbox_mode: "an option the app added" } } } });
 }

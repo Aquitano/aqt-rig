@@ -165,14 +165,14 @@ func TestBuildWritesTheLibraryForAnEditorAndRemovesWhatItNoLongerHas(t *testing.
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(index)
-	if err != nil || !strings.HasPrefix(string(data), "// Written by aqt-rig 1.2.3 from the library built into it") || !strings.Contains(string(data), "export function agents(") {
+	if err != nil || !strings.HasPrefix(string(data), "// Written by aqt-rig 1.2.3 from the library built into it") || !strings.Contains(string(data), "export function agents<") {
 		t.Fatalf("%s: %v\n%s", index, err, data)
 	}
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(index, old, old); err != nil {
 		t.Fatal(err)
 	}
-	write(t, root, ".rig/lib/agents/adapters/gone.ts", strings.Replace(string(data), "export function agents(", "export function gone(", 1))
+	write(t, root, ".rig/lib/agents/adapters/gone.ts", strings.Replace(string(data), "export function agents<", "export function gone<", 1))
 	write(t, root, ".rig/lib/agents/mine.ts", "export const mine = 1;\n")
 	if err := rigts.WriteLib(root, "1.2.3"); err != nil {
 		t.Fatal(err)

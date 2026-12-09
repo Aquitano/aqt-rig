@@ -26,11 +26,6 @@ var helper string
 //go:embed status.ts
 var statusType string
 
-// knownFiles types the files aqt-rig knows, such as ~/.claude/settings.json.
-//
-//go:embed files.ts
-var knownFiles string
-
 // HelperFile is the module rig.ts and its modules import rig() and module() from.
 const HelperFile = ".rig/aqt-rig.ts"
 
@@ -68,9 +63,9 @@ func insideRepo(repo, dir string) error {
 	return nil
 }
 
-// served is the module the build serves for "aqt-rig": the helper, the types of the status and of
-// the files aqt-rig knows. What Helper adds for the repo is types only, which the build removes.
-var served = helper + statusType + knownFiles
+// served is the module the build serves for "aqt-rig": the helper and the types of the status.
+// What Helper adds for the repo is types only, which the build removes.
+var served = helper + statusType
 
 // Helper is the text of .rig/aqt-rig.ts for the repo: the helper, and the types written from the
 // repo: those of its values, RepoPath from its files, SkillName from its skills.

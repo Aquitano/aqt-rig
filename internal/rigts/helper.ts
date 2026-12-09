@@ -100,7 +100,7 @@ export type Doc<T> = T extends string | number | boolean
         : never;
 
 /**
- * The type of a JSON file by its path. A repo adds its own, which wins over the one aqt-rig knows:
+ * The type of a JSON file by its path. A repo adds its own:
  * declare module "aqt-rig" { interface JsonFiles { "~/.config/app/settings.json": AppSettings } }
  */
 export interface JsonFiles {}
@@ -125,7 +125,7 @@ export type GitConfigDoc = {
   readonly [section: string]: { readonly [name: string]: GitVariable | undefined | { readonly [name: string]: GitVariable | undefined } } | undefined;
 };
 
-type FileDoc<P, Own, Known, Rest> = P extends keyof Own ? Doc<Own[P]> : P extends keyof Known ? Doc<Known[P]> : Rest;
+type FileDoc<P, Own, Rest> = P extends keyof Own ? Doc<Own[P]> : Rest;
 
 /** A link whose source sync commits by itself when it changes. */
 export interface LinkOptions {
@@ -149,9 +149,9 @@ interface Common<O extends OS> {
   /** Links each shared skill into `dir`, one link per skill, and leaves every other entry of `dir` alone. */
   skills(dir: HomePath, options?: SkillsOptions): void;
   /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
-  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, KnownJsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
+  json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
-  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, KnownTomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
+  toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
   /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
   ini(target: HomePath, doc: IniDoc): void;
   /** Writes a whole git config file from these variables. aqt-rig owns the file, as with m.text; include it from a hand-written one. */

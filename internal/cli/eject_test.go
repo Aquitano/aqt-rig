@@ -21,7 +21,7 @@ func TestEjectCopiesTheModuleAndPointsTheImportsAtIt(t *testing.T) {
 		t.Errorf("modules/agents.ts still imports the built-in module:\n%s", module)
 	}
 	index := filepath.Join(f.repo, "lib", "agents", "index.ts")
-	if copied := mustRead(t, index); !strings.HasPrefix(copied, "// Copied from aqt-rig 1.2.3, module agents ") || !strings.Contains(copied, "export function agents(") {
+	if copied := mustRead(t, index); !strings.HasPrefix(copied, "// Copied from aqt-rig 1.2.3, module agents ") || !strings.Contains(copied, "export function agents<") {
 		t.Errorf("lib/agents/index.ts:\n%s", copied)
 	}
 	f.expect(0, "--repo", f.repo, "validate")
