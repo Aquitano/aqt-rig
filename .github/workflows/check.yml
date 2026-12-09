@@ -24,10 +24,23 @@ jobs:
           version: v2.15.0
 
   test:
+    name: test (${{ matrix.os }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04
+          - os: macos-latest
+          # Windows starts processes several times slower, so its tests run as three jobs.
+          - os: windows-latest
+            shard: sync
+            packages: ./internal/sync
+          - os: windows-latest
+            shard: cli
+            packages: ./internal/cli
+          - os: windows-latest
+            shard: rest
+            packages: $(go list ./... | grep -v -e '/internal/sync$' -e '/internal/cli$')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -40,7 +53,10 @@ jobs:
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           install_args: github:dmno-dev/varlock node npm:typescript
-      - run: go test ./...
+      - run: |
+          packages=${{ matrix.packages || './...' }}
+          go test $packages
+        shell: bash
         env:
           AQT_RIG_TEST_NODE: "1"
           AQT_RIG_TEST_TSC: "1"
@@ -56,6 +72,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      # Its own key: the lint and test jobs save the shared setup-go cache first, without the cross-compiled packages.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: release-go-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: release-go-
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.3
