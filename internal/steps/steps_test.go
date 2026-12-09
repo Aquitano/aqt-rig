@@ -228,4 +228,10 @@ func TestStepsSeeTheRepoAndTheToolPath(t *testing.T) {
 	if _, found := command.Find("aqt-rig-test-tool", os.Getenv("PATH"), os.Getenv); found {
 		t.Error("the tool was found without the tool path")
 	}
+	if passed, err := r.Check(context.Background(), steps.Action{Kind: config.OnPath, Arg: "aqt-rig-test-tool"}); !passed || err != nil {
+		t.Errorf("onPath on the tool path: passed %v, %v", passed, err)
+	}
+	if result := run(r, steps.Step{Name: "present-on-path", Check: steps.Action{Kind: config.OnPath, Arg: "aqt-rig-test-tool"}, Run: sh("exit 1")}, false); result.Outcome != steps.Present {
+		t.Errorf("onPath step with tool on the tool path: %+v", result)
+	}
 }

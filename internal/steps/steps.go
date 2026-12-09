@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -134,7 +133,10 @@ func (r Runner) Check(ctx context.Context, check Action) (bool, error) {
 		}
 		return check.Kind == config.Exists || info.Mode()&fs.ModeSymlink != 0, nil
 	case config.OnPath:
-		check = Action{Kind: config.Shell, Arg: "command -v " + quote(check.Arg)}
+		if err := ctx.Err(); err != nil {
+			return false, fmt.Errorf("the check did not run to its end: %w", err)
+		}
+		return r.onPath(check.Arg), nil
 	case config.Shell, config.Pwsh:
 	case config.Unchanged, config.Script, config.Installer:
 		return false, fmt.Errorf("a %s check cannot tell whether what a step installed is gone", check.Kind)
@@ -162,11 +164,10 @@ func (r Runner) check(ctx context.Context, step Step) (passed bool, why, hash st
 		_, err := os.Lstat(config.ExpandHome(c.Arg, r.Home))
 		return err == nil, c.Arg + " does not exist", "", nil
 	case config.OnPath:
-		_, err := r.command(ctx, r.Limits.Check, Action{Kind: config.Shell, Arg: "command -v " + quote(c.Arg)}, io.Discard, io.Discard)
-		if errors.Is(err, context.DeadlineExceeded) {
+		if err := ctx.Err(); err != nil {
 			return false, "", "", err
 		}
-		return err == nil, c.Arg + " is not on the tool path", "", nil
+		return r.onPath(c.Arg), c.Arg + " is not on the tool path", "", nil
 	case config.Unchanged:
 		hash, err := Hash(filepath.Join(r.Repo, filepath.FromSlash(c.Arg)))
 		if err != nil {
@@ -352,15 +353,31 @@ func Bash() (string, error) {
 	return exec.LookPath("bash")
 }
 
-var safe = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
-
-// quote quotes a word for the shell as Python's shlex.quote does.
-func quote(word string) string {
-	if word == "" {
-		return "''"
+// onPath says whether name is an executable on the extended tool path, or at the path it gives.
+func (r Runner) onPath(name string) bool {
+	if name == "" {
+		return false
 	}
-	if safe.MatchString(word) {
-		return word
+	getenv := r.Getenv
+	if getenv == nil {
+		getenv = func(string) string { return "" }
 	}
-	return "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'"
+	if strings.ContainsAny(name, `/\`) {
+		path := filepath.FromSlash(name)
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(r.Repo, path)
+		}
+		exts := []string{""}
+		if runtime.GOOS == "windows" {
+			exts = append(exts, strings.Split(strings.ToLower(getenv("PATHEXT")), ";")...)
+		}
+		for _, ext := range exts {
+			if info, err := os.Stat(path + ext); err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) {
+				return true
+			}
+		}
+		return false
+	}
+	_, found := command.Find(name, command.ToolPath(r.Home, getenv), getenv)
+	return found
 }
