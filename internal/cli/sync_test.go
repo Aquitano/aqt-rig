@@ -49,6 +49,7 @@ func (f *fixture) git(dir string, args ...string) {
 }
 
 func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.withRemote()
 	repo := []string{"--repo", f.repo}
@@ -122,6 +123,7 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 }
 
 func TestALocalOnlyRepoSyncsOKAndStatusDoesNotWarn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.committed()
 	repo := []string{"--repo", f.repo}
@@ -152,6 +154,7 @@ func TestALocalOnlyRepoSyncsOKAndStatusDoesNotWarn(t *testing.T) {
 }
 
 func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.withRemote()
 	f.machine = newFakeMachine()
@@ -194,6 +197,7 @@ func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 // do not load, as with a rig.ts that does not build, stop only the apply, which is the error the
 // run ends with.
 func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if err := os.RemoveAll(f.repo); err != nil {
 		t.Fatal(err)
@@ -210,6 +214,7 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 // A file a call marks with sync: true that waits for its quiet period is counted as such, not as
 // a file of an own skill.
 func TestStatusNamesAMarkedFileThatWaitsForItsQuietPeriod(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "base/zshrc", "alias a=b\n")
 	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
@@ -228,6 +233,7 @@ export function base(m: Machine) {
 }
 
 func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
 	f.withRemote()
@@ -253,6 +259,7 @@ func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
 }
 
 func TestATimersSyncThatStopsBeforeItReadsThePinUpgradesNothing(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
 	if err := os.RemoveAll(f.withRemote()); err != nil {

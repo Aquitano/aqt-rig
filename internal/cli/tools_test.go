@@ -129,6 +129,7 @@ func greetingRepo(t *testing.T) *fixture {
 }
 
 func TestInitDownloadsVarlockIntoTheStateFolder(t *testing.T) {
+	t.Parallel()
 	f := greetingRepo(t)
 	helper := "VarlockEnclave.app/Contents/MacOS/varlock-local-encrypt"
 	f.configure = serveVarlock(f, http.StatusOK, "", "./"+helper)
@@ -155,6 +156,7 @@ func skipWithInstalledVarlock(f *fixture) {
 }
 
 func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
+	t.Parallel()
 	f := greetingRepo(t)
 	f.configure = serveVarlock(f, http.StatusOK, "")
 	skipWithInstalledVarlock(f)
@@ -171,6 +173,7 @@ func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
 }
 
 func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "this machine has every tool the repo needs") {
 		t.Errorf("tools did not say that nothing is missing:\n%s", out)
@@ -179,6 +182,7 @@ func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
 
 // never names what is missing and fails, so a script can tell that the tools are not there.
 func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
+	t.Parallel()
 	f := greetingRepo(t)
 	f.configure = serveVarlock(f, http.StatusOK, "")
 	skipWithInstalledVarlock(f)
@@ -191,6 +195,7 @@ func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
 // A checkout whose commit git cannot read may have extensions, so tools fails instead of saying
 // nothing is missing. Each case returns the config folder tools runs on.
 func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
+	t.Parallel()
 	for name, breakIt := range map[string]func(*fixture) string{
 		"the branch's commit is missing": func(f *fixture) string {
 			commit := gitOutput(f, f.repo, "rev-parse", "HEAD")
@@ -213,6 +218,7 @@ func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := setup(t)
 			f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
 			f.committed()
@@ -228,6 +234,7 @@ func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
 // Reading the commit of a treeless partial clone fetches nothing, and fails as the trees are not
 // there.
 func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
 	f.committed()
@@ -256,6 +263,7 @@ func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
 // HEAD is read by the exact name of its branch, so a tag named like a branch with no commit yet
 // does not stand in for it.
 func TestToolsReadsHeadByItsExactBranch(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	offerNode(f)
 	f.git(f.repo, "update-ref", "refs/tags/refs/heads/future", "HEAD")
@@ -383,6 +391,7 @@ func goBuild(source string) ([]byte, error) {
 // What keeps tools from looking for a node, such as a file where the extensions folder goes, is an
 // error, not a missing Node.
 func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	offerNode(f)
 	f.write(filepath.Join(f.home, ".local", "state", "aqt-rig"), "extensions", "a file\n")
@@ -394,6 +403,7 @@ func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {
 
 // git takes a gitdir that starts at the drive's root, as Windows tools write it, and so does tools.
 func TestToolsFollowsAGitfileWithADriveRootedGitdir(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("a path rooted at the drive is a Windows path")
 	}
@@ -440,6 +450,7 @@ func gitAtLeast(version string, major, minor int) bool {
 
 // A config folder without its own .git has no extensions, even inside a checkout that has some.
 func TestToolsTakesNoExtensionsFromAParentCheckout(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	offerNode(f)
 	inner := filepath.Join(f.repo, "inner")
@@ -526,6 +537,7 @@ const oldNodeSh, oldNodeCmd = "#!/bin/sh\necho v20.11.0\n", "@echo v20.11.0\r\n"
 // init downloads Node for an extension that no node on the tool path can run, from an archive
 // that holds it in one folder, and makes no link.
 func TestInitDownloadsNodeForExtensionsFromItsFolderWrappedArchive(t *testing.T) {
+	t.Parallel()
 	program := pinnedNodeProgram(t)
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	dir := t.TempDir()
@@ -549,6 +561,7 @@ func TestInitDownloadsNodeForExtensionsFromItsFolderWrappedArchive(t *testing.T)
 // A downloaded Node that does not start, as on Alpine without libstdc++, is a warning that says
 // so, and is not kept as aqt-rig's own.
 func TestInitWarnsWhenTheDownloadedNodeDoesNotStart(t *testing.T) {
+	t.Parallel()
 	program := pinnedNodeProgram(t)
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	f.configure = serveNode(t, program, []byte("not a program"))
@@ -567,6 +580,7 @@ func TestInitWarnsWhenTheDownloadedNodeDoesNotStart(t *testing.T) {
 // Extensions run outside the checkout, so a node that a version manager pins only in the checkout,
 // as the example repo's mise.toml does, does not run them, and init offers aqt-rig's own.
 func TestInitOffersNodeWhenTheToolPathNodeAnswersOnlyInTheCheckout(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t,
 		"#!/bin/sh\n[ -f mise.toml ] || exit 1\necho v26.14.0\n",
 		"@if not exist mise.toml exit /b 1\r\n@echo v26.14.0\r\n")
@@ -579,6 +593,7 @@ func TestInitOffersNodeWhenTheToolPathNodeAnswersOnlyInTheCheckout(t *testing.T)
 }
 
 func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		status int
@@ -593,6 +608,7 @@ func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := greetingRepo(t)
 			var extra []string
 			if tt.extra != "" {
@@ -616,6 +632,7 @@ func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
 // A tool with no download for this platform is a warning before the question, which offers and
 // sizes only the downloads there are.
 func TestInitAsksOnlyForTheToolsThisPlatformCanDownload(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	f.write(f.repo, secrets.Schema, "# @sensitive=false\nGREETING=\n")
 	f.committed()

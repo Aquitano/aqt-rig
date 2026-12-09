@@ -102,6 +102,7 @@ func (f *fixture) reportingTo(h *hub) {
 // A sync that stops blocked and one whose config does not load both report, with the status as
 // the body; a dry run and a run that finds the lock held do not.
 func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.withRemote()
 	h := newHub(t)
@@ -147,6 +148,7 @@ func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
 
 // A machine whose checkout lost its rig.yaml still reports, and the status says so.
 func TestASyncThatFindsNoRepoStillReports(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	h := newHub(t)
 	f.reportingTo(h)
@@ -163,6 +165,7 @@ func TestASyncThatFindsNoRepoStillReports(t *testing.T) {
 // A command on another repo, valid or not, sends no report, so the hub never mistakes it for
 // this machine's checkout.
 func TestACommandOnAnotherRepoSendsNoReport(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	h := newHub(t)
 	f.reportingTo(h)
@@ -178,6 +181,7 @@ func TestACommandOnAnotherRepoSendsNoReport(t *testing.T) {
 // An apply that stops before it starts, on an assigned profile the repo does not declare, reports
 // that stop instead of the apply before it.
 func TestAnApplyThatCannotChooseAProfileReportsWhy(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.committed()
 	h := newHub(t)
@@ -194,6 +198,7 @@ func TestAnApplyThatCannotChooseAProfileReportsWhy(t *testing.T) {
 // A report that fails is one line, in sync.log too for sync, and a status line, and changes no
 // exit code.
 func TestAFailedReportChangesNoExitCode(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.committed()
 	h := newHub(t)
@@ -228,6 +233,7 @@ func TestAFailedReportChangesNoExitCode(t *testing.T) {
 
 // init reports after its apply, so the hub sees a machine from its enrollment on.
 func TestInitReports(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.committed()
 	h := newHub(t)
@@ -243,6 +249,7 @@ func TestInitReports(t *testing.T) {
 // A report whose status cannot be collected, here because the saved state does not parse, still
 // tells the hub which machine it is and why.
 func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.committed()
 	h := newHub(t)
@@ -268,6 +275,7 @@ func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
 // init reports even when machine.yaml cannot be read once it is done, here because a step
 // writes a broken file over it: the hub learns which machine it is and why.
 func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.config.Modules[0]
 	base.Install = []rigtest.Step{{Name: "break", Check: "false", Run: `echo 'repo: [' > "$HOME/.config/aqt-rig/machine.yaml"`}}
@@ -291,6 +299,7 @@ func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
 
 // init that finds another run holding the lock enrolls nothing and sends no report.
 func TestInitWhileAnotherRunHoldsTheLockWritesAndSendsNothing(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.committed()
 	h := newHub(t)
