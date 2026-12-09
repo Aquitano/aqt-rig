@@ -132,7 +132,7 @@ func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
 	typed := `it's "$HOME" ${X} C:\Users\new\tab #not a comment`
 	p := &prompter{answers: []string{"me@example.test", typed}}
 	var out bytes.Buffer
-	if err := m.Ask(context.Background(), tools, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}, p, &out); err != nil {
+	if err := m.Ask(context.Background(), []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}, p, &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "Your email for git commits\n" || !slices.Equal(p.secret, []string{"NPM_AUTH_TOKEN: "}) {
@@ -157,7 +157,7 @@ func TestCancellingSavesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = m.Ask(context.Background(), tools, []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}, &prompter{answers: []string{"first"}}, io.Discard)
+	err = m.Ask(context.Background(), []string{"GIT_EMAIL", "NPM_AUTH_TOKEN"}, &prompter{answers: []string{"first"}}, io.Discard)
 	if !errors.Is(err, values.ErrCancelled) {
 		t.Fatalf("error = %v, want ErrCancelled", err)
 	}
@@ -201,8 +201,12 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"NPM_AUTH_TOKEN"}) {
 		t.Errorf("asked for %v; an invalid value and a name .env.local sets are never asked for", got)
 	}
-	if hint := m.Hint([]string{"GIT_EMAIL", "TIMEOUT_MS"}); !strings.Contains(hint, "fix them in .env.local") {
-		t.Errorf("hint %q", hint)
+	// An invalid value may come from a profile's file that wins over .env.local, which validate names.
+	if hint := m.Hint([]string{"GIT_EMAIL", "TIMEOUT_MS"}); !strings.Contains(hint, "where aqt-rig validate names the file and line") {
+		t.Errorf("hint for an invalid value %q", hint)
+	}
+	if hint := m.Hint([]string{"GIT_EMAIL"}); !strings.Contains(hint, "fix them in .env.local") {
+		t.Errorf("hint for a value .env.local leaves empty %q", hint)
 	}
 }
 
@@ -218,5 +222,57 @@ func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
 	}
 	if hint := m.Hint([]string{"UNDECLARED"}); hint != "declare them in .env.schema" {
 		t.Errorf("hint %q", hint)
+	}
+}
+
+const profileSchema = `# @currentEnv=$RIG_PROFILE
+# ---
+# @sensitive=false
+RIG_PROFILE=
+# @sensitive=false
+GIT_SIGNING_FORMAT=openpgp
+# @required=forEnv(devbox)
+DEVBOX_TOKEN=
+`
+
+// The profile the plan is for reaches Varlock as RIG_PROFILE, whatever the shell sets, so the
+// profile's committed file wins over .env.local, and its own .local file over both.
+func TestThePlansProfileChoosesWhichFilesVarlockLayers(t *testing.T) {
+	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "RIG_PROFILE")
+	write(t, tools.Repo, secrets.Schema, profileSchema)
+	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=gpg\n")
+	write(t, tools.Repo, ".env.lin", "GIT_SIGNING_FORMAT=ssh\n")
+	write(t, tools.Repo, ".env.win", "GIT_SIGNING_FORMAT=x509\n")
+	tools.Environ = append(slices.Clone(tools.Environ), "RIG_PROFILE=win")
+	for profile, want := range map[string]string{"lin": "ssh", "mac": "gpg"} {
+		plan.Profile = profile
+		m, err := values.Load(context.Background(), tools, plan, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.Variables; got["GIT_SIGNING_FORMAT"] != want || got["RIG_PROFILE"] != profile || len(m.Hidden()) > 0 {
+			t.Errorf("profile %s: variables %v, hidden %v", profile, got, m.Hidden())
+		}
+	}
+	write(t, tools.Repo, ".env.lin.local", "GIT_SIGNING_FORMAT=none\n")
+	plan.Profile = "lin"
+	if m, err := values.Load(context.Background(), tools, plan, facts); err != nil || m.Variables["GIT_SIGNING_FORMAT"] != "none" {
+		t.Errorf("with .env.lin.local: variables %v, %v", m.Variables, err)
+	}
+}
+
+// @required=forEnv(...) is Varlock's: a value only one profile needs is asked for on that one.
+func TestAValueOneProfileRequiresIsAskedForOnlyThere(t *testing.T) {
+	tools, plan := repo(t)
+	write(t, tools.Repo, secrets.Schema, profileSchema)
+	for profile, want := range map[string][]string{"devbox": {"DEVBOX_TOKEN"}, "lin": nil} {
+		plan.Profile = profile
+		m, err := values.Load(context.Background(), tools, plan, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.Missing(plan); !slices.Equal(got, want) {
+			t.Errorf("profile %s: asked for %v, want %v", profile, got, want)
+		}
 	}
 }

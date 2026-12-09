@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -40,13 +41,16 @@ type Machine struct {
 	// Problems say, one line each, why values the templates use wait.
 	Problems []string
 	loaded   secrets.Values
+	// tools run Varlock for the profile the values were loaded for.
+	tools secrets.Tools
 	// local are the names .env.local has a line for, which are never asked for again.
 	local []string
 }
 
-// Load runs Varlock once for the plan. Names the plan uses are left out of Varlock's
-// environment, so a shell and the timer render the same.
+// Load runs Varlock once for the plan, with its profile as RIG_PROFILE. Names the plan uses are
+// left out of Varlock's environment, so a shell and the timer render the same.
 func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[config.Fact]string) (Machine, error) {
+	tools.Profile = plan.Profile
 	used := Names(plan)
 	loaded, err := tools.Values(ctx, used)
 	if err != nil {
@@ -56,7 +60,7 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	if err != nil {
 		return Machine{}, err
 	}
-	m := Machine{Variables: map[string]string{}, Raw: map[string]jsontext.Value{}, Facts: facts, loaded: loaded, local: local}
+	m := Machine{Variables: map[string]string{}, Raw: map[string]jsontext.Value{}, Facts: facts, loaded: loaded, tools: tools, local: local}
 	if loaded.Unread != nil {
 		m.Problems = append(m.Problems, loaded.Unread.Error())
 	}
@@ -70,6 +74,50 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 		}
 	}
 	return m, nil
+}
+
+// Unguarded is a file of this machine's own values that git does not ignore, so that a commit
+// could take it to the remote, or already did when git tracks it.
+type Unguarded struct {
+	File    string
+	Tracked bool
+}
+
+// Problem says what to do about the file: add the rule that ignores it, and take a tracked one out
+// of the index, which keeps the file on this machine.
+func (u Unguarded) Problem() string {
+	rule := ".env.*.local"
+	if strings.EqualFold(u.File, Local) {
+		rule = Local
+	}
+	if u.Tracked {
+		return u.File + " holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached " + u.File + ", which keeps the file here, and add " + rule + " to .gitignore"
+	}
+	return u.File + " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add " + rule + " to .gitignore"
+}
+
+// FindUnguarded finds the files of this machine's own values for profile, .env.local and
+// .env.<profile>.local, that are on disk and that git does not ignore. A tracked one is named as
+// the index spells it, which on a filesystem that ignores case may differ from the profile's
+// spelling. Outside a git checkout there are none.
+func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, error) {
+	if !git.InWorkTree(ctx, repo) {
+		return nil, nil
+	}
+	files := []string{Local}
+	if profile != "" {
+		_, local := secrets.ProfileFiles(profile)
+		files = append(files, local)
+	}
+	listed, err := git.Repo{Dir: repo}.Unignored(ctx, files)
+	if err != nil {
+		return nil, fmt.Errorf("ask git which values files it ignores: %w", err)
+	}
+	found := make([]Unguarded, len(listed))
+	for i, l := range listed {
+		found[i] = Unguarded{File: l.Path, Tracked: l.Tracked}
+	}
+	return found, nil
 }
 
 // Names are the names of .env.schema the plan's calls use, as vars or as secrets.
@@ -150,9 +198,8 @@ func (m Machine) Hidden() []string {
 
 // Hint says how to get the missing values a template waits for.
 func (m Machine) Hint(missing []string) string {
-	inLocal := slices.ContainsFunc(missing, func(name string) bool {
-		return m.loaded.Items[name].Invalid() || slices.Contains(m.local, name)
-	})
+	invalid := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].Invalid() })
+	inLocal := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.local, name) })
 	undeclared := slices.ContainsFunc(missing, func(name string) bool {
 		_, declared := m.loaded.Items[name]
 		return !declared
@@ -164,6 +211,8 @@ func (m Machine) Hint(missing []string) string {
 		return "see the values warning"
 	case undeclared:
 		return "declare them in " + secrets.Schema
+	case invalid:
+		return "see the values warning, then fix them where aqt-rig validate names the file and line that set them"
 	case inLocal:
 		return "see the values warning, then fix them in " + Local
 	}
@@ -248,12 +297,12 @@ var ErrCancelled = errors.New("cancelled, so nothing was saved")
 // Ask asks for each value, showing its description from .env.schema, and appends the answers to
 // .env.local. A value that is not declared counts as sensitive, as Varlock counts it. A cancelled
 // question saves nothing.
-func (m Machine) Ask(ctx context.Context, tools secrets.Tools, names []string, prompter Prompter, out io.Writer) error {
+func (m Machine) Ask(ctx context.Context, names []string, prompter Prompter, out io.Writer) error {
 	answers := map[string]string{}
 	for _, name := range names {
 		item, declared := m.loaded.Items[name]
 		if declared {
-			if description := tools.Describe(ctx, name); description != "" {
+			if description := m.tools.Describe(ctx, name); description != "" {
 				fmt.Fprintln(out, description)
 			}
 		}
@@ -270,7 +319,7 @@ func (m Machine) Ask(ctx context.Context, tools secrets.Tools, names []string, p
 		}
 		answers[name] = answer
 	}
-	return save(filepath.Join(tools.Repo, Local), names, answers)
+	return save(filepath.Join(m.tools.Repo, Local), names, answers)
 }
 
 // assignment is a line of an .env file that sets a name, as Varlock reads it.
