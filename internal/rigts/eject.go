@@ -177,21 +177,10 @@ func isQuotedSpecifier(quoted, prefix string) bool {
 // specifiers gives the byte range, quotes included, of each module specifier in text that names
 // name or a path below it, in the order of the text.
 func specifiers(file, text, name string, loader api.Loader) ([][2]int, error) {
-	result := api.Build(api.BuildOptions{
-		Stdin:       &api.StdinOptions{Contents: text, Sourcefile: file, Loader: loader},
-		Bundle:      true,
-		LogLevel:    api.LogLevelSilent,
-		TsconfigRaw: `{"compilerOptions": {"verbatimModuleSyntax": true}}`,
-		Plugins: []api.Plugin{{Name: "eject", Setup: func(build api.PluginBuild) {
-			build.OnResolve(api.OnResolveOptions{Filter: ".*"}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
-				found := api.OnResolveResult{Path: args.Path, External: true}
-				if args.Path == name || strings.HasPrefix(args.Path, name+"/") {
-					found.Warnings = []api.Message{{Text: args.Path}}
-				}
-				return found, nil
-			})
-		}}},
-	})
+	result := scan(withoutTypeKeyword(text), file, name, loader)
+	if len(result.Errors) > 0 {
+		result = scan(text, file, name, loader)
+	}
 	if len(result.Errors) > 0 {
 		return nil, fmt.Errorf("%s: %s", file, result.Errors[0].Text)
 	}
@@ -215,6 +204,45 @@ func specifiers(file, text, name string, loader api.Loader) ([][2]int, error) {
 		return a[1] - b[1]
 	})
 	return slices.Compact(found), nil
+}
+
+// scan builds text with esbuild, which reports each specifier of name or a path below it that
+// the code imports, as a warning at its place.
+func scan(text, file, name string, loader api.Loader) api.BuildResult {
+	return api.Build(api.BuildOptions{
+		Stdin:       &api.StdinOptions{Contents: text, Sourcefile: file, Loader: loader},
+		Bundle:      true,
+		LogLevel:    api.LogLevelSilent,
+		TsconfigRaw: `{"compilerOptions": {"verbatimModuleSyntax": true}}`,
+		Plugins: []api.Plugin{{Name: "eject", Setup: func(build api.PluginBuild) {
+			build.OnResolve(api.OnResolveOptions{Filter: ".*"}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
+				found := api.OnResolveResult{Path: args.Path, External: true}
+				if args.Path == name || strings.HasPrefix(args.Path, name+"/") {
+					found.Warnings = []api.Message{{Text: args.Path}}
+				}
+				return found, nil
+			})
+		}}},
+	})
+}
+
+// typeOnly matches an import or export of types alone up to its specifier, with the type keyword
+// as its group. Its braces may span lines, nothing else may.
+var typeOnly = regexp.MustCompile(`\b(?:import|export)[ \t]+(type)\b[^;'"=\n{` + "`" + `]*(?:\{[^}]*\}[^;'"=\n` + "`" + `]*)?\bfrom\s*["']`)
+
+// withoutTypeKeyword blanks the type keyword of each import type and export type ... from, which
+// esbuild drops before it resolves anything, so esbuild reports their specifiers too. The text
+// keeps every position, and esbuild still decides what is code: a match in a string or a comment
+// changes nothing it reports.
+func withoutTypeKeyword(text string) string {
+	blanked := []byte(text)
+	for _, m := range typeOnly.FindAllStringSubmatchIndex(text, -1) {
+		// import type from "x" and import type, { y } from "x" import a value named type.
+		if after := strings.TrimLeft(text[m[3]:], " \t"); !strings.HasPrefix(after, "from") && !strings.HasPrefix(after, ",") {
+			copy(blanked[m[2]:m[3]], "    ")
+		}
+	}
+	return string(blanked)
 }
 
 // lineStarts returns the byte offset of each line in text, breaking on the same terminators

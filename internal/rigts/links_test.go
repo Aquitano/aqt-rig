@@ -77,6 +77,17 @@ const text = 'import "aqt-rig/agents"';
 import"aqt-rig/agents/adapters/claude";
 import { type Adapter } from "aqt-rig/agents";
 const later = import(`+"`aqt-rig/agents`"+`);
+import type { AgentOptions } from "aqt-rig/agents";
+export type {
+  Adapter as AgentAdapter,
+} from 'aqt-rig/agents/adapter';
+const typeText = 'import type { Adapter } from "aqt-rig/agents"';
+const tpl = `+"`"+`
+import type { A } from "aqt-rig/agents"
+`+"`"+`;
+export type N = number
+// copy this: from "aqt-rig/agents"
+import type from "aqt-rig/agents/adapters/codex";
 `)
 	done, err := rigts.Eject(t.Context(), root, "agents", "1.2.3")
 	if err != nil {
@@ -90,12 +101,23 @@ const text = 'import "aqt-rig/agents"';
 import"../lib/agents/adapters/claude.ts";
 import { type Adapter } from "../lib/agents/index.ts";
 const later = import(` + "`../lib/agents/index.ts`" + `);
+import type { AgentOptions } from "../lib/agents/index.ts";
+export type {
+  Adapter as AgentAdapter,
+} from '../lib/agents/adapter.ts';
+const typeText = 'import type { Adapter } from "aqt-rig/agents"';
+const tpl = ` + "`" + `
+import type { A } from "aqt-rig/agents"
+` + "`" + `;
+export type N = number
+// copy this: from "aqt-rig/agents"
+import type from "../lib/agents/adapters/codex.ts";
 `
 	if got, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); string(got) != want {
 		t.Errorf("modules/agents.ts:\n%s\nwant:\n%s", got, want)
 	}
-	if !slices.Equal(done.Untouched, []string{"modules/agents.ts:4", "modules/agents.ts:5"}) {
-		t.Errorf("untouched %v, want the two strings that only hold the name", done.Untouched)
+	if !slices.Equal(done.Untouched, []string{"modules/agents.ts:4", "modules/agents.ts:5", "modules/agents.ts:13", "modules/agents.ts:15", "modules/agents.ts:18"}) {
+		t.Errorf("untouched %v, want the strings and the comment that only hold the name", done.Untouched)
 	}
 }
 
