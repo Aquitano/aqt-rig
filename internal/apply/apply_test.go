@@ -64,12 +64,10 @@ func newMachine(t *testing.T) *machine {
 		Skills: &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {}}},
 		Modules: []rigtest.Module{
 			{
-				Dir:       "common",
-				Clean:     []string{"~"},
-				Link:      rigtest.Paths{{"~/.tool.conf", "tool.conf"}},
-				Files:     []rigtest.File{gitconfigOf("[user]\n  name = ", rigtest.Fact("user"), "\n"), settingsOf("opus")},
-				Install:   []rigtest.Step{{Name: "early", Check: "false", Run: `echo install >> "$HOME/log"`}},
-				AfterLink: []rigtest.Step{{Name: "late", Check: "false", Run: `test -e "$HOME/.tool.conf" && echo after >> "$HOME/log"`}},
+				Dir:   "common",
+				Clean: []string{"~"},
+				Link:  rigtest.Paths{{"~/.tool.conf", "tool.conf"}},
+				Files: []rigtest.File{gitconfigOf("[user]\n  name = ", rigtest.Fact("user"), "\n"), settingsOf("opus")},
 			},
 			{Dir: "extra", Link: rigtest.Paths{{"~/.extra.conf", "extra.conf"}}},
 		},
@@ -78,6 +76,17 @@ func newMachine(t *testing.T) *machine {
 	m.write("extra/extra.conf", "extra\n")
 	m.write("common/tool.conf", "tool\n")
 	m.write("common/agents/skills/alpha/SKILL.md", "# alpha\n")
+	return m
+}
+
+// withSteps gives the module common a step before its link, early, and one after it, late, which
+// both write to ~/log.
+func (m *machine) withSteps() *machine {
+	m.t.Helper()
+	common := m.config.Modules[0]
+	common.Install = []rigtest.Step{{Name: "early", Check: "false", Run: `echo install >> "$HOME/log"`}}
+	common.AfterLink = []rigtest.Step{{Name: "late", Check: "false", Run: `test -e "$HOME/.tool.conf" && echo after >> "$HOME/log"`}}
+	m.setModule(common)
 	return m
 }
 
@@ -179,7 +188,7 @@ func (m *machine) printed(text string) bool {
 }
 
 func TestPhasesRunInOrder(t *testing.T) {
-	m := newMachine(t)
+	m := newMachine(t).withSteps()
 	report := m.apply(apply.Options{})
 	if len(report.Failed) > 0 {
 		t.Fatalf("failed: %v\n%s", report.Failed, strings.Join(m.lines, "\n"))
@@ -228,7 +237,7 @@ func TestASkillGetsTheCommandAStepInstallsOnTheSameRun(t *testing.T) {
 }
 
 func TestADryRunWritesNothing(t *testing.T) {
-	m := newMachine(t)
+	m := newMachine(t).withSteps()
 	if err := os.Symlink(filepath.Join(m.repo, "gone"), filepath.Join(m.home, "dead")); err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +563,7 @@ func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
 
 // Scenario 24 of sim/sim.py.
 func TestDraftTemplate(t *testing.T) {
-	m := newMachine(t)
+	m := newMachine(t).withSteps()
 	m.commitAll()
 	m.apply(apply.Options{})
 	m.setFile(settingsOf("draft"))
@@ -646,7 +655,7 @@ func TestAnApplyThatStopsReplacesTheLastResult(t *testing.T) {
 }
 
 func TestAnInterruptedApplyStopsBeforeTheNextCallAndKeepsTheLinksItMade(t *testing.T) {
-	m := newMachine(t)
+	m := newMachine(t).withSteps()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	env := m.env("main")
@@ -1088,7 +1097,7 @@ func TestAnUnattendedRunComparesAFolderInputWithHeadFileByFile(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			m := newMachine(t)
+			m := newMachine(t).withSteps()
 			_, built, err := rigtest.Files(m.config)
 			if err != nil {
 				t.Fatal(err)
@@ -1244,7 +1253,7 @@ func (m *machine) describe(c state.Changes) []string {
 }
 
 func TestAnApplyRecordsWhatItChangedAndNoContent(t *testing.T) {
-	m := newMachine(t)
+	m := newMachine(t).withSteps()
 	if err := os.WriteFile(filepath.Join(m.home, ".tool.conf"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1308,7 +1317,7 @@ func TestAQuietApplyRecordsNothingAndAHeldBackOneOnlyWhatItDid(t *testing.T) {
 }
 
 func TestAnInterruptedApplyRecordsOnlyWhatRanBeforeIt(t *testing.T) {
-	m := newMachine(t)
+	m := newMachine(t).withSteps()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	env := m.env("main")
@@ -1330,7 +1339,7 @@ func TestAnInterruptedApplyRecordsOnlyWhatRanBeforeIt(t *testing.T) {
 }
 
 func TestTheStatusOfACheckoutLeavesOutTheChangesOfAnApplyOfAnotherEvenThroughAnAlias(t *testing.T) {
-	m := newMachine(t)
+	m := newMachine(t).withSteps()
 	m.apply(apply.Options{})
 	if m.applied().Changes.Steps == nil {
 		t.Fatal("the first apply recorded no step")
