@@ -103,12 +103,13 @@ func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *test
 // that breaks its type, a value Varlock could not read as its type included, is a problem on the
 // line Varlock takes: the last that sets it, in the first file whose last line for it is not
 // empty. That holds though no machine here applies that profile, and a name only another
-// profile's file adds is not there for this one.
+// profile's file adds is not there for this one. A function that fails on this machine, as
+// exec() of a password manager does in CI, is no problem of the repo.
 func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
 		"rig.yaml":       "",
-		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n",
+		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n",
 		".env.mac":       "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=x509\nPORT=bad\n",
 		".env.mac.local": "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=\n",
 		".env.lin":       "EDITOR=vi\n",

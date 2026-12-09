@@ -140,8 +140,9 @@ func (r *Report) add(list config.Errors) {
 type declared map[string]map[string]secrets.Value
 
 // checkValues runs Varlock once per profile, as apply runs it there, and adds each value that
-// breaks its type. A value a machine has not set yet is no problem of the repo. It returns the
-// values Varlock gives each profile, which are nil when they could not be read.
+// breaks its type. A value a machine has not set yet is no problem of the repo, and neither is a
+// function such as exec() that gave no value here. It returns the values Varlock gives each
+// profile, which are nil when they could not be read.
 func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map[string]config.Plan) (declared, error) {
 	profiles := slices.Sorted(maps.Keys(plans))
 	if len(profiles) == 0 {
@@ -171,7 +172,11 @@ func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map
 			if item.Sensitive {
 				message = name + ": the value is invalid"
 			}
-			list = append(list, valueError(tools.Repo, profile, name, message))
+			path, line, text := takenFrom(tools.Repo, profile, name)
+			if !item.Set && callsFunction.MatchString(text) {
+				continue
+			}
+			list = append(list, &config.Error{Path: path, Line: line, Message: message})
 		}
 		r.add(list.InRepo(tools.Repo))
 	}
@@ -217,9 +222,13 @@ func (r *Report) Untyped(why error) {
 	}
 }
 
-// valueError puts a value's problem on the line that sets it in the file Varlock takes it from
-// for the profile, the one that wins first, else on the line of .env.schema that declares it.
-func valueError(repo, profile, name, message string) *config.Error {
+// callsFunction matches a line whose value is a function call, such as exec(`pass show token`).
+var callsFunction = regexp.MustCompile(`^[^=]*=\s*[A-Za-z_]\w*\(`)
+
+// takenFrom is the file, line number and text of the line Varlock takes the value of name from
+// for the profile: the line that sets it in the file that wins first, else the line of
+// .env.schema that declares it.
+func takenFrom(repo, profile, name string) (string, int, string) {
 	declaring := regexp.MustCompile(`^\s*(?:export\s+)?` + regexp.QuoteMeta(name) + `\s*=`)
 	// An empty value sets nothing in Varlock, so a file whose last line for the name is empty
 	// leaves the value to the files before it.
@@ -231,12 +240,12 @@ func valueError(repo, profile, name, message string) *config.Error {
 	}
 	for _, file := range files {
 		if line, text := lastLine(filepath.Join(repo, file), declaring); line > 0 && !empty.MatchString(text) {
-			return &config.Error{Path: filepath.Join(repo, file), Line: line, Message: message}
+			return filepath.Join(repo, file), line, text
 		}
 	}
 	schema := filepath.Join(repo, secrets.Schema)
-	line, _ := lastLine(schema, declaring)
-	return &config.Error{Path: schema, Line: line, Message: message}
+	line, text := lastLine(schema, declaring)
+	return schema, line, text
 }
 
 // lastLine is the number and text of the last line of the file that pattern matches, or 0. Varlock
