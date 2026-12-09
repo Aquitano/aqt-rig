@@ -80,6 +80,9 @@ type Repo struct {
 	env []string
 	// own drops the variables of the environment that point git at another repository.
 	own bool
+	// sshSet says sshEnv holds the networkEnv computed from git config for Fetch and Push.
+	sshSet bool
+	sshEnv []string
 }
 
 // Scratch is a copy of r whose commands write new objects into dir and read the checkout's
@@ -89,8 +92,9 @@ func (r Repo) Scratch(ctx context.Context, dir string) (Repo, error) {
 	if err != nil {
 		return Repo{}, err
 	}
-	env := append([]string{"GIT_OBJECT_DIRECTORY=" + dir, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + store}, r.env...)
-	return Repo{Dir: r.Dir, env: env}, nil
+	out := r
+	out.env = append([]string{"GIT_OBJECT_DIRECTORY=" + dir, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + store}, r.env...)
+	return out, nil
 }
 
 func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
@@ -156,8 +160,49 @@ func (r Repo) Ignored(ctx context.Context) ([]string, error) {
 
 // InWorkTree says whether dir is inside a git working tree.
 func InWorkTree(ctx context.Context, dir string) bool {
+	if !hasGitUpwards(dir, false) {
+		return false
+	}
 	inside, err := Repo{Dir: dir}.text(ctx, "rev-parse", "--is-inside-work-tree")
 	return err == nil && inside == "true"
+}
+
+// hasGitUpwards says whether git could find a repository for dir, so a folder outside every
+// checkout avoids starting git. When the environment points git at a repository, git decides.
+func hasGitUpwards(dir string, allowBare bool) bool {
+	if _, ok := os.LookupEnv("GIT_DIR"); ok {
+		return true
+	}
+	if _, ok := os.LookupEnv("GIT_WORK_TREE"); ok {
+		return true
+	}
+	if dir == "" {
+		dir = "."
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return true
+	}
+	if allowBare {
+		if _, err := os.Lstat(filepath.Join(abs, "HEAD")); err == nil {
+			return true
+		}
+	}
+	roots := []string{abs}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != abs {
+		roots = append(roots, resolved)
+	}
+	for _, root := range roots {
+		for p := root; ; p = filepath.Dir(p) {
+			if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+				return true
+			}
+			if parent := filepath.Dir(p); parent == p {
+				break
+			}
+		}
+	}
+	return false
 }
 
 // Files lists the files below Dir that git tracks or would track, as slash paths relative to
@@ -177,6 +222,21 @@ func (r Repo) Files(ctx context.Context) ([]string, error) {
 	return files, nil
 }
 
+// WorkTreeFiles lists Files when Dir is inside a git working tree, in one git call when it is.
+func (r Repo) WorkTreeFiles(ctx context.Context) ([]string, bool, error) {
+	if !hasGitUpwards(r.Dir, false) {
+		return nil, false, nil
+	}
+	files, err := r.Files(ctx)
+	if err == nil {
+		return files, true, nil
+	}
+	if ExitCode(err) == 128 && !InWorkTree(ctx, r.Dir) {
+		return nil, false, nil
+	}
+	return nil, true, err
+}
+
 // Uncommitted lists the files with uncommitted changes, untracked ones included, as slash
 // paths relative to the repo. It does not touch the index.
 func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
@@ -193,6 +253,9 @@ func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
 
 // Head is the commit HEAD points at, or "" outside a repository and before the first commit.
 func Head(ctx context.Context, repo string) string {
+	if !hasGitUpwards(repo, true) {
+		return ""
+	}
 	head, err := Repo{Dir: repo}.Resolve(ctx, "HEAD")
 	if err != nil {
 		return ""
@@ -309,22 +372,43 @@ type Upstream struct {
 // Upstream reads the upstream of branch. ok is false when it has none, or when it is a local
 // branch.
 func (r Repo) Upstream(ctx context.Context, branch string) (Upstream, bool, error) {
-	remote, err := r.config(ctx, "branch."+branch+".remote")
-	if err != nil || remote == "" || remote == "." {
-		return Upstream{}, false, err
+	u, ok, _, err := r.upstreamWithConfig(ctx, branch, `^branch\..*\.(remote|merge)$`)
+	return u, ok, err
+}
+
+// UpstreamAndNetwork reads the upstream of branch and caches the repo's SSH configuration for
+// later Fetch and Push calls in one git config run.
+func (r Repo) UpstreamAndNetwork(ctx context.Context, branch string) (Upstream, bool, Repo, error) {
+	u, ok, cfg, err := r.upstreamWithConfig(ctx, branch, `^(core\.sshcommand|branch\..*\.(remote|merge))$`)
+	if err != nil {
+		return Upstream{}, false, r, err
 	}
-	merge, err := r.config(ctx, "branch."+branch+".merge")
-	if err != nil || merge == "" {
-		return Upstream{}, false, err
+	r.sshSet = true
+	r.sshEnv = sshEnvFrom(cfg["core.sshcommand"])
+	return u, ok, r, nil
+}
+
+func (r Repo) upstreamWithConfig(ctx context.Context, branch, pattern string) (Upstream, bool, map[string]string, error) {
+	cfg, err := r.configMap(ctx, pattern)
+	if err != nil {
+		return Upstream{}, false, nil, err
+	}
+	remote := cfg["branch."+branch+".remote"]
+	if remote == "" || remote == "." {
+		return Upstream{}, false, cfg, nil
+	}
+	merge := cfg["branch."+branch+".merge"]
+	if merge == "" {
+		return Upstream{}, false, cfg, nil
 	}
 	tracking, err := r.text(ctx, "rev-parse", "--symbolic-full-name", branch+"@{upstream}")
 	if ExitCode(err) == 128 {
-		return Upstream{}, false, nil
+		return Upstream{}, false, cfg, nil
 	}
 	if err != nil || !strings.HasPrefix(tracking, "refs/remotes/") {
-		return Upstream{}, false, err
+		return Upstream{}, false, cfg, err
 	}
-	return Upstream{Remote: remote, Merge: merge, Tracking: tracking}, true, nil
+	return Upstream{Remote: remote, Merge: merge, Tracking: tracking}, true, cfg, nil
 }
 
 // HasRemote says whether the repo has any remote configured.
@@ -339,6 +423,25 @@ func (r Repo) config(ctx context.Context, key string) (string, error) {
 		return "", nil
 	}
 	return value, err
+}
+
+func (r Repo) configMap(ctx context.Context, pattern string) (map[string]string, error) {
+	out, err := r.run(ctx, "config", "--null", "--get-regexp", pattern)
+	if ExitCode(err) == 1 {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]string{}
+	for entry := range bytes.SplitSeq(out, []byte{0}) {
+		if len(entry) == 0 {
+			continue
+		}
+		key, value, _ := bytes.Cut(entry, []byte("\n"))
+		values[string(key)] = string(value)
+	}
+	return values, nil
 }
 
 // Operation is a git command left half done in the checkout.
@@ -469,14 +572,36 @@ func (r Repo) Changes(ctx context.Context, from, to string) ([]TreeChange, error
 // Show reads a file as it is in a commit or tree. ok is false when there is no such file.
 func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool, err error) {
 	object := rev + ":" + file
-	if _, err := r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", object); err != nil {
-		if ExitCode(err) == 1 {
-			return nil, false, nil
+	if strings.Contains(file, "\n") {
+		if _, err := r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", object); err != nil {
+			if ExitCode(err) == 1 {
+				return nil, false, nil
+			}
+			return nil, false, err
 		}
+		data, err = r.run(ctx, "cat-file", "blob", object)
+		return data, err == nil, err
+	}
+	out, err := r.runWith(ctx, timeout, nil, strings.NewReader(object+"\n"), "cat-file", "--batch")
+	if err != nil {
 		return nil, false, err
 	}
-	data, err = r.run(ctx, "cat-file", "blob", object)
-	return data, err == nil, err
+	header, rest, hasHeader := bytes.Cut(out, []byte("\n"))
+	if !hasHeader {
+		return nil, false, fmt.Errorf("git cat-file --batch: unexpected output for %s", object)
+	}
+	fields := strings.Fields(string(header))
+	if len(fields) != 3 || bytes.HasSuffix(header, []byte(" missing")) {
+		return nil, false, nil
+	}
+	if fields[1] != "blob" {
+		return nil, false, fmt.Errorf("git cat-file blob %s: not a blob (%s)", object, fields[1])
+	}
+	size, err := strconv.Atoi(fields[2])
+	if err != nil || size > len(rest) {
+		return nil, false, fmt.Errorf("git cat-file --batch: unexpected output for %s", object)
+	}
+	return rest[:size], true, nil
 }
 
 // FoldersWith lists, as slash paths, the folders directly under dirs that hold a regular file
@@ -651,12 +776,22 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 // host key. The owner's ssh command and its arguments are kept, with BatchMode added, when it
 // is OpenSSH; any other program, such as plink, is left as it is and the timeout stops it.
 func (r Repo) networkEnv(ctx context.Context) ([]string, error) {
-	command := os.Getenv("GIT_SSH_COMMAND")
-	if command == "" {
-		configured, err := r.config(ctx, "core.sshCommand")
-		if err != nil {
+	if r.sshSet {
+		return r.sshEnv, nil
+	}
+	configured := ""
+	if os.Getenv("GIT_SSH_COMMAND") == "" {
+		var err error
+		if configured, err = r.config(ctx, "core.sshCommand"); err != nil {
 			return nil, err
 		}
+	}
+	return sshEnvFrom(configured), nil
+}
+
+func sshEnvFrom(configured string) []string {
+	command := os.Getenv("GIT_SSH_COMMAND")
+	if command == "" {
 		command = configured
 	}
 	if program := os.Getenv("GIT_SSH"); command == "" && program != "" {
@@ -666,9 +801,9 @@ func (r Repo) networkEnv(ctx context.Context) ([]string, error) {
 		command = "ssh"
 	}
 	if !isOpenSSH(command) {
-		return nil, nil
+		return nil
 	}
-	return []string{"GIT_SSH_COMMAND=" + command + " -o BatchMode=yes"}, nil
+	return []string{"GIT_SSH_COMMAND=" + command + " -o BatchMode=yes"}
 }
 
 // isOpenSSH says whether a shell command starts with a program called ssh.
@@ -720,16 +855,14 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 // ReadObjects reads objects by the names git cat-file --batch takes, such as an object id, in one
 // run. An object git does not have is missing from the result.
 func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byte, error) {
+	if len(names) == 0 {
+		return map[string][]byte{}, nil
+	}
 	var input strings.Builder
 	for _, name := range names {
 		input.WriteString(name + "\n")
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", r.Dir, "--no-optional-locks", "cat-file", "--batch")
-	cmd.Env = append(append(os.Environ(), quietEnv...), r.env...)
-	cmd.Stdin = strings.NewReader(input.String())
-	out, err := cmd.Output()
+	out, err := r.runWith(ctx, timeout, nil, strings.NewReader(input.String()), "cat-file", "--batch")
 	if err != nil {
 		return nil, fmt.Errorf("git cat-file --batch: %w", err)
 	}
@@ -844,6 +977,23 @@ func (r Repo) GitPath(ctx context.Context, name string) (string, error) {
 	}
 	path, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name)
 	return filepath.Clean(path), err
+}
+
+// HooksDir is the absolute hooks folder git uses (core.hooksPath included) and the clone's shared
+// git folder, asked in one call unless a path holds a line break.
+func (r Repo) HooksDir(ctx context.Context) (hooks, common string, err error) {
+	out, err := r.run(ctx, "rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-common-dir")
+	if err != nil {
+		return "", "", err
+	}
+	if lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(lines) == 2 {
+		return filepath.Clean(strings.TrimSuffix(lines[0], "\r")), strings.TrimSuffix(lines[1], "\r"), nil
+	}
+	if hooks, err = r.GitPath(ctx, "hooks"); err != nil {
+		return "", "", err
+	}
+	common, err = r.GitPath(ctx, ".")
+	return hooks, common, err
 }
 
 // MergeBase is the best common ancestor of two commits, or "" when either does not exist or they
@@ -1084,7 +1234,7 @@ func (r Repo) onDisk(file string) (regular, other []string, err error) {
 // Before the first commit HEAD holds nothing.
 func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string, error) {
 	head := map[string]string{}
-	if len(files) == 0 || Head(ctx, r.Dir) == "" {
+	if len(files) == 0 {
 		return head, nil
 	}
 	args := []string{"ls-tree", "-r", "-z", "--full-tree", "--end-of-options", "HEAD", "--"}
@@ -1093,6 +1243,9 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 	}
 	out, err := r.run(ctx, args...)
 	if err != nil {
+		if Head(ctx, r.Dir) == "" {
+			return head, nil
+		}
 		return nil, err
 	}
 	for _, entry := range splitZ(out) {

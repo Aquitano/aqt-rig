@@ -376,7 +376,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	}
 	repo := git.Repo{Dir: env.Repo}
 	s.Repo = collectRepo(ctx, repo, rig)
-	s.Waiting = collectWaiting(ctx, repo, rig, env.Now())
+	s.Waiting = collectWaiting(ctx, repo, rig, s.Repo.Head, env.Now())
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
@@ -498,6 +498,9 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error
 		return err
 	}
 	r.Branch = branch
+	if r.LocalOnly {
+		return nil
+	}
 	upstream, ok, err := repo.Upstream(ctx, branch)
 	if err != nil || !ok {
 		return err
@@ -522,14 +525,20 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error
 	return nil
 }
 
-func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, now time.Time) Waiting {
+func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, head string, now time.Time) Waiting {
 	var w Waiting
 	changes, err := repo.Status(ctx)
 	if err != nil {
 		w.Error = err.Error()
 		return w
 	}
-	scope, err := sync.ScopeAt(ctx, repo, rig, git.Head(ctx, repo.Dir))
+	if len(changes) == 0 {
+		if _, err := config.NewScope(repo.Dir, rig); err != nil {
+			w.Error = err.Error()
+		}
+		return w
+	}
+	scope, err := sync.ScopeAt(ctx, repo, rig, head)
 	if err != nil {
 		w.Error = err.Error()
 		return w

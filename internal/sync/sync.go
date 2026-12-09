@@ -107,6 +107,14 @@ type run struct {
 	planned []string
 	// target is the commit the checkout is on after the update, or would be in a dry run.
 	target string
+	// head is HEAD after step 1, and upstreamHead is the tracking commit after fetch.
+	head         string
+	upstreamHead string
+	ahead        int
+	aheadKnown   bool
+	// headRigYAML is the committed rig.yaml of target, reused by ensureHook.
+	headRigYAML    []byte
+	hasHeadRigYAML bool
 	// scratch receives the objects a dry run writes.
 	scratch string
 }
@@ -202,10 +210,11 @@ func (r *run) ready() error {
 	case branch != want:
 		return stop(state.SyncBlocked, state.ReasonNotOnBranch, fmt.Sprintf("the checkout is on %s; sync works only on %s", branch, want))
 	}
-	upstream, ok, err := r.repo.Upstream(r.ctx, branch)
+	upstream, ok, repo, err := r.repo.UpstreamAndNetwork(r.ctx, branch)
 	if err != nil {
 		return err
 	}
+	r.repo = repo
 	if ok {
 		r.upstream = upstream
 		return nil
@@ -224,7 +233,7 @@ func (r *run) ready() error {
 // stayLocal stands in for steps 2 to 4 in a repo without a remote: there is nothing to fetch,
 // take in or push.
 func (r *run) stayLocal() error {
-	r.target = git.Head(r.ctx, r.repo.Dir)
+	r.target = r.head
 	r.print(apply.Info, "remote", "none, the repo is local only; sync commits and applies, and fetches and pushes nothing")
 	if r.target == "" {
 		return r.holdForPin(r.rig.Pin)
@@ -236,11 +245,16 @@ func (r *run) stayLocal() error {
 // to its folder, then each repo file a link marks with sync: true.
 func (r *run) commit() error {
 	head := git.Head(r.ctx, r.repo.Dir)
-	scope, err := ScopeAt(r.ctx, r.repo, r.rig, head)
+	r.head = head
+	changes, err := r.repo.Status(r.ctx)
 	if err != nil {
 		return err
 	}
-	changes, err := r.repo.Status(r.ctx)
+	if len(changes) == 0 {
+		_, err = config.NewScope(r.repo.Dir, r.rig)
+		return err
+	}
+	scope, err := ScopeAt(r.ctx, r.repo, r.rig, head)
 	if err != nil {
 		return err
 	}
@@ -278,6 +292,7 @@ func (r *run) commit() error {
 		if err != nil {
 			return err
 		}
+		r.head = hash
 		r.result.Committed = append(r.result.Committed, state.Commit{Skill: skill.Name, Hash: hash})
 		r.print(apply.OK, "commit", skill.Name+": committed")
 	}
@@ -300,6 +315,7 @@ func (r *run) commitFiles(marks []config.Mark) error {
 		if err != nil {
 			return err
 		}
+		r.head = hash
 		r.result.Committed = append(r.result.Committed, state.Commit{File: mark.Path, Hash: hash})
 		r.print(apply.OK, "commit", mark.Path+": committed")
 	}
@@ -385,20 +401,24 @@ func (r *run) useScratch() error {
 // update is step 3: take in what the remote has without opening a merge in the working tree.
 // A merge is tested in memory and, when clean, committed and fast-forwarded to.
 func (r *run) update() error {
-	head, err := r.repo.Resolve(r.ctx, "HEAD")
-	if err != nil {
-		return err
+	head := r.head
+	if head == "" {
+		var err error
+		if head, err = r.repo.Resolve(r.ctx, "HEAD"); err != nil {
+			return err
+		}
 	}
 	upstream, err := r.repo.Resolve(r.ctx, r.upstream.Tracking)
 	if err != nil {
 		return err
 	}
-	r.target = head
+	r.target, r.upstreamHead = head, upstream
 	ahead, behind, err := r.repo.AheadBehind(r.ctx, head, upstream)
 	switch {
 	case err != nil:
 		return err
 	case behind == 0:
+		r.ahead, r.aheadKnown = ahead, true
 		return r.holdForPinAt(head)
 	}
 	update, target, tree := state.FastForward, upstream, upstream
@@ -424,6 +444,8 @@ func (r *run) update() error {
 		if target, err = r.repo.CommitTree(r.ctx, tree, message, head, upstream); err != nil {
 			return err
 		}
+	} else {
+		r.ahead, r.aheadKnown = 0, true
 	}
 	if err := r.moveTo(head, target); err != nil {
 		return err
@@ -434,9 +456,19 @@ func (r *run) update() error {
 }
 
 func (r *run) holdForPinAt(commit string) error {
-	data, _, err := r.repo.Show(r.ctx, commit, "rig.yaml")
-	if err != nil {
-		return err
+	var data []byte
+	if r.opts.DryRun {
+		var err error
+		if data, _, err = r.repo.Show(r.ctx, commit, "rig.yaml"); err != nil {
+			return err
+		}
+	} else {
+		committed, err := r.repo.ReadFilesAt(r.ctx, commit, []string{"rig.yaml"})
+		if err != nil {
+			return err
+		}
+		data = committed["rig.yaml"]
+		r.headRigYAML, r.hasHeadRigYAML = data, true
 	}
 	// Apply reports the other problems, since the pinned release may know keys this one does not.
 	rig, _ := config.ParseRig(data)
@@ -494,13 +526,13 @@ func (r *run) blockedBy(overlap []string) error {
 // push is step 4: push only when everything the remote lacks is own skills, judged by the tree
 // difference and by the manifest as the checkout has it after the update.
 func (r *run) push() error {
-	upstream, err := r.repo.Resolve(r.ctx, r.upstream.Tracking)
-	if err != nil {
-		return err
-	}
-	ahead, _, err := r.repo.AheadBehind(r.ctx, r.target, upstream)
-	if err != nil {
-		return err
+	upstream := r.upstreamHead
+	ahead := r.ahead
+	if !r.aheadKnown {
+		var err error
+		if ahead, _, err = r.repo.AheadBehind(r.ctx, r.target, upstream); err != nil {
+			return err
+		}
 	}
 	ahead += len(r.planned)
 	if ahead == 0 {
@@ -737,14 +769,10 @@ func (r *run) underIncoming(head, target string) ([]string, error) {
 // checked too. It reads the committed rig.yaml, never an edit nobody committed. A dry run changes
 // nothing, and a rig.yaml that does not load leaves the hook.
 func (r *run) ensureHook() error {
-	if r.opts.DryRun {
+	if r.opts.DryRun || !r.hasHeadRigYAML {
 		return nil
 	}
-	committed, err := r.repo.ReadFilesAt(r.ctx, "HEAD", []string{"rig.yaml"})
-	if err != nil {
-		return nil //nolint:nilerr // Before the first commit no rig.yaml is committed to follow.
-	}
-	rig, err := config.ParseRig(committed["rig.yaml"])
+	rig, err := config.ParseRig(r.headRigYAML)
 	if err != nil {
 		return nil //nolint:nilerr // Push and apply report a rig.yaml that does not load.
 	}
