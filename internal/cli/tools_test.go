@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
@@ -55,15 +57,9 @@ func serveVarlock(f *fixture, status int, sum string, extra ...string) func(*cli
 		t.Fatal(err)
 	}
 	f.env["PATH"] = filepath.Dir(gitPath)
-	dir := t.TempDir()
-	f.write(dir, "main.go", fakeGreeting)
-	built := filepath.Join(dir, "varlock")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", built, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
-		t.Fatalf("build fake Varlock: %v\n%s", err, out)
-	}
-	binary, err := os.ReadFile(built)
+	binary, err := greetingVarlock()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("build fake Varlock: %v", err)
 	}
 	var archive bytes.Buffer
 	zipped := gzip.NewWriter(&archive)
@@ -325,12 +321,28 @@ func TestToolsTellsABrokenRefFromAnUnbornBranchWithoutShowRefExists(t *testing.T
 // does, and passes everything else to the real git.
 func withoutShowRefExists(t *testing.T) {
 	t.Helper()
-	realGit, err := exec.LookPath("git")
+	binary, err := gitWithoutShowRefExists()
 	if err != nil {
+		t.Fatalf("build the git shim: %v", err)
+	}
+	shim := filepath.Join(t.TempDir(), "git")
+	if runtime.GOOS == "windows" {
+		shim += ".exe"
+	}
+	if err := os.WriteFile(shim, binary, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	source := `package main
+	t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+var (
+	greetingVarlock         = sync.OnceValues(func() ([]byte, error) { return goBuild(fakeGreeting) })
+	gitWithoutShowRefExists = sync.OnceValues(func() ([]byte, error) {
+		realGit, err := exec.LookPath("git")
+		if err != nil {
+			return nil, err
+		}
+		return goBuild(`package main
 import ("errors"; "os"; "os/exec"; "slices")
 func main() {
 	if slices.Contains(os.Args[1:], "--exists") {
@@ -346,18 +358,26 @@ func main() {
 		os.Exit(1)
 	}
 }
-`
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0o600); err != nil {
-		t.Fatal(err)
+`)
+	})
+)
+
+// goBuild compiles source once for the tests that share the program, and gives the program.
+func goBuild(source string) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "aqt-rig-test-program-")
+	if err != nil {
+		return nil, err
 	}
-	shim := filepath.Join(dir, "bin", "git")
-	if runtime.GOOS == "windows" {
-		shim += ".exe"
+	defer func() { _ = os.RemoveAll(dir) }()
+	main := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(main, []byte(source), 0o600); err != nil {
+		return nil, err
 	}
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", shim, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
-		t.Fatalf("build the git shim: %v\n%s", err, out)
+	program := filepath.Join(dir, "program")
+	if out, err := exec.Command("go", "build", "-o", program, main).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("go build: %w\n%s", err, out)
 	}
-	t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return os.ReadFile(program)
 }
 
 // What keeps tools from looking for a node, such as a file where the extensions folder goes, is an
