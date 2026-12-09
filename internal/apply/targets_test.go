@@ -15,6 +15,7 @@ import (
 // The one question names only what a yes replaces: nothing of a call whose condition does not
 // hold here, and no key that already holds what the profile wants from a value of the machine.
 func TestTheQuestionNamesOnlyWhatAYesReplaces(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.write(".env.schema", "# ---\n\n# @sensitive=false\nGIT_EMAIL=\n")
 	m.write(values.Local, "GIT_EMAIL=me@example.test\n")
@@ -45,6 +46,7 @@ func TestTheQuestionNamesOnlyWhatAYesReplaces(t *testing.T) {
 }
 
 func TestAYesLeavesASkillFolderAStepPutInPlaceOfTheOneItNamed(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	skill := filepath.Join(m.home, ".agents", "skills", "alpha")
 	if err := os.MkdirAll(skill, 0o755); err != nil {

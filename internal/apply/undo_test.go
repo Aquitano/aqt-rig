@@ -40,6 +40,7 @@ func (m *machine) applyAtTerminal(profile string) *confirmer {
 }
 
 func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".config/app/settings.json", `{"theme": "light", "app": 1}`)
 	report := m.apply(apply.Options{})
@@ -67,6 +68,7 @@ func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
 
 // A file that keeps an app's key and gives back another writes nothing else, and says so.
 func TestAGiveBackBesideAnAppsKeyIsNotCalledWritingTheOtherKeys(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.apply(apply.Options{})
 	m.writeHome(".config/app/settings.json", `{"model": "opus", "theme": "light"}`)
@@ -78,6 +80,7 @@ func TestAGiveBackBesideAnAppsKeyIsNotCalledWritingTheOtherKeys(t *testing.T) {
 }
 
 func TestAnMWhenThatTurnsFalseGivesBack(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	guarded := func(is string) rigtest.File {
 		return rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus", "theme": "dark"}, When: &rigtest.Cond{On: rigtest.Fact("user"), Is: is}}
@@ -102,6 +105,7 @@ func TestAnMWhenThatTurnsFalseGivesBack(t *testing.T) {
 }
 
 func Test_s48_profile_switch(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.config.Modules[1].Files = []rigtest.File{{Target: "~/work.json", JSON: map[string]any{"proxy": "http://proxy"}}}
 	rigtest.Write(t, m.repo, m.config)
@@ -120,6 +124,7 @@ func Test_s48_profile_switch(t *testing.T) {
 }
 
 func TestRemovingALinkLineBringsBackTheRealFileItReplaced(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".tool.conf", "mine\n")
 	m.applyAtTerminal("main")
@@ -145,6 +150,7 @@ func TestRemovingALinkLineBringsBackTheRealFileItReplaced(t *testing.T) {
 // An app saves a real file in place of the link: the record stays while the file is in the way,
 // so once the link is back, removing its line still brings back the owner's file.
 func TestALinkInTheWayOfAnAppsFileKeepsWhereTheRealFileWent(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".tool.conf", "mine\n")
 	m.applyAtTerminal("main")
@@ -170,6 +176,7 @@ func TestALinkInTheWayOfAnAppsFileKeepsWhereTheRealFileWent(t *testing.T) {
 // The link's source changes while an app's file is in its way: nothing was replaced, so the record
 // keeps the old source, and the old link, once back, is still aqt-rig's to remove.
 func TestALinkInTheWayKeepsItsRecordedSourceWhenTheSourceChanges(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".tool.conf", "mine\n")
 	m.applyAtTerminal("main")
@@ -200,6 +207,7 @@ func TestALinkInTheWayKeepsItsRecordedSourceWhenTheSourceChanges(t *testing.T) {
 // A second yes moves the app's file to -2, and the record keeps the first copy, the owner's file
 // from before the link.
 func TestASecondYesKeepsWhereTheFirstRealFileWent(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".tool.conf", "mine\n")
 	m.applyAtTerminal("main")
@@ -218,6 +226,7 @@ func TestASecondYesKeepsWhereTheFirstRealFileWent(t *testing.T) {
 }
 
 func TestATargetThatDiffersOnlyInDotsAndSlashesKeepsAFileAndItsRecords(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	ab := rigtest.File{Target: "~/.a/b", Text: []any{"first\n"}}
@@ -242,6 +251,7 @@ func TestATargetThatDiffersOnlyInDotsAndSlashesKeepsAFileAndItsRecords(t *testin
 }
 
 func TestALinkUpdateThatFailsKeepsWhereTheRealFileWent(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".tool.conf", "mine\n")
 	m.applyAtTerminal("main")
@@ -260,6 +270,7 @@ func TestALinkUpdateThatFailsKeepsWhereTheRealFileWent(t *testing.T) {
 }
 
 func TestAValueGivenBackKeepsItsType(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	before := "when = 1979-05-27T07:32:00Z\nday = 1979-05-27\nbig = 9007199254740993\nratio = 1.0\nlimit = inf\n"
 	m.writeHome(".tool.toml", before)
@@ -317,6 +328,7 @@ func TestARunCutOffWhileALinkReplacesARealFileConverges(t *testing.T) {
 // A target that changes its kind: the outgoing record is settled against what is there before
 // anything of the new kind is made, and no record of the old kind is left behind.
 func Test_s50_target_changes_kind(t *testing.T) {
+	t.Parallel()
 	text := func(m *machine) { m.declareX(nil, &rigtest.File{Target: "~/.x", Text: []any{"text\n"}}) }
 	json := func(m *machine) {
 		m.declareX(nil, &rigtest.File{Target: "~/.x", JSON: map[string]any{"key": "json"}})
@@ -337,6 +349,7 @@ func Test_s50_target_changes_kind(t *testing.T) {
 		"json to link": {json, link, isLink},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.write("common/x.conf", "repo\n")
 			c.from(m)
@@ -382,8 +395,10 @@ func (m *machine) isX() bool {
 
 // A target spelled another way is the same target: its file stays and nothing is given back.
 func TestATargetSpelledAnotherWayIsTheSameTarget(t *testing.T) {
+	t.Parallel()
 	for _, spelling := range []string{"~/./d/y", "~/d//y", "~/d/./y", "~/d/y/"} {
 		t.Run(spelling, func(t *testing.T) {
+			t.Parallel()
 			m := newMachine(t)
 			m.declareFile(rigtest.File{Target: "~/d/y", Text: []any{"mine\n"}})
 			m.apply(apply.Options{})
@@ -412,6 +427,7 @@ func (m *machine) declareFile(file rigtest.File) {
 // A target that reaches the file of another one, as ~/.foo reaches ~/.Foo where names ignore
 // case, is the same target: its file stays and nothing is given back.
 func TestATargetThatIsTheSameFileAsAnotherIsTheSameTarget(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.declareFile(rigtest.File{Target: "~/e/y", Text: []any{"mine\n"}})
 	m.apply(apply.Options{})
@@ -433,6 +449,7 @@ func TestATargetThatIsTheSameFileAsAnotherIsTheSameTarget(t *testing.T) {
 // A link line removed while the link points elsewhere: the link stays, and so does a link made
 // there later, since the record is gone.
 func TestALinkThatPointsElsewhereLosesItsRecordWhenItsLineGoes(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.apply(apply.Options{})
 	path := filepath.Join(m.home, ".tool.conf")
@@ -462,6 +479,7 @@ func TestALinkThatPointsElsewhereLosesItsRecordWhenItsLineGoes(t *testing.T) {
 // A file a yes replaced comes back byte for byte, with its line endings and bytes that are not
 // UTF-8.
 func TestAFileGivenBackComesBackByteForByte(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	text, ini := "one\r\ntwo \xff\r\n", "key = caf\xe9\r\nother = 1\r\n"
 	m.writeHome(".x", text)
@@ -485,6 +503,7 @@ func TestAFileGivenBackComesBackByteForByte(t *testing.T) {
 // A key aqt-rig found as wanted, which the app and the profile then both change, is in the one
 // question, a yes takes it, and removing its line gives back what the app had set.
 func TestTheQuestionNamesAFoundKeyThatBothSidesChanged(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".config/app/settings.json", `{"theme": "dark", "app": 1}`)
 	m.apply(apply.Options{})
@@ -508,6 +527,7 @@ func TestTheQuestionNamesAFoundKeyThatBothSidesChanged(t *testing.T) {
 // the app's change, which only an overwrite takes back: a yes would take nothing, so no question
 // may name it.
 func TestTheQuestionLeavesOutAFoundKeyOnlyTheAppChanged(t *testing.T) {
+	t.Parallel()
 	file := rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"u": rigtest.Fact("user")}}
 	first := newMachine(t)
 	first.setFile(file)
@@ -530,6 +550,7 @@ func TestTheQuestionLeavesOutAFoundKeyOnlyTheAppChanged(t *testing.T) {
 // A found key set from a value of the machine, changed by the app and by the profile, is in the
 // question, since the values are read before it is asked.
 func TestTheQuestionNamesAFoundKeyAValueOfTheMachineSets(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.write(".env.schema", "# ---\n\n# @sensitive=false\nGIT_EMAIL=\n# @sensitive=false @optional\nOTHER_EMAIL=\n")
 	m.write(".env.local", "GIT_EMAIL=a@example.test\nOTHER_EMAIL=b@example.test\n")
@@ -546,6 +567,7 @@ func TestTheQuestionNamesAFoundKeyAValueOfTheMachineSets(t *testing.T) {
 
 // A record file that cannot be read fails its own file only: every other file is still given back.
 func TestARecordThatCannotBeReadDoesNotStopTheOthers(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		t.Skip("needs a file this user cannot read")
 	}
@@ -578,6 +600,7 @@ func TestARecordThatCannotBeReadDoesNotStopTheOthers(t *testing.T) {
 // A released link whose path holds nothing, as after an update or a move back that failed, still
 // moves back the real file it replaced, and keeps its record until it did.
 func TestACopyThatWasNotMovedBackIsMovedBackLater(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".tool.conf", "mine\n")
 	m.applyAtTerminal("main")
@@ -602,6 +625,7 @@ func TestACopyThatWasNotMovedBackIsMovedBackLater(t *testing.T) {
 
 // A file whose records cannot be saved says what failed, not that it is up to date.
 func TestAFileWhoseRecordsCannotBeSavedSaysSo(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		t.Skip("needs a folder this user cannot write")
 	}
@@ -620,6 +644,7 @@ func TestAFileWhoseRecordsCannotBeSavedSaysSo(t *testing.T) {
 }
 
 func TestAnUnchangedGeneratedFileSaysUpToDate(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.apply(apply.Options{})
 	m.apply(apply.Options{})
@@ -629,6 +654,7 @@ func TestAnUnchangedGeneratedFileSaysUpToDate(t *testing.T) {
 }
 
 func TestTheQuestionNamesOnlyWhatAYesDecides(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	common := m.config.Modules[0]
 	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
