@@ -126,7 +126,7 @@ func greetingRepo(t *testing.T) *fixture {
 	t.Helper()
 	f := setup(t)
 	f.write(f.repo, secrets.Schema, "# @sensitive=false\nGREETING=\n")
-	f.setModule(rigtest.Module{Dir: "base", Files: []rigtest.File{{Target: "~/.greeting", Text: []any{rigtest.Var("GREETING"), "\n"}}}, Link: rigtest.Paths{{"~/.toolrc", "toolrc"}}})
+	f.setModule(rigtest.Module{Dir: "base", Files: []rigtest.File{{Target: "~/.greeting", Text: []any{rigtest.Env("GREETING"), "\n"}}}, Link: rigtest.Paths{{"~/.toolrc", "toolrc"}}})
 	f.write(f.repo, "base/toolrc", "tool\n")
 	f.committed()
 	return f

@@ -11,7 +11,7 @@ export interface McpServer {
    * Sent as a bearer token. It goes to ~/.config/mcp-tokens/token-<name>, a file of its own that no agent
    * rewrites, and each agent reads it from there.
    */
-  readonly token?: Secret<string>;
+  readonly token?: Secret<string> | Var<string>;
 }
 
 export interface AgentOptions {
@@ -48,7 +48,7 @@ export interface Gateway {
    * The key the gateway issued, sent as a bearer token, and as x-api-key by OpenCode's anthropic provider.
    * Without it each agent sends its own login through the gateway.
    */
-  readonly key?: Secret<string>;
+  readonly key?: Secret<string> | Var<string>;
 }
 
 const instructionsFile: { readonly [A in Agent]: HomePath } = {

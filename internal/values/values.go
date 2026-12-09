@@ -120,12 +120,12 @@ func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, erro
 	return found, nil
 }
 
-// Names are the names of .env.schema the plan's calls use, as vars or as secrets.
+// Names are the names of .env.schema the plan's calls use.
 func Names(plan config.Plan) []string {
 	var names []string
 	for _, c := range plan.Calls {
 		for _, ref := range c.Refs() {
-			if (ref.Kind == config.RefVar || ref.Kind == config.RefSecret) && !slices.Contains(names, ref.Name) {
+			if ref.Kind == config.RefEnv && !slices.Contains(names, ref.Name) {
 				names = append(names, ref.Name)
 			}
 		}

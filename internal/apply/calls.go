@@ -235,7 +235,7 @@ func (r *run) held(c config.Call, label string, v verdict) bool {
 		return true
 	case config.Exposes:
 		r.fail(r.name(c))
-		r.print(Fail, label, fmt.Sprintf("%s: %v", r.name(c), generated.ExposedError(v.named)))
+		r.print(Fail, label, fmt.Sprintf("%s: %v", r.name(c), config.ExposedError(v.named)))
 		return true
 	case config.Holds:
 	}
@@ -351,7 +351,7 @@ func (r *run) stepCall(c config.Call, v verdict) {
 	switch {
 	case len(exposed) > 0:
 		r.fail(c.Name)
-		r.print(Fail, "step", fmt.Sprintf("%s: %v", c.Name, generated.ExposedError(exposed)))
+		r.print(Fail, "step", fmt.Sprintf("%s: %v", c.Name, config.ExposedError(exposed)))
 		return
 	case len(missing) > 0:
 		r.report.Waiting = append(r.report.Waiting, c.Name)
@@ -377,7 +377,7 @@ func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
 	for _, name := range slices.Sorted(maps.Keys(c.Env)) {
 		resolved := r.known.Resolve(c.Env[name])
 		missing = append(missing, resolved.Missing...)
-		exposed = append(exposed, resolved.Exposed...)
+		exposed = append(exposed, resolved.Sensitive...)
 		env[name] = resolved.Plain()
 	}
 	action := func(a config.Action) steps.Action { return steps.Action{Kind: a.Kind, Arg: a.Arg, Env: env} }

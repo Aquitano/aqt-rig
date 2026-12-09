@@ -51,8 +51,8 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	rigtest.Write(t, repo, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
 		Modules: []rigtest.Module{{Dir: "base", Files: []rigtest.File{
-			{Target: "~/.gitconfig", Text: []any{"[user]\n\temail = ", rigtest.Var("GIT_EMIAL"), "\n"}},
-			{Target: "~/.npmrc", Text: []any{rigtest.Secret("GIT_EMAIL")}},
+			{Target: "~/.gitconfig", Text: []any{"[user]\n\temail = ", rigtest.Env("GIT_EMIAL"), "\n"}},
+			{Target: "~/.npmrc", Text: []any{rigtest.Env("GIT_EMAIL")}},
 		}}},
 	})
 	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
@@ -68,16 +68,50 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	}
 }
 
+// A sensitive value in a step's env is a problem on the line of the call, once, with the profiles
+// that put it there; the same value in a file's content is none.
+func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".env.schema"), []byte("NPM_TOKEN=x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
+		Modules: []rigtest.Module{{
+			Dir:     "base",
+			Files:   []rigtest.File{{Target: "~/.npmrc", Text: []any{"token=", rigtest.Env("NPM_TOKEN"), "\n"}}},
+			Install: []rigtest.Step{{Name: "login", Run: `npm login --token "$TOKEN"`, Env: map[string]any{"TOKEN": rigtest.Env("NPM_TOKEN")}}},
+		}},
+	})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Unchecked != "" {
+		t.Skipf("varlock did not run: %s", report.Unchecked)
+	}
+	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "env.NPM_TOKEN is sensitive, so it may go only into a file's content; profiles lin, mac put it there"}}
+	if !reflect.DeepEqual(report.Problems, want) {
+		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	}
+}
+
 // validate loads the values as apply would on each profile, so a value one profile's file pins
-// that breaks its type is a problem on that line, though no machine here applies that profile,
-// and a name only another profile's file adds is not there for this one.
+// that breaks its type, a value Varlock could not read as its type included, is a problem on the
+// line Varlock takes: the last that sets it, in the first file whose last line for it is not
+// empty. That holds though no machine here applies that profile, and a name only another
+// profile's file adds is not there for this one. A function that fails on this machine, as
+// exec() of a password manager does in CI, is no problem of the repo, nor is a value made of it.
 func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
 		"rig.yaml":       "",
-		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n",
-		".env.mac":       "# signing\nGIT_SIGNING_FORMAT=x509\n",
-		".env.mac.local": "GIT_SIGNING_FORMAT=\n",
+		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n# @type=number\nCOST='$5'\nALIAS=fallback($TOKN, \"none\")\n",
+		".env.mac":       "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=x509\nPORT=bad\n",
+		".env.mac.local": "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=\n",
 		".env.lin":       "EDITOR=vi\n",
 	}
 	for name, text := range files {
@@ -87,7 +121,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	}
 	rigtest.Write(t, repo, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
-		Modules:  []rigtest.Module{{Dir: "base", Files: []rigtest.File{{Target: "~/.editor", Text: []any{rigtest.Var("EDITOR")}}}}},
+		Modules:  []rigtest.Module{{Dir: "base", Files: []rigtest.File{{Target: "~/.editor", Text: []any{rigtest.Env("EDITOR")}}}}},
 	})
 	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
 	if err != nil {
@@ -98,6 +132,9 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	}
 	want := []validate.Problem{
 		{File: ".env.mac", Line: 2, Message: "GIT_SIGNING_FORMAT: Current value is not in list of possible values"},
+		{File: ".env.mac", Line: 3, Message: "PORT: Unable to coerce string to number"},
+		{File: ".env.schema", Line: 14, Message: "COST: Unable to coerce string to number"},
+		{File: ".env.schema", Line: 15, Message: "ALIAS: the value is invalid"},
 		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema; profile mac reads it"},
 	}
 	if !reflect.DeepEqual(report.Problems, want) {

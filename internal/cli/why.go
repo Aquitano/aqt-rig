@@ -192,14 +192,11 @@ func describeLeaf(leaf config.Leaf, known config.Known) []whyLeaf {
 			if ok {
 				item.Value, _ = json.Marshal(value)
 			}
-		case config.RefVar, config.RefSecret, config.RefFmt:
-			item.Source = "var"
-			if ref.Kind == config.RefSecret {
-				item.Source = "secret"
-			}
+		case config.RefEnv, config.RefFmt:
+			item.Source = "env"
 			value, ok := known.Values[ref.Name]
 			item.Available = ok && !slices.Contains(known.Unavailable, ref.Name)
-			if item.Available && ref.Kind == config.RefVar && !slices.Contains(known.Sensitive, ref.Name) {
+			if item.Available && !slices.Contains(known.Sensitive, ref.Name) {
 				item.Value, _ = json.Marshal(value)
 			}
 		}
@@ -322,7 +319,7 @@ func heldText(h heldState) string {
 }
 
 func leafText(leaf whyLeaf) string {
-	name := map[string]string{"var": "vars.", "secret": "secret.", "fact": "m."}[leaf.Source] + leaf.Name
+	name := map[string]string{"env": "env.", "fact": "m."}[leaf.Source] + leaf.Name
 	switch {
 	case leaf.Source == "literal":
 		return string(leaf.Value)

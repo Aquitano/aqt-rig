@@ -107,7 +107,7 @@ func TestAConditionThatCannotBeDecidedUndoesNothing(t *testing.T) {
 	m.setSteps("common", tool)
 	m.apply(apply.Options{})
 	waiting := tool
-	waiting.When = &rigtest.Cond{Var: "MODE", Is: "work"}
+	waiting.When = &rigtest.Cond{Env: "MODE", Is: "work"}
 	m.setSteps("common", waiting)
 	m.apply(apply.Options{})
 	if !m.hasTool() || len(m.installed()) != 1 || m.printed("undone") {
@@ -207,7 +207,7 @@ func TestAnotherProfileKeepsAStepWhoseEnvWaitsForAValue(t *testing.T) {
 		t.Fatalf("%v, tool there %v", err, m.hasTool())
 	}
 	m.setSteps("extra")
-	withEnv.Env = map[string]any{"MODE": rigtest.Var("MODE")}
+	withEnv.Env = map[string]any{"MODE": rigtest.Env("MODE")}
 	m.setSteps("common", withEnv)
 	m.apply(apply.Options{})
 	if !m.hasTool() || m.printed("undone") || len(m.installed()) != 1 {
@@ -359,7 +359,7 @@ func TestARenameNeedsEveryKnownValueOfTheEnv(t *testing.T) {
 	m.setSteps("common", withEnv)
 	m.apply(apply.Options{})
 	other := withEnv
-	other.Name, other.Env = "tool2", map[string]any{"FLAVOUR": "new", "MODE": rigtest.Var("MODE")}
+	other.Name, other.Env = "tool2", map[string]any{"FLAVOUR": "new", "MODE": rigtest.Env("MODE")}
 	m.setSteps("common", other)
 	m.apply(apply.Options{})
 	if !m.printed("step tool: undone, since the line that set it is gone") || len(m.installed()) > 0 {
@@ -430,7 +430,7 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing
 	m.commitAll()
 	m.apply(apply.Options{})
 	m.write(".env.schema", "# ---\n\n# @sensitive=false\nMODE=\n")
-	m.setSteps("common", rigtest.Step{Name: "other", Check: "false", Run: "true", Env: map[string]any{"MODE": rigtest.Var("MODE")}})
+	m.setSteps("common", rigtest.Step{Name: "other", Check: "false", Run: "true", Env: map[string]any{"MODE": rigtest.Env("MODE")}})
 	m.commitAll()
 	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
 		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
@@ -480,7 +480,7 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T
 	}
 }
 
-// A step of the new profile whose env reads a sensitive value as vars that differs from the
+// A step of the new profile whose env reads a sensitive value that differs from the
 // recorded one is not the old profile's step, so the old step is undone.
 func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testing.T) {
 	m := newMachine(t)
@@ -493,7 +493,7 @@ func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testin
 		t.Fatalf("%v, tool there %v", err, m.hasTool())
 	}
 	m.setSteps("extra")
-	withEnv.Env = map[string]any{"TOKEN": rigtest.Var("NPM_AUTH_TOKEN")}
+	withEnv.Env = map[string]any{"TOKEN": rigtest.Env("NPM_AUTH_TOKEN")}
 	m.setSteps("common", withEnv)
 	m.apply(apply.Options{})
 	if !m.printed("step tool: undone, since the machine took another profile") {

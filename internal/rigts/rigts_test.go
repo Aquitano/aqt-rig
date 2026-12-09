@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
 func write(t *testing.T, root, path, text string) {
@@ -147,7 +150,7 @@ func TestBuildRefuses(t *testing.T) {
 			"base/later.ts", "export {};\n",
 		}},
 		{name: "a late m.when() that calls nothing", want: "aqt-rig: m.when() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
-			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.when(vars.A.is(\"a\"), () => {}));\n}) } });\n",
+			"rig.ts", "import { env, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.when(env.A.is(\"a\"), () => {}));\n}) } });\n",
 		}},
 		{name: "a late call with an argument it refuses", want: "aqt-rig: m.link() was called after its profile was read; a profile's calls happen while its function runs at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  void Promise.resolve().then(() => m.link(\"/etc/a\" as never, \"base/a\"));\n}) } });\n",
@@ -162,9 +165,9 @@ func TestBuildRefuses(t *testing.T) {
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
 		}},
 		{name: "a value of the machine as a key", want: "aqt-rig: ~/.k.json has a key that holds a value of the machine, which only apply knows; a key is text the build knows at rig.ts:3:", extra: []string{
-			"rig.ts", "import { profile, rig, vars } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { [`${vars.GIT_EMAIL}`]: 1 });\n}) } });\n",
+			"rig.ts", "import { env, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { [`${env.GIT_EMAIL}`]: 1 });\n}) } });\n",
 		}},
-		{name: "a value of the machine in a command", want: "aqt-rig: shell`...` cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: vars.NAME }, and read \"$NAME\" at rig.ts:3:", extra: []string{
+		{name: "a value of the machine in a command", want: "aqt-rig: shell`...` cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: env.NAME }, and read \"$NAME\" at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: shell`false`, run: shell`echo ${m.user}` });\n}) } });\n",
 		}},
 		{name: "an argument a call does not take", want: "aqt-rig: m.json() takes 2 arguments, not 3 at rig.ts:3:", extra: []string{
@@ -520,32 +523,23 @@ func TestAComputedImportIsAmongTheFilesLoaded(t *testing.T) {
 	}
 }
 
-func TestHelperKeepsADescriptionInsideItsComment(t *testing.T) {
-	repo := t.TempDir()
-	write(t, repo, ".env.schema", "# @defaultSensitive=false @defaultRequired=infer\n# ---\n# Include src/**/*.ts\nGLOB=\n# The editor\nEDITOR=\n")
-	text, err := rigts.Helper(t.Context(), repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"  /** Include src/**\\/*.ts */\n  readonly GLOB?: string;\n", "  /** The editor */\n"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the helper holds no %q:\n%s", want, text)
-		}
-	}
-}
-
 func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "repo")
 	outside := filepath.Join(parent, "outside")
 	write(t, repo, "rig.yaml", "")
+	write(t, repo, ".env.schema", "EDITOR=vi\n")
 	if err := os.MkdirAll(outside, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.WriteHelper(t.Context(), repo); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
+	types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	if types.Loose == nil || !strings.Contains(types.Loose.Error(), ".rig leads outside the repo") {
+		t.Errorf("GenerateTypes = %v", types.Loose)
+	}
+	if _, err := rigts.WriteHelper(t.Context(), repo, types); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
 		t.Errorf("WriteHelper = %v", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
@@ -553,17 +547,18 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	}
 }
 
-// testdata/mistakes holds a file of mistakes, each marked @ts-expect-error, so a change to the
-// helper that weakens an error fails tsc.
-func TestTypeScriptReportsEachMistake(t *testing.T) {
+// tsc runs tsc on dir, a copy of testdata/name, after writing its helper with types, and fails the
+// test with what tsc printed.
+func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
+	t.Helper()
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
-		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc on testdata/mistakes")
+		t.Skip("set AQT_RIG_TEST_TSC=1 to run tsc on testdata/" + name)
 	}
 	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "mistakes"))); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", name))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.WriteHelper(t.Context(), dir); err != nil {
+	if _, err := rigts.WriteHelper(t.Context(), dir, types(dir)); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("tsc", "-p", ".", "--pretty", "false")
@@ -571,6 +566,32 @@ func TestTypeScriptReportsEachMistake(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("tsc: %v\n%s", err, out)
 	}
+}
+
+// testdata/mistakes holds a file of mistakes, each marked @ts-expect-error, so a change to the
+// helper or to the types Varlock writes that weakens an error fails tsc.
+func TestTypeScriptReportsEachMistake(t *testing.T) {
+	tsc(t, "mistakes", func(dir string) rigts.ValueTypes {
+		types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: dir, Getenv: os.Getenv, Environ: os.Environ()})
+		if types.Loose != nil {
+			if os.Getenv("CI") != "" {
+				t.Fatalf("varlock wrote no types: %v", types.Loose)
+			}
+			t.Skipf("varlock wrote no types: %v", types.Loose)
+		}
+		return types
+	})
+}
+
+// Without Varlock, the helper is still written, and allows every name as public text.
+func TestWithoutVarlockTheHelperAllowsEveryName(t *testing.T) {
+	tsc(t, "loose", func(dir string) rigts.ValueTypes {
+		types := rigts.GenerateTypes(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: dir, Getenv: func(string) string { return "" }})
+		if !errors.Is(types.Loose, command.ErrNotFound) {
+			t.Errorf("GenerateTypes = %v, want varlock not found", types.Loose)
+		}
+		return types
+	})
 }
 
 func TestBuildRefusesAnImportThroughALink(t *testing.T) {

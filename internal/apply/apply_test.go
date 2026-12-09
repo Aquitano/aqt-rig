@@ -209,7 +209,7 @@ func TestAStepRunsWhateverHappenedToTheCallsBeforeIt(t *testing.T) {
 	m.setModule(rigtest.Module{
 		Dir:       "common",
 		Link:      rigtest.Paths{{"~/.tool.conf", "tool.conf"}},
-		LinkWhen:  &rigtest.Cond{Var: "GIT_EMAIL", Is: "me@example.test"},
+		LinkWhen:  &rigtest.Cond{Env: "GIT_EMAIL", Is: "me@example.test"},
 		AfterLink: []rigtest.Step{{Name: "after-link", Run: `echo ran >> "$HOME/log"`}},
 	})
 	m.apply(apply.Options{})
@@ -388,7 +388,7 @@ func TestAMissingLinkSourceIsNamedAsWrittenWithTheNameValidateSuggests(t *testin
 func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
-	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("git_email"), "\n"))
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("git_email"), "\n"))
 	m.commitAll()
 	if err := os.WriteFile(filepath.Join(m.home, ".tool.conf"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -735,7 +735,7 @@ func TestAnApplyThatStopsBeforeLinkingKeepsTheLinkRecordsOfAnotherApply(t *testi
 
 func TestMissingValuesWithoutATerminalMakeOnlyThatFileWaitAndFailNothing(t *testing.T) {
 	m := newMachine(t)
-	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("git_email"), "\n"))
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("git_email"), "\n"))
 	report := m.apply(apply.Options{})
 	if len(report.Failed) > 0 || fileExists(filepath.Join(m.home, ".gitconfig")) || !m.printed("file ~/.gitconfig: waits for git_email") {
 		t.Errorf("failed %v, output:\n%s", report.Failed, strings.Join(m.lines, "\n"))
@@ -917,7 +917,7 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 	isolateGit(t)
 	m := newMachine(t)
-	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Var("git_email"), "\n"))
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("git_email"), "\n"))
 	m.commitAll()
 	foreign := filepath.Join(t.TempDir(), "gitconfig")
 	if err := os.WriteFile(foreign, []byte("[user]\n  name = old\n"), 0o644); err != nil {

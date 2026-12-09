@@ -181,11 +181,16 @@ func (c Call) What() string {
 
 // Refs lists the values of the machine the call names, in its conditions as well.
 func (c Call) Refs() []Ref {
+	return append(c.Doc.Refs(), c.OutsideContent()...)
+}
+
+// OutsideContent lists the values of the machine the call names outside a file's content, where
+// only a public value may go: in its conditions, their fallbacks included, and in a step's env.
+func (c Call) OutsideContent() []Ref {
 	var refs []Ref
 	for _, condition := range c.When {
-		refs = append(refs, condition.Ref)
+		refs = append(refs, Value{Kind: Reference, Ref: &condition.Ref}.Refs()...)
 	}
-	refs = append(refs, c.Doc.Refs()...)
 	for _, name := range slices.Sorted(maps.Keys(c.Env)) {
 		refs = append(refs, c.Env[name].Refs()...)
 	}

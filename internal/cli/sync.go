@@ -239,7 +239,7 @@ func statusEnv(ctx context.Context, sys *System, repo string, remembered config.
 	if err != nil {
 		return status.Env{}, err
 	}
-	if err := runRig(ctx, sys, repo, false); err != nil {
+	if _, err := runRig(ctx, sys, repo, false); err != nil {
 		return status.Env{}, err
 	}
 	m := machine{repo: repo, os: system, profile: remembered.Profile}

@@ -13,7 +13,7 @@ export interface Ref<T, S extends "public" | "secret"> {
   readonly [sensitivity]: S;
 }
 
-/** A value of this machine that may be shown: from .env.schema, .env.local, or a fact such as m.home. */
+/** A value of this machine that may be shown: one .env.schema declares public, or a fact such as m.home. */
 export interface Var<T> extends Ref<T, "public"> {
   /** Holds on a machine whose value is `value`. m.when decides it at apply. */
   is(value: T): Condition;
@@ -25,15 +25,24 @@ export interface OptionalVar<T> {
   is(value: T): Condition;
 }
 
-/** A sensitive value. It goes into the content of a file and nowhere else: not a command, not a comparison. */
+/** A value .env.schema declares sensitive. It goes into the content of a file and nowhere else: not a step's env, not a comparison. */
 export type Secret<T = string> = Ref<T, "secret">;
 
 /** A literal, or a public value of the machine. */
 export type Val<T> = T | Var<T>;
 
+/** The values of a schema by name, as Varlock types them: a public one is a Var, or an OptionalVar when a machine may leave it unset, and any other a Secret. */
+type EnvOf<Schema, Public> = {
+  readonly [K in keyof Schema]-?: K extends Public
+    ? undefined extends Schema[K]
+      ? OptionalVar<NonNullable<Schema[K]>>
+      : Var<Schema[K]>
+    : Secret<NonNullable<Schema[K]>>;
+};
+
 declare const conditionBrand: unique symbol;
 
-/** Something only the machine can decide, such as vars.GIT_SIGNING_FORMAT.is("ssh"). */
+/** Something only the machine can decide, such as env.GIT_SIGNING_FORMAT.is("ssh"). */
 export interface Condition {
   readonly [conditionBrand]: true;
 }
@@ -264,7 +273,6 @@ export interface Rig {
 type Encoded = string | number | boolean | null | Encoded[] | { [key: string]: Encoded };
 
 interface RefData {
-  readonly sensitive: boolean;
   readonly encoded: { [key: string]: Encoded };
 }
 
@@ -274,8 +282,8 @@ const CHECK = Symbol("aqt-rig.check");
 const PROFILE = Symbol("aqt-rig.profile");
 const RIG = Symbol.for("aqt-rig.rig");
 
-// A public value that lands in a plain string, as in `${vars.EDITOR_PATH} --wait`, leaves a mark
-// there, which encode() turns back into the value. The marks are private-use characters.
+// A value that lands in a plain string, as in `${env.EDITOR_PATH} --wait`, leaves a mark there,
+// which encode() turns back into the value. The marks are private-use characters.
 const OPEN = "";
 const CLOSE = "";
 const marked: RefData[] = [];
@@ -288,22 +296,6 @@ function refOf(value: unknown): RefData | undefined {
   return typeof value === "object" && value !== null ? (value as { [REF]?: RefData })[REF] : undefined;
 }
 
-function makeRef(what: string, sensitive: boolean, encoded: { [key: string]: Encoded }, more: object = {}): object {
-  const data: RefData = { sensitive, encoded };
-  const asText = sensitive
-    ? () => fail(`${what} is a secret, so it cannot become part of a plain string; write fmt\`...\${${what}}\` where a file's content takes it`)
-    : () => {
-        marked.push(data);
-        return `${OPEN}${marked.length - 1}${CLOSE}`;
-      };
-  return Object.freeze({
-    [REF]: data,
-    toString: asText,
-    toJSON: () => fail(`${what} is known only on the machine, so JSON.stringify cannot read it`),
-    ...more,
-  });
-}
-
 function isCondition(what: string, encoded: { [key: string]: Encoded }) {
   return (value: unknown) => {
     if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
@@ -313,62 +305,60 @@ function isCondition(what: string, encoded: { [key: string]: Encoded }) {
   };
 }
 
-function publicRef(what: string, encoded: { [key: string]: Encoded }): object {
-  return makeRef(what, false, encoded, { is: isCondition(what, encoded) });
+// makeRef is a value of the machine. Whether it is sensitive is Varlock's to say at apply, so the
+// build treats every value alike.
+function makeRef(what: string, encoded: { [key: string]: Encoded }, more: object = {}): object {
+  const data: RefData = { encoded };
+  return Object.freeze({
+    [REF]: data,
+    toString: () => {
+      marked.push(data);
+      return `${OPEN}${marked.length - 1}${CLOSE}`;
+    },
+    toJSON: () => fail(`${what} is known only on the machine, so JSON.stringify cannot read it`),
+    is: isCondition(what, encoded),
+    ...more,
+  });
 }
 
-function named(kind: "var" | "secret", make: (name: string) => object): object {
+/** Every value .env.schema declares, by name. Varlock decides which are sensitive; a sensitive one goes only into a file's content. */
+export const env = (() => {
   const made = new Map<string, object>();
   return new Proxy(Object.create(null), {
     get(_, name) {
       if (typeof name !== "string") return undefined;
-      if (!made.has(name)) made.set(name, make(name));
+      if (!made.has(name)) {
+        const what = `env.${name}`;
+        made.set(name, makeRef(what, { env: name }, {
+          or: (fallback: unknown) => makeRef(`${what}.or(...)`, { env: name, or: encode(fallback, `the fallback of ${what}`) }),
+        }));
+      }
       return made.get(name);
     },
-    set: () => fail(`${kind === "var" ? "vars" : "secret"} is read only: .env.schema declares the values, and .env.local sets them`),
+    set: () => fail("env is read only: .env.schema declares the values, and .env.local sets them"),
   });
-}
+})() as Env;
 
-/** The public values .env.schema declares, by name. */
-export const vars = named("var", (name) => {
-  const what = `vars.${name}`;
-  return makeRef(what, false, { var: name }, {
-    is: isCondition(what, { var: name }),
-    or: (fallback: unknown) => publicRef(`${what}.or(...)`, { var: name, or: encode(fallback, `the fallback of ${what}`, false) }),
-  });
-}) as { readonly [K in keyof Vars]-?: undefined extends Vars[K] ? OptionalVar<NonNullable<Vars[K]>> : Var<Vars[K]> };
-
-/** The sensitive values .env.schema declares, by name. */
-export const secret = named("secret", (name) => makeRef(`secret.${name}`, true, { secret: name })) as {
-  readonly [K in keyof Secrets]-?: Secret<NonNullable<Secrets[K]>>;
-};
-
-function template(strings: readonly string[], values: readonly unknown[], where: string, secrets: boolean) {
-  let sensitive = false;
+/**
+ * Text with values of the machine in it. With a sensitive value in it the whole text is sensitive.
+ * fmt`Bearer ${env.TOKEN}`
+ */
+export function fmt(strings: TemplateStringsArray, ...values: Val<string | number>[]): Var<string>;
+export function fmt(strings: TemplateStringsArray, ...values: (Val<string | number> | Secret<string | number>)[]): Secret<string>;
+export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknown {
+  const where = "fmt`...`";
   const parts: Encoded[] = [];
   strings.forEach((text, i) => {
     for (const part of splitMarks(text, where)) parts.push(part);
     if (i < values.length) {
       const value = values[i];
-      if (refOf(value)?.sensitive) sensitive = true;
       if (typeof value !== "string" && typeof value !== "number" && !refOf(value)) {
         fail(`${where} takes a string, a number or a value of the machine between its texts`);
       }
-      parts.push(encode(value, where, secrets));
+      parts.push(encode(value, where));
     }
   });
-  return { sensitive, parts };
-}
-
-/**
- * Text with values of the machine in it. With a secret in it the whole text is a secret.
- * fmt`Bearer ${secret.TOKEN}`
- */
-export function fmt(strings: TemplateStringsArray, ...values: Val<string | number>[]): Var<string>;
-export function fmt(strings: TemplateStringsArray, ...values: (Val<string | number> | Secret<string | number>)[]): Secret<string>;
-export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknown {
-  const { sensitive, parts } = template(strings, values, "fmt`...`", true);
-  return sensitive ? makeRef("fmt`...`", true, { fmt: parts }) : publicRef("fmt`...`", { fmt: parts });
+  return makeRef(where, { fmt: parts });
 }
 
 function check(encoded: { [key: string]: Encoded }): object {
@@ -383,7 +373,7 @@ function command(kind: "shell" | "pwsh") {
     let text = written(strings.raw[0]);
     for (let i = 0; i < values.length; i++) {
       const value = values[i];
-      if (refOf(value)) fail(`${where} cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: vars.NAME }, and read "$NAME"`);
+      if (refOf(value)) fail(`${where} cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: env.NAME }, and read "$NAME"`);
       if (typeof value !== "string" && (typeof value !== "number" || !Number.isFinite(value))) fail(`${where} takes a string or a number between its texts`);
       text += String(value) + written(strings.raw[i + 1]);
     }
@@ -456,12 +446,9 @@ function splitMarks(value: string, where: string): Encoded[] {
 
 // encode turns what rig.ts passed into what the plan holds: JSON, with {"$rig": ...} for a value
 // of the machine.
-function encode(value: unknown, where: string, secrets: boolean): Encoded {
+function encode(value: unknown, where: string): Encoded {
   const ref = refOf(value);
-  if (ref) {
-    if (ref.sensitive && !secrets) fail(`${where} cannot take a secret`);
-    return { $rig: ref.encoded };
-  }
+  if (ref) return { $rig: ref.encoded };
   switch (typeof value) {
     case "string": {
       const parts = splitMarks(value, where);
@@ -474,7 +461,7 @@ function encode(value: unknown, where: string, secrets: boolean): Encoded {
       return value;
     case "object": {
       if (value === null) return null;
-      if (Array.isArray(value)) return value.map((item, i) => encode(item, `${where}[${i}]`, secrets));
+      if (Array.isArray(value)) return value.map((item, i) => encode(item, `${where}[${i}]`));
       const proto = Object.getPrototypeOf(value);
       if (proto !== Object.prototype && proto !== null) fail(`${where} holds an object that is not plain data`);
       const out: { [key: string]: Encoded } = Object.create(null);
@@ -482,7 +469,7 @@ function encode(value: unknown, where: string, secrets: boolean): Encoded {
         if (key === "$rig") fail(`${where} has a key named $rig, which aqt-rig keeps for itself`);
         if (key.includes(OPEN) || key.includes(CLOSE)) fail(`${where} has a key that holds a value of the machine, which only apply knows; a key is text the build knows`);
         if (item === undefined) continue;
-        out[key] = encode(item, `${where}.${key}`, secrets);
+        out[key] = encode(item, `${where}.${key}`);
       }
       return out;
     }
@@ -540,18 +527,18 @@ function envOf(env: unknown, where: string): { [name: string]: Encoded } {
   const out: { [name: string]: Encoded } = Object.create(null);
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) continue;
-    if (typeof value === "object" && !refOf(value)) fail(`${where}: env.${name} is a string, a number, a boolean or a public value of the machine`);
-    out[name] = encode(value, `${where}: env.${name}`, false);
+    if (typeof value === "object" && !refOf(value)) fail(`${where}: env.${name} is a string, a number, a boolean or a value of the machine`);
+    out[name] = encode(value, `${where}: env.${name}`);
   }
   return out;
 }
 
 function machine(recorder: Recorder): Machine {
-  const fact = (name: string) => publicRef(`m.${name}`, { fact: name });
+  const fact = (name: string) => makeRef(`m.${name}`, { fact: name });
   const file = (format: string) => (target: unknown, doc: unknown) => {
     const where = `m.${format}()`;
     const path = homePath(target, where);
-    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, true) });
+    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path) });
   };
   const m = {
     os: recorder.os,
@@ -600,7 +587,7 @@ function machine(recorder: Recorder): Machine {
     },
     when(condition: unknown, body: unknown) {
       const encoded = typeof condition === "object" && condition !== null ? (condition as { [CONDITION]?: Encoded })[CONDITION] : undefined;
-      if (!encoded) fail("m.when() takes a condition such as vars.NAME.is(value)");
+      if (!encoded) fail("m.when() takes a condition such as env.NAME.is(value)");
       if (typeof body !== "function") fail("m.when() takes a function as its second argument");
       recorder.conditions.push(encoded);
       try {
@@ -764,8 +751,8 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
   }
   const [at = ""] = sites();
   // Taken now, so that no hook and no code that runs later can change them.
-  const defaults = encode(spec.default ?? {}, "rig(): default", false);
-  const skills = spec.skills ? encode(spec.skills, "rig(): skills", false) : undefined;
+  const defaults = encode(spec.default ?? {}, "rig(): default");
+  const skills = spec.skills ? encode(spec.skills, "rig(): skills") : undefined;
   // The engine calls this once rig.ts has run, with what names the place of a call, and calls what
   // it returns for the plan once the promises the profiles queued have run.
   const describe = (engineSites: () => string[]) => {

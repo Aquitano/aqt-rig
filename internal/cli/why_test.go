@@ -14,12 +14,12 @@ func whyRepo(t *testing.T) *fixture {
 	t.Helper()
 	f := setup(t)
 	f.write(f.repo, "base/toolrc", "tool\n")
-	f.write(f.repo, "base/rig.ts", `import { exists, shell, vars, type Machine } from "aqt-rig";
+	f.write(f.repo, "base/rig.ts", `import { env, exists, shell, type Machine } from "aqt-rig";
 
 export function base(m: Machine) {
   m.link("~/.toolrc", "base/toolrc");
   m.step("tool", { check: exists("~/.toolrc"), run: shell`+"`true`"+` });
-  m.when(vars.MODE.is("x"), () => {
+  m.when(env.MODE.is("x"), () => {
     m.text("~/.other", "x");
   });
 }
@@ -36,7 +36,7 @@ func TestWhyNamesTheLineOfEachCallForAPath(t *testing.T) {
 			t.Errorf("why %s:\n%s\nwant it to end in:\n%s", path, out, want)
 		}
 	}
-	if out := f.expect(0, "--repo", f.repo, "why", "~/.other"); !strings.Contains(out, "  when    vars.MODE.is(\"x\")\n") {
+	if out := f.expect(0, "--repo", f.repo, "why", "~/.other"); !strings.Contains(out, "  when    env.MODE.is(\"x\")\n") {
 		t.Errorf("why of a file under m.when:\n%s", out)
 	}
 }
@@ -55,10 +55,10 @@ func TestWhyJSONSaysWhereEachLeafComesFrom(t *testing.T) {
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nGIT_EMAIL=\nNPM_AUTH_TOKEN=\n")
 	f.write(f.repo, ".env.local", "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=s3cr3t-value\n")
-	f.write(f.repo, "base/rig.ts", `import { secret, vars, type Machine } from "aqt-rig";
+	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
 
 export function base(m: Machine) {
-  m.json("~/.npm.json", { model: "opus", email: vars.GIT_EMAIL, token: secret.NPM_AUTH_TOKEN, user: m.user });
+  m.json("~/.npm.json", { model: "opus", email: env.GIT_EMAIL, token: env.NPM_AUTH_TOKEN, user: m.user });
 }
 `)
 	out := f.expect(0, "--repo", f.repo, "why", "--json", "~/.npm.json")
@@ -89,8 +89,8 @@ export function base(m: Machine) {
 	}
 	want := []string{
 		"model literal  opus yes",
-		"email var GIT_EMAIL me@example.test yes",
-		"token secret NPM_AUTH_TOKEN  yes",
+		"email env GIT_EMAIL me@example.test yes",
+		"token env NPM_AUTH_TOKEN  yes",
 		"user fact user tester yes",
 	}
 	if !slices.Equal(got, want) || report.Declared[0].At != "base/rig.ts:4:9" {
@@ -162,11 +162,11 @@ func TestWhySaysAqtRigHoldsOnlyTheLeavesAWholeFileWasWrittenWith(t *testing.T) {
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nMODE=\n")
 	f.write(f.repo, ".env.local", "MODE=gpg\n")
-	f.write(f.repo, "base/rig.ts", `import { vars, type Machine } from "aqt-rig";
+	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
 
 export function base(m: Machine) {
   m.gitconfig("~/.gitconfig", { user: { name: "me" } });
-  m.when(vars.MODE.is("ssh"), () => {
+  m.when(env.MODE.is("ssh"), () => {
     m.gitconfig("~/.gitconfig", { gpg: { format: "ssh" } });
   });
 }

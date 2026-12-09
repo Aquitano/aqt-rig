@@ -16,6 +16,9 @@ type Built struct {
 	Plan  []byte
 	Files []string
 	Err   error
+	// Untyped says why the helper the build wrote types every value of .env.schema as public
+	// text: Varlock wrote no types for it.
+	Untyped error
 }
 
 // builds are what rig.ts gave in this process, by the real path of the repo, so a relative path

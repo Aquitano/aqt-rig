@@ -1,6 +1,6 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first.
-import { exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, secret, shell, vars, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
+import { env, exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
 
 declare const any: Machine;
 declare const mac: Mac;
@@ -26,23 +26,23 @@ export function targets() {
 
 export function values() {
   // @ts-expect-error a misspelled value
-  any.text("~/.name", vars.GIT_EMIAL);
-  // @ts-expect-error a secret is not among the public values
-  any.text("~/.token", vars.NPM_AUTH_TOKEN);
+  any.text("~/.name", env.GIT_EMIAL);
+  // @ts-expect-error a value only some profiles require may be unset, so it takes a fallback first
+  any.text("~/.note", env.DEVBOX_NOTE);
   // @ts-expect-error a value that may be unset needs a fallback first
-  any.text("~/.editor", vars.EDITOR_PATH);
+  any.text("~/.editor", env.EDITOR_PATH);
   // @ts-expect-error the build does not know a value of the machine, so === is never right
-  if (vars.GIT_SIGNING_FORMAT === "ssh") return;
+  if (env.GIT_SIGNING_FORMAT === "ssh") return;
   // @ts-expect-error the comparison knows the options
-  any.when(vars.GIT_SIGNING_FORMAT.is("gpg"), () => {});
-  // @ts-expect-error a secret cannot be compared, not even on the machine
-  any.when(secret.NPM_AUTH_TOKEN.is("hunter2"), () => {});
+  any.when(env.GIT_SIGNING_FORMAT.is("gpg"), () => {});
+  // @ts-expect-error a sensitive value cannot be compared, not even on the machine
+  any.when(env.NPM_AUTH_TOKEN.is("hunter2"), () => {});
   // @ts-expect-error a number is not a text until String() or fmt makes it one
-  any.text("~/.timeout", vars.BASH_TIMEOUT_MS);
+  any.text("~/.timeout", env.BASH_TIMEOUT_MS);
   // @ts-expect-error only Linux can run inside Windows
   any.when(mac.wsl.is(true), () => {});
   // @ts-expect-error a key is text the build knows, not a value of the machine
-  any.json("~/.x.json", { [vars.GIT_EMAIL]: 1 });
+  any.json("~/.x.json", { [env.GIT_EMAIL]: 1 });
 }
 
 export function formats() {
@@ -74,13 +74,13 @@ export function steps() {
   // @ts-expect-error sync is true or false
   any.link("~/.x", "base/editorconfig", { sync: "yes" });
   // @ts-expect-error a value of the machine goes in env, not in a command's text
-  any.step("note", { check: onPath("x"), run: shell`echo ${vars.GIT_EMAIL}` });
-  // @ts-expect-error a secret never goes into a step's environment
-  any.step("login", { env: { TOKEN: secret.NPM_AUTH_TOKEN }, check: onPath("npm"), run: shell`npm login` });
-  // @ts-expect-error a secret never goes into a command
-  any.step("login", { check: onPath("npm"), run: shell`npm login --token ${secret.NPM_AUTH_TOKEN}` });
+  any.step("note", { check: onPath("x"), run: shell`echo ${env.GIT_EMAIL}` });
+  // @ts-expect-error a sensitive value never goes into a step's environment
+  any.step("login", { env: { TOKEN: env.NPM_AUTH_TOKEN }, check: onPath("npm"), run: shell`npm login` });
+  // @ts-expect-error a sensitive value never goes into a command
+  any.step("login", { check: onPath("npm"), run: shell`npm login --token ${env.NPM_AUTH_TOKEN}` });
   // @ts-expect-error not even through fmt
-  any.step("login", { check: onPath("npm"), run: shell`npm login --token ${fmt`${secret.NPM_AUTH_TOKEN}`}` });
+  any.step("login", { check: onPath("npm"), run: shell`npm login --token ${fmt`${env.NPM_AUTH_TOKEN}`}` });
   // @ts-expect-error a check is typed, not a bare string
   any.step("git", { check: "command -v git", run: shell`true` });
   // @ts-expect-error a step says what it checks
@@ -169,27 +169,27 @@ export const onlySkills = rig({
 // What must compile.
 export function fine() {
   win.step("icons", { check: pwsh`if (Get-Module -ListAvailable Terminal-Icons) { exit 0 } else { exit 1 }`, run: pwsh`Install-PSResource Terminal-Icons` });
-  win.step("tools", { env: { H: win.home, EMAIL: vars.GIT_EMAIL, N: 3 }, check: onPath("x"), run: shell`echo "$H" ${"plain"} ${2}` });
-  win.step("note", { env: { EMAIL: vars.GIT_EMAIL }, check: onPath("x"), run: pwsh`Write-Output $env:EMAIL` });
+  win.step("tools", { env: { H: win.home, EMAIL: env.GIT_EMAIL, N: 3 }, check: onPath("x"), run: shell`echo "$H" ${"plain"} ${2}` });
+  win.step("note", { env: { EMAIL: env.GIT_EMAIL }, check: onPath("x"), run: pwsh`Write-Output $env:EMAIL` });
   any.step("lazygit", { check: onPath("lazygit"), run: shell`brew install lazygit`, undo: shell`brew uninstall lazygit` });
   win.step("lazygit", { check: onPath("lazygit"), run: pwsh`winget install JesseDuffield.lazygit`, undo: pwsh`winget uninstall JesseDuffield.lazygit` });
   lin.when(lin.wsl.is(true), () => {});
   any.text("~/.timeout", String(5));
-  any.text("~/.timeout", fmt`${vars.BASH_TIMEOUT_MS}`);
-  any.json("~/.x.json", { token: secret.NPM_AUTH_TOKEN, nested: { list: [1, vars.GIT_EMAIL, null] } });
-  any.toml("~/.x.toml", { a: 1, t: { b: [true, vars.GIT_EMAIL], c: [{ d: "x" }] } });
-  any.ini("~/.npmrc", { "//registry.npmjs.org/:_authToken": secret.NPM_AUTH_TOKEN, "@scope:registry": "https://r.example", sec: { k: 1 } });
-  any.gitconfig("~/.gitconfig", { user: { email: vars.GIT_EMAIL }, gpg: { format: "ssh", ssh: { allowedSignersFile: "~/.ssh/a" } }, credential: { helper: ["", "gh"] } });
+  any.text("~/.timeout", fmt`${env.BASH_TIMEOUT_MS}`);
+  any.json("~/.x.json", { token: env.NPM_AUTH_TOKEN, nested: { list: [1, env.GIT_EMAIL, null] } });
+  any.toml("~/.x.toml", { a: 1, t: { b: [true, env.GIT_EMAIL], c: [{ d: "x" }] } });
+  any.ini("~/.npmrc", { "//registry.npmjs.org/:_authToken": env.NPM_AUTH_TOKEN, "@scope:registry": "https://r.example", sec: { k: 1 } });
+  any.gitconfig("~/.gitconfig", { user: { email: env.GIT_EMAIL }, gpg: { format: "ssh", ssh: { allowedSignersFile: "~/.ssh/a" } }, credential: { helper: ["", "gh"] } });
   any.link("~/.editorconfig", "base/editorconfig", { sync: true });
-  any.json("~/.claude/settings.json", { includeGitInstructions: lin.wsl, cleanupPeriodDays: vars.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: secret.NPM_AUTH_TOKEN, env: { TOKEN: secret.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } });
+  any.json("~/.claude/settings.json", { includeGitInstructions: lin.wsl, cleanupPeriodDays: env.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: env.NPM_AUTH_TOKEN, env: { TOKEN: env.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } });
   any.json("~/.claude/settings.json", { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" });
   any.toml("~/.codex/config.toml", { model: 5 });
-  any.json("~/.x.json", { retries: secret.NPM_RETRIES, strict: secret.NPM_STRICT });
-  any.toml("~/.x.toml", { retries: secret.NPM_RETRIES, strict: [secret.NPM_STRICT] });
-  any.ini("~/.npmrc", { retries: secret.NPM_RETRIES, sec: { strict: secret.NPM_STRICT } });
+  any.json("~/.x.json", { retries: env.NPM_RETRIES, strict: env.NPM_STRICT });
+  any.toml("~/.x.toml", { retries: env.NPM_RETRIES, strict: [env.NPM_STRICT] });
+  any.ini("~/.npmrc", { retries: env.NPM_RETRIES, sec: { strict: env.NPM_STRICT } });
   rig({ profiles: {}, skills: { agents: { codex: { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] } } } });
   // A key whose value is undefined is left out, as JSON.stringify leaves it out.
-  const signing = any.os === "mac" ? { user: { email: vars.GIT_EMAIL }, gpg: { format: "ssh" } } : { user: { email: vars.GIT_EMAIL } };
+  const signing = any.os === "mac" ? { user: { email: env.GIT_EMAIL }, gpg: { format: "ssh" } } : { user: { email: env.GIT_EMAIL } };
   any.gitconfig("~/.gitconfig", signing);
   any.gitconfig("~/.gitconfig", { user: { email: undefined, signingkey: "k" }, url: { "git@x:": { insteadOf: undefined } } });
   any.ini("~/.npmrc", { a: undefined, sec: { k: undefined } });

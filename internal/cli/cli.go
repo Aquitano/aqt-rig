@@ -333,7 +333,7 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
 		Print: say, Now: sys.Now,
 		Build: func(ctx context.Context) {
-			_ = runRig(ctx, sys, m.repo, false)
+			_, _ = runRig(ctx, sys, m.repo, false)
 		},
 	}
 }

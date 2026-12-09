@@ -34,8 +34,8 @@ func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 		{"same", config.Text("same\n"), "same\n"},
 		{"tmux.conf", config.Text("line one\nline two\n"), "line one\nedited by an app\n"},
 		{"bunfig.toml", config.Text("same\n"), ""},
-		{"waiting", fmtOf(ref(config.RefVar, "token"), config.Text("\n")), "whatever\n"},
-		{"npmrc", fmtOf(config.Text("token="), ref(config.RefSecret, "npm_auth_token"), config.Text("\n")), "token=old-token\n"},
+		{"waiting", fmtOf(envRef("token"), config.Text("\n")), "whatever\n"},
+		{"npmrc", fmtOf(config.Text("token="), envRef("npm_auth_token"), config.Text("\n")), "token=old-token\n"},
 	} {
 		if f.live != "" {
 			write(filepath.Join(home, "."+f.name), f.live)
@@ -70,7 +70,7 @@ func TestCompareReportsEveryKindWithoutWriting(t *testing.T) {
 
 func TestASecretRemovedFromThePartsAndValuesStaysHidden(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
-	files := []generated.File{textFile("~/.settings", fmtOf(ref(config.RefSecret, "service_token"), config.Text("\n")))}
+	files := []generated.File{textFile("~/.settings", fmtOf(envRef("service_token"), config.Text("\n")))}
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
 	generated.Apply(env, files)
 	files = []generated.File{textFile("~/.settings", config.Text("token is no longer needed\n"))}
@@ -83,7 +83,7 @@ func TestASecretRemovedFromThePartsAndValuesStaysHidden(t *testing.T) {
 func TestAFileThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
 	live := filepath.Join(home, ".settings.json")
-	withToken, _ := config.ParseValue([]byte(`{"token": {"$rig": {"secret": "service_token"}}, "theme": "light"}`))
+	withToken, _ := config.ParseValue([]byte(`{"token": {"$rig": {"env": "service_token"}}, "theme": "light"}`))
 	dark, _ := config.ParseValue([]byte(`{"theme": "dark"}`))
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
 	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", withToken)})
@@ -113,7 +113,7 @@ func TestAFileThatKeepsAnOldSecretKeepsItHidden(t *testing.T) {
 func TestAFileNoPartOfWhichHoldsIsNoDifference(t *testing.T) {
 	home := t.TempDir()
 	file := textFile("~/.signing", config.Text("[gpg]\n  format = ssh\n"))
-	file.Parts[0].When = []config.Condition{{Ref: config.Ref{Kind: config.RefVar, Name: "GIT_SIGNING_FORMAT"}, Is: config.Text("ssh")}}
+	file.Parts[0].When = []config.Condition{{Ref: config.Ref{Kind: config.RefEnv, Name: "GIT_SIGNING_FORMAT"}, Is: config.Text("ssh")}}
 	env := generated.Env{Repo: t.TempDir(), Home: home, Store: state.Open(home), Known: config.Known{Unset: []string{"GIT_SIGNING_FORMAT"}}}
 	if got := generated.Compare(env, []generated.File{file}, nil); got[0].Difference != generated.Same {
 		t.Errorf("difference %v, want none", got[0].Difference)
@@ -201,20 +201,20 @@ func TestDiffAndApplyAgreeOnAFileApplyCannotWrite(t *testing.T) {
 	}
 }
 
-func TestDiffAndApplyAgreeOnAFileWhoseConditionReadsASensitiveValueAsVars(t *testing.T) {
+func TestDiffAndApplyAgreeOnAFileWhoseConditionReadsASensitiveValue(t *testing.T) {
 	home := t.TempDir()
 	part, err := config.ParseValue([]byte(`{"b": "2"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	when := config.Condition{Ref: config.Ref{Kind: config.RefVar, Name: "TOKEN"}, Is: config.Text("x")}
+	when := config.Condition{Ref: config.Ref{Kind: config.RefEnv, Name: "TOKEN"}, Is: config.Text("x")}
 	file := generated.Files(config.Plan{Calls: []config.Call{{ID: "file:~/.x.json", Kind: config.FileCall, Target: "~/.x.json", Format: config.JSONFile, Doc: part, When: []config.Condition{when}}}})[0]
 	env := generated.Env{Repo: t.TempDir(), Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"TOKEN": "x"}}}
 	if o := generated.Apply(env, []generated.File{file})[0]; o.State != generated.Created {
 		t.Fatalf("first apply: %v %v", o.State, o.Err)
 	}
 	env.Known.Sensitive = []string{"TOKEN"}
-	const refused = "TOKEN is sensitive; use secret.TOKEN"
+	const refused = "env.TOKEN is sensitive, so it may go only into a file's content"
 	if o := generated.Plan(env, []generated.File{file})[0]; o.State != generated.BrokenRendering || o.Err == nil || o.Err.Error() != refused || len(o.Given()) > 0 {
 		t.Errorf("apply: %v %v, gives back %v; want %q and nothing given back", o.State, o.Err, o.Given(), refused)
 	}
@@ -236,7 +236,7 @@ func TestAnOldSecretKeptAsTheAppsStaysHiddenAfterOtherKeysChange(t *testing.T) {
 		return v
 	}
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
-	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"token": {"$rig": {"secret": "service_token"}}, "other": "a"}`))})
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"token": {"$rig": {"env": "service_token"}}, "other": "a"}`))})
 	if err := os.WriteFile(live, []byte(`{"token": "Bearer fixture-old-token", "other": "a"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestASecretAnAppMovedOutOfItsLeafStaysHidden(t *testing.T) {
 		return v
 	}
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
-	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": {"token": {"$rig": {"secret": "service_token"}}}, "other": "a"}`))})
+	generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": {"token": {"$rig": {"env": "service_token"}}}, "other": "a"}`))})
 	if err := os.WriteFile(filepath.Join(home, ".settings.json"), []byte(`{"auth": "Bearer fixture-old-token", "other": "a"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestASecretAnAppMovedOutOfItsLeafStaysHidden(t *testing.T) {
 func TestASecretWrittenAsTextStaysHiddenOnceTheTargetIsJSON(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
-	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(config.Text(`{"token": "Bearer `), ref(config.RefSecret, "service_token"), config.Text("\"}\n")))})
+	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(config.Text(`{"token": "Bearer `), envRef("service_token"), config.Text("\"}\n")))})
 	if err := os.WriteFile(filepath.Join(home, ".settings.json"), []byte(`{"token": "Bearer fixture-old-token", "app": 1}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestASecretAnAppMovedStaysHiddenWhenItsLeafIsWrittenAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			repo, home := t.TempDir(), t.TempDir()
 			env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
-			generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": {"$rig": {"secret": "service_token"}}}`))})
+			generated.Apply(env, []generated.File{jsonFile("~/.settings.json", part(`{"auth": {"$rig": {"env": "service_token"}}}`))})
 			if err := os.WriteFile(filepath.Join(home, ".settings.json"), []byte(`{"auth": `+appLeaf+`, "moved": "fixture-old-token"}`), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -372,7 +372,7 @@ func TestAMarkedFileThatDoesNotParseHidesItsParsersMessage(t *testing.T) {
 	} {
 		t.Run(string(format), func(t *testing.T) {
 			repo, home := t.TempDir(), t.TempDir()
-			part, err := config.ParseValue([]byte(`{"token": {"$rig": {"secret": "service_token"}}}`))
+			part, err := config.ParseValue([]byte(`{"token": {"$rig": {"env": "service_token"}}}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -405,7 +405,7 @@ func TestTheMarkOfAReleasedFileGoesWhenApplyFindsItGone(t *testing.T) {
 	repo, home := t.TempDir(), t.TempDir()
 	live := filepath.Join(home, ".settings")
 	env := generated.Env{Repo: repo, Home: home, Store: state.Open(home), Known: config.Known{Values: map[string]string{"service_token": "fixture-old-token"}, Sensitive: []string{"service_token"}}}
-	generated.Apply(env, []generated.File{textFile("~/.settings", fmtOf(ref(config.RefSecret, "service_token"), config.Text("\n")))})
+	generated.Apply(env, []generated.File{textFile("~/.settings", fmtOf(envRef("service_token"), config.Text("\n")))})
 	env.Known = config.Known{}
 	applyReleased := func() {
 		t.Helper()
@@ -487,7 +487,7 @@ func showsNoValue(t *testing.T, c generated.Comparison) {
 // shows no value.
 func TestASecretAnAppMovedStaysHiddenWhenTheRunThatWritesItsLeafAgainIsCutOff(t *testing.T) {
 	env, live := tokenEnv(t)
-	generated.Apply(env, settings(t, `{"auth": {"$rig": {"secret": "service_token"}}}`))
+	generated.Apply(env, settings(t, `{"auth": {"$rig": {"env": "service_token"}}}`))
 	writeLive(t, live, `{"auth": "app", "moved": "fixture-old-token"}`)
 	env.Known, env.Overwrite = config.Known{}, map[string]bool{"~/.settings.json": true}
 	cutApply(t, env, settings(t, `{"auth": "public"}`), engine.Based)
@@ -500,7 +500,7 @@ func TestASecretAnAppMovedStaysHiddenWhenTheRunThatWritesItsLeafAgainIsCutOff(t 
 // over the leaf does not take the copy away, so diff still shows no value.
 func TestASecretAnAppCopiedToAnotherKeyStaysHiddenOnceItsLeafIsPublic(t *testing.T) {
 	env, live := tokenEnv(t)
-	generated.Apply(env, settings(t, `{"auth": {"$rig": {"secret": "service_token"}}}`))
+	generated.Apply(env, settings(t, `{"auth": {"$rig": {"env": "service_token"}}}`))
 	writeLive(t, live, `{"auth": "fixture-old-token", "copy": "fixture-old-token"}`)
 	env.Known = config.Known{}
 	generated.Apply(env, settings(t, `{"auth": "public"}`))
@@ -511,7 +511,7 @@ func TestASecretAnAppCopiedToAnotherKeyStaysHiddenOnceItsLeafIsPublic(t *testing
 // public content was written over it.
 func TestATextFileThatOnceGotASecretShowsNoDiffAfterPublicContentIsWrittenOverIt(t *testing.T) {
 	env, live := tokenEnv(t)
-	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(ref(config.RefSecret, "service_token"), config.Text("\n")))})
+	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(envRef("service_token"), config.Text("\n")))})
 	env.Known = config.Known{}
 	public := []generated.File{textFile("~/.settings.json", config.Text("public\n"))}
 	generated.Apply(env, public)
@@ -525,7 +525,7 @@ func TestATextFileThatOnceGotASecretShowsNoDiffAfterPublicContentIsWrittenOverIt
 // line goes: it is only reached through a link, so its mark stays.
 func TestASecretInAFileNowReachedThroughALinkStaysHiddenAfterItsLineIsGone(t *testing.T) {
 	env, live := tokenEnv(t)
-	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(config.Text("token="), ref(config.RefSecret, "service_token"), config.Text("\n")))})
+	generated.Apply(env, []generated.File{textFile("~/.settings.json", fmtOf(config.Text("token="), envRef("service_token"), config.Text("\n")))})
 	moved := filepath.Join(env.Repo, "settings")
 	if err := os.Rename(live, moved); err != nil {
 		t.Fatal(err)
@@ -562,7 +562,7 @@ func TestAFileASecretNeverReachedShowsItsValuesOnceTheLineIsGone(t *testing.T) {
 				if test.fail {
 					generated.FailWrites(t, errors.New("disk full"))
 				}
-				generated.Apply(env, settings(t, `{"token": {"$rig": {"secret": "service_token"}}, "model": "opus"}`))
+				generated.Apply(env, settings(t, `{"token": {"$rig": {"env": "service_token"}}, "model": "opus"}`))
 			})
 			env.Known = config.Known{}
 			c := generated.Compare(env, settings(t, `{"model": "sonnet"}`), nil)[0]
@@ -578,7 +578,7 @@ func TestAFileASecretNeverReachedShowsItsValuesOnceTheLineIsGone(t *testing.T) {
 func TestALeafGivenBackInAMarkedFileIsHidden(t *testing.T) {
 	env, live := tokenEnv(t)
 	writeLive(t, live, `{"other": "a"}`)
-	generated.Apply(env, settings(t, `{"token": {"$rig": {"secret": "service_token"}}}`))
+	generated.Apply(env, settings(t, `{"token": {"$rig": {"env": "service_token"}}}`))
 	env.Known = config.Known{}
 	showsNoValue(t, generated.Compare(env, settings(t, `{"other": "b"}`), nil)[0])
 }
@@ -588,7 +588,7 @@ func TestALeafGivenBackInAMarkedFileIsHidden(t *testing.T) {
 func TestASecretWrittenByARunThatWasCutOffStaysHidden(t *testing.T) {
 	env, live := tokenEnv(t)
 	writeLive(t, live, `{"other": "a"}`)
-	cutApply(t, env, settings(t, `{"token": {"$rig": {"secret": "service_token"}}}`), engine.Written)
+	cutApply(t, env, settings(t, `{"token": {"$rig": {"env": "service_token"}}}`), engine.Written)
 	env.Known = config.Known{}
 	showsNoValue(t, generated.Compare(env, settings(t, `{"other": "b"}`), nil)[0])
 }

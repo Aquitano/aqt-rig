@@ -9,9 +9,9 @@ import (
 // FuzzParseValue reads any JSON that rig.ts hands back as a value of the plan, and the JSON of a
 // value without references reads back as the same value.
 func FuzzParseValue(f *testing.F) {
-	f.Add(`{"a": [1, 2.50, "x"], "b": {"$rig": {"var": "NAME", "or": {"$rig": {"fact": "home"}}}}}`)
-	f.Add(`{"$rig": {"fmt": ["a", {"$rig": {"secret": "TOKEN"}}, 1e3]}}`)
-	f.Add(`{"$rig": {"var": 1}, "x": null}`)
+	f.Add(`{"a": [1, 2.50, "x"], "b": {"$rig": {"env": "NAME", "or": {"$rig": {"fact": "home"}}}}}`)
+	f.Add(`{"$rig": {"fmt": ["a", {"$rig": {"env": "TOKEN"}}, 1e3]}}`)
+	f.Add(`{"$rig": {"env": 1}, "x": null}`)
 	f.Fuzz(func(t *testing.T, raw string) {
 		v, err := config.ParseValue([]byte(raw))
 		if err != nil {

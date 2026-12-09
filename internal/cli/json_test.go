@@ -161,7 +161,7 @@ func TestDiffJSONHidesWhatTheTextHides(t *testing.T) {
 	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
 	f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=s3cr3t-value\n")
 	f.setFile(npmrcWithToken)
-	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{"color": "always", "token": rigtest.Secret("NPM_AUTH_TOKEN")}})
+	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{"color": "always", "token": rigtest.Env("NPM_AUTH_TOKEN")}})
 	f.write(f.home, ".npmrc", "token=an-old-value\n")
 	f.write(f.home, ".app.json", `{"color": "never", "token": "an-old-value"}`+"\n")
 	f.write(f.home, ".gitconfig", "[user]\n  name = someone else\n")
