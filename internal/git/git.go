@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -695,11 +696,24 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 	cmd.Env = env
 	cmd.WaitDelay = command.OutputWait
 	var stderr bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, progress, io.MultiWriter(progress, &stderr)
+	out := &lockedWriter{w: progress}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
 	if err := cmd.Run(); err != nil {
 		return command.NewError("git", args, stderr.String(), err)
 	}
 	return nil
+}
+
+// lockedWriter lets the two goroutines that copy a command's output and errors write to one writer.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a
