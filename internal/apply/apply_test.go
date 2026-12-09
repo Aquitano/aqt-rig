@@ -1548,6 +1548,25 @@ func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
 		t.Errorf("a held run lost a skill the last apply linked: %v", err)
 	}
+
+	// A state written before Selected was recorded has Dirs only: the held run keeps and counts the
+	// links already in place without linking anything new.
+	if err := state.Open(m.home).Update(func(st *state.State) { st.Skills.Selected = nil }); err != nil {
+		t.Fatal(err)
+	}
+	report := m.apply(apply.Options{Unattended: true})
+	if len(report.HeldBack) == 0 {
+		t.Fatal("the run without Selected did not hold back")
+	}
+	if !m.printed("~/.claude/skills: 1 linked") {
+		t.Errorf("a held run without Selected did not count the link in place:\n%s", strings.Join(m.lines, "\n"))
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "beta")); err == nil {
+		t.Error("a held run without Selected linked a skill that was not in place")
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
+		t.Errorf("a held run without Selected lost the link in place: %v", err)
+	}
 }
 
 // A held run takes no skill from a draft source, and does not report a removal it skipped.

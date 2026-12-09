@@ -45,8 +45,9 @@ func (r *run) heldSkillPlan() *skills.Plan {
 	if plan == nil {
 		return nil
 	}
+	source := plan.Layout(r.env.Repo).Source
 	recorded := r.before.Skills
-	if recorded == nil || !links.SamePath(recorded.Source, plan.Layout(r.env.Repo).Source) {
+	if recorded == nil || !links.SamePath(links.Canonical(recorded.Source), source) {
 		recorded = &state.SkillLayout{}
 	}
 	plan.Agents = slices.DeleteFunc(plan.Agents, func(agent skills.Agent) bool {
@@ -54,21 +55,37 @@ func (r *run) heldSkillPlan() *skills.Plan {
 	})
 	for i := range plan.Agents {
 		plan.Agents[i].Removals = nil
+		limitHeldAgent(plan.Agents[i], recorded.Selected, source)
 	}
-	for _, agent := range plan.Agents {
-		var selected []string
-		for dir, names := range recorded.Selected {
-			if links.SamePath(dir, agent.Dir) {
-				selected = names
-			}
-		}
+	return plan
+}
+
+// limitHeldAgent restricts agent to the skills the last apply selected, or when the state predates
+// Selected, to the links already in place from source so the run links nothing new and still counts
+// what is linked.
+func limitHeldAgent(agent skills.Agent, recorded map[string][]string, source string) {
+	if recorded == nil {
 		for i, skill := range agent.Skills {
-			if !slices.Contains(selected, skill.Name) {
+			target, isLink := links.Target(skill.Path)
+			if isLink && links.SamePath(target, filepath.Join(source, skill.Name)) {
+				agent.Skills[i].Status = skills.Link
+			} else {
 				agent.Skills[i].Status = skills.Excluded
 			}
 		}
+		return
 	}
-	return plan
+	var selected []string
+	for dir, names := range recorded {
+		if links.SamePath(dir, agent.Dir) {
+			selected = names
+		}
+	}
+	for i, skill := range agent.Skills {
+		if !slices.Contains(selected, skill.Name) {
+			agent.Skills[i].Status = skills.Excluded
+		}
+	}
 }
 
 func (r *run) loadSkills() *skills.Plan {
