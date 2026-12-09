@@ -374,11 +374,11 @@ func (r Repo) InProgress(ctx context.Context) (Operation, error) {
 		{"CHERRY_PICK_HEAD", CherryPick},
 		{"REVERT_HEAD", Revert},
 	}
-	names := make([]string, len(markers))
+	queries := make([][]string, len(markers))
 	for i, m := range markers {
-		names[i] = m.file
+		queries[i] = []string{"--git-path", m.file}
 	}
-	paths, err := r.gitPaths(ctx, names)
+	paths, err := r.gitPaths(ctx, queries...)
 	if err != nil {
 		return NoOperation, err
 	}
@@ -390,26 +390,27 @@ func (r Repo) InProgress(ctx context.Context) (Operation, error) {
 	return NoOperation, nil
 }
 
-// gitPaths is the absolute path git uses for each name, asked in one call. A checkout path with a
-// line break splits that call's output, and then each name is asked on its own.
-func (r Repo) gitPaths(ctx context.Context, names []string) ([]string, error) {
+// gitPaths is the absolute path rev-parse gives for each query, such as --git-path hooks or
+// --git-common-dir, asked in one call. A checkout path with a line break splits that call's
+// output, and then each query is asked on its own.
+func (r Repo) gitPaths(ctx context.Context, queries ...[]string) ([]string, error) {
 	args := []string{"rev-parse", "--path-format=absolute"}
-	for _, name := range names {
-		args = append(args, "--git-path", name)
+	for _, query := range queries {
+		args = append(args, query...)
 	}
 	out, err := r.run(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
-	if paths := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(paths) == len(names) {
+	if paths := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(paths) == len(queries) {
 		for i := range paths {
 			paths[i] = strings.TrimSuffix(paths[i], "\r")
 		}
 		return paths, nil
 	}
-	paths := make([]string, len(names))
-	for i, name := range names {
-		if paths[i], err = r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name); err != nil {
+	paths := make([]string, len(queries))
+	for i, query := range queries {
+		if paths[i], err = r.text(ctx, append([]string{"rev-parse", "--path-format=absolute"}, query...)...); err != nil {
 			return nil, err
 		}
 	}
@@ -846,14 +847,14 @@ func (e TreeEntry) kind() string {
 	return "git mode " + e.Mode
 }
 
-// GitPath is the absolute path git uses for name in the clone's git folder, such as hooks, which
-// core.hooksPath moves. The name "." is the git folder that worktrees share.
-func (r Repo) GitPath(ctx context.Context, name string) (string, error) {
-	if name == "." {
-		return r.text(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+// HooksDir is the absolute folder git takes hooks from, which core.hooksPath moves, and the git
+// folder that worktrees share.
+func (r Repo) HooksDir(ctx context.Context) (hooks, common string, err error) {
+	paths, err := r.gitPaths(ctx, []string{"--git-path", "hooks"}, []string{"--git-common-dir"})
+	if err != nil {
+		return "", "", err
 	}
-	path, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name)
-	return filepath.Clean(path), err
+	return filepath.Clean(strings.TrimSpace(paths[0])), strings.TrimSpace(paths[1]), nil
 }
 
 // MergeBase is the best common ancestor of two commits, or "" when either does not exist or they
