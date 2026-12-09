@@ -124,7 +124,10 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 	res.Previous = prev
 	switch state {
 	case existingNone:
-		if err := os.MkdirAll(dir, 0o750); err != nil {
+		if err := os.MkdirAll(parent, 0o750); err != nil {
+			return res, fmt.Errorf("create %s: %w", parent, err)
+		}
+		if err := os.Mkdir(dir, 0o750); err != nil {
 			return res, fmt.Errorf("create %s: %w", dir, err)
 		}
 		if err := writeNewFile(file, want); err != nil {
