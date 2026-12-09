@@ -235,11 +235,11 @@ func (r *run) stayLocal() error {
 // to its folder, then each repo file a link marks with sync: true.
 func (r *run) commit() error {
 	head := r.checkout.Head
-	scope, err := ScopeAt(r.ctx, r.repo, r.rig, head)
+	changes, err := r.repo.Status(r.ctx)
 	if err != nil {
 		return err
 	}
-	changes, err := r.repo.Status(r.ctx)
+	scope, err := ScopeOf(r.ctx, r.repo, r.rig, changes, head)
 	if err != nil {
 		return err
 	}
@@ -563,6 +563,15 @@ func (r *run) scopeAfterUpdate(upstream string) (config.Scope, error) {
 		return config.Scope{}, err
 	}
 	return PushScope(r.ctx, r.repo, rig, upstream, r.target)
+}
+
+// ScopeOf is the scope Sort sorts changes by: ScopeAt head, or the working tree's alone when there
+// are no changes, since only a change can wait or be committed.
+func ScopeOf(ctx context.Context, repo git.Repo, rig config.Rig, changes []git.Change, head string) (config.Scope, error) {
+	if len(changes) == 0 {
+		return config.NewScope(repo.Dir, rig)
+	}
+	return ScopeAt(ctx, repo, rig, head)
 }
 
 // ScopeAt is the scope of the working tree, with the skill folders at revs added, so that a
