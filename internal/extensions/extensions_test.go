@@ -62,6 +62,7 @@ func read(t *testing.T, path string) string {
 // The install is the extensions of the commit HEAD is on, never the working tree's, and a commit
 // without extensions removes it.
 func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T) {
+	t.Parallel()
 	repo, store := t.TempDir(), state.Open(t.TempDir())
 	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
@@ -113,6 +114,7 @@ func TestInstallTakesTheCommittedExtensionsAndIgnoresTheWorkingTree(t *testing.T
 // A file git records as executable, such as a script an extension starts, stays executable.
 // A config folder without its own .git takes nothing from the checkout around it, as tools says.
 func TestAFolderInsideAnotherCheckoutInstallsNoExtensions(t *testing.T) {
+	t.Parallel()
 	parent, _ := installedExtension(t)
 	inner := filepath.Join(parent, "inner")
 	write(t, inner, "rig.yaml", "")
@@ -131,8 +133,10 @@ func TestAFolderInsideAnotherCheckoutInstallsNoExtensions(t *testing.T) {
 // A branch whose commit is not in the repo fails the install, whether that commit is installed
 // already or not, and the previous install stays.
 func TestABranchWhoseCommitIsMissingFailsTheInstall(t *testing.T) {
+	t.Parallel()
 	for name, installed := range map[string]bool{"installed already": true, "not installed yet": false} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			repo, store := installedExtension(t)
 			if !installed {
 				store = state.Open(t.TempDir())
@@ -156,6 +160,7 @@ func TestABranchWhoseCommitIsMissingFailsTheInstall(t *testing.T) {
 }
 
 func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no file modes")
 	}
@@ -186,6 +191,7 @@ func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
 // Installing the same commit again, as a new aqt-rig does for its own helper, puts the new install
 // in place before the state names it and only then removes the old one.
 func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
+	t.Parallel()
 	repo, store := t.TempDir(), state.Open(t.TempDir())
 	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
@@ -211,6 +217,7 @@ func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
 
 // A file whose name holds a line break fails the install, and the previous install stays.
 func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows file names cannot hold a line break")
 	}
@@ -239,6 +246,7 @@ func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
 // A commit whose rig.yaml does not load fails the install, and the previous install stays, so a
 // broken commit runs none of its extensions.
 func TestACommitWhoseRigYAMLIsMissingOrDoesNotLoadKeepsThePreviousInstall(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		commit func(t *testing.T, repo string)
@@ -256,6 +264,7 @@ func TestACommitWhoseRigYAMLIsMissingOrDoesNotLoadKeepsThePreviousInstall(t *tes
 		}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			repo, store := t.TempDir(), state.Open(t.TempDir())
 			write(t, repo, "rig.yaml", "")
 			write(t, repo, "extensions/changelog/index.ts", "// committed\n")
@@ -302,6 +311,7 @@ func nodeScript(t *testing.T, dir, sh, cmd string) string {
 // Every extension fails, naming the minimum and what was found, when the tool path has no node or
 // only one that does not run .ts files without a flag.
 func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
+	t.Parallel()
 	repo, store := t.TempDir(), state.Open(t.TempDir())
 	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
@@ -341,6 +351,7 @@ func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
 
 // A node on the tool path that does not run .ts files leaves the extensions to aqt-rig's own Node.
 func TestAnOldNodeOnTheToolPathFallsBackToAqtRigsOwnNode(t *testing.T) {
+	t.Parallel()
 	repo, store := t.TempDir(), state.Open(t.TempDir())
 	write(t, repo, "rig.yaml", "")
 	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
@@ -386,6 +397,7 @@ func installedExtension(t *testing.T) (string, state.Store) {
 // aqt-rig's own Node counts only when it answers --version, and the reason offers a download only
 // where aqt-rig has a Node to download, which an empty OwnNode says it has not.
 func TestTheReasonOffersADownloadOnlyWhereThereIsOne(t *testing.T) {
+	t.Parallel()
 	repo, store := installedExtension(t)
 	broken := nodeScript(t, t.TempDir(), "#!/bin/sh\nexit 1\n", "@exit /b 1\r\n")
 	const none = "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found none"
@@ -409,6 +421,7 @@ func TestTheReasonOffersADownloadOnlyWhereThereIsOne(t *testing.T) {
 // A mise shim installs a pinned Node that is missing when asked for its version, unless told not
 // to. This node answers only when told not to.
 func TestTheNodeCheckTurnsOffMiseAutoInstall(t *testing.T) {
+	t.Parallel()
 	repo, store := installedExtension(t)
 	bin := t.TempDir()
 	nodeScript(t, bin,

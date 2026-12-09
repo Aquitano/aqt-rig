@@ -14,6 +14,7 @@ import (
 )
 
 func TestUpdatesTakeTurns(t *testing.T) {
+	t.Parallel()
 	store := state.Open(t.TempDir())
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	if err := store.Save(state.State{Sync: &state.SyncRecord{Last: state.SyncResult{State: state.SyncOK, At: now}}}); err != nil {
@@ -37,7 +38,7 @@ func TestUpdatesTakeTurns(t *testing.T) {
 	}()
 	select {
 	case <-marked:
-	case <-time.After(time.Second):
+	case <-time.After(150 * time.Millisecond):
 	}
 	close(release)
 	<-marked
@@ -54,6 +55,7 @@ func TestUpdatesTakeTurns(t *testing.T) {
 }
 
 func TestStoreRoundTripsAndIsPrivate(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	store := state.Open(home)
 	empty, err := store.Load()
@@ -115,6 +117,7 @@ func TestStoreRoundTripsAndIsPrivate(t *testing.T) {
 // An earlier version kept a mark per leaf under another key. Records that still hold it read as
 // before, and the old marks count for nothing.
 func TestRecordsWithTheOldMarksPerLeafStillRead(t *testing.T) {
+	t.Parallel()
 	store := state.Open(t.TempDir())
 	saved := state.StoreRecords{Target: "~/.app.json", Format: "json", Records: []state.Record{
 		{Address: []string{"token"}, Base: []byte(`"x"`), Profile: "lin"},
@@ -139,6 +142,7 @@ func TestRecordsWithTheOldMarksPerLeafStillRead(t *testing.T) {
 }
 
 func TestHeldSinceCountsFromTheFirstHeldRunUntilAPushStepHoldsNothing(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
 	var record state.SyncRecord
@@ -161,6 +165,7 @@ func TestHeldSinceCountsFromTheFirstHeldRunUntilAPushStepHoldsNothing(t *testing
 }
 
 func TestHeldBackSinceCountsFromTheFirstApplyThatHeldBack(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
 	var st state.State
@@ -184,6 +189,7 @@ func TestHeldBackSinceCountsFromTheFirstApplyThatHeldBack(t *testing.T) {
 // A file that replaces a link gets mode 0600, so a token never takes the mode of a readable repo
 // file, and keeps the owner's execute bit of the file the link reached, so a script still runs.
 func TestAFileThatReplacesALinkGetsMode600OrForAScript700(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no file modes")
 	}

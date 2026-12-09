@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -49,10 +50,15 @@ func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error
 
 func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
 
+var varlockLookPath = sync.OnceValue(func() error {
+	_, err := exec.LookPath("varlock")
+	return err
+})
+
 // repo writes a repo with the schema, and a plan whose one text file reads the names.
 func repo(t *testing.T, names ...string) (secrets.Tools, config.Plan) {
 	t.Helper()
-	if _, err := exec.LookPath("varlock"); err != nil {
+	if err := varlockLookPath(); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatal("varlock is not installed")
 		}
@@ -84,6 +90,7 @@ var facts = map[config.Fact]string{config.FactUser: "me"}
 // The plan's names are left out of Varlock's environment, so a shell and the timer read the same
 // values.
 func TestValuesComeFromTheFilesAndNotFromTheShell(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "GIT_EMAIL", "NPM_AUTH_TOKEN")
 	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=ssh\nGIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=npm_fake\n")
 	tools.Environ = append(slices.Clone(tools.Environ), "GIT_EMAIL=from-the-shell@example.test")
@@ -104,6 +111,7 @@ func TestValuesComeFromTheFilesAndNotFromTheShell(t *testing.T) {
 }
 
 func TestARequiredValueWithoutOneWaitsAndIsAskedFor(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t, "GIT_EMAIL", "UNDECLARED")
 	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
@@ -118,6 +126,7 @@ func TestARequiredValueWithoutOneWaitsAndIsAskedFor(t *testing.T) {
 }
 
 func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t, "GIT_EMAIL", "NPM_AUTH_TOKEN")
 	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=ssh")
 	m, err := values.Load(context.Background(), tools, plan, facts)
@@ -147,6 +156,7 @@ func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
 }
 
 func TestCancellingSavesNothing(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t)
 	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
@@ -162,6 +172,7 @@ func TestCancellingSavesNothing(t *testing.T) {
 }
 
 func TestWithoutASchemaVarlockDoesNotRun(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	tools := secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}
 	m, err := values.Load(context.Background(), tools, fileUsing("EDITOR"), facts)
@@ -171,6 +182,7 @@ func TestWithoutASchemaVarlockDoesNotRun(t *testing.T) {
 }
 
 func TestUserReadsTheEnvironmentInPythonsOrder(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{"USER": "second", "USERNAME": "fourth"}
 	if got := values.User(func(k string) string { return env[k] }); got != "second" {
 		t.Errorf("user = %s", got)
@@ -178,6 +190,7 @@ func TestUserReadsTheEnvironmentInPythonsOrder(t *testing.T) {
 }
 
 func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t, "TIMEOUT_MS", "PORT", "GIT_EMAIL")
 	write(t, tools.Repo, secrets.Schema, schema+"# @type=number(isInt=true, min=1)\nTIMEOUT_MS=\n# @sensitive=false @type=port\nPORT=\n")
 	write(t, tools.Repo, values.Local, "TIMEOUT_MS='abc'\nPORT='99999999'\nGIT_EMAIL=\n")
@@ -207,6 +220,7 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 
 // A name .env.schema does not declare is declared there, not answered or added to .env.local.
 func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "UNDECLARED")
 	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
@@ -233,6 +247,7 @@ DEVBOX_TOKEN=
 // The profile the plan is for reaches Varlock as RIG_PROFILE, whatever the shell sets, so the
 // profile's committed file wins over .env.local, and its own .local file over both.
 func TestThePlansProfileChoosesWhichFilesVarlockLayers(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "RIG_PROFILE")
 	write(t, tools.Repo, secrets.Schema, profileSchema)
 	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=gpg\n")
@@ -258,6 +273,7 @@ func TestThePlansProfileChoosesWhichFilesVarlockLayers(t *testing.T) {
 
 // @required=forEnv(...) is Varlock's: a value only one profile needs is asked for on that one.
 func TestAValueOneProfileRequiresIsAskedForOnlyThere(t *testing.T) {
+	t.Parallel()
 	tools, plan := repo(t)
 	write(t, tools.Repo, secrets.Schema, profileSchema)
 	for profile, want := range map[string][]string{"devbox": {"DEVBOX_TOKEN"}, "lin": nil} {

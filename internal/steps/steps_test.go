@@ -34,6 +34,7 @@ func run(r steps.Runner, step steps.Step, dryRun bool) steps.Result {
 }
 
 func TestAStepRunsOnlyWhenItsCheckFails(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	cases := []struct {
 		step    steps.Step
@@ -67,6 +68,7 @@ func TestAStepRunsOnlyWhenItsCheckFails(t *testing.T) {
 // Check says no only for a check that ran to its end and said no, so a failed undo is never taken
 // for a thing already gone because its check could not start.
 func TestCheckSaysNoOnlyForACheckThatRanToItsEnd(t *testing.T) {
+	t.Parallel()
 	r, _ := runner(t)
 	ctx := context.Background()
 	for _, check := range []steps.Action{sh("exit 1"), {Kind: config.Exists, Arg: "~/.missing"}, {Kind: config.OnPath, Arg: "no-such-tool-aqt-rig"}} {
@@ -81,6 +83,7 @@ func TestCheckSaysNoOnlyForACheckThatRanToItsEnd(t *testing.T) {
 }
 
 func TestUnchangedComparesWithTheHashOfTheLastSuccess(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte("true\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -103,6 +106,7 @@ func TestUnchangedComparesWithTheHashOfTheLastSuccess(t *testing.T) {
 }
 
 func TestAnInstallerIsDownloadedAndRunWithBash(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	var asked string
 	r.Download = func(_ context.Context, url string) ([]byte, error) {
@@ -118,6 +122,7 @@ func TestAnInstallerIsDownloadedAndRunWithBash(t *testing.T) {
 // A value in the step's env reaches its check and its command as exactly its text, so a quote or
 // a $(...) in it runs nothing, and the command's text is passed as it was written.
 func TestAValueInEnvReachesTheCommandAsItsText(t *testing.T) {
+	t.Parallel()
 	const value = `a b it's "q" $(echo x)`
 	env := map[string]string{"VALUE": value}
 	shapes := []steps.Action{
@@ -138,6 +143,7 @@ func TestAValueInEnvReachesTheCommandAsItsText(t *testing.T) {
 }
 
 func TestDryRunOnlyChecks(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	result := run(r, steps.Step{Name: "x", Check: sh("false"), Run: sh("touch ran")}, true)
 	if result.Outcome != steps.WouldRun || result.Why != "the check exited 1" || exists(filepath.Join(dir, "ran")) {
@@ -146,6 +152,7 @@ func TestDryRunOnlyChecks(t *testing.T) {
 }
 
 func TestAStepWhoseCheckAnInterruptStoppedFailsWithoutStarting(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -156,6 +163,7 @@ func TestAStepWhoseCheckAnInterruptStoppedFailsWithoutStarting(t *testing.T) {
 }
 
 func TestAStepOrCheckThatHangsFailsAtItsDeadline(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	r.Limits = steps.Limits{Check: 200 * time.Millisecond, Step: 200 * time.Millisecond}
 	for _, step := range []steps.Step{
@@ -172,6 +180,7 @@ func TestAStepOrCheckThatHangsFailsAtItsDeadline(t *testing.T) {
 }
 
 func TestAStepStoppedAtItsDeadlineTakesItsChildrenWithIt(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	r.Limits = steps.Limits{Step: 500 * time.Millisecond}
 	step := steps.Step{Name: "child-writes-late", Check: sh("false"), Run: sh("(sleep 2; echo late > late) </dev/null >/dev/null 2>&1 & wait")}
@@ -199,6 +208,7 @@ func TestStepsRunInGitBashEvenWhenWSLComesFirst(t *testing.T) {
 }
 
 func TestStepsSeeTheRepoAndTheToolPath(t *testing.T) {
+	t.Parallel()
 	r, dir := runner(t)
 	bin := filepath.Join(r.Home, ".local", "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
