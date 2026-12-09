@@ -236,7 +236,7 @@ func Test_s11_generated_files(t *testing.T) {
 }
 
 func Test_s12_apply_retry(t *testing.T) {
-	m := setup(t)
+	m := setupWithSteps(t, []rigtest.Step{{Name: "flaky", Check: `test ! -e "$HOME/FAIL_STEP"`, Run: "exit 1"}})
 	dev := m.devbox
 	dev.writeHome("FAIL_STEP", "x")
 	m.pc.write(ownA, "own-a PC\n")
