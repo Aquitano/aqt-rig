@@ -159,7 +159,6 @@ func setup(t *testing.T) *world {
 	pc.git("push", "-q", "origin", "main")
 	for _, m := range []*machine{w.mac, w.devbox} {
 		gitIn(t, base, "clone", "-q", "remote.git", m.repo)
-		w.build(m)
 	}
 	for _, m := range w.all() {
 		m.apply()
