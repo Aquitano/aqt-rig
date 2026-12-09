@@ -217,8 +217,8 @@ func describe(c state.ToolChange) string {
 	return fmt.Sprintf("%s %s to %s", c.Tool, c.From, c.To)
 }
 
-// failureMessage keeps a failed manager's stderr so the cause shows in the terminal, status
-// --json and the log, without mise's footer lines.
+// failureMessage keeps the end of a failed manager's stderr so the cause shows in the terminal,
+// status --json, the log and the report, without mise's footer lines.
 func failureMessage(err error) string {
 	var joined interface{ Unwrap() []error }
 	if errors.As(err, &joined) {
@@ -231,16 +231,30 @@ func failureMessage(err error) string {
 		return strings.Join(parts, "\n")
 	}
 	var failed *command.Error
-	if errors.As(err, &failed) && !errors.Is(err, context.DeadlineExceeded) {
+	if errors.As(err, &failed) {
+		head := strings.TrimSpace(failed.Name + " " + strings.Join(failed.Args, " "))
+		stopped := errors.Is(err, context.DeadlineExceeded)
+		if stopped {
+			head = strings.TrimSuffix(err.Error(), ": "+failed.Stderr)
+		}
 		if body := meaningful(failed.Stderr); body != "" {
-			cmd := strings.TrimSpace(failed.Name + " " + strings.Join(failed.Args, " "))
-			return cmd + ": " + body
+			return head + ": " + body
+		}
+		if stopped {
+			return head
 		}
 	}
 	return strings.TrimSpace(err.Error())
 }
 
-// meaningful drops empty lines and the footer lines every mise failure ends with.
+const (
+	tailLines = 12
+	tailBytes = 2000
+)
+
+// meaningful is the last lines of stderr, where a manager prints why it failed, without empty
+// lines and the footer lines every mise failure ends with. It drops the progress lines before
+// them, which can run to hundreds.
 func meaningful(stderr string) string {
 	var kept []string
 	for line := range strings.SplitSeq(stderr, "\n") {
@@ -249,6 +263,10 @@ func meaningful(stderr string) string {
 			continue
 		}
 		kept = append(kept, line)
+	}
+	kept = kept[max(0, len(kept)-tailLines):]
+	for len(kept) > 1 && len(strings.Join(kept, "\n")) > tailBytes {
+		kept = kept[1:]
 	}
 	return strings.Join(kept, "\n")
 }

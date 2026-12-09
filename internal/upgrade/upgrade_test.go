@@ -131,13 +131,17 @@ func TestAFailedUpgradeKeepsWhatChangedBeforeIt(t *testing.T) {
 }
 
 func TestAFailedUpgradeKeepsTheCauseFromStderrAndDropsBoilerplate(t *testing.T) {
-	stderr := strings.Join([]string{
+	var progress []string
+	for i := range 30 {
+		progress = append(progress, fmt.Sprintf("mise tool%d@1.0.0 install", i))
+	}
+	stderr := strings.Join(append(progress,
 		`mise ERROR error parsing config file: C:\home\.config\mise\conf.d\common.toml`,
 		`mise ERROR Config files in C:\home\.config\mise\conf.d\common.toml are not trusted.`,
 		"Trust them with `mise trust`. See https://mise.jdx.dev/cli/trust.html for more information.",
 		"mise ERROR Version: 2026.9.18 windows-x64 (2026-09-30)",
 		"mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information",
-	}, "\n")
+	), "\n")
 	m := &managers{answers: map[string][]answer{
 		miseOutdated: {{err: &command.Error{Name: "mise", Args: []string{"outdated", "--json"}, Code: 1, Err: errors.New("exit status 1"), Stderr: stderr}}},
 	}}
@@ -155,7 +159,7 @@ func TestAFailedUpgradeKeepsTheCauseFromStderrAndDropsBoilerplate(t *testing.T) 
 			t.Errorf("message missing %q:\n%s", want, got.Message)
 		}
 	}
-	for _, drop := range []string{"Version: 2026", "--verbose"} {
+	for _, drop := range []string{"Version: 2026", "--verbose", "tool0@"} {
 		if strings.Contains(got.Message, drop) {
 			t.Errorf("message kept boilerplate %q:\n%s", drop, got.Message)
 		}
@@ -174,7 +178,7 @@ func TestAPackageManagerThatHangsFailsAtItsDeadline(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, &command.Error{Name: name, Args: args, Code: -1, Err: ctx.Err(), Stderr: "mise ERROR Version: 2026.9.18 linux-x64"}
 		case <-time.After(5 * time.Second):
 			return nil, nil
 		}
@@ -184,7 +188,7 @@ func TestAPackageManagerThatHangsFailsAtItsDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := result.Managers[0]; got.Outcome != state.UpgradeFailed || !strings.Contains(got.Message, "stopped after 50ms") {
+	if got := result.Managers[0]; got.Outcome != state.UpgradeFailed || !strings.Contains(got.Message, "stopped after 50ms") || strings.Contains(got.Message, "Version:") {
 		t.Errorf("result %+v", got)
 	}
 }
