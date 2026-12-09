@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -24,6 +25,27 @@ func TestTheRealRunnerTellsAMissingProgramFromAFailedOne(t *testing.T) {
 	}
 	if out, err := run(context.Background(), "git", "--version"); err != nil || len(out) == 0 {
 		t.Errorf("git --version: %q, %v", out, err)
+	}
+}
+
+// A program that is still open for writing, as one just written is while another goroutine forks,
+// starts once it is closed.
+func TestTheRealRunnerStartsAProgramOnceNothingHoldsItOpenForWriting(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux refuses to start a program that is open for writing")
+	}
+	program := filepath.Join(t.TempDir(), "program")
+	file, err := os.OpenFile(program, os.O_CREATE|os.O_WRONLY, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString("#!/bin/sh\necho started\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(30*time.Millisecond, func() { _ = file.Close() })
+	out, err := command.Real(t.TempDir(), os.Getenv, os.Environ())(context.Background(), program)
+	if err != nil || string(out) != "started\n" {
+		t.Errorf("got %q, %v", out, err)
 	}
 }
 
