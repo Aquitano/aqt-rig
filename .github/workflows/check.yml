@@ -34,6 +34,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Exclude build and test folders from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $env:TEMP,
+            (Join-Path $env:LOCALAPPDATA 'go-build'),
+            (Join-Path $env:USERPROFILE 'go'),
+            (Join-Path $env:LOCALAPPDATA 'mise'),
+            (Join-Path $env:USERPROFILE '.local'),
+            'C:\hostedtoolcache',
+            'C:\Program Files\Git'
+          ) | Where-Object { $_ }
+          Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionProcess @('go.exe', 'compile.exe', 'link.exe', 'git.exe', 'bash.exe', 'sh.exe', 'node.exe', 'varlock.exe') -ErrorAction SilentlyContinue
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -42,6 +59,7 @@ jobs:
           install_args: github:dmno-dev/varlock node npm:typescript
       - run: go test ./...
         env:
+          CGO_ENABLED: "0"
           AQT_RIG_TEST_NODE: "1"
           AQT_RIG_TEST_TSC: "1"
 
@@ -56,6 +74,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: release-go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            release-go-${{ runner.os }}-
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.3
