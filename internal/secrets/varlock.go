@@ -100,6 +100,17 @@ func OrPin(hint, where string) string {
 // miseShim is the whole line a mise shim prints when it has no version of varlock for the folder.
 const miseShim = "mise ERROR No version is set for shim: varlock"
 
+// shimRefused says whether the first line Varlock wrote to standard error is a mise shim's that
+// has no version of varlock for the folder.
+func shimRefused(stderr string) bool {
+	for line := range strings.Lines(stderr) {
+		if line = strings.TrimSpace(line); line != "" {
+			return line == miseShim
+		}
+	}
+	return false
+}
+
 // noJSON is a Varlock that printed no JSON. Its standard error may quote values, so it says why
 // only when Varlock never ran: the program did not start, or a mise shim refused to start it.
 func noJSON(stderr string, runErr error, hint, profile string) error {
@@ -107,13 +118,8 @@ func noJSON(stderr string, runErr error, hint, profile string) error {
 	if runErr != nil && !errors.As(runErr, &exit) {
 		return fmt.Errorf("varlock could not load %s: %w", Schema, runErr)
 	}
-	for line := range strings.Lines(stderr) {
-		if line = strings.TrimSpace(line); line != "" {
-			if line == miseShim {
-				return fmt.Errorf("varlock could not load %s: %w; %s", Schema, ErrNoMiseVersion, OrPin(hint, "in a mise file the profile links"))
-			}
-			break
-		}
+	if shimRefused(stderr) {
+		return fmt.Errorf("varlock could not load %s: %w; %s", Schema, ErrNoMiseVersion, OrPin(hint, "in a mise file the profile links"))
 	}
 	status := "it printed no JSON"
 	if runErr != nil {
@@ -191,9 +197,12 @@ func text(raw json.RawMessage) string {
 // Codegen has Varlock write the TypeScript types the schema in dir, a slash path of the repo, asks
 // for with @generateTsTypes. Its output can quote the schema, so the error says only that it failed.
 func (t Tools) Codegen(ctx context.Context, dir string) error {
-	_, _, err := t.varlock(ctx, "codegen", "--path", dir)
+	_, stderr, err := t.varlock(ctx, "codegen", "--path", dir)
 	if err == nil || errors.Is(err, command.ErrNotFound) {
 		return err
+	}
+	if shimRefused(stderr) {
+		return fmt.Errorf("varlock codegen did not run: %w; %s", ErrNoMiseVersion, OrPin(t.InstallHint(Varlock), "in a mise file the profile links"))
 	}
 	return fmt.Errorf("varlock codegen failed (%w); run varlock codegen --path %s in the repo to see why", err, dir)
 }

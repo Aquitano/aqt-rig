@@ -216,7 +216,7 @@ func (r *Report) Untyped(why error) {
 	switch {
 	case r.Unchecked == "":
 		r.Unchecked = note + ", since " + why.Error()
-	case errors.Is(why, command.ErrNotFound):
+	case errors.Is(why, command.ErrNotFound), errors.Is(why, secrets.ErrNoMiseVersion):
 		r.Unchecked += ", and " + note
 	default:
 		r.Unchecked += "; " + note + ", since " + why.Error()

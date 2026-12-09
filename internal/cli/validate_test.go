@@ -284,7 +284,7 @@ func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	f.env["PATH"] = bin + string(os.PathListSeparator) + filepath.Dir(gitPath)
 
 	f.expect(0, "--repo", dir, "validate")
-	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; "+shimAdvice("with mise use, globally with -g or in a mise file in the repo")) {
+	if !strings.Contains(f.err.String(), "values   mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; "+shimAdvice("with mise use, globally with -g or in a mise file in the repo")+", and the value types in .rig/aqt-rig.ts fell back to text\n") {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }
