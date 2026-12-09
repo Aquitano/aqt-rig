@@ -422,8 +422,12 @@ func (r Repo) Resolve(ctx context.Context, rev string) (string, error) {
 	return r.text(ctx, "rev-parse", "-q", "--verify", "--end-of-options", rev+"^{commit}")
 }
 
-// AheadBehind counts the commits in local and not in upstream, and the other way round.
+// AheadBehind counts the commits in local and not in upstream, and the other way round, given as
+// commit ids.
 func (r Repo) AheadBehind(ctx context.Context, local, upstream string) (ahead, behind int, err error) {
+	if local == upstream {
+		return 0, 0, nil
+	}
 	out, err := r.text(ctx, "rev-list", "--left-right", "--count", "--end-of-options", local+"..."+upstream)
 	if err != nil {
 		return 0, 0, err
