@@ -15,7 +15,12 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(rigtest.Run(m, "")) //nolint:forbidigo // A test binary has no main to return the code to.
+}
 
 // newRepo makes an empty checkout with a git config of its own and the given remote.
 func newRepo(t *testing.T, remote string, config ...string) git.Repo {

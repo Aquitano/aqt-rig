@@ -15,6 +15,10 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
+func TestMain(m *testing.M) {
+	os.Exit(rigtest.Run(m, "")) //nolint:forbidigo // A test binary has no main to return the code to.
+}
+
 func TestARelativeRepoNamesEachFileOnce(t *testing.T) {
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "base")
@@ -148,8 +152,6 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 // output that a folder's own .gitignore ignores inside an unchanged() folder. Each holds every
 // unattended run back while it is there, and no commit takes it to another machine.
 func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := t.TempDir()
 	write := func(file, text string) {
 		t.Helper()
@@ -194,8 +196,6 @@ func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
 // then writes after, which stay untracked.
 func committedRepo(t *testing.T, files map[string]string, profiles map[string]rigtest.Profile, after ...string) string {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := t.TempDir()
 	write := func(name, text string) {
 		t.Helper()
@@ -281,8 +281,6 @@ func TestAValuesFileIsJudgedAsTheDiskSpellsIt(t *testing.T) {
 // An unattended run holds back only on a file on disk that HEAD does not hold, so neither a
 // committed schema that is no longer in the index nor an empty ignored folder is a problem.
 func TestAnIgnoredInputThatHEADHoldsOrThatIsAnEmptyFolderIsNoProblem(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := t.TempDir()
 	write := func(file, text string) {
 		t.Helper()

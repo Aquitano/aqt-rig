@@ -43,6 +43,7 @@ func (m *machine) installed() []string {
 func (m *machine) hasTool() bool { return fileExists(filepath.Join(m.home, "tool")) }
 
 func TestAStepAqtRigRanIsUndoneWhenItsLineGoes(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.apply(apply.Options{})
@@ -60,6 +61,7 @@ func TestAStepAqtRigRanIsUndoneWhenItsLineGoes(t *testing.T) {
 }
 
 func TestAStepFoundInPlaceIsNeverUndone(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	if err := os.WriteFile(filepath.Join(m.home, "tool"), nil, 0o644); err != nil {
@@ -74,6 +76,7 @@ func TestAStepFoundInPlaceIsNeverUndone(t *testing.T) {
 }
 
 func TestAFailedUndoKeepsItsRecordAndIsTriedAgain(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`})
 	m.apply(apply.Options{})
@@ -91,6 +94,7 @@ func TestAFailedUndoKeepsItsRecordAndIsTriedAgain(t *testing.T) {
 }
 
 func TestAnotherProfileUndoesTheStepsOfTheOld(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("extra", tool)
 	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
@@ -103,6 +107,7 @@ func TestAnotherProfileUndoesTheStepsOfTheOld(t *testing.T) {
 }
 
 func TestAConditionThatCannotBeDecidedUndoesNothing(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.apply(apply.Options{})
@@ -116,6 +121,7 @@ func TestAConditionThatCannotBeDecidedUndoesNothing(t *testing.T) {
 }
 
 func TestADryRunSaysWhatItWouldUndoAndUndoesNothing(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.apply(apply.Options{})
@@ -127,6 +133,7 @@ func TestADryRunSaysWhatItWouldUndoAndUndoesNothing(t *testing.T) {
 }
 
 func TestTheUndoTheConfigDeclaresLastIsTheOneThatRuns(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.apply(apply.Options{})
@@ -145,6 +152,7 @@ func TestTheUndoTheConfigDeclaresLastIsTheOneThatRuns(t *testing.T) {
 // run, as a module both profiles use declares it. A step of that name that runs something else
 // is another step: the old one is undone, and the new one is recorded only if aqt-rig runs it.
 func TestAnotherProfileKeepsOnlyTheStepsWithTheSameRun(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	shared := rigtest.Step{Name: "shared", Check: `test -e "$HOME/shared"`, Run: `touch "$HOME/shared"`, Undo: `rm "$HOME/shared"`}
 	m.setSteps("common", shared)
@@ -163,6 +171,7 @@ func TestAnotherProfileKeepsOnlyTheStepsWithTheSameRun(t *testing.T) {
 // An undo that succeeded forgets the hash an unchanged() check saved, so the step installs again
 // once it is declared again.
 func TestAnUndoneStepWithAnUnchangedCheckInstallsAgain(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.write("common/Toolfile", "tool\n")
 	hashed := rigtest.Step{Name: "tool", Unchanged: "common/Toolfile", Run: tool.Run, Undo: tool.Undo}
@@ -180,6 +189,7 @@ func TestAnUndoneStepWithAnUnchangedCheckInstallsAgain(t *testing.T) {
 // A step of another profile with the same run but another env is another step: its record is
 // released, not moved.
 func TestAnotherProfileReleasesAStepWithAnotherEnv(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	withEnv := tool
 	withEnv.Env = map[string]any{"FLAVOUR": "old"}
@@ -199,6 +209,7 @@ func TestAnotherProfileReleasesAStepWithAnotherEnv(t *testing.T) {
 // A step of the new profile whose env waits for a value may still be the old profile's step, so
 // its record waits with it and nothing is undone.
 func TestAnotherProfileKeepsAStepWhoseEnvWaitsForAValue(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	withEnv := tool
 	withEnv.Env = map[string]any{"MODE": "work"}
@@ -218,6 +229,7 @@ func TestAnotherProfileKeepsAStepWhoseEnvWaitsForAValue(t *testing.T) {
 // A record of another profile whose undo failed stays released once the current profile has its
 // own record of that name, even after the current step's run is corrected to equal the old one.
 func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
 	m.setSteps("extra", stuck)
@@ -237,6 +249,7 @@ func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
 // A record of another profile whose undo failed is tried again and never moved, also when the
 // current profile has no record of its name and its step comes to run the same command.
 func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
 	m.setSteps("extra", stuck)
@@ -257,6 +270,7 @@ func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
 // A step of the new profile whose m.when does not hold here is not declared for the machine, so the
 // old profile's record is released as its own, and a failed undo keeps it so.
 func TestAnotherProfileReleasesAStepWhoseConditionDoesNotHold(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
 	m.setSteps("extra", stuck)
@@ -279,6 +293,7 @@ func TestAnotherProfileReleasesAStepWhoseConditionDoesNotHold(t *testing.T) {
 // Across a profile switch a record also moves to a step of its name that runs another command, when
 // the undo and the env are the record's.
 func TestAnotherProfileMovesAStepWithTheSameUndo(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("extra", tool)
 	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
@@ -297,6 +312,7 @@ func TestAnotherProfileMovesAStepWithTheSameUndo(t *testing.T) {
 // An undo that fails because the thing is already gone counts as done: the recorded check fails
 // too, so the record goes and the run does not fail.
 func TestAFailedUndoOfSomethingAlreadyGoneCountsAsDone(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.apply(apply.Options{})
@@ -334,6 +350,7 @@ func TestAStepsRecordIsSavedBeforeTheRunEnds(t *testing.T) {
 
 // An edit of a recorded step's undo shows at the next apply, not only once the line goes.
 func TestAChangedUndoIsShown(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.apply(apply.Options{})
@@ -353,6 +370,7 @@ func TestAChangedUndoIsShown(t *testing.T) {
 // A step of another name with the same command but a known value of its env that differs is
 // another step, even while a second value is missing: the record is undone, not held for it.
 func TestARenameNeedsEveryKnownValueOfTheEnv(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	withEnv := tool
 	withEnv.Env = map[string]any{"FLAVOUR": "old", "MODE": "work"}
@@ -404,7 +422,7 @@ func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
 // An undo that an unattended run left waiting still waits after a later run that held back and
 // decided no undo, so status and the report keep naming it.
 func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
-	isolateGit(t)
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.commitAll()
@@ -424,7 +442,7 @@ func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
 // An apply interrupted while it loads the values decides no undo, so it keeps naming the undo an
 // unattended run left waiting.
 func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing.T) {
-	isolateGit(t)
+	t.Parallel()
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.commitAll()
@@ -455,7 +473,7 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing
 
 // An apply interrupted after one undo keeps naming the waiting undo it did not reach.
 func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T) {
-	isolateGit(t)
+	t.Parallel()
 	m := newMachine(t)
 	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `rm "$HOME/second"`}
 	m.setSteps("common", tool, second)
@@ -483,6 +501,7 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T
 // A step of the new profile whose env reads a sensitive value that differs from the
 // recorded one is not the old profile's step, so the old step is undone.
 func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t)
 	m.withSchema()
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=new-token\n")
@@ -503,7 +522,7 @@ func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testin
 
 // An apply interrupted while an undo runs keeps naming that undo, since its record stays.
 func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedDuringItsUndo(t *testing.T) {
-	isolateGit(t)
+	t.Parallel()
 	m := newMachine(t)
 	slow := rigtest.Step{Name: "slow", Check: `test -e "$HOME/slow"`, Run: `touch "$HOME/slow"`, Undo: `echo undoing; exec sleep 30`}
 	m.setSteps("common", slow)

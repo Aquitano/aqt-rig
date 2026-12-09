@@ -24,6 +24,7 @@ var update = flag.Bool("update", false, "write status.ts and docs/report.schema.
 // The Status type an extension reads is generated from the Go types status --json marshals, so
 // the two cannot drift.
 func TestTheStatusTypeMatchesTheGoTypes(t *testing.T) {
+	t.Parallel()
 	root := reflect.TypeFor[status.Status]()
 	ts := tsTypes{t: t, module: strings.TrimSuffix(root.PkgPath(), "/internal/status")}
 	want := "\n/** What aqt-rig status --json prints. Generated from the Go types in internal/status. */\nexport interface Status " + ts.object(root, "") + "\n"
@@ -169,6 +170,7 @@ func (w tsTypes) constants(t reflect.Type) []string {
 // A hub in another repository cannot import the Go types, so the schema of what a report sends
 // is generated from them and shipped with every release.
 func TestTheReportSchemaMatchesTheGoTypes(t *testing.T) {
+	t.Parallel()
 	root := reflect.TypeFor[status.Status]()
 	schema := reportSchema{tsTypes{t: t, module: strings.TrimSuffix(root.PkgPath(), "/internal/status")}, map[string]any{}, map[string]reflect.Type{}}
 	uncollected := reflect.TypeFor[status.Uncollected]()

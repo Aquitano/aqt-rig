@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
@@ -20,6 +22,8 @@ import (
 const asBinary = "AQT_RIG_TEST_AS_BINARY"
 
 // TestMain is also the child that evaluates rig.ts, since a build starts this test binary again.
+// Signing is required but impossible, as on a timer without a key agent, so any commit aqt-rig
+// makes proves it needs no key.
 func TestMain(m *testing.M) {
 	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
 	switch {
@@ -27,19 +31,19 @@ func TestMain(m *testing.M) {
 	case os.Getenv(asBinary) == "1":
 		code = cli.Run(context.Background(), os.Args[1:], cli.Terminal(cli.Version(cli.Build{})))
 	default:
-		code = m.Run()
+		code = rigtest.Run(m, "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
 	}
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
-// pushWorld is a repo with hooks.pre-push on, in a bare remote and two clones, and a
-// PATH that holds git and this test binary as aqt-rig, and no other aqt-rig.
+// pushWorld is a repo with hooks.pre-push on, in a bare remote and two clones, and the PATH a
+// push runs with, which holds git and this test binary as aqt-rig, and no other aqt-rig.
 type pushWorld struct {
 	t        *testing.T
 	f        *fixture
 	pc, mac  string
 	gitOnly  string
-	withRig  string
+	path     string
 	lastPush string
 }
 
@@ -64,13 +68,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 		}
 	}
 	w := &pushWorld{t: t, f: f, gitOnly: strings.Join(path, string(os.PathListSeparator))}
-	w.withRig = bin + string(os.PathListSeparator) + w.gitOnly
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[init]\n defaultBranch = main\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv(asBinary, "1")
-	t.Setenv("PATH", w.withRig)
+	w.path = bin + string(os.PathListSeparator) + w.gitOnly
 
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
@@ -124,7 +122,7 @@ func moduleWith(calls ...string) string {
 
 func (w *pushWorld) git(dir string, args ...string) string {
 	w.t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
 	if err != nil {
 		w.t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -141,7 +139,9 @@ func (w *pushWorld) commit(repo, message string) {
 // lastPush.
 func (w *pushWorld) push(repo string, args ...string) bool {
 	w.t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", repo, "push", "origin", "main"}, args...)...).CombinedOutput()
+	cmd := exec.Command("git", append([]string{"-C", repo, "push", "origin", "main"}, args...)...)
+	cmd.Env = command.WithEnv(os.Environ(), map[string]string{"PATH": w.path, asBinary: "1"})
+	out, err := cmd.CombinedOutput()
 	w.lastPush = string(out)
 	return err == nil
 }
@@ -153,6 +153,7 @@ func (w *pushWorld) apply(repo string) string {
 }
 
 func TestThePrePushHookRefusesACommitWhoseRigTSThrows(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	if out := w.apply(w.pc); !strings.Contains(out, "installed") || !strings.Contains(mustRead(t, filepath.Join(w.pc, ".git", "hooks", "pre-push")), `aqt-rig hook pre-push "$@"`) {
 		t.Fatalf("apply did not install the hook:\n%s", out)
@@ -173,6 +174,7 @@ func TestThePrePushHookRefusesACommitWhoseRigTSThrows(t *testing.T) {
 
 // A config that builds but that every machine's sync would refuse is refused too.
 func TestThePrePushHookRefusesAConfigWithProblems(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.cnf");`, `m.text("~/a.conf", "a\\n");`))
@@ -188,6 +190,7 @@ func TestThePrePushHookRefusesAConfigWithProblems(t *testing.T) {
 
 // A push that deletes a source changes no file the build reads, but breaks the config all the same.
 func TestThePrePushHookChecksAPushThatDeletesASource(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.git(w.pc, "rm", "-q", "mods/a.conf")
@@ -200,6 +203,7 @@ func TestThePrePushHookChecksAPushThatDeletesASource(t *testing.T) {
 // The hook follows a link in the commit as a clone would, and a submodule is the empty folder a
 // clone leaves for it.
 func TestThePrePushHookFollowsLinksAndSubmodulesAsAClone(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("missing.conf")+",mods/a.conf")
@@ -235,6 +239,7 @@ func TestThePrePushHookFollowsLinksAndSubmodulesAsAClone(t *testing.T) {
 
 // A rig.yaml that is a link is one no machine reads, so the hook refuses it whatever it points at.
 func TestThePrePushHookRefusesARigYAMLThatIsNotAFile(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.f.write(w.pc, "bad-rig.yaml", "hooks: {pre-push: true}\nbogus: 1\n")
@@ -249,6 +254,7 @@ func TestThePrePushHookRefusesARigYAMLThatIsNotAFile(t *testing.T) {
 
 // A .env.schema that is a folder fails the build whatever it holds, so the hook refuses it.
 func TestThePrePushHookRefusesAnEnvSchemaThatIsAFolder(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("mods/a.conf")+",.env.schema/link")
@@ -266,6 +272,7 @@ func TestThePrePushHookRefusesAnEnvSchemaThatIsAFolder(t *testing.T) {
 // The hook takes git's names as they are: a name Windows reserves, and a link whose name holds a
 // line break, are sources like any other.
 func TestThePrePushHookTakesGitNamesAsTheyAre(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	// Git for Windows refuses a name that Windows cannot hold unless core.protectNTFS is off.
@@ -290,6 +297,7 @@ func (w *pushWorld) linkBlob(target string) string {
 
 // The hook builds the commit that is pushed, so a fix nobody committed does not let it through.
 func TestThePrePushHookBuildsThePushedCommitNotTheWorkingTree(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.f.write(w.pc, "mods/a.ts", throwing)
@@ -302,6 +310,7 @@ func TestThePrePushHookBuildsThePushedCommitNotTheWorkingTree(t *testing.T) {
 
 // A rig.yaml that does not parse stops every machine that pulls it, so the hook refuses the push.
 func TestThePrePushHookRefusesARigYAMLThatDoesNotParse(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.f.write(w.pc, "rig.yaml", "sync: [\n")
@@ -314,6 +323,7 @@ func TestThePrePushHookRefusesARigYAMLThatDoesNotParse(t *testing.T) {
 // Links in the pushed commit are not written for the build: one rig.ts never imports passes, and
 // an import through one is refused.
 func TestThePrePushHookBuildsWithoutTheLinksInTheCommit(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	blob := w.git(w.pc, "hash-object", "-w", "mods/a.ts")
@@ -332,6 +342,7 @@ func TestThePrePushHookBuildsWithoutTheLinksInTheCommit(t *testing.T) {
 // The hook writes only the files the build reads, so one it never reads cannot fail the push, even
 // with a name no folder can hold, and a $rig.tsx, which fails the build, counts as one it reads.
 func TestThePrePushHookWritesOnlyWhatTheBuildReads(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	blob := w.git(w.pc, "hash-object", "-w", "mods/a.conf")
@@ -357,6 +368,9 @@ func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 	}
 	w.git(w.mac, "pull", "-q", "--ff-only")
 	w.f.write(w.mac, "common/agents/skills/review/SKILL.md", "# review\n")
+	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
+	t.Setenv("PATH", w.path)
+	t.Setenv(asBinary, "1")
 	out := w.f.expect(1, "--repo", w.mac, "sync")
 	if !strings.Contains(out, "installed") || !strings.Contains(out, "pushed 1 commit of own skills") || !strings.Contains(out, "does not build") {
 		t.Errorf("sync's push of own skills over a rig.ts that does not build:\n%s", out)
@@ -364,17 +378,19 @@ func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 }
 
 func TestAPushGoesAheadWhenAqtRigIsNotOnPath(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.f.write(w.pc, "mods/a.ts", throwing)
 	w.commit(w.pc, "feat: a module that throws")
-	t.Setenv("PATH", w.gitOnly)
+	w.path = w.gitOnly
 	if !w.push(w.pc) || !strings.Contains(w.lastPush, "aqt-rig: not on PATH, so this push goes ahead without a check of rig.ts") {
 		t.Errorf("push without aqt-rig:\n%s", w.lastPush)
 	}
 }
 
 func TestAnOwnersPrePushHookStaysAndTurningTheSettingOffRemovesOnlyOurs(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
 	own := "#!/bin/sh\necho mine\n"
 	w.f.write(w.mac, ".git/hooks/pre-push", own)

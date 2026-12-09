@@ -17,6 +17,7 @@ import (
 )
 
 func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	other := t.TempDir()
 	f.write(other, "rig.yaml", "")
@@ -40,6 +41,7 @@ func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
 }
 
 func TestWithoutARepoACommandSaysWhereItLookedAndHowToGoOn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	want := "error    found no config repository: no rig.yaml in " + f.dir + " or a folder above it, and none in " + filepath.Join(f.home, ".dotfiles") + "\n" +
 		"         create one with aqt-rig new <dir>, or name one with --repo <dir>\n"
@@ -55,6 +57,7 @@ func TestWithoutARepoACommandSaysWhereItLookedAndHowToGoOn(t *testing.T) {
 }
 
 func TestNewAndInitWithAURLIgnoreTheCurrentFolder(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.dir = f.repo
 	dotfiles := filepath.Join(f.home, ".dotfiles")
@@ -73,6 +76,7 @@ func TestNewAndInitWithAURLIgnoreTheCurrentFolder(t *testing.T) {
 }
 
 func TestInitProfileWithoutANameListsTheProfiles(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	system, _ := config.CurrentOS()
 	f.dir = f.repo
@@ -129,6 +133,7 @@ func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
 // A checkout init clones can be told from the remembered one only once it exists, and a machine
 // set up again from its URL keeps its profile.
 func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	remote := f.withRemote()
 	dotfiles := filepath.Join(f.home, ".dotfiles")
@@ -143,6 +148,7 @@ func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
 }
 
 func TestAFolderFlagWithoutAFolderIsWrongUsageAndTouchesNothing(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.dir = f.repo
 	for _, c := range []struct {
@@ -181,6 +187,7 @@ func TestAFolderFlagWithoutAFolderIsWrongUsageAndTouchesNothing(t *testing.T) {
 }
 
 func TestAQTRigHomeNamesTheHomeUnlessTheHomeFlagDoes(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	sandbox, other := t.TempDir(), t.TempDir()
 	f.env["AQT_RIG_HOME"] = sandbox

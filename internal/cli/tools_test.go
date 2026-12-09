@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
@@ -55,15 +57,9 @@ func serveVarlock(f *fixture, status int, sum string, extra ...string) func(*cli
 		t.Fatal(err)
 	}
 	f.env["PATH"] = filepath.Dir(gitPath)
-	dir := t.TempDir()
-	f.write(dir, "main.go", fakeGreeting)
-	built := filepath.Join(dir, "varlock")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", built, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
-		t.Fatalf("build fake Varlock: %v\n%s", err, out)
-	}
-	binary, err := os.ReadFile(built)
+	binary, err := greetingVarlock()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("build fake Varlock: %v", err)
 	}
 	var archive bytes.Buffer
 	zipped := gzip.NewWriter(&archive)
@@ -133,6 +129,7 @@ func greetingRepo(t *testing.T) *fixture {
 }
 
 func TestInitDownloadsVarlockIntoTheStateFolder(t *testing.T) {
+	t.Parallel()
 	f := greetingRepo(t)
 	helper := "VarlockEnclave.app/Contents/MacOS/varlock-local-encrypt"
 	f.configure = serveVarlock(f, http.StatusOK, "", "./"+helper)
@@ -159,6 +156,7 @@ func skipWithInstalledVarlock(f *fixture) {
 }
 
 func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
+	t.Parallel()
 	f := greetingRepo(t)
 	f.configure = serveVarlock(f, http.StatusOK, "")
 	skipWithInstalledVarlock(f)
@@ -175,6 +173,7 @@ func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
 }
 
 func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if out := f.expect(0, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, "this machine has every tool the repo needs") {
 		t.Errorf("tools did not say that nothing is missing:\n%s", out)
@@ -183,6 +182,7 @@ func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
 
 // never names what is missing and fails, so a script can tell that the tools are not there.
 func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
+	t.Parallel()
 	f := greetingRepo(t)
 	f.configure = serveVarlock(f, http.StatusOK, "")
 	skipWithInstalledVarlock(f)
@@ -195,6 +195,7 @@ func TestToolsNeverNamesTheMissingToolAndFails(t *testing.T) {
 // A checkout whose commit git cannot read may have extensions, so tools fails instead of saying
 // nothing is missing. Each case returns the config folder tools runs on.
 func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
+	t.Parallel()
 	for name, breakIt := range map[string]func(*fixture) string{
 		"the branch's commit is missing": func(f *fixture) string {
 			commit := gitOutput(f, f.repo, "rev-parse", "HEAD")
@@ -217,6 +218,7 @@ func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := setup(t)
 			f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
 			f.committed()
@@ -232,6 +234,7 @@ func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
 // Reading the commit of a treeless partial clone fetches nothing, and fails as the trees are not
 // there.
 func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
 	f.committed()
@@ -260,6 +263,7 @@ func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
 // HEAD is read by the exact name of its branch, so a tag named like a branch with no commit yet
 // does not stand in for it.
 func TestToolsReadsHeadByItsExactBranch(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	offerNode(f)
 	f.git(f.repo, "update-ref", "refs/tags/refs/heads/future", "HEAD")
@@ -276,7 +280,7 @@ func TestToolsIgnoresAGitCommonDirFromTheEnvironment(t *testing.T) {
 	offerNode(f)
 	other := t.TempDir()
 	f.git(other, "init", "-q", "-b", "main")
-	f.git(other, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "no extension")
+	f.git(other, "commit", "-q", "--allow-empty", "-m", "no extension")
 	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
 	if out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, secrets.Node.String()+" not found") {
 		t.Errorf("tools did not read the checkout's own extension:\n%s%s", out, f.err.String())
@@ -325,12 +329,28 @@ func TestToolsTellsABrokenRefFromAnUnbornBranchWithoutShowRefExists(t *testing.T
 // does, and passes everything else to the real git.
 func withoutShowRefExists(t *testing.T) {
 	t.Helper()
-	realGit, err := exec.LookPath("git")
+	binary, err := gitWithoutShowRefExists()
 	if err != nil {
+		t.Fatalf("build the git shim: %v", err)
+	}
+	shim := filepath.Join(t.TempDir(), "git")
+	if runtime.GOOS == "windows" {
+		shim += ".exe"
+	}
+	if err := os.WriteFile(shim, binary, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	source := `package main
+	t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+var (
+	greetingVarlock         = sync.OnceValues(func() ([]byte, error) { return goBuild(fakeGreeting) })
+	gitWithoutShowRefExists = sync.OnceValues(func() ([]byte, error) {
+		realGit, err := exec.LookPath("git")
+		if err != nil {
+			return nil, err
+		}
+		return goBuild(`package main
 import ("errors"; "os"; "os/exec"; "slices")
 func main() {
 	if slices.Contains(os.Args[1:], "--exists") {
@@ -346,23 +366,32 @@ func main() {
 		os.Exit(1)
 	}
 }
-`
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0o600); err != nil {
-		t.Fatal(err)
+`)
+	})
+)
+
+// goBuild compiles source once for the tests that share the program, and gives the program.
+func goBuild(source string) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "aqt-rig-test-program-")
+	if err != nil {
+		return nil, err
 	}
-	shim := filepath.Join(dir, "bin", "git")
-	if runtime.GOOS == "windows" {
-		shim += ".exe"
+	defer func() { _ = os.RemoveAll(dir) }()
+	main := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(main, []byte(source), 0o600); err != nil {
+		return nil, err
 	}
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", shim, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
-		t.Fatalf("build the git shim: %v\n%s", err, out)
+	program := filepath.Join(dir, "program")
+	if out, err := exec.Command("go", "build", "-o", program, main).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("go build: %w\n%s", err, out)
 	}
-	t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return os.ReadFile(program)
 }
 
 // What keeps tools from looking for a node, such as a file where the extensions folder goes, is an
 // error, not a missing Node.
 func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	offerNode(f)
 	f.write(filepath.Join(f.home, ".local", "state", "aqt-rig"), "extensions", "a file\n")
@@ -374,6 +403,7 @@ func TestToolsReportsWhatKeptItFromLookingForNode(t *testing.T) {
 
 // git takes a gitdir that starts at the drive's root, as Windows tools write it, and so does tools.
 func TestToolsFollowsAGitfileWithADriveRootedGitdir(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("a path rooted at the drive is a Windows path")
 	}
@@ -420,6 +450,7 @@ func gitAtLeast(version string, major, minor int) bool {
 
 // A config folder without its own .git has no extensions, even inside a checkout that has some.
 func TestToolsTakesNoExtensionsFromAParentCheckout(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	offerNode(f)
 	inner := filepath.Join(f.repo, "inner")
@@ -506,6 +537,7 @@ const oldNodeSh, oldNodeCmd = "#!/bin/sh\necho v20.11.0\n", "@echo v20.11.0\r\n"
 // init downloads Node for an extension that no node on the tool path can run, from an archive
 // that holds it in one folder, and makes no link.
 func TestInitDownloadsNodeForExtensionsFromItsFolderWrappedArchive(t *testing.T) {
+	t.Parallel()
 	program := pinnedNodeProgram(t)
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	dir := t.TempDir()
@@ -529,6 +561,7 @@ func TestInitDownloadsNodeForExtensionsFromItsFolderWrappedArchive(t *testing.T)
 // A downloaded Node that does not start, as on Alpine without libstdc++, is a warning that says
 // so, and is not kept as aqt-rig's own.
 func TestInitWarnsWhenTheDownloadedNodeDoesNotStart(t *testing.T) {
+	t.Parallel()
 	program := pinnedNodeProgram(t)
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	f.configure = serveNode(t, program, []byte("not a program"))
@@ -547,6 +580,7 @@ func TestInitWarnsWhenTheDownloadedNodeDoesNotStart(t *testing.T) {
 // Extensions run outside the checkout, so a node that a version manager pins only in the checkout,
 // as the example repo's mise.toml does, does not run them, and init offers aqt-rig's own.
 func TestInitOffersNodeWhenTheToolPathNodeAnswersOnlyInTheCheckout(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t,
 		"#!/bin/sh\n[ -f mise.toml ] || exit 1\necho v26.14.0\n",
 		"@if not exist mise.toml exit /b 1\r\n@echo v26.14.0\r\n")
@@ -559,6 +593,7 @@ func TestInitOffersNodeWhenTheToolPathNodeAnswersOnlyInTheCheckout(t *testing.T)
 }
 
 func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		status int
@@ -573,6 +608,7 @@ func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := greetingRepo(t)
 			var extra []string
 			if tt.extra != "" {
@@ -596,6 +632,7 @@ func TestAFailedVarlockDownloadLetsInitLinkTheRest(t *testing.T) {
 // A tool with no download for this platform is a warning before the question, which offers and
 // sizes only the downloads there are.
 func TestInitAsksOnlyForTheToolsThisPlatformCanDownload(t *testing.T) {
+	t.Parallel()
 	f := extensionRepo(t, oldNodeSh, oldNodeCmd)
 	f.write(f.repo, secrets.Schema, "# @sensitive=false\nGREETING=\n")
 	f.committed()

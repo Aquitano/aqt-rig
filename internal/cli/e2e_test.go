@@ -61,6 +61,7 @@ func (f *fixture) status() statusJSON {
 // Two machines set up from the example config repo with init, as a person would: an edit to
 // an own skill on one reaches the other through sync, and status on both says so.
 func TestAnEditedSkillTravelsBetweenTwoMachines(t *testing.T) {
+	t.Parallel()
 	needVarlock(t)
 	seed := &fixture{t: t, repo: t.TempDir()}
 	copyTree(t, filepath.Join("..", "..", "examples", "config-repo"), seed.repo)

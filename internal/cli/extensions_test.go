@@ -52,10 +52,6 @@ func tsRepo(t *testing.T, extensions ...string) (*fixture, string) {
 	for i := 0; i+1 < len(extensions); i += 2 {
 		f.write(dir, "extensions/"+extensions[i]+"/index.ts", extensions[i+1])
 	}
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	f.write(filepath.Dir(gitconfig), "gitconfig", "[user]\n name = t\n email = t@example.test\n[core]\n autocrlf = false\n[commit]\n gpgsign = false\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f.git(dir, "add", "-A")
 	f.git(dir, "commit", "-qm", "feat: config with extensions")
 	remote := filepath.Join(t.TempDir(), "remote.git")
@@ -137,6 +133,7 @@ func (f *fixture) extensionsStatus(repo string) extensionsJSON {
 // An extension runs after a sync that ends ok, one that stops blocked, and one whose config does
 // not load, and reads the status each ended with.
 func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	f.expect(0, "--repo", dir, "sync")
 	f.git(dir, "checkout", "-q", "-b", "wip")
@@ -153,6 +150,7 @@ func TestExtensionsRunAfterEverySyncWhateverStateItEndsIn(t *testing.T) {
 // A command on another repo neither installs nor runs its extensions, since this machine has one
 // install, of the checkout machine.yaml remembers.
 func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(filepath.Join(f.home, "elsewhere"))+"\n")
 	f.expect(0, "--repo", dir, "sync")
@@ -165,6 +163,7 @@ func TestACommandOnAnotherRepoRunsNoExtensions(t *testing.T) {
 }
 
 func TestAMachineThePinHoldsBackRunsNoExtensions(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	store := state.Open(f.home)
 	heldFor := func(release string) {
@@ -192,6 +191,7 @@ func TestAMachineThePinHoldsBackRunsNoExtensions(t *testing.T) {
 // aqt-rig an extension starts runs no extensions. The reason is the error's message, also when
 // Node prints the error's properties after its stack, or the extension logged an error before.
 func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "fail", "console.warn(new Error(\"setup warning\"));\nthrow Object.assign(new Error(\"boom\"), { code: \"E_BOOM\" });\n", "record", recorder)
 	out := f.expect(0, "--repo", dir, "apply")
 	if !strings.Contains(out, "extension fail failed after apply: exit status 1: Error: boom") {
@@ -232,6 +232,7 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 
 // A sync the timer started that also upgraded runs the extensions for sync, then for upgrade.
 func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	rig, err := os.ReadFile(filepath.Join(dir, "rig.yaml"))
 	if err != nil {
@@ -248,6 +249,7 @@ func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) 
 
 // The report goes out after the extensions, so it carries the failures of the run it follows.
 func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "fail", "process.exit(2);\n")
 	h := newHub(t)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nreport: {url: '"+h.endpoint+"'}\n")
@@ -263,6 +265,7 @@ func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
 
 // extensions: off in machine.yaml installs and runs none, and status says so.
 func TestExtensionsOffInMachineYAMLInstallAndRunNone(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nextensions: off\n")
 	f.expect(0, "--repo", dir, "apply")
@@ -280,6 +283,7 @@ func TestExtensionsOffInMachineYAMLInstallAndRunNone(t *testing.T) {
 // While another run installs or runs the extensions, a run skips them, so it never removes an
 // install an extension is running from.
 func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	held, err := lock.Take(extensions.LockFile(state.Open(f.home)))
 	if err != nil {
@@ -300,6 +304,7 @@ func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
 // At a terminal an interrupt stops the extension that runs and the next one never starts. The
 // report still goes out, and it and status say which extension was stopped and which never ran.
 func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
+	t.Parallel()
 	ctx, interrupt := context.WithCancel(t.Context())
 	started := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { interrupt() }))
 	defer started.Close()
@@ -329,6 +334,7 @@ func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
 // Without a terminal an interrupt does not reach the extensions: those of an interrupted run run
 // as always and see that it did not finish.
 func TestWithoutATerminalTheExtensionsOfAnInterruptedRunStillRun(t *testing.T) {
+	t.Parallel()
 	f, dir := tsRepo(t, "record", recorder)
 	ctx, interrupt := context.WithCancel(t.Context())
 	interrupt()

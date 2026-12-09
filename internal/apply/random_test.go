@@ -36,6 +36,7 @@ import (
 //	AQT_RANDOM_SEEDS=2000 go test ./internal/apply -run TestRandomApply
 //	AQT_RANDOM_SEED=1234 go test ./internal/apply -run TestRandomApply -v
 func TestRandomApply(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the random test makes symbolic links to files, which Windows allows only in Developer Mode")
 	}
@@ -46,17 +47,20 @@ func TestRandomApply(t *testing.T) {
 		count = n
 	}
 	for seed := first; seed < first+count; seed++ {
-		ops := randomOps(rand.New(rand.NewPCG(seed, 0)))
-		failure := replay(t, ops)
-		if failure == "" {
-			continue
-		}
-		ops, failure = shrink(t, ops, failure)
-		var steps strings.Builder
-		for i, o := range ops {
-			fmt.Fprintf(&steps, "\n  %d. %s", i+1, o)
-		}
-		t.Fatalf("seed %d fails after these steps, then removing every line:%s\n%s", seed, steps.String(), failure)
+		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
+			t.Parallel()
+			ops := randomOps(rand.New(rand.NewPCG(seed, 0)))
+			failure := replay(t, ops)
+			if failure == "" {
+				return
+			}
+			ops, failure = shrink(t, ops, failure)
+			var steps strings.Builder
+			for i, o := range ops {
+				fmt.Fprintf(&steps, "\n  %d. %s", i+1, o)
+			}
+			t.Fatalf("seed %d fails after these steps, then removing every line:%s\n%s", seed, steps.String(), failure)
+		})
 	}
 }
 

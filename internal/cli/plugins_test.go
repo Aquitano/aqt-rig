@@ -35,6 +35,7 @@ export default rig({ plugins: [notes], profiles: { main: profile("`+string(syste
 }
 
 func TestApplyMakesAPluginsCallsAndWhyNamesThePlugin(t *testing.T) {
+	t.Parallel()
 	f := pluginRepo(t, "~/.other")
 	f.expect(0, "--repo", f.repo, "apply")
 	if got := mustRead(t, filepath.Join(f.home, ".note")); got != "from a plugin\n" {
@@ -47,6 +48,7 @@ func TestApplyMakesAPluginsCallsAndWhyNamesThePlugin(t *testing.T) {
 }
 
 func TestAPluginsProblemStopsValidateAndApply(t *testing.T) {
+	t.Parallel()
 	f := pluginRepo(t, "~/.note")
 	want := "rig.ts:6: profile main: plugin notes: file ~/.note: is not allowed\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {

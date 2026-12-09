@@ -11,6 +11,7 @@ import (
 )
 
 func TestAWaitingPromptEndsWhenTheRunIsInterrupted(t *testing.T) {
+	t.Parallel()
 	stdin, keyboard, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

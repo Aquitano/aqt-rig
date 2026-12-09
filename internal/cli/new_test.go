@@ -39,7 +39,7 @@ func exists(dir, file string) bool {
 }
 
 func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
-	f := setup(t)
+	t.Parallel()
 	tests := []struct {
 		name  string
 		args  []string
@@ -82,9 +82,11 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 			}
 		}},
 	}
-	for i, test := range tests {
+	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			dir := filepath.Join(f.home, "config", string(rune('a'+i)))
+			t.Parallel()
+			f := setup(t)
+			dir := filepath.Join(f.home, "config")
 			f.expect(0, append([]string{"new", dir}, test.args...)...)
 			test.check(t, dir)
 		})
@@ -93,7 +95,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 
 // new builds the rig.ts it writes for the chosen agents, for every set of agents.
 func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
-	f := setup(t)
+	t.Parallel()
 	names := []string{"claude", "codex", "opencode"}
 	for set := range 1 << len(names) {
 		var agents []string
@@ -102,8 +104,11 @@ func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 				agents = append(agents, name)
 			}
 		}
-		dir := filepath.Join(f.home, "config", strings.Join(append(agents, "none"), "-"))
-		f.expect(0, "new", dir, "--agents="+strings.Join(agents, ","))
+		t.Run(strings.Join(append(agents, "none"), "-"), func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			f.expect(0, "new", filepath.Join(f.home, "config"), "--agents="+strings.Join(agents, ","))
+		})
 	}
 }
 
@@ -179,6 +184,7 @@ func TestNewListsItsOwnFilesWhateverRepoTheEnvironmentNames(t *testing.T) {
 }
 
 func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	for _, args := range [][]string{
 		{"--agents", "cursor"},
@@ -202,6 +208,7 @@ func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 
 // Without a terminal, and at one with --yes, new asks nothing and takes the defaults.
 func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	for i, terminal := range []bool{false, true} {
 		f.terminal = terminal
@@ -224,6 +231,7 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 // The next steps name the repo and the other home in a form PowerShell, or sh off Windows, reads
 // back as written: no wildcard, variable or quote in a path changes it.
 func TestNewNamesTheRepoAndAnotherHomeInTheNextStepsAsWritten(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	other := t.TempDir()
 	dir := filepath.Join(f.home, "[x] $a 'b’c")
@@ -249,6 +257,7 @@ func TestNewNamesTheRepoAndAnotherHomeInTheNextStepsAsWritten(t *testing.T) {
 
 // A shell with AQT_RIG_HOME set would send the next steps to that home without --home.
 func TestNewRepeatsAnOwnHomeFlagWhileAQTRIGHOMEIsSet(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.env["AQT_RIG_HOME"] = t.TempDir()
 	dir := filepath.Join(f.home, "config")
@@ -260,6 +269,7 @@ func TestNewRepeatsAnOwnHomeFlagWhileAQTRIGHOMEIsSet(t *testing.T) {
 }
 
 func TestNewPrintsNoCommandToCopyForAPathWithALineBreak(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows allows no line break in a file name")
 	}

@@ -24,7 +24,7 @@ import (
 func TestMain(m *testing.M) {
 	code, child := rigts.Child(os.Args[1:], os.Stdout, os.Stderr)
 	if !child {
-		code = m.Run()
+		code = rigtest.Run(m, "")
 	}
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
