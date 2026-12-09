@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -71,15 +72,44 @@ func Real(home string, getenv func(string) string, environ []string) Runner {
 		if err != nil {
 			return nil, NewError(name, args, "", err)
 		}
-		cmd := exec.CommandContext(ctx, program, args...)
-		cmd.Dir = home
-		cmd.Env = WithEnv(environ, map[string]string{"PATH": path})
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		if err := Exec(ctx, cmd); err != nil {
-			return stdout.Bytes(), NewError(name, args, stderr.String(), err)
+		for attempt := 1; ; attempt++ {
+			cmd := exec.CommandContext(ctx, program, args...)
+			cmd.Dir = home
+			cmd.Env = WithEnv(environ, map[string]string{"PATH": path})
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := Exec(ctx, cmd)
+			if err == nil {
+				return stdout.Bytes(), nil
+			}
+			if !errors.Is(err, syscall.ETXTBSY) || attempt == busyAttempts {
+				return stdout.Bytes(), NewError(name, args, stderr.String(), err)
+			}
+			if !pause(ctx, time.Duration(attempt)*busyPause) {
+				return nil, NewError(name, args, "", ctx.Err())
+			}
 		}
-		return stdout.Bytes(), nil
+	}
+}
+
+// Linux refuses to start a program that a process holds open for writing. A program aqt-rig has
+// just written, such as a downloaded Varlock, is held that way for a moment by any process another
+// goroutine forked before the file was closed, so its start is tried again
+// (https://go.dev/issue/22315).
+const (
+	busyAttempts = 5
+	busyPause    = 20 * time.Millisecond
+)
+
+// pause waits for d, and says false when ctx ends first.
+func pause(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
