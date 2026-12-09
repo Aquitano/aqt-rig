@@ -129,7 +129,6 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 		}
 		if err := writeNewFile(file, want); err != nil {
 			// An empty folder left here would count as foreign, and no later install would write it.
-			_ = os.Remove(file)
 			_ = os.Remove(dir)
 			return res, fmt.Errorf("write %s: %w", file, err)
 		}
@@ -201,7 +200,10 @@ func writeNewFile(path string, data []byte) error {
 		return err
 	}
 	_, err = f.Write(data)
-	return errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(path))
+	}
+	return nil
 }
 
 func replaceFile(path string, data []byte) error {
