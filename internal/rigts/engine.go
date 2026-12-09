@@ -72,7 +72,7 @@ func evaluate(repo string, printed io.Writer) (result evaluated, err error) {
 		}
 	}()
 	g := &graph{
-		repo: repoURL(repo), helper: served, vm: sobek.New(), print: printed,
+		repo: repoURL(repo), helper: helperRuntime, vm: sobek.New(), print: printed,
 		records: map[string]sobek.ModuleRecord{}, urls: map[sobek.ModuleRecord]string{}, loaded: map[string][]byte{},
 	}
 	described, err := g.run()
@@ -356,7 +356,7 @@ func (g *graph) refused(wanted string) error {
 // source is the JavaScript of a module: a file of the repo without its types, or the helpers.
 func (g *graph) source(wanted, name string) (string, error) {
 	if wanted == g.repo+HelperFile {
-		return strip(g.helper, name, api.LoaderTS)
+		return g.helper, nil
 	}
 	data, err := os.ReadFile(filePath(wanted))
 	if err != nil {

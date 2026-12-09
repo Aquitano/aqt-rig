@@ -21,6 +21,12 @@ import (
 //go:embed helper.ts
 var helper string
 
+// helperRuntime is helper.ts with its types removed by esbuild, so evaluating rig.ts does not
+// strip it again on every run. A test keeps it in step with helper.ts, status.ts and files.ts.
+//
+//go:embed helper.js
+var helperRuntime string
+
 // statusType is the Status type of status --json, which a test generates from the Go types.
 //
 //go:embed status.ts
