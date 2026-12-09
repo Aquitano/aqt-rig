@@ -47,8 +47,8 @@ type whyLeaf struct {
 	// Held says, from the records, whether aqt-rig wrote the leaf, found it already as wanted, or
 	// does not hold it yet. It never says what was there before.
 	Held heldState `json:"held,omitempty"`
-	// fallback says Value comes from .or(), because the variable is optional and unset here.
-	fallback bool
+	// Fallback says Value comes from .or(), because the value is optional and unset here.
+	Fallback bool `json:"fallback,omitempty"`
 	// path is the leaf's path, which Key prints.
 	path []string
 }
@@ -215,8 +215,7 @@ func describeEnv(ref config.Ref, known config.Known, item *whyLeaf) {
 	case ref.Or != nil && slices.Contains(known.Unset, ref.Name) && !slices.Contains(known.Unavailable, ref.Name):
 		resolved := known.Resolve(config.Value{Kind: config.Reference, Ref: &ref})
 		if len(resolved.Missing) == 0 {
-			item.Available = true
-			item.fallback = true
+			item.Fallback = true
 			if len(resolved.Sensitive) == 0 {
 				item.Value = json.RawMessage(resolved.Value.JSON())
 			}
@@ -342,9 +341,9 @@ func leafText(leaf whyLeaf) string {
 	switch {
 	case leaf.Source == "literal":
 		return string(leaf.Value)
-	case leaf.fallback && leaf.Value != nil:
+	case leaf.Fallback && leaf.Value != nil:
 		return name + ", not set here, falls back to " + string(leaf.Value)
-	case leaf.fallback:
+	case leaf.Fallback:
 		return name + ", not set here, uses fallback"
 	case leaf.Value != nil:
 		return name + ", here " + string(leaf.Value)

@@ -293,13 +293,14 @@ export function base(m: Machine) {
 				Key       string `json:"key"`
 				Value     any    `json:"value"`
 				Available bool   `json:"available"`
+				Fallback  bool   `json:"fallback"`
 			} `json:"leaves"`
 		} `json:"declared"`
 	}
 	if err := json.Unmarshal([]byte(raw), &report); err != nil || len(report.Declared) != 1 || len(report.Declared[0].Leaves) != 2 {
 		t.Fatalf("why --json: %v\n%s", err, raw)
 	}
-	if got := report.Declared[0].Leaves[0]; got.Key != "gpg.format" || got.Value != "openpgp" || !got.Available {
+	if got := report.Declared[0].Leaves[0]; got.Key != "gpg.format" || got.Value != "openpgp" || got.Available || !got.Fallback {
 		t.Errorf("fallback leaf in --json = %+v", got)
 	}
 }
