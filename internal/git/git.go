@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -319,13 +320,18 @@ type Upstream struct {
 // Upstream reads the upstream of branch. ok is false when it has none, or when it is a local
 // branch.
 func (r Repo) Upstream(ctx context.Context, branch string) (Upstream, bool, error) {
-	remote, err := r.config(ctx, "branch."+branch+".remote")
-	if err != nil || remote == "" || remote == "." {
+	out, err := r.run(ctx, "config", "--null", "--get-regexp", `^branch\..*\.(remote|merge)$`)
+	if err != nil && ExitCode(err) != 1 {
 		return Upstream{}, false, err
 	}
-	merge, err := r.config(ctx, "branch."+branch+".merge")
-	if err != nil || merge == "" {
-		return Upstream{}, false, err
+	config := map[string]string{}
+	for _, entry := range splitZ(out) {
+		key, value, _ := strings.Cut(entry, "\n")
+		config[key] = strings.TrimSpace(value)
+	}
+	remote, merge := config["branch."+branch+".remote"], config["branch."+branch+".merge"]
+	if remote == "" || remote == "." || merge == "" {
+		return Upstream{}, false, nil
 	}
 	tracking, err := r.text(ctx, "rev-parse", "--symbolic-full-name", branch+"@{upstream}")
 	if ExitCode(err) == 128 {
@@ -362,58 +368,95 @@ const (
 	Revert      Operation = "revert"
 )
 
-// InProgress names a merge, rebase, cherry-pick or revert that is in progress.
-func (r Repo) InProgress(ctx context.Context) (Operation, error) {
-	markers := []struct {
-		file string
-		op   Operation
-	}{
-		{"MERGE_HEAD", Merge},
-		{"rebase-merge", Rebase},
-		{"rebase-apply", Rebase},
-		{"CHERRY_PICK_HEAD", CherryPick},
-		{"REVERT_HEAD", Revert},
-	}
-	names := make([]string, len(markers))
-	for i, m := range markers {
-		names[i] = m.file
-	}
-	paths, err := r.gitPaths(ctx, names)
-	if err != nil {
-		return NoOperation, err
-	}
-	for i, m := range markers {
-		if _, err := os.Lstat(paths[i]); err == nil {
-			return m.op, nil
-		}
-	}
-	return NoOperation, nil
+// Checkout is what sync reads about a checkout before it touches it.
+type Checkout struct {
+	// Operation is the merge, rebase, cherry-pick or revert in progress, or NoOperation.
+	Operation Operation
+	// Branch is the branch HEAD is on, or "" for a detached HEAD.
+	Branch string
+	// Head is the commit HEAD points at, or "" before the first commit.
+	Head string
 }
 
-// gitPaths is the absolute path git uses for each name, asked in one call. A checkout path with a
-// line break splits that call's output, and then each name is asked on its own.
-func (r Repo) gitPaths(ctx context.Context, names []string) ([]string, error) {
+var markers = []struct {
+	file string
+	op   Operation
+}{
+	{"MERGE_HEAD", Merge},
+	{"rebase-merge", Rebase},
+	{"rebase-apply", Rebase},
+	{"CHERRY_PICK_HEAD", CherryPick},
+	{"REVERT_HEAD", Revert},
+}
+
+// Checkout reads the operation in progress, HEAD and the branch in two calls: one rev-parse, and
+// symbolic-ref, which names the branch before its first commit too.
+func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
+	var queries [][]string
+	for _, m := range markers {
+		queries = append(queries, []string{"--git-path", m.file})
+	}
+	paths, head, err := r.gitPaths(ctx, true, queries...)
+	if err != nil {
+		return Checkout{}, err
+	}
+	branch, err := r.Branch(ctx)
+	if err != nil {
+		return Checkout{}, err
+	}
+	c := Checkout{Branch: branch, Head: head}
+	for i, m := range markers {
+		if _, err := os.Lstat(paths[i]); err == nil {
+			c.Operation = m.op
+			break
+		}
+	}
+	return c, nil
+}
+
+// gitPaths is the absolute path rev-parse gives for each query, such as --git-path hooks or
+// --git-common-dir, and with head the commit HEAD points at, "" before the first commit, asked in
+// one call. A checkout path with a line break splits that call's output, and then each is asked on
+// its own.
+func (r Repo) gitPaths(ctx context.Context, head bool, queries ...[]string) (paths []string, commit string, err error) {
 	args := []string{"rev-parse", "--path-format=absolute"}
-	for _, name := range names {
-		args = append(args, "--git-path", name)
+	for _, query := range queries {
+		args = append(args, query...)
+	}
+	lines := len(queries)
+	if head {
+		args = append(args, "--verify", "-q", "HEAD^{commit}")
+		lines++
 	}
 	out, err := r.run(ctx, args...)
-	if err != nil {
-		return nil, err
+	switch {
+	case head && ExitCode(err) == 1:
+		// --verify -q prints nothing and exits 1 for a HEAD without a commit.
+		lines--
+	case err != nil:
+		return nil, "", err
 	}
-	if paths := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(paths) == len(names) {
-		for i := range paths {
-			paths[i] = strings.TrimSuffix(paths[i], "\r")
+	if got := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n"); len(got) == lines {
+		for i := range got {
+			got[i] = strings.TrimSuffix(got[i], "\r")
 		}
-		return paths, nil
+		if lines > len(queries) {
+			commit = got[len(queries)]
+		}
+		return got[:len(queries)], commit, nil
 	}
-	paths := make([]string, len(names))
-	for i, name := range names {
-		if paths[i], err = r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name); err != nil {
-			return nil, err
+	paths = make([]string, len(queries))
+	for i, query := range queries {
+		if paths[i], err = r.text(ctx, append([]string{"rev-parse", "--path-format=absolute"}, query...)...); err != nil {
+			return nil, "", err
 		}
 	}
-	return paths, nil
+	if head {
+		if commit, err = r.Resolve(ctx, "HEAD"); err != nil {
+			commit = ""
+		}
+	}
+	return paths, commit, nil
 }
 
 // Resolve turns a revision into a full commit hash.
@@ -421,8 +464,12 @@ func (r Repo) Resolve(ctx context.Context, rev string) (string, error) {
 	return r.text(ctx, "rev-parse", "-q", "--verify", "--end-of-options", rev+"^{commit}")
 }
 
-// AheadBehind counts the commits in local and not in upstream, and the other way round.
+// AheadBehind counts the commits in local and not in upstream, and the other way round, given as
+// commit ids.
 func (r Repo) AheadBehind(ctx context.Context, local, upstream string) (ahead, behind int, err error) {
+	if local == upstream {
+		return 0, 0, nil
+	}
 	out, err := r.text(ctx, "rev-list", "--left-right", "--count", "--end-of-options", local+"..."+upstream)
 	if err != nil {
 		return 0, 0, err
@@ -479,14 +526,13 @@ func (r Repo) Changes(ctx context.Context, from, to string) ([]TreeChange, error
 // Show reads a file as it is in a commit or tree. ok is false when there is no such file.
 func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool, err error) {
 	object := rev + ":" + file
-	if _, err := r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", object); err != nil {
-		if ExitCode(err) == 1 {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if data, err = r.run(ctx, "cat-file", "blob", object); err == nil {
+		return data, true, nil
 	}
-	data, err = r.run(ctx, "cat-file", "blob", object)
-	return data, err == nil, err
+	if _, missing := r.run(ctx, "rev-parse", "-q", "--verify", "--end-of-options", object); ExitCode(missing) == 1 {
+		return nil, false, nil
+	}
+	return nil, false, err
 }
 
 // FoldersWith lists, as slash paths, the folders directly under dirs that hold a regular file
@@ -650,11 +696,24 @@ func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io
 	cmd.Env = env
 	cmd.WaitDelay = command.OutputWait
 	var stderr bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, progress, io.MultiWriter(progress, &stderr)
+	out := &lockedWriter{w: progress}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, out, io.MultiWriter(out, &stderr)
 	if err := cmd.Run(); err != nil {
 		return command.NewError("git", args, stderr.String(), err)
 	}
 	return nil
+}
+
+// lockedWriter lets the two goroutines that copy a command's output and errors write to one writer.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // networkEnv makes the ssh that git starts fail instead of asking for a passphrase or about a
@@ -846,14 +905,14 @@ func (e TreeEntry) kind() string {
 	return "git mode " + e.Mode
 }
 
-// GitPath is the absolute path git uses for name in the clone's git folder, such as hooks, which
-// core.hooksPath moves. The name "." is the git folder that worktrees share.
-func (r Repo) GitPath(ctx context.Context, name string) (string, error) {
-	if name == "." {
-		return r.text(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+// HooksDir is the absolute folder git takes hooks from, which core.hooksPath moves, and the git
+// folder that worktrees share.
+func (r Repo) HooksDir(ctx context.Context) (hooks, common string, err error) {
+	paths, _, err := r.gitPaths(ctx, false, []string{"--git-path", "hooks"}, []string{"--git-common-dir"})
+	if err != nil {
+		return "", "", err
 	}
-	path, err := r.text(ctx, "rev-parse", "--path-format=absolute", "--git-path", name)
-	return filepath.Clean(path), err
+	return filepath.Clean(strings.TrimSpace(paths[0])), strings.TrimSpace(paths[1]), nil
 }
 
 // MergeBase is the best common ancestor of two commits, or "" when either does not exist or they
@@ -1094,7 +1153,7 @@ func (r Repo) onDisk(file string) (regular, other []string, err error) {
 // Before the first commit HEAD holds nothing.
 func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string, error) {
 	head := map[string]string{}
-	if len(files) == 0 || Head(ctx, r.Dir) == "" {
+	if len(files) == 0 {
 		return head, nil
 	}
 	args := []string{"ls-tree", "-r", "-z", "--full-tree", "--end-of-options", "HEAD", "--"}
@@ -1102,6 +1161,9 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 		args = append(args, ":(literal)"+file)
 	}
 	out, err := r.run(ctx, args...)
+	if err != nil && Head(ctx, r.Dir) == "" {
+		return head, nil
+	}
 	if err != nil {
 		return nil, err
 	}

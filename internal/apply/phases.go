@@ -280,15 +280,15 @@ func (r *run) remindOwnSkills() {
 	if err != nil {
 		return
 	}
+	uncommitted, err := git.Uncommitted(r.ctx, r.env.Repo)
+	if err != nil || len(uncommitted) == 0 {
+		return
+	}
 	committed, err := git.Repo{Dir: r.env.Repo}.FoldersWith(r.ctx, git.Head(r.ctx, r.env.Repo), config.SkillFile, scope.Dirs)
 	if err != nil {
 		return
 	}
 	scope.AddSkills(committed)
-	uncommitted, err := git.Uncommitted(r.ctx, r.env.Repo)
-	if err != nil {
-		return
-	}
 	own := map[string]bool{}
 	for path := range uncommitted {
 		if scope.Own(path) {

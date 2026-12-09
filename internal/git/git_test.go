@@ -147,12 +147,19 @@ func TestSSHRunsInBatchModeWithTheOwnersCommand(t *testing.T) {
 	}
 }
 
-// InProgress names each operation by the file git leaves in its folder while it is under way.
-func TestInProgressNamesEachOperationByItsMarker(t *testing.T) {
+// Checkout names each operation by the file git leaves in its folder while it is under way, and
+// the branch before its first commit, which has no HEAD commit yet.
+func TestCheckoutNamesEachOperationByItsMarker(t *testing.T) {
 	r := newRepo(t, "https://example.test/repo.git")
 	ctx := context.Background()
-	if op, err := r.InProgress(ctx); err != nil || op != git.NoOperation {
-		t.Fatalf("a clean repo: %q, %v", op, err)
+	if c, err := r.Checkout(ctx); err != nil || c.Operation != git.NoOperation || c.Branch == "" || c.Head != "" {
+		t.Fatalf("a repo before its first commit: %+v, %v", c, err)
+	}
+	if out, err := exec.Command("git", "-C", r.Dir, "commit", "-q", "--allow-empty", "-m", "base").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	if c, err := r.Checkout(ctx); err != nil || c.Head != git.Head(ctx, r.Dir) || c.Head == "" {
+		t.Fatalf("after the first commit: %+v, %v", c, err)
 	}
 	for marker, want := range map[string]git.Operation{
 		"MERGE_HEAD": git.Merge, "rebase-merge": git.Rebase, "rebase-apply": git.Rebase,
@@ -162,8 +169,8 @@ func TestInProgressNamesEachOperationByItsMarker(t *testing.T) {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if op, err := r.InProgress(ctx); err != nil || op != want {
-			t.Errorf("with %s: %q, %v; want %q", marker, op, err, want)
+		if c, err := r.Checkout(ctx); err != nil || c.Operation != want {
+			t.Errorf("with %s: %q, %v; want %q", marker, c.Operation, err, want)
 		}
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)

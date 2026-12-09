@@ -101,6 +101,8 @@ type run struct {
 	store    state.Store
 	rig      config.Rig
 	upstream git.Upstream
+	// checkout is what step 0 read.
+	checkout git.Checkout
 	result   state.SyncResult
 	// planned is what a dry run would commit: a skill's folder with a slash at its end, and a
 	// marked file's path. Push and apply count them as commits.
@@ -185,18 +187,15 @@ func (r *run) steps() error {
 // ready is step 0: sync touches nothing unless the checkout is on its branch, with an
 // upstream or without any remote, and no git command is half done.
 func (r *run) ready() error {
-	op, err := r.repo.InProgress(r.ctx)
-	if err != nil {
+	var err error
+	if r.checkout, err = r.repo.Checkout(r.ctx); err != nil {
 		return err
 	}
-	if op != git.NoOperation {
+	if op := r.checkout.Operation; op != git.NoOperation {
 		return stop(state.SyncBlocked, state.ReasonInProgress, fmt.Sprintf("a %s is in progress; finish or abort it", op))
 	}
-	want := r.rig.Sync.Branch
-	branch, err := r.repo.Branch(r.ctx)
+	want, branch := r.rig.Sync.Branch, r.checkout.Branch
 	switch {
-	case err != nil:
-		return err
 	case branch == "":
 		return stop(state.SyncBlocked, state.ReasonDetached, "HEAD is detached; sync works only on "+want)
 	case branch != want:
@@ -235,12 +234,12 @@ func (r *run) stayLocal() error {
 // commit is step 1: commit each own skill that has been quiet, one commit per skill, limited
 // to its folder, then each repo file a link marks with sync: true.
 func (r *run) commit() error {
-	head := git.Head(r.ctx, r.repo.Dir)
-	scope, err := ScopeAt(r.ctx, r.repo, r.rig, head)
+	head := r.checkout.Head
+	changes, err := r.repo.Status(r.ctx)
 	if err != nil {
 		return err
 	}
-	changes, err := r.repo.Status(r.ctx)
+	scope, err := ScopeOf(r.ctx, r.repo, r.rig, changes, head)
 	if err != nil {
 		return err
 	}
@@ -564,6 +563,15 @@ func (r *run) scopeAfterUpdate(upstream string) (config.Scope, error) {
 		return config.Scope{}, err
 	}
 	return PushScope(r.ctx, r.repo, rig, upstream, r.target)
+}
+
+// ScopeOf is the scope Sort sorts changes by: ScopeAt head, or the working tree's alone when there
+// are no changes, since only a change can wait or be committed.
+func ScopeOf(ctx context.Context, repo git.Repo, rig config.Rig, changes []git.Change, head string) (config.Scope, error) {
+	if len(changes) == 0 {
+		return config.NewScope(repo.Dir, rig)
+	}
+	return ScopeAt(ctx, repo, rig, head)
 }
 
 // ScopeAt is the scope of the working tree, with the skill folders at revs added, so that a
