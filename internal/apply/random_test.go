@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ import (
 //	AQT_RANDOM_SEEDS=2000 go test ./internal/apply -run TestRandomApply
 //	AQT_RANDOM_SEED=1234 go test ./internal/apply -run TestRandomApply -v
 func TestRandomApply(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the random test makes symbolic links to files, which Windows allows only in Developer Mode")
 	}
@@ -45,11 +47,15 @@ func TestRandomApply(t *testing.T) {
 	} else if n, err := strconv.ParseUint(os.Getenv("AQT_RANDOM_SEEDS"), 10, 64); err == nil {
 		count = n
 	}
-	for seed := first; seed < first+count; seed++ {
+	runSeed := func(t *testing.T, seed uint64, onFail func()) {
+		t.Helper()
 		ops := randomOps(rand.New(rand.NewPCG(seed, 0)))
 		failure := replay(t, ops)
 		if failure == "" {
-			continue
+			return
+		}
+		if onFail != nil {
+			onFail()
 		}
 		ops, failure = shrink(t, ops, failure)
 		var steps strings.Builder
@@ -57,6 +63,24 @@ func TestRandomApply(t *testing.T) {
 			fmt.Fprintf(&steps, "\n  %d. %s", i+1, o)
 		}
 		t.Fatalf("seed %d fails after these steps, then removing every line:%s\n%s", seed, steps.String(), failure)
+	}
+	if count <= 1 {
+		runSeed(t, first, nil)
+		return
+	}
+	var next, failed atomic.Uint64
+	workers := min(int(count), max(1, runtime.GOMAXPROCS(0)))
+	for w := range workers {
+		t.Run(fmt.Sprintf("worker-%d", w), func(t *testing.T) {
+			t.Parallel()
+			for failed.Load() == 0 {
+				idx := next.Add(1) - 1
+				if idx >= count {
+					return
+				}
+				runSeed(t, first+idx, func() { failed.Store(1) })
+			}
+		})
 	}
 }
 
