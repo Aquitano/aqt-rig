@@ -30,8 +30,6 @@ export interface AgentsOptions {
     readonly opencode?: AgentOptions & Partial<Pick<OpencodeAdapter, "format">>;
     readonly [name: string]: AgentOptions | (AgentOptions & Partial<Pick<OpencodeAdapter, "format">>) | undefined;
   };
-  /** Adapters of your own by agent name, used instead of the shipped one of that name. */
-  readonly adapters?: { readonly [name: string]: Adapter };
   /** A folder of the repo, linked as the subagents folder of each agent that has one. */
   readonly subagents?: RepoPath;
   /** Shared skills that no agent gets, on top of each agent's own exclude, and the command a skill needs. */
@@ -52,7 +50,7 @@ export function agents(m: Machine, options: AgentsOptions): void {
   const mcpWriters: NonNullable<Adapter["mcp"]>[] = [];
   for (const [name, entry] of Object.entries(options.for)) {
     if (!entry) continue;
-    const a = { ...(options.adapters?.[name] ?? shipped[name]), ...entry };
+    const a = { ...shipped[name], ...entry };
     if (!a.instructionsFile) throw new Error(`agents(): aqt-rig knows no agent ${name}; give it instructionsFile, and skillsDir if it reads skills`);
     if (entry.skills && !a.skillsDir) throw new Error(`agents(): ${name} has no skills folder; give it skillsDir, or leave out its skills`);
     if (entry.settings && !a.settingsFile) throw new Error(`agents(): ${name} has no settings file; give it settingsFile, or leave out its settings`);

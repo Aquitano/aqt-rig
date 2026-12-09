@@ -556,12 +556,11 @@ Each agent is an `Adapter` record of the places it reads. `agents()` puts each `
 - `gateway: { anthropic, openai, key }` sends each agent's model requests through a gateway such as LiteLLM. It writes only the gateway's address and the key the owner gives as a secret value, and never copies, stores or moves an agent's subscription login.
 - OpenCode's `format` is `v2` by default, with MCP servers under `mcp.servers.<name>`; `for: { opencode: { format: "v1" } }` puts them under `mcp.<name>`.
 
-A repo changes what the library does in four steps, least invasive first:
+A repo changes what the library does in three steps, least invasive first:
 
-1. An option on one agent replaces that field of its adapter or turns a part off: `for: { claude: { instructionsFile: "~/work/CLAUDE.md" }, opencode: { skills: false, mcp: false } }`.
+1. An option on one agent replaces that field of its adapter or turns a part off: `for: { claude: { instructionsFile: "~/work/CLAUDE.md" }, opencode: { skills: false, mcp: false } }`. An entry takes every field of an `Adapter`, `mcp` and `gateway` included, so it may also spread a shipped adapter and change what it needs: `import { opencode } from "aqt-rig/agents/adapters/opencode"` and `for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } }`.
 2. An agent aqt-rig does not know is an entry with its own fields: `for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", skillsDir: "~/.cursor/skills" } }`. One without `instructionsFile` fails the build.
-3. `adapters: { opencode: myOpencode }` replaces the shipped adapter of that name with the repo's own, which may spread the shipped one: `import { opencode } from "aqt-rig/agents/adapters/opencode"`.
-4. `aqt-rig eject agents` copies the library into the repo (see `aqt-rig eject <module>`), which then owns it.
+3. `aqt-rig eject agents` copies the library into the repo (see `aqt-rig eject <module>`), which then owns it.
 
 `"aqt-rig/<path>"` resolves to the file itself, with `.ts` added, or the `index.ts` of the folder, as tsc finds it, and the build serves it from inside aqt-rig, as it serves the helper (see The helper file). A call the library makes names the line of the repo that called `agents()`. The example's `tsconfig.json` maps `"aqt-rig/*"` to `./.rig/lib/*`; when a repo imports from `aqt-rig/` and its `tsconfig.json` maps no `"aqt-rig/*"`, `validate` names the file and the path to add, on standard error.
 

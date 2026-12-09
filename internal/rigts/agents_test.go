@@ -86,7 +86,7 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 			[]string{"link ~/.cursor/AGENTS.md AGENTS.md at rig.ts:6:9", `skills ~/.cursor/skills {"exclude":[]}`},
 		},
 		{
-			"an adapter of the repo's own", "linux", `{ instructions: "AGENTS.md", for: { opencode: { skills: false } }, adapters: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } } }`,
+			"a shipped adapter spread into an entry", "linux", `{ instructions: "AGENTS.md", for: { opencode: { ...opencode, skills: false, instructionsFile: "~/oc/AGENTS.md" } } }`,
 			[]string{"link ~/oc/AGENTS.md AGENTS.md at rig.ts:6:9"},
 		},
 		{

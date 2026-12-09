@@ -2,6 +2,7 @@
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first.
 import { env, exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
 import { agents } from "aqt-rig/agents";
+import { opencode } from "aqt-rig/agents/adapters/opencode";
 
 declare const any: Machine;
 declare const mac: Mac;
@@ -213,4 +214,5 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { codex: { skills: true } } });
   agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } } });
+  agents(any, { instructions: "base/editorconfig", for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } } });
 }
