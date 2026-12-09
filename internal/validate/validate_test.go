@@ -104,12 +104,12 @@ func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *test
 // line Varlock takes: the last that sets it, in the first file whose last line for it is not
 // empty. That holds though no machine here applies that profile, and a name only another
 // profile's file adds is not there for this one. A function that fails on this machine, as
-// exec() of a password manager does in CI, is no problem of the repo.
+// exec() of a password manager does in CI, is no problem of the repo, nor is a value made of it.
 func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
 		"rig.yaml":       "",
-		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n",
+		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n# @type=number\nCOST='$5'\n",
 		".env.mac":       "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=x509\nPORT=bad\n",
 		".env.mac.local": "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=\n",
 		".env.lin":       "EDITOR=vi\n",
@@ -133,6 +133,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 	want := []validate.Problem{
 		{File: ".env.mac", Line: 2, Message: "GIT_SIGNING_FORMAT: Current value is not in list of possible values"},
 		{File: ".env.mac", Line: 3, Message: "PORT: Unable to coerce string to number"},
+		{File: ".env.schema", Line: 14, Message: "COST: Unable to coerce string to number"},
 		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema; profile mac reads it"},
 	}
 	if !reflect.DeepEqual(report.Problems, want) {
