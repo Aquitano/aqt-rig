@@ -37,6 +37,7 @@ var (
 	importable = regexp.MustCompile(`^(\.{0,2}/|file:)`)
 	// helperName is the bare name every file imports the helper from.
 	helperName = "aqt-rig"
+	legacyLib  = ".rig/lib/"
 	code       = regexp.MustCompile(`\.(ts|mts|js|mjs)$`)
 )
 
@@ -357,6 +358,10 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 	wanted := u.String()
 	if g.served(wanted) {
 		return wanted, nil
+	}
+	if module, ok := strings.CutPrefix(g.relative(wanted), legacyLib); ok {
+		module, _, _ = strings.Cut(module, "/")
+		return "", fmt.Errorf("aqt-rig: %s imports %s, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from %s, which aqt-rig module add %s makes", g.relative(from), g.relative(wanted), path.Join(ModulesFolder, module), module)
 	}
 	if path.Ext(u.Path) == ".json" {
 		return "", fmt.Errorf("aqt-rig: rig.ts cannot import JSON, as %s does with %s; export the data from a .ts file instead", g.relative(from), specifier)

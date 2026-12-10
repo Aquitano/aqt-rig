@@ -180,3 +180,22 @@ func TestAnAwaitedImportOfAModuleOfTheLibraryFailsOnItsLine(t *testing.T) {
 		t.Errorf("Check = %v, want the one problem on base/mods.ts:2", problems)
 	}
 }
+
+// .rig/lib/ is what an earlier aqt-rig wrote, so an import of it fails alike whether a stale copy
+// is still on disk or not.
+func TestAnImportFromTheOldLibFolderFailsWithOrWithoutItsFiles(t *testing.T) {
+	const want = "imports .rig/lib/agents/index.ts, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from lib/agents, which aqt-rig module add agents makes"
+	rig := `import "./base/mods.ts";`
+	mods := "import { opencode } from \"../.rig/lib/agents/index.ts\";\nexport { opencode };\n"
+	for name, files := range map[string][]string{
+		"without the files": {"base/mods.ts", mods},
+		"with stale files":  {"base/mods.ts", mods, ".rig/lib/agents/index.ts", "export const opencode = 1;\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, _, err := build(t, rig, "", files...)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Build = %v, want %q", err, want)
+			}
+		})
+	}
+}
