@@ -107,6 +107,12 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	if code := f.run("--repo", f.repo, "add", "nothing"); code != 1 || !strings.Contains(f.err.String(), "aqt-rig has no module nothing") {
 		t.Errorf("add of a module aqt-rig lacks: exit %d, stderr:\n%s", code, f.err.String())
 	}
+	if err := os.Remove(filepath.Join(f.repo, "lib", "modules.json")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("--repo", f.repo, "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json does not list it; move it away and add again") {
+		t.Errorf("add over a copy the manifest does not list: exit %d, stderr:\n%s", code, f.err.String())
+	}
 }
 
 func TestTwoMachinesAddingOneReleaseWriteTheSameBytes(t *testing.T) {

@@ -186,7 +186,7 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 		}
 	}
 	if _, err := root.Lstat(into); !errors.Is(err, fs.ErrNotExist) {
-		return Added{}, fmt.Errorf("%s is there already; aqt-rig add --update %s updates it", into, module)
+		return Added{}, thereAlready(manifest, into, module)
 	}
 	rewrites, untouched, err := importRewrites(ctx, root, repo, module)
 	if err != nil {
@@ -221,6 +221,13 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 	done.Files = append(done.Files, ModulesManifest)
 	done.Untouched = untouched
 	return done, nil
+}
+
+func thereAlready(manifest Manifest, into, module string) error {
+	if _, listed := manifest.find(module); !listed {
+		return fmt.Errorf("%s is there already and %s does not list it; move it away and add again", into, ModulesManifest)
+	}
+	return fmt.Errorf("%s is there already; aqt-rig add --update %s updates it", into, module)
 }
 
 // reserveCopy makes the folder of the copy, and fails when it is there, so the undo of a failed
