@@ -36,12 +36,22 @@ type moduleUpdate struct {
 	Diff  string   `json:"diff,omitempty"`
 }
 
-func addCommand(sys *System, g *globals) *cobra.Command {
+func moduleCommand(sys *System, g *globals) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "module",
+		Short: "Copy a module of aqt-rig's library into the repo, update a copy, or say which copies are behind",
+		Args:  cobra.NoArgs,
+	}
+	cmd.AddCommand(moduleAddCommand(sys, g), moduleOutdatedCommand(sys, g))
+	return cmd
+}
+
+func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 	var update bool
 	cmd := &cobra.Command{
-		Use:     "add <module> | add --update [<module>...]",
+		Use:     "add <module>",
 		Short:   "Copy a module of aqt-rig's library, such as agents, into the repo and import it from there, or update a copy",
-		Example: "aqt-rig add agents\naqt-rig add --update",
+		Example: "aqt-rig module add agents\naqt-rig module add --update",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if update {
 				return nil
@@ -135,7 +145,7 @@ func namedModules(repo, version string, names []string) ([]rigts.ModuleStatus, e
 	}
 	for _, name := range names {
 		if !slices.ContainsFunc(statuses, func(s rigts.ModuleStatus) bool { return s.Name == name }) {
-			return nil, fmt.Errorf("%s lists no module %s; aqt-rig add %[2]s copies it", rigts.ModulesManifest, name)
+			return nil, fmt.Errorf("%s lists no module %s; aqt-rig module add %[2]s copies it", rigts.ModulesManifest, name)
 		}
 	}
 	return slices.DeleteFunc(statuses, func(s rigts.ModuleStatus) bool { return !slices.Contains(names, s.Name) }), nil
@@ -204,11 +214,11 @@ type outdatedResult struct {
 	Modules []rigts.ModuleStatus `json:"modules"`
 }
 
-func outdatedCommand(sys *System, g *globals) *cobra.Command {
+func moduleOutdatedCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:     "outdated",
 		Short:   "Say how each module the repo copied stands to the one this aqt-rig ships",
-		Example: "aqt-rig outdated",
+		Example: "aqt-rig module outdated",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			repo, _, err := g.repoPath(sys)
@@ -225,7 +235,7 @@ func outdatedCommand(sys *System, g *globals) *cobra.Command {
 				p.line(apply.Info, s.Name, moduleLine(s))
 			}
 			if len(statuses) == 0 {
-				p.line(apply.Info, "outdated", rigts.ModulesManifest+" lists no module; aqt-rig add <module> copies one")
+				p.line(apply.Info, "outdated", rigts.ModulesManifest+" lists no module; aqt-rig module add <module> copies one")
 			}
 			return nil
 		},

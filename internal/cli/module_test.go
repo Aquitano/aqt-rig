@@ -77,7 +77,7 @@ func copiedFromAnOlderRelease(t *testing.T, f *fixture) {
 
 func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	f := exampleRepo(t)
-	out := f.expect(0, "--repo", f.repo, "add", "agents")
+	out := f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	for _, file := range []string{"modules/agents.ts", "lib/agents/index.ts", "lib/agents/adapter.ts", "lib/agents/adapters/opencode.ts", "lib/modules.json"} {
 		if !strings.Contains(out, file) {
 			t.Errorf("add did not name %s:\n%s", file, out)
@@ -98,27 +98,27 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	if strings.Contains(f.err.String(), "lib/agents") {
 		t.Errorf("validate says something of the copy right after add:\n%s", f.err.String())
 	}
-	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, "lib/agents, copied from 1.2.3, this aqt-rig ships 1.2.3: current") {
+	if out := f.expect(0, "--repo", f.repo, "module", "outdated"); !strings.Contains(out, "lib/agents, copied from 1.2.3, this aqt-rig ships 1.2.3: current") {
 		t.Errorf("outdated right after add:\n%s", out)
 	}
-	if code := f.run("--repo", f.repo, "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/agents is there already; aqt-rig add --update agents") {
+	if code := f.run("--repo", f.repo, "module", "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/agents is there already; aqt-rig module add --update agents") {
 		t.Errorf("a second add: exit %d, stderr:\n%s", code, f.err.String())
 	}
-	if code := f.run("--repo", f.repo, "add", "nothing"); code != 1 || !strings.Contains(f.err.String(), "aqt-rig has no module nothing") {
+	if code := f.run("--repo", f.repo, "module", "add", "nothing"); code != 1 || !strings.Contains(f.err.String(), "aqt-rig has no module nothing") {
 		t.Errorf("add of a module aqt-rig lacks: exit %d, stderr:\n%s", code, f.err.String())
 	}
 	if err := os.Remove(filepath.Join(f.repo, "lib", "modules.json")); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("--repo", f.repo, "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json does not list it; move it away and add again") {
+	if code := f.run("--repo", f.repo, "module", "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json does not list it; move it away and add again") {
 		t.Errorf("add over a copy the manifest does not list: exit %d, stderr:\n%s", code, f.err.String())
 	}
 }
 
 func TestTwoMachinesAddingOneReleaseWriteTheSameBytes(t *testing.T) {
 	a, b := exampleRepo(t), exampleRepo(t)
-	a.expect(0, "--repo", a.repo, "add", "agents")
-	b.expect(0, "--repo", b.repo, "add", "agents")
+	a.expect(0, "--repo", a.repo, "module", "add", "agents")
+	b.expect(0, "--repo", b.repo, "module", "add", "agents")
 	for _, file := range []string{"lib/modules.json", "lib/agents/index.ts", "modules/agents.ts"} {
 		if mustRead(t, filepath.Join(a.repo, file)) != mustRead(t, filepath.Join(b.repo, file)) {
 			t.Errorf("%s differs between two adds of one release", file)
@@ -128,20 +128,20 @@ func TestTwoMachinesAddingOneReleaseWriteTheSameBytes(t *testing.T) {
 
 func TestOutdatedAndValidateTellAnEditedCopyFromABehindOne(t *testing.T) {
 	f := exampleRepo(t)
-	f.expect(0, "--repo", f.repo, "add", "agents")
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	claude := filepath.Join(f.repo, "lib", "agents", "adapters", "claude.ts")
 	shipped := mustRead(t, claude)
 	f.write(f.repo, "lib/agents/adapters/claude.ts", strings.ReplaceAll(shipped, "\n", "\r\n"))
-	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, ": current") {
+	if out := f.expect(0, "--repo", f.repo, "module", "outdated"); !strings.Contains(out, ": current") {
 		t.Errorf("a copy whose line endings git converted is not current:\n%s", out)
 	}
 
 	f.write(f.repo, "lib/agents/adapters/claude.ts", shipped+"// mine\n")
-	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, ": edited") {
+	if out := f.expect(0, "--repo", f.repo, "module", "outdated"); !strings.Contains(out, ": edited") {
 		t.Errorf("outdated on an edited copy:\n%s", out)
 	}
 	copiedFromAnOlderRelease(t, f)
-	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, "lib/agents, copied from 1.0.0, this aqt-rig ships 1.2.3: behind") {
+	if out := f.expect(0, "--repo", f.repo, "module", "outdated"); !strings.Contains(out, "lib/agents, copied from 1.0.0, this aqt-rig ships 1.2.3: behind") {
 		t.Errorf("outdated on a copy of an older module:\n%s", out)
 	}
 	f.expect(0, "--repo", f.repo, "validate")
@@ -156,7 +156,7 @@ func TestOutdatedAndValidateTellAnEditedCopyFromABehindOne(t *testing.T) {
 			} `json:"modules"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "outdated", "--json")), &result); err != nil {
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "module", "outdated", "--json")), &result); err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Result.Modules) != 1 || result.Result.Modules[0].State != "edited-and-behind" {
@@ -166,14 +166,14 @@ func TestOutdatedAndValidateTellAnEditedCopyFromABehindOne(t *testing.T) {
 
 func TestAddUpdateReplacesACopyOfAnOlderModuleAndPrintsHowThePlanChanges(t *testing.T) {
 	f := exampleRepo(t)
-	f.expect(0, "--repo", f.repo, "add", "agents")
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	claude := filepath.Join(f.repo, "lib", "agents", "adapters", "claude.ts")
 	shipped := mustRead(t, claude)
 	f.write(f.repo, "lib/agents/adapters/claude.ts", strings.Replace(shipped, "~/.claude/CLAUDE.md", "~/.claude/OLD.md", 1))
 	f.write(f.repo, "lib/agents/gone.ts", "export const gone = 1;\n")
 	copiedFromAnOlderRelease(t, f)
 
-	out := f.expect(0, "--repo", f.repo, "add", "--update")
+	out := f.expect(0, "--repo", f.repo, "module", "add", "--update")
 	for _, want := range []string{"lib/agents/adapters/claude.ts", "lib/agents/gone.ts", "added link ~/.claude/CLAUDE.md to common/agents/AGENTS.md", "removed link ~/.claude/OLD.md to common/agents/AGENTS.md"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add --update does not say %q:\n%s", want, out)
@@ -191,20 +191,20 @@ func TestAddUpdateReplacesACopyOfAnOlderModuleAndPrintsHowThePlanChanges(t *test
 	if _, err := os.Stat(filepath.Join(f.home, ".claude")); err == nil {
 		t.Error("add --update applied something to the home folder")
 	}
-	if out := f.expect(0, "--repo", f.repo, "add", "--update", "agents"); !strings.Contains(out, "lib/agents is the module this aqt-rig ships") {
+	if out := f.expect(0, "--repo", f.repo, "module", "add", "--update", "agents"); !strings.Contains(out, "lib/agents is the module this aqt-rig ships") {
 		t.Errorf("add --update on a current copy:\n%s", out)
 	}
 }
 
 func TestAddUpdateShowsAnEditedCopyAsADiffAndChangesNothing(t *testing.T) {
 	f := exampleRepo(t)
-	f.expect(0, "--repo", f.repo, "add", "agents")
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	claude := filepath.Join(f.repo, "lib", "agents", "adapters", "claude.ts")
 	edited := strings.Replace(mustRead(t, claude), "~/.claude/CLAUDE.md", "~/.claude/MINE.md", 1)
 	f.write(f.repo, "lib/agents/adapters/claude.ts", edited)
 	manifest := mustRead(t, filepath.Join(f.repo, "lib", "modules.json"))
 
-	out := f.expect(3, "--repo", f.repo, "add", "--update")
+	out := f.expect(3, "--repo", f.repo, "module", "add", "--update")
 	for _, want := range []string{"lib/agents is edited", "--- lib/agents/adapters/claude.ts", "+++ aqt-rig/agents/adapters/claude.ts", `-  instructionsFile: "~/.claude/MINE.md",`, `+  instructionsFile: "~/.claude/CLAUDE.md",`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add --update on an edited copy does not show %q:\n%s", want, out)
@@ -213,25 +213,25 @@ func TestAddUpdateShowsAnEditedCopyAsADiffAndChangesNothing(t *testing.T) {
 	if mustRead(t, claude) != edited || mustRead(t, filepath.Join(f.repo, "lib", "modules.json")) != manifest {
 		t.Error("add --update changed an edited copy")
 	}
-	if code := f.run("--repo", f.repo, "add", "--update", "nothing"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json lists no module nothing") {
+	if code := f.run("--repo", f.repo, "module", "add", "--update", "nothing"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json lists no module nothing") {
 		t.Errorf("add --update of a module the manifest lacks: exit %d, stderr:\n%s", code, f.err.String())
 	}
 }
 
 func TestAddUpdateShowsADeletedCopyAsADiff(t *testing.T) {
 	f := exampleRepo(t)
-	f.expect(0, "--repo", f.repo, "add", "agents")
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	if err := os.RemoveAll(filepath.Join(f.repo, "lib", "agents")); err != nil {
 		t.Fatal(err)
 	}
-	if out := f.expect(3, "--repo", f.repo, "add", "--update"); !strings.Contains(out, "+++ aqt-rig/agents/index.ts") {
+	if out := f.expect(3, "--repo", f.repo, "module", "add", "--update"); !strings.Contains(out, "+++ aqt-rig/agents/index.ts") {
 		t.Errorf("add --update on a deleted copy does not show the module as a diff:\n%s", out)
 	}
 }
 
 func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
 	f := exampleRepo(t)
-	f.expect(0, "--repo", f.repo, "add", "agents")
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	manifest := mustRead(t, filepath.Join(f.repo, "lib", "modules.json"))
 	rig := mustRead(t, filepath.Join(f.repo, "rig.yaml"))
 	for _, tc := range []struct{ name, manifest, rig, want string }{
@@ -239,7 +239,7 @@ func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
 		{"lists a module twice", `{"modules": [{"name": "agents", "path": "lib/agents"}, {"name": "agents", "path": "lib/other"}]}`, rig, "lib/modules.json: lists the module agents twice"},
 		{"needs a later release than the floor", manifest, rig + "rig: \">=0.4.0\"\n", "lib/modules.json:4: module agents: needs aqt-rig 0.5.0 or later, and rig.yaml lets 0.4.0 apply the repo"},
 		{"needs a later release than the pin", manifest, rig + "rig: \"0.4.9\"\n", "needs aqt-rig 0.5.0 or later, and rig.yaml lets 0.4.9 apply the repo"},
-		{"names a folder that is gone", strings.Replace(manifest, `"lib/agents"`, `"lib/gone"`, 1), rig, "module agents: lib/gone is missing; aqt-rig add agents copies it again"},
+		{"names a folder that is gone", strings.Replace(manifest, `"lib/agents"`, `"lib/gone"`, 1), rig, "module agents: lib/gone is missing; aqt-rig module add agents copies it again"},
 	} {
 		f.write(f.repo, "lib/modules.json", tc.manifest)
 		f.write(f.repo, "rig.yaml", tc.rig)

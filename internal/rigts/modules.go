@@ -227,7 +227,7 @@ func thereAlready(manifest Manifest, into, module string) error {
 	if _, listed := manifest.find(module); !listed {
 		return fmt.Errorf("%s is there already and %s does not list it; move it away and add again", into, ModulesManifest)
 	}
-	return fmt.Errorf("%s is there already; aqt-rig add --update %s updates it", into, module)
+	return fmt.Errorf("%s is there already; aqt-rig module add --update %s updates it", into, module)
 }
 
 // reserveCopy makes the folder of the copy, and fails when it is there, so the undo of a failed
@@ -238,7 +238,7 @@ func reserveCopy(root *os.Root, into, module string) error {
 	}
 	err := root.Mkdir(into, 0o750)
 	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("%s is there already; aqt-rig add --update %s updates it", into, module)
+		return fmt.Errorf("%s is there already; aqt-rig module add --update %s updates it", into, module)
 	}
 	return err
 }
@@ -587,7 +587,7 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 			return done, fmt.Errorf("%s lists no module %s", ModulesManifest, name)
 		}
 		if edited(root, c) {
-			return done, fmt.Errorf("%s is edited, so add --update leaves it as it is", c.Path)
+			return done, fmt.Errorf("%s is edited, so module add --update leaves it as it is", c.Path)
 		}
 		old, err := copyFiles(root, c.Path)
 		if err != nil {
@@ -692,7 +692,7 @@ func CheckModules(repo string, pin config.Pin) config.Errors {
 			continue
 		}
 		if info, err := root.Stat(c.Path); err != nil || !info.IsDir() {
-			problem("%s is missing; aqt-rig add %s copies it again", c.Path, c.Name)
+			problem("%s is missing; aqt-rig module add %s copies it again", c.Path, c.Name)
 		}
 		if _, err := config.ParsePin(c.Requires); err != nil || c.Requires != config.Pin(c.Requires).Release() {
 			problem("requires %q is not one release, such as 0.6.1", c.Requires)
