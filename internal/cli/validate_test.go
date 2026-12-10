@@ -304,6 +304,10 @@ func TestValidateReportsTypeErrorsWithTheirCode(t *testing.T) {
 	needTypeScript(t)
 	f := exampleRepo(t)
 	f.env["PATH"] = os.Getenv("PATH")
+	// Without .env.schema the value types never fall back to text, so tsc runs without Varlock too.
+	if err := os.Remove(filepath.Join(f.repo, ".env.schema")); err != nil {
+		t.Fatal(err)
+	}
 	f.write(f.repo, "modules/extra.ts", "import { type Machine } from \"aqt-rig\";\n\nexport function extra(m: Machine) {\n  m.lnk(\"~/.extra\", \"base/editorconfig\");\n}\n")
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "modules/extra.ts:4: TS2551: ") {
 		t.Errorf("exit %d, printed:\n%s\nstderr: %s", code, f.out.String(), f.err.String())
