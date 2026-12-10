@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -53,7 +54,8 @@ func readPlan(repo string, list *Errors, rigProblem bool) Built {
 	var refused *Error
 	switch {
 	case errors.As(b.Err, &refused):
-		*list = append(*list, &Error{Path: filepath.Join(repo, filepath.FromSlash(refused.Path)), Line: refused.Line, Message: refused.Message})
+		message := cmp.Or(refused.Message, "does not build: "+b.Err.Error())
+		*list = append(*list, &Error{Path: filepath.Join(repo, filepath.FromSlash(refused.Path)), Line: refused.Line, Message: message})
 		return Built{}
 	case b.Err != nil:
 		*list = append(*list, &Error{Path: entry, Message: "does not build: " + b.Err.Error()})

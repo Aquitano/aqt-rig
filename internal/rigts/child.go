@@ -99,8 +99,13 @@ func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 		}
 		if o.err != nil {
 			var refused *config.Error
-			if errors.As(o.err, &refused) {
-				data, _ := json.Marshal(refusal{File: refused.Path, Line: refused.Line, Message: refused.Message})
+			var thrown thrownError
+			switch {
+			case errors.As(o.err, &refused):
+				data, _ := json.Marshal(failedAt{File: refused.Path, Line: refused.Line, Message: refused.Message})
+				_, _ = stdout.Write(data)
+			case errors.As(o.err, &thrown):
+				data, _ := json.Marshal(failedAt{File: thrown.file, Line: thrown.line})
 				_, _ = stdout.Write(data)
 			}
 			fmt.Fprintln(stderr, readable(o.err.Error()))
@@ -114,21 +119,23 @@ func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 	}
 }
 
-// refusal is what a child that failed on an import aqt-rig refuses writes to stdout, so the
-// problem reaches validate on the line of the import.
-type refusal struct {
+// failedAt is what a failed child writes to stdout, so the problem reaches validate on its line:
+// an import aqt-rig refuses, with the refusal as the message, or the line where rig.ts threw,
+// without one, which leaves the build's own message.
+type failedAt struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Message string `json:"message"`
 }
 
-// refusedBuildError is a build that failed on a refused import: its message, and the problem on the line.
-type refusedBuildError struct {
+// locatedBuildError is a build that failed at a line of the repo: its message, and the problem on
+// the line.
+type locatedBuildError struct {
 	error
 	problem *config.Error
 }
 
-func (r refusedBuildError) Unwrap() []error { return []error{r.error, r.problem} }
+func (r locatedBuildError) Unwrap() []error { return []error{r.error, r.problem} }
 
 // enginePosition is a position in a stack frame of the engine: a line, a column that counts from
 // 0, and the offset of the instruction.
@@ -221,9 +228,9 @@ func (rt Runtime) run(ctx context.Context, repo string) (evaluated, error) {
 		return evaluated{}, fmt.Errorf("could not run %s: %w", config.EntryFile, ctx.Err())
 	case err != nil && printed != "":
 		failed := fmt.Errorf("could not run %s:\n%s", config.EntryFile, printed)
-		var r refusal
-		if json.Unmarshal(stdout.Bytes(), &r) == nil && r.File != "" {
-			return evaluated{}, refusedBuildError{failed, &config.Error{Path: r.File, Line: r.Line, Message: r.Message}}
+		var at failedAt
+		if json.Unmarshal(stdout.Bytes(), &at) == nil && at.File != "" {
+			return evaluated{}, locatedBuildError{failed, &config.Error{Path: at.File, Line: at.Line, Message: at.Message}}
 		}
 		return evaluated{}, failed
 	case err != nil:

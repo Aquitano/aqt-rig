@@ -12,6 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
 // exampleRepo is a copy of the example repo, which build has not run in yet.
@@ -195,6 +196,20 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 	}
 }
 
+// A program reading validate --json gets the file and line rig.ts threw at, not only the text.
+func TestValidateJSONGivesTheLineAnErrorWasThrownOn(t *testing.T) {
+	t.Parallel()
+	f := exampleRepo(t)
+	f.write(f.repo, "modules/base.ts", "export const x = 1;\nfunction f(): number { return (null as any).y; }\nf();\n")
+	var problems []validate.Problem
+	if err := json.Unmarshal([]byte(f.expect(1, "--repo", f.repo, "validate", "--json")), &problems); err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || problems[0].File != "modules/base.ts" || problems[0].Line != 2 {
+		t.Errorf("validate --json of a rig.ts that throws: %+v", problems)
+	}
+}
+
 // validate checks rig.ts as it is, so a fix needs no build first.
 func TestValidateChecksRigTSAsItIs(t *testing.T) {
 	t.Parallel()
@@ -207,7 +222,7 @@ func TestValidateChecksRigTSAsItIs(t *testing.T) {
 		t.Errorf("exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
 	}
 	f.write(f.repo, "modules/base.ts", throwing)
-	want := "rig.ts: does not build: could not run rig.ts:\nError: not yet at modules/base.ts:1:7\n"
+	want := "modules/base.ts:1: does not build: could not run rig.ts:\nError: not yet at modules/base.ts:1:7\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("a rig.ts that throws: exit %d, printed:\n%s%s", code, f.out.String(), f.err.String())
 	}
