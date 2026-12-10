@@ -376,6 +376,26 @@ func TestCanonicalAppliesDotDotAfterTheLinkBeforeIt(t *testing.T) {
 	}
 }
 
+func TestALinkOfAnotherHomeIsOutsideThisHomeWhereverItPoints(t *testing.T) {
+	root := links.Canonical(t.TempDir())
+	old, home := filepath.Join(root, "old"), filepath.Join(root, "home")
+	for _, dir := range []string{old, home} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join(home, "file"), filepath.Join(old, "link"))
+	if links.InHome(filepath.Join(old, "link"), home) {
+		t.Error("a link in another home that points into this one counts as in this home")
+	}
+	if !links.InHome(filepath.Join(home, "file"), home) {
+		t.Error("a file in the home does not count as in it")
+	}
+}
+
 func TestALinkWhoseTargetCannotBeReadIsNotDead(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a folder this user cannot search")

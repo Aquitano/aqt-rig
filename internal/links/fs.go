@@ -287,18 +287,40 @@ func Within(path, dir string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// InHome says whether path lies in home, as written or with the links on the way to both resolved,
-// ignoring case where the file system does. A record of a path outside it was made for another
-// home, such as the one this home was copied or restored from, and aqt-rig never acts on it.
+// InHome says whether path lies in home, as written or with the links on the way to both resolved.
+// The last name of path is not followed, since a record's path is often a link itself. A record of
+// a path outside home was made for another home, such as the one this home was copied or restored
+// from, and aqt-rig never acts on it.
 func InHome(path, home string) bool {
-	return withinFolded(path, home) || withinFolded(Canonical(path), Canonical(home))
+	path, home = filepath.Clean(path), filepath.Clean(home)
+	resolved := filepath.Join(Canonical(filepath.Dir(path)), filepath.Base(path))
+	return withinHome(path, home) || withinHome(resolved, Canonical(home))
 }
 
-func withinFolded(path, dir string) bool {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		path, dir = strings.ToLower(path), strings.ToLower(dir)
+// withinHome is Within, and on Windows and macOS also a path whose folder at home's depth differs
+// from home only in case, when that folder is home itself on disk. A case-sensitive volume can hold
+// two homes whose names differ only in case.
+func withinHome(path, home string) bool {
+	if Within(path, home) {
+		return true
 	}
-	return Within(filepath.Clean(path), filepath.Clean(dir))
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		return false
+	}
+	if !Within(strings.ToLower(path), strings.ToLower(home)) {
+		return false
+	}
+	depth := len(strings.Split(home, string(filepath.Separator)))
+	parts := strings.Split(path, string(filepath.Separator))
+	if len(parts) < depth {
+		return false
+	}
+	ancestor, err := os.Stat(strings.Join(parts[:depth], string(filepath.Separator)))
+	if err != nil {
+		return false
+	}
+	at, err := os.Stat(home)
+	return err == nil && os.SameFile(ancestor, at)
 }
 
 // ErrWayChanged is a copy aqt-rig moved aside that it no longer moves back, since the way to it
