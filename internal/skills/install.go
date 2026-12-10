@@ -131,11 +131,15 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 		if err := os.Mkdir(dir, 0o750); err != nil {
 			return res, fmt.Errorf("create %s: %w", dir, err)
 		}
+		var written []string
 		for _, f := range want {
-			if err := writeNewFile(filepath.Join(dir, f.Name), f.Data); err != nil {
-				// A folder left here without all its files would count as foreign or stay half written.
-				return res, errors.Join(fmt.Errorf("write %s: %w", filepath.Join(dir, f.Name), err), os.RemoveAll(dir))
+			path := filepath.Join(dir, f.Name)
+			if err := writeNewFile(path, f.Data); err != nil {
+				// A folder left here without all its files would count as foreign or stay half written,
+				// so the files this install wrote go, and the folder once nothing else is in it.
+				return res, errors.Join(fmt.Errorf("write %s: %w", path, err), removeWritten(dir, written))
 			}
+			written = append(written, path)
 		}
 		res.Outcome = Installed
 		return res, nil
@@ -155,6 +159,19 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 		return res, nil
 	}
 	return res, nil
+}
+
+// removeWritten removes the files a failed install wrote into dir, and dir when it is then empty.
+// A file another program put there meanwhile stays, and so does dir with it.
+func removeWritten(dir string, written []string) error {
+	var errs []error
+	for _, path := range written {
+		errs = append(errs, os.Remove(path))
+	}
+	if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
+		errs = append(errs, os.Remove(dir))
+	}
+	return errors.Join(errs...)
 }
 
 // rendered is every file of the embedded skill as install writes it, SKILL.md first and marked.
