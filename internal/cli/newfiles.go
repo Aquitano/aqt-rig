@@ -135,8 +135,6 @@ jobs:
       AQT_RIG_REPO: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Node and TypeScript as mise.toml pins them.
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
       - name: Install aqt-rig %[1]s
         run: |
           url=%[3]s/download/v%[1]s
@@ -144,11 +142,9 @@ jobs:
           curl -fsSL "$url/checksums.txt" | grep ' %[2]s$' | sha256sum -c -
           tar -xzf %[2]s aqt-rig
           sudo install aqt-rig /usr/local/bin/aqt-rig
-      # The Varlock this aqt-rig pins, so validate checks the values and Varlock writes their types.
+      # The Varlock and TypeScript this aqt-rig pins, so validate checks the values and the types.
       - run: aqt-rig tools --install-tools auto
-      # Also writes .rig/aqt-rig.ts and the source types for tsc.
       - run: aqt-rig validate
-      - run: mise exec -- tsc --noEmit
 `, o.release, archive, config.Releases)
 }
 
