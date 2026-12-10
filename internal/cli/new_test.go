@@ -110,6 +110,21 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 	}
 }
 
+// new writes the agents module as the repo's own copy, recorded as this release's add records it.
+func TestNewWritesTheAgentsModuleAsACopyOfThisRelease(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir)
+	if agents := mustRead(t, filepath.Join(dir, "modules", "agents.ts")); !strings.Contains(agents, `from "../lib/agents/index.ts"`) {
+		t.Errorf("modules/agents.ts:\n%s", agents)
+	}
+	out := f.expect(0, "outdated", "--repo", dir, "--json")
+	if !strings.Contains(out, `"name": "agents"`) || !strings.Contains(out, `"copied": "1.2.3"`) || !strings.Contains(out, `"state": "current"`) {
+		t.Errorf("outdated after new:\n%s", out)
+	}
+}
+
 // new builds the rig.ts it writes for the chosen agents, for every set of agents.
 func TestTheRigTSNewWritesBuildsForEveryChoiceOfAgents(t *testing.T) {
 	t.Parallel()

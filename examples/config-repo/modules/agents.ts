@@ -1,5 +1,5 @@
 import type { Machine } from "aqt-rig";
-import { agents } from "aqt-rig/agents";
+import { agents } from "../lib/agents/index.ts";
 
 // The coding agents this repo sets up. Each reads common/agents/AGENTS.md as its own instructions and
 // gets a link per skill in common/agents/skills; an agent's skills: { only, exclude } narrows them. A

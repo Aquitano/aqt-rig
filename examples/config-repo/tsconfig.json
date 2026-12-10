@@ -12,5 +12,5 @@
     "verbatimModuleSyntax": true,
     "paths": { "aqt-rig": ["./.rig/aqt-rig.ts"], "aqt-rig/*": ["./.rig/lib/*"] }
   },
-  "include": ["rig.ts", "modules/**/*.ts", ".rig/**/*.ts", "extensions/**/*.ts"]
+  "include": ["rig.ts", "modules/**/*.ts", "lib/**/*.ts", ".rig/**/*.ts", "extensions/**/*.ts"]
 }

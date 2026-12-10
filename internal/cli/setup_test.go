@@ -528,6 +528,8 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	example := snapshot(t, filepath.Join("..", "..", "examples", "config-repo"))
 	maps.DeleteFunc(example, func(path, _ string) bool { return strings.HasPrefix(path, ".rig"+string(filepath.Separator)) })
 	example["rig.yaml"] += "rig: \"1.2.3\"\n"
+	manifest := filepath.Join("lib", "modules.json")
+	example[manifest] = strings.Replace(example[manifest], `"version": "dev"`, `"version": "1.2.3"`, 1)
 	example[filepath.Join("common", "agents", "skills", "aqt-rig", "SKILL.md")] = string(skills.Render(rigskill.Markdown, "1.2.3"))
 	if !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)

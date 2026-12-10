@@ -330,7 +330,7 @@ func TestValidateSaysRigTSDidNotRunForAProblemInRigYAML(t *testing.T) {
 }
 
 func TestValidateSaysWhenTsconfigCannotFindTheLibrary(t *testing.T) {
-	f := exampleRepo(t)
+	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "validate")
 	if strings.Contains(f.err.String(), "tsconfig.json does not map") {
 		t.Errorf("validate warns about a tsconfig.json that maps aqt-rig/*:\n%s", f.err.String())
