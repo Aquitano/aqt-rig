@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -149,12 +150,14 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 		return fail(ExitFailed, fmt.Errorf("interrupted before the update, which changed nothing: %w", ctx.Err()))
 	}
 	updated, err := rigts.Update(repo, names, release(sys.Version))
+	var copies []string
 	for _, u := range updated {
 		for _, file := range u.Files {
 			p.line(apply.OK, "add", file)
 		}
 		i := slices.IndexFunc(result.Modules, func(m moduleUpdate) bool { return m.Name == u.Name })
 		result.Modules[i].Files = u.Files
+		copies = append(copies, result.Modules[i].Path)
 	}
 	if err != nil {
 		return fail(ExitFailed, err)
@@ -164,7 +167,8 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 	case ctx.Err() != nil:
 		return fail(ExitFailed, fmt.Errorf("interrupted: %w", ctx.Err()))
 	case afterErr != nil:
-		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; git restore %s and the files above go back to the copies before it: %w", rigts.ModulesManifest, afterErr))
+		folders := strings.Join(copies, " ")
+		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; git restore %s %s and git clean -f %s go back to the copies before it: %w", rigts.ModulesManifest, folders, folders, afterErr))
 	case beforeErr != nil:
 		p.line(apply.Warn, "plan", "rig.ts did not build before the update, so there is no plan to compare: "+beforeErr.Error())
 		return nil //nolint:nilerr // The update holds; only the plan to compare it with is missing.
