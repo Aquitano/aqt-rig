@@ -54,6 +54,19 @@ func TestEnvAddWritesANewSchemaAndRefusesALinkedOne(t *testing.T) {
 	}
 }
 
+// A line inside a value that spans lines declares nothing, so its name is added.
+func TestEnvAddReadsALineInsideAMultiLineValueAsPartOfIt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.configure = serveVarlock(f, http.StatusOK, "")
+	schema := "# @defaultSensitive=false\n# ---\nNOTE=\"\"\"\nTOKEN=inside\n\"\"\"\nPATH_END=\"a\\\\\"\nKEY=inside\n\"\nLIST=[\n  \"a\",\n]\nKEPT=x\n"
+	f.write(f.repo, secrets.Schema, schema)
+	f.expect(0, "--repo", f.repo, "env", "add", "TOKEN", "KEY", "KEPT", "TOKEN")
+	if got := mustRead(t, filepath.Join(f.repo, secrets.Schema)); got != schema+"\n# @sensitive\nTOKEN=\n\n# @sensitive\nKEY=\n" {
+		t.Errorf(".env.schema:\n%s", got)
+	}
+}
+
 // Without Varlock, env add downloads the one aqt-rig pins and names its version and checksum.
 func TestEnvAddDownloadsAMissingVarlock(t *testing.T) {
 	t.Parallel()

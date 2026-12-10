@@ -120,33 +120,110 @@ func declare(repo string, names []string, public bool) (declaration, error) {
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += newline
 	}
+	// Written out, since a schema may set @defaultSensitive=false.
+	decorator := "# @sensitive"
+	if public {
+		decorator = "# @sensitive=false"
+	}
+	var out strings.Builder
+	out.WriteString(text)
+	present := declared(text)
 	for _, name := range names {
-		if declares(text, name) {
+		if present[name] {
 			d.present = append(d.present, name)
 			continue
 		}
-		text += newline
-		// Written out, since a schema may set @defaultSensitive=false.
-		if public {
-			text += "# @sensitive=false" + newline
-		} else {
-			text += "# @sensitive" + newline
-		}
-		text += name + "=" + newline
-		d.added = append(d.added, name)
+		out.WriteString(newline + decorator + newline + name + "=" + newline)
+		d.added, present[name] = append(d.added, name), true
 	}
 	if len(d.added) == 0 && !d.created {
 		return d, nil
 	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(out.String()), 0o600); err != nil {
 		return declaration{present: d.present}, fmt.Errorf("write %s: %w", secrets.Schema, err)
 	}
 	return d, nil
 }
 
-// declares says whether a line of the schema sets name, as Varlock reads an item.
-func declares(schema, name string) bool {
-	return regexp.MustCompile(`(?m)^\s*(?:export\s+)?` + regexp.QuoteMeta(name) + `\s*=`).MatchString(schema)
+// declared is every name an item of schema sets, read as Varlock 1.25.0's env-spec grammar reads
+// items: a line inside a value that spans lines, such as a quoted string, is part of that value.
+func declared(schema string) map[string]bool {
+	names := map[string]bool{}
+	lines := strings.Split(strings.ReplaceAll(schema, "\r\n", "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		if m := itemLine.FindStringSubmatch(lines[i]); m != nil {
+			names[m[1]] = true
+			i += spanned(lines[i+1:], strings.TrimLeft(m[2], " \t"))
+		}
+	}
+	return names
+}
+
+var itemLine = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=(.*)$`)
+
+// spanned is how many of the lines after an item's own line its value takes.
+func spanned(after []string, value string) int {
+	for _, quote := range []string{`"""`, "```", `"`, "'"} {
+		if strings.HasPrefix(value, quote) {
+			if unescapedIndex(value[len(quote):], quote) >= 0 {
+				return 0
+			}
+			for i, line := range after {
+				if unescapedIndex(line, quote) >= 0 {
+					return i + 1
+				}
+			}
+			return 0
+		}
+	}
+	if strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[") || functionCall.MatchString(value) {
+		depth := 0
+		for i, line := range append([]string{value}, after...) {
+			if depth += bracketDepth(line); depth <= 0 {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+var functionCall = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*\(`)
+
+// unescapedIndex is where quote first stands in text without a backslash right before it, or -1.
+// As in the grammar, a backslash escapes only the quote after it, so `\\"` still ends a value.
+func unescapedIndex(text, quote string) int {
+	for i := 0; i+len(quote) <= len(text); i++ {
+		switch {
+		case text[i] == '\\' && strings.HasPrefix(text[i+1:], quote):
+			i += len(quote)
+		case strings.HasPrefix(text[i:], quote):
+			return i
+		}
+	}
+	return -1
+}
+
+// bracketDepth is how many brackets line opens minus how many it closes, outside quoted strings
+// and a # comment.
+func bracketDepth(line string) int {
+	depth := 0
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; c {
+		case '"', '\'', '`':
+			end := unescapedIndex(line[i+1:], string(c))
+			if end < 0 {
+				return depth
+			}
+			i += end + 1
+		case '#':
+			return depth
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+	}
+	return depth
 }
 
 // schemaHeader is the example's .env.schema up to its one example value, which is its last
