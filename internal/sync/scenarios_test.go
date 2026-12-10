@@ -220,7 +220,7 @@ func Test_s11_generated_files(t *testing.T) {
 	if dev.setting("theme") != "light" || !dev.printed("keeps the app's theme, changed outside aqt-rig and in the config") {
 		t.Errorf("a key both changed keeps the app value and is reported:\n%s", strings.Join(dev.lines, "\n"))
 	}
-	waiting := "gitconfig: changed outside aqt-rig, kept; an update waits"
+	waiting := "gitconfig: changed outside aqt-rig, kept; an update waits (aqt-rig diff, apply --overwrite '~/gitconfig')"
 	if !dev.printed(waiting) || !strings.Contains(dev.readHome("gitconfig"), "credential") {
 		t.Errorf("a non-JSON file both changed is kept and reported as waiting:\n%s", strings.Join(dev.lines, "\n"))
 	}

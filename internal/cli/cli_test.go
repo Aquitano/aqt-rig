@@ -268,7 +268,7 @@ func TestDiffShowsAFileWrittenKeyByKeyLeafByLeaf(t *testing.T) {
 		`registry: the profile wants "https://r.example/", the file holds nothing; apply writes it`,
 		`color: the profile wants "always", the file holds "never"; kept, the file holds its own value`,
 		`token: the profile wants a value not shown, the file holds a value not shown; kept`,
-		"apply --overwrite ~/.app.json takes the profile's value for the kept leaves",
+		"apply --overwrite '~/.app.json' takes the profile's value for the kept leaves",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("no %q in:\n%s", want, output)

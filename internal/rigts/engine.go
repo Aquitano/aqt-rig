@@ -272,6 +272,12 @@ func uncaught(err error) error {
 		return err
 	}
 	stack := exception.Stack()
+	return thrownAt(stack, said(exception, stack, err))
+}
+
+// said is what an uncaught exception says: its own text, or, when the helper threw it, its value
+// and the place in the repo that called the helper.
+func said(exception *sobek.Exception, stack []sobek.StackFrame, err error) error {
 	if len(stack) == 0 || !builtIn(stack[0].SrcName()) {
 		return err
 	}
@@ -283,6 +289,31 @@ func uncaught(err error) error {
 		}
 	}
 	return errors.New(exception.Value().String())
+}
+
+// thrownError is an error rig.ts threw past every catch, with the slash path in the repo and the
+// line of the innermost frame of the repo's own code.
+type thrownError struct {
+	error
+	file string
+	line int
+}
+
+func (t thrownError) Unwrap() error { return t.error }
+
+// thrownAt is err at the innermost frame of stack in the repo's own code, as sites names it, or
+// err alone when no frame is.
+func thrownAt(stack []sobek.StackFrame, err error) error {
+	for _, frame := range stack {
+		name := frame.SrcName()
+		if name == "" || builtIn(name) || name == "describe.js" || !code.MatchString(name) {
+			continue
+		}
+		at := frame.Position()
+		// name, not the source map's file name, which is URL-encoded, as file%20with%20spaces.ts.
+		return thrownError{err, name, at.Line}
+	}
+	return err
 }
 
 // thrown is what an uncaught value says, with the stack of an error.

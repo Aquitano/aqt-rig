@@ -206,7 +206,7 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	f.writeIn(f.repo, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
 	f.committed()
 	out := f.expect(1, "--repo", f.repo, "sync")
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "rig.ts: does not build: could not run rig.ts: Error: not yet at rig.ts:1:7") {
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "rig.ts:1: does not build: could not run rig.ts: Error: not yet at rig.ts:1:7") {
 		t.Errorf("sync:\n%s%s", out, f.err.String())
 	}
 }

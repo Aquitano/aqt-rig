@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
@@ -235,10 +236,10 @@ func runsAfter(call string) string {
 
 // goBack is the advice that brings the copies and lib/modules.json back to what git has.
 func goBack(repo string, copies []string) string {
-	git := "git -C " + shellArg(repo)
+	git := "git -C " + command.ShellArg(repo)
 	folders := make([]string, len(copies))
 	for i, c := range copies {
-		folders[i] = shellArg(c)
+		folders[i] = command.ShellArg(c)
 	}
 	paths := strings.Join(folders, " ")
 	return fmt.Sprintf("%s restore -- %s %s and %s clean -f -- %s go back to the copies before it", git, rigts.ModulesManifest, paths, git, paths)

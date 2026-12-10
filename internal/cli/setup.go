@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/lock"
@@ -390,7 +391,7 @@ func timerAdvice(sys *System, g *globals, system config.OS, repo string) string 
 	case !copyable(repo, sys.Home):
 		return "aqt-rig timer on, typed by hand with --repo" + pick(g.homeFlag(sys) == "", "", " and --home") + ", since a path holds a line break"
 	}
-	return "aqt-rig timer on --repo " + shellArg(repo) + g.homeFlag(sys)
+	return "aqt-rig timer on --repo " + command.ShellArg(repo) + g.homeFlag(sys)
 }
 
 // timerUsable refuses a timer systemd would never load: it reads user units only from the

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/generated"
@@ -180,7 +181,7 @@ func waitingText(o generated.Outcome) string {
 			return "holds content aqt-rig did not write, kept; apply in a terminal asks to replace it, and keeps the old content to give back"
 		}
 	}
-	return "changed outside aqt-rig, kept; an update waits (aqt-rig diff, apply --overwrite " + o.Target + ")"
+	return "changed outside aqt-rig, kept; an update waits (aqt-rig diff, apply --overwrite " + command.ShellArg(o.Target) + ")"
 }
 
 // givenBack names what a file gives back, and why, grouped by the reason. It never names a value.
@@ -234,7 +235,7 @@ func keptLeaves(o generated.Outcome, dryRun bool) (Level, string) {
 	}
 	if len(conflict) > 0 {
 		level = Warn
-		parts = append(parts, "keeps the app's "+names.List(conflict)+", changed outside aqt-rig and in the config (aqt-rig diff, apply --overwrite "+o.Target+")")
+		parts = append(parts, "keeps the app's "+names.List(conflict)+", changed outside aqt-rig and in the config (aqt-rig diff, apply --overwrite "+command.ShellArg(o.Target)+")")
 	}
 	if len(blocked) > 0 {
 		level = Warn
