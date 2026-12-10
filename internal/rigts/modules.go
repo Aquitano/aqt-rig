@@ -345,6 +345,7 @@ func scan(text, file, name string, loader api.Loader) api.BuildResult {
 	return api.Build(api.BuildOptions{
 		Stdin:       &api.StdinOptions{Contents: text, Sourcefile: file, Loader: loader},
 		Bundle:      true,
+		Format:      api.FormatESModule,
 		LogLevel:    api.LogLevelSilent,
 		TsconfigRaw: `{"compilerOptions": {"verbatimModuleSyntax": true}}`,
 		Plugins: []api.Plugin{{Name: "imports", Setup: func(build api.PluginBuild) {

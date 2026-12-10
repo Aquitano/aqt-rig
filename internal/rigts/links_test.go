@@ -66,6 +66,19 @@ func TestAddRefusesALinkedFolderBeforeItWritesAnything(t *testing.T) {
 	}
 }
 
+func TestAddReadsAFileWithTopLevelAwait(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	write(t, root, "modules/agents.ts", "import { agents } from \"aqt-rig/agents\";\n")
+	write(t, root, "bin/render.ts", "const data = await Promise.resolve(1);\nconsole.log(data);\n")
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err != nil {
+		t.Fatalf("Add on a repo with a top-level await: %v", err)
+	}
+	if module, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); !strings.Contains(string(module), `from "../lib/agents/index.ts"`) {
+		t.Errorf("modules/agents.ts:\n%s", module)
+	}
+}
+
 func TestAddRewritesOnlyImportsAndNamesWhatItLeft(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
