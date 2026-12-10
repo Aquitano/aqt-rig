@@ -530,7 +530,17 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	example["rig.yaml"] += "rig: \"1.2.3\"\n"
 	manifest := filepath.Join("lib", "modules.json")
 	example[manifest] = strings.Replace(example[manifest], `"version": "dev"`, `"version": "1.2.3"`, 1)
-	example[filepath.Join("common", "agents", "skills", "aqt-rig", "SKILL.md")] = string(skills.Render(rigskill.Markdown, "1.2.3"))
+	files, err := rigskill.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		data := file.Data
+		if file.Name == rigskill.Main {
+			data = skills.Render(data, "1.2.3")
+		}
+		example[filepath.Join("common", "agents", "skills", "aqt-rig", file.Name)] = string(data)
+	}
 	if !mapsEqual(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
 	}

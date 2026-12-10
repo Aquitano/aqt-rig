@@ -73,7 +73,7 @@ Installing from source requires Go 1.27 or later. Release archives for Linux, ma
 | `aqt-rig module update [<module>...]` | Updates a copy the repo has not edited to the module this release ships and prints how each profile's plan changes, running no step. An edited copy gets a diff and stays as it is. |
 | `aqt-rig module outdated` | Says for each copied module whether it is current, behind, edited, edited and behind, or unknown to this release. |
 | `aqt-rig skill install [--global \| --local]` | Writes the embedded aqt-rig agent skill globally (`~/.claude/skills` and `~/.agents/skills`) or into the config repo's shared skills folder. |
-| `aqt-rig skill print` | Writes the embedded aqt-rig agent skill to standard output. |
+| `aqt-rig skill print [<file>]` | Writes the embedded aqt-rig agent skill, or one of its reference files, to standard output. |
 
 Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 

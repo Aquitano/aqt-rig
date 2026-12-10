@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/huh/v2"
@@ -74,15 +75,32 @@ func skillInstallCommand(sys *System, g *globals) *cobra.Command {
 
 func skillPrintCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use:   "print",
-		Short: "Write the embedded aqt-rig agent skill to standard output",
-		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		Use:     "print [<file>]",
+		Short:   "Write the embedded aqt-rig agent skill, or one of its reference files, to standard output",
+		Example: "aqt-rig skill print sync.md",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			files, err := rigskill.Files()
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			name := rigskill.Main
+			if len(args) == 1 {
+				name = args[0]
+			}
+			i := slices.IndexFunc(files, func(f rigskill.File) bool { return f.Name == name })
+			if i < 0 {
+				names := make([]string, len(files))
+				for j, f := range files {
+					names[j] = f.Name
+				}
+				return fail(ExitUsage, fmt.Errorf("the skill has no file %s; it has %s", name, strings.Join(names, ", ")))
+			}
 			if g.json {
-				g.result = skillPrintResult{Text: string(rigskill.Markdown)}
+				g.result = skillPrintResult{Text: string(files[i].Data)}
 				return nil
 			}
-			if _, err := sys.Stdout.Write(rigskill.Markdown); err != nil {
+			if _, err := sys.Stdout.Write(files[i].Data); err != nil {
 				return fail(ExitFailed, err)
 			}
 			return nil

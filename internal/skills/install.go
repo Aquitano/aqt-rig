@@ -17,9 +17,8 @@ import (
 )
 
 const (
-	skillFileName = "SKILL.md"
-	markerPrefix  = "<!-- Written by aqt-rig "
-	markerSuffix  = "; aqt-rig skill install updates this file. -->"
+	markerPrefix = "<!-- Written by aqt-rig "
+	markerSuffix = "; aqt-rig skill install updates this file. -->"
 )
 
 // InstallOutcome is what installing the embedded aqt-rig skill did for one target folder.
@@ -113,11 +112,13 @@ func InstallLocal(repo, source, versionLine string) (InstallResult, error) {
 
 func installInto(parent, display, versionTag string) (InstallResult, error) {
 	dir := filepath.Join(parent, rigskill.Name)
-	file := filepath.Join(dir, skillFileName)
-	want := Render(rigskill.Markdown, versionTag)
 	res := InstallResult{Path: dir, Display: display, Version: versionTag}
+	want, err := rendered(versionTag)
+	if err != nil {
+		return res, err
+	}
 
-	state, prev, err := inspectInstalled(dir, file, want)
+	state, prev, err := inspectInstalled(dir, want)
 	if err != nil {
 		return res, err
 	}
@@ -130,10 +131,11 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 		if err := os.Mkdir(dir, 0o750); err != nil {
 			return res, fmt.Errorf("create %s: %w", dir, err)
 		}
-		if err := writeNewFile(file, want); err != nil {
-			// An empty folder left here would count as foreign, and no later install would write it.
-			_ = os.Remove(dir)
-			return res, fmt.Errorf("write %s: %w", file, err)
+		for _, f := range want {
+			if err := writeNewFile(filepath.Join(dir, f.Name), f.Data); err != nil {
+				// A folder left here without all its files would count as foreign or stay half written.
+				return res, errors.Join(fmt.Errorf("write %s: %w", filepath.Join(dir, f.Name), err), os.RemoveAll(dir))
+			}
 		}
 		res.Outcome = Installed
 		return res, nil
@@ -141,8 +143,10 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 		res.Outcome = Unchanged
 		return res, nil
 	case existingManaged:
-		if err := replaceFile(file, want); err != nil {
-			return res, fmt.Errorf("update %s: %w", file, err)
+		for _, f := range want {
+			if err := replaceFile(filepath.Join(dir, f.Name), f.Data); err != nil {
+				return res, fmt.Errorf("update %s: %w", filepath.Join(dir, f.Name), err)
+			}
 		}
 		res.Outcome = Updated
 		return res, nil
@@ -151,6 +155,20 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 		return res, nil
 	}
 	return res, nil
+}
+
+// rendered is every file of the embedded skill as install writes it, SKILL.md first and marked.
+func rendered(versionTag string) ([]rigskill.File, error) {
+	files, err := rigskill.Files()
+	if err != nil {
+		return nil, err
+	}
+	for i, f := range files {
+		if f.Name == rigskill.Main {
+			files[i].Data = Render(f.Data, versionTag)
+		}
+	}
+	return files, nil
 }
 
 type existingSkill int
@@ -164,7 +182,7 @@ const (
 
 // inspectInstalled never follows a link: an existing folder or SKILL.md that is a link (or a
 // junction on Windows) belongs to someone else, as does any folder without aqt-rig's marker.
-func inspectInstalled(dir, file string, want []byte) (existingSkill, string, error) {
+func inspectInstalled(dir string, want []rigskill.File) (existingSkill, string, error) {
 	info, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -174,27 +192,42 @@ func inspectInstalled(dir, file string, want []byte) (existingSkill, string, err
 	case links.IsLink(info) || !info.IsDir():
 		return existingForeign, "", nil
 	}
-	fileInfo, err := os.Lstat(file)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return existingForeign, "", nil
-	case err != nil:
-		return existingNone, "", fmt.Errorf("stat %s: %w", file, err)
-	case links.IsLink(fileInfo) || !fileInfo.Mode().IsRegular():
-		return existingForeign, "", nil
+	main, err := readRegular(filepath.Join(dir, rigskill.Main))
+	if err != nil || main == nil {
+		return existingForeign, "", err
 	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return existingNone, "", fmt.Errorf("read %s: %w", file, err)
-	}
-	prev, ok := parseMarker(data)
+	prev, ok := parseMarker(main)
 	if !ok {
 		return existingForeign, "", nil
 	}
-	if bytes.Equal(data, want) {
-		return existingCurrent, prev, nil
+	for _, f := range want {
+		data, err := readRegular(filepath.Join(dir, f.Name))
+		if err != nil {
+			return existingNone, "", err
+		}
+		if !bytes.Equal(data, f.Data) {
+			return existingManaged, prev, nil
+		}
 	}
-	return existingManaged, prev, nil
+	return existingCurrent, prev, nil
+}
+
+// readRegular reads a regular file, and gives nil for a path that is missing, a link or no file.
+func readRegular(file string) ([]byte, error) {
+	info, err := os.Lstat(file)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("stat %s: %w", file, err)
+	case links.IsLink(info) || !info.Mode().IsRegular():
+		return nil, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+	return data, nil
 }
 
 func writeNewFile(path string, data []byte) error {
