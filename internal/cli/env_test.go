@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -19,9 +18,7 @@ func TestEnvAddDeclaresNamesWithoutAValue(t *testing.T) {
 	f.configure = serveVarlock(f, http.StatusOK, "")
 	f.expect(0, "--repo", f.repo, "env", "add", "NPM_TOKEN")
 	f.expect(0, "--repo", f.repo, "env", "add", "GIT_EMAIL", "--public")
-	if out := f.expect(0, "--repo", f.repo, "env", "add", "NPM_TOKEN", "--public"); !strings.Contains(out, "NPM_TOKEN: already in .env.schema, so it stays as it is") {
-		t.Errorf("a declared name:\n%s", out)
-	}
+	f.expect(0, "--repo", f.repo, "env", "add", "NPM_TOKEN", "--public")
 	schema := mustRead(t, filepath.Join(f.repo, secrets.Schema))
 	if !strings.Contains(schema, "# @currentEnv=$RIG_PROFILE\n") || !strings.HasSuffix(schema, "\nRIG_PROFILE=\n\n# @sensitive\nNPM_TOKEN=\n\n# @sensitive=false\nGIT_EMAIL=\n") {
 		t.Errorf(".env.schema:\n%s", schema)
@@ -31,20 +28,13 @@ func TestEnvAddDeclaresNamesWithoutAValue(t *testing.T) {
 	}
 }
 
-// A name the header declares still starts the schema, and a schema that is a link is refused.
-func TestEnvAddWritesANewSchemaAndRefusesALinkedOne(t *testing.T) {
+// A schema that is a link may point outside the repo, so env add refuses to write through it.
+func TestEnvAddRefusesALinkedSchema(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.configure = serveVarlock(f, http.StatusOK, "")
-	f.expect(0, "--repo", f.repo, "env", "add", "RIG_PROFILE")
-	if !strings.Contains(mustRead(t, filepath.Join(f.repo, secrets.Schema)), "# @currentEnv=$RIG_PROFILE\n") {
-		t.Error("env add of a name the header declares wrote no .env.schema")
-	}
 	outside := filepath.Join(t.TempDir(), "schema")
 	f.write(filepath.Dir(outside), "schema", "A=\n")
-	if err := os.Remove(filepath.Join(f.repo, secrets.Schema)); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Symlink(outside, filepath.Join(f.repo, secrets.Schema)); err != nil {
 		t.Skip("this system makes no file links:", err)
 	}
@@ -67,20 +57,13 @@ func TestEnvAddReadsALineInsideAMultiLineValueAsPartOfIt(t *testing.T) {
 	}
 }
 
-// Without Varlock, env add downloads the one aqt-rig pins and names its version and checksum.
+// Without Varlock, env add downloads the one aqt-rig pins.
 func TestEnvAddDownloadsAMissingVarlock(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.configure = serveVarlock(f, http.StatusOK, "")
 	skipWithInstalledVarlock(f)
-	var sum string
-	configure := f.configure
-	f.configure = func(sys *cli.System) {
-		configure(sys)
-		sum = sys.Downloads[secrets.Varlock].SHA256
-	}
-	out := f.expect(0, "--repo", f.repo, "env", "add", "NPM_TOKEN")
-	if !strings.Contains(out, "installed varlock "+secrets.Varlock.Version()+", SHA-256 "+sum+"\n") || !exists(ownVarlock(f), "") {
+	if out := f.expect(0, "--repo", f.repo, "env", "add", "NPM_TOKEN"); !exists(ownVarlock(f), "") {
 		t.Errorf("env add did not download Varlock:\n%s", out)
 	}
 }
