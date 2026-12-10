@@ -15,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 )
 
@@ -67,7 +68,13 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 const (
 	defaultCoding = "for: { claude: {}, codex: {} }"
 	codingModule  = "modules/agents.ts"
-	workflowFile  = ".github/workflows/aqt-rig.yml"
+	// The example holds values; without them, the one module that reads one reads none.
+	baseModule   = "modules/base.ts"
+	valuesImport = `import { env, onPath, shell, type Machine } from "aqt-rig";`
+	noneImport   = `import { onPath, shell, type Machine } from "aqt-rig";`
+	valueRead    = `{ name: m.user, email: env.GIT_EMAIL }`
+	noValueRead  = `{ name: m.user }`
+	workflowFile = ".github/workflows/aqt-rig.yml"
 	// exampleCopiedFrom is the release the example's lib/modules.json says its copy came from, which
 	// a release's new replaces with itself, as its add would write it.
 	exampleCopiedFrom = `"version": "dev"`
@@ -82,6 +89,11 @@ func (o newOptions) adjust(build string) error {
 	}
 	if err := replaceIn(filepath.Join(build, filepath.FromSlash(codingModule)), defaultCoding, o.agentsForField()); err != nil {
 		return err
+	}
+	if !o.values {
+		if err := withoutValues(build); err != nil {
+			return err
+		}
 	}
 	if o.release != "" {
 		if err := appendTo(filepath.Join(build, "rig.yaml"), `rig: "`+o.release+`"`+"\n"); err != nil {
@@ -104,6 +116,17 @@ func (o newOptions) adjust(build string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(o.workflowYAML()), 0o600)
+}
+
+// withoutValues takes the values out of the example: .env.schema goes, and the module that reads
+// one reads none.
+func withoutValues(build string) error {
+	module := filepath.Join(build, filepath.FromSlash(baseModule))
+	return errors.Join(
+		os.Remove(filepath.Join(build, secrets.Schema)),
+		replaceIn(module, valuesImport, noneImport),
+		replaceIn(module, valueRead, noValueRead),
+	)
 }
 
 func (o newOptions) agentsForField() string {
@@ -223,8 +246,8 @@ func replaceIn(path, old, replacement string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(string(data), old) {
-		return fmt.Errorf("%s has no %q to replace", path, old)
+	if n := strings.Count(string(data), old); n != 1 {
+		return fmt.Errorf("%s has %d of %q to replace, not one", path, n, old)
 	}
 	return os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o600)
 }

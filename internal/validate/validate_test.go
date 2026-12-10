@@ -63,7 +63,7 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "GIT_EMIAL is not in .env.schema; profiles lin, mac read it; did you mean GIT_EMAIL?"}}
+	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "GIT_EMIAL is not in .env.schema, so Varlock gives it no value; profiles lin, mac read it; did you mean GIT_EMAIL? help: aqt-rig env add GIT_EMIAL"}}
 	if report.Unchecked != "" {
 		t.Skipf("varlock did not run: %s", report.Unchecked)
 	}
@@ -100,6 +100,41 @@ func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *test
 	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "env.NPM_TOKEN is sensitive, so it may go only into a file's content; profiles lin, mac put it there"}}
 	if !reflect.DeepEqual(report.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	}
+}
+
+// An undeclared value a step's env reads is offered as a public one at every use, since one
+// declaration serves them all and a sensitive one would fail the step at the next validate.
+func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	for name, text := range map[string]string{"rig.yaml": "", ".env.schema": "OTHER=x\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules: []rigtest.Module{{
+			Dir:     "base",
+			Files:   []rigtest.File{{Target: "~/.port", Text: []any{rigtest.Env("PORT")}}},
+			Install: []rigtest.Step{{Name: "login", Run: `echo "$PORT"`, Env: map[string]any{"PORT": rigtest.Env("PORT")}}},
+		}},
+	})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Unchecked != "" {
+		t.Skipf("varlock did not run: %s", report.Unchecked)
+	}
+	if len(report.Problems) != 2 {
+		t.Fatalf("problems = %+v, want one per use", report.Problems)
+	}
+	for _, p := range report.Problems {
+		if !strings.Contains(p.Message, "aqt-rig env add --public PORT") {
+			t.Errorf("line %d does not offer a public declaration: %s", p.Line, p.Message)
+		}
 	}
 }
 
@@ -141,7 +176,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 		{File: ".env.schema", Line: 14, Message: "COST: Unable to coerce string to number"},
 		{File: ".env.schema", Line: 15, Message: "ALIAS: the value is invalid"},
 		{File: ".env.schema", Line: 16, Message: "LEVEL: the value is invalid"},
-		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema; profile mac reads it"},
+		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema, so Varlock gives it no value; profile mac reads it; help: aqt-rig env add EDITOR"},
 	}
 	if !reflect.DeepEqual(report.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)

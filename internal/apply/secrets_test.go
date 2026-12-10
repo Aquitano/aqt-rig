@@ -2,7 +2,9 @@ package apply_test
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +72,27 @@ func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(m.repo, values.Local))
 	if string(data) != "GIT_EMAIL='asked@example.test'\nNPM_AUTH_TOKEN='fake-token'\n" {
 		t.Errorf("%s = %q", values.Local, data)
+	}
+}
+
+// A checkout whose .gitignore does not cover .env.local is never asked for a value, since the
+// answer would land in a file git would commit.
+func TestNoValueIsAskedWhileGitWouldCommitTheAnswer(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.withSchema()
+	if err := os.Remove(filepath.Join(m.repo, values.Local)); err != nil {
+		t.Fatal(err)
+	}
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n"))
+	m.commitAll()
+	env := m.env("main")
+	env.Prompter = &prompter{answers: []string{"asked@example.test", "fake-token"}}
+	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(m.repo, values.Local)); !errors.Is(err, fs.ErrNotExist) || !m.printed("git does not ignore "+values.Local) {
+		t.Errorf("apply asked for a value git would commit: %v\n%s", err, strings.Join(m.lines, "\n"))
 	}
 }
 

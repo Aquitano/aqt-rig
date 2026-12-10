@@ -419,7 +419,14 @@ func (r *run) readValues() error {
 		return err
 	}
 	missing := loaded.Missing(r.plan)
-	if len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil {
+	asks := len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil
+	if asks {
+		if ignored, err := values.LocalIgnored(r.ctx, r.env.Repo); err != nil || !ignored {
+			r.print(Warn, "values", "this machine needs "+names.List(missing)+", but git does not ignore "+values.Local+", where apply keeps them; add "+values.Local+" and .env.*.local to .gitignore, then apply again")
+			asks = false
+		}
+	}
+	if asks {
 		r.print(Info, "values", "this machine needs "+names.List(missing))
 		if err := loaded.Ask(r.ctx, missing, r.env.Prompter, r.env.Stdout); err != nil {
 			return err
