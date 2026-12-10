@@ -45,6 +45,27 @@ func TestInstallGlobalWritesBothFoldersAndUpdatesOnNewRelease(t *testing.T) {
 		}
 	}
 
+	// A reference file that differs from the release is written again, as is one that is gone.
+	codes := filepath.Join(got[0].Path, "codes.md")
+	if err := os.WriteFile(codes, []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(got[1].Path, "codes.md")); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := skills.InstallGlobal(home, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range repaired {
+		if r.Outcome != skills.Updated {
+			t.Errorf("repair run %s: got %+v, want updated", r.Display, r)
+		}
+		if data, err := os.ReadFile(filepath.Join(r.Path, "codes.md")); err != nil || !strings.Contains(string(data), "# Codes and states") {
+			t.Errorf("%s codes.md not written again: %q, %v", r.Display, data, err)
+		}
+	}
+
 	// Re-running a newer release updates both copies.
 	updated, err := skills.InstallGlobal(home, "1.1.0")
 	if err != nil {
@@ -61,6 +82,33 @@ func TestInstallGlobalWritesBothFoldersAndUpdatesOnNewRelease(t *testing.T) {
 		if !strings.Contains(string(data), "Written by aqt-rig 1.1.0;") {
 			t.Errorf("%s not updated:\n%s", r.Display, data)
 		}
+	}
+}
+
+// A folder where a reference file goes stops the update before it writes, so the old skill stays.
+func TestAnUpdateWithAFolderInTheWayLeavesTheOldSkill(t *testing.T) {
+	home := t.TempDir()
+	got, err := skills.InstallGlobal(home, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := got[0].Path
+	before, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "config.md")
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(config, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skills.InstallGlobal(home, "1.1.0"); err == nil {
+		t.Error("an update over a folder in the way passed")
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, "SKILL.md")); err != nil || string(after) != string(before) {
+		t.Errorf("SKILL.md changed although the update stopped:\n%s", after)
 	}
 }
 

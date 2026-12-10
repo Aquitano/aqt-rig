@@ -62,6 +62,9 @@ func TestSkillInstallLocalUsesSkillsSource(t *testing.T) {
 	if !strings.Contains(got, "Written by aqt-rig 1.2.3;") {
 		t.Errorf("installed SKILL.md:\n%s", got)
 	}
+	if got := mustRead(t, filepath.Join(f.repo, "shared", "skills", "aqt-rig", "codes.md")); !strings.Contains(got, "# Codes and states") {
+		t.Errorf("installed codes.md:\n%s", got)
+	}
 }
 
 func TestSkillInstallLocalRefusesASourceSyncDoesNotCommit(t *testing.T) {
@@ -120,5 +123,12 @@ func TestSkillPrintWritesEmbeddedSkill(t *testing.T) {
 	result, _ := doc["result"].(map[string]any)
 	if doc["command"] != "skill print" || result["text"] != string(rigskill.Markdown) {
 		t.Errorf("skill print --json: %v", doc)
+	}
+	if out := f.expect(0, "skill", "print", "codes.md"); !strings.Contains(out, "# Codes and states") {
+		t.Errorf("skill print codes.md:\n%s", out)
+	}
+	f.expect(2, "skill", "print", "nope.md")
+	if !strings.Contains(f.err.String(), "SKILL.md") {
+		t.Errorf("unknown file error:\n%s", f.err.String())
 	}
 }
