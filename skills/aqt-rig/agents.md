@@ -6,7 +6,7 @@ A repo made by `aqt-rig new` sets up the coding agents in `modules/agents.ts` wi
 
 - `for` names the agents, as `{ claude: {}, codex: { skills: { exclude: ["claude-*"] } } }`. Nothing is set up for an agent left out.
 - On an agent, `skills: false` links no skills, `mcp: false` writes no MCP server, and `settings` sets keys of its own settings file. An editor suggests Claude's and Codex's keys from their apps' schemas.
-- To add an MCP server with a token, declare the token in `.env.schema` and ask the owner to set its value (see `values.md`). Codex on Windows cannot read a token, so a Windows profile that gives Codex a server with one fails the build: set `codex: { mcp: false }` there, or leave out the token.
+- To add an MCP server with a token, declare the token with `aqt-rig env add NAME` and ask the owner to set its value (see `values.md`). Codex on Windows cannot read a token, so a Windows profile that gives Codex a server with one fails the build: set `codex: { mcp: false }` there, or leave out the token.
 
 ## The model gateway
 
