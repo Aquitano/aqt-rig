@@ -11,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -75,31 +74,12 @@ func Helper(ctx context.Context, repo string, types ValueTypes) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("list the files of the repo: %w", err)
 	}
-	return helperFor(repo, files, types), nil
-}
-
-// WriteCommitHelper writes .rig/aqt-rig.ts into dir, a new folder that holds only the build's
-// inputs of a commit, so tsc can check them: RepoPath comes from files, the paths of the commit,
-// and the values are public text where the commit has .env.schema, since no Varlock runs there.
-func WriteCommitHelper(dir string, files []string) error {
-	var types ValueTypes
-	if slices.Contains(files, secrets.Schema) {
-		types.Loose = errors.New("the pre-push hook runs no varlock")
-	}
-	files = slices.DeleteFunc(slices.Clone(files), func(file string) bool {
-		return slices.ContainsFunc(strings.Split(file, "/"), func(part string) bool { return slices.Contains(skippedFolders, part) })
-	})
-	_, err := writeIfChanged(filepath.Join(dir, filepath.FromSlash(HelperFile)), []byte(helperFor(dir, files, types)))
-	return err
-}
-
-func helperFor(repo string, files []string, types ValueTypes) string {
 	var tail strings.Builder
 	tail.WriteString("\n// ---- Written for this repo: from .env.schema, the repo's files and the skills. ----\n")
 	tail.WriteString(types.declarations())
 	tail.WriteString("\n/** The files and folders of the repo. */\nexport type RepoPath = " + treeOf(files).sources(".") + ";\n")
 	tail.WriteString("\n/** The skills in skills.source of rig.yaml. */\nexport type SkillName = " + skillUnion(repo) + ";\n")
-	return helperHeader + served + tail.String()
+	return helperHeader + served + tail.String(), nil
 }
 
 const (

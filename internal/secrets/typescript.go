@@ -62,7 +62,7 @@ func (t Tools) TypeCheck(ctx context.Context) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, TypeCheckTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "--project", TSConfig, "--noEmit", "--incremental", "false", "--pretty", "false")
+	cmd := exec.CommandContext(ctx, program, "--project", TSConfig, "--noEmit", "--incremental", "false", "--composite", "false", "--pretty", "false")
 	cmd.Dir = t.Repo
 	// The PATH it was found on, since an npm tsc starts node from there.
 	cmd.Env = command.WithEnv(t.Environ, map[string]string{"PATH": t.typeScriptPath()})

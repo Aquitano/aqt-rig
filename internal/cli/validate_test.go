@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,17 +278,6 @@ func TestValidatePassesTheExampleRepo(t *testing.T) {
 	}
 }
 
-// typeScriptConfig is the example's tsconfig.json for a repo whose modules are in mods/.
-const typeScriptConfig = `{
-  "compilerOptions": {
-    "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "lib": ["es2022", "dom"], "types": [],
-    "strict": true, "allowImportingTsExtensions": true, "verbatimModuleSyntax": true,
-    "paths": { "aqt-rig": ["./.rig/aqt-rig.ts"] }
-  },
-  "include": ["rig.ts", "mods/**/*.ts", ".rig/**/*.ts"]
-}
-`
-
 // needTypeScript skips a test without AQT_RIG_TEST_TSC=1, with which the tsc aqt-rig pins must be
 // on PATH, as this repo's mise.toml pins it.
 func needTypeScript(t *testing.T) {
@@ -306,6 +297,20 @@ func TestValidateReportsTypeErrorsWithTheirCode(t *testing.T) {
 	want := "modules/extra.ts:4: TS2551: Property 'lnk' does not exist on type 'Machine'. Did you mean 'link'?\n  Property 'lnk' does not exist on type "
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), want) {
 		t.Errorf("exit %d, printed:\n%s\nstderr: %s", code, f.out.String(), f.err.String())
+	}
+}
+
+// A composite project with its build info outside the repo checks the same and writes nothing.
+func TestValidateChecksACompositeProjectAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	config := strings.Replace(mustRead(t, filepath.Join(f.repo, "tsconfig.json")), `"compilerOptions": {`, `"compilerOptions": { "composite": true, "tsBuildInfoFile": "../escape.tsbuildinfo",`, 1)
+	f.write(f.repo, "tsconfig.json", config)
+	f.expect(0, "--repo", f.repo, "validate")
+	if _, err := os.Stat(filepath.Join(filepath.Dir(f.repo), "escape.tsbuildinfo")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("validate wrote tsc's build info outside the repo: %v", err)
 	}
 }
 

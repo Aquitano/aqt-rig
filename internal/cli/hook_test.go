@@ -193,22 +193,6 @@ func TestThePrePushHookRefusesAConfigWithProblems(t *testing.T) {
 	}
 }
 
-// A comparison of a value of the machine with text builds, and is always false, so the hook
-// refuses it as tsc does.
-func TestThePrePushHookRefusesATypeError(t *testing.T) {
-	t.Parallel()
-	needTypeScript(t)
-	w := newPushWorld(t)
-	w.apply(w.pc)
-	w.f.write(w.pc, "tsconfig.json", typeScriptConfig)
-	w.f.write(w.pc, "mods/a.ts", moduleWith(`if (m.hostname === "pc") m.link("~/a.conf", "mods/a.conf");`))
-	w.commit(w.pc, "feat: link a.conf on the pc")
-	want := "mods/a.ts:4: TS2367: This comparison appears to be unintentional because the types 'Var<string>' and 'string' have no overlap.\n"
-	if w.push(w.pc) || !strings.Contains(w.lastPush, want) {
-		t.Errorf("a type error is refused:\n%s", w.lastPush)
-	}
-}
-
 // A push that deletes a source changes no file the build reads, but breaks the config all the same.
 func TestThePrePushHookChecksAPushThatDeletesASource(t *testing.T) {
 	t.Parallel()
