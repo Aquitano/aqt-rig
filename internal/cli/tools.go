@@ -172,7 +172,7 @@ func installTools(ctx context.Context, sys *System, p printer, tools secrets.Too
 			missing = append(missing, tool)
 			continue
 		}
-		p.line(apply.OK, "tools", "installed "+tool.String())
+		p.line(apply.OK, "tools", "installed "+tool.String()+", SHA-256 "+sys.Downloads[tool].SHA256)
 	}
 	return missing, nil
 }
