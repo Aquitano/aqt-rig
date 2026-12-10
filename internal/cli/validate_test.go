@@ -26,11 +26,21 @@ func exampleRepo(t *testing.T) *fixture {
 	return f
 }
 
+// withoutTypeCheck removes tsconfig.json, so validate checks no types whatever tsc the machine has,
+// for a test of the problems validate finds without tsc.
+func withoutTypeCheck(f *fixture) {
+	f.t.Helper()
+	if err := os.Remove(filepath.Join(f.repo, "tsconfig.json")); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A built copy of the example repo with a mistake of each kind in rig.ts, its skills, a module,
 // its calls, the names it reads and machines.yaml.
 func brokenExample(t *testing.T) *fixture {
 	t.Helper()
 	f := exampleRepo(t)
+	withoutTypeCheck(f)
 	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
 import { base } from "./base/rig.ts";
 
@@ -201,6 +211,7 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 func TestValidateChecksRigTSAsItIs(t *testing.T) {
 	t.Parallel()
 	f := exampleRepo(t)
+	withoutTypeCheck(f)
 	module := mustRead(t, filepath.Join(f.repo, "modules", "base.ts"))
 	f.write(f.repo, "modules/base.ts", strings.Replace(module, "m.link(", "m.lnk(", 1))
 	f.expect(1, "--repo", f.repo, "validate")

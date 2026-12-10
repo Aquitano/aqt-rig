@@ -78,6 +78,7 @@ func exampleBeforeAdd(t *testing.T) *fixture {
 // names aqt-rig module add, and validates after the add.
 func TestARepoThatImportsTheLibraryValidatesAfterAdd(t *testing.T) {
 	f := exampleBeforeAdd(t)
+	withoutTypeCheck(f)
 	out := f.expect(1, "--repo", f.repo, "validate", "--json")
 	var problems []struct {
 		File, Message string
