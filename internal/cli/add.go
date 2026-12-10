@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
@@ -17,16 +20,40 @@ type addResult struct {
 	Untouched []string `json:"untouched,omitempty"`
 }
 
+// updateResult is each module add --update looked at, with the state it found, and the
+// difference the update made to the plan of each profile.
+type updateResult struct {
+	Modules []moduleUpdate          `json:"modules"`
+	Plan    []config.ProfileChanges `json:"plan,omitempty"`
+}
+
+// moduleUpdate is a module add --update looked at: the files it wrote or removed, or, for a copy
+// the repo edited, the diff of that copy against the module this aqt-rig ships.
+type moduleUpdate struct {
+	rigts.ModuleStatus
+	Files []string `json:"files,omitempty"`
+	Diff  string   `json:"diff,omitempty"`
+}
+
 func addCommand(sys *System, g *globals) *cobra.Command {
-	return &cobra.Command{
-		Use:     "add <module>",
-		Short:   "Copy a module of aqt-rig's library, such as agents, into the repo and import it from there",
-		Example: "aqt-rig add agents",
-		Args:    cobra.ExactArgs(1),
+	var update bool
+	cmd := &cobra.Command{
+		Use:     "add <module> | add --update [<module>...]",
+		Short:   "Copy a module of aqt-rig's library, such as agents, into the repo and import it from there, or update a copy",
+		Example: "aqt-rig add agents\naqt-rig add --update",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if update {
+				return nil
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
+			}
+			if update {
+				return updateModules(cmd.Context(), sys, g, repo, args)
 			}
 			done, err := rigts.Add(cmd.Context(), repo, args[0], release(sys.Version))
 			p := g.printer(sys)
@@ -47,6 +74,117 @@ func addCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&update, "update", false, "update the named copies, or every copy lib/modules.json lists, to the modules this aqt-rig ships")
+	return cmd
+}
+
+// updateModules updates each copy that is as it was copied and differs from the module this
+// aqt-rig ships, and prints how the plan of each profile changes. It shows a copy the repo edited
+// as a diff and changes nothing of it. It runs rig.ts before and after, and no step.
+func updateModules(ctx context.Context, sys *System, g *globals, repo string, names []string) error {
+	version := release(sys.Version)
+	statuses, err := namedModules(repo, version, names)
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	p := g.printer(sys)
+	result := updateResult{Modules: []moduleUpdate{}}
+	var behind []string
+	attention := false
+	for _, s := range statuses {
+		m := moduleUpdate{ModuleStatus: s}
+		switch s.State {
+		case rigts.ModuleCurrent:
+			p.line(apply.OK, "add", s.Path+" is the module this aqt-rig ships")
+		case rigts.ModuleBehind:
+			behind = append(behind, s.Name)
+		case rigts.ModuleEdited, rigts.ModuleEditedBehind:
+			attention = true
+			if m.Diff, err = rigts.EditedDiff(repo, s.Name); err != nil {
+				return fail(ExitFailed, err)
+			}
+			p.line(apply.Warn, "add", s.Path+" is edited, so it stays as it is; this is how it differs from the module this aqt-rig ships:")
+			if !g.json {
+				fmt.Fprint(sys.Stdout, m.Diff)
+			}
+		case rigts.ModuleUnknown:
+			attention = true
+			p.line(apply.Warn, "add", "this aqt-rig ships no module "+s.Name+", so "+s.Path+" stays as it is")
+		}
+		result.Modules = append(result.Modules, m)
+	}
+	g.result = &result
+	if len(behind) > 0 {
+		if err := updateBehind(ctx, sys, p, repo, behind, &result); err != nil {
+			return err
+		}
+	}
+	if attention {
+		return fail(ExitAttention, errQuiet)
+	}
+	return nil
+}
+
+// namedModules are the copies lib/modules.json lists with how each stands, only those named
+// when names are given. A name it does not list is an error.
+func namedModules(repo, version string, names []string) ([]rigts.ModuleStatus, error) {
+	statuses, err := rigts.Outdated(repo, version)
+	if err != nil || len(names) == 0 {
+		return statuses, err
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(statuses, func(s rigts.ModuleStatus) bool { return s.Name == name }) {
+			return nil, fmt.Errorf("%s lists no module %s; aqt-rig add %[2]s copies it", rigts.ModulesManifest, name)
+		}
+	}
+	return slices.DeleteFunc(statuses, func(s rigts.ModuleStatus) bool { return !slices.Contains(names, s.Name) }), nil
+}
+
+// updateBehind updates the copies named, which are as they were copied, and prints what the
+// update changed in the plan of each profile.
+func updateBehind(ctx context.Context, sys *System, p printer, repo string, names []string, result *updateResult) error {
+	rt := runtimeFor(sys)
+	before, beforeErr := rt.Evaluate(ctx, repo)
+	updated, err := rigts.Update(repo, names, release(sys.Version))
+	for _, u := range updated {
+		for _, file := range u.Files {
+			p.line(apply.OK, "add", file)
+		}
+		i := slices.IndexFunc(result.Modules, func(m moduleUpdate) bool { return m.Name == u.Name })
+		result.Modules[i].Files = u.Files
+	}
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	after, afterErr := rt.Evaluate(ctx, repo)
+	switch {
+	case ctx.Err() != nil:
+		return fail(ExitFailed, fmt.Errorf("interrupted: %w", ctx.Err()))
+	case afterErr != nil:
+		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; git restore %s and the files above go back to the copies before it: %w", rigts.ModulesManifest, afterErr))
+	case beforeErr != nil:
+		p.line(apply.Warn, "plan", "rig.ts did not build before the update, so there is no plan to compare: "+beforeErr.Error())
+		return nil //nolint:nilerr // The update holds; only the plan to compare it with is missing.
+	}
+	changes, err := config.PlanChanges(before, after)
+	if err != nil {
+		return fail(ExitFailed, err)
+	}
+	result.Plan = changes
+	for _, profile := range changes {
+		for _, c := range profile.Calls {
+			text := fmt.Sprintf("profile %s: %s %s", profile.Profile, c.Change, c.Call)
+			if c.Was != "" {
+				text += "\nwas " + c.Was
+			}
+			p.line(apply.Info, "plan", text)
+		}
+	}
+	if len(changes) == 0 {
+		p.line(apply.Info, "plan", "no profile makes another call with the update")
+	}
+	p.line(apply.Info, "add", "nothing ran; review the plan above, then commit the files and aqt-rig apply")
+	return nil
 }
 
 // outdatedResult is how each copy lib/modules.json lists stands to the module this aqt-rig ships.

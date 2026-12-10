@@ -30,6 +30,7 @@ aqt-rig profiles
 aqt-rig why <path>
 aqt-rig pin [--min] [<version>] [--dry-run]
 aqt-rig add <module>
+aqt-rig add --update [<module>...]
 aqt-rig outdated
 aqt-rig skill install [--global | --local]
 aqt-rig skill print
@@ -565,7 +566,7 @@ A repo changes what the library does in three steps, least invasive first:
 
 1. An option on one agent replaces that field of its adapter or turns a part off: `for: { claude: { instructionsFile: "~/work/CLAUDE.md" }, opencode: { skills: false, mcp: false } }`. An entry takes every field of an `Adapter`, `mcp` and `gateway` included, so it may also spread a shipped adapter and change what it needs: `import { opencode } from "aqt-rig/agents/adapters/opencode"` and `for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } }`.
 2. An agent aqt-rig does not know is an entry with its own fields: `for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", skillsDir: "~/.cursor/skills" } }`. One without `instructionsFile` fails the build.
-3. `aqt-rig add agents` copies the library into the repo (see `aqt-rig add <module>`), which then owns it.
+3. `aqt-rig add agents` copies the library into the repo (see `aqt-rig add <module>`), which then owns it, and `aqt-rig add --update` brings a copy the repo left as it was up to a later release.
 
 `"aqt-rig/<path>"` resolves to the file itself, with `.ts` added, or the `index.ts` of the folder, as tsc finds it, and the build serves it from inside aqt-rig, as it serves the helper (see The helper file). A call the library makes names the line of the repo that called `agents()`. The example's `tsconfig.json` maps `"aqt-rig/*"` to `./.rig/lib/*`; when a repo imports from `aqt-rig/` and its `tsconfig.json` maps no `"aqt-rig/*"`, `validate` names the file and the path to add, on standard error.
 
@@ -916,7 +917,7 @@ Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo wit
 
 ## `aqt-rig add <module>`
 
-Copies a module of the library built into aqt-rig, such as `agents`, into the repo at `lib/<module>/`, for an owner who wants to change it freely or keep it as it is, and records the copy in `lib/modules.json`. It refuses a module the library does not have and a `lib/<module>` that is already there.
+Copies a module of the library built into aqt-rig, such as `agents`, into the repo at `lib/<module>/`, for an owner who wants to change it freely or keep it as it is, and records the copy in `lib/modules.json`. It refuses a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig add --update <module>` for the latter.
 
 - Each file is copied with the bytes aqt-rig ships, with no header, so two machines that copy one release write the same files. Where the copy came from lives only in `lib/modules.json`.
 - It rewrites only module specifiers of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, which esbuild finds by the syntax of each file as a build reads it: in an `import`, an `export ... from` and an `import()` of a string or a template literal without `${}`. An `import type` or `export type ... from` is rewritten too: esbuild drops it before it resolves anything, so add blanks its `type` keyword in the text esbuild reads. It does so in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.
@@ -933,6 +934,17 @@ Copies a module of the library built into aqt-rig, such as `agents`, into the re
 - `hash`, the SHA-256, in hex, of the files as copied: for each file below `path`, in the byte order of its slash path relative to `path`, that path, a zero byte, the length of its content in decimal, a zero byte and the content, with every CRLF read as LF, so a checkout that converts line endings does not change it.
 
 Whether the repo edited a copy is computed each time, never stored: it is edited when the same hash over every file below `path` on disk, a file added there included, differs from `hash`. A part below `path` that is no folder and no regular file, such as a link, makes it edited.
+
+### `aqt-rig add --update [<module>...]`
+
+Updates the copies named, or every copy `lib/modules.json` lists when none is named, to the modules this aqt-rig ships. A name the manifest does not list fails with exit 1 before anything changes. It asks nothing.
+
+- A copy that is current says so and changes nothing.
+- A copy that is behind and not edited gets the files this aqt-rig ships, loses a file the module no longer has, and its entry gets this release's `version`, `requires` and `hash`. aqt-rig runs rig.ts before and after, as `validate` does, writes nothing else and runs no check and no command of a step, then prints, per profile, each call the update added, changed or removed, as one line with everything the call does: a link's target and source, a file part's target, format and content, a step's check and commands as written, and its conditions; a changed call also shows what it was. A call is matched by what it names, such as `link ~/.claude/CLAUDE.md` or `step mise`, and the how-manieth call of that name in its profile it is, never by its line, which moves with the copy. When rig.ts did not build before the update, it says that there is no plan to compare. When it does not build after it, the update stays on disk and the run fails with exit 1 and the error, since `git restore` of the copy and `lib/modules.json` gives the copy back.
+- A copy that is edited, behind or not, keeps every file: add prints a unified diff of the copy against the module this aqt-rig ships, file by file, and exits 3, since only a person can merge the two.
+- A copy of a module this aqt-rig does not ship stays as it is with a line that says so, and add exits 3.
+- With `--json` the result lists each module with `name`, `path`, `copied`, `shipped` and `state`, as `outdated` gives them before the update, the `files` it wrote or removed and the `diff` of an edited one, and `plan`, a list of profiles, each with `profile` and `calls`, each with `change` (`added`, `changed` or `removed`), `call` and, for a changed one, `was`.
+- It commits nothing.
 
 ## `aqt-rig outdated`
 

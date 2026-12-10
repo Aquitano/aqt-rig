@@ -20,6 +20,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/aymanbagabas/go-udiff"
 	"github.com/evanw/esbuild/pkg/api"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -65,6 +66,14 @@ func ReadManifest(repo string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%s does not parse: %w", ModulesManifest, err)
 	}
 	return m, nil
+}
+
+func (m Manifest) find(name string) (CopiedModule, bool) {
+	i := slices.IndexFunc(m.Modules, func(c CopiedModule) bool { return c.Name == name })
+	if i < 0 {
+		return CopiedModule{}, false
+	}
+	return m.Modules[i], true
 }
 
 // with is the manifest with c in place of the module of its name, sorted by name.
@@ -171,7 +180,7 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 		}
 	}
 	if _, err := root.Lstat(into); !errors.Is(err, fs.ErrNotExist) {
-		return Added{}, fmt.Errorf("%s is there already; move it away to add %s again", into, module)
+		return Added{}, fmt.Errorf("%s is there already; aqt-rig add --update %s updates it", into, module)
 	}
 	rewrites, untouched, err := importRewrites(ctx, root, repo, module)
 	if err != nil {
@@ -489,6 +498,104 @@ func edited(root *os.Root, c CopiedModule) bool {
 	}
 	files, err := copyFiles(root, c.Path)
 	return err != nil || hashFiles(files) != c.Hash
+}
+
+// Updated is what Update did to one module: the files it wrote or removed.
+type Updated struct {
+	Name  string
+	Files []string
+}
+
+// Update replaces the files of each copied module named, which must be one the repo has not
+// edited, with those of the module this aqt-rig ships, whose release is version, removes a file
+// the module no longer has, and records it in lib/modules.json.
+func Update(repo string, names []string, version string) (done []Updated, err error) {
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	if linked := linkOnPath(root, ModulesManifest); linked != "" {
+		return nil, fmt.Errorf("%s is a link, and add writes only into folders of the repo", linked)
+	}
+	for _, name := range names {
+		c, ok := manifest.find(name)
+		if !ok {
+			return done, fmt.Errorf("%s lists no module %s", ModulesManifest, name)
+		}
+		if edited(root, c) {
+			return done, fmt.Errorf("%s is edited, so add --update leaves it as it is", c.Path)
+		}
+		old, err := copyFiles(root, c.Path)
+		if err != nil {
+			return done, err
+		}
+		files := shippedFiles(name)
+		updated := Updated{Name: name}
+		for _, file := range slices.Sorted(maps.Keys(files)) {
+			if bytes.Equal(bytes.ReplaceAll(old[file], []byte("\r\n"), []byte("\n")), files[file]) {
+				continue
+			}
+			if err := writeInRoot(root, path.Join(c.Path, file), files[file], 0o600); err != nil {
+				return done, err
+			}
+			updated.Files = append(updated.Files, path.Join(c.Path, file))
+		}
+		for _, file := range slices.Sorted(maps.Keys(old)) {
+			if _, kept := files[file]; kept {
+				continue
+			}
+			if err := root.Remove(path.Join(c.Path, file)); err != nil {
+				return done, err
+			}
+			updated.Files = append(updated.Files, path.Join(c.Path, file))
+		}
+		c.Version, c.Requires, c.Hash = version, moduleRequires(name), hashFiles(files)
+		manifest = manifest.with(c)
+		if err := writeInRoot(root, ModulesManifest, manifest.bytes(), 0o600); err != nil {
+			return done, err
+		}
+		updated.Files = append(updated.Files, ModulesManifest)
+		done = append(done, updated)
+	}
+	return done, nil
+}
+
+// EditedDiff is a unified diff of the copy of a module lib/modules.json lists against the module
+// built into this aqt-rig, file by file, with the copy's CRLF read as LF.
+func EditedDiff(repo, name string) (string, error) {
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return "", err
+	}
+	c, ok := manifest.find(name)
+	if !ok {
+		return "", fmt.Errorf("%s lists no module %s", ModulesManifest, name)
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	var local map[string][]byte
+	if fs.ValidPath(c.Path) && linkOnPath(root, c.Path) == "" {
+		if local, err = copyFiles(root, c.Path); err != nil {
+			return "", err
+		}
+	}
+	shipped := shippedFiles(name)
+	names := slices.Concat(slices.Collect(maps.Keys(local)), slices.Collect(maps.Keys(shipped)))
+	slices.Sort(names)
+	var diff strings.Builder
+	for _, file := range slices.Compact(names) {
+		mine := string(bytes.ReplaceAll(local[file], []byte("\r\n"), []byte("\n")))
+		diff.WriteString(udiff.Unified(path.Join(c.Path, file), path.Join(helperName, name, file), mine, string(shipped[file])))
+	}
+	return diff.String(), nil
 }
 
 // CheckModules lists the problems of lib/modules.json: one that does not parse or lists a module
