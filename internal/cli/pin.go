@@ -40,7 +40,11 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitUsage, errors.New("this aqt-rig is a dev build, which no release has; name the release to pin"))
 			}
 			if minimum {
-				pin = config.MinimumPin(config.Pin(pin.Release()))
+				release := pin.Release()
+				if !config.MinimumPin(config.FirstMinimumRelease).Allows(release) {
+					return fail(ExitUsage, fmt.Errorf("releases before %s cannot read a minimum pin and would hold back on >=%s; pin --min %s or later, or pin %s for exactly that release", config.FirstMinimumRelease, release, config.FirstMinimumRelease, release))
+				}
+				pin = config.MinimumPin(config.Pin(release))
 			}
 			repo, _, err := g.repoPath(sys)
 			if err != nil {

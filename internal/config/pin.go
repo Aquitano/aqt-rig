@@ -91,6 +91,10 @@ var exactVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 // minimumPrefix marks a pin that names the lowest release that may apply the repo.
 const minimumPrefix = ">="
 
+// FirstMinimumRelease is the first release that reads a minimum pin. An earlier one holds back on
+// it as on any pin it cannot read.
+const FirstMinimumRelease = "0.6.0"
+
 // ParsePin reads text as a pin: one release as MAJOR.MINOR.PATCH, or >= and the lowest one.
 func ParsePin(text string) (Pin, error) {
 	version, minimum := strings.CutPrefix(text, minimumPrefix)

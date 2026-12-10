@@ -907,7 +907,7 @@ Says which line of rig.ts declared a path in the home folder, for the profile th
 
 ## `aqt-rig pin [--min] [<version>]`
 
-Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo with that release (see The pinned release). With `--min` it writes `rig: ">=<version>"` instead, so that release and every later one apply it. Without a version it pins the release it is, which a dev build refuses as wrong usage, as it does a version that is not one release, such as `v0.6.1`.
+Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo with that release (see The pinned release). With `--min` it writes `rig: ">=<version>"` instead, so that release and every later one apply it, and refuses a version below 0.6.0 as wrong usage, since a release before 0.6.0 cannot read a minimum and holds back on it. Without a version it pins the release it is, which a dev build refuses as wrong usage, as it does a version that is not one release, such as `v0.6.1`.
 
 - It changes only the `rig:` line, keeping its comment, or adds one at the end. It reads the result back first, and refuses when anything else would change, such as for a `rig:` written over more than its own line or a `rig.yaml` written as one flow mapping. The owner writes those.
 - Before it writes, it asks for the release's `checksums.txt` at `https://github.com/Aquitano/aqt-rig/releases/download/v<version>/checksums.txt`, over HTTPS only as a download is, also after a redirect. A version without a release fails with exit 1 and writes nothing.
