@@ -86,11 +86,10 @@ func LoadProfiles(repo string) (Profiles, error) {
 type rawPlan struct {
 	At       Site `json:"at"`
 	Profiles map[string]struct {
-		OS       OS              `json:"os"`
-		At       Site            `json:"at"`
-		Calls    []rawCall       `json:"calls"`
-		Skills   []rawSkills     `json:"skills"`
-		Problems []pluginProblem `json:"problems"`
+		OS     OS          `json:"os"`
+		At     Site        `json:"at"`
+		Calls  []rawCall   `json:"calls"`
+		Skills []rawSkills `json:"skills"`
 	} `json:"profiles"`
 }
 
@@ -131,15 +130,9 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 			p.at(rp.At.Line(), "profile %s: os: %s is none of linux, mac, windows%s", name, rp.OS, Suggest(string(rp.OS), osNames))
 			profile.OS = ""
 		}
-		for _, found := range rp.Problems {
-			at(repo, list, rp.At, "profile %s: plugin %s: %s", name, found.Plugin, found.Message)
-		}
 		for _, rc := range rp.Calls {
 			c, err := rc.call()
 			site := cmp.Or(rc.At, rp.At)
-			for _, found := range rc.Problems {
-				at(repo, list, site, "profile %s: plugin %s: %s: %s", name, found.Plugin, c.What(), found.Message)
-			}
 			if err != nil {
 				at(repo, list, site, "profile %s: %v", name, err)
 				continue

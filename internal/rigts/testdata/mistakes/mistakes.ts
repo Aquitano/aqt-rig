@@ -1,7 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the agents module into lib/agents as aqt-rig add does, which points the imports below at it.
-import { env, exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
+import { env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 
@@ -137,36 +137,6 @@ export function skills() {
   // @ts-expect-error rig() takes no skills
   rig({ profiles: {}, skills: {} });
 }
-
-export const hooks = plugin({
-  name: "hooks",
-  profile(m, plan) {
-    if (m.os === "linux") m.when(m.wsl.is(true), () => m.link("~/.editorconfig", "base/editorconfig"));
-    // @ts-expect-error a problem is a text
-    plan.problem(1);
-  },
-  step(step, plan) {
-    if (step.run.kind === "shell" && step.undo?.text === undefined) plan.problem(`${step.name} of ${plan.profile} has no undo`);
-    // @ts-expect-error a hook reads a call and cannot change it
-    step.name = "other";
-    // @ts-expect-error a step has no target
-    step.target;
-  },
-  file: (file) => void (file.format === "json" && file.target),
-  // @ts-expect-error a hook that plugin() does not have
-  steps() {},
-});
-
-rig({
-  profiles: {},
-  // @ts-expect-error a plugin is what plugin() takes, with a name
-  plugins: [hooks, { step() {} }],
-});
-
-// @ts-expect-error a profile hook runs for every profile, so it takes any machine
-plugin({ name: "wsl", profile(m: Linux) {} });
-// @ts-expect-error a plugin's hooks are set where it is defined
-hooks.step = () => {};
 
 export const onlySkills = rig({
   profiles: {},

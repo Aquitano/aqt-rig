@@ -31,7 +31,6 @@ type whyCall struct {
 	Kind   string    `json:"kind"`
 	At     string    `json:"at"`
 	Via    []string  `json:"via"`
-	Plugin string    `json:"plugin,omitempty"`
 	When   []string  `json:"when"`
 	Source string    `json:"source,omitempty"`
 	Leaves []whyLeaf `json:"leaves,omitempty"`
@@ -158,7 +157,7 @@ func targets(plan config.Plan) []string {
 }
 
 func describeCall(c config.Call, known config.Known) whyCall {
-	call := whyCall{ID: c.ID, Kind: string(c.Kind), At: string(c.At), Plugin: c.Plugin, Via: []string{}, When: []string{}}
+	call := whyCall{ID: c.ID, Kind: string(c.Kind), At: string(c.At), Via: []string{}, When: []string{}}
 	for _, site := range c.Via {
 		call.Via = append(call.Via, string(site))
 	}
@@ -259,9 +258,6 @@ func printWhy(w io.Writer, report whyReport) {
 		_, _ = fmt.Fprintf(w, "  at      %s\n", c.At)
 		for _, site := range c.Via {
 			_, _ = fmt.Fprintf(w, "  via     %s\n", site)
-		}
-		if c.Plugin != "" {
-			_, _ = fmt.Fprintf(w, "  plugin  %s\n", c.Plugin)
 		}
 		for _, condition := range c.When {
 			_, _ = fmt.Fprintf(w, "  when    %s\n", condition)
