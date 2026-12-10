@@ -187,6 +187,12 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 		return Added{}, err
 	}
 	files := shippedFiles(module)
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, undoAdd(root, into, rewrites, done.Files))
+			done = Added{}
+		}
+	}()
 	for _, file := range slices.Sorted(maps.Keys(files)) {
 		if err := writeInRoot(root, path.Join(into, file), files[file], 0o600); err != nil {
 			return done, err
@@ -206,6 +212,21 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 	done.Files = append(done.Files, ModulesManifest)
 	done.Untouched = untouched
 	return done, nil
+}
+
+// undoAdd puts the repo back as Add found it after a write failed partway, so a second add starts
+// over: it removes the copy, which did not exist before, and writes back each import it rewrote.
+func undoAdd(root *os.Root, into string, rewrites map[string]rewrite, written []string) error {
+	errs := []error{root.RemoveAll(into)}
+	for _, file := range written {
+		if r, ok := rewrites[file]; ok {
+			errs = append(errs, writeInRoot(root, file, r.was, r.perm))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("undo the partial add: %w", err)
+	}
+	return nil
 }
 
 // importRewrites reads the repo's code and gives, by file, the text with each import of
@@ -246,7 +267,7 @@ func importRewrites(ctx context.Context, root *os.Root, repo, module string) (ma
 		if err != nil {
 			return nil, nil, err
 		}
-		rewrites[file] = rewrite{[]byte(rewritten), info.Mode().Perm()}
+		rewrites[file] = rewrite{data: []byte(rewritten), was: data, perm: info.Mode().Perm()}
 	}
 	return rewrites, untouched, nil
 }
@@ -408,6 +429,7 @@ func lineStarts(text string) []int {
 // rewrite is the new text of a file and the mode it keeps.
 type rewrite struct {
 	data []byte
+	was  []byte
 	perm fs.FileMode
 }
 
@@ -584,7 +606,7 @@ func EditedDiff(repo, name string) (string, error) {
 	defer func() { _ = root.Close() }()
 	var local map[string][]byte
 	if fs.ValidPath(c.Path) && linkOnPath(root, c.Path) == "" {
-		if local, err = copyFiles(root, c.Path); err != nil {
+		if local, err = copyFiles(root, c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
 	}

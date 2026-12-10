@@ -212,6 +212,17 @@ func TestAddUpdateShowsAnEditedCopyAsADiffAndChangesNothing(t *testing.T) {
 	}
 }
 
+func TestAddUpdateShowsADeletedCopyAsADiff(t *testing.T) {
+	f := exampleRepo(t)
+	f.expect(0, "--repo", f.repo, "add", "agents")
+	if err := os.RemoveAll(filepath.Join(f.repo, "lib", "agents")); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.expect(3, "--repo", f.repo, "add", "--update"); !strings.Contains(out, "+++ aqt-rig/agents/index.ts") {
+		t.Errorf("add --update on a deleted copy does not show the module as a diff:\n%s", out)
+	}
+}
+
 func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
 	f := exampleRepo(t)
 	f.expect(0, "--repo", f.repo, "add", "agents")
