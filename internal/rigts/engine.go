@@ -52,15 +52,16 @@ type evaluated struct {
 // graph is one run of rig.ts: the modules it parsed, by file URL, and the bytes of each file of
 // the repo it loaded.
 type graph struct {
-	repo    string // the repo's file URL, with a slash at the end
-	helper  string
-	vm      *sobek.Runtime
-	print   io.Writer
-	records map[string]sobek.ModuleRecord
-	urls    map[sobek.ModuleRecord]string
-	loaded  map[string][]byte
-	missing []string
-	jobs    []func()
+	repo       string // the repo's file URL, with a slash at the end
+	helper     string
+	vm         *sobek.Runtime
+	print      io.Writer
+	records    map[string]sobek.ModuleRecord
+	urls       map[sobek.ModuleRecord]string
+	loaded     map[string][]byte
+	missing    []string
+	jobs       []func()
+	rejections map[*sobek.Object]*config.Error
 }
 
 // evaluate runs the rig.ts of repo, an absolute path without links: esbuild removes the types
@@ -75,6 +76,7 @@ func evaluate(repo string, printed io.Writer) (result evaluated, err error) {
 	g := &graph{
 		repo: repoURL(repo), helper: served, vm: sobek.New(), print: printed,
 		records: map[string]sobek.ModuleRecord{}, urls: map[sobek.ModuleRecord]string{}, loaded: map[string][]byte{},
+		rejections: map[*sobek.Object]*config.Error{},
 	}
 	described, err := g.run()
 	if err != nil {
@@ -116,7 +118,12 @@ func (g *graph) run() (json.RawMessage, error) {
 		g.jobs = append(g.jobs, func() {
 			m, err := g.load(referrer, specifier.String())
 			if err != nil {
-				vm.FinishLoadingImportModule(referrer, specifier, capability, nil, g.jsError(err))
+				rejected := g.jsError(err)
+				var refusal *config.Error
+				if object, ok := rejected.(*sobek.Object); ok && errors.As(err, &refusal) {
+					g.rejections[object] = refusal
+				}
+				vm.FinishLoadingImportModule(referrer, specifier, capability, nil, rejected)
 				return
 			}
 			vm.FinishLoadingImportModule(referrer, specifier, capability, m, nil)
@@ -132,15 +139,18 @@ func (g *graph) run() (json.RawMessage, error) {
 	}
 	var done *sobek.Promise
 	if err := g.call(func() { done = entry.Evaluate(vm) }); err != nil {
-		return nil, uncaught(err)
+		return nil, g.uncaught(err)
 	}
 	if err := g.runJobs(); err != nil {
 		return nil, err
 	}
 	switch done.State() {
 	case sobek.PromiseStateRejected:
+		if refusal := g.refusal(done.Result()); refusal != nil {
+			return nil, refusal
+		}
 		if err, ok := done.Result().Export().(error); ok {
-			return nil, uncaught(err)
+			return nil, g.uncaught(err)
 		}
 		return nil, errors.New(thrown(done.Result()))
 	case sobek.PromiseStatePending:
@@ -204,7 +214,7 @@ func (g *graph) runJobs() error {
 		job := g.jobs[0]
 		g.jobs = g.jobs[1:]
 		if err := g.call(job); err != nil {
-			return uncaught(err)
+			return g.uncaught(err)
 		}
 	}
 	return nil
@@ -227,6 +237,26 @@ func (g *graph) jsError(err error) sobek.Value {
 		return g.vm.ToValue(err.Error())
 	}
 	return value
+}
+
+// uncaught is the refusal of an import() when rig.ts let the error it rejected with through as it
+// was, so it keeps the file and line of what it refused, and otherwise as uncaught names it.
+func (g *graph) uncaught(err error) error {
+	var exception *sobek.Exception
+	if errors.As(err, &exception) {
+		if refusal := g.refusal(exception.Value()); refusal != nil {
+			return refusal
+		}
+	}
+	return uncaught(err)
+}
+
+func (g *graph) refusal(rejected sobek.Value) *config.Error {
+	object, ok := rejected.(*sobek.Object)
+	if !ok {
+		return nil
+	}
+	return g.rejections[object]
 }
 
 // uncaught names an error the engine throws past every catch, which says only its stack. One the

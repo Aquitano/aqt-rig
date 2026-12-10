@@ -172,3 +172,11 @@ func TestAnImportOfAModuleOfTheLibraryFailsOnItsLine(t *testing.T) {
 		})
 	}
 }
+
+func TestAnAwaitedImportOfAModuleOfTheLibraryFailsOnItsLine(t *testing.T) {
+	root, _, _, err := build(t, `import "./base/mods.ts";`, "", "base/mods.ts", "// a module\nconst { opencode } = await import(\"aqt-rig/agents/adapters/opencode\");\nexport { opencode };\n")
+	t.Cleanup(config.UsePlan(root, config.Built{Err: err}))
+	if _, problems := config.Check(root); len(problems) != 1 || problems[0].Path != "base/mods.ts" || problems[0].Line != 2 {
+		t.Errorf("Check = %v, want the one problem on base/mods.ts:2", problems)
+	}
+}
