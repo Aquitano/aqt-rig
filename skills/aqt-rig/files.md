@@ -1,0 +1,49 @@
+# Files, keys, give-back and steps
+
+## Files written key by key
+
+`m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes, and the app keeps every other key. A TOML file keeps its comments and lines. A JSON file that changes is written again with two-space indentation and its keys in their order.
+
+When apply says it keeps a key, an app or the owner set it to another value. Show the owner `aqt-rig diff <file>` and leave it. A key the file already held before aqt-rig is replaced by a yes to the question `aqt-rig apply` asks at a terminal, which keeps the old value to give back. Only a key an app changed after aqt-rig wrote it needs `--overwrite`, and only when the owner asks.
+
+## Files written whole
+
+`m.ini`, `m.gitconfig` and `m.text` write a whole file, which aqt-rig owns. An INI file holds keys and `[section]`s of keys. A git config file holds sections of variables, such as `{ user: { email: env.GIT_EMAIL } }`, and `{ gpg: { ssh: { allowedSignersFile: "..." } } }` for `[gpg "ssh"]`. Several calls on one target merge into one object. A hand-written `~/.gitconfig` is linked from the repo and includes the small file `m.gitconfig` writes.
+
+When apply keeps such a file, someone edited it. Show the owner `aqt-rig diff <file>` and leave it.
+
+## Removing a line gives back
+
+Removing a line from `rig.ts` undoes it on the next apply or sync. aqt-rig gives back what the key, text file or link held before it first wrote there: the old value returns, a key or file it created goes, and a real file a link replaced moves back. A value an app changed since aqt-rig wrote it stays. A dry run names what it would give back and why, never the value.
+
+To drop a setting from a machine, remove its line. Do not edit the file by hand first, or the app's value counts as changed and stays.
+
+## `--overwrite`
+
+`aqt-rig apply --overwrite <file>` replaces an app's edits to the keys the profile sets, or the whole of a text file, with the profile's version. What it replaces is not kept. Run it only when the owner asks for that file.
+
+## Paths in the way
+
+When apply reports a path as in the way (a link into another folder, a real file or a real folder), leave it. Only the owner can replace it, by answering the question `aqt-rig apply` asks at a terminal or by running `aqt-rig init`. Either moves real files and folders aside to a `.pre-aqt-rig` path. For a generated file, the report says what a yes would do with the content the link points to.
+
+## Steps and undo
+
+`m.step(name, { env, check, run, undo })` runs `run` when `check` fails. A step that installs something keeps it when its line goes, unless it has an `undo`:
+
+```ts
+m.step("lazygit", {
+  check: onPath("lazygit"),
+  run: shell`brew install lazygit`,
+  undo: shell`brew uninstall lazygit || true`,
+});
+```
+
+On Windows, `undo: pwsh\`winget uninstall --id JesseDuffield.lazygit --exact\``. An undo is `shell` or `pwsh`, never `script()` or `installer()`.
+
+- The undo runs once when the step is no longer declared for the machine (line removed, `m.when` no longer holds, another profile), and only where aqt-rig ran `run` itself.
+- Renaming a step undoes nothing when the renamed step keeps its `run` or its `undo`, and its `env`.
+- A committed removal reaches every machine at its next sync, but sync and the timer run no undo. It waits for `aqt-rig apply` run by hand, and `status --json` lists it in `apply.undo_waiting`.
+- Add an `undo` only for what should go from every machine that ran the step.
+- A failed undo fails the run and is tried again on the next one, unless the step's check fails too: then the thing is already gone and the undo counts as done. A step whose check is `unchanged()` or `script()` has no such fallback, so make its undo succeed when the thing is already gone.
+
+A command's text holds no value of the machine. Name a public value in the step's `env`, as `env: { EMAIL: env.GIT_EMAIL }`, and read `"$EMAIL"` in `shell` or `$env:EMAIL` in `pwsh`.

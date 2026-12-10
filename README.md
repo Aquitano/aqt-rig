@@ -97,7 +97,7 @@ conflict without rebasing or force-pushing.
 
 - [Spec](docs/spec.md) holds every rule: `rig.ts` and `rig.yaml`, generated files, the scheduler, sync states, and exit codes.
 - [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, generated files, a step, an `m.when`, and two skills.
-- [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and handle each sync state.
+- [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and act on each code, with a reference file per topic beside it.
 
 ## License
 

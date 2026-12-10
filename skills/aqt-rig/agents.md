@@ -1,0 +1,31 @@
+# Coding agents and library modules
+
+## The `agents()` module
+
+A repo made by `aqt-rig new` sets up the coding agents in `modules/agents.ts` with `agents(m, { instructions, for, skills, mcp, gateway, subagents })` from `lib/agents/`, the repo's own copy of a module aqt-rig ships. Read `lib/agents/` for every option and for the files and keys each agent gets; `adapters/` there holds one file per agent.
+
+- `for` names the agents, as `{ claude: {}, codex: { skills: { exclude: ["claude-*"] } } }`. Nothing is set up for an agent left out.
+- On an agent, `skills: false` links no skills, `mcp: false` writes no MCP server, and `settings` sets keys of its own settings file. An editor suggests Claude's and Codex's keys from their apps' schemas.
+- To add an MCP server with a token, declare the token in `.env.schema` and ask the owner to set its value (see `values.md`). Codex on Windows cannot read a token, so a Windows profile that gives Codex a server with one fails the build: set `codex: { mcp: false }` there, or leave out the token.
+
+## The model gateway
+
+`gateway: { anthropic, openai, key }` sends each agent's model requests through a model gateway such as LiteLLM. It writes only the gateway's address and the key the owner gives as a secret value. It never copies, stores or moves an agent's subscription login.
+
+- `anthropic` is the gateway's root for the Anthropic API, written without `/v1` and without a slash at the end, since rig.ts cannot change a value of the machine and OpenCode would get `//v1`. `openai` is its OpenAI address, ending in `/v1`.
+- Each is a literal (`https://...`, `http://127.0.0.1...` or `http://localhost...`) or an `env.NAME`. An agent is pointed at the gateway only when the address for its API is given.
+- Claude gets `env.ANTHROPIC_BASE_URL` and `env.ANTHROPIC_AUTH_TOKEN` in `~/.claude/settings.json`. Codex gets `model_provider = "gateway"` and `[model_providers.gateway]` with `experimental_bearer_token` in `~/.codex/config.toml`. OpenCode gets `providers.anthropic.settings` and `providers.openai.settings` (`baseURL` and `apiKey`) in `~/.config/opencode/opencode.json`. Each sends the key as a bearer token, except OpenCode's anthropic provider, which sends it as `x-api-key`.
+- The key goes into those files, so it works on every OS, and `diff` never shows their values. aqt-rig's own records in the state folder hold it too, in files of mode 600, since giving a value back needs it. It is nowhere else.
+- Without `key`, each agent keeps its own login and only the address changes; Codex then gets `requires_openai_auth = true`.
+
+To share a gateway with every machine, declare its addresses in `.env.schema` as values marked `@sensitive=false`, with the address as the value, such as `LLM_GATEWAY_URL=https://llm.example.com`, and commit the schema. Declare the key there too, and ask the owner to make `.env.schema` read it from where their shared secrets live, such as a Varlock plugin. A machine whose Varlock can read it gets the key at its next sync or apply.
+
+## Library modules
+
+A library module, such as `agents`, is used only as the repo's own copy in `lib/<module>/`, which `lib/modules.json` records. Edit the copy in place; it is the repo's code.
+
+- `aqt-rig module outdated` prints each copy's state: `current`, `behind`, `edited`, `edited-and-behind` or `unknown` (see `codes.md`). It changes nothing.
+- `aqt-rig module update [<module>...]` updates a copy nobody edited to the module this aqt-rig ships, and prints per profile each call the update added, changed, removed or moved, without running anything. Run it only with the owner's agreement, and show them that plan before you commit it. For an edited copy it changes nothing, prints a diff and exits 3, since only a person can merge the two.
+- `aqt-rig module add <module>` copies a module into `lib/<module>`, points the imports at the copy and records it in `lib/modules.json`. It commits nothing.
+
+When `validate` says a file imports `"aqt-rig/agents"`, which only earlier versions served, the repo has no copy yet. With the owner's agreement, run `aqt-rig module add agents`, then `aqt-rig validate` again. When add lists places it left as they were and exits 3, show the owner each `file:line`.

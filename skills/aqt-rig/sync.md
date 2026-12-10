@@ -1,0 +1,49 @@
+# Sync
+
+## What one run does
+
+1. Stops as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has a detached HEAD, has a merge, rebase, cherry-pick or revert in progress, or has a remote the branch does not track.
+2. Commits each changed own skill, one commit per skill, once its files have not changed for the quiet period. An own skill is a folder directly under a `sync.commit` folder that holds a `SKILL.md`. It commits a repo file or folder that a link marks with `m.link(target, source, { sync: true })` the same way. Only a link takes `sync`.
+3. Fetches. When the remote cannot be reached, the run ends `offline` and the next one tries again.
+4. Fast-forwards, or builds a merge commit without touching the working tree. Two machines that changed the same files end as `conflict`, and nothing in the working tree changes.
+5. Pushes when the difference to the remote touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.
+6. Applies when the checkout moved, or the last apply failed, held back or waited for values. An unattended apply writes no file and runs no step while an input such as `rig.ts` differs from HEAD: it links skills and waits until each input matches HEAD.
+
+A repo without a remote is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`. Until the first commit it commits nothing.
+
+Only the timer's sync runs `aqt-rig upgrade`, when the last upgrade is older than `upgrade.every`. An `aqt-rig sync` you run never upgrades; `aqt-rig sync --dry-run` says whether an upgrade is due.
+
+## Files sync leaves alone
+
+`status --json` lists them in `waiting.files`, each with `why` (see `codes.md`). A file with `why` `quiet` is committed by a later run. `outside-skills`, `copied-skill` and `staged` are for the owner to commit. `nested-repo` is a folder with a `.git` of its own, which sync never commits; tell the owner.
+
+## Own skills and copied skills
+
+A skill listed in the manifest (`sync.manifest` in `rig.yaml`, by default `common/agents/upstream-skills.json`) is copied from another repository, and sync never commits it. To change it, change the skill in its source repository, then copy it here again and update the manifest entry in the same commit. Never edit the copy alone.
+
+## Resolve a conflict
+
+Use plain git in the config repository, then let sync go on:
+
+```sh
+cd ~/.dotfiles
+git merge origin/main
+# edit each file git names: keep both machines' changes unless one clearly replaces the other
+git add <each resolved file>
+git commit --no-edit
+aqt-rig sync
+```
+
+`aqt-rig sync` pushes the merge when it changes only own skills, and exits 0. Then `aqt-rig status --json` shows `sync.state` `ok`. Never rebase and never force-push the repo.
+
+## The pinned release
+
+`rig: "<version>"` in `rig.yaml` names the one aqt-rig release every machine applies the repo with, and `rig: ">=<version>"` the lowest one. `machine.aqt_rig_pin` in `status --json` is the pin this machine has to meet; after a held sync it is the pin of the incoming commit. `machine.aqt_rig_pin_verdict` says how this aqt-rig stands to it (see `codes.md`).
+
+On `mismatch` or `too-old`, `health` has `rig-version-held`, and sync stops as `blocked` with `sync.reason.code` `rig-version`. `init`, `apply`, `apply --dry-run` and `diff` exit 3 and apply nothing, and no extension runs. Sync's own commits stay local and unpushed until then.
+
+1. Tell the owner to install a release the pin allows, for example `mise use -g github:Aquitano/aqt-rig@<version>`, and then to run `aqt-rig timer on`, so the timer runs the new binary.
+2. Once `machine.aqt_rig_pin_verdict` is `matches` or `satisfied`, run `aqt-rig sync` to take in what the hold kept back.
+3. Run `aqt-rig skill install --local` (or `--global`) to update an installed copy of this skill to the new release.
+
+Never edit or remove `rig:` to match this machine. Only the owner changes the pin, with `aqt-rig pin <version>` or `aqt-rig pin --min <version>`.
