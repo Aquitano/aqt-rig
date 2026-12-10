@@ -1,5 +1,6 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
-// test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first.
+// test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
+// copies the agents module into lib/agents as aqt-rig add does, which points the imports below at it.
 import { env, exists, fmt, installer, isLink, onPath, plugin, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";

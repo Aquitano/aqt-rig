@@ -577,8 +577,8 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	}
 }
 
-// tsc runs tsc on dir, a copy of testdata/name, after writing its helper with types and the library,
-// and fails the test with what tsc printed.
+// tsc runs tsc on dir, a copy of testdata/name, after writing its helper with types and copying the
+// agents module into it as aqt-rig add does, and fails the test with what tsc printed.
 func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	t.Helper()
 	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
@@ -591,7 +591,7 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	if _, err := rigts.WriteHelper(t.Context(), dir, types(dir)); err != nil {
 		t.Fatal(err)
 	}
-	if err := rigts.WriteLib(dir, "dev"); err != nil {
+	if _, err := rigts.Add(t.Context(), dir, "agents", "dev"); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("tsc", "-p", ".", "--pretty", "false")

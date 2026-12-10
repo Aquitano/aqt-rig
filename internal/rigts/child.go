@@ -98,6 +98,11 @@ func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 			fmt.Fprintf(stderr, "aqt-rig: rig.ts printed %d bytes more than the %d KiB shown\n", printed.dropped, PrintLimit>>10)
 		}
 		if o.err != nil {
+			var refused *config.Error
+			if errors.As(o.err, &refused) {
+				data, _ := json.Marshal(refusal{File: refused.Path, Line: refused.Line, Message: refused.Message})
+				_, _ = stdout.Write(data)
+			}
 			fmt.Fprintln(stderr, readable(o.err.Error()))
 			return 1, true
 		}
@@ -108,6 +113,22 @@ func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 		return 0, true
 	}
 }
+
+// refusal is what a child that failed on an import aqt-rig refuses writes to stdout, so the
+// problem reaches validate on the line of the import.
+type refusal struct {
+	File    string `json:"file"`
+	Line    int    `json:"line"`
+	Message string `json:"message"`
+}
+
+// refusedBuildError is a build that failed on a refused import: its message, and the problem on the line.
+type refusedBuildError struct {
+	error
+	problem *config.Error
+}
+
+func (r refusedBuildError) Unwrap() []error { return []error{r.error, r.problem} }
 
 // enginePosition is a position in a stack frame of the engine: a line, a column that counts from
 // 0, and the offset of the instruction.
@@ -199,7 +220,12 @@ func (rt Runtime) run(ctx context.Context, repo string) (evaluated, error) {
 	case ctx.Err() != nil:
 		return evaluated{}, fmt.Errorf("could not run %s: %w", config.EntryFile, ctx.Err())
 	case err != nil && printed != "":
-		return evaluated{}, fmt.Errorf("could not run %s:\n%s", config.EntryFile, printed)
+		failed := fmt.Errorf("could not run %s:\n%s", config.EntryFile, printed)
+		var r refusal
+		if json.Unmarshal(stdout.Bytes(), &r) == nil && r.File != "" {
+			return evaluated{}, refusedBuildError{failed, &config.Error{Path: r.File, Line: r.Line, Message: r.Message}}
+		}
+		return evaluated{}, failed
 	case err != nil:
 		return evaluated{}, fmt.Errorf("could not run %s: %w", config.EntryFile, err)
 	}

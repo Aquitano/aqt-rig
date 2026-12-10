@@ -74,6 +74,25 @@ func exampleBeforeAdd(t *testing.T) *fixture {
 	return f
 }
 
+// A repo that imports a module of the library from aqt-rig gets one problem on that line, which
+// names aqt-rig add, and validates after the add.
+func TestARepoThatImportsTheLibraryValidatesAfterAdd(t *testing.T) {
+	f := exampleBeforeAdd(t)
+	out := f.expect(1, "--repo", f.repo, "validate", "--json")
+	var problems []struct {
+		File, Message string
+		Line          int
+	}
+	if err := json.Unmarshal([]byte(out), &problems); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(problems) != 1 || problems[0].File != "modules/agents.ts" || problems[0].Line != 2 || !strings.Contains(problems[0].Message, "aqt-rig add agents") {
+		t.Errorf("validate --json before add:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "add", "agents")
+	f.expect(0, "--repo", f.repo, "validate")
+}
+
 // copiedFromAnOlderRelease records the copy of agents as one copied from release 1.0.0 with the files it
 // holds now, as a copy of an older module looks.
 func copiedFromAnOlderRelease(t *testing.T, f *fixture) {

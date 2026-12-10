@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -183,7 +184,7 @@ func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 }
 
 // sites names where rig.ts stands, innermost first, as file:line:column of the TypeScript source,
-// without the frames of the helper, the library and aqt-rig's own scripts.
+// without the frames of the helper and aqt-rig's own scripts.
 func (g *graph) sites(sobek.FunctionCall) sobek.Value {
 	var sites []any
 	for _, frame := range g.vm.CaptureCallStack(0, nil) {
@@ -229,7 +230,7 @@ func (g *graph) jsError(err error) sobek.Value {
 }
 
 // uncaught names an error the engine throws past every catch, which says only its stack. One the
-// helper or the library throws names the place in the repo that called it.
+// helper throws names the place in the repo that called it.
 func uncaught(err error) error {
 	var overflow *sobek.StackOverflowError
 	if errors.As(err, &overflow) {
@@ -295,16 +296,19 @@ func (g *graph) load(referrer any, specifier string) (sobek.ModuleRecord, error)
 	return m, nil
 }
 
-// builtIn says whether a module is one aqt-rig serves: the helper, or a file of the library.
+// builtIn says whether a module is the helper, which aqt-rig serves.
 func builtIn(name string) bool {
-	return name == HelperFile || strings.HasPrefix(name, LibFolder+"/")
+	return name == HelperFile
 }
 
 // resolve applies the import rules: only TypeScript and JavaScript files of the repo, outside
-// node_modules, by their path, and not through a link, and the helper and the library aqt-rig serves.
+// node_modules, by their path, and not through a link, and the helper aqt-rig serves.
 func (g *graph) resolve(from, specifier string) (string, error) {
-	if specifier == helperName || strings.HasPrefix(specifier, helperName+"/") {
-		return g.served(specifier)
+	if specifier == helperName {
+		return g.repo + HelperFile, nil
+	}
+	if module, ok := strings.CutPrefix(specifier, helperName+"/"); ok {
+		return "", g.libraryImport(from, specifier, module)
 	}
 	if !importable.MatchString(specifier) {
 		return "", fmt.Errorf("aqt-rig: rig.ts may import only files inside the repo, not %s", specifier)
@@ -321,8 +325,8 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 		return "", fmt.Errorf("aqt-rig: %s is not a path: %w", specifier, err)
 	}
 	wanted := u.String()
-	if served, err := g.servedFromAqtRig(wanted, from); served {
-		return wanted, err
+	if g.served(wanted) {
+		return wanted, nil
 	}
 	if path.Ext(u.Path) == ".json" {
 		return "", fmt.Errorf("aqt-rig: rig.ts cannot import JSON, as %s does with %s; export the data from a .ts file instead", g.relative(from), specifier)
@@ -350,28 +354,22 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 	return wanted, nil
 }
 
-// served resolves the bare name of the helper, and aqt-rig/<module> to the file of the library
-// it names.
-func (g *graph) served(specifier string) (string, error) {
-	if specifier == helperName {
-		return g.repo + HelperFile, nil
+// libraryImport is why rig.ts may not import aqt-rig/<module>: a module of the library is the
+// repo's own copy, which aqt-rig add makes. It names the line of the import when it finds one, as a
+// problem validate reports there.
+func (g *graph) libraryImport(from, specifier, module string) error {
+	name := g.relative(from)
+	module, _, _ = strings.Cut(module, "/")
+	message := fmt.Sprintf("imports %q, but aqt-rig serves only %q; aqt-rig add %s copies the module into %s and points the import at the copy", specifier, helperName, module, path.Join(ModulesFolder, module))
+	if !slices.Contains(libModules(), module) {
+		message = fmt.Sprintf("imports %q, but aqt-rig serves only %q, and its library has no module %s; it has %s", specifier, helperName, module, strings.Join(libModules(), ", "))
 	}
-	file, found := libModule(strings.TrimPrefix(specifier, helperName+"/"))
-	if !found {
-		return "", fmt.Errorf("aqt-rig: aqt-rig has no module %s; it serves %s/%s", specifier, helperName, strings.Join(libModules(), ", "+helperName+"/"))
-	}
-	return g.repo + LibFolder + "/" + file, nil
+	return &config.Error{Path: name, Line: specifierLine(name, string(g.loaded[from]), specifier), Message: message}
 }
 
-func (g *graph) servedFromAqtRig(wanted, from string) (served bool, missingFromLibrary error) {
-	name := g.relative(wanted)
-	if !strings.HasPrefix(wanted, g.repo) || !builtIn(name) {
-		return false, nil
-	}
-	if name != HelperFile && !libFile(strings.TrimPrefix(name, LibFolder+"/")) {
-		return true, fmt.Errorf("cannot find %s, which %s imports", name, g.relative(from))
-	}
-	return true, nil
+// served says whether wanted, a file URL, is the helper's path in the repo, which aqt-rig serves.
+func (g *graph) served(wanted string) bool {
+	return wanted == g.repo+HelperFile
 }
 
 func (g *graph) inside(wanted string) bool {
@@ -382,18 +380,10 @@ func (g *graph) refused(wanted string) error {
 	return fmt.Errorf("aqt-rig: rig.ts may import only .ts, .mts, .js and .mjs files inside the repo, not %s", filePath(wanted))
 }
 
-// source is the JavaScript of a module: a file of the repo without its types, the helpers, or a
-// file of the library.
+// source is the JavaScript of a module: a file of the repo without its types, or the helper.
 func (g *graph) source(wanted, name string) (string, error) {
-	if wanted == g.repo+HelperFile {
+	if g.served(wanted) {
 		return strip(g.helper, name, api.LoaderTS)
-	}
-	if file, ok := strings.CutPrefix(wanted, g.repo+LibFolder+"/"); ok {
-		data, err := lib.ReadFile(path.Join(libRoot, file))
-		if err != nil {
-			return "", err
-		}
-		return strip(string(data), name, api.LoaderTS)
 	}
 	data, err := os.ReadFile(filePath(wanted))
 	if err != nil {

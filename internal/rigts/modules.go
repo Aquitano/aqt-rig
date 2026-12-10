@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -312,13 +313,9 @@ func importRewrites(ctx context.Context, root *os.Root, repo, module string) (ma
 // file, as a build reads it, so a string that only holds the name stays. It reports a path once
 // per kind of import, so the scan runs again until a pass changes nothing.
 func pointSpecifiers(file, text, module string) (string, error) {
-	loader := api.LoaderTS
-	if ext := path.Ext(file); ext == ".js" || ext == ".mjs" {
-		loader = api.LoaderJS
-	}
 	prefix := helperName + "/" + module
 	for {
-		found, err := specifiers(file, text, prefix, loader)
+		found, err := specifiers(file, text, prefix, loaderOf(file))
 		if err != nil {
 			return "", err
 		}
@@ -364,6 +361,28 @@ func isQuotedSpecifier(quoted, prefix string) bool {
 	}
 	inner := quoted[1 : len(quoted)-1]
 	return inner == prefix || strings.HasPrefix(inner, prefix+"/")
+}
+
+func loaderOf(file string) api.Loader {
+	if ext := path.Ext(file); ext == ".js" || ext == ".mjs" {
+		return api.LoaderJS
+	}
+	return api.LoaderTS
+}
+
+// specifierLine is the line of the first module specifier in the code of file that is exactly
+// specifier, or 0 when it has none a build reads, as for a computed import().
+func specifierLine(file, text, specifier string) int {
+	found, err := specifiers(file, text, specifier, loaderOf(file))
+	if err != nil {
+		return 0
+	}
+	for _, at := range found {
+		if text[at.start+1:at.end-1] == specifier {
+			return sort.SearchInts(lineStarts(text), at.start+1)
+		}
+	}
+	return 0
 }
 
 // specifier is where a module specifier stands in the text, quotes included, and the path esbuild
