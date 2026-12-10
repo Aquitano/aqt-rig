@@ -197,7 +197,7 @@ func printLeaves(w io.Writer, file diffFile) {
 		overwrite = overwrite || leaf.kept
 	}
 	if overwrite {
-		fmt.Fprintf(w, "  apply --overwrite %s takes the profile's value for the kept leaves\n", file.Target)
+		fmt.Fprintf(w, "  apply --overwrite %s takes the profile's value for the kept leaves\n", shellArg(file.Target))
 	}
 }
 
