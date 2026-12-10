@@ -145,6 +145,9 @@ func namedModules(repo, version string, names []string) ([]rigts.ModuleStatus, e
 func updateBehind(ctx context.Context, sys *System, p printer, repo string, names []string, result *updateResult) error {
 	rt := runtimeFor(sys)
 	before, beforeErr := rt.Evaluate(ctx, repo)
+	if ctx.Err() != nil {
+		return fail(ExitFailed, fmt.Errorf("interrupted before the update, which changed nothing: %w", ctx.Err()))
+	}
 	updated, err := rigts.Update(repo, names, release(sys.Version))
 	for _, u := range updated {
 		for _, file := range u.Files {
