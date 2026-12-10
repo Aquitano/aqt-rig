@@ -52,7 +52,7 @@ type Printer func(level Level, label, text string)
 // release, or the warning a dev build gets.
 func HeldByPin(say Printer, check config.PinCheck) bool {
 	switch check.Verdict {
-	case config.PinMismatch:
+	case config.PinMismatch, config.PinTooOld:
 		say(Fail, "pin", check.Held())
 		if install := check.Want.Install(); install != "" {
 			say(Info, "", install)
@@ -60,7 +60,7 @@ func HeldByPin(say Printer, check config.PinCheck) bool {
 		return true
 	case config.PinDev:
 		say(Warn, "pin", check.DevWarning())
-	case config.Unpinned, config.PinMatches:
+	case config.Unpinned, config.PinMatches, config.PinSatisfied:
 	}
 	return false
 }

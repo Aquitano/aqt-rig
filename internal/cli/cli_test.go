@@ -548,6 +548,11 @@ func TestUsageErrorsPrintUsageWithExampleAndSuggestClosestCommand(t *testing.T) 
 			[]string{"did you mean"},
 		},
 		{
+			[]string{"module", "outdtaed", "--json"},
+			[]string{`error    unknown command "outdtaed" for "aqt-rig module"; did you mean outdated?`},
+			nil,
+		},
+		{
 			[]string{"why"},
 			[]string{"error    accepts 1 arg(s), received 0", "usage    aqt-rig why <path> [flags], for example: aqt-rig why ~/.gitconfig"},
 			nil,

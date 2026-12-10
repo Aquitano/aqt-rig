@@ -1,0 +1,745 @@
+package rigts
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/aymanbagabas/go-udiff"
+	"github.com/evanw/esbuild/pkg/api"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+)
+
+// ModulesFolder is where add copies a module of the library into the repo.
+const ModulesFolder = "lib"
+
+// ModulesManifest is the file, as a slash path in the repo, that lists each module add copied.
+const ModulesManifest = ModulesFolder + "/modules.json"
+
+// libMeta holds, for each module of the library, the lowest release whose core the module needs.
+//
+//go:embed libmeta
+var libMeta embed.FS
+
+// CopiedModule is a module of the library the repo holds a copy of: where, the release it was
+// copied from, the lowest release it needs, and the hash of its files as they were copied.
+type CopiedModule struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Version  string `json:"version"`
+	Requires string `json:"requires"`
+	Hash     string `json:"hash"`
+}
+
+// Manifest is lib/modules.json: the modules the repo copied, by name.
+type Manifest struct {
+	Modules []CopiedModule `json:"modules"`
+}
+
+// ReadManifest reads lib/modules.json, and gives an empty one for a repo without it.
+func ReadManifest(repo string) (Manifest, error) {
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(ModulesManifest)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Manifest{}, nil
+	}
+	if err != nil {
+		return Manifest{}, err
+	}
+	var listed struct {
+		Modules *[]CopiedModule `json:"modules"`
+	}
+	if err := json.Unmarshal(data, &listed); err != nil {
+		return Manifest{}, fmt.Errorf("%s does not parse: %w", ModulesManifest, err)
+	}
+	if listed.Modules == nil {
+		return Manifest{}, fmt.Errorf("%s has no list of modules", ModulesManifest)
+	}
+	m := Manifest{Modules: *listed.Modules}
+	for i, c := range m.Modules {
+		if slices.ContainsFunc(m.Modules[:i], func(before CopiedModule) bool { return before.Name == c.Name }) {
+			return Manifest{}, fmt.Errorf("%s lists the module %s twice", ModulesManifest, c.Name)
+		}
+	}
+	return m, nil
+}
+
+func (m Manifest) find(name string) (CopiedModule, bool) {
+	i := slices.IndexFunc(m.Modules, func(c CopiedModule) bool { return c.Name == name })
+	if i < 0 {
+		return CopiedModule{}, false
+	}
+	return m.Modules[i], true
+}
+
+// with is the manifest with c in place of the module of its name, sorted by name.
+func (m Manifest) with(c CopiedModule) Manifest {
+	modules := slices.DeleteFunc(slices.Clone(m.Modules), func(old CopiedModule) bool { return old.Name == c.Name })
+	modules = append(modules, c)
+	slices.SortFunc(modules, func(a, b CopiedModule) int { return strings.Compare(a.Name, b.Name) })
+	return Manifest{Modules: modules}
+}
+
+// bytes is the manifest as add writes it, the same on every machine.
+func (m Manifest) bytes() []byte {
+	data, _ := json.MarshalIndent(m, "", "  ")
+	return append(data, '\n')
+}
+
+// moduleRequires is the lowest release whose core module needs, from its file in libmeta.
+func moduleRequires(module string) string {
+	data, err := libMeta.ReadFile("libmeta/" + module + ".json")
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		Requires string `json:"requires"`
+	}
+	_ = json.Unmarshal(data, &meta)
+	return meta.Requires
+}
+
+// shippedFiles are the files of a module of the library, by slash path below its folder.
+func shippedFiles(module string) map[string][]byte {
+	files := map[string][]byte{}
+	_ = walkLib(module, func(file string, data []byte) error {
+		files[strings.TrimPrefix(file, module+"/")] = data
+		return nil
+	})
+	return files
+}
+
+// copyFiles are the files below dir in root, by slash path below it. A part that is neither a
+// folder nor a regular file, such as a link, counts as a file whose content no copy has.
+func copyFiles(root *os.Root, dir string) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	err := fs.WalkDir(root.FS(), dir, func(name string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir():
+			return nil
+		}
+		rel := strings.TrimPrefix(name, dir+"/")
+		if !d.Type().IsRegular() {
+			files[rel] = []byte("\x00not a regular file")
+			return nil
+		}
+		data, err := root.ReadFile(name)
+		files[rel] = data
+		return err
+	})
+	return files, err
+}
+
+// hashFiles is the hash lib/modules.json keeps of a module's files: sha256 over each file in the
+// order of its path, as the path, a zero byte, the length of its content in decimal, a zero byte
+// and the content, with CRLF read as LF so a checkout that converts line endings stays pristine.
+func hashFiles(files map[string][]byte) string {
+	sum := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		data := bytes.ReplaceAll(files[name], []byte("\r\n"), []byte("\n"))
+		_, _ = sum.Write([]byte(name + "\x00" + strconv.Itoa(len(data)) + "\x00"))
+		_, _ = sum.Write(data)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+// Added is what Add did: the files it wrote or changed, and the places that still name the module
+// outside an import or an import() with a plain string, which it left for a person.
+type Added struct {
+	Files     []string
+	Untouched []string
+}
+
+// Add copies a module of the library into the repo at lib/<module>, points the repo's imports of
+// aqt-rig/<module> at the copy, and lists it in lib/modules.json with version, the release it
+// came from. It checks every path it would write before it writes any, and refuses one a link
+// leads to.
+func Add(ctx context.Context, repo, module, version string) (done Added, err error) {
+	if !slices.Contains(libModules(), module) {
+		return Added{}, fmt.Errorf("aqt-rig has no module %s; it has %s", module, strings.Join(libModules(), ", "))
+	}
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return Added{}, err
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return Added{}, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	into := path.Join(ModulesFolder, module)
+	for _, name := range []string{into, ModulesManifest} {
+		if linked := linkOnPath(root, name); linked != "" {
+			return Added{}, fmt.Errorf("%s is a link, and add writes only into folders of the repo", linked)
+		}
+	}
+	if _, err := root.Lstat(into); !errors.Is(err, fs.ErrNotExist) {
+		return Added{}, thereAlready(manifest, into, module)
+	}
+	rewrites, untouched, err := importRewrites(ctx, root, repo, module)
+	if err != nil {
+		return Added{}, err
+	}
+	if err := reserveCopy(root, into, module); err != nil {
+		return Added{}, err
+	}
+	files := shippedFiles(module)
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, undoAdd(root, into, rewrites, done.Files))
+			done = Added{}
+		}
+	}()
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		if err := writeInRoot(root, path.Join(into, file), files[file], 0o600); err != nil {
+			return done, err
+		}
+		done.Files = append(done.Files, path.Join(into, file))
+	}
+	for _, file := range slices.Sorted(maps.Keys(rewrites)) {
+		if err := writeInRoot(root, file, rewrites[file].data, rewrites[file].perm); err != nil {
+			return done, err
+		}
+		done.Files = append(done.Files, file)
+	}
+	copied := CopiedModule{Name: module, Path: into, Version: version, Requires: moduleRequires(module), Hash: hashFiles(files)}
+	if err := writeInRoot(root, ModulesManifest, manifest.with(copied).bytes(), 0o600); err != nil {
+		return done, err
+	}
+	done.Files = append(done.Files, ModulesManifest)
+	done.Untouched = untouched
+	return done, nil
+}
+
+func thereAlready(manifest Manifest, into, module string) error {
+	if _, listed := manifest.find(module); !listed {
+		return fmt.Errorf("%s is there already and %s does not list it; move it away and add again", into, ModulesManifest)
+	}
+	return fmt.Errorf("%s is there already; aqt-rig module update %s updates it", into, module)
+}
+
+// reserveCopy makes the folder of the copy, and fails when it is there, so the undo of a failed
+// add removes only a folder this add made, never one another add made meanwhile.
+func reserveCopy(root *os.Root, into, module string) error {
+	if err := root.MkdirAll(ModulesFolder, 0o750); err != nil {
+		return err
+	}
+	err := root.Mkdir(into, 0o750)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s is there already; aqt-rig module update %s updates it", into, module)
+	}
+	return err
+}
+
+// undoAdd puts the repo back as Add found it after a write failed partway, so a second add starts
+// over: it removes the copy, which did not exist before, and writes back each import it rewrote.
+func undoAdd(root *os.Root, into string, rewrites map[string]rewrite, written []string) error {
+	errs := []error{root.RemoveAll(into)}
+	for _, file := range written {
+		if r, ok := rewrites[file]; ok {
+			errs = append(errs, writeInRoot(root, file, r.was, r.perm))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("undo the partial add: %w", err)
+	}
+	return nil
+}
+
+// importRewrites reads the repo's code and gives, by file, the text with each import of
+// aqt-rig/<module> pointed at lib/<module>, and the places that name the module otherwise. It
+// fails on a file it would rewrite that a link leads to.
+func importRewrites(ctx context.Context, root *os.Root, repo, module string) (map[string]rewrite, []string, error) {
+	files, err := repoFiles(ctx, repo)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list the files of the repo: %w", err)
+	}
+	rewrites := map[string]rewrite{}
+	var untouched []string
+	for _, file := range files {
+		if !code.MatchString(file) || strings.HasPrefix(file, ModulesFolder+"/"+module+"/") {
+			continue
+		}
+		linked := linkOnPath(root, file)
+		data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(file)))
+		if err != nil {
+			return nil, nil, err
+		}
+		rewritten, err := pointSpecifiers(file, string(data), module)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i, line := range strings.Split(rewritten, "\n") {
+			if strings.Contains(line, helperName+"/"+module) {
+				untouched = append(untouched, fmt.Sprintf("%s:%d", file, i+1))
+			}
+		}
+		if rewritten == string(data) {
+			continue
+		}
+		if linked != "" {
+			return nil, nil, fmt.Errorf("%s imports %s/%s through the link %s; add rewrites only files of the repo", file, helperName, module, linked)
+		}
+		info, err := root.Stat(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		rewrites[file] = rewrite{data: []byte(rewritten), was: data, perm: info.Mode().Perm()}
+	}
+	return rewrites, untouched, nil
+}
+
+// pointSpecifiers rewrites each module specifier of aqt-rig/<module> in the code of file to the
+// relative path of its copy in lib/<module>. esbuild finds the specifiers by the syntax of the
+// file, as a build reads it, so a string that only holds the name stays. It reports a path once
+// per kind of import, so the scan runs again until a pass changes nothing.
+func pointSpecifiers(file, text, module string) (string, error) {
+	loader := api.LoaderTS
+	if ext := path.Ext(file); ext == ".js" || ext == ".mjs" {
+		loader = api.LoaderJS
+	}
+	prefix := helperName + "/" + module
+	for {
+		found, err := specifiers(file, text, prefix, loader)
+		if err != nil {
+			return "", err
+		}
+		pointed := text
+		lastStart := len(pointed)
+		for i := len(found) - 1; i >= 0; i-- {
+			start, end := found[i].start, found[i].end
+			if start < 0 || end < start+2 || end > lastStart {
+				return "", fmt.Errorf("%s: could not locate import specifier for %s", file, prefix)
+			}
+			quoted := pointed[start:end]
+			if !isQuotedSpecifier(quoted, prefix) {
+				return "", fmt.Errorf("%s: could not locate import specifier for %s (found %q)", file, prefix, quoted)
+			}
+			lastStart = start
+			if quoted[1:len(quoted)-1] != found[i].path {
+				continue
+			}
+			target, ok := libModule(strings.TrimPrefix(found[i].path, helperName+"/"))
+			rel, err := filepath.Rel(path.Dir(file), path.Join(ModulesFolder, target))
+			if !ok || err != nil {
+				continue
+			}
+			if rel = filepath.ToSlash(rel); !strings.HasPrefix(rel, ".") {
+				rel = "./" + rel
+			}
+			pointed = pointed[:start] + quoted[:1] + rel + quoted[:1] + pointed[end:]
+		}
+		if pointed == text {
+			return text, nil
+		}
+		text = pointed
+	}
+}
+
+func isQuotedSpecifier(quoted, prefix string) bool {
+	if len(quoted) < 2 {
+		return false
+	}
+	quote := quoted[0]
+	if (quote != '"' && quote != '\'' && quote != '`') || quoted[len(quoted)-1] != quote {
+		return false
+	}
+	inner := quoted[1 : len(quoted)-1]
+	return inner == prefix || strings.HasPrefix(inner, prefix+"/")
+}
+
+// specifier is where a module specifier stands in the text, quotes included, and the path esbuild
+// resolves, which differs from the quoted text when the import() adds strings to it.
+type specifier struct {
+	start, end int
+	path       string
+}
+
+// specifiers gives each module specifier in text that names name or a path below it, in the order
+// of the text.
+func specifiers(file, text, name string, loader api.Loader) ([]specifier, error) {
+	result := scan(withoutTypeKeyword(text), file, name, loader)
+	if len(result.Errors) > 0 {
+		result = scan(text, file, name, loader)
+	}
+	if len(result.Errors) > 0 {
+		return nil, fmt.Errorf("%s: %s", file, result.Errors[0].Text)
+	}
+	starts := lineStarts(text)
+	var found []specifier
+	for _, warning := range result.Warnings {
+		if warning.PluginName != "imports" {
+			continue
+		}
+		at := warning.Location
+		if at == nil || at.Line < 1 || at.Line > len(starts) || at.Column < 0 || at.Length < 0 {
+			return nil, fmt.Errorf("%s: could not locate import specifier for %s", file, name)
+		}
+		start := starts[at.Line-1] + at.Column
+		found = append(found, specifier{start: start, end: start + at.Length, path: warning.Text})
+	}
+	slices.SortFunc(found, func(a, b specifier) int {
+		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end), strings.Compare(a.path, b.path))
+	})
+	return slices.Compact(found), nil
+}
+
+// scan builds text with esbuild, which reports each specifier of name or a path below it that
+// the code imports, as a warning at its place.
+func scan(text, file, name string, loader api.Loader) api.BuildResult {
+	return api.Build(api.BuildOptions{
+		Stdin:       &api.StdinOptions{Contents: text, Sourcefile: file, Loader: loader},
+		Bundle:      true,
+		Format:      api.FormatESModule,
+		LogLevel:    api.LogLevelSilent,
+		TsconfigRaw: `{"compilerOptions": {"verbatimModuleSyntax": true}}`,
+		Plugins: []api.Plugin{{Name: "imports", Setup: func(build api.PluginBuild) {
+			build.OnResolve(api.OnResolveOptions{Filter: ".*"}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
+				found := api.OnResolveResult{Path: args.Path, External: true}
+				if args.Path == name || strings.HasPrefix(args.Path, name+"/") {
+					found.Warnings = []api.Message{{Text: args.Path}}
+				}
+				return found, nil
+			})
+		}}},
+	})
+}
+
+// typeOnly matches an import or export of types alone up to its specifier, with the type keyword
+// as its group. Its braces may span lines, and so may the space before the braces and before from.
+var typeOnly = regexp.MustCompile(`\b(?:import|export)[ \t]+(type)\b[^;'"=\n{` + "`" + `]*\s*(?:\{[^}]*\}[^;'"=\n` + "`" + `]*)?\s*\bfrom\s*["']`)
+
+// withoutTypeKeyword blanks the type keyword of each import type and export type ... from, which
+// esbuild drops before it resolves anything, so esbuild reports their specifiers too. The text
+// keeps every position, and esbuild still decides what is code: a match in a string or a comment
+// changes nothing it reports.
+func withoutTypeKeyword(text string) string {
+	blanked := []byte(text)
+	for _, m := range typeOnly.FindAllStringSubmatchIndex(text, -1) {
+		// import type from "x" and import type, { y } from "x" import a value named type.
+		if after := strings.TrimLeft(text[m[3]:], " \t\r\n"); !strings.HasPrefix(after, "from") && !strings.HasPrefix(after, ",") {
+			copy(blanked[m[2]:m[3]], "    ")
+		}
+	}
+	return string(blanked)
+}
+
+// lineStarts returns the byte offset of each line in text, breaking on the same terminators
+// esbuild does: \n, \r\n, a lone \r, U+2028 and U+2029.
+func lineStarts(text string) []int {
+	starts := []int{0}
+	for i := 0; i < len(text); {
+		switch text[i] {
+		case '\n':
+			i++
+			starts = append(starts, i)
+		case '\r':
+			i++
+			if i < len(text) && text[i] == '\n' {
+				i++
+			}
+			starts = append(starts, i)
+		default:
+			r, size := utf8.DecodeRuneInString(text[i:])
+			i += size
+			if r == '\u2028' || r == '\u2029' {
+				starts = append(starts, i)
+			}
+		}
+	}
+	return starts
+}
+
+// rewrite is the new text of a file and the mode it keeps.
+type rewrite struct {
+	data []byte
+	was  []byte
+	perm fs.FileMode
+}
+
+// linkOnPath names the first part of the slash path name below root that is neither a folder nor
+// a regular file, such as a link or a junction, or is "".
+func linkOnPath(root *os.Root, name string) string {
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		prefix := path.Join(parts[:i+1]...)
+		info, err := root.Lstat(prefix)
+		if err != nil {
+			return ""
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return prefix
+		}
+	}
+	return ""
+}
+
+// ModuleState is how a copied module stands to the one built into this aqt-rig.
+type ModuleState string
+
+const (
+	// ModuleCurrent is a copy as it was copied, of the module this aqt-rig ships.
+	ModuleCurrent ModuleState = "current"
+	// ModuleBehind is a copy as it was copied, of a module this aqt-rig ships otherwise.
+	ModuleBehind ModuleState = "behind"
+	// ModuleEdited is a copy the repo changed, of the module this aqt-rig ships.
+	ModuleEdited ModuleState = "edited"
+	// ModuleEditedBehind is a copy the repo changed, of a module this aqt-rig ships otherwise.
+	ModuleEditedBehind ModuleState = "edited-and-behind"
+	// ModuleUnknown is a copy of a module this aqt-rig does not ship.
+	ModuleUnknown ModuleState = "unknown"
+)
+
+// ModuleStatus is a module lib/modules.json lists: the release it was copied from, the release
+// this aqt-rig is when it ships the module, and how the copy stands to it.
+type ModuleStatus struct {
+	Name    string      `json:"name"`
+	Path    string      `json:"path"`
+	Copied  string      `json:"copied"`
+	Shipped string      `json:"shipped"`
+	State   ModuleState `json:"state"`
+}
+
+// Outdated says how each module lib/modules.json lists stands to the one built into this aqt-rig,
+// whose release is version. Edited is the hash of the files on disk against the manifest's, and
+// behind the hash of the module this aqt-rig ships against it.
+func Outdated(repo, version string) ([]ModuleStatus, error) {
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	statuses := make([]ModuleStatus, 0, len(manifest.Modules))
+	for _, c := range manifest.Modules {
+		s := ModuleStatus{Name: c.Name, Path: c.Path, Copied: c.Version, State: ModuleUnknown}
+		if slices.Contains(libModules(), c.Name) {
+			s.Shipped = version
+			s.State = stateOf(edited(root, c), hashFiles(shippedFiles(c.Name)) != c.Hash)
+		}
+		statuses = append(statuses, s)
+	}
+	return statuses, nil
+}
+
+func stateOf(edited, behind bool) ModuleState {
+	switch {
+	case edited && behind:
+		return ModuleEditedBehind
+	case edited:
+		return ModuleEdited
+	case behind:
+		return ModuleBehind
+	}
+	return ModuleCurrent
+}
+
+// edited says whether the files of the copy are not the ones lib/modules.json hashed, which a
+// copy that cannot be read, or lies behind a link, is not either.
+func edited(root *os.Root, c CopiedModule) bool {
+	_, err := pristineCopy(root, c)
+	return err != nil
+}
+
+// pristineCopy reads the files of a copy once, and fails for one the repo edited, so what an
+// update removes is what it checked.
+func pristineCopy(root *os.Root, c CopiedModule) (map[string][]byte, error) {
+	edited := fmt.Errorf("%s is edited, so module update leaves it as it is", c.Path)
+	if !fs.ValidPath(c.Path) || linkOnPath(root, c.Path) != "" {
+		return nil, edited
+	}
+	files, err := copyFiles(root, c.Path)
+	if err != nil || hashFiles(files) != c.Hash {
+		return nil, edited
+	}
+	return files, nil
+}
+
+// Updated is what Update did to one module: the files it wrote or removed.
+type Updated struct {
+	Name  string
+	Files []string
+}
+
+// Update replaces the files of each copied module named, which must be one the repo has not
+// edited, with those of the module this aqt-rig ships, whose release is version, removes a file
+// the module no longer has, and records it in lib/modules.json.
+func Update(repo string, names []string, version string) (done []Updated, err error) {
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	if linked := linkOnPath(root, ModulesManifest); linked != "" {
+		return nil, fmt.Errorf("%s is a link, and add writes only into folders of the repo", linked)
+	}
+	for _, name := range names {
+		c, ok := manifest.find(name)
+		if !ok {
+			return done, fmt.Errorf("%s lists no module %s", ModulesManifest, name)
+		}
+		old, err := pristineCopy(root, c)
+		if err != nil {
+			return done, err
+		}
+		files := shippedFiles(name)
+		updated := Updated{Name: name}
+		for _, file := range slices.Sorted(maps.Keys(files)) {
+			if holds(old, file, files[file]) {
+				continue
+			}
+			if err := writeInRoot(root, path.Join(c.Path, file), files[file], 0o600); err != nil {
+				return done, err
+			}
+			updated.Files = append(updated.Files, path.Join(c.Path, file))
+		}
+		for _, file := range slices.Sorted(maps.Keys(old)) {
+			if _, kept := files[file]; kept {
+				continue
+			}
+			if err := root.Remove(path.Join(c.Path, file)); err != nil {
+				return done, err
+			}
+			updated.Files = append(updated.Files, path.Join(c.Path, file))
+		}
+		c.Version, c.Requires, c.Hash = version, moduleRequires(name), hashFiles(files)
+		manifest = manifest.with(c)
+		if err := writeInRoot(root, ModulesManifest, manifest.bytes(), 0o600); err != nil {
+			return done, err
+		}
+		updated.Files = append(updated.Files, ModulesManifest)
+		done = append(done, updated)
+	}
+	return done, nil
+}
+
+// holds says whether a copy's files have file with the content shipped, with CRLF read as LF.
+func holds(files map[string][]byte, file string, shipped []byte) bool {
+	data, ok := files[file]
+	return ok && bytes.Equal(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), shipped)
+}
+
+// EditedDiff is a unified diff of the copy of a module lib/modules.json lists against the module
+// built into this aqt-rig, file by file, with the copy's CRLF read as LF.
+func EditedDiff(repo, name string) (string, error) {
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return "", err
+	}
+	c, ok := manifest.find(name)
+	if !ok {
+		return "", fmt.Errorf("%s lists no module %s", ModulesManifest, name)
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	var local map[string][]byte
+	if fs.ValidPath(c.Path) && linkOnPath(root, c.Path) == "" {
+		if local, err = copyFiles(root, c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	shipped := shippedFiles(name)
+	names := slices.Concat(slices.Collect(maps.Keys(local)), slices.Collect(maps.Keys(shipped)))
+	slices.Sort(names)
+	var diff strings.Builder
+	for _, file := range slices.Compact(names) {
+		mine := string(bytes.ReplaceAll(local[file], []byte("\r\n"), []byte("\n")))
+		from, to := path.Join(c.Path, file), path.Join(helperName, name, file)
+		text := udiff.Unified(from, to, mine, string(shipped[file]))
+		_, inCopy := local[file]
+		_, isShipped := shipped[file]
+		switch {
+		case text != "" || inCopy == isShipped:
+		case inCopy:
+			text = "--- " + from + "\n+++ /dev/null\n"
+		default:
+			text = "--- /dev/null\n+++ " + to + "\n"
+		}
+		diff.WriteString(text)
+	}
+	return diff.String(), nil
+}
+
+// CheckModules lists the problems of lib/modules.json: one that does not parse or lists a module
+// without its folder, with its folder behind a link, or that needs a release the pin of rig.yaml
+// does not reach.
+func CheckModules(repo string, pin config.Pin) config.Errors {
+	file := filepath.Join(repo, filepath.FromSlash(ModulesManifest))
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return config.Errors{{Path: file, Message: strings.TrimPrefix(err.Error(), ModulesManifest+" ")}}
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return config.Errors{{Path: file, Message: err.Error()}}
+	}
+	defer func() { _ = root.Close() }()
+	data, _ := root.ReadFile(ModulesManifest)
+	var list config.Errors
+	for _, c := range manifest.Modules {
+		problem := func(format string, args ...any) {
+			list = append(list, &config.Error{Path: file, Line: lineOf(data, `"name": `+strconv.Quote(c.Name)), Message: "module " + c.Name + ": " + fmt.Sprintf(format, args...)})
+		}
+		switch {
+		case !fs.ValidPath(c.Path) || c.Path == ".":
+			problem("path %q is no folder of the repo", c.Path)
+			continue
+		case linkOnPath(root, c.Path) != "":
+			problem("%s is behind the link %s, and aqt-rig reads a copy only from folders of the repo", c.Path, linkOnPath(root, c.Path))
+			continue
+		}
+		if info, err := root.Stat(c.Path); err != nil || !info.IsDir() {
+			into := path.Join(ModulesFolder, c.Name)
+			if _, err := root.Lstat(into); err == nil && into != c.Path {
+				problem("%s is missing; put the copy back there, or set its path to %s if that is the copy", c.Path, into)
+			} else {
+				problem("%s is missing; aqt-rig module add %s copies it again", c.Path, c.Name)
+			}
+		}
+		if _, err := config.ParsePin(c.Requires); err != nil || c.Requires != config.Pin(c.Requires).Release() {
+			problem("requires %q is not one release, such as 0.6.1", c.Requires)
+			continue
+		}
+		if floor := pin.Release(); floor != "" && !config.MinimumPin(config.Pin(c.Requires)).Allows(floor) {
+			problem("needs aqt-rig %s or later, and rig.yaml lets %s apply the repo; pin %s or a later release, as aqt-rig pin --min %[1]s does", c.Requires, floor, c.Requires)
+		}
+	}
+	return list
+}
+
+// lineOf is the line of text that holds want first, or 0.
+func lineOf(text []byte, want string) int {
+	i := bytes.Index(text, []byte(want))
+	if i < 0 {
+		return 0
+	}
+	return bytes.Count(text[:i], []byte("\n")) + 1
+}

@@ -540,6 +540,8 @@
         "unpinned",
         "matches",
         "mismatch",
+        "satisfied",
+        "too-old",
         "dev"
       ],
       "type": "string"
@@ -754,7 +756,7 @@
           "$ref": "#/$defs/Report"
         },
         "schema_version": {
-          "const": 7
+          "const": 8
         },
         "skills": {
           "$ref": "#/$defs/Skills"
@@ -971,7 +973,7 @@
           "$ref": "#/$defs/Sender"
         },
         "schema_version": {
-          "const": 7
+          "const": 8
         }
       },
       "required": [

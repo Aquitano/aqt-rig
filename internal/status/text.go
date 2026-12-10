@@ -57,9 +57,11 @@ func (t text) pin(m Machine) {
 	case config.Unpinned:
 	case config.PinMatches:
 		t.line("aqt-rig", m.AqtRigVersion+", the release the repo pins")
+	case config.PinSatisfied:
+		t.line("aqt-rig", m.AqtRigVersion+", which meets the minimum the repo pins, "+string(m.AqtRigPin))
 	case config.PinDev:
 		t.line("aqt-rig", m.AqtRigVersion+", a dev build, and the repo pins "+string(m.AqtRigPin))
-	case config.PinMismatch:
+	case config.PinMismatch, config.PinTooOld:
 		t.line("aqt-rig", m.AqtRigVersion+", and the repo pins "+string(m.AqtRigPin)+", so sync and apply hold back")
 		if install := m.AqtRigPin.Install(); install != "" {
 			t.more(install)

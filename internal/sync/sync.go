@@ -160,7 +160,7 @@ func reasonOf(err error) state.ReasonCode {
 func (r *run) steps() error {
 	var err error
 	if r.rig, err = config.LoadRig(r.env.Apply.Repo); err != nil {
-		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict == config.PinMismatch {
+		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict.Holds() {
 			return r.holdForPin(r.rig.Pin)
 		}
 		return err

@@ -17,6 +17,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -55,6 +56,8 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 		list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 		list = append(list, exposed(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 	}
+	rig, _ := config.LoadRig(tools.Repo)
+	list = append(list, rigts.CheckModules(tools.Repo, rig.Pin).InRepo(tools.Repo)...)
 	report.add(list)
 	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
 		return Report{}, err

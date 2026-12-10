@@ -2,11 +2,13 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -15,9 +17,9 @@ import (
 // Releases is where aqt-rig's releases are published.
 const Releases = "https://github.com/Aquitano/aqt-rig/releases"
 
-// Pin is the release rig.yaml's rig: key names: the one aqt-rig every machine applies the repo
-// with. Empty pins nothing. A pin this release cannot read, such as one a newer release wrote, is
-// no release it is, so it holds every run back.
+// Pin is what rig.yaml's rig: key says: one release every machine applies the repo with, such as
+// 0.6.1, or the lowest release that may, such as >=0.6.1. Empty pins nothing. A pin this release
+// cannot read, such as one a newer release wrote, is no release it is, so it holds every run back.
 type Pin string
 
 type PinVerdict string
@@ -26,6 +28,10 @@ const (
 	Unpinned    PinVerdict = "unpinned"
 	PinMatches  PinVerdict = "matches"
 	PinMismatch PinVerdict = "mismatch"
+	// PinSatisfied is a release at or above the minimum the repo pins.
+	PinSatisfied PinVerdict = "satisfied"
+	// PinTooOld is a release below the minimum the repo pins, which holds back as a mismatch does.
+	PinTooOld PinVerdict = "too-old"
 	// PinDev is a build that is no release, which applies with a warning.
 	PinDev PinVerdict = "dev"
 )
@@ -40,11 +46,16 @@ type PinCheck struct {
 // CheckPin judges pin against the release whose --version prints versionLine.
 func CheckPin(pin Pin, versionLine string) PinCheck {
 	c := PinCheck{Want: pin, Have: ReleaseVersion(versionLine)}
+	minimum, isMinimum := pin.Minimum()
 	switch {
 	case pin == "":
 		c.Verdict = Unpinned
 	case c.Have == "":
 		c.Verdict = PinDev
+	case isMinimum && compareReleases(c.Have, minimum) >= 0:
+		c.Verdict = PinSatisfied
+	case isMinimum:
+		c.Verdict = PinTooOld
 	case string(pin) == c.Have:
 		c.Verdict = PinMatches
 	default:
@@ -53,17 +64,90 @@ func CheckPin(pin Pin, versionLine string) PinCheck {
 	return c
 }
 
+// Holds says whether the verdict holds a run back: this release is not the one the pin names, is
+// below its minimum, or cannot read it.
+func (v PinVerdict) Holds() bool {
+	switch v {
+	case PinMismatch, PinTooOld:
+		return true
+	case Unpinned, PinMatches, PinSatisfied, PinDev:
+	}
+	return false
+}
+
+// Met says whether this release is one the pin asks for, rather than one that gets by without a
+// pin or as a dev build.
+func (v PinVerdict) Met() bool {
+	switch v {
+	case PinMatches, PinSatisfied:
+		return true
+	case Unpinned, PinMismatch, PinTooOld, PinDev:
+	}
+	return false
+}
+
 var exactVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
-// ParsePin reads text as a pin, which names one release as MAJOR.MINOR.PATCH.
+// minimumPrefix marks a pin that names the lowest release that may apply the repo.
+const minimumPrefix = ">="
+
+// FirstMinimumRelease is the first release that reads a minimum pin. An earlier one holds back on
+// it as on any pin it cannot read.
+const FirstMinimumRelease = "0.6.0"
+
+// ParsePin reads text as a pin: one release as MAJOR.MINOR.PATCH, or >= and the lowest one.
 func ParsePin(text string) (Pin, error) {
+	version, minimum := strings.CutPrefix(text, minimumPrefix)
 	switch {
 	case text == "":
 		return "", errors.New("needs a release, such as 0.6.1")
-	case !exactVersion.MatchString(text):
-		return "", fmt.Errorf("%s is not one release, such as 0.6.1: no v, no range and no latest", text)
+	case !exactVersion.MatchString(version) && minimum:
+		return "", fmt.Errorf("%s is no minimum release, such as >=0.6.1: >= and one release, with no v and no space", text)
+	case !exactVersion.MatchString(version):
+		return "", fmt.Errorf("%s is not one release, such as 0.6.1, or a minimum, such as >=0.6.1: no v, no other range and no latest", text)
 	}
 	return Pin(text), nil
+}
+
+// MinimumPin is the pin that lets release and every later one apply the repo.
+func MinimumPin(release Pin) Pin {
+	return minimumPrefix + release
+}
+
+// Minimum is the lowest release a minimum pin lets apply the repo, and whether p is one.
+func (p Pin) Minimum() (string, bool) {
+	version, minimum := strings.CutPrefix(string(p), minimumPrefix)
+	return version, minimum && exactVersion.MatchString(version)
+}
+
+// Release is the one release p names, the lowest one for a minimum, or "" for a pin this release
+// cannot read.
+func (p Pin) Release() string {
+	if version, ok := p.Minimum(); ok {
+		return version
+	}
+	if exactVersion.MatchString(string(p)) {
+		return string(p)
+	}
+	return ""
+}
+
+// Allows says whether release, written as MAJOR.MINOR.PATCH, meets the pin.
+func (p Pin) Allows(release string) bool {
+	return !CheckPin(p, release).Verdict.Holds()
+}
+
+// compareReleases orders two releases written as MAJOR.MINOR.PATCH by their numbers.
+func compareReleases(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range as {
+		x, _ := strconv.Atoi(as[i])
+		y, _ := strconv.Atoi(bs[i])
+		if x != y {
+			return cmp.Compare(x, y)
+		}
+	}
+	return 0
 }
 
 // ReleaseVersion is the version of the GitHub release whose --version prints versionLine, or "" for
@@ -76,23 +160,35 @@ func ReleaseVersion(versionLine string) string {
 	return version
 }
 
-// Held says why a mismatch holds a run back. It names no command, since status --json carries it.
+// Held says why the pin holds a run back. It names no command, since status --json carries it.
 func (c PinCheck) Held() string {
-	if !exactVersion.MatchString(string(c.Want)) {
+	if minimum, ok := c.Want.Minimum(); ok {
+		return fmt.Sprintf("the repo needs release %s or later and this is release %s; install %[1]s or a later release and turn the timer on again, so it runs that one", minimum, c.Have)
+	}
+	if c.Want.Release() == "" {
 		return fmt.Sprintf("the repo pins %s, which release %s cannot read; fix rig: in rig.yaml, or install the release that wrote it", c.Want, c.Have)
 	}
 	return fmt.Sprintf("the repo pins release %s and this is release %s; install %[1]s and turn the timer on again, so it runs %[1]s", c.Want, c.Have)
 }
 
-// Install says how to install the pinned release, and is empty for a pin this release cannot read.
+// Install says how to install a release the pin lets apply the repo, and is empty for a pin this
+// release cannot read.
 func (p Pin) Install() string {
-	if !exactVersion.MatchString(string(p)) {
+	release := p.Release()
+	if release == "" {
 		return ""
 	}
-	return fmt.Sprintf("install it with mise use -g github:Aquitano/aqt-rig@%s or from %s/tag/v%[1]s, then run aqt-rig timer on, since the timer keeps running the binary it was turned on with", p, Releases)
+	which := "it"
+	if _, minimum := p.Minimum(); minimum {
+		which = "the lowest release it allows, or the latest one,"
+	}
+	return fmt.Sprintf("install %s with mise use -g github:Aquitano/aqt-rig@%s or from %s/tag/v%[2]s, then run aqt-rig timer on, since the timer keeps running the binary it was turned on with", which, release, Releases)
 }
 
 func (c PinCheck) DevWarning() string {
+	if minimum, ok := c.Want.Minimum(); ok {
+		return fmt.Sprintf("the repo needs release %s or later and this is a dev build, which applies anyway", minimum)
+	}
 	return fmt.Sprintf("the repo pins release %s and this is a dev build, which applies anyway", c.Want)
 }
 

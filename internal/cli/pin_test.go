@@ -39,6 +39,27 @@ func TestApplyAndDiffRefuseACheckoutPinnedToAnotherReleaseAndChangeNothing(t *te
 	}
 }
 
+func TestApplyRefusesAReleaseBelowTheMinimumAndAppliesWithOneAtOrAboveIt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "rig.yaml", "rig: \">=1.3.0\"\n")
+	for _, args := range [][]string{{"apply", "--dry-run"}, {"diff"}} {
+		out := f.expect(3, append([]string{"--repo", f.repo}, args...)...)
+		if !strings.Contains(out, "needs release 1.3.0 or later and this is release 1.2.3") || !strings.Contains(out, "mise use -g github:Aquitano/aqt-rig@1.3.0") {
+			t.Errorf("aqt-rig %s does not name the minimum and how to install it:\n%s", strings.Join(args, " "), out)
+		}
+	}
+	var s status.Status
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Machine.AqtRigPinVerdict != config.PinTooOld || !slices.ContainsFunc(s.Health.Findings, func(f status.Finding) bool { return f.Code == status.RigVersionHeld }) {
+		t.Errorf("status --json below the minimum: %+v, %+v", s.Machine, s.Health)
+	}
+	f.write(f.repo, "rig.yaml", "rig: \">=1.2.0\"\n")
+	f.expect(0, "--repo", f.repo, "apply")
+}
+
 func TestADevBuildAppliesAPinnedCheckoutWithAWarning(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -178,6 +199,23 @@ func TestPinWritesTheReleaseIntoRigYAMLAndKeepsTheRest(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "pin", "--json")
 	if read() != before+"rig: \"1.2.3\"\n" || !strings.Contains(f.out.String(), `"pin": "1.2.3"`) {
 		t.Errorf("pin without a version did not pin this release, 1.2.3:\n%s\n%s", read(), f.out.String())
+	}
+
+	f.expect(0, "--repo", f.repo, "pin", "--min", "0.7.0")
+	if read() != before+"rig: \">=0.7.0\"\n" {
+		t.Errorf("rig.yaml after pin --min 0.7.0:\n%s", read())
+	}
+	f.expect(0, "--repo", f.repo, "pin", "--min")
+	if read() != before+"rig: \">=1.2.3\"\n" {
+		t.Errorf("pin --min without a version did not pin this release as the minimum:\n%s", read())
+	}
+	f.expect(2, "--repo", f.repo, "pin", "--min", "0.5.0")
+	if read() != before+"rig: \">=1.2.3\"\n" || !strings.Contains(f.err.String(), "releases before 0.6.0 cannot read a minimum pin") {
+		t.Errorf("pin --min 0.5.0 wrote rig.yaml, or did not say why it refused:\n%s\n%s", read(), f.err.String())
+	}
+	f.expect(2, "--repo", f.repo, "pin", ">=0.5.0")
+	if read() != before+"rig: \">=1.2.3\"\n" {
+		t.Errorf("pin >=0.5.0 wrote rig.yaml:\n%s", read())
 	}
 
 	pinned := read()

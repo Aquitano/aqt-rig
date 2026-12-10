@@ -39,17 +39,22 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			rig, _ := config.LoadRig(repo)
 			check := config.CheckPin(rig.Pin, sys.Version)
 			switch check.Verdict {
-			case config.PinMismatch:
+			case config.PinMismatch, config.PinTooOld:
 				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", "this machine differs from the pin: "+check.Held())
 			case config.PinDev:
 				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
-			case config.Unpinned, config.PinMatches:
+			case config.Unpinned, config.PinMatches, config.PinSatisfied:
 			}
 			if file := rigts.UnmappedLibImport(cmd.Context(), repo); file != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "types", file+" imports from aqt-rig/, which tsconfig.json does not map, so tsc cannot find it; add \"aqt-rig/*\": [\"./.rig/lib/*\"] to compilerOptions.paths")
 			}
-			for _, differs := range rigts.Outdated(repo) {
-				newPrinter(sys.Stderr, false).line(apply.Warn, "eject", differs)
+			modules, _ := rigts.Outdated(repo, release(sys.Version))
+			for _, s := range modules {
+				switch s.State {
+				case rigts.ModuleBehind, rigts.ModuleEdited, rigts.ModuleEditedBehind:
+					newPrinter(sys.Stderr, false).line(apply.Warn, "modules", moduleLine(s))
+				case rigts.ModuleCurrent, rigts.ModuleUnknown:
+				}
 			}
 			newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
 			if err := printProblems(sys, g, report.Problems); err != nil {
