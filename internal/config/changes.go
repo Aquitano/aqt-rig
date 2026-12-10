@@ -89,6 +89,15 @@ func describedCalls(b Built) (map[string]map[string]string, error) {
 			calls[fmt.Sprintf("%s#%d", what, seen[what])] = c.Describe()
 			seen[what]++
 		}
+		for _, s := range profile.Skills {
+			what := "skills " + s.Dir
+			options, err := json.Marshal(s.Options)
+			if err != nil {
+				return nil, fmt.Errorf("profile %s: %s: %w", name, what, err)
+			}
+			calls[fmt.Sprintf("%s#%d", what, seen[what])] = what + ": " + string(options)
+			seen[what]++
+		}
 		profiles[name] = calls
 	}
 	return profiles, nil

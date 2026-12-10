@@ -27,3 +27,22 @@ func TestPlanChangesMatchesCallsByWhatTheyNameNotWhereTheyAreMade(t *testing.T) 
 		t.Errorf("PlanChanges = %+v, %v; want %+v", got, err, want)
 	}
 }
+
+func TestPlanChangesComparesSkillsCalls(t *testing.T) {
+	plan := func(skills string) config.Built {
+		return config.Built{Plan: []byte(`{"at": "rig.ts:1:1", "profiles": {"lin": {"os": "linux", "at": "rig.ts:2:1", "calls": [], "skills": [` + skills + `]}}}`)}
+	}
+	before := plan(`{"at": "lib/agents/index.ts:5:3", "dir": "~/.claude/skills", "options": {"exclude": ["a"]}},
+		{"at": "lib/agents/index.ts:6:3", "dir": "~/.codex/skills", "options": {}}`)
+	after := plan(`{"at": "lib/agents/index.ts:8:3", "dir": "~/.claude/skills", "options": {"exclude": ["b"]}},
+		{"at": "lib/agents/index.ts:9:3", "dir": "~/.agents/skills", "options": {}}`)
+	got, err := config.PlanChanges(before, after)
+	want := []config.ProfileChanges{{Profile: "lin", Calls: []config.CallChange{
+		{Change: config.CallAdded, Call: "skills ~/.agents/skills: {}"},
+		{Change: config.CallChanged, Call: `skills ~/.claude/skills: {"exclude":["b"]}`, Was: `skills ~/.claude/skills: {"exclude":["a"]}`},
+		{Change: config.CallRemoved, Call: "skills ~/.codex/skills: {}"},
+	}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("PlanChanges = %+v, %v; want %+v", got, err, want)
+	}
+}

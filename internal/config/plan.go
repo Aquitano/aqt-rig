@@ -89,8 +89,14 @@ type rawPlan struct {
 		OS       OS              `json:"os"`
 		At       Site            `json:"at"`
 		Calls    []rawCall       `json:"calls"`
+		Skills   []rawSkills     `json:"skills"`
 		Problems []pluginProblem `json:"problems"`
 	} `json:"profiles"`
+}
+
+type rawSkills struct {
+	Dir     string         `json:"dir"`
+	Options map[string]any `json:"options"`
 }
 
 func readProfiles(repo string, files tree, list *Errors) Profiles {
