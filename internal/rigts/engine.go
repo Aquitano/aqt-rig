@@ -327,6 +327,19 @@ func (g *graph) load(referrer any, specifier string) (sobek.ModuleRecord, error)
 	return m, nil
 }
 
+// unreadable refuses a file rig.ts may not import whatever is on disk: JSON, and the library
+// files under .rig/lib/ that an earlier aqt-rig wrote.
+func (g *graph) unreadable(from, specifier, wanted string) error {
+	if module, ok := strings.CutPrefix(g.relative(wanted), legacyLib); ok {
+		module, _, _ = strings.Cut(module, "/")
+		return fmt.Errorf("aqt-rig: %s imports %s, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from %s, which aqt-rig module add %s makes", g.relative(from), g.relative(wanted), path.Join(ModulesFolder, module), module)
+	}
+	if path.Ext(wanted) == ".json" {
+		return fmt.Errorf("aqt-rig: rig.ts cannot import JSON, as %s does with %s; export the data from a .ts file instead", g.relative(from), specifier)
+	}
+	return nil
+}
+
 // builtIn says whether a module is the helper, which aqt-rig serves.
 func builtIn(name string) bool {
 	return name == HelperFile
@@ -359,12 +372,8 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 	if g.served(wanted) {
 		return wanted, nil
 	}
-	if module, ok := strings.CutPrefix(g.relative(wanted), legacyLib); ok {
-		module, _, _ = strings.Cut(module, "/")
-		return "", fmt.Errorf("aqt-rig: %s imports %s, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from %s, which aqt-rig module add %s makes", g.relative(from), g.relative(wanted), path.Join(ModulesFolder, module), module)
-	}
-	if path.Ext(u.Path) == ".json" {
-		return "", fmt.Errorf("aqt-rig: rig.ts cannot import JSON, as %s does with %s; export the data from a .ts file instead", g.relative(from), specifier)
+	if err := g.unreadable(from, specifier, wanted); err != nil {
+		return "", err
 	}
 	if !g.inside(wanted) {
 		return "", g.refused(wanted)
