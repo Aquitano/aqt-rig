@@ -167,8 +167,13 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 	case ctx.Err() != nil:
 		return fail(ExitFailed, fmt.Errorf("interrupted: %w", ctx.Err()))
 	case afterErr != nil:
-		folders := strings.Join(copies, " ")
-		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; git restore %s %s and git clean -f %s go back to the copies before it: %w", rigts.ModulesManifest, folders, folders, afterErr))
+		git := "git -C " + shellArg(repo)
+		folders := make([]string, len(copies))
+		for i, c := range copies {
+			folders[i] = shellArg(c)
+		}
+		paths := strings.Join(folders, " ")
+		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; %s restore -- %s %s and %s clean -f -- %s go back to the copies before it: %w", git, rigts.ModulesManifest, paths, git, paths, afterErr))
 	case beforeErr != nil:
 		p.line(apply.Warn, "plan", "rig.ts did not build before the update, so there is no plan to compare: "+beforeErr.Error())
 		return nil //nolint:nilerr // The update holds; only the plan to compare it with is missing.
