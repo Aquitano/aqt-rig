@@ -47,7 +47,7 @@ func TestTheLibraryIsNeverWrittenThroughALinkInsideRigLib(t *testing.T) {
 	}
 }
 
-func TestEjectRefusesALinkedFolderBeforeItWritesAnything(t *testing.T) {
+func TestAddRefusesALinkedFolderBeforeItWritesAnything(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	write(t, root, "rig.yaml", "")
@@ -55,18 +55,18 @@ func TestEjectRefusesALinkedFolderBeforeItWritesAnything(t *testing.T) {
 	if err := links.Make(filepath.Join(root, "lib"), outside); err != nil {
 		t.Skipf("this machine cannot make links: %v", err)
 	}
-	if _, err := rigts.Eject(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "lib is a link") {
-		t.Errorf("Eject = %v, want it to refuse lib", err)
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "lib is a link") {
+		t.Errorf("Add = %v, want it to refuse lib", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-		t.Errorf("eject wrote outside the repo: %v", entries)
+		t.Errorf("add wrote outside the repo: %v", entries)
 	}
 	if module, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); !strings.Contains(string(module), `from "aqt-rig/agents"`) {
-		t.Errorf("eject rewrote an import before it refused:\n%s", module)
+		t.Errorf("add rewrote an import before it refused:\n%s", module)
 	}
 }
 
-func TestEjectRewritesOnlyImportsAndNamesWhatItLeft(t *testing.T) {
+func TestAddRewritesOnlyImportsAndNamesWhatItLeft(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	write(t, root, "modules/agents.ts", `import { agents } from "aqt-rig/agents";
@@ -93,7 +93,7 @@ import type { Url }
 import type
 from "aqt-rig/agents/adapters/opencode";
 `)
-	done, err := rigts.Eject(t.Context(), root, "agents", "1.2.3")
+	done, err := rigts.Add(t.Context(), root, "agents", "1.2.3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ from "../lib/agents/adapters/opencode.ts";
 	}
 }
 
-func TestEjectCountsAllLineBreaksAndRefusesUnquotedSpecifiers(t *testing.T) {
+func TestAddCountsAllLineBreaksAndRefusesUnquotedSpecifiers(t *testing.T) {
 	for _, c := range []struct {
 		name, in, want string
 	}{
@@ -153,9 +153,9 @@ func TestEjectCountsAllLineBreaksAndRefusesUnquotedSpecifiers(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, "rig.yaml", "")
 			write(t, root, "modules/agents.ts", c.in)
-			done, err := rigts.Eject(t.Context(), root, "agents", "1.2.3")
+			done, err := rigts.Add(t.Context(), root, "agents", "1.2.3")
 			if err != nil {
-				t.Fatalf("Eject: %v", err)
+				t.Fatalf("Add: %v", err)
 			}
 			if len(done.Untouched) > 0 {
 				t.Errorf("untouched = %v, want none", done.Untouched)
@@ -169,8 +169,8 @@ func TestEjectCountsAllLineBreaksAndRefusesUnquotedSpecifiers(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	write(t, root, "modules/agents.ts", "import { agents } from \"\\x61qt-rig/agents\";\n")
-	if _, err := rigts.Eject(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "modules/agents.ts") {
-		t.Errorf("Eject on escaped specifier = %v, want an error naming modules/agents.ts", err)
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "modules/agents.ts") {
+		t.Errorf("Add on escaped specifier = %v, want an error naming modules/agents.ts", err)
 	}
 }
 
@@ -202,7 +202,7 @@ func TestAWriteNeverTakesAFileBesideItsTarget(t *testing.T) {
 	}
 }
 
-func TestEjectKeepsTheModeOfAFileItRewrites(t *testing.T) {
+func TestAddKeepsTheModeOfAFileItRewrites(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows keeps no executable bit")
 	}
@@ -213,7 +213,7 @@ func TestEjectKeepsTheModeOfAFileItRewrites(t *testing.T) {
 	if err := os.Chmod(module, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.Eject(t.Context(), root, "agents", "1.2.3"); err != nil {
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(module)

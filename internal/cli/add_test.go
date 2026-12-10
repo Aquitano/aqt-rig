@@ -1,0 +1,181 @@
+package cli_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+type copiedModule struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Version  string `json:"version"`
+	Requires string `json:"requires"`
+	Hash     string `json:"hash"`
+}
+
+func readManifest(t *testing.T, repo string) []copiedModule {
+	t.Helper()
+	var manifest struct {
+		Modules []copiedModule `json:"modules"`
+	}
+	if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(repo, "lib", "modules.json"))), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	return manifest.Modules
+}
+
+// moduleHash is the hash of the files below dir as the design defines it for lib/modules.json.
+func moduleHash(t *testing.T, dir string) string {
+	t.Helper()
+	files := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, file)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(file)
+		files[filepath.ToSlash(rel)] = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		sum.Write([]byte(name + "\x00" + strconv.Itoa(len(files[name])) + "\x00"))
+		sum.Write(files[name])
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+// copiedFromAnOlderRelease records the copy of agents as one copied from release 1.0.0 with the files it
+// holds now, as a copy of an older module looks.
+func copiedFromAnOlderRelease(t *testing.T, f *fixture) {
+	t.Helper()
+	agents := filepath.Join(f.repo, "lib", "agents")
+	m := readManifest(t, f.repo)[0]
+	m.Version, m.Hash = "1.0.0", moduleHash(t, agents)
+	data, err := json.MarshalIndent(map[string][]copiedModule{"modules": {m}}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "lib/modules.json", string(data)+"\n")
+}
+
+func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
+	f := exampleRepo(t)
+	out := f.expect(0, "--repo", f.repo, "add", "agents")
+	for _, file := range []string{"modules/agents.ts", "lib/agents/index.ts", "lib/agents/adapter.ts", "lib/agents/adapters/opencode.ts", "lib/modules.json"} {
+		if !strings.Contains(out, file) {
+			t.Errorf("add did not name %s:\n%s", file, out)
+		}
+	}
+	if module := mustRead(t, filepath.Join(f.repo, "modules", "agents.ts")); !strings.Contains(module, `from "../lib/agents/index.ts"`) {
+		t.Errorf("modules/agents.ts still imports the built-in module:\n%s", module)
+	}
+	index := mustRead(t, filepath.Join(f.repo, "lib", "agents", "index.ts"))
+	if strings.HasPrefix(index, "//") || !strings.Contains(index, "export function agents<") {
+		t.Errorf("lib/agents/index.ts is not the module as aqt-rig ships it:\n%.300s", index)
+	}
+	want := copiedModule{Name: "agents", Path: "lib/agents", Version: "1.2.3", Requires: "0.5.0", Hash: moduleHash(t, filepath.Join(f.repo, "lib", "agents"))}
+	if got := readManifest(t, f.repo); len(got) != 1 || got[0] != want {
+		t.Errorf("lib/modules.json lists %+v, want %+v", got, want)
+	}
+	f.expect(0, "--repo", f.repo, "validate")
+	if strings.Contains(f.err.String(), "lib/agents") {
+		t.Errorf("validate says something of the copy right after add:\n%s", f.err.String())
+	}
+	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, "lib/agents, copied from 1.2.3, this aqt-rig ships 1.2.3: current") {
+		t.Errorf("outdated right after add:\n%s", out)
+	}
+	if code := f.run("--repo", f.repo, "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/agents is there already; move it away to add agents again") {
+		t.Errorf("a second add: exit %d, stderr:\n%s", code, f.err.String())
+	}
+	if code := f.run("--repo", f.repo, "add", "nothing"); code != 1 || !strings.Contains(f.err.String(), "aqt-rig has no module nothing") {
+		t.Errorf("add of a module aqt-rig lacks: exit %d, stderr:\n%s", code, f.err.String())
+	}
+}
+
+func TestTwoMachinesAddingOneReleaseWriteTheSameBytes(t *testing.T) {
+	a, b := exampleRepo(t), exampleRepo(t)
+	a.expect(0, "--repo", a.repo, "add", "agents")
+	b.expect(0, "--repo", b.repo, "add", "agents")
+	for _, file := range []string{"lib/modules.json", "lib/agents/index.ts", "modules/agents.ts"} {
+		if mustRead(t, filepath.Join(a.repo, file)) != mustRead(t, filepath.Join(b.repo, file)) {
+			t.Errorf("%s differs between two adds of one release", file)
+		}
+	}
+}
+
+func TestOutdatedAndValidateTellAnEditedCopyFromABehindOne(t *testing.T) {
+	f := exampleRepo(t)
+	f.expect(0, "--repo", f.repo, "add", "agents")
+	claude := filepath.Join(f.repo, "lib", "agents", "adapters", "claude.ts")
+	shipped := mustRead(t, claude)
+	f.write(f.repo, "lib/agents/adapters/claude.ts", strings.ReplaceAll(shipped, "\n", "\r\n"))
+	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, ": current") {
+		t.Errorf("a copy whose line endings git converted is not current:\n%s", out)
+	}
+
+	f.write(f.repo, "lib/agents/adapters/claude.ts", shipped+"// mine\n")
+	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, ": edited") {
+		t.Errorf("outdated on an edited copy:\n%s", out)
+	}
+	copiedFromAnOlderRelease(t, f)
+	if out := f.expect(0, "--repo", f.repo, "outdated"); !strings.Contains(out, "lib/agents, copied from 1.0.0, this aqt-rig ships 1.2.3: behind") {
+		t.Errorf("outdated on a copy of an older module:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "validate")
+	if !strings.Contains(f.err.String(), "lib/agents, copied from 1.0.0, this aqt-rig ships 1.2.3: behind") {
+		t.Errorf("validate does not say the copy is behind:\n%s", f.err.String())
+	}
+	f.write(f.repo, "lib/agents/adapters/claude.ts", shipped+"// mine, and more\n")
+	var result struct {
+		Result struct {
+			Modules []struct {
+				Name, State string
+			} `json:"modules"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "outdated", "--json")), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Result.Modules) != 1 || result.Result.Modules[0].State != "edited-and-behind" {
+		t.Errorf("outdated --json: %+v", result.Result)
+	}
+}
+
+func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
+	f := exampleRepo(t)
+	f.expect(0, "--repo", f.repo, "add", "agents")
+	manifest := mustRead(t, filepath.Join(f.repo, "lib", "modules.json"))
+	rig := mustRead(t, filepath.Join(f.repo, "rig.yaml"))
+	for _, tc := range []struct{ name, manifest, rig, want string }{
+		{"does not parse", "{", rig, "lib/modules.json: does not parse"},
+		{"needs a later release than the floor", manifest, rig + "rig: \">=0.4.0\"\n", "lib/modules.json:4: module agents: needs aqt-rig 0.5.0 or later, and rig.yaml lets 0.4.0 apply the repo"},
+		{"needs a later release than the pin", manifest, rig + "rig: \"0.4.9\"\n", "needs aqt-rig 0.5.0 or later, and rig.yaml lets 0.4.9 apply the repo"},
+		{"names a folder that is gone", strings.Replace(manifest, `"lib/agents"`, `"lib/gone"`, 1), rig, "module agents: lib/gone is missing; aqt-rig add agents copies it again"},
+	} {
+		f.write(f.repo, "lib/modules.json", tc.manifest)
+		f.write(f.repo, "rig.yaml", tc.rig)
+		if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), tc.want) {
+			t.Errorf("%s: exit %d, printed:\n%s%s", tc.name, code, f.out.String(), f.err.String())
+		}
+	}
+	f.write(f.repo, "lib/modules.json", manifest)
+	f.write(f.repo, "rig.yaml", rig+"rig: \">=0.5.0\"\n")
+	f.expect(0, "--repo", f.repo, "validate")
+}

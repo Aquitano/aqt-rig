@@ -28,8 +28,9 @@ aqt-rig timer on|off
 aqt-rig validate
 aqt-rig profiles
 aqt-rig why <path>
-aqt-rig pin [<version>] [--dry-run]
-aqt-rig eject <module>
+aqt-rig pin [--min] [<version>] [--dry-run]
+aqt-rig add <module>
+aqt-rig outdated
 aqt-rig skill install [--global | --local]
 aqt-rig skill print
 ```
@@ -564,7 +565,7 @@ A repo changes what the library does in three steps, least invasive first:
 
 1. An option on one agent replaces that field of its adapter or turns a part off: `for: { claude: { instructionsFile: "~/work/CLAUDE.md" }, opencode: { skills: false, mcp: false } }`. An entry takes every field of an `Adapter`, `mcp` and `gateway` included, so it may also spread a shipped adapter and change what it needs: `import { opencode } from "aqt-rig/agents/adapters/opencode"` and `for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } }`.
 2. An agent aqt-rig does not know is an entry with its own fields: `for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", skillsDir: "~/.cursor/skills" } }`. One without `instructionsFile` fails the build.
-3. `aqt-rig eject agents` copies the library into the repo (see `aqt-rig eject <module>`), which then owns it.
+3. `aqt-rig add agents` copies the library into the repo (see `aqt-rig add <module>`), which then owns it.
 
 `"aqt-rig/<path>"` resolves to the file itself, with `.ts` added, or the `index.ts` of the folder, as tsc finds it, and the build serves it from inside aqt-rig, as it serves the helper (see The helper file). A call the library makes names the line of the repo that called `agents()`. The example's `tsconfig.json` maps `"aqt-rig/*"` to `./.rig/lib/*`; when a repo imports from `aqt-rig/` and its `tsconfig.json` maps no `"aqt-rig/*"`, `validate` names the file and the path to add, on standard error.
 
@@ -876,7 +877,7 @@ Reads the whole config and reports every problem it finds, so an owner or an age
 - An unknown key or name close to a known one adds `did you mean <name>?`. Close is an edit distance, counting an insertion, a deletion, a substitution or a swap of two neighbours as one, of at most a quarter of the name's length and at least 1.
 - With a `.env.schema` and `varlock` on the tool path, it runs `varlock load` once in the repo for each profile, as `apply` does on a machine of that profile, and reports a schema Varlock cannot load, on the file a message under `errors.root` names (see Values) or else on `.env.schema`, and each value that breaks its type, on the line that sets it in the first of `.env.<profile>.local`, `.env.<profile>` and `.env.local` that has one with a value, since an empty one sets nothing, else the line of `.env.schema` that declares it. So a value one profile's file sets is checked though no machine at hand applies that profile. The message is Varlock's for a public value and only that it is invalid for a sensitive one. A required value that is unset is no problem, since `.env.schema` declares each machine's own values too. Nor is a value that a function, such as `exec()` of a password manager or a plugin's, gave none of here, or a value made of such a one, since the function may fail only on this machine. That holds unless Varlock's message says the call fails on every machine: a reference to a name the schema does not have, the wrong number of arguments, as in `fallback(verbose)`, key-value arguments where the function takes none, or an argument of a built-in function that has to be written out and is not, or is out of range, such as a negative length. An unknown function is no problem, since a plugin's function is unknown wherever the plugin did not load. The names Varlock returns for a profile are the ones declared for it, so a name only one profile's file adds is not declared for another. Without `varlock`, or with a mise shim for `varlock` that has no version for the repo's folder, it says on standard error that the values went unchecked, and checks the rest. The message adds `aqt-rig tools downloads one for this checkout` when `tools` would download it: the repo has `.env.schema` and aqt-rig has a Varlock download for this OS and architecture. For the shim it also says that pinning a version with mise works. Neither is a problem, so a repo fresh from `new` validates on such a machine. `apply` still warns about the shim. Without `.env.schema`, no name is declared and Varlock does not run.
 - When a file of the repo imports from `aqt-rig/` and the repo's `tsconfig.json` maps no `"aqt-rig/*"`, it names the file and the path to add, in one line on standard error. That is no problem, since only `tsc` needs the path. A repo without `tsconfig.json` gets no such line, since it does not use `tsc`.
-- When the repo has a copy of a library module that `aqt-rig eject` made and the module built into this `aqt-rig` differs from it, it says so in one line on standard error. That is no problem.
+- `lib/modules.json` (see `aqt-rig add <module>`) that does not parse is a problem. So is a module it lists whose `path` is no folder of the repo, is missing, or lies behind a link or a junction, and one whose `requires` is not one release or is later than the release `rig:` names, exact or as a minimum, since a machine on that release could not build the copy. Without `rig:` nothing limits `requires`. A copy that is edited or behind (see `aqt-rig outdated`) is one line on standard error each, and no problem.
 - A `rig:` that is not one release or a minimum is a `rig.yaml` problem on its line. A good pin this `aqt-rig` does not meet is no problem in the config: `validate` passes and says in one line on standard error that this machine differs from the pin, and a dev build says that it applies anyway.
 - Exit codes: 0 without a problem, 1 with one or more, 2 for wrong usage.
 - `--json` prints a JSON list of problems, each with `file`, `line` (0 for a whole file) and `message`, and `[]` when there is none.
@@ -913,16 +914,37 @@ Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo wit
 - `--dry-run` says what it would change and writes nothing.
 - It commits nothing.
 
-## `aqt-rig eject <module>`
+## `aqt-rig add <module>`
 
-Copies a module of the library built into aqt-rig, such as `agents`, into the repo at `lib/<module>/`, for an owner who wants to change it freely or keep it as it is. It refuses a module the library does not have and a `lib/<module>` that is already there.
+Copies a module of the library built into aqt-rig, such as `agents`, into the repo at `lib/<module>/`, for an owner who wants to change it freely or keep it as it is, and records the copy in `lib/modules.json`. It refuses a module the library does not have and a `lib/<module>` that is already there.
 
-- Each copied file starts with a header that names the release it came from and a digest of the module: `// Copied from aqt-rig 1.4.0, module agents 3f2a9c1d0b7e.`
-- It rewrites only module specifiers of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, which esbuild finds by the syntax of each file as a build reads it: in an `import`, an `export ... from` and an `import()` of a string or a template literal without `${}`. An `import type` or `export type ... from` is rewritten too: esbuild drops it before it resolves anything, so eject blanks its `type` keyword in the text esbuild reads. It does so in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.
-- Before it writes anything it checks every path it would write: `lib/<module>` and each file it would rewrite. A link or a junction on the way, or a file it would rewrite that a link leads to, refuses the whole eject. It writes through the repo folder and follows no link out of it, and copies the module before it rewrites an import.
-- A place that still names the module after the rewrite, such as a string that is data or a computed `import()`, is left as it is and listed as `file:line`; eject then exits 3, since only a person can tell whether it is an import.
+- Each file is copied with the bytes aqt-rig ships, with no header, so two machines that copy one release write the same files. Where the copy came from lives only in `lib/modules.json`.
+- It rewrites only module specifiers of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, which esbuild finds by the syntax of each file as a build reads it: in an `import`, an `export ... from` and an `import()` of a string or a template literal without `${}`. An `import type` or `export type ... from` is rewritten too: esbuild drops it before it resolves anything, so add blanks its `type` keyword in the text esbuild reads. It does so in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.
+- Before it writes anything it checks every path it would write: `lib/<module>`, `lib/modules.json` and each file it would rewrite. A link or a junction on the way, or a file it would rewrite that a link leads to, refuses the whole add. It writes through the repo folder and follows no link out of it, and copies the module before it rewrites an import.
+- A place that still names the module after the rewrite, such as a string that is data or a computed `import()`, is left as it is and listed as `file:line`; add then exits 3, since only a person can tell whether it is an import.
 - It prints each file it wrote or changed, and with `--json` lists them as `module`, `files` and `untouched`. It commits nothing.
-- From then on the repo runs its own copy, and a call it makes names the copy's line. `validate` says in one line on standard error when the module built into this aqt-rig differs from the one the copy came from, which it reads from the digest in the header of `lib/<module>/index.ts`.
+- From then on the repo runs its own copy, and a call it makes names the copy's line. `import "aqt-rig/<module>"` still resolves to the module built into aqt-rig, for a repo without a copy.
+
+`lib/modules.json` is committed, and add writes it the same on every machine: an object whose `modules` lists, sorted by `name`, each copy with
+
+- `name`, the module, and `path`, the copy's folder as a slash path in the repo, such as `lib/agents`;
+- `version`, the release that copied it, as the first word of `--version`, so `dev` for a dev build;
+- `requires`, the lowest release whose core the module needs. Each module of the library declares it in a file of its own beside the library, `internal/rigts/libmeta/<module>.json`, raised by hand only when the module starts to use a newer core feature;
+- `hash`, the SHA-256, in hex, of the files as copied: for each file below `path`, in the byte order of its slash path relative to `path`, that path, a zero byte, the length of its content in decimal, a zero byte and the content, with every CRLF read as LF, so a checkout that converts line endings does not change it.
+
+Whether the repo edited a copy is computed each time, never stored: it is edited when the same hash over every file below `path` on disk, a file added there included, differs from `hash`. A part below `path` that is no folder and no regular file, such as a link, makes it edited.
+
+## `aqt-rig outdated`
+
+Prints one line per module `lib/modules.json` lists: its name and path, the release it was copied from, the release this aqt-rig is when it ships the module, and one state:
+
+- `current`: not edited, and the module this aqt-rig ships has the copy's `hash`;
+- `behind`: not edited, and the module this aqt-rig ships has another hash, whichever release is the later one;
+- `edited`: edited, and the module this aqt-rig ships has the copy's `hash`;
+- `edited-and-behind`: edited, and the module this aqt-rig ships has another hash;
+- `unknown`: this aqt-rig ships no module of that name.
+
+With `--json` the result is `{"modules": [{"name": "agents", "path": "lib/agents", "copied": "0.6.0", "shipped": "0.7.0", "state": "behind"}]}`, `shipped` empty for `unknown`. It exits 0 whatever the states, and 1 only when `lib/modules.json` cannot be read. A repo without the file lists nothing. `status` does not show copies.
 
 ## `aqt-rig skill`
 

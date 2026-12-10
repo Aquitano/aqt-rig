@@ -128,6 +128,11 @@ func (p Pin) Release() string {
 	return ""
 }
 
+// Allows says whether release, written as MAJOR.MINOR.PATCH, meets the pin.
+func (p Pin) Allows(release string) bool {
+	return !CheckPin(p, release).Verdict.Holds()
+}
+
 // compareReleases orders two releases written as MAJOR.MINOR.PATCH by their numbers.
 func compareReleases(a, b string) int {
 	as, bs := strings.Split(a, "."), strings.Split(b, ".")

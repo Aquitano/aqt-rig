@@ -48,8 +48,13 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			if file := rigts.UnmappedLibImport(cmd.Context(), repo); file != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "types", file+" imports from aqt-rig/, which tsconfig.json does not map, so tsc cannot find it; add \"aqt-rig/*\": [\"./.rig/lib/*\"] to compilerOptions.paths")
 			}
-			for _, differs := range rigts.Outdated(repo) {
-				newPrinter(sys.Stderr, false).line(apply.Warn, "eject", differs)
+			modules, _ := rigts.Outdated(repo, release(sys.Version))
+			for _, s := range modules {
+				switch s.State {
+				case rigts.ModuleBehind, rigts.ModuleEdited, rigts.ModuleEditedBehind:
+					newPrinter(sys.Stderr, false).line(apply.Warn, "modules", moduleLine(s))
+				case rigts.ModuleCurrent, rigts.ModuleUnknown:
+				}
 			}
 			newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
 			if err := printProblems(sys, g, report.Problems); err != nil {

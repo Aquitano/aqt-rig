@@ -28,7 +28,7 @@ const libRoot = "lib"
 const LibFolder = ".rig/lib"
 
 const libHeader = "// Written by aqt-rig %s from the library built into it, for an editor and tsc. Do not edit or\n" +
-	"// commit it: rig.ts runs the copy built into aqt-rig. aqt-rig eject %s makes the module the repo's own.\n\n"
+	"// commit it: rig.ts runs the copy built into aqt-rig. aqt-rig add %s makes the module the repo's own.\n\n"
 
 var writtenByLib = regexp.MustCompile(`^// Written by aqt-rig \S+ from the library built into it,`)
 
