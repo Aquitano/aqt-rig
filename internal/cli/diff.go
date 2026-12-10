@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/engine"
@@ -197,7 +198,7 @@ func printLeaves(w io.Writer, file diffFile) {
 		overwrite = overwrite || leaf.kept
 	}
 	if overwrite {
-		fmt.Fprintf(w, "  apply --overwrite %s takes the profile's value for the kept leaves\n", shellArg(file.Target))
+		fmt.Fprintf(w, "  apply --overwrite %s takes the profile's value for the kept leaves\n", command.ShellArg(file.Target))
 	}
 }
 

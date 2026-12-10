@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/skills"
 	rigskill "github.com/Aquitano/aqt-rig/skills"
@@ -165,7 +166,7 @@ func nextSteps(sys *System, g *globals, dir string) []string {
 	if !copyable(dir, sys.Home) {
 		return []string{"a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo" + pick(g.homeFlag(sys) == "", "", " and --home"), last}
 	}
-	flags := " --repo " + shellArg(dir) + g.homeFlag(sys)
+	flags := " --repo " + command.ShellArg(dir) + g.homeFlag(sys)
 	setUp := [2]string{"aqt-rig init" + flags, "sets this machine up, remembers this repo, and turns the hourly timer on"}
 	if system, err := config.CurrentOS(); err == nil && timerUsable(sys, system) != nil {
 		setUp = [2]string{"aqt-rig init" + flags + " --no-timer", "sets this machine up and remembers this repo"}
