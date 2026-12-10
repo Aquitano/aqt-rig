@@ -230,6 +230,7 @@ func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
 	rig := mustRead(t, filepath.Join(f.repo, "rig.yaml"))
 	for _, tc := range []struct{ name, manifest, rig, want string }{
 		{"does not parse", "{", rig, "lib/modules.json: does not parse"},
+		{"lists a module twice", `{"modules": [{"name": "agents", "path": "lib/agents"}, {"name": "agents", "path": "lib/other"}]}`, rig, "lib/modules.json: lists the module agents twice"},
 		{"needs a later release than the floor", manifest, rig + "rig: \">=0.4.0\"\n", "lib/modules.json:4: module agents: needs aqt-rig 0.5.0 or later, and rig.yaml lets 0.4.0 apply the repo"},
 		{"needs a later release than the pin", manifest, rig + "rig: \"0.4.9\"\n", "needs aqt-rig 0.5.0 or later, and rig.yaml lets 0.4.9 apply the repo"},
 		{"names a folder that is gone", strings.Replace(manifest, `"lib/agents"`, `"lib/gone"`, 1), rig, "module agents: lib/gone is missing; aqt-rig add agents copies it again"},

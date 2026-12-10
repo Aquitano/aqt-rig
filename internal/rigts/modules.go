@@ -66,6 +66,11 @@ func ReadManifest(repo string) (Manifest, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return Manifest{}, fmt.Errorf("%s does not parse: %w", ModulesManifest, err)
 	}
+	for i, c := range m.Modules {
+		if slices.ContainsFunc(m.Modules[:i], func(before CopiedModule) bool { return before.Name == c.Name }) {
+			return Manifest{}, fmt.Errorf("%s lists the module %s twice", ModulesManifest, c.Name)
+		}
+	}
 	return m, nil
 }
 
