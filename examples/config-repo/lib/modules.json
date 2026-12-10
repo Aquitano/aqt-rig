@@ -1,0 +1,11 @@
+{
+  "modules": [
+    {
+      "name": "agents",
+      "path": "lib/agents",
+      "version": "dev",
+      "requires": "0.5.0",
+      "hash": "1bdd92fef1265e926d492bdb4047ab3904b6a3bc8338b6d5065a5178277bdccb"
+    }
+  ]
+}

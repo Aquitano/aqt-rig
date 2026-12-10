@@ -86,11 +86,10 @@ func LoadProfiles(repo string) (Profiles, error) {
 type rawPlan struct {
 	At       Site `json:"at"`
 	Profiles map[string]struct {
-		OS       OS              `json:"os"`
-		At       Site            `json:"at"`
-		Calls    []rawCall       `json:"calls"`
-		Skills   []rawSkills     `json:"skills"`
-		Problems []pluginProblem `json:"problems"`
+		OS     OS          `json:"os"`
+		At     Site        `json:"at"`
+		Calls  []rawCall   `json:"calls"`
+		Skills []rawSkills `json:"skills"`
 	} `json:"profiles"`
 }
 
@@ -131,15 +130,9 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 			p.at(rp.At.Line(), "profile %s: os: %s is none of linux, mac, windows%s", name, rp.OS, Suggest(string(rp.OS), osNames))
 			profile.OS = ""
 		}
-		for _, found := range rp.Problems {
-			at(repo, list, rp.At, "profile %s: plugin %s: %s", name, found.Plugin, found.Message)
-		}
 		for _, rc := range rp.Calls {
 			c, err := rc.call()
 			site := cmp.Or(rc.At, rp.At)
-			for _, found := range rc.Problems {
-				at(repo, list, site, "profile %s: plugin %s: %s: %s", name, found.Plugin, c.What(), found.Message)
-			}
 			if err != nil {
 				at(repo, list, site, "profile %s: %v", name, err)
 				continue
@@ -157,7 +150,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		profiles.Named[name] = profile
 	}
 	if top["skills"] != nil {
-		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from \"aqt-rig/agents\", or call m.skills(dir, { only, exclude, requires }) in each profile that links them; with agents(), map \"aqt-rig/*\" to ./.rig/lib/* in tsconfig.json too")
+		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig module add agents makes, or call m.skills(dir, { only, exclude, requires }) in each profile that links them")
 	}
 	checkSource(repo, rig, linksSkills, &profiles.skillProblems)
 	readDefaults(rigCall.in("default"), top["default"], profiles)

@@ -3,18 +3,17 @@ package rigts_test
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 )
 
-// agentsPlan builds a repo whose profile of os calls agents(m, options) and lists what the
-// profile asks for, one line per link, file and skills folder, in the order made.
+// agentsPlan builds a repo whose profile of os calls agents(m, options) from its copy of the module
+// and lists what the profile asks for, one line per link, file and skills folder, in the order
+// made, a link with the line of rig.ts that led to it.
 func agentsPlan(t *testing.T, os, options string) ([]string, error) {
 	t.Helper()
 	root := t.TempDir()
@@ -27,6 +26,9 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
   agents(m, `+options+`);
 }) } });
 `)
+	if _, err := rigts.Add(t.Context(), root, "agents", "dev"); err != nil {
+		t.Fatal(err)
+	}
 	built, err := rigts.Runtime{Home: t.TempDir()}.Evaluate(t.Context(), root)
 	if err != nil {
 		return nil, err
@@ -34,8 +36,9 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
 	var plan struct {
 		Profiles map[string]struct {
 			Calls []struct {
-				Kind, Target, Source, Format, At string
-				Doc                              json.RawMessage
+				Kind, Target, Source, Format string
+				Via                          []string
+				Doc                          json.RawMessage
 			}
 			Skills []struct {
 				Dir, At string
@@ -49,7 +52,7 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
 	var lines []string
 	for _, c := range plan.Profiles["p"].Calls {
 		if c.Kind == "link" {
-			lines = append(lines, fmt.Sprintf("link %s %s at %s", c.Target, c.Source, c.At))
+			lines = append(lines, fmt.Sprintf("link %s %s via %s", c.Target, c.Source, c.Via[len(c.Via)-1]))
 		} else {
 			lines = append(lines, fmt.Sprintf("%s %s %s", c.Format, c.Target, c.Doc))
 		}
@@ -68,50 +71,50 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 		{
 			"instructions and skills", "linux", `{ instructions: "AGENTS.md", for: { claude: {}, codex: { skills: { only: ["review"] } } }, skills: { exclude: ["old"], requires: { pdf: "pdftotext" } } }`,
 			[]string{
-				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", "link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9",
+				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9", "link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9",
 				`skills ~/.claude/skills {"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
 				`skills ~/.agents/skills {"only":["review"],"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
 			},
 		},
 		{
 			"an option replaces a field of the adapter", "linux", `{ instructions: "AGENTS.md", for: { claude: { instructionsFile: "~/work/CLAUDE.md", skillsDir: undefined } } }`,
-			[]string{"link ~/work/CLAUDE.md AGENTS.md at rig.ts:6:9"},
+			[]string{"link ~/work/CLAUDE.md AGENTS.md via rig.ts:6:9"},
 		},
 		{
 			"false turns a part off", "linux", `{ instructions: "AGENTS.md", for: { opencode: { skills: false, mcp: false } }, mcp: { docs: { url: "https://mcp.example.com" } } }`,
-			[]string{"link ~/.config/opencode/AGENTS.md AGENTS.md at rig.ts:6:9"},
+			[]string{"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9"},
 		},
 		{
 			"an agent aqt-rig does not know", "linux", `{ instructions: "AGENTS.md", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", skillsDir: "~/.cursor/skills" } } }`,
-			[]string{"link ~/.cursor/AGENTS.md AGENTS.md at rig.ts:6:9", `skills ~/.cursor/skills {"exclude":[]}`},
+			[]string{"link ~/.cursor/AGENTS.md AGENTS.md via rig.ts:6:9", `skills ~/.cursor/skills {"exclude":[]}`},
 		},
 		{
 			"a shipped adapter spread into an entry", "linux", `{ instructions: "AGENTS.md", for: { opencode: { ...opencode, skills: false, instructionsFile: "~/oc/AGENTS.md" } } }`,
-			[]string{"link ~/oc/AGENTS.md AGENTS.md at rig.ts:6:9"},
+			[]string{"link ~/oc/AGENTS.md AGENTS.md via rig.ts:6:9"},
 		},
 		{
 			"settings in the agent's own file and format", "linux", `{ instructions: "AGENTS.md", for: { claude: { skills: false, settings: { model: "opus" } }, codex: { skills: false, settings: { model: "gpt" } } } }`,
 			[]string{
-				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", `json ~/.claude/settings.json {"model":"opus"}`,
-				"link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9", `toml ~/.codex/config.toml {"model":"gpt"}`,
+				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9", `json ~/.claude/settings.json {"model":"opus"}`,
+				"link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9", `toml ~/.codex/config.toml {"model":"gpt"}`,
 			},
 		},
 		{
 			"subagents into each agent that has a folder", "linux", `{ instructions: "AGENTS.md", subagents: "agents", for: { claude: { skills: false }, codex: { skills: false } } }`,
 			[]string{
-				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9", "link ~/.claude/agents agents at rig.ts:6:9",
-				"link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9",
+				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9", "link ~/.claude/agents agents via rig.ts:6:9",
+				"link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9",
 			},
 		},
 		{
 			"MCP servers and a gateway", "linux", `{ instructions: "AGENTS.md", for: { claude: { skills: false }, codex: { skills: false }, opencode: { skills: false } },
   mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } }, gateway: { anthropic: "https://gw.example.com", openai: "https://gw.example.com/v1" } }`,
 			[]string{
-				"link ~/.claude/CLAUDE.md AGENTS.md at rig.ts:6:9",
+				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9",
 				`json ~/.claude/settings.json {"env":{"ANTHROPIC_BASE_URL":"https://gw.example.com"}}`,
-				"link ~/.codex/AGENTS.md AGENTS.md at rig.ts:6:9",
+				"link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9",
 				`toml ~/.codex/config.toml {"model_provider":"gateway","model_providers":{"gateway":{"name":"gateway","base_url":"https://gw.example.com/v1","requires_openai_auth":true}}}`,
-				"link ~/.config/opencode/AGENTS.md AGENTS.md at rig.ts:6:9",
+				"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9",
 				`json ~/.config/opencode/opencode.json {"providers":{"anthropic":{"settings":{"baseURL":"https://gw.example.com/v1"}},"openai":{"settings":{"baseURL":"https://gw.example.com/v1"}}}}`,
 				`text ~/.config/mcp-tokens/token-docs {"$rig":{"env":"DOCS"}}`,
 				`json ~/.claude.json {"mcpServers":{"docs":{"type":"http","url":"https://mcp.example.com","headersHelper":"printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat \"$HOME/.config/mcp-tokens/token-docs\")\""}}}`,
@@ -122,7 +125,7 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 		{
 			"OpenCode's v1 format", "linux", `{ instructions: "AGENTS.md", for: { opencode: { skills: false, format: "v1" } }, mcp: { docs: { url: "https://mcp.example.com" } } }`,
 			[]string{
-				"link ~/.config/opencode/AGENTS.md AGENTS.md at rig.ts:6:9",
+				"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9",
 				`json ~/.config/opencode/opencode.json {"mcp":{"docs":{"type":"remote","url":"https://mcp.example.com"}}}`,
 			},
 		},
@@ -143,66 +146,56 @@ func TestAgentsRefusesWhatAnAgentCannotDo(t *testing.T) {
 		{"a token Codex cannot read on Windows", "windows", `{ instructions: "AGENTS.md", for: { codex: {} }, mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } } }`, "agents(): Codex on Windows cannot read the token of the MCP server docs"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := agentsPlan(t, c.os, c.options); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "at rig.ts:6:") {
-				t.Errorf("Evaluate = %v, want %q at the line of agents()", err, c.want)
+			if _, err := agentsPlan(t, c.os, c.options); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "lib/agents/") {
+				t.Errorf("Evaluate = %v, want %q at a line of the copy", err, c.want)
 			}
 		})
 	}
 }
 
-func TestAnImportOfAModuleAqtRigDoesNotServeFails(t *testing.T) {
-	_, _, _, err := build(t, `import { agents } from "aqt-rig/agent";`, "")
-	if err == nil || !strings.Contains(err.Error(), "aqt-rig has no module aqt-rig/agent; it serves aqt-rig/agents") {
-		t.Errorf("Build = %v", err)
+// rig.ts imports only the helper from aqt-rig. A module of the library is the repo's own copy, so
+// an import of one fails on its line and names what makes the copy.
+func TestAnImportOfAModuleOfTheLibraryFailsOnItsLine(t *testing.T) {
+	for _, c := range []struct{ name, specifier, want string }{
+		{"a module", "aqt-rig/agents/adapters/opencode", `imports "aqt-rig/agents/adapters/opencode", but aqt-rig serves only "aqt-rig"; aqt-rig module add agents copies the module into lib/agents`},
+		{"a module the library does not have", "aqt-rig/agent", `imports "aqt-rig/agent", but aqt-rig serves only "aqt-rig", and its library has no module agent; it has agents`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, _, _, err := build(t, `import "./base/mods.ts";`, "", "base/mods.ts", "import type { Adapter } from \""+c.specifier+"\";\nimport { opencode } from \""+c.specifier+"\";\nexport { opencode };\n")
+			if err == nil || !strings.Contains(err.Error(), "base/mods.ts:2: "+c.want) {
+				t.Errorf("Build = %v, want %q on base/mods.ts:2", err, c.want)
+			}
+			t.Cleanup(config.UsePlan(root, config.Built{Err: err}))
+			if _, problems := config.Check(root); len(problems) != 1 || problems[0].Path != "base/mods.ts" || problems[0].Line != 2 {
+				t.Errorf("Check = %v, want the one problem on base/mods.ts:2", problems)
+			}
+		})
 	}
 }
 
-func TestBuildWritesTheLibraryForAnEditorAndRemovesWhatItNoLongerHas(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "rig.yaml", "")
-	index := filepath.Join(root, ".rig", "lib", "agents", "index.ts")
-	if err := rigts.WriteLib(root, "1.2.3"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(index)
-	if err != nil || !strings.HasPrefix(string(data), "// Written by aqt-rig 1.2.3 from the library built into it") || !strings.Contains(string(data), "export function agents<") {
-		t.Fatalf("%s: %v\n%s", index, err, data)
-	}
-	old := time.Now().Add(-time.Hour).Truncate(time.Second)
-	if err := os.Chtimes(index, old, old); err != nil {
-		t.Fatal(err)
-	}
-	write(t, root, ".rig/lib/agents/adapters/gone.ts", strings.Replace(string(data), "export function agents<", "export function gone<", 1))
-	write(t, root, ".rig/lib/agents/mine.ts", "export const mine = 1;\n")
-	if err := rigts.WriteLib(root, "1.2.3"); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Stat(index); err != nil || !info.ModTime().Equal(old) {
-		t.Errorf("a file whose bytes did not change was written again: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, ".rig", "lib", "agents", "adapters", "gone.ts")); !os.IsNotExist(err) {
-		t.Errorf("a file aqt-rig wrote and the library no longer has is still there: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, ".rig", "lib", "agents", "mine.ts")); err != nil {
-		t.Errorf("a file aqt-rig did not write was removed: %v", err)
-	}
-	if err := rigts.WriteLib(root, "1.2.4"); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := os.ReadFile(index); !strings.HasPrefix(string(data), "// Written by aqt-rig 1.2.4 ") {
-		t.Errorf("another release did not rewrite the header:\n%s", data)
+func TestAnAwaitedImportOfAModuleOfTheLibraryFailsOnItsLine(t *testing.T) {
+	root, _, _, err := build(t, `import "./base/mods.ts";`, "", "base/mods.ts", "// a module\nconst { opencode } = await import(\"aqt-rig/agents/adapters/opencode\");\nexport { opencode };\n")
+	t.Cleanup(config.UsePlan(root, config.Built{Err: err}))
+	if _, problems := config.Check(root); len(problems) != 1 || problems[0].Path != "base/mods.ts" || problems[0].Line != 2 {
+		t.Errorf("Check = %v, want the one problem on base/mods.ts:2", problems)
 	}
 }
 
-func TestValidateReadsThePathsOfTsconfigAsTscDoes(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "modules/agents.ts", "import { agents } from \"aqt-rig/agents\";\n")
-	write(t, root, "tsconfig.json", "{\n  // tsc reads comments and a comma before a bracket\n  \"compilerOptions\": { \"paths\": { \"aqt-rig/*\": [\"./.rig/lib/*\"], }, },\n}\n")
-	if file := rigts.UnmappedLibImport(t.Context(), root); file != "" {
-		t.Errorf("UnmappedLibImport = %q for a tsconfig.json that maps aqt-rig/*", file)
-	}
-	write(t, root, "tsconfig.json", "{ \"compilerOptions\": { \"paths\": { \"aqt-rig\": [\"./.rig/aqt-rig.ts\"] } }, \"exclude\": [\"aqt-rig/*\"] }\n")
-	if file := rigts.UnmappedLibImport(t.Context(), root); file != "modules/agents.ts" {
-		t.Errorf("UnmappedLibImport = %q, want modules/agents.ts when only exclude names aqt-rig/*", file)
+// .rig/lib/ is what an earlier aqt-rig wrote, so an import of it fails alike whether a stale copy
+// is still on disk or not.
+func TestAnImportFromTheOldLibFolderFailsWithOrWithoutItsFiles(t *testing.T) {
+	const want = "imports .rig/lib/agents/index.ts, which an earlier aqt-rig wrote and this one no longer reads; import the repo's own copy from lib/agents, which aqt-rig module add agents makes"
+	rig := `import "./base/mods.ts";`
+	mods := "import { opencode } from \"../.rig/lib/agents/index.ts\";\nexport { opencode };\n"
+	for name, files := range map[string][]string{
+		"without the files": {"base/mods.ts", mods},
+		"with stale files":  {"base/mods.ts", mods, ".rig/lib/agents/index.ts", "export const opencode = 1;\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, _, err := build(t, rig, "", files...)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Build = %v, want %q", err, want)
+			}
+		})
 	}
 }

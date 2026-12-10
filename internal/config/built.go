@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 
@@ -11,7 +12,8 @@ import (
 const EntryFile = "rig.ts"
 
 // Built is what running rig.ts gave: the plan as JSON and the files of the repo it loaded, as
-// slash paths, or Err when it did not build.
+// slash paths, or Err when it did not build. An Err that holds an *Error is a problem on the line
+// of a file, with the file as a slash path relative to the repo.
 type Built struct {
 	Plan  []byte
 	Files []string
@@ -48,7 +50,12 @@ func readPlan(repo string, list *Errors, rigProblem bool) Built {
 		return Built{}
 	}
 	b, _ := value.(Built)
-	if b.Err != nil {
+	var refused *Error
+	switch {
+	case errors.As(b.Err, &refused):
+		*list = append(*list, &Error{Path: filepath.Join(repo, filepath.FromSlash(refused.Path)), Line: refused.Line, Message: refused.Message})
+		return Built{}
+	case b.Err != nil:
 		*list = append(*list, &Error{Path: entry, Message: "does not build: " + b.Err.Error()})
 		return Built{}
 	}

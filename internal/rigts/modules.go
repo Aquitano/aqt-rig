@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -312,13 +313,9 @@ func importRewrites(ctx context.Context, root *os.Root, repo, module string) (ma
 // file, as a build reads it, so a string that only holds the name stays. It reports a path once
 // per kind of import, so the scan runs again until a pass changes nothing.
 func pointSpecifiers(file, text, module string) (string, error) {
-	loader := api.LoaderTS
-	if ext := path.Ext(file); ext == ".js" || ext == ".mjs" {
-		loader = api.LoaderJS
-	}
 	prefix := helperName + "/" + module
 	for {
-		found, err := specifiers(file, text, prefix, loader)
+		found, err := specifiers(file, text, prefix, loaderOf(file))
 		if err != nil {
 			return "", err
 		}
@@ -366,6 +363,29 @@ func isQuotedSpecifier(quoted, prefix string) bool {
 	return inner == prefix || strings.HasPrefix(inner, prefix+"/")
 }
 
+func loaderOf(file string) api.Loader {
+	if ext := path.Ext(file); ext == ".js" || ext == ".mjs" {
+		return api.LoaderJS
+	}
+	return api.LoaderTS
+}
+
+// specifierLine is the line of the first module specifier in the code of file that is exactly
+// specifier, or 0 when it has none a build reads, as for a computed import(). An import type is
+// gone before the build resolves anything, so it is never that line.
+func specifierLine(file, text, specifier string) int {
+	found, err := located(file, text, specifier, scan(text, file, specifier, loaderOf(file)))
+	if err != nil {
+		return 0
+	}
+	for _, at := range found {
+		if text[at.start+1:at.end-1] == specifier {
+			return sort.SearchInts(lineStarts(text), at.start+1)
+		}
+	}
+	return 0
+}
+
 // specifier is where a module specifier stands in the text, quotes included, and the path esbuild
 // resolves, which differs from the quoted text when the import() adds strings to it.
 type specifier struct {
@@ -380,6 +400,11 @@ func specifiers(file, text, name string, loader api.Loader) ([]specifier, error)
 	if len(result.Errors) > 0 {
 		result = scan(text, file, name, loader)
 	}
+	return located(file, text, name, result)
+}
+
+// located gives each module specifier a scan of text reported, in the order of the text.
+func located(file, text, name string, result api.BuildResult) ([]specifier, error) {
 	if len(result.Errors) > 0 {
 		return nil, fmt.Errorf("%s: %s", file, result.Errors[0].Text)
 	}

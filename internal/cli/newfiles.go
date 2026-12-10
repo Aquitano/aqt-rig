@@ -68,6 +68,9 @@ const (
 	defaultCoding = "for: { claude: {}, codex: {} }"
 	codingModule  = "modules/agents.ts"
 	workflowFile  = ".github/workflows/aqt-rig.yml"
+	// exampleCopiedFrom is the release the example's lib/modules.json says its copy came from, which
+	// a release's new replaces with itself, as its add would write it.
+	exampleCopiedFrom = `"version": "dev"`
 )
 
 // adjust writes the options into the example the build folder holds.
@@ -82,6 +85,9 @@ func (o newOptions) adjust(build string) error {
 	}
 	if o.release != "" {
 		if err := appendTo(filepath.Join(build, "rig.yaml"), `rig: "`+o.release+`"`+"\n"); err != nil {
+			return err
+		}
+		if err := replaceIn(filepath.Join(build, filepath.FromSlash(rigts.ModulesManifest)), exampleCopiedFrom, `"version": "`+o.release+`"`); err != nil {
 			return err
 		}
 	}

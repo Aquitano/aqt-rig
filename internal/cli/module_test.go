@@ -61,6 +61,38 @@ func moduleHash(t *testing.T, dir string) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
+// exampleBeforeAdd is the example as a repo made before it held its own copy looks: it imports
+// the agents module from "aqt-rig/agents" and has no lib folder.
+func exampleBeforeAdd(t *testing.T) *fixture {
+	t.Helper()
+	f := exampleRepo(t)
+	if err := os.RemoveAll(filepath.Join(f.repo, "lib")); err != nil {
+		t.Fatal(err)
+	}
+	agents := mustRead(t, filepath.Join(f.repo, "modules", "agents.ts"))
+	f.write(f.repo, "modules/agents.ts", strings.Replace(agents, `"../lib/agents/index.ts"`, `"aqt-rig/agents"`, 1))
+	return f
+}
+
+// A repo that imports a module of the library from aqt-rig gets one problem on that line, which
+// names aqt-rig module add, and validates after the add.
+func TestARepoThatImportsTheLibraryValidatesAfterAdd(t *testing.T) {
+	f := exampleBeforeAdd(t)
+	out := f.expect(1, "--repo", f.repo, "validate", "--json")
+	var problems []struct {
+		File, Message string
+		Line          int
+	}
+	if err := json.Unmarshal([]byte(out), &problems); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(problems) != 1 || problems[0].File != "modules/agents.ts" || problems[0].Line != 2 || !strings.Contains(problems[0].Message, "aqt-rig module add agents") {
+		t.Errorf("validate --json before add:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
+	f.expect(0, "--repo", f.repo, "validate")
+}
+
 // copiedFromAnOlderRelease records the copy of agents as one copied from release 1.0.0 with the files it
 // holds now, as a copy of an older module looks.
 func copiedFromAnOlderRelease(t *testing.T, f *fixture) {
@@ -76,7 +108,7 @@ func copiedFromAnOlderRelease(t *testing.T, f *fixture) {
 }
 
 func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
-	f := exampleRepo(t)
+	f := exampleBeforeAdd(t)
 	out := f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	for _, file := range []string{"modules/agents.ts", "lib/agents/index.ts", "lib/agents/adapter.ts", "lib/agents/adapters/opencode.ts", "lib/modules.json"} {
 		if !strings.Contains(out, file) {
@@ -116,7 +148,7 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 }
 
 func TestTwoMachinesAddingOneReleaseWriteTheSameBytes(t *testing.T) {
-	a, b := exampleRepo(t), exampleRepo(t)
+	a, b := exampleBeforeAdd(t), exampleBeforeAdd(t)
 	a.expect(0, "--repo", a.repo, "module", "add", "agents")
 	b.expect(0, "--repo", b.repo, "module", "add", "agents")
 	for _, file := range []string{"lib/modules.json", "lib/agents/index.ts", "modules/agents.ts"} {
@@ -127,7 +159,7 @@ func TestTwoMachinesAddingOneReleaseWriteTheSameBytes(t *testing.T) {
 }
 
 func TestOutdatedAndValidateTellAnEditedCopyFromABehindOne(t *testing.T) {
-	f := exampleRepo(t)
+	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	claude := filepath.Join(f.repo, "lib", "agents", "adapters", "claude.ts")
 	shipped := mustRead(t, claude)
@@ -165,7 +197,7 @@ func TestOutdatedAndValidateTellAnEditedCopyFromABehindOne(t *testing.T) {
 }
 
 func TestAddUpdateReplacesACopyOfAnOlderModuleAndPrintsHowThePlanChanges(t *testing.T) {
-	f := exampleRepo(t)
+	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	claude := filepath.Join(f.repo, "lib", "agents", "adapters", "claude.ts")
 	shipped := mustRead(t, claude)
@@ -197,7 +229,7 @@ func TestAddUpdateReplacesACopyOfAnOlderModuleAndPrintsHowThePlanChanges(t *test
 }
 
 func TestAddUpdateShowsAnEditedCopyAsADiffAndChangesNothing(t *testing.T) {
-	f := exampleRepo(t)
+	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	claude := filepath.Join(f.repo, "lib", "agents", "adapters", "claude.ts")
 	edited := strings.Replace(mustRead(t, claude), "~/.claude/CLAUDE.md", "~/.claude/MINE.md", 1)
@@ -219,7 +251,7 @@ func TestAddUpdateShowsAnEditedCopyAsADiffAndChangesNothing(t *testing.T) {
 }
 
 func TestAddUpdateShowsADeletedCopyAsADiff(t *testing.T) {
-	f := exampleRepo(t)
+	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	if err := os.RemoveAll(filepath.Join(f.repo, "lib", "agents")); err != nil {
 		t.Fatal(err)
@@ -230,7 +262,7 @@ func TestAddUpdateShowsADeletedCopyAsADiff(t *testing.T) {
 }
 
 func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
-	f := exampleRepo(t)
+	f := exampleBeforeAdd(t)
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	manifest := mustRead(t, filepath.Join(f.repo, "lib", "modules.json"))
 	rig := mustRead(t, filepath.Join(f.repo, "rig.yaml"))

@@ -142,8 +142,6 @@ type Call struct {
 	Via []Site
 	// When are the conditions of the m.when calls around this one, all of which must hold.
 	When []Condition
-	// Plugin is the plugin whose profile hook made the call, or "".
-	Plugin string
 
 	// Target is the path in the home folder of a link or a file.
 	Target string
@@ -202,7 +200,6 @@ type rawCall struct {
 	Kind    CallKind                   `json:"kind"`
 	At      Site                       `json:"at"`
 	Via     []Site                     `json:"via"`
-	Plugin  string                     `json:"plugin"`
 	When    []json.RawMessage          `json:"when"`
 	Target  string                     `json:"target"`
 	Source  string                     `json:"source"`
@@ -215,19 +212,11 @@ type rawCall struct {
 	Run     json.RawMessage            `json:"run"`
 	Undo    json.RawMessage            `json:"undo"`
 	Folders []string                   `json:"folders"`
-	// Problems are what the plugins' hooks reported about the call.
-	Problems []pluginProblem `json:"problems"`
-}
-
-// pluginProblem is a problem a plugin's hook reported while rig.ts was built.
-type pluginProblem struct {
-	Plugin  string `json:"plugin"`
-	Message string `json:"message"`
 }
 
 func (raw rawCall) call() (Call, error) {
 	c := Call{
-		ID: idSpelling(raw.ID), Kind: raw.Kind, At: raw.At, Via: raw.Via, Plugin: raw.Plugin, Target: oneSpelling(raw.Target), Source: raw.Source,
+		ID: idSpelling(raw.ID), Kind: raw.Kind, At: raw.At, Via: raw.Via, Target: oneSpelling(raw.Target), Source: raw.Source,
 		Format: raw.Format, Name: raw.Name, Folders: raw.Folders, Sync: raw.Sync,
 	}
 	for _, when := range raw.When {
