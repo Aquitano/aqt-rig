@@ -24,7 +24,7 @@ Every command that needs the plan runs `rig.ts` itself, so an edit needs no buil
 1. Run `aqt-rig validate`. It prints every problem as `file:line: message`, with `did you mean` for a close misspelling; a problem between two calls names both lines. Fix each one and run it again until it exits 0. It also writes the types to `.rig/aqt-rig.ts`, so in a fresh clone run it before `tsc`.
 2. Run `mise exec -- tsc --noEmit` in the repository. Its `mise.toml` pins `node` and `"npm:typescript"`, and mise installs them on first use.
 3. Run `aqt-rig apply --dry-run` to see what the change does on this machine.
-4. Commit only the TypeScript. `.rig/` is ignored.
+4. Commit the files you edited, `rig.yaml` included. `.rig/` is ignored and never committed.
 
 To find which line of `rig.ts` made a file or a link, run `aqt-rig why <path>`. When `status` says the plan could not be built, fix what the reason names in the TypeScript, or ask the owner.
 

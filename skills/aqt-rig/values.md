@@ -35,7 +35,7 @@ A file that waits for values is not a failure. The apply that follows the fix re
 
 1. Declare the value in `.env.schema` and commit the schema.
 2. For a value every machine of a profile shares and that is not secret, set it in `.env.<profile>`.
-3. For a machine's own value, ask the owner to run `aqt-rig apply` at a terminal, which asks for each missing value and appends the answer to `.env.local`.
+3. For a machine's own value, ask the owner to run `aqt-rig apply` at a terminal, which asks for each missing value and appends the answer to `.env.local`. It does not ask for a name `.env.local` already has a line for, even an empty one; then the owner fixes that line, as apply's hint says.
 4. For a secret every machine shares, ask the owner to add it where `.env.schema` tells Varlock to read shared values, such as a Varlock plugin for a password manager. The owner sets that up and runs those tools.
 
 An invalid value is fixed by the owner in the file `aqt-rig validate` names. A value in `.env.<profile>.local` wins over the other two files, so fixing those leaves its value in place.

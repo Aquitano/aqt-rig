@@ -23,15 +23,15 @@ A skill listed in the manifest (`sync.manifest` in `rig.yaml`, by default `commo
 
 ## Resolve a conflict
 
-Use plain git in the config repository, then let sync go on:
+Use plain git in the checkout `repo.path` of `aqt-rig status --json` names, then let sync go on in that checkout:
 
 ```sh
-cd ~/.dotfiles
-git merge origin/main
+cd <repo.path>
+git merge '@{upstream}'
 # edit each file git names: keep both machines' changes unless one clearly replaces the other
 git add <each resolved file>
 git commit --no-edit
-aqt-rig sync
+aqt-rig sync --repo <repo.path>
 ```
 
 `aqt-rig sync` pushes the merge when it changes only own skills, and exits 0. Then `aqt-rig status --json` shows `sync.state` `ok`. Never rebase and never force-push the repo.

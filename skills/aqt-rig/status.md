@@ -8,7 +8,7 @@ It never fetches and changes nothing, and exits 0 whenever it can read the state
 - `sync.state` and `sync.reason` (`code`, `message`, `files`): how the last sync ended and why it stopped.
 - `repo.unpushed`, `repo.behind` and `repo.unpushed_own_skills_only`: the checkout compared with the remote as of the last fetch. `repo.local_only` is true when the repo has no remote, which is no fault.
 - `waiting.files`: changed files sync leaves alone, each with `path` and `why`.
-- `apply.state`, `apply.failed`, `apply.in_the_way` and `apply.undo_waiting`. `apply.changes` is what the last apply changed, as `steps`, `links`, `skills` and `files`. It covers that one run, so a quiet run after a busy one shows none.
+- `apply.state`, `apply.failed`, `apply.in_the_way` and `apply.undo_waiting`. `apply.changes` is what the last apply changed, as `steps`, `links`, `skills` and `files`. It covers that one run, and only when it applied this checkout, so a quiet run after a busy one, or a run of another checkout, shows none.
 - `files.differ`: the generated files that differ from what the profile wants, each with `difference`.
 - `skills.agents`: per agent folder, how many skills are linked and `not_linked`, each with `why`.
 - `timer.state`, and on Linux `timer.linger`.
@@ -33,7 +33,7 @@ Every state, code and `why` is a closed set that `codes.md` lists. A `hint` or `
 ```
 
 - `lines` are what the command prints for people, in order. `level` is `info`, `ok`, `warn` or `fail`. Act on `level` and `label`; `text` may change between releases.
-- `result` is there for `apply`, `sync`, `upgrade`, `timer`, `diff`, `new`, `init`, `profiles`, `pin`, `skill install`, `skill print` and the `module` commands. For `apply` and `sync` it holds the same keys as the `apply` and `sync` parts of `status --json`.
+- `result` is there for `apply`, `sync`, `upgrade`, `timer`, `diff`, `new`, `init`, `profiles`, `pin`, `skill install`, `skill print` and the `module` commands. For `apply` it holds the keys of the `apply` part of `status --json` plus `waiting`, the files that wait for values; a dry run of `apply` has no `result`. For `sync` it holds `sync`, as in `status --json`, and `apply` when sync applied. For `--help` and `--version` it holds `text`.
 - `error` is there only when the command failed with an error.
 - Output of the programs a command runs, such as install steps and extensions, goes to standard error.
 

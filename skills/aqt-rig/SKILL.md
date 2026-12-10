@@ -18,7 +18,7 @@ A command works on the repo `--repo` or `$AQT_RIG_REPO` names, else the current 
 
 1. `aqt-rig status --json` reads the state. It never fetches and changes nothing. Start with `health.findings`, worst first, and look up each `code` in `codes.md`.
 2. `aqt-rig validate` runs `rig.ts` as it is and prints every problem as `file:line: message`. Run it after every edit to `rig.yaml` or a `.ts` file, and again until it exits 0.
-3. `aqt-rig apply --dry-run` says what apply would change. `aqt-rig diff [<file>]` shows how a generated file differs, and `aqt-rig why <path>` names the line of `rig.ts` that made a file or link. All three change nothing.
+3. `aqt-rig apply --dry-run` says what apply would change. `aqt-rig diff [<file>]` shows how a generated file differs, and `aqt-rig why <path>` names the line of `rig.ts` that made a file or link. None of them writes a file, link or record, but a dry run still runs each step's check, which can be any command the repo wrote, so read a new or changed step's check before a dry run.
 4. `aqt-rig apply` applies. Without a terminal it asks nothing and leaves what needs a person.
 5. `aqt-rig sync` commits, takes in, pushes and applies. `aqt-rig sync --dry-run` says what it would do.
 
@@ -34,7 +34,7 @@ Every command takes `--json` and then prints one JSON document. `status.md` says
 
 - Merge. Never rebase the config repository and never force-push it, since other machines already have its commits.
 - Edit an own skill in place and leave the commit to sync. Change a skill copied from another repository in its source repository (see `sync.md`).
-- Never read, print or edit `.env.local` or `.env.<profile>.local`, and never run `varlock load`: even with `--agent` it prints the first two characters of every sensitive value. `aqt-rig apply --dry-run` and `aqt-rig validate` name each missing or invalid value without showing it (see `values.md`).
+- Never read, print or edit `.env.local` or `.env.<profile>.local`, and never run `varlock load`: even with `--agent` it prints the first two characters of every sensitive value. `aqt-rig apply --dry-run` names each missing value, and `aqt-rig validate` the file and line of an invalid one, without showing a sensitive value (see `values.md`).
 - A sensitive value goes only into a file's content, never into a step's `env`, a condition or a command's text.
 - Leave a path that apply reports as in the way. Only the owner replaces it, at a terminal.
 - Never edit or remove `rig:` in `rig.yaml` to match this machine. The pin holds for every machine.

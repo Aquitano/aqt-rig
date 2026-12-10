@@ -56,7 +56,7 @@ Findings come worst first. Start with the first one.
 | `ok` | The last run finished. | Nothing. |
 | `offline` | The remote could not be reached. | Nothing. The next run tries again. |
 | `conflict` | This machine and the remote changed the same files, which `sync.reason.files` lists. | Resolve the conflict as `sync.md` says. |
-| `blocked` | Sync touched nothing. | Act on `sync.reason.code` below. |
+| `blocked` | Sync stopped before it took anything in. Commits it already made of own skills or marked files stay local and unpushed. | Act on `sync.reason.code` below. |
 | `push-failed` | The commits stay local. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
 | `error` | Sync stopped on something it did not expect, or did not finish. | Act on `sync.reason.code` below. |
 | `never` | Sync has not run on this machine. | Run `aqt-rig sync`. When `timer.state` is `off`, tell the owner that `aqt-rig timer on` schedules it. |
@@ -74,7 +74,7 @@ Findings come worst first. Start with the first one.
 | `update-refused` | Git refused to update the checkout, such as for a local file in the way of an incoming one. `sync.reason.message` holds git's text. | Fix what git names. Ask the owner before you move or delete their file. |
 | `rig-version` | The incoming `rig.yaml` pins a release this aqt-rig does not meet. | Follow the pinned release in `sync.md`. |
 | `push-failed` | The push failed. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
-| `unfinished` | The run was interrupted or cut off. | Run `aqt-rig sync` once more. |
+| `unfinished` | The run was interrupted or cut off. | Run `aqt-rig sync` once more. If it stops the same way, report `reason.message` to the owner. |
 | `config-invalid` | The config, `machines.yaml` included, does not load, so apply could not run. | Run `aqt-rig validate` and fix each problem it lists. |
 | `profile-unknown` | The profile this machine should use is not declared in `rig.ts`. | Run `aqt-rig profiles` and tell the owner which profile is missing. |
 | `unexpected` | A failure nobody planned for, such as git being busy. | Run `aqt-rig sync` once more. If it fails the same way, report `sync.reason.message` to the owner. |
