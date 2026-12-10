@@ -21,7 +21,7 @@ import (
 func (r *run) skillPlan() *skills.Plan {
 	plan := r.loadSkills()
 	if plan != nil && !r.opts.DryRun {
-		retired, retireErrs := skills.Retire(r.before.Skills, *plan, r.env.Home, r.env.Repo)
+		retired, retireErrs := skills.Retire(r.skillsInHome(), *plan, r.env.Home, r.env.Repo)
 		pruned, pruneErrs := skills.Prune(*plan)
 		for _, err := range slices.Concat(retireErrs, pruneErrs) {
 			r.print(Fail, "skills", err.Error())
@@ -35,6 +35,23 @@ func (r *run) skillPlan() *skills.Plan {
 		r.layout = &layout
 	}
 	return plan
+}
+
+// skillsInHome is the recorded skill layout without the agent folders outside the home folder,
+// which were recorded for another home and are forgotten without looking at them.
+func (r *run) skillsInHome() *state.SkillLayout {
+	if r.before.Skills == nil {
+		return nil
+	}
+	layout := *r.before.Skills
+	layout.Dirs = slices.DeleteFunc(slices.Clone(layout.Dirs), func(dir string) bool {
+		if links.InHome(dir, r.env.Home) {
+			return false
+		}
+		r.print(Info, "skills", dir+": recorded outside this home folder, so aqt-rig forgets it and changes nothing there")
+		return true
+	})
+	return &layout
 }
 
 // heldSkillPlan is the skill plan of a run that holds back. The checkout's skills folders, their
@@ -266,11 +283,12 @@ func failText(text string, err error) string {
 }
 
 // restored says what became of the real file or folder a removed link or file had replaced. stays
-// says its target holds the owner's, so a dry run does not say it would move back.
+// says its target holds the owner's, so a dry run does not say it would move back, nor of a copy
+// outside the home folder, which never moves back.
 func (r *run) restored(restore string, stays, restored, gone bool) string {
 	copyOf := skills.Display(restore, r.env.Home)
 	switch {
-	case r.opts.DryRun && !stays:
+	case r.opts.DryRun && !stays && links.InHome(restore, r.env.Home):
 		return "what it replaced would move back from " + copyOf
 	case restored:
 		return "what it replaced moved back from " + copyOf

@@ -372,6 +372,37 @@ func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
 	}
 }
 
+func TestAHomeCopiedElsewhereForgetsTheRecordsOfTheOldHome(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	old := m.home
+	stateFile := filepath.Join(".local", "state", "aqt-rig", "state.json")
+	data, err := os.ReadFile(filepath.Join(old, stateFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.home = t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(m.home, stateFile)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.home, stateFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := m.apply(apply.Options{})
+	if got, err := os.ReadFile(filepath.Join(old, ".extra.conf")); err != nil || string(got) != "extra\n" {
+		t.Errorf("the old home's link changed: %q, %v", got, err)
+	}
+	if !m.printed(filepath.Join(old, ".extra.conf") + ": recorded outside this home folder, so aqt-rig forgets it") {
+		t.Errorf("apply did not say it forgot the old home's record: %q", m.lines)
+	}
+	if len(report.Failed) > 0 {
+		t.Errorf("the old home's records failed the run: %v", report.Failed)
+	}
+}
+
 func TestAProblemInAModuleNamesItsFileRelativeToTheRepo(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

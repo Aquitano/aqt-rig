@@ -30,7 +30,7 @@ type verdict struct {
 // first, then what is in the way of the calls that hold is asked about once, before the first
 // change, and each link, file and step is made at its place. Skill links follow.
 func (r *run) calls() error {
-	r.recorded = r.before.Links
+	r.recorded = r.linksInHome(r.before.Links)
 	r.installed = slices.Clone(r.before.Installed)
 	if err := r.readValues(); err != nil {
 		return err
@@ -75,6 +75,19 @@ func (r *run) calls() error {
 	}
 	r.reportLinkCount()
 	return nil
+}
+
+// linksInHome are the recorded links whose path and moved-aside copy lie in the home folder. Any
+// other record was made for another home, such as the one this home was copied from, and is
+// forgotten without looking at what is there.
+func (r *run) linksInHome(recorded []state.Link) []state.Link {
+	return slices.DeleteFunc(slices.Clone(recorded), func(l state.Link) bool {
+		if links.InHome(l.Path, r.env.Home) && (l.MovedTo == "" || links.InHome(l.MovedTo, r.env.Home)) {
+			return false
+		}
+		r.print(Info, "link", l.Path+": "+would(r.opts.DryRun, "recorded outside this home folder, so aqt-rig would forget it and change nothing there", "recorded outside this home folder, so aqt-rig forgets it and changes nothing there"))
+		return true
+	})
 }
 
 // decideConditions decides the conditions of every call once, before the first change.

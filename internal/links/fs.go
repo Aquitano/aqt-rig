@@ -287,6 +287,20 @@ func Within(path, dir string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+// InHome says whether path lies in home, as written or with the links on the way to both resolved,
+// ignoring case where the file system does. A record of a path outside it was made for another
+// home, such as the one this home was copied or restored from, and aqt-rig never acts on it.
+func InHome(path, home string) bool {
+	return withinFolded(path, home) || withinFolded(Canonical(path), Canonical(home))
+}
+
+func withinFolded(path, dir string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		path, dir = strings.ToLower(path), strings.ToLower(dir)
+	}
+	return Within(filepath.Clean(path), filepath.Clean(dir))
+}
+
 // ErrWayChanged is a copy aqt-rig moved aside that it no longer moves back, since the way to it
 // or to where it goes back is not the one it was moved along.
 var ErrWayChanged = errors.New("a link now lies on the way to it, or it goes back into the repo, so it stays; move it back by hand")
@@ -303,9 +317,13 @@ func movesBack(copied, path, home, repo string) error {
 // GiveBack moves the copy aqt-rig moved aside from path back, once the line that moved it is gone.
 // First the way to path and to the copy must be the one the copy was moved along, or nothing seen
 // through it decides anything. While path holds anything, the owner's, nothing moves and the copy
-// stays. The copy is gone only when looking for it found nothing. Any other error, a way that
-// changed included, is returned, and the caller keeps its record of the copy.
+// stays; so does a copy outside home (see InHome). The copy is gone only when looking for it found
+// nothing. Any other error, a way that changed included, is returned, and the caller keeps its
+// record of the copy.
 func GiveBack(copied, path, home, repo string) (restored, gone bool, err error) {
+	if !InHome(copied, home) {
+		return false, false, nil
+	}
 	if OnTheWay(copied, home) != nil || Reach(path, home, repo) != nil {
 		return false, false, fmt.Errorf("%s: %w", copied, ErrWayChanged)
 	}
