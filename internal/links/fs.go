@@ -317,7 +317,12 @@ func withinHome(path, home string) bool {
 	if len(parts) < depth {
 		return false
 	}
-	ancestor, err := os.Stat(strings.Join(parts[:depth], string(filepath.Separator)))
+	// The path itself is not followed: a link spelled like home in another case is not home.
+	stat := os.Stat
+	if len(parts) == depth {
+		stat = os.Lstat
+	}
+	ancestor, err := stat(strings.Join(parts[:depth], string(filepath.Separator)))
 	if err != nil {
 		return false
 	}
