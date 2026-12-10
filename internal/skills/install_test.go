@@ -85,6 +85,33 @@ func TestInstallGlobalWritesBothFoldersAndUpdatesOnNewRelease(t *testing.T) {
 	}
 }
 
+// A folder where a reference file goes stops the update before it writes, so the old skill stays.
+func TestAnUpdateWithAFolderInTheWayLeavesTheOldSkill(t *testing.T) {
+	home := t.TempDir()
+	got, err := skills.InstallGlobal(home, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := got[0].Path
+	before, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "config.md")
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(config, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skills.InstallGlobal(home, "1.1.0"); err == nil {
+		t.Error("an update over a folder in the way passed")
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, "SKILL.md")); err != nil || string(after) != string(before) {
+		t.Errorf("SKILL.md changed although the update stopped:\n%s", after)
+	}
+}
+
 func TestInstallLocalUsesConfiguredSkillSource(t *testing.T) {
 	repo := t.TempDir()
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -147,10 +148,8 @@ func installInto(parent, display, versionTag string) (InstallResult, error) {
 		res.Outcome = Unchanged
 		return res, nil
 	case existingManaged:
-		for _, f := range want {
-			if err := replaceFile(filepath.Join(dir, f.Name), f.Data); err != nil {
-				return res, fmt.Errorf("update %s: %w", filepath.Join(dir, f.Name), err)
-			}
+		if err := update(dir, want); err != nil {
+			return res, err
 		}
 		res.Outcome = Updated
 		return res, nil
@@ -172,6 +171,24 @@ func removeWritten(dir string, written []string) error {
 		errs = append(errs, os.Remove(dir))
 	}
 	return errors.Join(errs...)
+}
+
+// update writes want over the skill aqt-rig installed in dir. A path that is not a file stops it
+// before it writes anything, and SKILL.md goes last, so an update that fails partway leaves the
+// old skill in charge.
+func update(dir string, want []rigskill.File) error {
+	for _, f := range want {
+		path := filepath.Join(dir, f.Name)
+		if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+			return fmt.Errorf("update %s: %s is in the way, not a file, so the skill stays as it was", dir, path)
+		}
+	}
+	for _, f := range slices.Backward(want) {
+		if err := replaceFile(filepath.Join(dir, f.Name), f.Data); err != nil {
+			return fmt.Errorf("update %s: %w", filepath.Join(dir, f.Name), err)
+		}
+	}
+	return nil
 }
 
 // rendered is every file of the embedded skill as install writes it, SKILL.md first and marked.
