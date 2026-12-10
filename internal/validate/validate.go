@@ -43,6 +43,8 @@ type Report struct {
 	Problems       []Problem
 	Unchecked      string
 	TypesUnchecked string
+	// untyped says the value types fell back to text, which tsc would hold against valid values.
+	untyped bool
 }
 
 // Run checks the repo tools names. Its error is a file it could not read for a reason that is
@@ -217,6 +219,7 @@ func (r *Report) Untyped(why error) {
 	if why == nil {
 		return
 	}
+	r.untyped = true
 	note := "the value types in .rig/aqt-rig.ts fell back to text"
 	switch {
 	case r.Unchecked == "":

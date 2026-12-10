@@ -327,12 +327,55 @@ func TestValidateChecksACompositeProjectAndWritesNothing(t *testing.T) {
 // Without the tsc aqt-rig pins, validate says so in one line and passes on the rest.
 func TestValidateWithoutTypeScriptSaysTheTypesWentUnchecked(t *testing.T) {
 	t.Parallel()
-	f := exampleRepo(t)
+	f, dir := repoWithoutValues(t, t.TempDir())
 	skipWithInstalledTypeScript(f)
-	f.expect(0, "--repo", f.repo, "validate")
-	if !strings.Contains(f.err.String(), "the types went unchecked") {
+	f.expect(0, "--repo", dir, "validate")
+	if !strings.Contains(f.err.String(), "the types went unchecked, since no tsc "+secrets.TypeScript.Version()) {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
+}
+
+// Value types that fell back to text would fail valid values, so validate checks no types then.
+func TestValidateChecksNoTypesWhenTheValueTypesFellBack(t *testing.T) {
+	t.Parallel()
+	f := exampleRepo(t)
+	skipWithInstalledVarlock(f)
+	f.expect(0, "--repo", f.repo, "validate")
+	if !strings.Contains(f.err.String(), "the types went unchecked, since the value types fell back to text") {
+		t.Errorf("stderr:\n%s", f.err.String())
+	}
+}
+
+// A tsc that runs and fails without an error of the config fails validate, so CI never passes a
+// check that did not happen.
+func TestValidateFailsWhenTscFailsWithoutAnError(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	f, dir := repoWithoutValues(t, bin)
+	path, text := filepath.Join(bin, "tsc"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'Version "+secrets.TypeScript.Version()+"'; exit 0; fi\necho 'out of memory' >&2\nexit 3\n"
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", "@echo off\r\nif \"%1\"==\"--version\" (\r\necho Version "+secrets.TypeScript.Version()+"\r\nexit /b 0\r\n)\r\necho out of memory 1>&2\r\nexit /b 3\r\n"
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.expect(1, "--repo", dir, "validate"); !strings.Contains(out, "tsconfig.json: the types could not be checked: tsc failed: out of memory") {
+		t.Errorf("printed:\n%s\nstderr: %s", out, f.err.String())
+	}
+}
+
+// repoWithoutValues is a repo that reads no values and has tsconfig.json, with git and what bin
+// holds on the tool path.
+func repoWithoutValues(t *testing.T, bin string) (*fixture, string) {
+	t.Helper()
+	f := setup(t)
+	f.write(f.repo, "tsconfig.json", "{}\n")
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env["PATH"] = bin + string(os.PathListSeparator) + filepath.Dir(gitPath)
+	return f, f.repo
 }
 
 func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
