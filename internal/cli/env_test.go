@@ -3,6 +3,7 @@ package cli_test
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +55,20 @@ func TestEnvAddReadsALineInsideAMultiLineValueAsPartOfIt(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "env", "add", "TOKEN", "KEY", "KEPT", "TOKEN")
 	if got := mustRead(t, filepath.Join(f.repo, secrets.Schema)); got != schema+"\n# @sensitive\nTOKEN=\n\n# @sensitive\nKEY=\n" {
 		t.Errorf(".env.schema:\n%s", got)
+	}
+}
+
+// In a checkout whose .gitignore does not cover .env.local, env add says so instead of
+// claiming git ignores it.
+func TestEnvAddSaysWhenGitDoesNotIgnoreTheLocalValues(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.configure = serveVarlock(f, http.StatusOK, "")
+	if out, err := exec.Command("git", "-C", f.repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "env", "add", "NPM_TOKEN"); !strings.Contains(out, "which git does not ignore here yet") {
+		t.Errorf("env add in a checkout that does not ignore .env.local:\n%s", out)
 	}
 }
 

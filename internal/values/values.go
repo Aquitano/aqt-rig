@@ -120,6 +120,19 @@ func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, erro
 	return found, nil
 }
 
+// LocalIgnored says whether git ignores .env.local, where apply keeps the values it asks for,
+// whether or not the file exists yet. Outside a git checkout nothing would commit it.
+func LocalIgnored(ctx context.Context, repo string) (bool, error) {
+	if !git.InWorkTree(ctx, repo) {
+		return true, nil
+	}
+	ignored, err := git.Repo{Dir: repo}.Ignores(ctx, Local)
+	if err != nil {
+		return false, fmt.Errorf("ask git whether it ignores %s: %w", Local, err)
+	}
+	return ignored, nil
+}
+
 // Names are the names of .env.schema the plan's calls use.
 func Names(plan config.Plan) []string {
 	var names []string

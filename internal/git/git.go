@@ -1027,6 +1027,19 @@ func (r Repo) Unignored(ctx context.Context, paths []string) ([]Unignored, error
 	return found, nil
 }
 
+// Ignores says whether git's ignore rules hide path, a slash path relative to Dir that need not
+// exist. A tracked path is never hidden.
+func (r Repo) Ignores(ctx context.Context, path string) (bool, error) {
+	_, err := r.run(ctx, "check-ignore", "-q", "--", path)
+	switch {
+	case err == nil:
+		return true, nil
+	case ExitCode(err) == 1:
+		return false, nil
+	}
+	return false, err
+}
+
 // ignoreRules maps each of paths, slash paths relative to Dir, that the ignore rules hide from git
 // add to the rule that hides it. A tracked path is never ignored.
 func (r Repo) ignoreRules(ctx context.Context, paths []string) (map[string]Ignore, error) {

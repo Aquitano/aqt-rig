@@ -14,6 +14,7 @@ import (
 	"github.com/Aquitano/aqt-rig/examples"
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
 func envCommand(sys *System, g *globals) *cobra.Command {
@@ -79,7 +80,11 @@ func envAddCommand(sys *System, g *globals) *cobra.Command {
 				}
 			}
 			if len(declared.added) > 0 {
-				p.line(apply.Info, "env", "aqt-rig apply asks for a value it needs at a terminal and keeps it in "+secrets.Local+", which git ignores")
+				where := "which git ignores"
+				if ignored, err := values.LocalIgnored(cmd.Context(), repo); err != nil || !ignored {
+					where = "which git does not ignore here yet; add " + secrets.Local + " and .env.*.local to .gitignore first"
+				}
+				p.line(apply.Info, "env", "aqt-rig apply asks for a value it needs at a terminal and keeps it in "+secrets.Local+", "+where)
 			}
 			return nil
 		},
