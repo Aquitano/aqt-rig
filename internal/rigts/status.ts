@@ -10,7 +10,7 @@ export interface Status {
     readonly os: "linux" | "mac" | "windows";
     readonly aqt_rig_version: string;
     readonly aqt_rig_pin: string;
-    readonly aqt_rig_pin_verdict: "unpinned" | "matches" | "mismatch" | "dev";
+    readonly aqt_rig_pin_verdict: "unpinned" | "matches" | "mismatch" | "satisfied" | "too-old" | "dev";
   };
   readonly repo: {
     readonly path: string;

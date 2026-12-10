@@ -39,11 +39,11 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			rig, _ := config.LoadRig(repo)
 			check := config.CheckPin(rig.Pin, sys.Version)
 			switch check.Verdict {
-			case config.PinMismatch:
+			case config.PinMismatch, config.PinTooOld:
 				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", "this machine differs from the pin: "+check.Held())
 			case config.PinDev:
 				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
-			case config.Unpinned, config.PinMatches:
+			case config.Unpinned, config.PinMatches, config.PinSatisfied:
 			}
 			if file := rigts.UnmappedLibImport(cmd.Context(), repo); file != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "types", file+" imports from aqt-rig/, which tsconfig.json does not map, so tsc cannot find it; add \"aqt-rig/*\": [\"./.rig/lib/*\"] to compilerOptions.paths")

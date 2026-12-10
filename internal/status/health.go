@@ -113,7 +113,7 @@ var checks = []struct {
 		return ""
 	}},
 	{RigVersionHeld, func(s Status, _ time.Time) string {
-		if s.Machine.AqtRigPinVerdict != config.PinMismatch {
+		if !s.Machine.AqtRigPinVerdict.Holds() {
 			return ""
 		}
 		return config.CheckPin(s.Machine.AqtRigPin, s.Machine.AqtRigVersion).Held()

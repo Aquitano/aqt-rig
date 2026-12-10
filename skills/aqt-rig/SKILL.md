@@ -62,9 +62,9 @@ aqt-rig sync
 
 ## Pinned release
 
-`rig: "<version>"` in `rig.yaml` names the one aqt-rig release every machine applies the repo with. `machine.aqt_rig_pin` is the release this machine has to run. After a held sync it is the one the incoming commit pins. `machine.aqt_rig_pin_verdict` says how this aqt-rig stands to it: `unpinned`, `matches`, `mismatch`, or `dev` for a build that is no release, which applies with a warning. On `mismatch`, `health` has `rig-version-held` and sync stops as `blocked` with `reason.code` `rig-version`. `init`, `apply`, `apply --dry-run` and `diff` exit 3 and apply nothing, and no extension runs. Sync's own commits stay local and unpushed until then.
+`rig: "<version>"` in `rig.yaml` names the one aqt-rig release every machine applies the repo with, and `rig: ">=<version>"` the lowest one. `machine.aqt_rig_pin` is the pin this machine has to meet. After a held sync it is the one the incoming commit pins. `machine.aqt_rig_pin_verdict` says how this aqt-rig stands to it: `unpinned`, `matches` or `mismatch` for one release, `satisfied` or `too-old` for a minimum, or `dev` for a build that is no release, which applies with a warning. On `mismatch` or `too-old`, `health` has `rig-version-held` and sync stops as `blocked` with `reason.code` `rig-version`. `init`, `apply`, `apply --dry-run` and `diff` exit 3 and apply nothing, and no extension runs. Sync's own commits stay local and unpushed until then.
 
-Tell the owner to install the pinned release, for example `mise use -g github:Aquitano/aqt-rig@<version>`, and then to run `aqt-rig timer on`, so the timer runs the new binary. Once this aqt-rig is that release, run `aqt-rig sync` to take in what the hold kept back, and run `aqt-rig skill install --local` (or `--global`) to update an installed copy of this skill to match the new release. Never edit or remove `rig:` to match this machine. The pin holds for every machine, and only the owner changes it, with `aqt-rig pin <version>`.
+Tell the owner to install a release the pin allows, for example `mise use -g github:Aquitano/aqt-rig@<version>`, and then to run `aqt-rig timer on`, so the timer runs the new binary. Once this aqt-rig meets the pin, run `aqt-rig sync` to take in what the hold kept back, and run `aqt-rig skill install --local` (or `--global`) to update an installed copy of this skill to match the new release. Never edit or remove `rig:` to match this machine. The pin holds for every machine, and only the owner changes it, with `aqt-rig pin <version>` or `aqt-rig pin --min <version>`.
 
 ## Work with the repository the way sync expects
 
@@ -89,4 +89,4 @@ Tell the owner to install the pinned release, for example `mise use -g github:Aq
 
 ## Exit codes
 
-0 done (also `offline`), 1 failed, 2 wrong usage, 3 sync stopped and needs the owner (`conflict`, `blocked`), or `init`, `apply` and `diff` refused a checkout pinned to another release.
+0 done (also `offline`), 1 failed, 2 wrong usage, 3 sync stopped and needs the owner (`conflict`, `blocked`), or `init`, `apply` and `diff` refused a checkout whose pin this release does not meet.

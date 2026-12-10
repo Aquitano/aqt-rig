@@ -386,6 +386,22 @@ func TestAnIncomingPinThisReleaseDoesNotMatchHoldsTheCheckoutThePushAndTheApply(
 	}
 }
 
+func TestAMinimumPinHoldsAnOlderReleaseAndLetsALaterOneThrough(t *testing.T) {
+	w := setup(t)
+	w.pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: \">=0.7.0\"\n")
+	w.pc.commitAll("chore: need aqt-rig 0.7.0 or later")
+	w.pc.git("push", "-q", "origin", "main")
+	w.mac.version = "0.6.9"
+	result := w.mac.sync()
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRigVersion || result.WantedRelease != ">=0.7.0" || !w.mac.printed("needs release 0.7.0 or later") {
+		t.Errorf("0.6.9 under >=0.7.0: %s %s\n%s", result.State, reason(result), strings.Join(w.mac.lines, "\n"))
+	}
+	w.mac.version = "0.10.0"
+	if result := w.mac.sync(); result.State != state.SyncOK || result.WantedRelease != "" || w.mac.read("rig.yaml") != w.pc.read("rig.yaml") {
+		t.Errorf("0.10.0 under >=0.7.0: %s %s", result.State, reason(result))
+	}
+}
+
 func TestACheckoutAlreadyOnAPinThisReleaseDoesNotMatchHoldsTheApply(t *testing.T) {
 	w := setup(t)
 	w.pin("")

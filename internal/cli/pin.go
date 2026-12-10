@@ -21,11 +21,11 @@ type pinResult struct {
 }
 
 func pinCommand(sys *System, g *globals) *cobra.Command {
-	var dryRun bool
+	var dryRun, minimum bool
 	cmd := &cobra.Command{
 		Use:     "pin [<version>]",
-		Short:   "Pin the aqt-rig release every machine applies the repo with, in rig.yaml",
-		Example: "aqt-rig pin 0.6.1",
+		Short:   "Pin the aqt-rig release every machine applies the repo with, or the lowest one, in rig.yaml",
+		Example: "aqt-rig pin 0.6.1\naqt-rig pin --min 0.6.1",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pin := config.Pin(config.ReleaseVersion(sys.Version))
@@ -38,6 +38,9 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 				pin = named
 			case pin == "":
 				return fail(ExitUsage, errors.New("this aqt-rig is a dev build, which no release has; name the release to pin"))
+			}
+			if minimum {
+				pin = config.MinimumPin(config.Pin(pin.Release()))
 			}
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
@@ -59,8 +62,8 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			if err := secrets.Found(cmd.Context(), sys.HTTP, config.Releases+"/download/v"+string(pin)+"/checksums.txt"); err != nil {
-				return fail(ExitFailed, fmt.Errorf("aqt-rig %s has no release, so nothing is pinned: %w", pin, err))
+			if err := secrets.Found(cmd.Context(), sys.HTTP, config.Releases+"/download/v"+pin.Release()+"/checksums.txt"); err != nil {
+				return fail(ExitFailed, fmt.Errorf("aqt-rig %s has no release, so nothing is pinned: %w", pin.Release(), err))
 			}
 			g.result = pinResult{Pin: pin, Changed: true}
 			if dryRun {
@@ -74,10 +77,15 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 			if err := os.WriteFile(path, pinned, 0o600); err != nil {
 				return fail(ExitFailed, err)
 			}
+			if _, isMinimum := pin.Minimum(); isMinimum {
+				p.line(apply.OK, "pin", "rig.yaml pins "+string(pin)+"; once you commit and push it, a machine with an older release holds sync and apply until it installs "+pin.Release()+" or a later one")
+				return nil
+			}
 			p.line(apply.OK, "pin", "rig.yaml pins "+string(pin)+"; once you commit and push it, a machine with another release holds sync and apply until it installs "+string(pin))
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the change to rig.yaml and write nothing")
+	cmd.Flags().BoolVar(&minimum, "min", false, "pin the lowest release instead, as >=<version>, so every release at or above it applies the repo")
 	return cmd
 }

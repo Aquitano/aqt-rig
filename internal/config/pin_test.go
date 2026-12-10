@@ -22,6 +22,13 @@ func TestTheVerdictOnAPinComparesReleasesAndLetsADevBuildThrough(t *testing.T) {
 		{"0.6.1", "0.6.1-rc.1", config.PinDev},
 		{"0.6.1", "", config.PinDev},
 		{"0.7.0-rc.1", "0.7.0", config.PinMismatch},
+		{">=0.6.1", "0.6.1", config.PinSatisfied},
+		{">=0.9.0", "0.10.0 (commit abc)", config.PinSatisfied},
+		{">=0.6.1", "1.0.0", config.PinSatisfied},
+		{">=0.6.1", "0.6.0", config.PinTooOld},
+		{">=0.10.0", "0.9.9", config.PinTooOld},
+		{">=0.6.1", "dev", config.PinDev},
+		{">=0.6", "0.7.0", config.PinMismatch},
 	} {
 		if got := config.CheckPin(tc.pin, tc.described); got.Verdict != tc.want {
 			t.Errorf("pin %q on %q: %s, want %s", tc.pin, tc.described, got.Verdict, tc.want)
@@ -34,7 +41,10 @@ func TestRigYAMLPinsOneExactReleaseAndKeepsOneItCannotRead(t *testing.T) {
 	if err != nil || rig.Pin != "0.6.1" {
 		t.Fatalf("rig: \"0.6.1\" read as %q, %v", rig.Pin, err)
 	}
-	for text, pin := range map[string]config.Pin{"rig: v0.6.1\n": "v0.6.1", "rig: \">=0.6\"\n": ">=0.6", "rig: latest\n": "latest", "rig: 1.0\n": "1.0", "rig:\n": "", "rig: [0.6.1]\n": "[0.6.1]", "rig: {release: \"0.7.0\"}\n": "{release: \"0.7.0\"}"} {
+	if rig, err := config.ParseRig([]byte("rig: \">=0.6.1\"\n")); err != nil || rig.Pin != ">=0.6.1" {
+		t.Fatalf("rig: \">=0.6.1\" read as %q, %v", rig.Pin, err)
+	}
+	for text, pin := range map[string]config.Pin{"rig: \">= 0.6.1\"\n": ">= 0.6.1", "rig: \">=v0.6.1\"\n": ">=v0.6.1", "rig: \">=\"\n": ">=", "rig: v0.6.1\n": "v0.6.1", "rig: \">=0.6\"\n": ">=0.6", "rig: latest\n": "latest", "rig: 1.0\n": "1.0", "rig:\n": "", "rig: [0.6.1]\n": "[0.6.1]", "rig: {release: \"0.7.0\"}\n": "{release: \"0.7.0\"}"} {
 		rig, err := config.ParseRig([]byte("sync:\n  branch: main\n" + text))
 		var problems config.Errors
 		if !errors.As(err, &problems) || problems[0].Line != 3 || rig.Pin != pin {

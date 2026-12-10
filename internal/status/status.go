@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion changes whenever a key of the JSON output changes meaning or goes away.
-const SchemaVersion = 7
+const SchemaVersion = 8
 
 // Status is the JSON output of `aqt-rig status --json`. Paths are absolute, commit hashes
 // full, and a hint is for people only.
@@ -338,7 +338,7 @@ func PinCheck(sync *state.SyncRecord, rig config.Rig, version string) config.Pin
 // HeldBack says whether the pin holds this machine back: the release the last sync held for, or
 // the one the checkout pins, is not this aqt-rig.
 func HeldBack(sync *state.SyncRecord, rig config.Rig, version string) bool {
-	return PinCheck(sync, rig, version).Verdict == config.PinMismatch || config.CheckPin(rig.Pin, version).Verdict == config.PinMismatch
+	return PinCheck(sync, rig, version).Verdict.Holds() || config.CheckPin(rig.Pin, version).Verdict.Holds()
 }
 
 // SyncLog is where sync writes its log.
@@ -373,7 +373,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Extensions: collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:       Logs{Sync: SyncLog(store)},
 	}
-	if heldForPin(s.Sync) && pin.Verdict == config.PinMatches {
+	if heldForPin(s.Sync) && pin.Verdict.Met() {
 		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}
 	repo := git.Repo{Dir: env.Repo}
