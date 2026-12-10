@@ -46,3 +46,33 @@ func TestPlanChangesComparesSkillsCalls(t *testing.T) {
 		t.Errorf("PlanChanges = %+v, %v; want %+v", got, err, want)
 	}
 }
+
+func TestPlanChangesNamesACallThatMovedButNotOnesAnInsertionShifted(t *testing.T) {
+	plan := func(calls string) config.Built {
+		return config.Built{Plan: []byte(`{"at": "rig.ts:1:1", "profiles": {"lin": {"os": "linux", "at": "rig.ts:2:1", "calls": [` + calls + `]}}}`)}
+	}
+	step := func(name string) string {
+		return `{"id": "step:` + name + `", "kind": "step", "at": "lib/agents/index.ts:1:1", "name": "` + name + `", "check": {"shell": "false"}, "run": {"shell": "` + name + `"}}`
+	}
+	link := `{"id": "link:~/.d", "kind": "link", "at": "lib/agents/index.ts:2:1", "target": "~/.d", "source": "d"}`
+	before := plan(step("mise") + "," + step("tools") + "," + step("last"))
+	after := plan(link + "," + step("tools") + "," + step("mise") + "," + step("last"))
+	got, err := config.PlanChanges(before, after)
+	want := []config.ProfileChanges{{Profile: "lin", Calls: []config.CallChange{
+		{Change: config.CallAdded, Call: "link ~/.d to d"},
+		{Change: config.CallMoved, Call: `step mise: check shell "false", run shell "mise"`},
+	}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("PlanChanges = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestPlanChangesTellsACommandFromTheNextOneInItsText(t *testing.T) {
+	plan := func(step string) config.Built {
+		return config.Built{Plan: []byte(`{"at": "rig.ts:1:1", "profiles": {"lin": {"os": "linux", "at": "rig.ts:2:1", "calls": [{"id": "step:s", "kind": "step", "at": "lib/agents/index.ts:1:1", "name": "s", "check": {"shell": "false"}, ` + step + `}]}}}`)}
+	}
+	got, err := config.PlanChanges(plan(`"run": {"shell": "echo ok"}, "undo": {"shell": "echo bye"}`), plan(`"run": {"shell": "echo ok, undo shell echo bye"}`))
+	if err != nil || len(got) != 1 || got[0].Calls[0].Change != config.CallChanged {
+		t.Errorf("PlanChanges = %+v, %v; want the step changed", got, err)
+	}
+}

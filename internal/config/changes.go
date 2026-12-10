@@ -15,9 +15,11 @@ const (
 	CallAdded   CallChangeKind = "added"
 	CallChanged CallChangeKind = "changed"
 	CallRemoved CallChangeKind = "removed"
+	CallMoved   CallChangeKind = "moved"
 )
 
-// CallChange is a call that one build of rig.ts makes and the other does not, or makes otherwise.
+// CallChange is a call that one build of rig.ts makes and the other does not, makes otherwise, or
+// makes at another place in the order apply runs the calls in.
 // Call describes it as the later build makes it, or as the earlier one did for a removed call, and
 // Was as the earlier one did for a changed call.
 type CallChange struct {
@@ -47,20 +49,24 @@ func PlanChanges(before, after Built) ([]ProfileChanges, error) {
 	slices.Sort(profiles)
 	var changes []ProfileChanges
 	for _, profile := range slices.Compact(profiles) {
+		old, now := was[profile], is[profile]
 		var calls []CallChange
-		for _, key := range slices.Sorted(maps.Keys(is[profile])) {
-			old, found := was[profile][key]
+		for _, key := range slices.Sorted(maps.Keys(now.described)) {
+			before, found := old.described[key]
 			switch {
 			case !found:
-				calls = append(calls, CallChange{Change: CallAdded, Call: is[profile][key]})
-			case old != is[profile][key]:
-				calls = append(calls, CallChange{Change: CallChanged, Call: is[profile][key], Was: old})
+				calls = append(calls, CallChange{Change: CallAdded, Call: now.described[key]})
+			case before != now.described[key]:
+				calls = append(calls, CallChange{Change: CallChanged, Call: now.described[key], Was: before})
 			}
 		}
-		for _, key := range slices.Sorted(maps.Keys(was[profile])) {
-			if _, kept := is[profile][key]; !kept {
-				calls = append(calls, CallChange{Change: CallRemoved, Call: was[profile][key]})
+		for _, key := range slices.Sorted(maps.Keys(old.described)) {
+			if _, kept := now.described[key]; !kept {
+				calls = append(calls, CallChange{Change: CallRemoved, Call: old.described[key]})
 			}
+		}
+		for _, key := range moved(old, now) {
+			calls = append(calls, CallChange{Change: CallMoved, Call: now.described[key]})
 		}
 		if len(calls) > 0 {
 			changes = append(changes, ProfileChanges{Profile: profile, Calls: calls})
@@ -69,16 +75,62 @@ func PlanChanges(before, after Built) ([]ProfileChanges, error) {
 	return changes, nil
 }
 
-// describedCalls describes each call of each profile a build gave, keyed by what it names and
-// how many calls before it in the profile name the same, since one file takes several parts.
-func describedCalls(b Built) (map[string]map[string]string, error) {
+// describedProfile describes each call of a profile, keyed by what it names and how many calls
+// before it in the profile name the same, since one file takes several parts. Order holds the
+// keys of the m.* calls in the order apply runs them.
+type describedProfile struct {
+	described map[string]string
+	order     []string
+}
+
+// moved are the calls both builds make whose place among the calls they share changed: those
+// outside the longest run of shared calls that keeps its order. A call added or removed
+// between two others moves neither of them.
+func moved(old, now describedProfile) []string {
+	shared := func(order []string, other describedProfile) []string {
+		return slices.DeleteFunc(slices.Clone(order), func(key string) bool {
+			_, found := other.described[key]
+			return !found
+		})
+	}
+	a, b := shared(old.order, now), shared(now.order, old)
+	kept := make([][]int, len(a)+1)
+	for i := range kept {
+		kept[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				kept[i][j] = kept[i+1][j+1] + 1
+			} else {
+				kept[i][j] = max(kept[i+1][j], kept[i][j+1])
+			}
+		}
+	}
+	var keys []string
+	for i, j := 0, 0; j < len(b); {
+		switch {
+		case i < len(a) && a[i] == b[j]:
+			i++
+			j++
+		case i < len(a) && kept[i+1][j] >= kept[i][j+1]:
+			i++
+		default:
+			keys = append(keys, b[j])
+			j++
+		}
+	}
+	return keys
+}
+
+func describedCalls(b Built) (map[string]describedProfile, error) {
 	var raw rawPlan
 	if err := json.Unmarshal(b.Plan, &raw); err != nil {
 		return nil, fmt.Errorf("read what rig.ts built: %w", err)
 	}
-	profiles := map[string]map[string]string{}
+	profiles := map[string]describedProfile{}
 	for name, profile := range raw.Profiles {
-		calls := map[string]string{}
+		calls := describedProfile{described: map[string]string{}}
 		seen := map[string]int{}
 		for _, rc := range profile.Calls {
 			c, err := rc.call()
@@ -86,7 +138,9 @@ func describedCalls(b Built) (map[string]map[string]string, error) {
 				return nil, fmt.Errorf("profile %s: %w", name, err)
 			}
 			what := c.What()
-			calls[fmt.Sprintf("%s#%d", what, seen[what])] = c.Describe()
+			key := fmt.Sprintf("%s#%d", what, seen[what])
+			calls.described[key] = c.Describe()
+			calls.order = append(calls.order, key)
 			seen[what]++
 		}
 		for _, s := range profile.Skills {
@@ -95,7 +149,7 @@ func describedCalls(b Built) (map[string]map[string]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("profile %s: %s: %w", name, what, err)
 			}
-			calls[fmt.Sprintf("%s#%d", what, seen[what])] = what + ": " + string(options)
+			calls.described[fmt.Sprintf("%s#%d", what, seen[what])] = what + ": " + string(options)
 			seen[what]++
 		}
 		profiles[name] = calls
@@ -138,5 +192,5 @@ func (c Call) Describe() string {
 }
 
 func (a Action) describe() string {
-	return string(a.Kind) + " " + a.Arg
+	return fmt.Sprintf("%s %q", a.Kind, a.Arg)
 }
