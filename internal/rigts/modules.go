@@ -62,10 +62,16 @@ func ReadManifest(repo string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
+	var listed struct {
+		Modules *[]CopiedModule `json:"modules"`
+	}
+	if err := json.Unmarshal(data, &listed); err != nil {
 		return Manifest{}, fmt.Errorf("%s does not parse: %w", ModulesManifest, err)
 	}
+	if listed.Modules == nil {
+		return Manifest{}, fmt.Errorf("%s has no list of modules", ModulesManifest)
+	}
+	m := Manifest{Modules: *listed.Modules}
 	for i, c := range m.Modules {
 		if slices.ContainsFunc(m.Modules[:i], func(before CopiedModule) bool { return before.Name == c.Name }) {
 			return Manifest{}, fmt.Errorf("%s lists the module %s twice", ModulesManifest, c.Name)
@@ -552,11 +558,22 @@ func stateOf(edited, behind bool) ModuleState {
 // edited says whether the files of the copy are not the ones lib/modules.json hashed, which a
 // copy that cannot be read, or lies behind a link, is not either.
 func edited(root *os.Root, c CopiedModule) bool {
+	_, err := pristineCopy(root, c)
+	return err != nil
+}
+
+// pristineCopy reads the files of a copy once, and fails for one the repo edited, so what an
+// update removes is what it checked.
+func pristineCopy(root *os.Root, c CopiedModule) (map[string][]byte, error) {
+	edited := fmt.Errorf("%s is edited, so module update leaves it as it is", c.Path)
 	if !fs.ValidPath(c.Path) || linkOnPath(root, c.Path) != "" {
-		return true
+		return nil, edited
 	}
 	files, err := copyFiles(root, c.Path)
-	return err != nil || hashFiles(files) != c.Hash
+	if err != nil || hashFiles(files) != c.Hash {
+		return nil, edited
+	}
+	return files, nil
 }
 
 // Updated is what Update did to one module: the files it wrote or removed.
@@ -586,10 +603,7 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 		if !ok {
 			return done, fmt.Errorf("%s lists no module %s", ModulesManifest, name)
 		}
-		if edited(root, c) {
-			return done, fmt.Errorf("%s is edited, so module update leaves it as it is", c.Path)
-		}
-		old, err := copyFiles(root, c.Path)
+		old, err := pristineCopy(root, c)
 		if err != nil {
 			return done, err
 		}
@@ -658,7 +672,18 @@ func EditedDiff(repo, name string) (string, error) {
 	var diff strings.Builder
 	for _, file := range slices.Compact(names) {
 		mine := string(bytes.ReplaceAll(local[file], []byte("\r\n"), []byte("\n")))
-		diff.WriteString(udiff.Unified(path.Join(c.Path, file), path.Join(helperName, name, file), mine, string(shipped[file])))
+		from, to := path.Join(c.Path, file), path.Join(helperName, name, file)
+		text := udiff.Unified(from, to, mine, string(shipped[file]))
+		_, inCopy := local[file]
+		_, isShipped := shipped[file]
+		switch {
+		case text != "" || inCopy == isShipped:
+		case inCopy:
+			text = "--- " + from + "\n+++ /dev/null\n"
+		default:
+			text = "--- /dev/null\n+++ " + to + "\n"
+		}
+		diff.WriteString(text)
 	}
 	return diff.String(), nil
 }
@@ -692,7 +717,12 @@ func CheckModules(repo string, pin config.Pin) config.Errors {
 			continue
 		}
 		if info, err := root.Stat(c.Path); err != nil || !info.IsDir() {
-			problem("%s is missing; aqt-rig module add %s copies it again", c.Path, c.Name)
+			into := path.Join(ModulesFolder, c.Name)
+			if _, err := root.Lstat(into); err == nil && into != c.Path {
+				problem("%s is missing; put the copy back there, or set its path to %s if that is the copy", c.Path, into)
+			} else {
+				problem("%s is missing; aqt-rig module add %s copies it again", c.Path, c.Name)
+			}
 		}
 		if _, err := config.ParsePin(c.Requires); err != nil || c.Requires != config.Pin(c.Requires).Release() {
 			problem("requires %q is not one release, such as 0.6.1", c.Requires)

@@ -178,20 +178,20 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 		copies = append(copies, result.Modules[i].Path)
 	}
 	if err != nil {
-		return fail(ExitFailed, err)
+		var named []string
+		for _, m := range result.Modules {
+			if slices.Contains(names, m.Name) {
+				named = append(named, m.Path)
+			}
+		}
+		return fail(ExitFailed, fmt.Errorf("the update stopped partway; %s: %w", goBack(repo, named), err))
 	}
 	after, afterErr := rt.Evaluate(ctx, repo)
 	switch {
 	case ctx.Err() != nil:
 		return fail(ExitFailed, fmt.Errorf("interrupted: %w", ctx.Err()))
 	case afterErr != nil:
-		git := "git -C " + shellArg(repo)
-		folders := make([]string, len(copies))
-		for i, c := range copies {
-			folders[i] = shellArg(c)
-		}
-		paths := strings.Join(folders, " ")
-		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; %s restore -- %s %s and %s clean -f -- %s go back to the copies before it: %w", git, rigts.ModulesManifest, paths, git, paths, afterErr))
+		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; %s: %w", goBack(repo, copies), afterErr))
 	case beforeErr != nil:
 		p.line(apply.Warn, "plan", "rig.ts did not build before the update, so there is no plan to compare: "+beforeErr.Error())
 		return nil //nolint:nilerr // The update holds; only the plan to compare it with is missing.
@@ -215,6 +215,17 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 	}
 	p.line(apply.Info, "update", "nothing ran; review the plan above, then commit the files and aqt-rig apply")
 	return nil
+}
+
+// goBack is the advice that brings the copies and lib/modules.json back to what git has.
+func goBack(repo string, copies []string) string {
+	git := "git -C " + shellArg(repo)
+	folders := make([]string, len(copies))
+	for i, c := range copies {
+		folders[i] = shellArg(c)
+	}
+	paths := strings.Join(folders, " ")
+	return fmt.Sprintf("%s restore -- %s %s and %s clean -f -- %s go back to the copies before it", git, rigts.ModulesManifest, paths, git, paths)
 }
 
 // outdatedResult is how each copy lib/modules.json lists stands to the module this aqt-rig ships.
