@@ -213,6 +213,10 @@ func TestPinWritesTheReleaseIntoRigYAMLAndKeepsTheRest(t *testing.T) {
 	if read() != before+"rig: \">=1.2.3\"\n" || !strings.Contains(f.err.String(), "releases before 0.6.0 cannot read a minimum pin") {
 		t.Errorf("pin --min 0.5.0 wrote rig.yaml, or did not say why it refused:\n%s\n%s", read(), f.err.String())
 	}
+	f.expect(2, "--repo", f.repo, "pin", ">=0.5.0")
+	if read() != before+"rig: \">=1.2.3\"\n" {
+		t.Errorf("pin >=0.5.0 wrote rig.yaml:\n%s", read())
+	}
 
 	pinned := read()
 	f.expect(1, "--repo", f.repo, "pin", "0.9.9")

@@ -20,6 +20,29 @@ type pinResult struct {
 	Changed bool       `json:"changed"`
 }
 
+// pinNamed is the pin the arguments name, or this release, as a minimum with --min. It refuses a
+// minimum below the first release that reads one.
+func pinNamed(sys *System, args []string, minimum bool) (config.Pin, error) {
+	pin := config.Pin(config.ReleaseVersion(sys.Version))
+	switch {
+	case len(args) == 1:
+		named, err := config.ParsePin(args[0])
+		if err != nil {
+			return "", err
+		}
+		pin = named
+	case pin == "":
+		return "", errors.New("this aqt-rig is a dev build, which no release has; name the release to pin")
+	}
+	if minimum {
+		pin = config.MinimumPin(config.Pin(pin.Release()))
+	}
+	if release, ok := pin.Minimum(); ok && !config.MinimumPin(config.FirstMinimumRelease).Allows(release) {
+		return "", fmt.Errorf("releases before %s cannot read a minimum pin and would hold back on >=%s; pin --min %s or later, or pin %s for exactly that release", config.FirstMinimumRelease, release, config.FirstMinimumRelease, release)
+	}
+	return pin, nil
+}
+
 func pinCommand(sys *System, g *globals) *cobra.Command {
 	var dryRun, minimum bool
 	cmd := &cobra.Command{
@@ -28,23 +51,9 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig pin 0.6.1\naqt-rig pin --min 0.6.1",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			pin := config.Pin(config.ReleaseVersion(sys.Version))
-			switch {
-			case len(args) == 1:
-				named, err := config.ParsePin(args[0])
-				if err != nil {
-					return fail(ExitUsage, err)
-				}
-				pin = named
-			case pin == "":
-				return fail(ExitUsage, errors.New("this aqt-rig is a dev build, which no release has; name the release to pin"))
-			}
-			if minimum {
-				release := pin.Release()
-				if !config.MinimumPin(config.FirstMinimumRelease).Allows(release) {
-					return fail(ExitUsage, fmt.Errorf("releases before %s cannot read a minimum pin and would hold back on >=%s; pin --min %s or later, or pin %s for exactly that release", config.FirstMinimumRelease, release, config.FirstMinimumRelease, release))
-				}
-				pin = config.MinimumPin(config.Pin(release))
+			pin, err := pinNamed(sys, args, minimum)
+			if err != nil {
+				return fail(ExitUsage, err)
 			}
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
