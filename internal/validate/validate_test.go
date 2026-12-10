@@ -103,6 +103,32 @@ func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *test
 	}
 }
 
+// An undeclared value in a step's env is offered as a public one, since a sensitive declaration
+// would only fail the next validate there.
+func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	for name, text := range map[string]string{"rig.yaml": "", ".env.schema": "OTHER=x\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Install: []rigtest.Step{{Name: "login", Run: `echo "$PORT"`, Env: map[string]any{"PORT": rigtest.Env("PORT")}}}}},
+	})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Unchecked != "" {
+		t.Skipf("varlock did not run: %s", report.Unchecked)
+	}
+	if len(report.Problems) != 1 || !strings.Contains(report.Problems[0].Message, "aqt-rig env add --public PORT") {
+		t.Errorf("problems = %+v", report.Problems)
+	}
+}
+
 // validate loads the values as apply would on each profile, so a value one profile's file pins
 // that breaks its type, a value Varlock could not read as its type included, is a problem on the
 // line Varlock takes: the last that sets it, in the first file whose last line for it is not
