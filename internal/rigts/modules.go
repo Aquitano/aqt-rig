@@ -576,7 +576,7 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 		files := shippedFiles(name)
 		updated := Updated{Name: name}
 		for _, file := range slices.Sorted(maps.Keys(files)) {
-			if bytes.Equal(bytes.ReplaceAll(old[file], []byte("\r\n"), []byte("\n")), files[file]) {
+			if holds(old, file, files[file]) {
 				continue
 			}
 			if err := writeInRoot(root, path.Join(c.Path, file), files[file], 0o600); err != nil {
@@ -602,6 +602,12 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 		done = append(done, updated)
 	}
 	return done, nil
+}
+
+// holds says whether a copy's files have file with the content shipped, with CRLF read as LF.
+func holds(files map[string][]byte, file string, shipped []byte) bool {
+	data, ok := files[file]
+	return ok && bytes.Equal(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), shipped)
 }
 
 // EditedDiff is a unified diff of the copy of a module lib/modules.json lists against the module
