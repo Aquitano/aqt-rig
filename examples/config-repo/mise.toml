@@ -1,5 +1,0 @@
-# The Node and TypeScript that check the types: mise exec -- tsc --noEmit. aqt-rig never reads
-# this file: it runs rig.ts in the engine built into it.
-[tools]
-node = "26.14.0"
-"npm:typescript" = "6.0.3"

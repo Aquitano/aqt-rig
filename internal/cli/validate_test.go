@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,11 +27,21 @@ func exampleRepo(t *testing.T) *fixture {
 	return f
 }
 
+// withoutTypeCheck removes tsconfig.json, so validate checks no types whatever tsc the machine has,
+// for a test of the problems validate finds without tsc.
+func withoutTypeCheck(f *fixture) {
+	f.t.Helper()
+	if err := os.Remove(filepath.Join(f.repo, "tsconfig.json")); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A built copy of the example repo with a mistake of each kind in rig.ts, its skills, a module,
 // its calls, the names it reads and machines.yaml.
 func brokenExample(t *testing.T) *fixture {
 	t.Helper()
 	f := exampleRepo(t)
+	withoutTypeCheck(f)
 	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
 import { base } from "./base/rig.ts";
 
@@ -215,6 +227,7 @@ func TestValidateJSONGivesTheLineAnErrorWasThrownOn(t *testing.T) {
 func TestValidateChecksRigTSAsItIs(t *testing.T) {
 	t.Parallel()
 	f := exampleRepo(t)
+	withoutTypeCheck(f)
 	module := mustRead(t, filepath.Join(f.repo, "modules", "base.ts"))
 	f.write(f.repo, "modules/base.ts", strings.Replace(module, "m.link(", "m.lnk(", 1))
 	f.expect(1, "--repo", f.repo, "validate")
@@ -290,6 +303,99 @@ func TestValidatePassesTheExampleRepo(t *testing.T) {
 	if code := f.run("--repo", f.repo, "validate", "extra"); code != 2 {
 		t.Errorf("an extra argument: exit %d, want 2", code)
 	}
+}
+
+// needTypeScript skips a test without AQT_RIG_TEST_TSC=1, with which the tsc aqt-rig pins must be
+// on PATH, as this repo's mise.toml pins it.
+func needTypeScript(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
+		t.Skip("set AQT_RIG_TEST_TSC=1 to check types with the tsc on PATH")
+	}
+}
+
+// validate reports each error of tsc on its line with tsc's code, also one that builds.
+func TestValidateReportsTypeErrorsWithTheirCode(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	// Without .env.schema the value types never fall back to text, so tsc runs without Varlock too.
+	if err := os.Remove(filepath.Join(f.repo, ".env.schema")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "modules/extra.ts", "import { type Machine } from \"aqt-rig\";\n\nexport function extra(m: Machine) {\n  m.lnk(\"~/.extra\", \"base/editorconfig\");\n}\n")
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "modules/extra.ts:4: TS2551: ") {
+		t.Errorf("exit %d, printed:\n%s\nstderr: %s", code, f.out.String(), f.err.String())
+	}
+}
+
+// A composite project with its build info outside the repo checks the same and writes nothing.
+func TestValidateChecksACompositeProjectAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	config := strings.Replace(mustRead(t, filepath.Join(f.repo, "tsconfig.json")), `"compilerOptions": {`, `"compilerOptions": { "composite": true, "tsBuildInfoFile": "../escape.tsbuildinfo",`, 1)
+	f.write(f.repo, "tsconfig.json", config)
+	f.expect(0, "--repo", f.repo, "validate")
+	if _, err := os.Stat(filepath.Join(filepath.Dir(f.repo), "escape.tsbuildinfo")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("validate wrote tsc's build info outside the repo: %v", err)
+	}
+}
+
+// Without the tsc aqt-rig pins, validate says so in one line and passes on the rest.
+func TestValidateWithoutTypeScriptSaysTheTypesWentUnchecked(t *testing.T) {
+	t.Parallel()
+	f, dir := repoWithoutValues(t, t.TempDir())
+	skipWithInstalledTypeScript(f)
+	f.expect(0, "--repo", dir, "validate")
+	if !strings.Contains(f.err.String(), "the types went unchecked, since no tsc "+secrets.TypeScript.Version()) {
+		t.Errorf("stderr:\n%s", f.err.String())
+	}
+}
+
+// Value types that fell back to text would fail valid values, so validate checks no types then.
+func TestValidateChecksNoTypesWhenTheValueTypesFellBack(t *testing.T) {
+	t.Parallel()
+	f := exampleRepo(t)
+	skipWithInstalledVarlock(f)
+	f.expect(0, "--repo", f.repo, "validate")
+	if !strings.Contains(f.err.String(), "the types went unchecked, since the value types fell back to text") {
+		t.Errorf("stderr:\n%s", f.err.String())
+	}
+}
+
+// A tsc that runs and fails without an error of the config fails validate, so CI never passes a
+// check that did not happen.
+func TestValidateFailsWhenTscFailsWithoutAnError(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	f, dir := repoWithoutValues(t, bin)
+	path, text := filepath.Join(bin, "tsc"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'Version "+secrets.TypeScript.Version()+"'; exit 0; fi\necho 'out of memory' >&2\nexit 3\n"
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", "@echo off\r\nif \"%1\"==\"--version\" (\r\necho Version "+secrets.TypeScript.Version()+"\r\nexit /b 0\r\n)\r\necho out of memory 1>&2\r\nexit /b 3\r\n"
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.expect(1, "--repo", dir, "validate"); !strings.Contains(out, "tsconfig.json: the types could not be checked: tsc failed: out of memory") {
+		t.Errorf("printed:\n%s\nstderr: %s", out, f.err.String())
+	}
+}
+
+// repoWithoutValues is a repo that reads no values and has tsconfig.json, with git and what bin
+// holds on the tool path.
+func repoWithoutValues(t *testing.T, bin string) (*fixture, string) {
+	t.Helper()
+	f := setup(t)
+	f.write(f.repo, "tsconfig.json", "{}\n")
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env["PATH"] = bin + string(os.PathListSeparator) + filepath.Dir(gitPath)
+	return f, f.repo
 }
 
 func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {

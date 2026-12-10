@@ -172,6 +172,35 @@ func TestToolsDownloadsVarlockAndAppliesNothing(t *testing.T) {
 	}
 }
 
+// skipWithInstalledTypeScript skips a test that needs the pinned tsc missing when one is in a
+// folder the tool path holds whatever PATH says.
+func skipWithInstalledTypeScript(f *fixture) {
+	f.t.Helper()
+	getenv := func(name string) string { return f.env[name] }
+	if _, found := command.Find("tsc", strings.Join(command.ToolDirs(f.home, getenv), string(os.PathListSeparator)), getenv); found {
+		f.t.Skip("tsc is in a folder the tool path always holds")
+	}
+}
+
+// A repo with tsconfig.json needs the tsc that validate checks the types with.
+func TestToolsNamesTheMissingTypeScriptOfARepoWithATSConfig(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "tsconfig.json", "{}\n")
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env["PATH"] = filepath.Dir(gitPath)
+	skipWithInstalledTypeScript(f)
+	f.configure = func(sys *cli.System) {
+		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.TypeScript: {URL: "https://example.test/typescript.tgz", Size: 1e7}}
+	}
+	if out := f.expect(1, "--repo", f.repo, "tools", "--install-tools=never"); !strings.Contains(out, secrets.TypeScript.String()+" not found") {
+		t.Errorf("tools did not name the missing TypeScript:\n%s", out)
+	}
+}
+
 func TestToolsSaysSoWhenTheRepoNeedsNoDownload(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -578,7 +607,7 @@ func TestInitWarnsWhenTheDownloadedNodeDoesNotStart(t *testing.T) {
 }
 
 // Extensions run outside the checkout, so a node that a version manager pins only in the checkout,
-// as the example repo's mise.toml does, does not run them, and init offers aqt-rig's own.
+// as a repo's mise.toml may, does not run them, and init offers aqt-rig's own.
 func TestInitOffersNodeWhenTheToolPathNodeAnswersOnlyInTheCheckout(t *testing.T) {
 	t.Parallel()
 	f := extensionRepo(t,

@@ -1,5 +1,5 @@
 // Package validate reads the whole config repo and reports every problem it finds. Of other
-// programs it starts only Varlock and git.
+// programs it starts only Varlock, tsc and git.
 package validate
 
 import (
@@ -37,10 +37,14 @@ func (p Problem) String() string {
 	return fmt.Sprintf("%s:%d: %s", p.File, p.Line, p.Message)
 }
 
-// Report is every problem, sorted by file and line, and what went unchecked and why.
+// Report is every problem, sorted by file and line, and what went unchecked and why: the values,
+// and the types.
 type Report struct {
-	Problems  []Problem
-	Unchecked string
+	Problems       []Problem
+	Unchecked      string
+	TypesUnchecked string
+	// untyped says the value types fell back to text, which tsc would hold against valid values.
+	untyped bool
 }
 
 // Run checks the repo tools names. Its error is a file it could not read for a reason that is
@@ -121,10 +125,10 @@ func Check(repo string) []Problem {
 
 // CheckCommit is Check for a folder that holds only the build's inputs of a commit whose files
 // are listed; see config.CheckCommit.
-func CheckCommit(dir string, files []config.CommitFile) []Problem {
+func CheckCommit(dir string, files []config.CommitFile) Report {
 	var report Report
 	report.add(config.CheckCommit(dir, files))
-	return report.Problems
+	return report
 }
 
 func (r *Report) add(list config.Errors) {
@@ -215,6 +219,7 @@ func (r *Report) Untyped(why error) {
 	if why == nil {
 		return
 	}
+	r.untyped = true
 	note := "the value types in .rig/aqt-rig.ts fell back to text"
 	switch {
 	case r.Unchecked == "":
