@@ -98,6 +98,9 @@ type declaration struct {
 func declare(repo string, names []string, public bool) (declaration, error) {
 	path := filepath.Join(repo, secrets.Schema)
 	var d declaration
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return d, fmt.Errorf("%s is a link or not a file; env add edits only a file of the repo", secrets.Schema)
+	}
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -123,13 +126,16 @@ func declare(repo string, names []string, public bool) (declaration, error) {
 			continue
 		}
 		text += newline
+		// Written out, since a schema may set @defaultSensitive=false.
 		if public {
 			text += "# @sensitive=false" + newline
+		} else {
+			text += "# @sensitive" + newline
 		}
 		text += name + "=" + newline
 		d.added = append(d.added, name)
 	}
-	if len(d.added) == 0 {
+	if len(d.added) == 0 && !d.created {
 		return d, nil
 	}
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {

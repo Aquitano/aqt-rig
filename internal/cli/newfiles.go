@@ -246,8 +246,8 @@ func replaceIn(path, old, replacement string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(string(data), old) {
-		return fmt.Errorf("%s has no %q to replace", path, old)
+	if n := strings.Count(string(data), old); n != 1 {
+		return fmt.Errorf("%s has %d of %q to replace, not one", path, n, old)
 	}
 	return os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o600)
 }

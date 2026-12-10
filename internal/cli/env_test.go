@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,11 +23,34 @@ func TestEnvAddDeclaresNamesWithoutAValue(t *testing.T) {
 		t.Errorf("a declared name:\n%s", out)
 	}
 	schema := mustRead(t, filepath.Join(f.repo, secrets.Schema))
-	if !strings.Contains(schema, "# @currentEnv=$RIG_PROFILE\n") || !strings.HasSuffix(schema, "\nRIG_PROFILE=\n\nNPM_TOKEN=\n\n# @sensitive=false\nGIT_EMAIL=\n") {
+	if !strings.Contains(schema, "# @currentEnv=$RIG_PROFILE\n") || !strings.HasSuffix(schema, "\nRIG_PROFILE=\n\n# @sensitive\nNPM_TOKEN=\n\n# @sensitive=false\nGIT_EMAIL=\n") {
 		t.Errorf(".env.schema:\n%s", schema)
 	}
 	if exists(f.repo, secrets.Local) {
 		t.Errorf("env add wrote %s", secrets.Local)
+	}
+}
+
+// A name the header declares still starts the schema, and a schema that is a link is refused.
+func TestEnvAddWritesANewSchemaAndRefusesALinkedOne(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.configure = serveVarlock(f, http.StatusOK, "")
+	f.expect(0, "--repo", f.repo, "env", "add", "RIG_PROFILE")
+	if !strings.Contains(mustRead(t, filepath.Join(f.repo, secrets.Schema)), "# @currentEnv=$RIG_PROFILE\n") {
+		t.Error("env add of a name the header declares wrote no .env.schema")
+	}
+	outside := filepath.Join(t.TempDir(), "schema")
+	f.write(filepath.Dir(outside), "schema", "A=\n")
+	if err := os.Remove(filepath.Join(f.repo, secrets.Schema)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(f.repo, secrets.Schema)); err != nil {
+		t.Skip("this system makes no file links:", err)
+	}
+	f.expect(1, "--repo", f.repo, "env", "add", "NPM_TOKEN")
+	if mustRead(t, outside) != "A=\n" {
+		t.Errorf("env add wrote through a linked .env.schema: %q", mustRead(t, outside))
 	}
 }
 
