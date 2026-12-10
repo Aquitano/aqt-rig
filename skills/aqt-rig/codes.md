@@ -1,5 +1,3 @@
-<!-- Generated from the Go code by skills/codes_test.go. Edit the rows there, then run: mise exec -- go test ./skills -run TestTheCodesFileMatchesTheGoCode -update -->
-
 # Codes and states
 
 Every value below is stable and closed: act on it. A `message`, `hint` or line `text` beside it is for people and may change between releases.

@@ -68,8 +68,7 @@ const (
 	ReportFailed     FindingCode = "report-failed"
 )
 
-// Severity is how bad a finding with this code is.
-func (c FindingCode) Severity() Severity {
+func (c FindingCode) severity() Severity {
 	switch c {
 	case SyncStopped, RigVersionHeld, ApplyFailing, RepoUnreadable, SkillsUnreadable, FileFailing:
 		return Failing
@@ -88,7 +87,7 @@ func HealthOf(s Status, now time.Time) Health {
 		if message == "" {
 			continue
 		}
-		f := Finding{Severity: check.code.Severity(), Code: check.code, Message: message}
+		f := Finding{Severity: check.code.severity(), Code: check.code, Message: message}
 		h.Findings = append(h.Findings, f)
 		if f.Severity == Failing || h.Verdict == VerdictOK {
 			h.Verdict = Verdict(f.Severity)
