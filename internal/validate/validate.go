@@ -327,7 +327,11 @@ func undefined(repo string, plans map[string]config.Plan, values declared) confi
 		return !ok
 	}
 	lacking := uses(plans, config.Call.Refs, undeclared)
-	publicOnly := uses(plans, config.Call.OutsideContent, undeclared)
+	// By name, since one declaration serves every use: a sensitive one would fail any public-only use.
+	publicOnly := map[string]bool{}
+	for u := range uses(plans, config.Call.OutsideContent, undeclared) {
+		publicOnly[u.name] = true
+	}
 	var list config.Errors
 	for u, profiles := range lacking {
 		names := slices.Sorted(maps.Keys(values[profiles[0]]))
@@ -338,8 +342,7 @@ func undefined(repo string, plans map[string]config.Plan, values declared) confi
 			message += "; "
 		}
 		help := "help: aqt-rig env add " + u.name
-		// A sensitive declaration would only move the problem to the next validate.
-		if _, ok := publicOnly[u]; ok {
+		if publicOnly[u.name] {
 			help = "help: a step's env and a condition take only a public value, so declare it with aqt-rig env add --public " + u.name + " if it may be shown, or read it in a file's content instead"
 		}
 		list = append(list, u.at(repo, message+help))

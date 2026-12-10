@@ -103,8 +103,8 @@ func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *test
 	}
 }
 
-// An undeclared value in a step's env is offered as a public one, since a sensitive declaration
-// would only fail the next validate there.
+// An undeclared value a step's env reads is offered as a public one at every use, since one
+// declaration serves them all and a sensitive one would fail the step at the next validate.
 func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -115,7 +115,11 @@ func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
 	}
 	rigtest.Write(t, repo, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
-		Modules:  []rigtest.Module{{Dir: "base", Install: []rigtest.Step{{Name: "login", Run: `echo "$PORT"`, Env: map[string]any{"PORT": rigtest.Env("PORT")}}}}},
+		Modules: []rigtest.Module{{
+			Dir:     "base",
+			Files:   []rigtest.File{{Target: "~/.port", Text: []any{rigtest.Env("PORT")}}},
+			Install: []rigtest.Step{{Name: "login", Run: `echo "$PORT"`, Env: map[string]any{"PORT": rigtest.Env("PORT")}}},
+		}},
 	})
 	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
 	if err != nil {
@@ -124,8 +128,13 @@ func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
 	if report.Unchecked != "" {
 		t.Skipf("varlock did not run: %s", report.Unchecked)
 	}
-	if len(report.Problems) != 1 || !strings.Contains(report.Problems[0].Message, "aqt-rig env add --public PORT") {
-		t.Errorf("problems = %+v", report.Problems)
+	if len(report.Problems) != 2 {
+		t.Fatalf("problems = %+v, want one per use", report.Problems)
+	}
+	for _, p := range report.Problems {
+		if !strings.Contains(p.Message, "aqt-rig env add --public PORT") {
+			t.Errorf("line %d does not offer a public declaration: %s", p.Line, p.Message)
+		}
 	}
 }
 
