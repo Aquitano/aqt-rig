@@ -200,17 +200,19 @@ func (m Machine) Hidden() []string {
 func (m Machine) Hint(missing []string) string {
 	invalid := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].Invalid() })
 	inLocal := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.local, name) })
-	undeclared := slices.ContainsFunc(missing, func(name string) bool {
-		_, declared := m.loaded.Items[name]
-		return !declared
-	})
+	var undeclared []string
+	for _, name := range missing {
+		if _, declared := m.loaded.Items[name]; !declared {
+			undeclared = append(undeclared, name)
+		}
+	}
 	switch {
 	case m.loaded.NoSchema:
-		return "declare them in " + secrets.Schema + ", then run aqt-rig apply in a terminal"
+		return "declare them with aqt-rig env add " + strings.Join(undeclared, " ") + ", then run aqt-rig apply in a terminal"
 	case m.loaded.Unread != nil:
 		return "see the values warning"
-	case undeclared:
-		return "declare them in " + secrets.Schema
+	case len(undeclared) > 0:
+		return "declare them with aqt-rig env add " + strings.Join(undeclared, " ")
 	case invalid:
 		return "see the values warning, then fix them where aqt-rig validate names the file and line that set them"
 	case inLocal:

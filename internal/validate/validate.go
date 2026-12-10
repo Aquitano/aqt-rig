@@ -329,8 +329,13 @@ func undefined(repo string, plans map[string]config.Plan, values declared) confi
 	var list config.Errors
 	for u, profiles := range lacking {
 		names := slices.Sorted(maps.Keys(values[profiles[0]]))
-		message := fmt.Sprintf("%s is not in %s; %s it%s", u.name, secrets.Schema, profilesThat(profiles, "reads", "read"), config.Suggest(u.name, names))
-		list = append(list, u.at(repo, message))
+		message := fmt.Sprintf("%s is not in %s, so Varlock gives it no value; %s it", u.name, secrets.Schema, profilesThat(profiles, "reads", "read"))
+		if suggestion := config.Suggest(u.name, names); suggestion != "" {
+			message += suggestion + " "
+		} else {
+			message += "; "
+		}
+		list = append(list, u.at(repo, message+"help: aqt-rig env add "+u.name))
 	}
 	return list
 }

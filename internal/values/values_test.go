@@ -215,7 +215,7 @@ func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
 	if got := m.Missing(plan); slices.Contains(got, "UNDECLARED") {
 		t.Errorf("asked for %v", got)
 	}
-	if hint := m.Hint([]string{"UNDECLARED"}); hint != "declare them in .env.schema" {
+	if hint := m.Hint([]string{"UNDECLARED"}); hint != "declare them with aqt-rig env add UNDECLARED" {
 		t.Errorf("hint %q", hint)
 	}
 }

@@ -76,8 +76,8 @@ func TestValidateListsEveryProblem(t *testing.T) {
 	}
 	want := []string{
 		"base/rig.ts:4: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?",
-		"base/rig.ts:5: GIT_EMAIL is not in .env.schema; profiles lin, mac read it",
-		"base/rig.ts:5: GIT_SIGNING_FORMT is not in .env.schema; profiles lin, mac read it",
+		"base/rig.ts:5: GIT_EMAIL is not in .env.schema, so Varlock gives it no value; profiles lin, mac read it; help: aqt-rig env add GIT_EMAIL",
+		"base/rig.ts:5: GIT_SIGNING_FORMT is not in .env.schema, so Varlock gives it no value; profiles lin, mac read it; help: aqt-rig env add GIT_SIGNING_FORMT",
 		"base/rig.ts:6: link ~/.gitconfig: is also a file at base/rig.ts:5; make it a link or a file",
 		"machines.yaml:2: m 2 is not a machine id: 1 to 64 letters, digits, dots, dashes or underscores",
 		"machines.yaml:3: m-91bc: no profile is called lni; did you mean lin?",

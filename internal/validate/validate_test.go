@@ -63,7 +63,7 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "GIT_EMIAL is not in .env.schema; profiles lin, mac read it; did you mean GIT_EMAIL?"}}
+	want := []validate.Problem{{File: "base/rig.ts", Line: 4, Message: "GIT_EMIAL is not in .env.schema, so Varlock gives it no value; profiles lin, mac read it; did you mean GIT_EMAIL? help: aqt-rig env add GIT_EMIAL"}}
 	if report.Unchecked != "" {
 		t.Skipf("varlock did not run: %s", report.Unchecked)
 	}
@@ -141,7 +141,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 		{File: ".env.schema", Line: 14, Message: "COST: Unable to coerce string to number"},
 		{File: ".env.schema", Line: 15, Message: "ALIAS: the value is invalid"},
 		{File: ".env.schema", Line: 16, Message: "LEVEL: the value is invalid"},
-		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema; profile mac reads it"},
+		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema, so Varlock gives it no value; profile mac reads it; help: aqt-rig env add EDITOR"},
 	}
 	if !reflect.DeepEqual(report.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)
