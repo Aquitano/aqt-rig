@@ -310,7 +310,8 @@ func thrownAt(stack []sobek.StackFrame, err error) error {
 			continue
 		}
 		at := frame.Position()
-		return thrownError{err, path.Join(path.Dir(name), path.Base(at.Filename)), at.Line}
+		// name, not the source map's file name, which is URL-encoded, as file%20with%20spaces.ts.
+		return thrownError{err, name, at.Line}
 	}
 	return err
 }

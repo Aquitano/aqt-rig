@@ -200,12 +200,13 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 func TestValidateJSONGivesTheLineAnErrorWasThrownOn(t *testing.T) {
 	t.Parallel()
 	f := exampleRepo(t)
-	f.write(f.repo, "modules/base.ts", "export const x = 1;\nfunction f(): number { return (null as any).y; }\nf();\n")
+	f.write(f.repo, "modules/base.ts", "import \"./thrown here.ts\";\nexport const x = 1;\n")
+	f.write(f.repo, "modules/thrown here.ts", "export const x = 1;\nfunction f(): number { return (null as any).y; }\nf();\n")
 	var problems []validate.Problem
 	if err := json.Unmarshal([]byte(f.expect(1, "--repo", f.repo, "validate", "--json")), &problems); err != nil {
 		t.Fatal(err)
 	}
-	if len(problems) != 1 || problems[0].File != "modules/base.ts" || problems[0].Line != 2 {
+	if len(problems) != 1 || problems[0].File != "modules/thrown here.ts" || problems[0].Line != 2 {
 		t.Errorf("validate --json of a rig.ts that throws: %+v", problems)
 	}
 }
