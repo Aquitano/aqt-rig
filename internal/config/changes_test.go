@@ -60,10 +60,14 @@ func TestPlanChangesNamesACallThatMovedButNotOnesAnInsertionShifted(t *testing.T
 	got, err := config.PlanChanges(before, after)
 	want := []config.ProfileChanges{{Profile: "lin", Calls: []config.CallChange{
 		{Change: config.CallAdded, Call: "link ~/.d to d"},
-		{Change: config.CallMoved, Call: `step mise: check shell "false", run shell "mise"`},
+		{Change: config.CallMoved, Call: `step mise: check shell "false", run shell "mise"`, After: "step tools"},
 	}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("PlanChanges = %+v, %v; want %+v", got, err, want)
+	}
+	got, err = config.PlanChanges(before, plan(step("tools")+","+step("last")+","+step("mise")))
+	if err != nil || len(got) != 1 || len(got[0].Calls) != 1 || got[0].Calls[0].After != "step last" {
+		t.Errorf("PlanChanges = %+v, %v; want mise moved to after step last", got, err)
 	}
 }
 

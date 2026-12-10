@@ -201,11 +201,21 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 		return fail(ExitFailed, err)
 	}
 	result.Plan = changes
+	printPlan(p, changes)
+	p.line(apply.Info, "update", "nothing ran; review the plan above, then commit the files and aqt-rig apply")
+	return nil
+}
+
+// printPlan prints each call the update added, changed, removed or moved, per profile.
+func printPlan(p printer, changes []config.ProfileChanges) {
 	for _, profile := range changes {
 		for _, c := range profile.Calls {
 			text := fmt.Sprintf("profile %s: %s %s", profile.Profile, c.Change, c.Call)
 			if c.Was != "" {
 				text += "\nwas " + c.Was
+			}
+			if c.Change == config.CallMoved {
+				text += "\nnow " + runsAfter(c.After) + ", was " + runsAfter(c.WasAfter)
 			}
 			p.line(apply.Info, "plan", text)
 		}
@@ -213,8 +223,14 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 	if len(changes) == 0 {
 		p.line(apply.Info, "plan", "no profile makes another call with the update")
 	}
-	p.line(apply.Info, "update", "nothing ran; review the plan above, then commit the files and aqt-rig apply")
-	return nil
+}
+
+// runsAfter says where a moved call runs among the calls both builds make.
+func runsAfter(call string) string {
+	if call == "" {
+		return "first"
+	}
+	return "after " + call
 }
 
 // goBack is the advice that brings the copies and lib/modules.json back to what git has.

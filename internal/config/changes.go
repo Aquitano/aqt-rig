@@ -21,11 +21,14 @@ const (
 // CallChange is a call that one build of rig.ts makes and the other does not, makes otherwise, or
 // makes at another place in the order apply runs the calls in.
 // Call describes it as the later build makes it, or as the earlier one did for a removed call, and
-// Was as the earlier one did for a changed call.
+// Was as the earlier one did for a changed call. A moved call has the call it runs right after
+// among those both builds make, in After and in WasAfter before, empty when it runs first.
 type CallChange struct {
-	Change CallChangeKind `json:"change"`
-	Call   string         `json:"call"`
-	Was    string         `json:"was,omitempty"`
+	Change   CallChangeKind `json:"change"`
+	Call     string         `json:"call"`
+	Was      string         `json:"was,omitempty"`
+	After    string         `json:"after,omitempty"`
+	WasAfter string         `json:"was_after,omitempty"`
 }
 
 // ProfileChanges are the calls of one profile that differ between two builds of rig.ts.
@@ -65,9 +68,7 @@ func PlanChanges(before, after Built) ([]ProfileChanges, error) {
 				calls = append(calls, CallChange{Change: CallRemoved, Call: old.described[key]})
 			}
 		}
-		for _, key := range moved(old, now) {
-			calls = append(calls, CallChange{Change: CallMoved, Call: now.described[key]})
-		}
+		calls = append(calls, moved(old, now)...)
 		if len(calls) > 0 {
 			changes = append(changes, ProfileChanges{Profile: profile, Calls: calls})
 		}
@@ -86,7 +87,7 @@ type describedProfile struct {
 // moved are the calls both builds make whose place among the calls they share changed: those
 // outside the longest run of shared calls that keeps its order. A call added or removed
 // between two others moves neither of them.
-func moved(old, now describedProfile) []string {
+func moved(old, now describedProfile) []CallChange {
 	shared := func(order []string, other describedProfile) []string {
 		return slices.DeleteFunc(slices.Clone(order), func(key string) bool {
 			_, found := other.described[key]
@@ -107,7 +108,7 @@ func moved(old, now describedProfile) []string {
 			}
 		}
 	}
-	var keys []string
+	var changes []CallChange
 	for i, j := 0, 0; j < len(b); {
 		switch {
 		case i < len(a) && a[i] == b[j]:
@@ -116,11 +117,21 @@ func moved(old, now describedProfile) []string {
 		case i < len(a) && kept[i+1][j] >= kept[i][j+1]:
 			i++
 		default:
-			keys = append(keys, b[j])
+			changes = append(changes, CallChange{Change: CallMoved, Call: now.described[b[j]], After: callBefore(b, b[j]), WasAfter: callBefore(a, b[j])})
 			j++
 		}
 	}
-	return keys
+	return changes
+}
+
+// callBefore names the call right before key in order, as what it names, or "" for the first.
+func callBefore(order []string, key string) string {
+	i := slices.Index(order, key)
+	if i <= 0 {
+		return ""
+	}
+	before := order[i-1]
+	return before[:strings.LastIndex(before, "#")]
 }
 
 func describedCalls(b Built) (map[string]describedProfile, error) {
