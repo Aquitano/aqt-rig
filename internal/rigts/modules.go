@@ -2,6 +2,7 @@ package rigts
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -306,7 +307,7 @@ func pointSpecifiers(file, text, module string) (string, error) {
 		pointed := text
 		lastStart := len(pointed)
 		for i := len(found) - 1; i >= 0; i-- {
-			start, end := found[i][0], found[i][1]
+			start, end := found[i].start, found[i].end
 			if start < 0 || end < start+2 || end > lastStart {
 				return "", fmt.Errorf("%s: could not locate import specifier for %s", file, prefix)
 			}
@@ -315,7 +316,10 @@ func pointSpecifiers(file, text, module string) (string, error) {
 				return "", fmt.Errorf("%s: could not locate import specifier for %s (found %q)", file, prefix, quoted)
 			}
 			lastStart = start
-			target, ok := libModule(strings.TrimPrefix(quoted[1:len(quoted)-1], helperName+"/"))
+			if quoted[1:len(quoted)-1] != found[i].path {
+				continue
+			}
+			target, ok := libModule(strings.TrimPrefix(found[i].path, helperName+"/"))
 			rel, err := filepath.Rel(path.Dir(file), path.Join(ModulesFolder, target))
 			if !ok || err != nil {
 				continue
@@ -344,9 +348,16 @@ func isQuotedSpecifier(quoted, prefix string) bool {
 	return inner == prefix || strings.HasPrefix(inner, prefix+"/")
 }
 
-// specifiers gives the byte range, quotes included, of each module specifier in text that names
-// name or a path below it, in the order of the text.
-func specifiers(file, text, name string, loader api.Loader) ([][2]int, error) {
+// specifier is where a module specifier stands in the text, quotes included, and the path esbuild
+// resolves, which differs from the quoted text when the import() adds strings to it.
+type specifier struct {
+	start, end int
+	path       string
+}
+
+// specifiers gives each module specifier in text that names name or a path below it, in the order
+// of the text.
+func specifiers(file, text, name string, loader api.Loader) ([]specifier, error) {
 	result := scan(withoutTypeKeyword(text), file, name, loader)
 	if len(result.Errors) > 0 {
 		result = scan(text, file, name, loader)
@@ -355,7 +366,7 @@ func specifiers(file, text, name string, loader api.Loader) ([][2]int, error) {
 		return nil, fmt.Errorf("%s: %s", file, result.Errors[0].Text)
 	}
 	starts := lineStarts(text)
-	var found [][2]int
+	var found []specifier
 	for _, warning := range result.Warnings {
 		if warning.PluginName != "imports" {
 			continue
@@ -365,13 +376,10 @@ func specifiers(file, text, name string, loader api.Loader) ([][2]int, error) {
 			return nil, fmt.Errorf("%s: could not locate import specifier for %s", file, name)
 		}
 		start := starts[at.Line-1] + at.Column
-		found = append(found, [2]int{start, start + at.Length})
+		found = append(found, specifier{start: start, end: start + at.Length, path: warning.Text})
 	}
-	slices.SortFunc(found, func(a, b [2]int) int {
-		if a[0] != b[0] {
-			return a[0] - b[0]
-		}
-		return a[1] - b[1]
+	slices.SortFunc(found, func(a, b specifier) int {
+		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end), strings.Compare(a.path, b.path))
 	})
 	return slices.Compact(found), nil
 }

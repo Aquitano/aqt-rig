@@ -105,6 +105,7 @@ import type { Url }
   from "aqt-rig/agents/adapter";
 import type
 from "aqt-rig/agents/adapters/opencode";
+const joined = import("aqt-rig/agents" + "/adapters/codex");
 `)
 	done, err := rigts.Add(t.Context(), root, "agents", "1.2.3")
 	if err != nil {
@@ -133,12 +134,13 @@ import type { Url }
   from "../lib/agents/adapter.ts";
 import type
 from "../lib/agents/adapters/opencode.ts";
+const joined = import("aqt-rig/agents" + "/adapters/codex");
 `
 	if got, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); string(got) != want {
 		t.Errorf("modules/agents.ts:\n%s\nwant:\n%s", got, want)
 	}
-	if !slices.Equal(done.Untouched, []string{"modules/agents.ts:4", "modules/agents.ts:5", "modules/agents.ts:13", "modules/agents.ts:15", "modules/agents.ts:18"}) {
-		t.Errorf("untouched %v, want the strings and the comment that only hold the name", done.Untouched)
+	if !slices.Equal(done.Untouched, []string{"modules/agents.ts:4", "modules/agents.ts:5", "modules/agents.ts:13", "modules/agents.ts:15", "modules/agents.ts:18", "modules/agents.ts:24"}) {
+		t.Errorf("untouched %v, want the strings, the comment and the computed import() that only hold the name", done.Untouched)
 	}
 }
 
