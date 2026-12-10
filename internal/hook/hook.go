@@ -303,12 +303,14 @@ func kindAt(entries []git.TreeEntry, name string) string {
 	return ""
 }
 
-// buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, or what is at
-// .env.schema, whose types the build removes but which fails it when it is not a file. The skill
-// names only give types.
+// buildInput says whether the check reads file: rig.yaml, a file rig.ts may import, what is at
+// .env.schema, whose types the build removes but which fails it when it is not a file, or a
+// tsconfig file tsc reads. The skill names only give types.
 func buildInput(file string) bool {
+	base := path.Base(file)
 	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
-		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
+		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file)) ||
+		strings.HasPrefix(base, "tsconfig") && path.Ext(base) == ".json"
 }
 
 // buildAt builds the inputs of commit rev, whose tree holds entries, never the working tree's, in

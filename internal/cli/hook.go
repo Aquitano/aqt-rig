@@ -9,6 +9,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/hook"
+	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
@@ -40,8 +41,9 @@ func hookCommand(sys *System) *cobra.Command {
 	return cmd
 }
 
-// checkedBuild runs rig.ts in memory and checks what it built as build does. It runs no Varlock,
-// which only some machines have; CI validates.
+// checkedBuild runs rig.ts in memory, checks what it built as build does, and checks the types.
+// It runs no Varlock, which only some machines have, so the values are typed as public text; CI
+// validates.
 func checkedBuild(sys *System) hook.Build {
 	return func(ctx context.Context, dir string, files []config.CommitFile) ([]string, error) {
 		built, err := runtimeFor(sys).Evaluate(ctx, dir)
@@ -49,8 +51,22 @@ func checkedBuild(sys *System) hook.Build {
 			return nil, err
 		}
 		defer config.UsePlan(dir, built)()
+		report := validate.CheckCommit(dir, files)
+		paths := make([]string, len(files))
+		for i, file := range files {
+			paths[i] = file.Path
+		}
+		if err := rigts.WriteCommitHelper(dir, paths); err != nil {
+			return nil, err
+		}
+		tools := secretTools(sys, dir)
+		report.CheckTypes(ctx, tools)
+		// A repo without tsconfig.json has no type check, and its pushes need no word about it.
+		if report.TypesUnchecked != "" && tools.HasTSConfig() {
+			fmt.Fprintln(sys.Stderr, "aqt-rig: "+report.TypesUnchecked)
+		}
 		var problems []string
-		for _, problem := range validate.CheckCommit(dir, files) {
+		for _, problem := range report.Problems {
 			problems = append(problems, problem.String())
 		}
 		return problems, nil

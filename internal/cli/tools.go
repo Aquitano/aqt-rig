@@ -23,7 +23,7 @@ const (
 	installNever toolInstall = "never"
 )
 
-const installToolsUsage = "download a missing Varlock or Node the repo needs: ask at a terminal, auto, or never"
+const installToolsUsage = "download a missing Varlock, TypeScript or Node the repo needs: ask at a terminal, auto, or never"
 
 func secretTools(sys *System, repo string) secrets.Tools {
 	return secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ}
@@ -33,7 +33,7 @@ func toolsCommand(sys *System, g *globals) *cobra.Command {
 	var installFlag string
 	cmd := &cobra.Command{
 		Use:     "tools",
-		Short:   "Download the Varlock or Node the repo needs, and apply nothing",
+		Short:   "Download the Varlock, TypeScript or Node the repo needs, and apply nothing",
 		Example: "aqt-rig tools",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -90,6 +90,9 @@ func neededTools(ctx context.Context, sys *System, tools secrets.Tools, extensio
 	var needed []secrets.Tool
 	if tools.HasSchema() && !tools.HasVarlock(ctx) {
 		needed = append(needed, secrets.Varlock)
+	}
+	if tools.HasTSConfig() && !tools.HasTypeScript(ctx) {
+		needed = append(needed, secrets.TypeScript)
 	}
 	if !extensionsOff {
 		node, err := needsNode(ctx, sys, tools.Repo)

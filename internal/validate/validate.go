@@ -1,5 +1,5 @@
 // Package validate reads the whole config repo and reports every problem it finds. Of other
-// programs it starts only Varlock and git.
+// programs it starts only Varlock, tsc and git.
 package validate
 
 import (
@@ -37,10 +37,12 @@ func (p Problem) String() string {
 	return fmt.Sprintf("%s:%d: %s", p.File, p.Line, p.Message)
 }
 
-// Report is every problem, sorted by file and line, and what went unchecked and why.
+// Report is every problem, sorted by file and line, and what went unchecked and why: the values,
+// and the types.
 type Report struct {
-	Problems  []Problem
-	Unchecked string
+	Problems       []Problem
+	Unchecked      string
+	TypesUnchecked string
 }
 
 // Run checks the repo tools names. Its error is a file it could not read for a reason that is
@@ -121,10 +123,10 @@ func Check(repo string) []Problem {
 
 // CheckCommit is Check for a folder that holds only the build's inputs of a commit whose files
 // are listed; see config.CheckCommit.
-func CheckCommit(dir string, files []config.CommitFile) []Problem {
+func CheckCommit(dir string, files []config.CommitFile) Report {
 	var report Report
 	report.add(config.CheckCommit(dir, files))
-	return report.Problems
+	return report
 }
 
 func (r *Report) add(list config.Errors) {

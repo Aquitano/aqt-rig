@@ -8,14 +8,13 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
-	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 )
 
 func validateCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "validate",
-		Short:   "Report every problem in the config, write .rig/aqt-rig.ts, and run nothing",
+		Short:   "Report every problem in the config and its types, write .rig/aqt-rig.ts, and run nothing",
 		Example: "aqt-rig validate",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -28,15 +27,23 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			// A rig.ts that does not build is a problem Run reports.
-			report, err := validate.Run(cmd.Context(), secrets.Tools{Home: sys.Home, Repo: repo, Getenv: sys.Getenv, Environ: sys.Environ})
+			tools := secretTools(sys, repo)
+			report, err := validate.Run(cmd.Context(), tools)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
 			report.Untyped(built.Untyped)
+			rig, rigErr := config.LoadRig(repo)
+			// Without a rig.yaml that loads, nothing wrote the helper tsc reads.
+			if rigErr == nil {
+				report.CheckTypes(cmd.Context(), tools)
+			}
 			if report.Unchecked != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
 			}
-			rig, _ := config.LoadRig(repo)
+			if report.TypesUnchecked != "" {
+				newPrinter(sys.Stderr, false).line(apply.Warn, "types", report.TypesUnchecked)
+			}
 			check := config.CheckPin(rig.Pin, sys.Version)
 			switch check.Verdict {
 			case config.PinMismatch, config.PinTooOld:
@@ -53,7 +60,6 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				case rigts.ModuleCurrent, rigts.ModuleUnknown:
 				}
 			}
-			newPrinter(sys.Stderr, false).line(apply.Info, "types", "aqt-rig checks what rig.ts builds, not its types; run tsc --noEmit in the repo, in an editor or CI, for those")
 			if err := printProblems(sys, g, report.Problems); err != nil {
 				return fail(ExitFailed, err)
 			}

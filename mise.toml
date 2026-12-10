@@ -3,9 +3,10 @@ go = "1.27"
 golangci-lint = "2.15.0"
 goreleaser = "2.20.3"
 "github:dmno-dev/varlock" = "1.25.0"
-# The Node the extension tests run with, 22.18 or later, and the TypeScript tsc tests use.
+# The Node the extension tests run with, 22.18 or later, and the TypeScript the tsc tests use,
+# the version aqt-rig pins.
 node = "26.14.0"
-"npm:typescript" = "6.0.3"
+"npm:typescript" = "7.0.2"
 
 [tasks.test]
 description = "Run every Go test"

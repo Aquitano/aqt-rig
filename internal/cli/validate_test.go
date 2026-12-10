@@ -276,6 +276,51 @@ func TestValidatePassesTheExampleRepo(t *testing.T) {
 	}
 }
 
+// typeScriptConfig is the example's tsconfig.json for a repo whose modules are in mods/.
+const typeScriptConfig = `{
+  "compilerOptions": {
+    "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "lib": ["es2022", "dom"], "types": [],
+    "strict": true, "allowImportingTsExtensions": true, "verbatimModuleSyntax": true,
+    "paths": { "aqt-rig": ["./.rig/aqt-rig.ts"] }
+  },
+  "include": ["rig.ts", "mods/**/*.ts", ".rig/**/*.ts"]
+}
+`
+
+// needTypeScript skips a test without AQT_RIG_TEST_TSC=1, with which the tsc aqt-rig pins must be
+// on PATH, as this repo's mise.toml pins it.
+func needTypeScript(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AQT_RIG_TEST_TSC") != "1" {
+		t.Skip("set AQT_RIG_TEST_TSC=1 to check types with the tsc on PATH")
+	}
+}
+
+// validate reports each error of tsc on its line with tsc's code, also one that builds.
+func TestValidateReportsTypeErrorsWithTheirCode(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := exampleRepo(t)
+	f.env["PATH"] = os.Getenv("PATH")
+	f.write(f.repo, "modules/extra.ts", "import { type Machine } from \"aqt-rig\";\n\nexport function extra(m: Machine) {\n  m.lnk(\"~/.extra\", \"base/editorconfig\");\n}\n")
+	want := "modules/extra.ts:4: TS2551: Property 'lnk' does not exist on type 'Machine'. Did you mean 'link'?\n  Property 'lnk' does not exist on type "
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), want) {
+		t.Errorf("exit %d, printed:\n%s\nstderr: %s", code, f.out.String(), f.err.String())
+	}
+}
+
+// Without the tsc aqt-rig pins, validate says so in one line and passes on the rest.
+func TestValidateWithoutTypeScriptSaysTheTypesWentUnchecked(t *testing.T) {
+	t.Parallel()
+	f := exampleRepo(t)
+	skipWithInstalledTypeScript(f)
+	f.expect(0, "--repo", f.repo, "validate")
+	want := "types    the types went unchecked, since no tsc " + secrets.TypeScript.Version() + " is on the tool path or in aqt-rig's state folder; aqt-rig tools downloads one for this checkout\n"
+	if !strings.Contains(f.err.String(), want) {
+		t.Errorf("stderr:\n%s", f.err.String())
+	}
+}
+
 func TestANewRepoValidatesWithAMiseShimThatHasNoVersionOfVarlock(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
