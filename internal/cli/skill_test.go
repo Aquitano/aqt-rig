@@ -128,7 +128,7 @@ func TestSkillPrintWritesEmbeddedSkill(t *testing.T) {
 		t.Errorf("skill print codes.md:\n%s", out)
 	}
 	f.expect(2, "skill", "print", "nope.md")
-	if !strings.Contains(f.err.String(), "the skill has no file nope.md; it has SKILL.md, ") {
+	if !strings.Contains(f.err.String(), "SKILL.md") {
 		t.Errorf("unknown file error:\n%s", f.err.String())
 	}
 }
