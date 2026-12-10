@@ -45,6 +45,10 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 			Description("Blocks git push if the pushed rig.ts does not build.").
 			Affirmative("Yes (recommended)").Negative("No").
 			Value(&o.prePush)).WithHideFunc(skip("pre-push", always)),
+		huh.NewGroup(huh.NewConfirm().Title("Will this repo hold values or secrets, such as your git email or a token?").
+			Description("aqt-rig reads them with Varlock.").
+			Affirmative("Yes").Negative("No (default)").
+			Value(&o.values)).WithHideFunc(skip("values", always)),
 		huh.NewGroup(huh.NewConfirm().Title("Add GitHub Actions workflow?").
 			Description("Validates the config in CI with aqt-rig "+o.release+".").
 			Affirmative("Yes").Negative("No (default)").

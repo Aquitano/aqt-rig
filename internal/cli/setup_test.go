@@ -505,7 +505,7 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	}
 	t.Setenv(gitDir, filepath.Join(t.TempDir(), "elsewhere"))
 
-	out := f.expect(0, "new", dir)
+	out := f.expect(0, "new", dir, "--values")
 	if err := os.Unsetenv(gitDir); err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +589,7 @@ func TestNewFillsTheEmptyFolderItRunsIn(t *testing.T) {
 func TestNewWritesARepoThatAppliesWithoutARuntime(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
-	f.expect(0, "new", dir)
+	f.expect(0, "new", dir, "--values")
 	if schema, err := os.ReadFile(filepath.Join(dir, ".env.schema")); err != nil || strings.Contains(string(schema), "@setValuesBulk") {
 		t.Errorf(".env.schema: %s %v", schema, err)
 	}

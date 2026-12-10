@@ -28,8 +28,10 @@ const (
 // a terminal the form asks for the rest.
 type newOptions struct {
 	// agents are the coding agents the example sets up, of agentChoices.
-	agents   []string
-	prePush  bool
+	agents  []string
+	prePush bool
+	// values says the repo holds values, which .env.schema declares for Varlock.
+	values   bool
 	workflow bool
 	skill    skillInstall
 	// release is the version of this aqt-rig, which the workflow downloads; "" for a build that
@@ -45,9 +47,9 @@ func defaultNewOptions(release string) newOptions {
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
-	agents                 []string
-	skill                  string
-	prePush, workflow, yes bool
+	agents                         []string
+	skill                          string
+	prePush, values, workflow, yes bool
 }
 
 func newCommand(sys *System, g *globals) *cobra.Command {
@@ -98,6 +100,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringSliceVar(&f.agents, "agents", nil, "the coding agents that get the instructions and the shared skills, of claude, codex and opencode (default claude,codex)")
 	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
+	flags.BoolVar(&f.values, "values", false, "the repo holds values or secrets, such as a git email or a token, which aqt-rig reads with Varlock: write .env.schema with an example")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.StringVar(&f.skill, "skill", "", "where to install the aqt-rig agent skill: local, global or none (default local)")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
@@ -132,7 +135,7 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 			o.agents = append(o.agents, name)
 		}
 	}
-	o.prePush, o.workflow = f.prePush, f.workflow
+	o.prePush, o.values, o.workflow = f.prePush, f.values, f.workflow
 	if err := choose(&o.skill, f.skill, skillLocal, skillGlobal, skillNone); err != nil {
 		return o, fmt.Errorf("--skill: %w", err)
 	}

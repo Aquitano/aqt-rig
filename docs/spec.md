@@ -15,7 +15,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>] [--agents claude,codex,opencode] [--pre-push=false] [--workflow] [--skill local|global|none] [--yes]
+aqt-rig new [<dir>] [--agents claude,codex,opencode] [--pre-push=false] [--values] [--workflow] [--skill local|global|none] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer] [--install-tools ask|auto|never]
              [--id ID] [--report-url URL] [--report-token-file PATH]
 aqt-rig tools [--install-tools ask|auto|never]
@@ -546,6 +546,7 @@ It asks these questions at a terminal, in this order, each one only when its fla
 |---|---|---|---|
 | Which coding agents get the instructions and the shared skills | `--agents claude,codex,opencode` | `claude,codex` | always |
 | A pre-push hook that refuses a push whose rig.ts does not build | `--pre-push=true\|false` | `true` | always |
+| Will this repo hold values or secrets, such as your git email or a token? aqt-rig reads them with Varlock | `--values` | no | always |
 | A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
 | Where to install the aqt-rig agent skill | `--skill local\|global\|none` | `local` | always |
 
@@ -554,7 +555,7 @@ Without a terminal no question is asked and the flags and defaults decide; `--ye
 What each answer writes:
 
 - Every answer writes into the example. `new` then runs the `rig.ts` it wrote once and writes `.rig/aqt-rig.ts`, so the new repo validates and applies at once.
-- The example's `.env.schema` declares the values its rig.ts reads, each set by a default or by `.env.local`. Where shared secrets come from is the owner's choice in that file (see Values).
+- With values, the repo gets the example's `.env.schema`: a header that says how Varlock reads it and makes the profiles Varlock's environments, `RIG_PROFILE`, which that needs, and one example value, `GIT_EMAIL`, with a default, which `modules/base.ts` writes into git's config. Where shared secrets come from is the owner's choice in that file (see Values). Without values, `new` writes no `.env.schema` and no other env file, and its rig.ts reads no `env`, so no command says a word about Varlock until the owner declares a value in a `.env.schema` of their own. The example in this repository holds the values, and `new` without them removes `.env.schema` and the one read of `env.GIT_EMAIL`, so tests load the richer variant and a test runs `new` both ways. `.gitignore` ignores `.env.local` and `.env.*.local` either way, so a value added later stays on its machine.
 - The agents are the entries of `for` in `modules/agents.ts`, each as `{}`. That module calls `agents()` from the repo's own copy of the library at `lib/agents/` (see Coding agents), and each profile calls the module, which links each agent's instructions and its shared skills in the folder its adapter names. No agent leaves `for` empty, so no skill is linked and no agent is set up.
 - The example holds `lib/agents/` and `lib/modules.json` with the bytes `aqt-rig module add agents` writes, and a test keeps them equal to the module built into aqt-rig. A release of `aqt-rig` writes its own version as the copy's `version` in `lib/modules.json`, as its `module add` would, so `aqt-rig module outdated` in a new repo says `current`. The example in this repository says `dev`.
 - The pre-push hook is `hooks: {pre-push: true}` in `rig.yaml`, which the example has; `false` writes `pre-push: false`.

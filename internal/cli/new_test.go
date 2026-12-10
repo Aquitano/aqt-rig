@@ -45,6 +45,21 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 		args  []string
 		check func(t *testing.T, dir string)
 	}{
+		{"no values", nil, func(t *testing.T, dir string) {
+			t.Helper()
+			if exists(dir, ".env.schema") || strings.Contains(mustRead(t, filepath.Join(dir, "modules", "base.ts")), "env.") {
+				t.Errorf("new without --values wrote values:\n%s", mustRead(t, filepath.Join(dir, "modules", "base.ts")))
+			}
+			if ignore := mustRead(t, filepath.Join(dir, ".gitignore")); !strings.Contains(ignore, ".env.local\n.env.*.local\n") {
+				t.Errorf(".gitignore:\n%s", ignore)
+			}
+		}},
+		{"values", []string{"--values"}, func(t *testing.T, dir string) {
+			t.Helper()
+			if !strings.Contains(mustRead(t, filepath.Join(dir, ".env.schema")), "\nGIT_EMAIL=you@example.com\n") || !strings.Contains(mustRead(t, filepath.Join(dir, "modules", "base.ts")), "email: env.GIT_EMAIL") {
+				t.Errorf("new --values did not declare and read GIT_EMAIL")
+			}
+		}},
 		{"no hook", []string{"--pre-push=false"}, func(t *testing.T, dir string) {
 			t.Helper()
 			if rig := mustRead(t, filepath.Join(dir, "rig.yaml")); !strings.Contains(rig, "  pre-push: false\n") {

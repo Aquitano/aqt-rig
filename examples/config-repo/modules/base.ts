@@ -26,9 +26,4 @@ export function base(m: Machine, { bashTimeoutMs = 120_000 }: BaseOptions = {}) 
   });
 
   m.step("git", { check: onPath("git"), run: shell`echo "install git with your package manager"` });
-
-  // .env.local decides how this machine signs, so only the machine can decide this.
-  m.when(env.GIT_SIGNING_FORMAT.is("ssh"), () => {
-    m.gitconfig("~/.config/git/machine.gitconfig", { gpg: { format: "ssh" } });
-  });
 }
