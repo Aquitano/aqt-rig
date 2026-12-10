@@ -38,9 +38,13 @@ type moduleUpdate struct {
 
 func moduleCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "module",
-		Short: "Copy a module of aqt-rig's library into the repo, update a copy, or say which copies are behind",
-		Args:  cobra.NoArgs,
+		Use:                        "module",
+		Short:                      "Copy a module of aqt-rig's library into the repo, update a copy, or say which copies are behind",
+		Args:                       unknownCommand,
+		SuggestionsMinimumDistance: 2,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
 	cmd.AddCommand(moduleAddCommand(sys, g), moduleUpdateCommand(sys, g), moduleOutdatedCommand(sys, g))
 	return cmd
