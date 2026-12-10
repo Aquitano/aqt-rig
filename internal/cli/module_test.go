@@ -101,7 +101,7 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	if out := f.expect(0, "--repo", f.repo, "module", "outdated"); !strings.Contains(out, "lib/agents, copied from 1.2.3, this aqt-rig ships 1.2.3: current") {
 		t.Errorf("outdated right after add:\n%s", out)
 	}
-	if code := f.run("--repo", f.repo, "module", "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/agents is there already; aqt-rig module add --update agents") {
+	if code := f.run("--repo", f.repo, "module", "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/agents is there already; aqt-rig module update agents") {
 		t.Errorf("a second add: exit %d, stderr:\n%s", code, f.err.String())
 	}
 	if code := f.run("--repo", f.repo, "module", "add", "nothing"); code != 1 || !strings.Contains(f.err.String(), "aqt-rig has no module nothing") {
@@ -173,26 +173,26 @@ func TestAddUpdateReplacesACopyOfAnOlderModuleAndPrintsHowThePlanChanges(t *test
 	f.write(f.repo, "lib/agents/gone.ts", "export const gone = 1;\n")
 	copiedFromAnOlderRelease(t, f)
 
-	out := f.expect(0, "--repo", f.repo, "module", "add", "--update")
+	out := f.expect(0, "--repo", f.repo, "module", "update")
 	for _, want := range []string{"lib/agents/adapters/claude.ts", "lib/agents/gone.ts", "added link ~/.claude/CLAUDE.md to common/agents/AGENTS.md", "removed link ~/.claude/OLD.md to common/agents/AGENTS.md"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("add --update does not say %q:\n%s", want, out)
+			t.Errorf("module update does not say %q:\n%s", want, out)
 		}
 	}
 	if mustRead(t, claude) != shipped {
-		t.Error("add --update left the old adapter")
+		t.Error("module update left the old adapter")
 	}
 	if _, err := os.Stat(filepath.Join(f.repo, "lib", "agents", "gone.ts")); err == nil {
-		t.Error("add --update kept a file the module no longer has")
+		t.Error("module update kept a file the module no longer has")
 	}
 	if got := readManifest(t, f.repo)[0]; got.Version != "1.2.3" || got.Hash != moduleHash(t, filepath.Join(f.repo, "lib", "agents")) {
 		t.Errorf("lib/modules.json after the update: %+v", got)
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".claude")); err == nil {
-		t.Error("add --update applied something to the home folder")
+		t.Error("module update applied something to the home folder")
 	}
-	if out := f.expect(0, "--repo", f.repo, "module", "add", "--update", "agents"); !strings.Contains(out, "lib/agents is the module this aqt-rig ships") {
-		t.Errorf("add --update on a current copy:\n%s", out)
+	if out := f.expect(0, "--repo", f.repo, "module", "update", "agents"); !strings.Contains(out, "lib/agents is the module this aqt-rig ships") {
+		t.Errorf("module update on a current copy:\n%s", out)
 	}
 }
 
@@ -204,17 +204,17 @@ func TestAddUpdateShowsAnEditedCopyAsADiffAndChangesNothing(t *testing.T) {
 	f.write(f.repo, "lib/agents/adapters/claude.ts", edited)
 	manifest := mustRead(t, filepath.Join(f.repo, "lib", "modules.json"))
 
-	out := f.expect(3, "--repo", f.repo, "module", "add", "--update")
+	out := f.expect(3, "--repo", f.repo, "module", "update")
 	for _, want := range []string{"lib/agents is edited", "--- lib/agents/adapters/claude.ts", "+++ aqt-rig/agents/adapters/claude.ts", `-  instructionsFile: "~/.claude/MINE.md",`, `+  instructionsFile: "~/.claude/CLAUDE.md",`} {
 		if !strings.Contains(out, want) {
-			t.Errorf("add --update on an edited copy does not show %q:\n%s", want, out)
+			t.Errorf("module update on an edited copy does not show %q:\n%s", want, out)
 		}
 	}
 	if mustRead(t, claude) != edited || mustRead(t, filepath.Join(f.repo, "lib", "modules.json")) != manifest {
-		t.Error("add --update changed an edited copy")
+		t.Error("module update changed an edited copy")
 	}
-	if code := f.run("--repo", f.repo, "module", "add", "--update", "nothing"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json lists no module nothing") {
-		t.Errorf("add --update of a module the manifest lacks: exit %d, stderr:\n%s", code, f.err.String())
+	if code := f.run("--repo", f.repo, "module", "update", "nothing"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json lists no module nothing") {
+		t.Errorf("module update of a module the manifest lacks: exit %d, stderr:\n%s", code, f.err.String())
 	}
 }
 
@@ -224,8 +224,8 @@ func TestAddUpdateShowsADeletedCopyAsADiff(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.repo, "lib", "agents")); err != nil {
 		t.Fatal(err)
 	}
-	if out := f.expect(3, "--repo", f.repo, "module", "add", "--update"); !strings.Contains(out, "+++ aqt-rig/agents/index.ts") {
-		t.Errorf("add --update on a deleted copy does not show the module as a diff:\n%s", out)
+	if out := f.expect(3, "--repo", f.repo, "module", "update"); !strings.Contains(out, "+++ aqt-rig/agents/index.ts") {
+		t.Errorf("module update on a deleted copy does not show the module as a diff:\n%s", out)
 	}
 }
 

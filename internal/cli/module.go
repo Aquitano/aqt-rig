@@ -21,14 +21,14 @@ type addResult struct {
 	Untouched []string `json:"untouched,omitempty"`
 }
 
-// updateResult is each module add --update looked at, with the state it found, and the
+// updateResult is each module update looked at, with the state it found, and the
 // difference the update made to the plan of each profile.
 type updateResult struct {
 	Modules []moduleUpdate          `json:"modules"`
 	Plan    []config.ProfileChanges `json:"plan,omitempty"`
 }
 
-// moduleUpdate is a module add --update looked at: the files it wrote or removed, or, for a copy
+// moduleUpdate is a module update looked at: the files it wrote or removed, or, for a copy
 // the repo edited, the diff of that copy against the module this aqt-rig ships.
 type moduleUpdate struct {
 	rigts.ModuleStatus
@@ -42,29 +42,20 @@ func moduleCommand(sys *System, g *globals) *cobra.Command {
 		Short: "Copy a module of aqt-rig's library into the repo, update a copy, or say which copies are behind",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(moduleAddCommand(sys, g), moduleOutdatedCommand(sys, g))
+	cmd.AddCommand(moduleAddCommand(sys, g), moduleUpdateCommand(sys, g), moduleOutdatedCommand(sys, g))
 	return cmd
 }
 
 func moduleAddCommand(sys *System, g *globals) *cobra.Command {
-	var update bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:     "add <module>",
-		Short:   "Copy a module of aqt-rig's library, such as agents, into the repo and import it from there, or update a copy",
-		Example: "aqt-rig module add agents\naqt-rig module add --update",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if update {
-				return nil
-			}
-			return cobra.ExactArgs(1)(cmd, args)
-		},
+		Short:   "Copy a module of aqt-rig's library, such as agents, into the repo and import it from there",
+		Example: "aqt-rig module add agents",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
-			}
-			if update {
-				return updateModules(cmd.Context(), sys, g, repo, args)
 			}
 			done, err := rigts.Add(cmd.Context(), repo, args[0], release(sys.Version))
 			p := g.printer(sys)
@@ -85,8 +76,21 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&update, "update", false, "update the named copies, or every copy lib/modules.json lists, to the modules this aqt-rig ships")
-	return cmd
+}
+
+func moduleUpdateCommand(sys *System, g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:     "update [<module>...]",
+		Short:   "Update the named copies, or every copy lib/modules.json lists, to the modules this aqt-rig ships",
+		Example: "aqt-rig module update\naqt-rig module update agents",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			repo, _, err := g.repoPath(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			return updateModules(cmd.Context(), sys, g, repo, args)
+		},
+	}
 }
 
 // updateModules updates each copy that is as it was copied and differs from the module this
@@ -106,7 +110,7 @@ func updateModules(ctx context.Context, sys *System, g *globals, repo string, na
 		m := moduleUpdate{ModuleStatus: s}
 		switch s.State {
 		case rigts.ModuleCurrent:
-			p.line(apply.OK, "add", s.Path+" is the module this aqt-rig ships")
+			p.line(apply.OK, "update", s.Path+" is the module this aqt-rig ships")
 		case rigts.ModuleBehind:
 			behind = append(behind, s.Name)
 		case rigts.ModuleEdited, rigts.ModuleEditedBehind:
@@ -114,13 +118,13 @@ func updateModules(ctx context.Context, sys *System, g *globals, repo string, na
 			if m.Diff, err = rigts.EditedDiff(repo, s.Name); err != nil {
 				return fail(ExitFailed, err)
 			}
-			p.line(apply.Warn, "add", s.Path+" is edited, so it stays as it is; this is how it differs from the module this aqt-rig ships:")
+			p.line(apply.Warn, "update", s.Path+" is edited, so it stays as it is; this is how it differs from the module this aqt-rig ships:")
 			if !g.json {
 				fmt.Fprint(sys.Stdout, m.Diff)
 			}
 		case rigts.ModuleUnknown:
 			attention = true
-			p.line(apply.Warn, "add", "this aqt-rig ships no module "+s.Name+", so "+s.Path+" stays as it is")
+			p.line(apply.Warn, "update", "this aqt-rig ships no module "+s.Name+", so "+s.Path+" stays as it is")
 		}
 		result.Modules = append(result.Modules, m)
 	}
@@ -163,7 +167,7 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 	var copies []string
 	for _, u := range updated {
 		for _, file := range u.Files {
-			p.line(apply.OK, "add", file)
+			p.line(apply.OK, "update", file)
 		}
 		i := slices.IndexFunc(result.Modules, func(m moduleUpdate) bool { return m.Name == u.Name })
 		result.Modules[i].Files = u.Files
@@ -205,7 +209,7 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 	if len(changes) == 0 {
 		p.line(apply.Info, "plan", "no profile makes another call with the update")
 	}
-	p.line(apply.Info, "add", "nothing ran; review the plan above, then commit the files and aqt-rig apply")
+	p.line(apply.Info, "update", "nothing ran; review the plan above, then commit the files and aqt-rig apply")
 	return nil
 }
 

@@ -30,7 +30,7 @@ aqt-rig profiles
 aqt-rig why <path>
 aqt-rig pin [--min] [<version>] [--dry-run]
 aqt-rig module add <module>
-aqt-rig module add --update [<module>...]
+aqt-rig module update [<module>...]
 aqt-rig module outdated
 aqt-rig skill install [--global | --local]
 aqt-rig skill print
@@ -566,7 +566,7 @@ A repo changes what the library does in three steps, least invasive first:
 
 1. An option on one agent replaces that field of its adapter or turns a part off: `for: { claude: { instructionsFile: "~/work/CLAUDE.md" }, opencode: { skills: false, mcp: false } }`. An entry takes every field of an `Adapter`, `mcp` and `gateway` included, so it may also spread a shipped adapter and change what it needs: `import { opencode } from "aqt-rig/agents/adapters/opencode"` and `for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } }`.
 2. An agent aqt-rig does not know is an entry with its own fields: `for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", skillsDir: "~/.cursor/skills" } }`. One without `instructionsFile` fails the build.
-3. `aqt-rig module add agents` copies the library into the repo (see `aqt-rig module add <module>`), which then owns it, and `aqt-rig module add --update` brings a copy the repo left as it was up to a later release.
+3. `aqt-rig module add agents` copies the library into the repo (see `aqt-rig module add <module>`), which then owns it, and `aqt-rig module update` brings a copy the repo left as it was up to a later release.
 
 `"aqt-rig/<path>"` resolves to the file itself, with `.ts` added, or the `index.ts` of the folder, as tsc finds it, and the build serves it from inside aqt-rig, as it serves the helper (see The helper file). A call the library makes names the line of the repo that called `agents()`. The example's `tsconfig.json` maps `"aqt-rig/*"` to `./.rig/lib/*`; when a repo imports from `aqt-rig/` and its `tsconfig.json` maps no `"aqt-rig/*"`, `validate` names the file and the path to add, on standard error.
 
@@ -917,7 +917,7 @@ Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo wit
 
 ## `aqt-rig module add <module>`
 
-Copies a module of the library built into aqt-rig, such as `agents`, into the repo at `lib/<module>/`, for an owner who wants to change it freely or keep it as it is, and records the copy in `lib/modules.json`. It refuses a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig module add --update <module>` for the latter when `lib/modules.json` lists the module, and otherwise says to move the folder away and add again.
+Copies a module of the library built into aqt-rig, such as `agents`, into the repo at `lib/<module>/`, for an owner who wants to change it freely or keep it as it is, and records the copy in `lib/modules.json`. It refuses a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig module update <module>` for the latter when `lib/modules.json` lists the module, and otherwise says to move the folder away and add again.
 
 - Each file is copied with the bytes aqt-rig ships, with no header, so two machines that copy one release write the same files. Where the copy came from lives only in `lib/modules.json`.
 - It rewrites only module specifiers of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, which esbuild finds by the syntax of each file as a build reads it: in an `import`, an `export ... from` and an `import()` of a string or a template literal without `${}`. An `import type` or `export type ... from` is rewritten too: esbuild drops it before it resolves anything, so add blanks its `type` keyword in the text esbuild reads. It does so in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.
@@ -935,7 +935,7 @@ Copies a module of the library built into aqt-rig, such as `agents`, into the re
 
 Whether the repo edited a copy is computed each time, never stored: it is edited when the same hash over every file below `path` on disk, a file added there included, differs from `hash`. A part below `path` that is no folder and no regular file, such as a link, makes it edited.
 
-### `aqt-rig module add --update [<module>...]`
+## `aqt-rig module update [<module>...]`
 
 Updates the copies named, or every copy `lib/modules.json` lists when none is named, to the modules this aqt-rig ships. A name the manifest does not list fails with exit 1 before anything changes. It asks nothing.
 
