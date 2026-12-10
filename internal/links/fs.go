@@ -297,11 +297,13 @@ func InHome(path, home string) bool {
 	return withinHome(path, home) || withinHome(resolved, Canonical(home))
 }
 
-// withinHome is Within, and on Windows and macOS also a path whose folder at home's depth differs
-// from home only in case, when that folder is home itself on disk. A case-sensitive volume can hold
+// withinHome says whether the cleaned path is home or below it, comparing names exactly, and on
+// Windows and macOS also a path whose folder at home's depth differs from home only in case, when
+// that folder is home itself on disk. filepath.Rel ignores case on Windows, so it is not used. A case-sensitive volume can hold
 // two homes whose names differ only in case.
 func withinHome(path, home string) bool {
-	if Within(path, home) {
+	sep := string(filepath.Separator)
+	if path == home || strings.HasPrefix(path, strings.TrimSuffix(home, sep)+sep) {
 		return true
 	}
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
