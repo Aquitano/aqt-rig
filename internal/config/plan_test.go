@@ -141,7 +141,7 @@ export default rig({
 	want := []string{
 		"rig.ts:9: default: linux: no profile is called lni; did you mean lin?",
 		"rig.ts:7: skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
-		"rig.ts:9: skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig add agents makes, or call m.skills(dir, { only, exclude, requires }) in each profile that links them",
+		"rig.ts:9: skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig module add agents makes, or call m.skills(dir, { only, exclude, requires }) in each profile that links them",
 	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

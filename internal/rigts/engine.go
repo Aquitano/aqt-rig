@@ -385,12 +385,12 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 }
 
 // libraryImport is why rig.ts may not import aqt-rig/<module>: a module of the library is the
-// repo's own copy, which aqt-rig add makes. It names the line of the import when it finds one, as a
+// repo's own copy, which aqt-rig module add makes. It names the line of the import when it finds one, as a
 // problem validate reports there.
 func (g *graph) libraryImport(from, specifier, module string) error {
 	name := g.relative(from)
 	module, _, _ = strings.Cut(module, "/")
-	message := fmt.Sprintf("imports %q, but aqt-rig serves only %q; aqt-rig add %s copies the module into %s and points the import at the copy", specifier, helperName, module, path.Join(ModulesFolder, module))
+	message := fmt.Sprintf("imports %q, but aqt-rig serves only %q; aqt-rig module add %s copies the module into %s and points the import at the copy", specifier, helperName, module, path.Join(ModulesFolder, module))
 	if !slices.Contains(libModules(), module) {
 		message = fmt.Sprintf("imports %q, but aqt-rig serves only %q, and its library has no module %s; it has %s", specifier, helperName, module, strings.Join(libModules(), ", "))
 	}

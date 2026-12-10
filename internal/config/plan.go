@@ -150,7 +150,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		profiles.Named[name] = profile
 	}
 	if top["skills"] != nil {
-		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig add agents makes, or call m.skills(dir, { only, exclude, requires }) in each profile that links them")
+		problems{path: rigCall.path, list: &profiles.skillProblems}.at(raw.At.Line(), "skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig module add agents makes, or call m.skills(dir, { only, exclude, requires }) in each profile that links them")
 	}
 	checkSource(repo, rig, linksSkills, &profiles.skillProblems)
 	readDefaults(rigCall.in("default"), top["default"], profiles)

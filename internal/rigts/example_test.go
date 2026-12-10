@@ -11,7 +11,7 @@ import (
 	"github.com/Aquitano/aqt-rig/examples"
 )
 
-// The example holds lib/agents and lib/modules.json as aqt-rig add agents writes them, so aqt-rig
+// The example holds lib/agents and lib/modules.json as aqt-rig module add agents writes them, so aqt-rig
 // new gives a repo whose copy is current.
 func TestTheExampleHoldsTheCopyAddWrites(t *testing.T) {
 	t.Parallel()
@@ -45,6 +45,6 @@ func TestTheExampleHoldsTheCopyAddWrites(t *testing.T) {
 	}
 	copied := CopiedModule{Name: "agents", Path: path.Join(ModulesFolder, "agents"), Version: "dev", Requires: moduleRequires("agents"), Hash: hashFiles(shipped)}
 	if want := (Manifest{}).with(copied).bytes(); !bytes.Equal(manifest, want) {
-		t.Errorf("examples/config-repo/%s:\n%s\nwant what aqt-rig add agents writes:\n%s", ModulesManifest, manifest, want)
+		t.Errorf("examples/config-repo/%s:\n%s\nwant what aqt-rig module add agents writes:\n%s", ModulesManifest, manifest, want)
 	}
 }

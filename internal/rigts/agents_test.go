@@ -157,7 +157,7 @@ func TestAgentsRefusesWhatAnAgentCannotDo(t *testing.T) {
 // an import of one fails on its line and names what makes the copy.
 func TestAnImportOfAModuleOfTheLibraryFailsOnItsLine(t *testing.T) {
 	for _, c := range []struct{ name, specifier, want string }{
-		{"a module", "aqt-rig/agents/adapters/opencode", `imports "aqt-rig/agents/adapters/opencode", but aqt-rig serves only "aqt-rig"; aqt-rig add agents copies the module into lib/agents`},
+		{"a module", "aqt-rig/agents/adapters/opencode", `imports "aqt-rig/agents/adapters/opencode", but aqt-rig serves only "aqt-rig"; aqt-rig module add agents copies the module into lib/agents`},
 		{"a module the library does not have", "aqt-rig/agent", `imports "aqt-rig/agent", but aqt-rig serves only "aqt-rig", and its library has no module agent; it has agents`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

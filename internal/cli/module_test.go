@@ -75,7 +75,7 @@ func exampleBeforeAdd(t *testing.T) *fixture {
 }
 
 // A repo that imports a module of the library from aqt-rig gets one problem on that line, which
-// names aqt-rig add, and validates after the add.
+// names aqt-rig module add, and validates after the add.
 func TestARepoThatImportsTheLibraryValidatesAfterAdd(t *testing.T) {
 	f := exampleBeforeAdd(t)
 	out := f.expect(1, "--repo", f.repo, "validate", "--json")
@@ -86,10 +86,10 @@ func TestARepoThatImportsTheLibraryValidatesAfterAdd(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &problems); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if len(problems) != 1 || problems[0].File != "modules/agents.ts" || problems[0].Line != 2 || !strings.Contains(problems[0].Message, "aqt-rig add agents") {
+	if len(problems) != 1 || problems[0].File != "modules/agents.ts" || problems[0].Line != 2 || !strings.Contains(problems[0].Message, "aqt-rig module add agents") {
 		t.Errorf("validate --json before add:\n%s", out)
 	}
-	f.expect(0, "--repo", f.repo, "add", "agents")
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	f.expect(0, "--repo", f.repo, "validate")
 }
 
