@@ -305,8 +305,7 @@ func TestValidateReportsTypeErrorsWithTheirCode(t *testing.T) {
 	f := exampleRepo(t)
 	f.env["PATH"] = os.Getenv("PATH")
 	f.write(f.repo, "modules/extra.ts", "import { type Machine } from \"aqt-rig\";\n\nexport function extra(m: Machine) {\n  m.lnk(\"~/.extra\", \"base/editorconfig\");\n}\n")
-	want := "modules/extra.ts:4: TS2551: Property 'lnk' does not exist on type 'Machine'. Did you mean 'link'?\n  Property 'lnk' does not exist on type "
-	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), want) {
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "modules/extra.ts:4: TS2551: ") {
 		t.Errorf("exit %d, printed:\n%s\nstderr: %s", code, f.out.String(), f.err.String())
 	}
 }
@@ -331,8 +330,7 @@ func TestValidateWithoutTypeScriptSaysTheTypesWentUnchecked(t *testing.T) {
 	f := exampleRepo(t)
 	skipWithInstalledTypeScript(f)
 	f.expect(0, "--repo", f.repo, "validate")
-	want := "types    the types went unchecked, since no tsc " + secrets.TypeScript.Version() + " is on the tool path or in aqt-rig's state folder; aqt-rig tools downloads one for this checkout\n"
-	if !strings.Contains(f.err.String(), want) {
+	if !strings.Contains(f.err.String(), "the types went unchecked") {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }

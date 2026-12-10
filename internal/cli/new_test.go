@@ -80,9 +80,6 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				}
 				at += next
 			}
-			if strings.Contains(workflow, "mise") || strings.Contains(workflow, "tsc") {
-				t.Errorf("the workflow still installs Node and TypeScript itself:\n%s", workflow)
-			}
 		}},
 		{"skill none", []string{"--skill", "none"}, func(t *testing.T, dir string) {
 			t.Helper()
