@@ -371,9 +371,10 @@ func loaderOf(file string) api.Loader {
 }
 
 // specifierLine is the line of the first module specifier in the code of file that is exactly
-// specifier, or 0 when it has none a build reads, as for a computed import().
+// specifier, or 0 when it has none a build reads, as for a computed import(). An import type is
+// gone before the build resolves anything, so it is never that line.
 func specifierLine(file, text, specifier string) int {
-	found, err := specifiers(file, text, specifier, loaderOf(file))
+	found, err := located(file, text, specifier, scan(text, file, specifier, loaderOf(file)))
 	if err != nil {
 		return 0
 	}
@@ -399,6 +400,11 @@ func specifiers(file, text, name string, loader api.Loader) ([]specifier, error)
 	if len(result.Errors) > 0 {
 		result = scan(text, file, name, loader)
 	}
+	return located(file, text, name, result)
+}
+
+// located gives each module specifier a scan of text reported, in the order of the text.
+func located(file, text, name string, result api.BuildResult) ([]specifier, error) {
 	if len(result.Errors) > 0 {
 		return nil, fmt.Errorf("%s: %s", file, result.Errors[0].Text)
 	}

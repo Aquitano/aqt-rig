@@ -161,7 +161,7 @@ func TestAnImportOfAModuleOfTheLibraryFailsOnItsLine(t *testing.T) {
 		{"a module the library does not have", "aqt-rig/agent", `imports "aqt-rig/agent", but aqt-rig serves only "aqt-rig", and its library has no module agent; it has agents`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root, _, _, err := build(t, `import "./base/mods.ts";`, "", "base/mods.ts", "// a module\nimport { opencode } from \""+c.specifier+"\";\nexport { opencode };\n")
+			root, _, _, err := build(t, `import "./base/mods.ts";`, "", "base/mods.ts", "import type { Adapter } from \""+c.specifier+"\";\nimport { opencode } from \""+c.specifier+"\";\nexport { opencode };\n")
 			if err == nil || !strings.Contains(err.Error(), "base/mods.ts:2: "+c.want) {
 				t.Errorf("Build = %v, want %q on base/mods.ts:2", err, c.want)
 			}
