@@ -220,10 +220,10 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 // reserveCopy makes the folder of the copy, and fails when it is there, so the undo of a failed
 // add removes only a folder this add made, never one another add made meanwhile.
 func reserveCopy(root *os.Root, into, module string) error {
-	if err := root.MkdirAll(ModulesFolder, 0o755); err != nil {
+	if err := root.MkdirAll(ModulesFolder, 0o750); err != nil {
 		return err
 	}
-	err := root.Mkdir(into, 0o755)
+	err := root.Mkdir(into, 0o750)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s is there already; aqt-rig add --update %s updates it", into, module)
 	}
