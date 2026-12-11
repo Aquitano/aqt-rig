@@ -12,7 +12,7 @@ When apply says it keeps a key, an app or the owner set it to another value. Sho
 
 When apply keeps such a file, someone edited it. Show the owner `aqt-rig diff <file>` and leave it. For `~/.gitconfig`, say only that apply kept it and let the owner run `aqt-rig diff ~/.gitconfig` themselves, since a tool may have written a credential there.
 
-To move a repo off a linked `~/.gitconfig`, change `rig.ts` to the layout above. On a machine where the link replaced a real file, the next apply moves that file back and keeps it, since it is in the way of the file `m.gitconfig` writes, so git reads neither the shared file nor the machine's keys. Tell the owner to move the settings worth keeping into `rig.ts` or the shared file, then answer yes to the question `aqt-rig apply` asks at a terminal, which keeps the old file to give back. `git config --list --show-origin` then names both files.
+To move a repo off a linked `~/.gitconfig`, change `rig.ts` to the layout above. On a machine where the link replaced a real file, the next apply moves that file back and keeps it, since it is in the way of the file `m.gitconfig` writes, so git reads neither the shared file nor the machine's keys. Tell the owner to move the settings worth keeping into `rig.ts` or the shared file, both of which are in the repo, so a credential stays out of them and in a credential helper, then to answer yes to the question `aqt-rig apply` asks at a terminal, which keeps the old file to give back. Check with keys that hold no secret: `git config --show-origin --get user.name` names `~/.gitconfig`, and a key of the shared file, such as `init.defaultBranch`, names that file.
 
 ## Removing a line gives back
 
