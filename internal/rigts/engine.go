@@ -497,10 +497,10 @@ func strip(source, name string, loader api.Loader) (string, error) {
 
 func (g *graph) notFound(from, wanted string) error {
 	if from == g.repo {
-		return fmt.Errorf("cannot find %s in %s", g.relative(wanted), filepath.Clean(filePath(g.repo)))
+		return fmt.Errorf("cannot find %s at the root of the repo", g.relative(wanted))
 	}
 	older := ""
-	if path.Base(wanted) == "$rig.ts" {
+	if path.Base(filePath(wanted)) == "$rig.ts" {
 		older = `; aqt-rig 0.3 wrote that file. This version imports from "aqt-rig", and a profile is profile(os, (m) => { ... })`
 	}
 	return fmt.Errorf("cannot find %s, which %s imports%s", g.relative(wanted), g.relative(from), older)

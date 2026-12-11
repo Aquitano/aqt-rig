@@ -167,6 +167,9 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a config of the older language", want: `cannot find $rig.ts, which rig.ts imports; aqt-rig 0.3 wrote that file`, extra: []string{
 			"rig.ts", "import { rig } from \"./$rig.ts\";\nexport default rig({ profiles: {} });\n",
 		}},
+		{name: "a config of the older language with an escaped name", want: `which rig.ts imports; aqt-rig 0.3 wrote that file`, extra: []string{
+			"rig.ts", "import { rig } from \"./%24rig.ts\";\nexport default rig({ profiles: {} });\n",
+		}},
 		{name: "an import that is there but cannot be resolved", body: `import "./base/one.ts";`, want: "resolve base/one.ts: ", extra: []string{
 			"->base/one.ts", "two.ts",
 			"->base/two.ts", "one.ts",
@@ -546,7 +549,7 @@ func TestARepoWithoutRigTsIsNamed(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	_, err := rigts.Runtime{Home: t.TempDir(), Stderr: &bytes.Buffer{}}.Build(context.Background(), root)
-	if err == nil || !strings.Contains(err.Error(), "cannot find rig.ts in ") || strings.Contains(err.Error(), "imports") {
-		t.Errorf("got %v, want cannot find rig.ts in the repo", err)
+	if err == nil || !strings.Contains(err.Error(), "cannot find rig.ts at the root of the repo") || strings.Contains(err.Error(), root) {
+		t.Errorf("got %v, want cannot find rig.ts at the root of the repo, without its path", err)
 	}
 }
