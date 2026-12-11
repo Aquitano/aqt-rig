@@ -33,7 +33,7 @@ A file that waits for values is not a failure. The apply that follows the fix re
 
 ## Adding or fixing a value
 
-1. Declare the name with `aqt-rig env add NAME`, with `--public` for a value output may show, such as an email, and commit `.env.schema`. It creates the schema when the repo has none, downloads Varlock when it is missing, and never takes a value, so never write a value yourself. When `validate` says a name is not in `.env.schema`, its `help:` line is this command.
+1. Run `aqt-rig env add NAME` once per name and commit `.env.schema`. Pass only the name. The command creates the schema and downloads Varlock if needed. A new variable is sensitive by default. A step environment or condition needs a public value. Use `--public` only for a value the owner allows output to show. The flag leaves an existing declaration unchanged.
 2. For a value every machine of a profile shares and that is not secret, set it in `.env.<profile>`.
 3. For a machine's own value, ask the owner to run `aqt-rig apply` at a terminal, which asks for each missing value and appends the answer to `.env.local`. It does not ask for a name `.env.local` already has a line for, even an empty one; then the owner fixes that line, as apply's hint says.
 4. For a secret every machine shares, ask the owner to add it where `.env.schema` tells Varlock to read shared values, such as a Varlock plugin for a password manager. The owner sets that up and runs those tools.

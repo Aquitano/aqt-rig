@@ -52,7 +52,9 @@ func TestEnvAddReadsALineInsideAMultiLineValueAsPartOfIt(t *testing.T) {
 	f.configure = serveVarlock(f, http.StatusOK, "")
 	schema := "# @defaultSensitive=false\n# ---\nNOTE=\"\"\"\nTOKEN=inside\n\"\"\"\nPATH_END=\"a\\\\\"\nKEY=inside\n\"\nLIST=[\n  \"a\",\n]\nKEPT=x\n"
 	f.write(f.repo, secrets.Schema, schema)
-	f.expect(0, "--repo", f.repo, "env", "add", "TOKEN", "KEY", "KEPT", "TOKEN")
+	for _, name := range []string{"TOKEN", "KEY", "KEPT", "TOKEN"} {
+		f.expect(0, "--repo", f.repo, "env", "add", name)
+	}
 	if got := mustRead(t, filepath.Join(f.repo, secrets.Schema)); got != schema+"\n# @sensitive\nTOKEN=\n\n# @sensitive\nKEY=\n" {
 		t.Errorf(".env.schema:\n%s", got)
 	}
@@ -87,8 +89,10 @@ func TestEnvAddDownloadsAMissingVarlock(t *testing.T) {
 func TestEnvAddRefusesAValue(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.expect(2, "--repo", f.repo, "env", "add", "NPM_TOKEN=s3cr3t")
-	if exists(f.repo, secrets.Schema) || exists(f.repo, secrets.Local) || strings.Contains(f.err.String()+f.out.String(), "s3cr3t") {
-		t.Errorf("env add took a value; stderr: %s", f.err.String())
+	for _, args := range [][]string{{"NPM_TOKEN=npm_example"}, {"NPM_TOKEN", "npm_example"}, {"NPM_TOKEN", "--npm_example"}, {"bad-npm_example"}} {
+		f.expect(2, append([]string{"--repo", f.repo, "--json", "env", "add"}, args...)...)
+		if exists(f.repo, secrets.Schema) || exists(f.repo, secrets.Local) || strings.Contains(f.err.String()+f.out.String(), "npm_example") {
+			t.Errorf("env add took or printed a value: %s%s", f.err.String(), f.out.String())
+		}
 	}
 }
