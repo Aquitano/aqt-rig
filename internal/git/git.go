@@ -1169,7 +1169,7 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 	if len(files) == 0 {
 		return head, nil
 	}
-	args := []string{"ls-tree", "-r", "-z", "--full-tree", "--end-of-options", "HEAD", "--"}
+	args := []string{"ls-tree", "-r", "-z", "--end-of-options", "HEAD", "--"}
 	for _, file := range files {
 		args = append(args, ":(literal)"+file)
 	}
@@ -1195,11 +1195,14 @@ func (r Repo) blobIDs(ctx context.Context, files []string) ([]string, error) {
 	if len(files) == 0 {
 		return nil, nil
 	}
-	// The paths go in on standard input: a folder input may hold more of them than one command
-	// line takes.
+	// hash-object reads --stdin-paths relative to the worktree root even with -C.
+	dir, err := filepath.Abs(r.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("locate the config folder: %w", err)
+	}
 	var input strings.Builder
 	for _, file := range files {
-		input.WriteString(quoted(file) + "\n")
+		input.WriteString(quoted(filepath.ToSlash(filepath.Join(dir, file))) + "\n")
 	}
 	out, err := r.runWith(ctx, timeout, nil, strings.NewReader(input.String()), "hash-object", "--stdin-paths")
 	if err != nil {

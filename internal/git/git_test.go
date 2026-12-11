@@ -248,6 +248,36 @@ func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
 	}
 }
 
+func TestDeparturesReadsTheConfigFolderInsideACheckout(t *testing.T) {
+	repo := newRepo(t, "")
+	dir := filepath.Join(repo.Dir, "example")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for file, contents := range map[string]string{
+		"rig.ts": "outer\n", "example/rig.ts": "inner\r\n", ".gitattributes": "example/*.ts text eol=lf\n",
+	} {
+		if err := os.WriteFile(filepath.Join(repo.Dir, file), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "nested config"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	config := git.Repo{Dir: dir}
+	if departed, err := config.Departures(t.Context(), []string{"rig.ts"}); err != nil || len(departed) != 0 {
+		t.Fatalf("clean config: %v, %v", departed, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rig.ts"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if departed, err := config.Departures(t.Context(), []string{"rig.ts"}); err != nil || len(departed) != 1 || departed[0].How != git.NotAsHead {
+		t.Errorf("edited config: %v, %v", departed, err)
+	}
+}
+
 // A file HEAD holds whose folder is now a file is not on disk, like one that was deleted.
 func TestDeparturesNamesAFileWhoseFolderIsNowAFile(t *testing.T) {
 	repo := newRepo(t, "")
