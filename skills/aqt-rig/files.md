@@ -8,7 +8,7 @@ When apply says it keeps a key, an app or the owner set it to another value. Sho
 
 ## Files written whole
 
-`m.ini`, `m.gitconfig` and `m.text` write a whole file, which aqt-rig owns. An INI file holds keys and `[section]`s of keys. A git config file holds sections of variables, such as `{ user: { email: env.GIT_EMAIL } }`, and `{ gpg: { ssh: { allowedSignersFile: "..." } } }` for `[gpg "ssh"]`. Several calls on one target merge into one object. A hand-written `~/.gitconfig` is linked from the repo and includes the small file `m.gitconfig` writes.
+`m.ini`, `m.gitconfig` and `m.text` write a whole file, which aqt-rig owns. An INI file holds keys and `[section]`s of keys. A git config file holds sections of variables, such as `{ user: { email: env.GIT_EMAIL } }`, and `{ gpg: { ssh: { allowedSignersFile: "..." } } }` for `[gpg "ssh"]`. Several calls on one target merge into one object. Hand-written git settings go in a file linked to another path, such as `~/.config/git/shared.gitconfig`, which the `~/.gitconfig` that `m.gitconfig` writes includes with `include: { path: "~/.config/git/shared.gitconfig" }`. Never link `~/.gitconfig` itself: `git config --global` and tools such as `gh auth setup-git` would then write into the repo.
 
 When apply keeps such a file, someone edited it. Show the owner `aqt-rig diff <file>` and leave it.
 
