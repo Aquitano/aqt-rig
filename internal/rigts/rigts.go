@@ -68,8 +68,12 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) (config.Built, erro
 	if err != nil {
 		return config.Built{}, err
 	}
-	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
+	resolved, err := filepath.EvalSymlinks(repo)
+	switch {
+	case err == nil:
 		repo = resolved
+	case !absent(err):
+		return config.Built{}, fmt.Errorf("resolve %s: %w", repo, err)
 	}
 	result, err := rt.run(ctx, repo)
 	if err != nil {
