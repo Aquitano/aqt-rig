@@ -361,7 +361,7 @@ func TestValidateRefusesTypesFromAnOldLibraryOnlyWhenTscReadsThem(t *testing.T) 
 	needTypeScript(t)
 	f := setup(t)
 	project := mustRead(t, filepath.Join("..", "..", "examples", "config-repo", "tsconfig.json"))
-	f.write(f.repo, "tsconfig.json", strings.Replace(project, `"paths": {`, `"paths": { "aqt-rig/*": ["./.rig/lib/*"],`, 1))
+	f.write(f.repo, "tsconfig.json", strings.Replace(project, `"paths": {`, `"explainFiles": true, "paths": { "aqt-rig/*": ["./.rig/lib/*"],`, 1))
 	f.write(f.repo, ".rig/lib/agents/index.ts", "export interface Adapter {}\n")
 	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "aqt-rig/agents";`)
 	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
