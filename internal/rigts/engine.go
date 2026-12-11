@@ -412,13 +412,10 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 	onDisk, err := filepath.EvalSymlinks(filePath(wanted))
 	if absent(err) {
 		g.missing = append(g.missing, g.relative(wanted))
+		return "", g.notFound(from, wanted)
 	}
 	if err != nil {
-		older := ""
-		if path.Base(u.Path) == "$rig.ts" {
-			older = `; aqt-rig 0.3 wrote that file. This version imports from "aqt-rig", and a profile is profile(os, (m) => { ... })`
-		}
-		return "", fmt.Errorf("cannot find %s, which %s imports%s", g.relative(wanted), g.relative(from), older)
+		return "", fmt.Errorf("resolve %s: %w", g.relative(wanted), err)
 	}
 	if resolved := fileURL(onDisk); resolved != wanted {
 		if !g.inside(resolved) {
@@ -496,6 +493,17 @@ func strip(source, name string, loader api.Loader) (string, error) {
 		lines = append(lines, at+": "+message.Text)
 	}
 	return "", errors.New(strings.Join(lines, "\n"))
+}
+
+func (g *graph) notFound(from, wanted string) error {
+	if from == g.repo {
+		return fmt.Errorf("cannot find %s in %s", g.relative(wanted), filepath.Clean(filePath(g.repo)))
+	}
+	older := ""
+	if path.Base(wanted) == "$rig.ts" {
+		older = `; aqt-rig 0.3 wrote that file. This version imports from "aqt-rig", and a profile is profile(os, (m) => { ... })`
+	}
+	return fmt.Errorf("cannot find %s, which %s imports%s", g.relative(wanted), g.relative(from), older)
 }
 
 // relative is a file URL of the repo as a slash path relative to the repo.
