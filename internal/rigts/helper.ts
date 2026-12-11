@@ -380,6 +380,10 @@ export function unchanged(path: RepoPath): Check<"sh"> {
 
 function text(value: unknown, where: string): string {
   if (typeof value !== "string" || value === "") fail(`${where} takes a text that is not empty`);
+  return knownText(value, where);
+}
+
+function knownText(value: string, where: string): string {
   if (value.includes(OPEN) || value.includes(CLOSE)) fail(`${where} takes a text the build knows, not a value of the machine`);
   return value;
 }
@@ -570,7 +574,7 @@ function machine(recorder: Recorder): Machine {
       const entries: [string, unknown][] = Object.entries(cases);
       for (const [key, body] of entries) {
         if (typeof body !== "function") fail(`m.match(): the case for ${key} must be a function`);
-        m.when(is(text(key, "m.match()")), () => body(m));
+        m.when(is(knownText(key, "m.match()")), () => body(m));
       }
     },
   };
