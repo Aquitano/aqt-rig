@@ -207,11 +207,12 @@ func (r Runner) command(ctx context.Context, limit time.Duration, a Action, stdo
 		defer func() { _ = os.Remove(file) }()
 		return r.shell(ctx, limit, a.Env, stdout, stderr, file)
 	case config.Pwsh:
-		shell, err := exec.LookPath("pwsh")
-		if err != nil {
-			shell, err = exec.LookPath("powershell")
+		path := command.ToolPath(r.Home, r.Getenv)
+		shell, found := command.Find("pwsh", path, r.Getenv)
+		if !found {
+			shell, found = command.Find("powershell", path, r.Getenv)
 		}
-		if err != nil {
+		if !found {
 			return false, errors.New("PowerShell is required to run pwsh commands")
 		}
 		return r.start(ctx, limit, a.Env, stdout, stderr, shell, "-NoProfile", "-NonInteractive", "-Command", a.Arg)
