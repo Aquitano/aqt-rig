@@ -12,7 +12,7 @@ export interface GitIdentity {
 
 /** Call after the default user settings in ~/.gitconfig. Git chooses an identity for each repository. */
 export function gitIdentities(m: Machine, identities: Readonly<Record<string, GitIdentity>>) {
-  const includes = new Map<string, HomePath>();
+  const includes = new Map<string, { root: string; path: HomePath }>();
   const match = m.os === "windows" ? "gitdir/i" : "gitdir";
   for (const [id, { under, email, name, signingKey }] of Object.entries(identities)) {
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) throw new Error(`gitIdentities(): use a lowercase name such as work or client-1 for ${id}`);
@@ -26,12 +26,12 @@ export function gitIdentities(m: Machine, identities: Readonly<Record<string, Gi
       }
       const key = m.os === "windows" ? root.toLowerCase() : root;
       if (includes.has(key)) throw new Error(`gitIdentities(): ${folder} has more than one identity`);
-      includes.set(key, path);
+      includes.set(key, { root, path });
     }
     m.gitconfig(path, { user: { name, email, signingKey } });
   }
   // Git reads matching includes in file order. Put the most specific ones last.
-  for (const [root, path] of [...includes].sort(([a], [b]) => a.length - b.length)) {
+  for (const { root, path } of [...includes.values()].sort((a, b) => a.root.length - b.root.length)) {
     m.gitconfig("~/.gitconfig", { includeIf: { [`${match}:${root}/`]: { path } } });
   }
 }

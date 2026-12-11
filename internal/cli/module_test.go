@@ -164,10 +164,14 @@ export default rig({ profiles: {
       work: { under: ["~/work", "~/old projects"], email: "work@example.test" },
     });
   }),
+  win: profile("windows", (m) => gitIdentities(m, { work: { under: "~/WÖRK", email: "work@example.test" } })),
 }, default: { OS: "main" } });
 `
 	f.write(f.repo, "rig.ts", strings.ReplaceAll(entry, "OS", string(f.config.Profiles["main"].OS)))
 	f.expect(0, "--repo", f.repo, "validate")
+	if out := f.expect(0, "--repo", f.repo, "plan", "win"); !strings.Contains(out, "gitdir/i:~/WÖRK/") {
+		t.Errorf("Windows include changed the folder name:\n%s", out)
+	}
 	f.expect(0, "--repo", f.repo, "apply")
 	for folder, want := range map[string]string{
 		"work/client/a": "client@example.test", "work/b": "work@example.test",
