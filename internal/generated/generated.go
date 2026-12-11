@@ -316,9 +316,7 @@ func decideTarget(env Env, file File, write bool) decided {
 	if Render(env.Known, file).None && found.Kind != links.Nothing && found.Kind != links.RealFile {
 		// Nothing is wanted here and a folder or a link is not what aqt-rig wrote, so the give-back
 		// reads no live version: what is there stays, and the records go.
-		d := decideAt(env, file, path, links.Found{Kind: links.Nothing}, write)
-		d.Found = found
-		return d
+		return decideAt(env, file, path, links.Found{Kind: links.Nothing}, write)
 	}
 	if !inTheWay(found) {
 		return decideAt(env, file, path, found, write)
@@ -570,7 +568,11 @@ func (d *decided) moveBack(env Env, path string, write bool) {
 		return
 	}
 	if !write {
-		if d.movedTo != "" && (d.Removes || !d.hasLive) {
+		if d.movedTo == "" {
+			return
+		}
+		// A release reads no live content from an owner's link or folder, but it still occupies the path.
+		if _, err := os.Lstat(path); d.Removes || errors.Is(err, os.ErrNotExist) {
 			d.Restore = d.movedTo
 		}
 		return

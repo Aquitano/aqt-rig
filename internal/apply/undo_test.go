@@ -407,6 +407,34 @@ func TestDryRunChecksTheFileThePreviousDeclarationWouldGiveBack(t *testing.T) {
 	}
 }
 
+func TestDryRunKeepsAnOwnersLinkInFrontOfASavedFolder(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeHome(".x/inside", "mine\n")
+	m.declareX(nil, &rigtest.File{Target: "~/.x", Text: []any{"managed\n"}})
+	m.applyAtTerminal("main")
+	m.declareX(nil, &rigtest.File{Target: "~/.x", JSON: map[string]any{"key": "profile"}})
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed("would move back from ~/.x.pre-aqt-rig") || !m.printed("~/.x: a real folder is in the way") {
+		t.Fatalf("the dry run missed the folder the release would restore:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.writeHome("other", "not JSON\n")
+	path := filepath.Join(m.home, ".x")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(m.home, "other"), path); err != nil {
+		t.Skip(err)
+	}
+	for _, preview := range []bool{true, false} {
+		m.apply(apply.Options{DryRun: preview})
+		if !m.printed("~/.x: a link to ") || !m.printed("a yes leaves it for now: does not parse") ||
+			m.printed("would replace the link") || m.printed("would move back") || !m.isX() || m.read(".x.pre-aqt-rig/inside") != "mine\n" {
+			t.Errorf("dry run %t: the owner's link should stay in the way:\n%s", preview, strings.Join(m.lines, "\n"))
+		}
+	}
+}
+
 // declareX declares ~/.x in the module common as the links and the file given, or not at all.
 func (m *machine) declareX(link rigtest.Paths, file *rigtest.File) {
 	m.t.Helper()
