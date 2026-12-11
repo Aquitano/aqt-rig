@@ -11,6 +11,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -53,7 +54,10 @@ func (r *Report) CheckTypes(ctx context.Context, tools secrets.Tools) {
 // it. One about the project, with no place, is a problem of tsconfig.json.
 func diagnostics(repo, out string) config.Errors {
 	var list config.Errors
-	legacy := false
+	// tsc can report a physical path when the checkout was reached through a link.
+	legacy := filepath.Join(repo, ".rig", "lib")
+	physical := filepath.Join(links.Canonical(repo), ".rig", "lib")
+	readsLegacy := false
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\r\n")
 		if found := diagnostic.FindStringSubmatch(line); found != nil {
@@ -65,18 +69,15 @@ func diagnostics(repo, out string) config.Errors {
 			list = append(list, &config.Error{Path: file, Line: number, Message: found[3] + ": " + inRepo(repo, found[4])})
 			continue
 		}
-		// tsc can report a physical path when the checkout was reached through a link.
 		if filepath.IsAbs(line) {
-			if dir, _, ok := strings.Cut(filepath.ToSlash(line), "/.rig/lib/"); ok && config.SameFolder(repo, dir+"/") {
-				legacy = true
-			}
+			readsLegacy = readsLegacy || links.Within(line, legacy) || links.Within(line, physical)
 			continue
 		}
 		if last := len(list) - 1; last >= 0 && elaboration.MatchString(line) {
 			list[last].Message += "\n" + inRepo(repo, line)
 		}
 	}
-	if legacy {
+	if readsLegacy {
 		list = append(list, &config.Error{Path: secrets.TSConfig, Message: `TypeScript reads .rig/lib/ from an older aqt-rig. A fresh clone lacks those files. Remove the aqt-rig/* mapping, include .rig/aqt-rig.ts instead of .rig/**/*.ts and import the repo's copy from lib/`})
 	}
 	return list
