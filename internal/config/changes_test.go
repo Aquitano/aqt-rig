@@ -28,6 +28,29 @@ func TestPlanChangesMatchesCallsByWhatTheyNameNotWhereTheyAreMade(t *testing.T) 
 	}
 }
 
+func TestPlanChangesPairsEditedFilePartsByTheirKeys(t *testing.T) {
+	plan := func(parts string) config.Built {
+		return config.Built{Plan: []byte(`{"profiles":{"lin":{"os":"linux","calls":[` + parts + `]}}}`)}
+	}
+	part := func(doc string) string {
+		return `{"kind":"file","target":"~/.gitconfig","format":"gitconfig","doc":` + doc + `}`
+	}
+	link := `{"kind":"link","target":"~/.editorconfig","source":"editorconfig"}`
+	before := plan(link + "," + part(`{"includeIf":{"gitdir:~/work/":true}}`))
+	after := plan(part(`{"core":{"autocrlf":true}}`) + "," + link + "," + part(`{"includeIf":{"gitdir/i:~/work/":true}}`))
+	got, err := config.PlanChanges(before, after)
+	want := []config.ProfileChanges{{Profile: "lin", Calls: []config.CallChange{
+		{Change: config.CallAdded, Call: `file ~/.gitconfig, gitconfig: {"core": {"autocrlf": true}}`},
+		{
+			Change: config.CallChanged, Call: `file ~/.gitconfig, gitconfig: {"includeIf": {"gitdir/i:~/work/": true}}`,
+			Was: `file ~/.gitconfig, gitconfig: {"includeIf": {"gitdir:~/work/": true}}`,
+		},
+	}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("PlanChanges = %+v, %v; want %+v", got, err, want)
+	}
+}
+
 func TestPlanChangesComparesSkillsCalls(t *testing.T) {
 	plan := func(skills string) config.Built {
 		return config.Built{Plan: []byte(`{"at": "rig.ts:1:1", "profiles": {"lin": {"os": "linux", "at": "rig.ts:2:1", "calls": [], "skills": [` + skills + `]}}}`)}
@@ -78,5 +101,23 @@ func TestPlanChangesTellsACommandFromTheNextOneInItsText(t *testing.T) {
 	got, err := config.PlanChanges(plan(`"run": {"shell": "echo ok"}, "undo": {"shell": "echo bye"}`), plan(`"run": {"shell": "echo ok, undo shell echo bye"}`))
 	if err != nil || len(got) != 1 || got[0].Calls[0].Change != config.CallChanged {
 		t.Errorf("PlanChanges = %+v, %v; want the step changed", got, err)
+	}
+}
+
+func TestPlanChangesKeepsMatchingPartsOfOneFileTogether(t *testing.T) {
+	plan := func(parts string) config.Built {
+		return config.Built{Plan: []byte(`{"profiles":{"lin":{"os":"linux","calls":[` + parts + `]}}}`)}
+	}
+	part := func(key string) string {
+		return `{"kind":"file","target":"~/.gitconfig","format":"gitconfig","doc":{"` + key + `":true}}`
+	}
+	before := plan(part("user") + "," + part("sign"))
+	after := plan(part("user") + "," + part("autocrlf") + "," + part("sign"))
+	got, err := config.PlanChanges(before, after)
+	want := []config.ProfileChanges{{Profile: "lin", Calls: []config.CallChange{
+		{Change: config.CallAdded, Call: `file ~/.gitconfig, gitconfig: {"autocrlf": true}`},
+	}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("PlanChanges = %+v, %v; want %+v", got, err, want)
 	}
 }

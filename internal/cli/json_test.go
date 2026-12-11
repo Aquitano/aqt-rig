@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
@@ -255,6 +256,60 @@ func TestProfilesListsTheProfilesAndTheDefaults(t *testing.T) {
 	problems, _ := document(t, f.expect(1, "--repo", f.repo, "profiles", "--json"))["result"].(map[string]any)
 	if list, _ := problems["problems"].([]any); len(list) == 0 {
 		t.Errorf("profiles --json of a rig.ts that does not build: %v", problems)
+	}
+}
+
+func TestPlanShowsAndComparesProfilesWithoutApplyingEither(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "rig.ts", `import { env, profile, rig, shell, type Module } from "aqt-rig";
+const base: Module = (m) => {
+  m.text("~/.token", env.TOKEN);
+  m.link("~/.editorconfig", "editorconfig", { sync: true });
+  m.skills("~/.agents/skills");
+  m.clean("~/.config", "~/bin");
+};
+export default rig({ profiles: {
+  lin: profile("linux", base),
+  win: profile("windows", base, (m) => {
+    m.when(m.user.is("dev"), () => m.text("~/.editor", "vim"));
+    m.step("extra", { check: shell`+"`false`"+`, run: shell`+"`exit 1`"+` });
+  }),
+} });
+`)
+	f.write(f.repo, ".env.local", "TOKEN=private-value\n")
+	f.write(f.repo, "editorconfig", "root = true\n")
+	out := f.expect(0, "--repo", f.repo, "plan", "win")
+	for _, want := range []string{"win, for windows", "rig.ts:3:", "env.TOKEN", "when ", "step extra", "skills ~/.agents/skills"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plan lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "private-value") {
+		t.Errorf("plan printed a value of the machine:\n%s", out)
+	}
+	var plan struct{ Result config.ProfilePlan }
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "plan", "win", "--json")), &plan); err != nil {
+		t.Fatal(err)
+	}
+	calls := plan.Result.Calls
+	if len(calls) != 6 || calls[0].Kind != "file" || !slices.Equal(calls[0].Env, []string{"TOKEN"}) ||
+		calls[1].Kind != "link" || calls[1].Source != "editorconfig" || !calls[1].Sync ||
+		calls[2].Kind != "clean" || !slices.Equal(calls[2].Folders, []string{"~/.config", "~/bin"}) ||
+		len(calls[3].When) != 1 || calls[4].Kind != "step" || calls[4].Name != "extra" ||
+		calls[5].Kind != "skills" || calls[5].Target != "~/.agents/skills" {
+		t.Errorf("plan --json calls = %+v", calls)
+	}
+	result, _ := document(t, f.expect(3, "--repo", f.repo, "plan", "win", "--from", "lin", "--exit-code", "--json"))["result"].(map[string]any)
+	changes, _ := result["changes"].([]any)
+	if len(changes) != 2 || result["from_os"] != "linux" || result["os"] != "windows" {
+		t.Errorf("plan --from printed %v", result)
+	}
+	f.expect(0, "--repo", f.repo, "plan", "lin", "--from", "lin", "--exit-code")
+	for _, path := range []string{filepath.Join(f.repo, ".rig"), filepath.Join(f.home, ".token")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("plan wrote %s: %v", path, err)
+		}
 	}
 }
 

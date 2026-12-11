@@ -1,7 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the library modules into lib/ with aqt-rig module add, which points the imports below at them.
-import { env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Module, type Windows } from "aqt-rig";
+import { env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
@@ -193,6 +193,14 @@ export function fine() {
   any.ini("~/.npmrc", { a: undefined, sec: { k: undefined } });
   any.json("~/.x.json", { a: undefined, b: { c: undefined } });
   any.toml("~/.x.toml", { a: undefined, t: { b: undefined } });
+}
+
+export function stepNames(plan: ProfilePlan): string[] {
+  return plan.calls.filter(call => call.kind === "step").map(step => {
+    // @ts-expect-error a step has no link source
+    step.source;
+    return step.name;
+  });
 }
 
 export function identities() {

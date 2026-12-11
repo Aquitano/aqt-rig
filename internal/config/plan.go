@@ -56,6 +56,8 @@ type Profile struct {
 	Calls []Call
 	// Skills are the folders its m.skills calls link the shared skills into.
 	Skills []SkillAgent
+	// skillCalls keep the options as written for plan and module update.
+	skillCalls []rawSkills
 }
 
 // Profiles are the profiles rig.ts declares, and the one each OS uses by default.
@@ -94,6 +96,7 @@ type rawPlan struct {
 }
 
 type rawSkills struct {
+	At      Site           `json:"at"`
 	Dir     string         `json:"dir"`
 	Options map[string]any `json:"options"`
 }
@@ -125,7 +128,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 	linksSkills := false
 	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
 		rp := raw.Profiles[name]
-		profile := Profile{OS: rp.OS, At: rp.At}
+		profile := Profile{OS: rp.OS, At: rp.At, skillCalls: rp.Skills}
 		if !validOS(rp.OS) {
 			p.at(rp.At.Line(), "profile %s: os: %s is none of linux, mac, windows%s", name, rp.OS, Suggest(string(rp.OS), osNames))
 			profile.OS = ""
@@ -238,30 +241,35 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	spec, err := profiles.checked(repo, profile, os)
+	if err != nil {
+		return Plan{}, err
+	}
+	return planOf(repo, profile, spec, profiles.files), nil
+}
+
+func (p Profiles) checked(repo, profile string, os OS) (Profile, error) {
 	if !HasRig(repo) {
-		return Plan{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
+		return Profile{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
 	}
 	path := EntryFile
 	if profile == "" {
-		return Plan{}, profiles.noDefault(os)
+		return Profile{}, p.noDefault(os)
 	}
-	spec, ok := profiles.Named[profile]
+	spec, ok := p.Named[profile]
 	if !ok {
-		names := slices.Sorted(maps.Keys(profiles.Named))
-		return Plan{}, &Error{Path: path, Cause: ErrUnknownProfile, Message: fmt.Sprintf("unknown profile %s (available: %s)%s", profile, strings.Join(names, ", "), Suggest(profile, names))}
+		names := slices.Sorted(maps.Keys(p.Named))
+		return Profile{}, &Error{Path: path, Cause: ErrUnknownProfile, Message: fmt.Sprintf("unknown profile %s (available: %s)%s", profile, strings.Join(names, ", "), Suggest(profile, names))}
 	}
-	if os == "" {
-		os = spec.OS
-	}
-	if spec.OS != os {
-		return Plan{}, &Error{Path: path, Message: fmt.Sprintf("profile %s is for %s, not %s", profile, spec.OS, os)}
+	if os != "" && spec.OS != os {
+		return Profile{}, &Error{Path: path, Message: fmt.Sprintf("profile %s is for %s, not %s", profile, spec.OS, os)}
 	}
 	var list Errors
 	checkCalls(tree{repo: repo}, spec, &list)
 	if len(list) > 0 {
-		return Plan{}, list.InRepo(repo)
+		return Profile{}, list.InRepo(repo)
 	}
-	return planOf(repo, profile, spec, profiles.files), nil
+	return spec, nil
 }
 
 func planOf(repo, name string, profile Profile, loaded []string) Plan {

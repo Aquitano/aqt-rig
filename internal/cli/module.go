@@ -212,19 +212,23 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 func printPlan(p printer, changes []config.ProfileChanges) {
 	for _, profile := range changes {
 		for _, c := range profile.Calls {
-			text := fmt.Sprintf("profile %s: %s %s", profile.Profile, c.Change, c.Call)
-			if c.Was != "" {
-				text += "\nwas " + c.Was
-			}
-			if c.Change == config.CallMoved {
-				text += "\nnow " + runsAfter(c.After) + ", was " + runsAfter(c.WasAfter)
-			}
-			p.line(apply.Info, "plan", text)
+			p.line(apply.Info, "plan", "profile "+profile.Profile+": "+describeChange(c))
 		}
 	}
 	if len(changes) == 0 {
 		p.line(apply.Info, "plan", "no profile makes another call with the update")
 	}
+}
+
+func describeChange(c config.CallChange) string {
+	text := string(c.Change) + " " + c.Call
+	if c.Was != "" {
+		text += "\nwas " + c.Was
+	}
+	if c.Change == config.CallMoved {
+		text += "\nnow " + runsAfter(c.After) + ", was " + runsAfter(c.WasAfter)
+	}
+	return text
 }
 
 // runsAfter says where a moved call runs among the calls both builds make.

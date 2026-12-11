@@ -179,6 +179,19 @@ export type Machine = Linux | Mac | Windows;
 /** A function shared by profiles. Use Module<"linux"> for one that needs m.wsl. */
 export type Module<O extends OS = OS> = (m: Extract<Machine, { readonly os: O }>) => void;
 
+type PlanDetails = {
+  link: Required<Pick<PlanFields, "target" | "source">> & Pick<PlanFields, "sync">;
+  file: Required<Pick<PlanFields, "target" | "format">>;
+  step: Required<Pick<PlanFields, "name">>;
+  clean: Pick<PlanFields, "folders">;
+  skills: Required<Pick<PlanFields, "target">>;
+};
+
+/** One declaration in a profile plan. Narrow by kind to read the fields for that call. */
+export type PlannedCall = Pick<PlanFields, "id" | "at" | "via" | "call" | "env" | "when"> & {
+  [K in PlanFields["kind"]]: { readonly kind: K } & PlanDetails[K];
+}[PlanFields["kind"]];
+
 declare const profileBrand: unique symbol;
 
 /** A profile made by profile(). */
