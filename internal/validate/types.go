@@ -53,20 +53,31 @@ func (r *Report) CheckTypes(ctx context.Context, tools secrets.Tools) {
 // it. One about the project, with no place, is a problem of tsconfig.json.
 func diagnostics(repo, out string) config.Errors {
 	var list config.Errors
+	legacy := false
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\r\n")
 		if found := diagnostic.FindStringSubmatch(line); found != nil {
 			file, number := secrets.TSConfig, 0
 			if found[1] != "" {
-				file = filepath.ToSlash(found[1])
+				file = filepath.ToSlash(inRepo(repo, found[1]))
 				number, _ = strconv.Atoi(found[2])
 			}
 			list = append(list, &config.Error{Path: file, Line: number, Message: found[3] + ": " + inRepo(repo, found[4])})
 			continue
 		}
+		// Only tsc knows which files an extended tsconfig or a type-only import pulled in.
+		if filepath.IsAbs(line) {
+			if file, err := filepath.Rel(repo, line); err == nil && strings.HasPrefix(filepath.ToSlash(file), ".rig/lib/") {
+				legacy = true
+			}
+			continue
+		}
 		if last := len(list) - 1; last >= 0 && elaboration.MatchString(line) {
 			list[last].Message += "\n" + inRepo(repo, line)
 		}
+	}
+	if legacy {
+		list = append(list, &config.Error{Path: secrets.TSConfig, Message: `TypeScript reads .rig/lib/ from an older aqt-rig. A fresh clone lacks those files. Remove the aqt-rig/* mapping, include .rig/aqt-rig.ts instead of .rig/**/*.ts and import the repo's copy from lib/`})
 	}
 	return list
 }

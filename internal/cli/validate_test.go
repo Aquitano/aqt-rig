@@ -333,10 +333,29 @@ func TestValidateReportsTypeErrorsWithTheirCode(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.repo, ".env.schema")); err != nil {
 		t.Fatal(err)
 	}
+	project := mustRead(t, filepath.Join(f.repo, "tsconfig.json"))
+	f.write(f.repo, "tsconfig.json", strings.Replace(project, `"compilerOptions": {`, `"compilerOptions": { "noCheck": true, "listFilesOnly": true,`, 1))
 	f.write(f.repo, "modules/extra.ts", "import { type Machine } from \"aqt-rig\";\n\nexport function extra(m: Machine) {\n  m.lnk(\"~/.extra\", \"base/editorconfig\");\n}\n")
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "modules/extra.ts:4: TS2551: ") {
 		t.Errorf("exit %d, printed:\n%s\nstderr: %s", code, f.out.String(), f.err.String())
 	}
+}
+
+func TestValidateRefusesTypesFromAnOldLibraryOnlyWhenTscReadsThem(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := setup(t)
+	project := mustRead(t, filepath.Join("..", "..", "examples", "config-repo", "tsconfig.json"))
+	f.write(f.repo, "tsconfig.json", strings.Replace(project, `"paths": {`, `"paths": { "aqt-rig/*": ["./.rig/lib/*"],`, 1))
+	f.write(f.repo, ".rig/lib/agents/index.ts", "export interface Adapter {}\n")
+	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "aqt-rig/agents";`)
+	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
+		t.Errorf("validate with stale types:\n%s", out)
+	}
+	f.write(f.repo, "lib/agents/index.ts", "export interface Adapter {}\n")
+	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "../lib/agents/index.ts";`)
+	f.write(f.repo, "tsconfig.json", project)
+	f.expect(0, "--repo", f.repo, "validate")
 }
 
 // A composite project with its build info outside the repo checks the same and writes nothing.

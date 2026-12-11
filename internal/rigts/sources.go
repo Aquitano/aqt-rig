@@ -75,6 +75,9 @@ func treeOf(files []string) tree {
 // sources is the TypeScript union of the paths below dir: every file and folder to some depth,
 // and any path inside a folder at that depth.
 func (t tree) sources(dir string) string {
+	if len(t[dir]) == 0 {
+		return "never"
+	}
 	for depth := maxDepth; depth > 0; depth-- {
 		if members := t.below(dir, "", depth); len(members) <= maxSources {
 			return strings.Join(members, " | ")
