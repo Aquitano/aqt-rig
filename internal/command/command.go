@@ -179,9 +179,9 @@ func ToolDirs(home string, getenv func(string) string) []string {
 	return found
 }
 
-// Find looks a command up on a PATH-style list, honouring PATHEXT on Windows, and names it by its
-// absolute path, since a relative folder on the list is relative to where aqt-rig started and the
-// program may start in another.
+// Find looks a command up on the absolute folders of a PATH-style list, honouring PATHEXT on
+// Windows. It passes over a relative folder, such as ., which would run a program from whatever
+// folder aqt-rig was started in.
 func Find(command, path string, getenv func(string) string) (string, bool) {
 	extensions := []string{""}
 	if runtime.GOOS == "windows" {
@@ -196,15 +196,14 @@ func Find(command, path string, getenv func(string) string) (string, bool) {
 		extensions = append(extensions, strings.Split(strings.ToLower(pathext), ";")...)
 	}
 	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		for _, ext := range extensions {
 			candidate := filepath.Join(dir, command+ext)
 			info, err := os.Stat(candidate)
 			if err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) {
-				abs, err := filepath.Abs(candidate)
-				return abs, err == nil
+				return candidate, true
 			}
 		}
 	}
