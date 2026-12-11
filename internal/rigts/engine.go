@@ -500,7 +500,7 @@ func (g *graph) notFound(from, wanted string) error {
 		return fmt.Errorf("cannot find %s at the root of the repo", g.relative(wanted))
 	}
 	older := ""
-	if path.Base(filePath(wanted)) == "$rig.ts" {
+	if filepath.Base(filePath(wanted)) == "$rig.ts" {
 		older = `; aqt-rig 0.3 wrote that file. This version imports from "aqt-rig", and a profile is profile(os, (m) => { ... })`
 	}
 	return fmt.Errorf("cannot find %s, which %s imports%s", g.relative(wanted), g.relative(from), older)
