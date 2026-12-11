@@ -38,7 +38,10 @@ var (
 	// helperName is the bare name every file imports the helper from.
 	helperName = "aqt-rig"
 	legacyLib  = ".rig/lib/"
-	code       = regexp.MustCompile(`\.(ts|mts|js|mjs)$`)
+	// ownScript starts the names of aqt-rig's own scripts with a slash, which no module name of
+	// the repo has, so a repo file named prelude.js is never taken for one.
+	ownScript = "/aqt-rig/"
+	code      = regexp.MustCompile(`\.(ts|mts|js|mjs)$`)
 )
 
 // evaluated is what a run of rig.ts gives: the bytes of each file of the repo it loaded, by
@@ -53,16 +56,19 @@ type evaluated struct {
 // graph is one run of rig.ts: the modules it parsed, by file URL, and the bytes of each file of
 // the repo it loaded.
 type graph struct {
-	repo       string // the repo's file URL, with a slash at the end
-	helper     string
-	vm         *sobek.Runtime
-	print      io.Writer
-	records    map[string]sobek.ModuleRecord
-	urls       map[sobek.ModuleRecord]string
-	loaded     map[string][]byte
+	repo    string // the repo's file URL, with a slash at the end
+	helper  string
+	vm      *sobek.Runtime
+	print   io.Writer
+	records map[string]sobek.ModuleRecord
+	urls    map[sobek.ModuleRecord]string
+	loaded  map[string][]byte
+	// own holds the module names of the repo's files, the only frames a problem may point at, so
+	// aqt-rig's own scripts and the helper never stand in for a line of the repo.
+	own        map[string]bool
 	missing    []string
 	jobs       []func()
-	rejections map[*sobek.Object]*config.Error
+	rejections map[*sobek.Object]error
 }
 
 // evaluate runs the rig.ts of repo, an absolute path without links: esbuild removes the types
@@ -77,7 +83,7 @@ func evaluate(repo string, printed io.Writer) (result evaluated, err error) {
 	g := &graph{
 		repo: repoURL(repo), helper: served, vm: sobek.New(), print: printed,
 		records: map[string]sobek.ModuleRecord{}, urls: map[sobek.ModuleRecord]string{}, loaded: map[string][]byte{},
-		rejections: map[*sobek.Object]*config.Error{},
+		own: map[string]bool{}, rejections: map[*sobek.Object]error{},
 	}
 	described, err := g.run()
 	if err != nil {
@@ -95,7 +101,7 @@ func (g *graph) run() (json.RawMessage, error) {
 	vm.SetMaxCallStackSize(maxCallDepth)
 	// eval and Function would read a source map that a comment names from anywhere on disk.
 	vm.SetParserOptions(parser.WithDisableSourceMaps)
-	setup, err := vm.RunScript("prelude.js", prelude)
+	setup, err := vm.RunScript(ownScript+"prelude.js", prelude)
 	if err != nil {
 		return nil, err
 	}
@@ -120,9 +126,8 @@ func (g *graph) run() (json.RawMessage, error) {
 			m, err := g.load(referrer, specifier.String())
 			if err != nil {
 				rejected := g.jsError(err)
-				var refusal *config.Error
-				if object, ok := rejected.(*sobek.Object); ok && errors.As(err, &refusal) {
-					g.rejections[object] = refusal
+				if object, ok := rejected.(*sobek.Object); ok {
+					g.rejections[object] = err
 				}
 				vm.FinishLoadingImportModule(referrer, specifier, capability, nil, rejected)
 				return
@@ -166,14 +171,14 @@ func (g *graph) run() (json.RawMessage, error) {
 func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 	vm := g.vm
 	// describe.js is one function expression, so it adds no global the profiles could see.
-	script, err := vm.RunScript("describe.js", describeScript)
+	script, err := vm.RunScript(ownScript+"describe.js", describeScript)
 	if err != nil {
 		return nil, err
 	}
 	describeRig, _ := sobek.AssertFunction(script)
 	described, err := describeRig(sobek.Undefined(), vm.NamespaceObjectFor(entry), vm.ToValue(g.sites))
 	if err != nil {
-		return nil, uncaught(err)
+		return nil, g.uncaught(err)
 	}
 	if err := g.runJobs(); err != nil {
 		return nil, err
@@ -184,7 +189,7 @@ func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 	}
 	result, err := plan(sobek.Undefined())
 	if err != nil {
-		return nil, uncaught(err)
+		return nil, g.uncaught(err)
 	}
 	stringify, _ := sobek.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
 	text, err := stringify(sobek.Undefined(), result)
@@ -194,17 +199,17 @@ func (g *graph) describe(entry sobek.ModuleRecord) (json.RawMessage, error) {
 	return json.RawMessage(text.String()), nil
 }
 
-// sites names where rig.ts stands, innermost first, as file:line:column of the TypeScript source,
-// without the frames of the helper and aqt-rig's own scripts.
+// sites names where rig.ts stands, innermost first, as file:line:column of the TypeScript source
+// of the repo's own files.
 func (g *graph) sites(sobek.FunctionCall) sobek.Value {
 	var sites []any
 	for _, frame := range g.vm.CaptureCallStack(0, nil) {
 		name := frame.SrcName()
-		if name == "" || builtIn(name) || name == "describe.js" || !code.MatchString(name) {
+		if !g.own[name] {
 			continue
 		}
 		at := frame.Position()
-		sites = append(sites, fmt.Sprintf("%s:%d:%d", path.Join(path.Dir(name), path.Base(at.Filename)), at.Line, at.Column))
+		sites = append(sites, fmt.Sprintf("%s:%d:%d", name, at.Line, at.Column))
 	}
 	return g.vm.NewArray(sites...)
 }
@@ -240,29 +245,11 @@ func (g *graph) jsError(err error) sobek.Value {
 	return value
 }
 
-// uncaught is the refusal of an import() when rig.ts let the error it rejected with through as it
-// was, so it keeps the file and line of what it refused, and otherwise as uncaught names it.
+// uncaught names an error the engine throws past every catch at the line of the repo it was
+// thrown on: the refusal of an import() that rig.ts let through as it was keeps the file and line
+// of what it refused, and one that aqt-rig's own code throws names the place in the repo that
+// called it.
 func (g *graph) uncaught(err error) error {
-	var exception *sobek.Exception
-	if errors.As(err, &exception) {
-		if refusal := g.refusal(exception.Value()); refusal != nil {
-			return refusal
-		}
-	}
-	return uncaught(err)
-}
-
-func (g *graph) refusal(rejected sobek.Value) *config.Error {
-	object, ok := rejected.(*sobek.Object)
-	if !ok {
-		return nil
-	}
-	return g.rejections[object]
-}
-
-// uncaught names an error the engine throws past every catch, which says only its stack. One the
-// helper throws names the place in the repo that called it.
-func uncaught(err error) error {
 	var overflow *sobek.StackOverflowError
 	if errors.As(err, &overflow) {
 		return fmt.Errorf("RangeError: Maximum call stack size exceeded, at %d calls\n%w", maxCallDepth, err)
@@ -271,18 +258,29 @@ func uncaught(err error) error {
 	if !errors.As(err, &exception) {
 		return err
 	}
+	if refusal := g.refusal(exception.Value()); refusal != nil {
+		return refusal
+	}
 	stack := exception.Stack()
-	return thrownAt(stack, said(exception, stack, err))
+	return g.thrownAt(stack, g.said(exception, stack, err))
 }
 
-// said is what an uncaught exception says: its own text, or, when the helper threw it, its value
-// and the place in the repo that called the helper.
-func said(exception *sobek.Exception, stack []sobek.StackFrame, err error) error {
-	if len(stack) == 0 || !builtIn(stack[0].SrcName()) {
+func (g *graph) refusal(rejected sobek.Value) error {
+	object, ok := rejected.(*sobek.Object)
+	if !ok {
+		return nil
+	}
+	return g.rejections[object]
+}
+
+// said is what an uncaught exception says: its own text, or, when aqt-rig's own code threw it,
+// its value and the place in the repo that called that code.
+func (g *graph) said(exception *sobek.Exception, stack []sobek.StackFrame, err error) error {
+	if len(stack) == 0 || stack[0].SrcName() == "" || g.own[stack[0].SrcName()] {
 		return err
 	}
 	for _, frame := range stack[1:] {
-		if name := frame.SrcName(); name != "" && !builtIn(name) && code.MatchString(name) {
+		if g.own[frame.SrcName()] {
 			var at bytes.Buffer
 			frame.Write(&at)
 			return fmt.Errorf("%s at %s", exception.Value(), at.String())
@@ -291,27 +289,15 @@ func said(exception *sobek.Exception, stack []sobek.StackFrame, err error) error
 	return errors.New(exception.Value().String())
 }
 
-// thrownError is an error rig.ts threw past every catch, with the slash path in the repo and the
-// line of the innermost frame of the repo's own code.
-type thrownError struct {
-	error
-	file string
-	line int
-}
-
-func (t thrownError) Unwrap() error { return t.error }
-
 // thrownAt is err at the innermost frame of stack in the repo's own code, as sites names it, or
 // err alone when no frame is.
-func thrownAt(stack []sobek.StackFrame, err error) error {
+func (g *graph) thrownAt(stack []sobek.StackFrame, err error) error {
 	for _, frame := range stack {
 		name := frame.SrcName()
-		if name == "" || builtIn(name) || name == "describe.js" || !code.MatchString(name) {
+		if !g.own[name] {
 			continue
 		}
-		at := frame.Position()
-		// name, not the source map's file name, which is URL-encoded, as file%20with%20spaces.ts.
-		return thrownError{err, name, at.Line}
+		return locatedBuildError{err, &config.Error{Path: name, Line: frame.Position().Line}}
 	}
 	return err
 }
@@ -335,6 +321,11 @@ func (g *graph) load(referrer any, specifier string) (sobek.ModuleRecord, error)
 	}
 	wanted, err := g.resolve(from, specifier)
 	if err != nil {
+		var problem *config.Error
+		if name := g.relative(from); g.own[name] && !errors.As(err, &problem) {
+			line := specifierLine(name, string(g.loaded[from]), specifier)
+			return nil, locatedBuildError{err, &config.Error{Path: name, Line: line}}
+		}
 		return nil, err
 	}
 	if m, ok := g.records[wanted]; ok {
@@ -369,11 +360,6 @@ func (g *graph) unreadable(from, specifier, wanted string) error {
 		return fmt.Errorf("aqt-rig: rig.ts cannot import JSON, as %s does with %s; export the data from a .ts file instead", g.relative(from), specifier)
 	}
 	return nil
-}
-
-// builtIn says whether a module is the helper, which aqt-rig serves.
-func builtIn(name string) bool {
-	return name == HelperFile
 }
 
 // resolve applies the import rules: only TypeScript and JavaScript files of the repo, outside
@@ -462,6 +448,7 @@ func (g *graph) source(wanted, name string) (string, error) {
 		return "", err
 	}
 	g.loaded[wanted] = data
+	g.own[name] = true
 	if ext := path.Ext(name); ext == ".ts" || ext == ".mts" {
 		return strip(string(data), name, api.LoaderTS)
 	}
@@ -492,7 +479,11 @@ func strip(source, name string, loader api.Loader) (string, error) {
 		}
 		lines = append(lines, at+": "+message.Text)
 	}
-	return "", errors.New(strings.Join(lines, "\n"))
+	err := errors.New(strings.Join(lines, "\n"))
+	if at := result.Errors[0].Location; at != nil && name != HelperFile {
+		return "", locatedBuildError{err, &config.Error{Path: name, Line: at.Line}}
+	}
+	return "", err
 }
 
 func (g *graph) notFound(from, wanted string) error {

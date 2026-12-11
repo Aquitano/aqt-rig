@@ -208,18 +208,27 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 	}
 }
 
-// A program reading validate --json gets the file and line rig.ts threw at, not only the text.
-func TestValidateJSONGivesTheLineAnErrorWasThrownOn(t *testing.T) {
+func TestValidateJSONGivesTheFileAndLineOfABuildError(t *testing.T) {
 	t.Parallel()
-	f := exampleRepo(t)
-	f.write(f.repo, "modules/base.ts", "import \"./thrown here.ts\";\nexport const x = 1;\n")
-	f.write(f.repo, "modules/thrown here.ts", "export const x = 1;\nfunction f(): number { return (null as any).y; }\nf();\n")
-	var problems []validate.Problem
-	if err := json.Unmarshal([]byte(f.expect(1, "--repo", f.repo, "validate", "--json")), &problems); err != nil {
-		t.Fatal(err)
-	}
-	if len(problems) != 1 || problems[0].File != "modules/thrown here.ts" || problems[0].Line != 2 {
-		t.Errorf("validate --json of a rig.ts that throws: %+v", problems)
+	for _, code := range []string{
+		"function f(): number { return (null as never).y; }\nf();\n",
+		"export const stamp = Date.now();\n",
+		"await Promise.resolve(); export const stamp = Date.now();\n",
+		"export const broken = ;\n",
+		"import './missing.ts';\n",
+		"await import('./missing.ts');\n",
+	} {
+		f := exampleRepo(t)
+		withoutTypeCheck(f)
+		f.write(f.repo, "modules/base.ts", "import \"./broken here.ts\";\nexport function base() {}\n")
+		f.write(f.repo, "modules/broken here.ts", "export const x = 1;\n"+code)
+		var problems []validate.Problem
+		if err := json.Unmarshal([]byte(f.expect(1, "--repo", f.repo, "validate", "--json")), &problems); err != nil {
+			t.Fatal(err)
+		}
+		if len(problems) != 1 || problems[0].File != "modules/broken here.ts" || problems[0].Line != 2 {
+			t.Errorf("validate --json for %q: %+v", code, problems)
+		}
 	}
 }
 
