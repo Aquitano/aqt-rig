@@ -75,6 +75,7 @@ func (r *run) generated(file generated.File) (failed bool) {
 	decide := generated.Apply
 	if r.opts.DryRun {
 		decide = generated.Plan
+		env.AfterRelease = r.afterRelease
 	}
 	for _, o := range decide(env, []generated.File{file}) {
 		level, text := describeFile(o, r.opts.DryRun, r.values)

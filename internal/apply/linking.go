@@ -132,7 +132,23 @@ func agentOf(plan skills.Plan, path string) string {
 
 // planLinks plans links, and the removal of recorded links the profile no longer asks for.
 func (r *run) planLinks(wants []links.Want, recorded []state.Link) []links.Entry {
-	return links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Recorded: recorded})
+	entries := links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Recorded: recorded})
+	for i, e := range entries {
+		restore, released := r.afterRelease[e.Path]
+		if !released || e.Action != links.InTheWay && e.Action != links.Create {
+			continue
+		}
+		found, err := restore.Inspect(r.env.Home)
+		if err != nil {
+			r.unsettled[e.Path] = true
+			continue
+		}
+		entries[i].Found, entries[i].Action = found, links.InTheWay
+		if found.Kind == links.Nothing {
+			entries[i].Action = links.Create
+		}
+	}
+	return entries
 }
 
 // skillWants are the skill links as they stand before the calls run, for the one question

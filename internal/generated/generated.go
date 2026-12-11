@@ -206,6 +206,8 @@ type Env struct {
 	Overwrite map[string]bool
 	// Recorded are the home folder paths of links apply made before.
 	Recorded map[string]bool
+	// Plan remembers what each released target would hold before it changes kind.
+	AfterRelease map[string]Restoration
 	// Replace are the targets where someone agreed to replace what is in the way, with what
 	// they saw there. Anything else found there later stays in the way.
 	Replace map[string]links.Entry
@@ -218,7 +220,11 @@ type Env struct {
 func Plan(env Env, files []File) []Outcome {
 	outcomes := make([]Outcome, 0, len(files))
 	for _, file := range files {
-		outcomes = append(outcomes, decideFile(env, file, false).Outcome)
+		d := decideFile(env, file, false)
+		if env.AfterRelease != nil && len(file.Parts) == 0 && d.Err == nil && (d.Changes || d.Restore != "") {
+			env.AfterRelease[config.ExpandHome(file.Target, env.Home)] = Restoration{Copy: d.Restore, content: d.after}
+		}
+		outcomes = append(outcomes, d.Outcome)
 	}
 	return outcomes
 }
@@ -226,6 +232,7 @@ func Plan(env Env, files []File) []Outcome {
 // Apply decides each file and makes it so: it writes the file, gives back what the plan no
 // longer declares, and saves the records around the write.
 func Apply(env Env, files []File) []Outcome {
+	env.AfterRelease = nil
 	outcomes := make([]Outcome, 0, len(files))
 	for _, file := range files {
 		outcomes = append(outcomes, decideFile(env, file, true).Outcome)
@@ -264,6 +271,7 @@ func gone(env Env, target string) bool {
 // decided is a file as the rule decided it, with what diff shows of it.
 type decided struct {
 	Outcome
+	after     []byte
 	rendering Rendering
 	format    doc.Format
 	tree      *doc.Value
@@ -286,6 +294,12 @@ func (d *decided) hides() bool { return d.marked || d.rendering.Secret }
 func decideFile(env Env, file File, write bool) decided {
 	if exposed := Render(env.Known, file).Exposed; len(exposed) > 0 {
 		return decided{Outcome: Outcome{File: file, State: BrokenRendering, Err: config.ExposedError(exposed)}}
+	}
+	if !write && len(env.AfterRelease) != 0 {
+		path := config.ExpandHome(file.Target, env.Home)
+		if restore, released := env.AfterRelease[path]; released {
+			return previewReleased(env, file, path, restore)
+		}
 	}
 	return decideTarget(env, file, write)
 }
@@ -326,6 +340,52 @@ func decideTarget(env Env, file File, write bool) decided {
 		out.Err = fmt.Errorf("%s: %w", file.Target, links.ErrInRepo)
 	}
 	return out
+}
+
+// A dry run may give back a moved copy, an earlier value from the records, or nothing.
+// The content stays private to the file decision, out of the report.
+type Restoration struct {
+	Copy    string
+	content []byte
+}
+
+func (r Restoration) Inspect(home string) (links.Found, error) {
+	if r.content != nil {
+		return links.Found{Kind: links.RealFile}, nil
+	}
+	if r.Copy == "" {
+		return links.Found{Kind: links.Nothing}, nil
+	}
+	if !links.InHome(r.Copy, home) || links.OnTheWay(r.Copy, home) != nil {
+		return links.Found{}, links.ErrWayChanged
+	}
+	info, err := os.Lstat(r.Copy)
+	switch {
+	case links.Missing(err):
+		return links.Found{Kind: links.Nothing}, nil
+	case err != nil:
+		return links.Found{}, err
+	case links.IsLink(info):
+		return links.Found{}, links.ErrWayChanged
+	case info.IsDir():
+		return links.Found{Kind: links.RealFolder}, nil
+	default:
+		return links.Found{Kind: links.RealFile}, nil
+	}
+}
+
+func previewReleased(env Env, file File, path string, restore Restoration) decided {
+	if err := links.Reach(path, env.Home, env.Repo); err != nil {
+		return decided{Outcome: Outcome{File: file, State: InTheWay, Err: err}}
+	}
+	found, err := restore.Inspect(env.Home)
+	if err != nil {
+		return decided{Outcome: Outcome{File: file, State: Unreadable, Err: err}}
+	}
+	if found.Kind == links.RealFolder {
+		return decided{Outcome: Outcome{File: file, State: InTheWay, Found: found}}
+	}
+	return decideAt(env, file, cmp.Or(restore.Copy, path), found, false)
 }
 
 // decideAt decides a file whose target is free, or replaced with consent, and writes it when
@@ -395,7 +455,9 @@ func (s source) open() (engine.Store[*doc.Value], *target, error) {
 func (d *decided) read(env Env, path string, found links.Found) (source, []engine.Address[*doc.Value], bool) {
 	src := source{env: env, path: path, found: found, seen: links.Entry{Path: path}.Looked(), paths: map[string]doc.Path{}}
 	var err error
-	if src.live, src.hasLive, err = readLive(env, path, found); err != nil {
+	if restored := env.AfterRelease[path].content; restored != nil {
+		src.live, src.hasLive = string(restored), true
+	} else if src.live, src.hasLive, err = readLive(env, path, found); err != nil {
 		d.State, d.Err = Unreadable, err
 		return src, nil, false
 	}
@@ -438,6 +500,9 @@ func (d *decided) plan(src source, addresses []engine.Address[*doc.Value], opts 
 	}
 	d.Changes = writes(d.decisions) && (!src.hasLive || content == nil || string(content) != src.live)
 	d.Removes = writes(d.decisions) && src.hasLive && content == nil
+	if src.env.AfterRelease != nil && d.rendering.None && d.Changes {
+		d.after = content
+	}
 	return true
 }
 
