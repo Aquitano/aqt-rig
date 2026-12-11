@@ -64,3 +64,4 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 - Comments are rare. Write one only where a careful reader would otherwise change the code wrongly.
 - Paths work on Windows, macOS and Linux. Tests run on all three in CI.
 - Commits follow Conventional Commits, one logical change each.
+- A release that breaks a repo, the JSON output or the report gets `docs/releases/<tag>.md`: what breaks and the steps to upgrade. The release workflow puts it above the changelog.

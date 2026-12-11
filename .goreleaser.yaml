@@ -29,6 +29,21 @@ checksum:
 changelog:
   use: github
   sort: asc
+  filters:
+    exclude:
+      - '^(test|ci)(\([^)]+\))?:'
+  groups:
+    - title: Breaking changes
+      regexp: '^\w+(\([^)]+\))?!:'
+      order: 0
+    - title: Features
+      regexp: '^feat(\([^)]+\))?:'
+      order: 1
+    - title: Fixes
+      regexp: '^fix(\([^)]+\))?:'
+      order: 2
+    - title: Other
+      order: 999
 
 release:
   github:
