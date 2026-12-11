@@ -11,7 +11,6 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
-	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -54,9 +53,7 @@ func (r *Report) CheckTypes(ctx context.Context, tools secrets.Tools) {
 // it. One about the project, with no place, is a problem of tsconfig.json.
 func diagnostics(repo, out string) config.Errors {
 	var list config.Errors
-	// tsc can report a physical path when the checkout was reached through a link.
 	legacy := filepath.Join(repo, ".rig", "lib")
-	physical := filepath.Join(links.Canonical(repo), ".rig", "lib")
 	readsLegacy := false
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\r\n")
@@ -70,7 +67,7 @@ func diagnostics(repo, out string) config.Errors {
 			continue
 		}
 		if filepath.IsAbs(line) {
-			readsLegacy = readsLegacy || links.Within(line, legacy) || links.Within(line, physical)
+			readsLegacy = readsLegacy || inLegacyLibrary(line, legacy)
 			continue
 		}
 		if last := len(list) - 1; last >= 0 && elaboration.MatchString(line) {
@@ -81,6 +78,22 @@ func diagnostics(repo, out string) config.Errors {
 		list = append(list, &config.Error{Path: secrets.TSConfig, Message: `TypeScript reads .rig/lib/ from an older aqt-rig. A fresh clone lacks those files. Remove the aqt-rig/* mapping, include .rig/aqt-rig.ts instead of .rig/**/*.ts and import the repo's copy from lib/`})
 	}
 	return list
+}
+
+// tsc can list a file through a different link to the checkout. A folder above the
+// checkout can also be named .rig/lib, so compare the directories themselves.
+func inLegacyLibrary(file, legacy string) bool {
+	for dir := filepath.Dir(file); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		if strings.EqualFold(filepath.Base(parent), ".rig") && strings.EqualFold(filepath.Base(dir), "lib") &&
+			config.SameFolder(dir, legacy) {
+			return true
+		}
+		dir = parent
+	}
 }
 
 // inRepo writes paths of the repo in a message of tsc relative to it.

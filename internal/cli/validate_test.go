@@ -361,17 +361,22 @@ func TestValidateRefusesTypesFromAnOldLibraryOnlyWhenTscReadsThem(t *testing.T) 
 	needTypeScript(t)
 	f := setup(t)
 	project := mustRead(t, filepath.Join("..", "..", "examples", "config-repo", "tsconfig.json"))
-	f.write(f.repo, "tsconfig.json", strings.Replace(project, `"paths": {`, `"explainFiles": true, "paths": { "aqt-rig/*": ["./.rig/lib/*"],`, 1))
 	f.write(f.repo, ".rig/lib/agents/index.ts", "export interface Adapter {}\n")
 	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "aqt-rig/agents";`)
-	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
-		t.Errorf("validate with stale types:\n%s", out)
+	checkStale := func(repo, library string) {
+		t.Helper()
+		f.write(f.repo, "tsconfig.json", strings.Replace(project, `"paths": {`, `"explainFiles": true, "paths": { "aqt-rig/*": ["`+library+`/*"],`, 1))
+		if out := f.expect(1, "--repo", repo, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
+			t.Errorf("validate %s with stale types from %s:\n%s", repo, library, out)
+		}
 	}
-	alias := filepath.Join(t.TempDir(), "checkout")
+	checkStale(f.repo, "./.rig/lib")
+	alias := filepath.Join(filepath.Dir(f.repo), "checkout")
 	if err := os.Symlink(f.repo, alias); err != nil {
 		t.Logf("cannot link the checkout: %v", err)
-	} else if out := f.expect(1, "--repo", alias, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
-		t.Errorf("validate through a folder link with stale types:\n%s", out)
+	} else {
+		checkStale(alias, "./.rig/lib")
+		checkStale(f.repo, "../checkout/.rig/lib")
 	}
 	f.write(f.repo, "lib/agents/index.ts", "export interface Adapter {}\n")
 	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "../lib/agents/index.ts";`)
