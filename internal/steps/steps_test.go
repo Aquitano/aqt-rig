@@ -198,6 +198,28 @@ func TestStepsRunInGitBashEvenWhenWSLComesFirst(t *testing.T) {
 	}
 }
 
+// PowerShell 7 that an earlier step installed is on the tool path, not on the PATH aqt-rig started with.
+func TestPwshStepsRunThePowerShellOnTheToolPath(t *testing.T) {
+	r, dir := runner(t)
+	bin := filepath.Join(r.Home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name, script := "pwsh", "#!/bin/sh\necho \"$@\" > ran\n"
+	if runtime.GOOS == "windows" {
+		name, script = "pwsh.cmd", "@echo %* > ran\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	step := steps.Step{Name: "module", Check: sh("false"), Run: steps.Action{Kind: config.Pwsh, Arg: "Install-PSResource"}}
+	result := run(r, step, false)
+	got, _ := os.ReadFile(filepath.Join(dir, "ran"))
+	if result.Outcome != steps.Installed || !strings.Contains(string(got), "Install-PSResource") {
+		t.Errorf("outcome %v (%v), the PowerShell in ~/.local/bin got %q", result.Outcome, result.Err, got)
+	}
+}
+
 func TestStepsSeeTheRepoAndTheToolPath(t *testing.T) {
 	r, dir := runner(t)
 	bin := filepath.Join(r.Home, ".local", "bin")
