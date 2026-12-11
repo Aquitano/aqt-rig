@@ -117,7 +117,13 @@ func TestFindNamesAProgramByItsAbsolutePath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bin", name), nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := command.Find("aqt-rig-test-tool", "bin", os.Getenv); !ok || !filepath.IsAbs(got) {
+	pathext := func(name string) string {
+		if name == "PATHEXT" {
+			return ".EXE"
+		}
+		return ""
+	}
+	if got, ok := command.Find("aqt-rig-test-tool", "bin", pathext); !ok || !filepath.IsAbs(got) {
 		t.Errorf("Find = %q, %v; want an absolute path", got, ok)
 	}
 	noPathext := func(string) string { return "" }

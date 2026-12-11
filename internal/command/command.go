@@ -185,6 +185,10 @@ func ToolDirs(home string, getenv func(string) string) []string {
 func Find(command, path string, getenv func(string) string) (string, bool) {
 	extensions := []string{""}
 	if runtime.GOOS == "windows" {
+		// Windows runs no file without an extension, so a bare pwsh must not hide a later pwsh.exe.
+		if filepath.Ext(command) == "" {
+			extensions = nil
+		}
 		pathext := getenv("PATHEXT")
 		if pathext == "" {
 			pathext = ".com;.exe;.bat;.cmd"
