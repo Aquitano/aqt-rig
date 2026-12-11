@@ -101,3 +101,27 @@ func TestADeadlineThatEndsAChildIsTheErrorEvenWhenItsProgramFailed(t *testing.T)
 		t.Errorf("a failed program whose child held its output past the deadline: %v", err)
 	}
 }
+
+// A step or a tool runs in another folder than aqt-rig, so a program found through a relative
+// folder of PATH is named by its absolute path.
+func TestFindNamesAProgramByItsAbsolutePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	name := "aqt-rig-test-tool"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", name), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := command.Find("aqt-rig-test-tool", "bin", os.Getenv); !ok || !filepath.IsAbs(got) {
+		t.Errorf("Find = %q, %v; want an absolute path", got, ok)
+	}
+	noPathext := func(string) string { return "" }
+	if _, ok := command.Find("aqt-rig-test-tool", "bin", noPathext); !ok {
+		t.Error("without PATHEXT, Find does not try the extensions Windows runs by default")
+	}
+}

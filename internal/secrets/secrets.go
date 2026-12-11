@@ -78,17 +78,6 @@ func (t Tools) toolPath() string {
 	return strings.Join(dirs, string(os.PathListSeparator))
 }
 
-// findIn is name in one folder of the tool path, made absolute, since the tools run in the repo
-// and a relative folder names one relative to where aqt-rig started.
-func (t Tools) findIn(dir, name string) (string, bool) {
-	tool, ok := command.Find(name, dir, t.Getenv)
-	if !ok {
-		return "", false
-	}
-	abs, err := filepath.Abs(tool)
-	return abs, err == nil
-}
-
 // find is the program to start for name, and whether it can run: the first on the tool path
 // that answers --version in the repo's folder, which a mise shim with no version there does not,
 // else aqt-rig's own copy. With neither, the first that failed is still returned, since what it
@@ -96,7 +85,7 @@ func (t Tools) findIn(dir, name string) (string, bool) {
 func (t Tools) find(ctx context.Context, name, path string) (string, bool) {
 	var failed string
 	for _, dir := range filepath.SplitList(path) {
-		tool, ok := t.findIn(dir, name)
+		tool, ok := command.Find(name, dir, t.Getenv)
 		if !ok {
 			continue
 		}
