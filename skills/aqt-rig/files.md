@@ -12,6 +12,8 @@ When apply says it keeps a key, an app or the owner set it to another value. Sho
 
 When apply keeps a file that someone edited, report the path and leave it alone. For Git config and `.npmrc`, the owner can inspect a single file with `aqt-rig diff --show-content <file>` in a private terminal. Never request that output. Git or npm may have written a credential there.
 
+For different Git identities by folder, `aqt-rig module add git` copies `gitIdentities` into `lib/git/index.ts`. After the default `m.gitconfig("~/.gitconfig", ...)` call, use `gitIdentities(m, { work: { under: "~/work", email: env.WORK_EMAIL } })`. A nested folder can override the work identity. This requires a generated `~/.gitconfig`.
+
 To move a repo off a linked `~/.gitconfig`, change `rig.ts` to the layout above. On a machine where the link replaced a real file, the next apply moves that file back and keeps it, since it is in the way of the file `m.gitconfig` writes, so git reads neither the shared file nor the machine's keys. Tell the owner to move the settings worth keeping into `rig.ts` or the shared file, both of which are in the repo, so a credential stays out of them and in a credential helper, then to answer yes to the question `aqt-rig apply` asks at a terminal, which keeps the old file to give back. Check with keys that hold no secret: `git config --show-origin --get user.name` names `~/.gitconfig`, and a key of the shared file, such as `init.defaultBranch`, names that file.
 
 ## Removing a line gives back

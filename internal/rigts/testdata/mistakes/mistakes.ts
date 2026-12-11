@@ -1,9 +1,10 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
-// copies the agents module into lib/agents as aqt-rig module add does, which points the imports below at it.
+// copies the library modules into lib/ with aqt-rig module add, which points the imports below at them.
 import { env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Module, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
+import { gitIdentities } from "aqt-rig/git";
 
 declare const any: Machine;
 declare const mac: Mac;
@@ -192,6 +193,16 @@ export function fine() {
   any.ini("~/.npmrc", { a: undefined, sec: { k: undefined } });
   any.json("~/.x.json", { a: undefined, b: { c: undefined } });
   any.toml("~/.x.toml", { a: undefined, t: { b: undefined } });
+}
+
+export function identities() {
+  gitIdentities(any, { work: { under: ["~/work", "~/old work"], email: env.GIT_EMAIL, name: any.user } });
+  // @ts-expect-error an identity needs a repository folder
+  gitIdentities(any, { work: { under: [], email: env.GIT_EMAIL } });
+  // @ts-expect-error Git matches a literal folder under the home directory
+  gitIdentities(any, { work: { under: env.EDITOR_PATH, email: env.GIT_EMAIL } });
+  // @ts-expect-error the email must be text
+  gitIdentities(any, { work: { under: "~/work", email: env.BASH_TIMEOUT_MS } });
 }
 
 export function agentOptions() {

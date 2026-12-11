@@ -54,8 +54,9 @@ func moduleCommand(sys *System, g *globals) *cobra.Command {
 func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:     "add <module>",
-		Short:   "Copy a module of aqt-rig's library, such as agents, into the repo and import it from there",
-		Example: "aqt-rig module add agents",
+		Short:   "Copy a TypeScript module into the repo and update any imports from aqt-rig/<module>",
+		Long:    "The agents module sets up coding agents with agents(). The git module chooses a Git identity by repository folder with gitIdentities(). Each copy belongs to the repo and can be edited there.",
+		Example: "aqt-rig module add agents\naqt-rig module add git",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			repo, _, err := g.repoPath(sys)
@@ -77,7 +78,7 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 			if len(done.Untouched) > 0 {
 				return fail(ExitAttention, errQuiet)
 			}
-			p.line(apply.Info, "add", "the repo imports "+args[0]+" from "+rigts.ModulesFolder+"/"+args[0]+" now, and "+rigts.ModulesManifest+" records the copy; commit them with the files above")
+			p.line(apply.Info, "add", "the import path from rig.ts is ./"+rigts.ModulesFolder+"/"+args[0]+"/index.ts. Commit the copy and "+rigts.ModulesManifest+" with any changed imports")
 			return nil
 		},
 	}
