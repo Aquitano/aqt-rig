@@ -126,8 +126,17 @@ func TestFindNamesAProgramByItsAbsolutePath(t *testing.T) {
 	if got, ok := command.Find("aqt-rig-test-tool", "bin", pathext); !ok || !filepath.IsAbs(got) {
 		t.Errorf("Find = %q, %v; want an absolute path", got, ok)
 	}
+	// A file nothing can run, without an extension on Windows and without the executable bit
+	// elsewhere, in an earlier folder.
+	if err := os.MkdirAll(filepath.Join(dir, "first"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "first", "aqt-rig-test-tool"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	noPathext := func(string) string { return "" }
-	if _, ok := command.Find("aqt-rig-test-tool", "bin", noPathext); !ok {
-		t.Error("without PATHEXT, Find does not try the extensions Windows runs by default")
+	path := "first" + string(os.PathListSeparator) + "bin"
+	if got, ok := command.Find("aqt-rig-test-tool", path, noPathext); !ok || filepath.Base(filepath.Dir(got)) != "bin" {
+		t.Errorf("without PATHEXT, Find = %q, %v; want the program in bin", got, ok)
 	}
 }
