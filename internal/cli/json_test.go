@@ -172,15 +172,16 @@ func TestDiffJSONHidesWhatTheTextHides(t *testing.T) {
 	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{"color": "always", "token": rigtest.Env("NPM_AUTH_TOKEN")}})
 	f.write(f.home, ".npmrc", "token=an-old-value\n")
 	f.write(f.home, ".app.json", `{"color": "never", "token": "an-old-value"}`+"\n")
-	f.write(f.home, ".gitconfig", "[user]\n  name = someone else\n")
+	f.write(f.home, ".gitconfig", "[http]\n  extraHeader = local-only\n")
 	out := f.expect(3, "--repo", f.repo, "diff", "--exit-code", "--json")
-	if strings.Contains(out, "s3cr3t-value") || strings.Contains(out, "an-old-value") {
+	if strings.Contains(out, "s3cr3t-value") || strings.Contains(out, "an-old-value") || strings.Contains(out, "local-only") {
 		t.Errorf("diff --json showed a sensitive value:\n%s", out)
 	}
 	var diff struct {
 		Result struct {
 			Files []struct {
 				Target, Difference, Diff string
+				Hidden                   bool
 				Leaves                   []struct {
 					Path        string
 					Want, Holds any
@@ -194,13 +195,9 @@ func TestDiffJSONHidesWhatTheTextHides(t *testing.T) {
 	}
 	for _, file := range diff.Result.Files {
 		switch file.Target {
-		case "~/.npmrc":
-			if file.Difference != "differs" || file.Diff != "" {
-				t.Errorf("~/.npmrc: %+v", file)
-			}
-		case "~/.gitconfig":
-			if !strings.Contains(file.Diff, "+  name = tester") {
-				t.Errorf("~/.gitconfig has no diff: %+v", file)
+		case "~/.npmrc", "~/.gitconfig":
+			if file.Difference != "differs" || !file.Hidden || file.Diff != "" {
+				t.Errorf("%s: %+v", file.Target, file)
 			}
 		case "~/.app.json":
 			want := []any{"color", "always", "never", false, "token", nil, nil, true}
