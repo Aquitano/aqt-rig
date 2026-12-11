@@ -352,6 +352,12 @@ func TestValidateRefusesTypesFromAnOldLibraryOnlyWhenTscReadsThem(t *testing.T) 
 	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
 		t.Errorf("validate with stale types:\n%s", out)
 	}
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(f.repo, alias); err != nil {
+		t.Logf("cannot link the checkout: %v", err)
+	} else if out := f.expect(1, "--repo", alias, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
+		t.Errorf("validate through a folder link with stale types:\n%s", out)
+	}
 	f.write(f.repo, "lib/agents/index.ts", "export interface Adapter {}\n")
 	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "../lib/agents/index.ts";`)
 	f.write(f.repo, "tsconfig.json", project)

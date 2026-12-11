@@ -65,9 +65,9 @@ func diagnostics(repo, out string) config.Errors {
 			list = append(list, &config.Error{Path: file, Line: number, Message: found[3] + ": " + inRepo(repo, found[4])})
 			continue
 		}
-		// Only tsc knows which files an extended tsconfig or a type-only import pulled in.
+		// tsc can report a physical path when the checkout was reached through a link.
 		if filepath.IsAbs(line) {
-			if file, err := filepath.Rel(repo, line); err == nil && strings.HasPrefix(filepath.ToSlash(file), ".rig/lib/") {
+			if dir, _, ok := strings.Cut(filepath.ToSlash(line), "/.rig/lib/"); ok && config.SameFolder(repo, dir+"/") {
 				legacy = true
 			}
 			continue
