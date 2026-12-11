@@ -217,6 +217,7 @@ func TestValidateJSONGivesTheFileAndLineOfABuildError(t *testing.T) {
 		"export const broken = ;\n",
 		"import './missing.ts';\n",
 		"await import('./missing.ts');\n",
+		"const file = './missing.ts'; await import(file);\n",
 	} {
 		f := exampleRepo(t)
 		withoutTypeCheck(f)
@@ -229,6 +230,20 @@ func TestValidateJSONGivesTheFileAndLineOfABuildError(t *testing.T) {
 		if len(problems) != 1 || problems[0].File != "modules/broken here.ts" || problems[0].Line != 2 {
 			t.Errorf("validate --json for %q: %+v", code, problems)
 		}
+	}
+}
+
+func TestValidateLocatesAMissingDependencyInsideADynamicImport(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "rig.ts", "await import('./base/module.ts');\n")
+	f.write(f.repo, "base/module.ts", "export const x = 1;\nimport './missing.ts';\n")
+	var problems []validate.Problem
+	if err := json.Unmarshal([]byte(f.expect(1, "--repo", f.repo, "validate", "--json")), &problems); err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || problems[0].File != "base/module.ts" || problems[0].Line != 2 {
+		t.Errorf("validate --json: %+v", problems)
 	}
 }
 

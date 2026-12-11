@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -122,8 +123,10 @@ func (g *graph) run() (json.RawMessage, error) {
 		}
 	})
 	vm.SetImportModuleDynamically(func(referrer any, specifier sobek.Value, capability any) {
+		// The frame that called import() is gone by the time its job runs.
+		_, line := g.sourcePosition(vm.CaptureCallStack(0, nil))
 		g.jobs = append(g.jobs, func() {
-			m, err := g.load(referrer, specifier.String())
+			m, err := g.loadAt(referrer, specifier.String(), line)
 			if err != nil {
 				rejected := g.jsError(err)
 				if object, ok := rejected.(*sobek.Object); ok {
@@ -262,13 +265,23 @@ func (g *graph) uncaught(err error) error {
 		return refusal
 	}
 	stack := exception.Stack()
-	return g.thrownAt(stack, g.said(exception, stack, err))
+	err = g.said(exception, stack, err)
+	if name, line := g.sourcePosition(stack); name != "" {
+		return locatedBuildError{err, &config.Error{Path: name, Line: line}}
+	}
+	return err
 }
 
 func (g *graph) refusal(rejected sobek.Value) error {
 	object, ok := rejected.(*sobek.Object)
 	if !ok {
 		return nil
+	}
+	// When linking a dynamic import, sobek rejects with the dependency's Go error directly.
+	switch object.ExportType() {
+	case reflect.TypeFor[locatedBuildError](), reflect.TypeFor[*config.Error]():
+		err, _ := object.Export().(error)
+		return err
 	}
 	return g.rejections[object]
 }
@@ -289,17 +302,13 @@ func (g *graph) said(exception *sobek.Exception, stack []sobek.StackFrame, err e
 	return errors.New(exception.Value().String())
 }
 
-// thrownAt is err at the innermost frame of stack in the repo's own code, as sites names it, or
-// err alone when no frame is.
-func (g *graph) thrownAt(stack []sobek.StackFrame, err error) error {
+func (g *graph) sourcePosition(stack []sobek.StackFrame) (string, int) {
 	for _, frame := range stack {
-		name := frame.SrcName()
-		if !g.own[name] {
-			continue
+		if name := frame.SrcName(); g.own[name] {
+			return name, frame.Position().Line
 		}
-		return locatedBuildError{err, &config.Error{Path: name, Line: frame.Position().Line}}
 	}
-	return err
+	return "", 0
 }
 
 // thrown is what an uncaught value says, with the stack of an error.
@@ -315,18 +324,29 @@ func thrown(value sobek.Value) string {
 // load parses the module specifier names, once per file, from the module referrer or from the
 // repo root.
 func (g *graph) load(referrer any, specifier string) (sobek.ModuleRecord, error) {
+	return g.loadAt(referrer, specifier, 0)
+}
+
+func (g *graph) loadAt(referrer any, specifier string, line int) (sobek.ModuleRecord, error) {
 	from := g.repo
 	if m, ok := referrer.(sobek.ModuleRecord); ok {
 		from = g.urls[m]
 	}
 	wanted, err := g.resolve(from, specifier)
 	if err != nil {
-		var problem *config.Error
-		if name := g.relative(from); g.own[name] && !errors.As(err, &problem) {
-			line := specifierLine(name, string(g.loaded[from]), specifier)
-			return nil, locatedBuildError{err, &config.Error{Path: name, Line: line}}
+		name := g.relative(from)
+		if !g.own[name] {
+			return nil, err
 		}
-		return nil, err
+		if line == 0 {
+			line = specifierLine(name, string(g.loaded[from]), specifier)
+		}
+		var problem *config.Error
+		if errors.As(err, &problem) {
+			problem.Line = line
+			return nil, err
+		}
+		return nil, locatedBuildError{err, &config.Error{Path: name, Line: line}}
 	}
 	if m, ok := g.records[wanted]; ok {
 		return m, nil
@@ -413,8 +433,7 @@ func (g *graph) resolve(from, specifier string) (string, error) {
 }
 
 // libraryImport is why rig.ts may not import aqt-rig/<module>: a module of the library is the
-// repo's own copy, which aqt-rig module add makes. It names the line of the import when it finds one, as a
-// problem validate reports there.
+// repo's own copy, which aqt-rig module add makes.
 func (g *graph) libraryImport(from, specifier, module string) error {
 	name := g.relative(from)
 	module, _, _ = strings.Cut(module, "/")
@@ -422,7 +441,7 @@ func (g *graph) libraryImport(from, specifier, module string) error {
 	if !slices.Contains(libModules(), module) {
 		message = fmt.Sprintf("imports %q, but aqt-rig serves only %q, and its library has no module %s; it has %s", specifier, helperName, module, strings.Join(libModules(), ", "))
 	}
-	return &config.Error{Path: name, Line: specifierLine(name, string(g.loaded[from]), specifier), Message: message}
+	return &config.Error{Path: name, Message: message}
 }
 
 // served says whether wanted, a file URL, is the helper's path in the repo, which aqt-rig serves.
