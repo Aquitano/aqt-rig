@@ -11,10 +11,14 @@ export interface BaseOptions {
 export function base(m: Machine, { bashTimeoutMs = 120_000 }: BaseOptions = {}) {
   m.link("~/.editorconfig", "base/editorconfig");
 
-  // The hand-written ~/.gitconfig includes this file, which aqt-rig writes whole for this machine.
-  m.link("~/.gitconfig", "base/gitconfig");
-  m.gitconfig("~/.config/git/machine.gitconfig", { user: { name: m.user, email: env.GIT_EMAIL } });
-  if (m.os === "windows") m.gitconfig("~/.config/git/machine.gitconfig", { core: { autocrlf: true } });
+  // aqt-rig writes ~/.gitconfig whole for this machine, so git config --global edits that file and
+  // never the repo. It includes the settings every machine shares, which stay hand-written.
+  m.link("~/.config/git/shared.gitconfig", "base/gitconfig");
+  m.gitconfig("~/.gitconfig", {
+    include: { path: "~/.config/git/shared.gitconfig" },
+    user: { name: m.user, email: env.GIT_EMAIL },
+  });
+  if (m.os === "windows") m.gitconfig("~/.gitconfig", { core: { autocrlf: true } });
 
   // aqt-rig writes ~/.npmrc whole from these keys.
   m.ini("~/.npmrc", { fund: false, "update-notifier": false });

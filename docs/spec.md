@@ -266,7 +266,7 @@ rig.ts imports only files of the repo, so a module shared between repos is a cop
 
 `m.json` and `m.toml` set single keys in a file that an app also writes, such as `~/.claude/settings.json`. aqt-rig owns the leaves the profile sets, and every other key of the file is the app's: never written, never reported. `apply` decides leaf by leaf (see The undo store), so on a machine where the file already exists the first apply adds the profile's keys and touches nothing else.
 
-`m.ini` and `m.gitconfig` write the whole file from the object, as `m.text` writes it from its content. The file is aqt-rig's in every respect, as a text file is: it is one address of the undo store, what was there before is in the way and asked about at a terminal, an edit of it is kept and reported, `diff` shows a text diff, `--overwrite` replaces it, and removing the last line gives back what was there before. To keep a hand-written git config, link it from the repo and include the file `m.gitconfig` writes with `[include] path = ...`; a key `git config --global` sets in the hand-written file then wins over the included one, as git reads them.
+`m.ini` and `m.gitconfig` write the whole file from the object, as `m.text` writes it from its content. The file is aqt-rig's in every respect, as a text file is: it is one address of the undo store, what was there before is in the way and asked about at a terminal, an edit of it is kept and reported, `diff` shows a text diff, `--overwrite` replaces it, and removing the last line gives back what was there before. To keep hand-written git settings, link them to another path, such as `~/.config/git/shared.gitconfig`, and include that file from the `~/.gitconfig` that `m.gitconfig` writes, with `include: { path: "~/.config/git/shared.gitconfig" }`. `git config --global` then writes into the written file, where apply keeps and reports the edit, and never into the repo. A linked `~/.gitconfig` would take what tools such as `gh auth setup-git` write there, a credential included, into the repo.
 
 What each format can hold. The types refuse what they can say, and the build refuses the rest, naming the line of the call:
 
@@ -296,7 +296,7 @@ A change made on one machine reaches the others without an edit of rig.ts when t
 
 ```ts
 // A linked file: the repo file is the file, and sync commits it when it changes.
-m.link("~/.gitconfig", "git/gitconfig", { sync: true });
+m.link("~/.config/starship.toml", "base/starship.toml", { sync: true });
 ```
 
 - `m.link` takes `{ sync }`, a boolean. No other call takes a third argument. A call without it is as before.

@@ -8,9 +8,11 @@ When apply says it keeps a key, an app or the owner set it to another value. Sho
 
 ## Files written whole
 
-`m.ini`, `m.gitconfig` and `m.text` write a whole file, which aqt-rig owns. An INI file holds keys and `[section]`s of keys. A git config file holds sections of variables, such as `{ user: { email: env.GIT_EMAIL } }`, and `{ gpg: { ssh: { allowedSignersFile: "..." } } }` for `[gpg "ssh"]`. Several calls on one target merge into one object. A hand-written `~/.gitconfig` is linked from the repo and includes the small file `m.gitconfig` writes.
+`m.ini`, `m.gitconfig` and `m.text` write a whole file, which aqt-rig owns. An INI file holds keys and `[section]`s of keys. A git config file holds sections of variables, such as `{ user: { email: env.GIT_EMAIL } }`, and `{ gpg: { ssh: { allowedSignersFile: "..." } } }` for `[gpg "ssh"]`. Several calls on one target merge into one object. Hand-written git settings go in a file linked to another path, such as `~/.config/git/shared.gitconfig`, which the `~/.gitconfig` that `m.gitconfig` writes includes with `include: { path: "~/.config/git/shared.gitconfig" }`. Never link `~/.gitconfig` itself: `git config --global` and tools such as `gh auth setup-git` would then write into the repo.
 
-When apply keeps such a file, someone edited it. Show the owner `aqt-rig diff <file>` and leave it.
+When apply keeps such a file, someone edited it. Show the owner `aqt-rig diff <file>` and leave it. For `~/.gitconfig`, say only that apply kept it and let the owner run `aqt-rig diff ~/.gitconfig` themselves, since a tool may have written a credential there.
+
+To move a repo off a linked `~/.gitconfig`, change `rig.ts` to the layout above. On a machine where the link replaced a real file, the next apply moves that file back and keeps it, since it is in the way of the file `m.gitconfig` writes, so git reads neither the shared file nor the machine's keys. Tell the owner to move the settings worth keeping into `rig.ts` or the shared file, both of which are in the repo, so a credential stays out of them and in a credential helper, then to answer yes to the question `aqt-rig apply` asks at a terminal, which keeps the old file to give back. Check with keys that hold no secret: `git config --show-origin --get user.name` names `~/.gitconfig`, and a key of the shared file, such as `init.defaultBranch`, names that file.
 
 ## Removing a line gives back
 

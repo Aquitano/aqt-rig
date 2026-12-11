@@ -154,7 +154,7 @@ interface Common<O extends OS> {
   toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
   /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
   ini(target: HomePath, doc: IniDoc): void;
-  /** Writes a whole git config file from these variables. aqt-rig owns the file, as with m.text; include it from a hand-written one. */
+  /** Writes a whole git config file, such as ~/.gitconfig, from these variables. aqt-rig owns the file, as with m.text. Keep hand-written settings in a file linked elsewhere and include it with include: { path }. */
   gitconfig(target: HomePath, doc: GitConfigDoc): void;
   /** Writes a whole file. For a format aqt-rig cannot write key by key. */
   text(target: HomePath, content: Val<string> | Secret<string>): void;
