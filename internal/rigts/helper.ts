@@ -299,14 +299,23 @@ export function fmt(strings: TemplateStringsArray, ...values: (Val<string | numb
 export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknown {
   const where = "fmt`...`";
   const parts: Encoded[] = [];
+  const append = (part: Encoded) => {
+    if (part === "") return;
+    const last = parts.at(-1);
+    if (typeof last === "string" && typeof part === "string") {
+      parts[parts.length - 1] = last + part;
+    } else {
+      parts.push(part);
+    }
+  };
   strings.forEach((text, i) => {
-    for (const part of splitMarks(text, where)) parts.push(part);
+    for (const part of splitMarks(text, where)) append(part);
     if (i < values.length) {
       const value = values[i];
       if (typeof value !== "string" && typeof value !== "number" && !refOf(value)) {
         fail(`${where} takes a string, a number or a value of the machine between its texts`);
       }
-      parts.push(encode(value, where));
+      append(encode(value, where));
     }
   });
   return makeRef(where, { fmt: parts });

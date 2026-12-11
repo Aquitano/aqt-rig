@@ -259,6 +259,42 @@ func TestProfilesListsTheProfilesAndTheDefaults(t *testing.T) {
 	}
 }
 
+func TestPlanDistinguishesALinkSourceFromItsSyncOption(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
+export default rig({ profiles: {
+  plain: profile("linux", (m) => m.link("~/.rules", "rules, sync: true")),
+  synced: profile("linux", (m) => m.link("~/.rules", "rules", { sync: true })),
+} });
+`)
+	var out struct{ Result config.PlanComparison }
+	if err := json.Unmarshal([]byte(f.expect(3, "--repo", f.repo, "plan", "synced", "--from", "plain", "--exit-code", "--json")), &out); err != nil {
+		t.Fatal(err)
+	}
+	changes := out.Result.Changes
+	want := config.CallChange{Change: config.CallChanged, Was: `link ~/.rules to "rules, sync: true"`, Call: "link ~/.rules to rules, sync: true"}
+	if len(changes) != 1 || changes[0] != want {
+		t.Errorf("plan --from changes: %+v", changes)
+	}
+}
+
+func TestPlanComparesTheTextAndReferencesOfATemplate(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "rig.ts", "import { fmt, profile, rig } from 'aqt-rig';\n"+
+		"export default rig({ profiles: {\n"+
+		"  normal: profile('linux', (m) => m.text('~/.greeting', `hi ${m.user}`)),\n"+
+		"  formatted: profile('linux', (m) => m.text('~/.greeting', fmt`hi ${m.user}`)),\n"+
+		"  literal: profile('linux', (m) => m.text('~/.greeting', fmt`hi \\${m.user}`)),\n"+
+		"} });\n")
+	f.expect(0, "--repo", f.repo, "plan", "formatted", "--from", "normal", "--exit-code")
+	out := f.expect(3, "--repo", f.repo, "plan", "literal", "--from", "formatted", "--exit-code")
+	if !strings.Contains(out, "fmt`hi \\${m.user}`") || !strings.Contains(out, "fmt`hi ${m.user}`") {
+		t.Errorf("plan did not distinguish a literal from a reference:\n%s", out)
+	}
+}
+
 func TestPlanShowsAndComparesProfilesWithoutApplyingEither(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

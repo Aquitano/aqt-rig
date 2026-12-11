@@ -172,9 +172,20 @@ func (c Call) What() string {
 	case StepCall:
 		return "step " + c.Name
 	case CleanCall:
-		return "clean " + strings.Join(c.Folders, ", ")
+		folders := make([]string, len(c.Folders))
+		for i, folder := range c.Folders {
+			folders[i] = planPath(folder)
+		}
+		return "clean " + strings.Join(folders, ", ")
 	}
 	return c.ID
+}
+
+func planPath(path string) string {
+	if strings.ContainsAny(path, ",\"\r\n\t") {
+		return strconv.Quote(path)
+	}
+	return path
 }
 
 // Refs lists the values of the machine the call names, in its conditions as well.

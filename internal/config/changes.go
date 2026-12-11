@@ -87,7 +87,7 @@ func compareCalls(before, after []PlannedCall) []CallChange {
 		i := from[j]
 		if i < 0 {
 			changes = append(changes, CallChange{Change: CallAdded, Call: after[j].Call})
-		} else if before[i].Call != after[j].Call {
+		} else if before[i].args != after[j].args {
 			changes = append(changes, CallChange{Change: CallChanged, Call: after[j].Call, Was: before[i].Call})
 		}
 	}
@@ -136,7 +136,7 @@ func pairCalls(before, after []PlannedCall) (to, from []int) {
 			}
 		}
 	}
-	match(func(c PlannedCall) string { return c.Call })
+	match(func(c PlannedCall) string { return c.args })
 	match(func(c PlannedCall) string { return c.keys })
 	match(func(PlannedCall) string { return "" })
 	return to, from
@@ -223,6 +223,7 @@ type PlannedCall struct {
 	When    []string   `json:"when,omitempty"`
 	what    string
 	keys    string
+	args    string
 }
 
 func describeCall(c Call) PlannedCall {
@@ -230,7 +231,7 @@ func describeCall(c Call) PlannedCall {
 	switch c.Kind {
 	case LinkCall:
 		call.Kind, call.Target, call.Source, call.Sync = PlannedLink, c.Target, c.Source, c.Sync
-		call.Call = call.what + " to " + c.Source
+		call.Call = call.what + " to " + planPath(c.Source)
 		if c.Sync {
 			call.Call += ", sync: true"
 		}
@@ -303,7 +304,15 @@ func describePlans(b Built) (map[string]ProfilePlan, error) {
 func (p Profile) describe(name string) (ProfilePlan, error) {
 	calls := make([]PlannedCall, 0, len(p.Calls)+len(p.skillCalls))
 	for _, c := range p.Calls {
-		calls = append(calls, describeCall(c))
+		call := describeCall(c)
+		// A clean call's ID includes its position, which the move check handles separately.
+		c.ID, c.At, c.Via = "", "", nil
+		args, err := json.Marshal(c)
+		if err != nil {
+			return ProfilePlan{}, fmt.Errorf("profile %s: %s: %w", name, call.what, err)
+		}
+		call.args = string(args)
+		calls = append(calls, call)
 	}
 	for _, s := range p.skillCalls {
 		what := "skills " + s.Dir
@@ -314,7 +323,10 @@ func (p Profile) describe(name string) (ProfilePlan, error) {
 		if err != nil {
 			return ProfilePlan{}, fmt.Errorf("profile %s: %s: %w", name, what, err)
 		}
-		calls = append(calls, PlannedCall{ID: "skills:" + s.Dir, Kind: PlannedSkills, At: s.At, Target: s.Dir, Call: what + ": " + string(options), what: what})
+		calls = append(calls, PlannedCall{
+			ID: "skills:" + s.Dir, Kind: PlannedSkills, At: s.At, Target: s.Dir,
+			Call: what + ": " + string(options), what: what, args: string(options),
+		})
 	}
 	return ProfilePlan{Profile: name, OS: p.OS, Calls: calls}, nil
 }

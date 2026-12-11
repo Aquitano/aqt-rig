@@ -540,28 +540,28 @@ func textSource(parts []any) string {
 	return out.String() + "`"
 }
 
-// textDoc is what fmt makes of the parts: a text before and after each value, empty or not.
+// textDoc is what fmt makes of the parts, with adjacent text joined.
 func textDoc(parts []any) any {
 	if len(parts) == 1 {
 		return encode(parts[0])
 	}
 	encoded := []any{}
-	textNext := true
-	for _, part := range parts {
-		ref, isRef := part.(Ref)
-		switch {
-		case !isRef:
-			encoded = append(encoded, part)
-		case textNext:
-			encoded = append(encoded, "", ref.encode())
-		default:
-			encoded = append(encoded, ref.encode())
+	var text strings.Builder
+	flush := func() {
+		if text.Len() > 0 {
+			encoded = append(encoded, text.String())
+			text.Reset()
 		}
-		textNext = isRef
 	}
-	if textNext {
-		encoded = append(encoded, "")
+	for _, part := range parts {
+		if s, ok := part.(string); ok {
+			text.WriteString(s)
+			continue
+		}
+		flush()
+		encoded = append(encoded, encode(part))
 	}
+	flush()
 	return ordered{{"$rig", ordered{{"fmt", encoded}}}}
 }
 
