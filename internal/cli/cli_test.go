@@ -298,6 +298,28 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 	}
 }
 
+func TestMatchAppliesOnlyTheModuleForThisMachinesValue(t *testing.T) {
+	t.Parallel()
+	needVarlock(t)
+	f := setup(t)
+	f.write(f.repo, ".env.schema", "# @sensitive=false @type=enum(light, dark)\nTHEME=light\n")
+	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
+export function base(m: Machine) {
+  m.match(env.THEME, {
+    light: (m) => m.text("~/.theme", "day"),
+    dark: (m) => m.text("~/.theme", "night"),
+  });
+}
+`)
+	for _, theme := range []struct{ value, want string }{{"dark", "night"}, {"light", "day"}} {
+		f.write(f.repo, ".env.local", "THEME="+theme.value+"\n")
+		f.expect(0, "--repo", f.repo, "apply")
+		if got := mustRead(t, filepath.Join(f.home, ".theme")); got != theme.want {
+			t.Errorf("THEME=%s gave %q, want %q", theme.value, got, theme.want)
+		}
+	}
+}
+
 func TestADryRunNamesTheScriptAndTheInstallerAStepWouldRun(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

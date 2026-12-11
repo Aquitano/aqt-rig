@@ -162,6 +162,8 @@ interface Common<O extends OS> {
   step(name: string, step: Step<O>): void;
   /** Makes the calls of `body` hold only on a machine where `condition` does. Decided at apply. */
   when(condition: Condition, body: () => void): void;
+  /** Declare a module for each possible value of a public string, such as m.arch. Only the matching case applies. */
+  match<T extends string>(value: Var<T>, cases: Readonly<Record<NoInfer<T>, (m: this) => void>>): void;
 }
 
 export interface Linux extends Common<"linux"> {
@@ -173,6 +175,9 @@ export interface Windows extends Common<"windows"> {}
 
 /** The machine a module sets up. Take Mac, Windows or Linux instead to use what only that OS has. */
 export type Machine = Linux | Mac | Windows;
+
+/** A function shared by profiles. Use Module<"linux"> for one that needs m.wsl. */
+export type Module<O extends OS = OS> = (m: Extract<Machine, { readonly os: O }>) => void;
 
 declare const profileBrand: unique symbol;
 
@@ -535,6 +540,17 @@ function machine(recorder: Recorder): Machine {
         recorder.conditions.pop();
       }
     },
+    match(value: unknown, cases: unknown) {
+      const ref = refOf(value);
+      if (!ref) fail("m.match() takes a public string reference such as m.arch");
+      if (!cases || typeof cases !== "object" || Array.isArray(cases)) fail("m.match() takes an object of cases");
+      const is = isCondition("m.match()", ref.encoded);
+      const entries: [string, unknown][] = Object.entries(cases);
+      for (const [key, body] of entries) {
+        if (typeof body !== "function") fail(`m.match(): the case for ${key} must be a function`);
+        m.when(is(text(key, "m.match()")), () => body(m));
+      }
+    },
   };
   // The build does not check types, and JavaScript drops an argument a function does not take.
   for (const [key, call] of Object.entries(m)) {
@@ -569,12 +585,12 @@ function notAsync(result: unknown, what: string) {
   }
 }
 
-/** Declares a profile: the OS it is for, and a function that sets up a machine of that OS by calling modules. */
-export function profile<O extends OS>(os: O, body: (m: Extract<Machine, { readonly os: O }>) => void): Profile<O> {
+/** Calls the modules in order on one machine of this OS. Pass a function such as (m) => base(m, options) to supply options. */
+export function profile<O extends OS>(os: O, ...modules: [Module<NoInfer<O>>, ...Module<NoInfer<O>>[]]): Profile<O> {
   if (os !== "linux" && os !== "mac" && os !== "windows") fail(`profile(): os: ${String(os)} is none of linux, mac, windows`);
-  if (typeof body !== "function") fail("profile() takes a function as its second argument");
+  if (!modules.length || modules.some((module) => typeof module !== "function")) fail("profile() takes an OS followed by one or more functions");
   const [at = ""] = sites();
-  return Object.freeze({ [PROFILE]: { os, body, at } }) as unknown as Profile<O>;
+  return Object.freeze({ [PROFILE]: { os, modules, at } }) as unknown as Profile<O>;
 }
 
 /** Declares the profiles, and the one each OS uses until aqt-rig init --profile picks another. */
@@ -595,11 +611,12 @@ export function rig<const P extends { readonly [name: string]: Profile<OS> }>(sp
     sites = engineSites;
     const profiles: { [name: string]: Encoded } = Object.create(null);
     for (const [name, declared] of Object.entries(spec.profiles ?? {})) {
-      const made = (declared as { [PROFILE]?: { os: OS; body: (m: Machine) => unknown; at: string } } | null)?.[PROFILE];
+      const made = (declared as { [PROFILE]?: { os: OS; modules: Module[]; at: string } } | null)?.[PROFILE];
       if (!made) fail(`profile ${name} is not a profile(os, (m) => { ... })`);
       const recorder: Recorder = { os: made.os, calls: [], skills: [], conditions: [], open: true };
       try {
-        notAsync(made.body(machine(recorder)), `profile ${name}`);
+        const m = machine(recorder);
+        for (const module of made.modules) notAsync(module(m), `profile ${name}`);
       } finally {
         recorder.open = false;
       }

@@ -173,23 +173,23 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.repo, "rig.yaml", string(rig)+"skills:\n  source: shared/skills\n")
-	entry, err := os.ReadFile(filepath.Join(f.repo, "rig.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.write(f.repo, "rig.ts", strings.Replace(string(entry), `      codingAgents(m);
-`, `      m.skills("~/.claude/skills", { exclude: "review" } as never);
-      m.skills("~/../etc/skills");
-      m.skills("~/.editorconfig");
-      m.skills("~/.agents/skills", { requires: { "pdf-tools": ["pdftotext"] } } as never);
-`, 1))
+	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
+import { base } from "./modules/base.ts";
+export default rig({ profiles: {
+  lin: profile("linux", base, (m) => {
+    m.skills("~/.claude/skills", { exclude: "review" } as never);
+    m.skills("~/../etc/skills");
+    m.skills("~/.editorconfig");
+    m.skills("~/.agents/skills", { requires: { "pdf-tools": ["pdftotext"] } } as never);
+  }),
+} });
+`)
 	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
-	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
-		"rig.ts:10: skills ~/.claude/skills: exclude: expected a list",
-		"rig.ts:11: skills ~/../etc/skills: is not in the home folder; write it as ~/...",
-		"rig.ts:12: skills ~/.editorconfig is also linked by profile lin; drop one of them",
-		"rig.ts:13: skills ~/.agents/skills: requires: pdf-tools: expected a single value",
+		"rig.ts:5: skills ~/.claude/skills: exclude: expected a list",
+		"rig.ts:6: skills ~/../etc/skills: is not in the home folder; write it as ~/...",
+		"rig.ts:7: skills ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:8: skills ~/.agents/skills: requires: pdf-tools: expected a single value",
 		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {

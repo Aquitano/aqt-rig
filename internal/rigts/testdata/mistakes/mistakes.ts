@@ -1,7 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the agents module into lib/agents as aqt-rig module add does, which points the imports below at it.
-import { env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Windows } from "aqt-rig";
+import { env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Module, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 
@@ -119,9 +119,30 @@ function macOnly(m: Mac) {
   m.link("~/.zshrc", "base/editorconfig");
 }
 
+const shared: Module = (m) => m.clean("~");
+const wsl: Module<"linux"> = (m) => m.when(m.wsl.is(true), () => m.clean("~/.config"));
+
+export function matching() {
+  lin.match(lin.arch, { amd64: wsl, arm64: (m) => m.when(m.wsl.is(true), () => shared(m)) });
+  any.match(env.GIT_SIGNING_FORMAT, { ssh: (m) => m.gitconfig("~/.gitconfig", { gpg: { format: "ssh" } }), openpgp: shared });
+  // @ts-expect-error a case for arm64 is missing
+  any.match(any.arch, { amd64: shared });
+  // @ts-expect-error extra cases cannot widen the options Varlock gives the value
+  any.match(env.GIT_SIGNING_FORMAT, { ssh: shared, openpgp: shared, x509: shared });
+  // @ts-expect-error a secret cannot decide which module applies
+  any.match(env.NPM_AUTH_TOKEN, { work: shared });
+  // @ts-expect-error a Windows case cannot call a Linux-only module
+  win.match(win.arch, { amd64: wsl, arm64: shared });
+}
+
 export const profiles = rig({
   profiles: {
+    lin: profile("linux", shared, wsl, (m) => m.wsl.is(false)),
     mac: profile("mac", (m) => macOnly(m)),
+    // @ts-expect-error a later module still has to accept a Mac
+    work: profile("mac", shared, wsl),
+    // @ts-expect-error a profile needs at least one module
+    empty: profile("linux"),
     // @ts-expect-error a Mac module in a Windows profile
     win: profile("windows", (m) => macOnly(m)),
     // @ts-expect-error bsd is no OS

@@ -174,8 +174,8 @@ func TestBuildRefuses(t *testing.T) {
 			"->base/one.ts", "two.ts",
 			"->base/two.ts", "one.ts",
 		}},
-		{name: "an async profile", want: "profile lin got an async function", extra: []string{
-			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
+		{name: "an async module in a profile", want: "profile lin got an async function", extra: []string{
+			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", () => {}, async (m) => { m.link(\"~/.a\", \"base/a\"); }) } });\n",
 		}},
 		{name: "a value of the machine as a key", want: "aqt-rig: ~/.k.json has a key that holds a value of the machine, which only apply knows; a key is text the build knows at rig.ts:3:", extra: []string{
 			"rig.ts", "import { env, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { [`${env.GIT_EMAIL}`]: 1 });\n}) } });\n",
