@@ -34,7 +34,7 @@ func (t Tools) HasTypeScript(ctx context.Context) bool {
 func (t Tools) typeScript(ctx context.Context) (string, error) {
 	want := "Version " + TypeScript.Version()
 	for _, dir := range filepath.SplitList(t.typeScriptPath()) {
-		if tool, ok := t.findIn(dir, "tsc"); ok && t.version(ctx, tool) == want {
+		if tool, ok := command.Find("tsc", dir, t.Getenv); ok && t.version(ctx, tool) == want {
 			return tool, nil
 		}
 	}
