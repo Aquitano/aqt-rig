@@ -58,11 +58,11 @@ function hub(t: TestContext, start = 100 * minute + 30_000) {
   return { time, store, app, get, post };
 }
 
-test("the fleet lists every open job, the 30 newest finished ones and counts for the rest", async (t) => {
+await test("the fleet lists every open job, the 30 newest finished ones and counts for the rest", async (t) => {
   const { time, store, get } = hub(t);
   store.issue("worker", "build");
   store.heartbeat("build", beat(commit, ["demo", "site"]));
-  const ended: string[] = [];
+  const ended: Array<string> = [];
   // Every job of a round is submitted in the same millisecond.
   for (let round = 0; round < 12; round++) {
     for (const project of ["demo", "demo", "site"]) {
@@ -96,7 +96,7 @@ test("the fleet lists every open job, the 30 newest finished ones and counts for
   assert.deepEqual(fleet.jobStats?.queued.slice(-4), [0, 0, 0, 1]);
 
   const pages = async (query: string) => {
-    const seen: Job[] = [];
+    const seen: Array<Job> = [];
     for (let cursor: string | null = "", requests = 0; cursor !== null; requests++) {
       assert.ok(requests < 5);
       const response = await get(`/api/jobs?${query}${cursor && `&cursor=${cursor}`}`);
@@ -123,9 +123,11 @@ test("the fleet lists every open job, the 30 newest finished ones and counts for
   assert.equal((await get("/api/jobs", submitter)).status, 200);
 });
 
-test("a held worker at the exact revision does not keep a job from another worker", (t) => {
+await test("a held worker at the exact revision does not keep a job from another worker", (t) => {
   const { store } = hub(t);
-  for (const id of ["exact", "stale"]) store.issue("worker", id);
+  for (const id of ["exact", "stale"]) {
+    store.issue("worker", id);
+  }
   store.heartbeat("exact", beat(commit));
   store.heartbeat("stale", beat(other));
   const first = store.submit(input());
@@ -142,7 +144,31 @@ test("a held worker at the exact revision does not keep a job from another worke
   assert.equal(store.getJob(pinned.id).state, "queued");
 });
 
-test("a repeated claim receives the same job until the worker acknowledges it", async (t) => {
+await test("a worker takes the earliest queued job that belongs to it, not the earliest in the queue", (t) => {
+  const { store } = hub(t);
+  for (const id of ["ahead", "behind"]) {
+    store.issue("worker", id);
+  }
+  const twice = [...beat(commit).offers, ...beat(other).offers];
+  store.heartbeat("ahead", beat(commit, ["demo"], { offers: twice }));
+  store.heartbeat("behind", beat(other));
+  const submit = (revision: string, pin?: string) => store.submit({ ...input(), commit: revision, pin }).id;
+  const theirs = submit(commit);
+  const pinned = submit(commit, "behind");
+  const mine = submit(other);
+  const unknown = submit("c".repeat(40));
+
+  assert.equal(store.claim("behind")?.id, pinned, "a pin outweighs the other worker's revision");
+  store.finish("behind", pinned, succeeded);
+  assert.equal(store.claim("behind")?.id, mine, "only the first of the other worker's two offers counts");
+  store.finish("behind", mine, succeeded);
+  assert.equal(store.claim("behind"), null, "no worker has the last revision, so the first idle one takes it");
+  assert.equal(store.claim("ahead")?.id, theirs);
+  store.heartbeat("ahead", beat(commit, ["demo"], { active: [theirs] }));
+  assert.equal(store.claim("behind")?.id, unknown);
+});
+
+await test("a repeated claim receives the same job until the worker acknowledges it", async (t) => {
   const { time, store, post } = hub(t);
   const worker = { authorization: `Bearer ${store.issue("worker", "build")}` };
   store.heartbeat("build", beat(commit, ["demo"], { slots: 4 }));
@@ -177,10 +203,10 @@ test("a repeated claim receives the same job until the worker acknowledges it", 
   assert.equal((await claim({ requestId: crypto.randomUUID() })).id, next.id);
 });
 
-test("a claim repeated after its job was cancelled delivers nothing and takes no other job", (t) => {
+await test("a claim repeated after its job was cancelled delivers nothing and takes no other job", (t) => {
   const { store } = hub(t);
   store.issue("worker", "build");
-  const alive = (active: string[] = []) => store.heartbeat("build", beat(commit, ["demo"], { slots: 4, active }));
+  const alive = (active: Array<string> = []) => store.heartbeat("build", beat(commit, ["demo"], { slots: 4, active }));
   alive();
   const unread = store.submit(input());
   const acknowledged = store.submit(input());
@@ -207,7 +233,7 @@ test("a claim repeated after its job was cancelled delivers nothing and takes no
   assert.equal(store.getJob(waiting.id).state, "queued");
 });
 
-test("an operator chooses a worker's badge without changing its identity", async (t) => {
+await test("an operator chooses a worker's badge without changing its identity", async (t) => {
   const { store, get, post } = hub(t);
   const registered = await post("/api/clients", { id: ".atlas", kind: "worker", badge: { icon: 3, color: 9 } });
   assert.equal(registered.status, 201);
@@ -229,7 +255,7 @@ test("an operator chooses a worker's badge without changing its identity", async
   assert.equal((await post("/api/badge", { id: ".atlas", badge: null }, worker)).status, 403);
 });
 
-test("the dashboard is served compressed to a browser that accepts gzip", async (t) => {
+await test("the dashboard is served compressed to a browser that accepts gzip", async (t) => {
   const { get } = hub(t);
   const proxy = { "X-Rig-Hub-Proxy": "example" };
   const plain = await get("/", proxy);
@@ -249,7 +275,7 @@ test("the dashboard is served compressed to a browser that accepts gzip", async 
   assert.equal((await get("/", { "Accept-Encoding": "gzip" })).status, 403);
 });
 
-test("a database from an earlier hub gains the new columns and keeps its jobs", async (t) => {
+await test("a database from an earlier hub gains the new columns, keeps its jobs and counts the finished ones", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "rig-fleet-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "hub.sqlite");
@@ -272,12 +298,19 @@ test("a database from an earlier hub gains the new columns and keeps its jobs", 
   old
     .prepare("INSERT INTO jobs(id, project, task, [commit], patch, bytes, created) VALUES(?,?,?,?,?,0,1)")
     .run(id, "demo", "check", commit, new Uint8Array());
+  old
+    .prepare("INSERT INTO jobs(id, project, task, [commit], state, bytes, created, finished) VALUES(?,?,?,?,?,0,1,2)")
+    .run(crypto.randomUUID(), "demo", "check", commit, "succeeded");
   old.close();
 
   const store = openStore(file);
   t.after(() => store.db.close());
   store.setBadge("build", { icon: 1, color: 2 });
   store.heartbeat("build", beat(commit));
+  assert.deepEqual(store.snapshot().jobStats.finishedByProject, [{ project: "demo", count: 1 }]);
   assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
   assert.deepEqual(store.snapshot().hosts[0].badge, { icon: 1, color: 2 });
+  store.heartbeat("build", beat(commit, ["demo"], { active: [id] }));
+  store.finish("build", id, succeeded);
+  assert.deepEqual(store.snapshot().jobStats.finishedByProject, [{ project: "demo", count: 1 }]);
 });
