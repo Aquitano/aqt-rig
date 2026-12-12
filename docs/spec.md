@@ -351,6 +351,13 @@ m.link("~/.config/starship.toml", "base/starship.toml", { sync: true });
 
 ### Steps
 
+`download({ url, sha256, target, executable })` is a native step action for one file. It takes an HTTPS URL, a SHA-256 of 64 hex digits, a file under `~/` and an optional boolean `executable` (default false). As a check it reads the local file only. A missing file fails the check. A wrong digest, a link, a target inside the repo or a missing execute bit on Unix stops the step. As a run it downloads at most 512 MiB over HTTPS, verifies the digest in a temporary file beside the target and installs it without replacing an existing file. Downloads never run the file. Use a distinct path for each version. The step owns no file record. Declare an explicit undo if you want to remove it.
+
+```ts
+const tool = download({ url, sha256, target: "~/.local/bin/example-1", executable: true });
+m.step("example", { check: tool, run: tool });
+```
+
 `m.step(name, { env, check, run, undo })` runs `run` when `check` fails. The build refuses a step with any other key, naming the line. A check is one of:
 
 | Check | Passes when |

@@ -338,7 +338,7 @@ func recordedCheck(check config.Action) *state.Command {
 	case config.OnPath, config.Exists, config.IsLink, config.Shell, config.Pwsh:
 		recorded := asRecorded(check)
 		return &recorded
-	case config.Unchanged, config.Script, config.Installer:
+	case config.Unchanged, config.Script, config.Installer, config.Download:
 	}
 	return nil
 }

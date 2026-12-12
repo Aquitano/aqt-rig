@@ -300,7 +300,7 @@ func (t Tools) install(ctx context.Context, client *http.Client, tool Tool, asse
 		return err
 	}
 	defer func() { _ = os.Remove(download.Name()) }()
-	err = fetch(ctx, client, asset, download)
+	err = Fetch(ctx, client, asset, download)
 	if closeErr := download.Close(); err == nil {
 		err = closeErr
 	}
@@ -364,7 +364,9 @@ func get(ctx context.Context, client *http.Client, raw string) (*http.Response, 
 	return resp, nil
 }
 
-func fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) error {
+// Fetch streams an HTTPS asset into staging. Only publish the file after the digest matches.
+// Tools pin exact sizes. A profile that pins only a digest can download up to 512 MiB.
+func Fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
 	resp, err := get(ctx, client, asset.URL)
@@ -373,11 +375,18 @@ func fetch(ctx context.Context, client *http.Client, asset Asset, to io.Writer) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	sum := sha256.New()
-	size, err := io.Copy(io.MultiWriter(to, sum), io.LimitReader(resp.Body, asset.Size+1))
+	limit := asset.Size
+	if limit == 0 {
+		limit = 512 << 20
+	}
+	size, err := io.Copy(io.MultiWriter(to, sum), io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return fmt.Errorf("download %s: %w", asset.URL, err)
 	}
-	if size != asset.Size {
+	if asset.Size == 0 && size > limit {
+		return fmt.Errorf("download of %s exceeds 512 MiB", asset.URL)
+	}
+	if asset.Size != 0 && size != asset.Size {
 		return fmt.Errorf("the download of %s has %d bytes, not the pinned %d", asset.URL, size, asset.Size)
 	}
 	if got := hex.EncodeToString(sum.Sum(nil)); got != asset.SHA256 {

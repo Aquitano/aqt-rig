@@ -369,6 +369,22 @@ export function installer(url: `https://${string}`): Command<"sh"> {
   return check({ installer: url }) as Command<"sh">;
 }
 
+/** As a check, verify the local file. As a run, install one file over HTTPS after checking its SHA-256. */
+export function download(file: {
+  readonly url: `https://${string}`;
+  readonly sha256: string;
+  readonly target: HomePath;
+  readonly executable?: boolean;
+}): Command<"sh"> {
+  const { url, sha256, target, executable = false } = file;
+  return check({ download: {
+    url: text(url, "download().url"),
+    sha256: text(sha256, "download().sha256").toLowerCase(),
+    target: homePath(target, "download().target"),
+    executable,
+  } }) as Command<"sh">;
+}
+
 const predicates = ["isLink", "exists", "onPath", "unchanged"] as const;
 
 function predicate<Arg extends string>(kind: typeof predicates[number]) {
