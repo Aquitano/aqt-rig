@@ -109,6 +109,8 @@ For rig reports, use these flags on the machine's next normal `aqt-rig init`. Th
 aqt-rig init --id macbook-pro --report-url https://hub.example.org/api/report --report-token-file worker.token
 ```
 
+If you re-enroll the same worker ID, Argus keeps its report history. Rig stores its own copy of the token. Include `--report-token-file worker.token` with the new file on your next `aqt-rig init`, even if the collector is already online. Check that the last accepted report advances.
+
 ### When a worker is online but its Rig report is missing
 
 A heartbeat tells Argus the worker is running. Rig reports are optional and arrive separately. Open **Machines** and select the worker to see its last heartbeat, its last accepted report and any later rejection.

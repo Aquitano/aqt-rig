@@ -41,17 +41,9 @@ function Step({
   );
 }
 
-function ReportHelp({ report, id, schema }: { report: ReportState; id: string; schema?: number }) {
+function ReportWarning({ report, id, schema }: { report: ReportState; id: string; schema?: number }) {
   switch (report.kind) {
     case "none":
-      return (
-        <>
-          <p>On a configured machine, pass these flags to the next rig initialization. The ID must stay {id}.</p>
-          <pre>
-            aqt-rig init --id {id} --report-url {location.origin}/api/report --report-token-file worker.token
-          </pre>
-        </>
-      );
     case "accepted":
       return null;
     case "stale":
@@ -210,7 +202,14 @@ function Issued({
             tone={report.kind === "accepted" ? "green" : reportTone[report.kind] || "muted"}
             state={reportLine(report, now)}
           >
-            <ReportHelp report={report} id={id} schema={real?.reportSchema} />
+            <ReportWarning report={report} id={id} schema={real?.reportSchema} />
+            <p>
+              Rig keeps its own copy of worker.token. To install or replace it, add these flags to your usual
+              init command. Reports from an earlier token stay visible.
+            </p>
+            <pre>
+              aqt-rig init --id {id} --report-url {location.origin}/api/report --report-token-file worker.token
+            </pre>
           </Step>
           <Step
             optional
