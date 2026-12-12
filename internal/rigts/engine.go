@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -438,8 +437,8 @@ func (g *graph) libraryImport(from, specifier, module string) error {
 	name := g.relative(from)
 	module, _, _ = strings.Cut(module, "/")
 	message := fmt.Sprintf("imports %q, but aqt-rig serves only %q; aqt-rig module add %s copies the module into %s and points the import at the copy", specifier, helperName, module, path.Join(ModulesFolder, module))
-	if !slices.Contains(libModules(), module) {
-		message = fmt.Sprintf("imports %q, but aqt-rig serves only %q, and its library has no module %s; it has %s", specifier, helperName, module, strings.Join(libModules(), ", "))
+	if _, ok := library[module]; !ok {
+		message = fmt.Sprintf("imports %q, but aqt-rig serves only %q, and its library has no module %s; it has %s", specifier, helperName, module, libNames())
 	}
 	return &config.Error{Path: name, Message: message}
 }
