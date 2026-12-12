@@ -152,7 +152,6 @@ func TestFirstRunCreatesThenStaysInStep(t *testing.T) {
 	}
 }
 
-// Scenario 11 of sim/sim.py.
 func TestGeneratedFiles(t *testing.T) {
 	dev, other := newMachine(t), newMachine(t)
 	dev.apply()
@@ -192,7 +191,6 @@ func TestGeneratedFiles(t *testing.T) {
 	}
 }
 
-// Scenario 25 of sim/sim.py.
 func TestBrokenLiveJSON(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
@@ -231,7 +229,6 @@ func TestALiveFileThatCannotBeReadIsKeptAndNotCalledBrokenJSON(t *testing.T) {
 	}
 }
 
-// Scenario 26 of sim/sim.py.
 func TestJSONTypes(t *testing.T) {
 	m := newMachine(t)
 	m.template("settings.json.template", `{"value": 1}`)

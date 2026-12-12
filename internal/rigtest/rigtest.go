@@ -173,15 +173,6 @@ func Files(c Config) (map[string][]byte, config.Built, error) {
 	return files, config.Built{Plan: plan, Files: slices.Sorted(maps.Keys(files))}, nil
 }
 
-// Plan is the plan rig.ts builds, as JSON.
-func Plan(c Config) ([]byte, error) {
-	b, err := newBuilder(c)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(b.result)
-}
-
 func file(dir string) string { return dir + "/" + config.EntryFile }
 
 var notIdentifier = regexp.MustCompile(`[^A-Za-z0-9_$]`)

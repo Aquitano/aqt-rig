@@ -5,11 +5,7 @@ import (
 	"testing"
 )
 
-// TestDecideEveryCombination decides every record, live value, wanted value and consent over a
-// few values and checks the rules of the spec that hold for each: a write
-// replaces a value nobody keeps only with the consent it needs, a yes loses nothing, before is
-// never replaced once aqt-rig changed something, waiting and never touched change nothing, a
-// second run writes nothing, and removing the line then gives back before.
+// Check consent, recovery and give-back for every combination of three sample values.
 func TestDecideEveryCombination(t *testing.T) {
 	t.Parallel()
 	const kind = fakeKind("file")
@@ -23,7 +19,7 @@ func TestDecideEveryCombination(t *testing.T) {
 			}
 		}
 	}
-	wants := []Want[string]{Release[string](), Wait[string]()}
+	wants := []Want[string]{Release[string]()}
 	for _, v := range values {
 		wants = append(wants, Declare(v))
 	}
@@ -62,9 +58,6 @@ func checkDecision(t *testing.T, kind fakeKind, record *Record[string], live str
 	if read != nil && read.Before != read.Base && after != nil && after.Before != read.Before {
 		t.Errorf("%s: before became %q", name, after.Before)
 	}
-	if want.state == waiting && (d.Writes || d.Claim != nil || d.Rebase || d.Drop) {
-		t.Errorf("%s: a waiting address changed: %+v", name, d)
-	}
 	if record == nil && want.Released() && (d.Writes || d.Claim != nil || !d.Outcome.Quiet()) {
 		t.Errorf("%s: an address never touched changed or was reported: %+v", name, d)
 	}
@@ -77,10 +70,11 @@ func checkDecision(t *testing.T, kind fakeKind, record *Record[string], live str
 	}
 	if value, ok := want.Declared(); ok && now == value && after != nil {
 		gave := Decide(kind, after, now, Release[string](), Consent{})
-		if back, _, err := applyDecision(after, now, gave); err != nil || back != nil {
+		back, given, err := applyDecision(after, now, gave)
+		if err != nil || back != nil {
 			t.Errorf("%s: removing the line then keeps the record: %v", name, err)
 		}
-		if _, given, _ := applyDecision(after, now, gave); given != after.Before {
+		if given != after.Before {
 			t.Errorf("%s: removing the line then leaves %q, want before %q", name, given, after.Before)
 		}
 	}
@@ -135,12 +129,8 @@ func showRecord(r *Record[string]) string {
 }
 
 func showWant(w Want[string]) string {
-	switch w.state {
-	case released:
-		return "released"
-	case waiting:
-		return "waiting"
-	case declared:
+	if value, ok := w.Declared(); ok {
+		return fmt.Sprintf("%q", value)
 	}
-	return fmt.Sprintf("%q", w.value)
+	return "released"
 }

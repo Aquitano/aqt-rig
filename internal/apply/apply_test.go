@@ -606,7 +606,6 @@ func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
 	}
 }
 
-// Scenario 24 of sim/sim.py.
 func TestDraftTemplate(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t).withSteps()
@@ -639,7 +638,6 @@ func TestDraftTemplate(t *testing.T) {
 	}
 }
 
-// Scenario 28 of sim/sim.py.
 func TestDraftConfig(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

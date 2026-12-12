@@ -9,6 +9,8 @@ Tools are pinned in `mise.toml`. Run them through mise so the versions match CI.
 ```sh
 mise run check   # lint, every test with AQT_RIG_TEST_NODE and AQT_RIG_TEST_TSC on, and go vet for Windows and macOS: what CI runs
 mise run test
+mise run sim     # run the numbered sync and apply scenarios without the test cache
+mise exec -- go test -count=1 -v -run "^Test_s11_" ./internal/sync   # one scenario
 mise run lint
 mise run fmt
 mise run release-check   # goreleaser check, then a snapshot build of every archive into dist/
@@ -46,15 +48,14 @@ internal/lock      one run at a time
 internal/validate  reading the whole config and listing every problem in it
 internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
-sim/sim.py         the Python model the sync and apply rules were proven on
-examples/config-repo  the example config repo that aqt-rig new writes out; config and cli tests load it
+examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 ```
 
 ## Rules
 
 - The design decides behaviour. When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
-- Every scenario in `sim/sim.py` has a Go test with the same name that runs against real git in a temporary folder.
+- Keep the `Test_sNN_<name>` names of the sync and apply scenarios so `mise run sim` runs them.
 - Errors are values. Wrap them with `%w` and the operation that failed. No panics outside tests.
 - A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it.
 - Commands write to the `io.Writer` they are given and return an exit code. Only `main` exits.

@@ -154,7 +154,7 @@ func claims[V any](held Records[V], decided []Decided[V]) (Records[V], bool) {
 		if d.Claim != nil {
 			records[d.Key], claimed = *d.Claim, true
 		}
-		if _, declared := d.Want.Declared(); declared && d.Writes {
+		if d.Want.declared && d.Writes {
 			record := records[d.Key]
 			record.Pending = &d.Write
 			records[d.Key] = record
@@ -193,14 +193,14 @@ func based[V any](kind Kind[V], records Records[V], decided []Decided[V]) bool {
 // each write so the next address sees the store as it will be.
 func decideAll[V any](store Store[V], addresses []Address[V], opts Options) []Decided[V] {
 	decided := make([]Decided[V], 0, len(addresses))
-	for _, first := range []bool{true, false} {
+	for _, declaring := range []bool{false, true} {
 		for _, a := range addresses {
-			if a.Want.Released() != first {
+			if a.Want.declared != declaring {
 				continue
 			}
 			live, blocked := store.Look(a.Key)
 			d := Decided[V]{Address: a, Live: live}
-			if _, declared := a.Want.Declared(); declared && blocked {
+			if declaring && blocked {
 				d.Blocked, d.Decision = true, Decision[V]{Outcome: InTheWay}
 				decided = append(decided, d)
 				continue

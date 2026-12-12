@@ -329,32 +329,40 @@ func TestARunCutOffWhileALinkReplacesARealFileConverges(t *testing.T) {
 // anything of the new kind is made, and no record of the old kind is left behind.
 func Test_s50_target_changes_kind(t *testing.T) {
 	t.Parallel()
-	text := func(m *machine) { m.declareX(nil, &rigtest.File{Target: "~/.x", Text: []any{"text\n"}}) }
-	json := func(m *machine) {
-		m.declareX(nil, &rigtest.File{Target: "~/.x", JSON: map[string]any{"key": "json"}})
+	type kind struct {
+		declare func(*machine)
+		matches func(*machine) bool
 	}
-	link := func(m *machine) { m.declareX(rigtest.Paths{{"~/.x", "x.conf"}}, nil) }
-	isText := func(m *machine) bool { return m.read(".x") == "text\n" && !m.isX() }
-	isJSON := func(m *machine) bool { return strings.Contains(m.read(".x"), `"json"`) && !m.isX() }
-	isLink := func(m *machine) bool { return m.isX() && m.read(".x") == "repo\n" }
-	for name, c := range map[string]struct {
-		from, to func(*machine)
-		is       func(*machine) bool
-	}{
-		"text to link": {text, link, isLink},
-		"link to text": {link, text, isText},
-		"text to json": {text, json, isJSON},
-		"json to text": {json, text, isText},
-		"link to json": {link, json, isJSON},
-		"json to link": {json, link, isLink},
+	text := kind{
+		func(m *machine) { m.declareX(nil, &rigtest.File{Target: "~/.x", Text: []any{"text\n"}}) },
+		func(m *machine) bool { return m.read(".x") == "text\n" && !m.isX() },
+	}
+	json := kind{
+		func(m *machine) { m.declareX(nil, &rigtest.File{Target: "~/.x", JSON: map[string]any{"key": "json"}}) },
+		func(m *machine) bool { return strings.Contains(m.read(".x"), `"json"`) && !m.isX() },
+	}
+	link := kind{
+		func(m *machine) { m.declareX(rigtest.Paths{{"~/.x", "x.conf"}}, nil) },
+		func(m *machine) bool { return m.isX() && m.read(".x") == "repo\n" },
+	}
+	for name, c := range map[string]struct{ from, to kind }{
+		"text to link": {text, link},
+		"link to text": {link, text},
+		"text to json": {text, json},
+		"json to text": {json, text},
+		"link to json": {link, json},
+		"json to link": {json, link},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := newMachine(t)
 			m.write("common/x.conf", "repo\n")
-			c.from(m)
+			c.from.declare(m)
 			m.apply(apply.Options{})
-			c.to(m)
+			if !c.from.matches(m) {
+				t.Fatalf("the first apply did not create the original target:\n%s", strings.Join(m.lines, "\n"))
+			}
+			c.to.declare(m)
 			m.apply(apply.Options{DryRun: true})
 			if !m.printed("~/.x: would be created") {
 				t.Errorf("a dry run should create the new target after releasing the old one:\n%s", strings.Join(m.lines, "\n"))
@@ -363,11 +371,18 @@ func Test_s50_target_changes_kind(t *testing.T) {
 				t.Errorf("a dry run names the give-back more than once:\n%s", strings.Join(m.lines, "\n"))
 			}
 			m.apply(apply.Options{})
-			if !c.is(m) {
+			if !c.to.matches(m) {
 				t.Fatalf("~/.x is %q, link %v\n%s", m.read(".x"), m.isX(), strings.Join(m.lines, "\n"))
 			}
+			if m.isX() {
+				if _, ok, err := state.Open(m.home).Records("~/.x"); err != nil {
+					t.Fatal(err)
+				} else if ok {
+					t.Error("the link still has the old file's records")
+				}
+			}
 			m.apply(apply.Options{})
-			if !c.is(m) || m.printed("gave back") || m.printed("in the way") {
+			if !c.to.matches(m) || m.printed("gave back") || m.printed("in the way") {
 				t.Fatalf("a second run changed ~/.x to %q, link %v\n%s", m.read(".x"), m.isX(), strings.Join(m.lines, "\n"))
 			}
 			m.declareX(nil, nil)

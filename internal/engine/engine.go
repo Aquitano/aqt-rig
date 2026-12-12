@@ -20,32 +20,21 @@ type Record[V any] struct {
 	Pending      *V
 }
 
-type wanting uint8
-
-const (
-	released wanting = iota
-	declared
-	waiting
-)
-
-// Want is what the plan wants at an address: a value, nothing any more, or what it cannot decide yet.
+// The zero Want releases the address. Declare can still request the zero value of V.
 type Want[V any] struct {
-	state wanting
-	value V
+	value    V
+	declared bool
 }
 
-func Declare[V any](value V) Want[V] { return Want[V]{state: declared, value: value} }
+func Declare[V any](value V) Want[V] { return Want[V]{value: value, declared: true} }
 
 // Release is an address the plan no longer declares.
-func Release[V any]() Want[V] { return Want[V]{state: released} }
-
-// Wait is a declared address whose value or m.when cannot be decided here.
-func Wait[V any]() Want[V] { return Want[V]{state: waiting} }
+func Release[V any]() Want[V] { return Want[V]{} }
 
 // Declared is the wanted value, and whether the plan declares one.
-func (w Want[V]) Declared() (V, bool) { return w.value, w.state == declared }
+func (w Want[V]) Declared() (V, bool) { return w.value, w.declared }
 
-func (w Want[V]) Released() bool { return w.state == released }
+func (w Want[V]) Released() bool { return !w.declared }
 
 // Consent is what the owner agreed to for one address. Yes answers the one question and only
 // ever replaces a value that becomes before. Overwrite names the store and may replace a value
@@ -68,7 +57,6 @@ const (
 	ChangedOutside
 	Conflict
 	ChangedSince
-	Waiting
 	Failed
 	Raced
 )
@@ -93,8 +81,6 @@ func (o Outcome) String() string {
 		return "kept, changed outside aqt-rig and in the config"
 	case ChangedSince:
 		return "kept, changed since aqt-rig wrote it"
-	case Waiting:
-		return "waiting for a value"
 	case Failed:
 		return "not applied, the store could not be written"
 	case Raced:
@@ -108,7 +94,7 @@ func (o Outcome) Quiet() bool {
 	switch o {
 	case Settled:
 		return true
-	case Wrote, FoundAsDeclared, GaveBack, Released, InTheWay, ChangedOutside, Conflict, ChangedSince, Waiting, Failed, Raced:
+	case Wrote, FoundAsDeclared, GaveBack, Released, InTheWay, ChangedOutside, Conflict, ChangedSince, Failed, Raced:
 	}
 	return false
 }
@@ -118,7 +104,7 @@ func (o Outcome) Kept() bool {
 	switch o {
 	case InTheWay, ChangedOutside, Conflict:
 		return true
-	case Wrote, FoundAsDeclared, Settled, GaveBack, Released, ChangedSince, Waiting, Failed, Raced:
+	case Wrote, FoundAsDeclared, Settled, GaveBack, Released, ChangedSince, Failed, Raced:
 	}
 	return false
 }
@@ -140,12 +126,8 @@ type Decision[V any] struct {
 // holds, what the plan wants and what the owner agreed to.
 func Decide[V any](kind Kind[V], record *Record[V], live V, want Want[V], consent Consent) Decision[V] {
 	record = settle(kind, record, live)
-	switch want.state {
-	case waiting:
-		return Decision[V]{Outcome: Waiting}
-	case declared:
-		return declare(kind, record, live, want.value, consent)
-	case released:
+	if value, ok := want.Declared(); ok {
+		return declare(kind, record, live, value, consent)
 	}
 	return release(kind, record, live)
 }

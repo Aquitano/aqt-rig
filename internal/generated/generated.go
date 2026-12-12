@@ -599,7 +599,7 @@ func (d *decided) moveBack(env Env, path string, write bool) {
 func (d *decided) writesSecret() bool {
 	_, keyWise := d.Format.KeyWise()
 	return slices.ContainsFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool {
-		if _, declared := x.Want.Declared(); !declared || !x.Writes {
+		if x.Want.Released() || !x.Writes {
 			return false
 		}
 		return !keyWise && d.rendering.Secret || d.fromSecret(d.meta[x.Key].path)

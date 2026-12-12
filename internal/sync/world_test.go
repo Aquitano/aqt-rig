@@ -26,9 +26,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
-// The scenarios of sim/sim.py, on real git: three machines with their own home folder and
-// checkout, and one bare remote, all in a temporary folder.
-
 const (
 	quiet    = 10 * time.Minute
 	skills   = "common/agents/skills"
@@ -44,6 +41,7 @@ const (
 	gitconfig = "[user]\n  name = me\n"
 )
 
+// Each machine has its own home folder and checkout. They share a bare Git remote.
 type world struct {
 	t      *testing.T
 	base   string
