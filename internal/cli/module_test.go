@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -146,6 +147,86 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	}
 	if code := f.run("--repo", f.repo, "module", "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json does not list it; move it away and add again") {
 		t.Errorf("add over a copy the manifest does not list: exit %d, stderr:\n%s", code, f.err.String())
+	}
+}
+
+func TestArgusAddsPinnedStepsOnlyToParticipatingProfiles(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "rig.ts", `import { profile, rig, type Machine } from "aqt-rig";
+import { argus, type WorkerRelease } from "aqt-rig/argus";
+const asset = { url: "https://example.test/worker", sha256: "ab".repeat(32) } as const;
+const release: WorkerRelease = {
+  linux_amd64: asset, linux_arm64: asset, mac_amd64: asset, mac_arm64: asset,
+  windows_amd64: asset, windows_arm64: asset,
+};
+const host = (m: Machine) => argus(m, { url: "https://hub.example", release });
+export default rig({ profiles: {
+  lin: profile("linux", host), mac: profile("mac", host), win: profile("windows", host),
+  bundled: profile("linux", (m) => argus(m, { url: "https://hub.example" })),
+  local: profile("linux", (m) => argus(m, { url: "https://hub.example", release: "path" })),
+  plain: profile("linux", () => {}),
+} });
+`)
+	f.expect(0, "--repo", f.repo, "module", "add", "argus")
+	bundled := f.expect(0, "--repo", f.repo, "plan", "bundled")
+	if os.Getenv("AQT_RIG_TEST_WORKER_PINS") != "" && !strings.Contains(bundled, "releases/download/v0.0.0/argus-worker-linux_amd64") {
+		t.Fatalf("release build did not embed its worker URLs:\n%s", bundled)
+	}
+	for profile, verify := range map[string]string{"lin": "sha256sum", "mac": "shasum -a 256", "win": "Get-FileHash"} {
+		out := f.expect(0, "--repo", f.repo, "plan", profile)
+		for _, want := range []string{"~/.config/aqt-rig/report.token", "argus-download-amd64", "argus-download-arm64", "https://example.test/worker", verify, "service uninstall"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s plan missing %s:\n%s", profile, want, out)
+			}
+		}
+	}
+	if out := f.expect(0, "--repo", f.repo, "plan", "local"); strings.Contains(out, "argus-download") || !strings.Contains(out, "argus-service") {
+		t.Errorf("worker on PATH:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "plan", "plain"); strings.Contains(out, "argus") {
+		t.Errorf("unexpected worker:\n%s", out)
+	}
+}
+
+func TestArgusAppliesOnceAndUndoesItsServiceAfterTheConfigIsReleased(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the cached worker here is a POSIX shell script")
+	}
+	f := setup(t)
+	f.expect(0, "--repo", f.repo, "module", "add", "argus")
+	const worker = `#!/bin/sh
+set -eu
+test "$1" = --managed && test "$2" = --config && test "$4" = service || exit 1
+case "$5" in
+  status) test -f "$HOME/active" ;;
+  install) test -f "$3" && echo installed >> "$HOME/active" ;;
+  uninstall) echo stopped >> "$HOME/active" ;;
+esac
+`
+	sum := sha256.Sum256([]byte(worker))
+	digest := hex.EncodeToString(sum[:])
+	path := filepath.Join(".local", "share", "argus", "workers", digest, "argus-worker")
+	f.write(f.home, path, worker)
+	if err := os.Chmod(filepath.Join(f.home, path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entry := `import { profile, rig } from "aqt-rig";
+import { argus } from "./lib/argus/index.ts";
+const asset = { url: "https://example.test/worker", sha256: "SHA" } as const;
+const release = { linux_amd64: asset, linux_arm64: asset, mac_amd64: asset, mac_arm64: asset, windows_amd64: asset, windows_arm64: asset };
+export default rig({ profiles: { main: profile("OS", (m) => {
+  argus(m, { url: "https://hub.example", release });
+}) }, default: { OS: "main" } });`
+	entry = strings.NewReplacer("SHA", digest, "OS", string(f.config.Profiles["main"].OS)).Replace(entry)
+	f.write(f.repo, "rig.ts", entry)
+	f.expect(0, "--repo", f.repo, "apply")
+	f.expect(0, "--repo", f.repo, "apply")
+	f.write(f.repo, "rig.ts", strings.Replace(entry, "argus(m, { url: \"https://hub.example\", release });", "", 1))
+	f.expect(0, "--repo", f.repo, "apply")
+	if got := mustRead(t, filepath.Join(f.home, "active")); got != "installed\nstopped\n" {
+		t.Fatalf("worker calls: %q", got)
 	}
 }
 

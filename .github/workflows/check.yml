@@ -98,6 +98,11 @@ jobs:
             ~/.cache/go-build
           key: release-go-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: release-go-
+      - name: Package the standalone Hub and cross-compile the worker
+        run: |
+          bash scripts/argus-release.sh v0.0.0 "$RUNNER_TEMP/argus"
+          (cd "$RUNNER_TEMP/argus" && sha256sum -c argus-checksums.txt)
+          AQT_RIG_TEST_WORKER_PINS=1 go test ./internal/cli -run '^TestArgusAddsPinnedStepsOnlyToParticipatingProfiles$'
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.3

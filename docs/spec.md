@@ -366,9 +366,10 @@ m.step("example", { check: tool, run: tool });
 | `exists(path)` | `path` in the home folder exists |
 | `onPath(command)` | `command` is on the extended tool path |
 | `unchanged(path)` | the file or folder `path` of the repo holds what it held when the step last succeeded |
-| a command | the command exits 0 |
+| `download(spec)` | the target is a regular file with the requested digest and, where requested, the execute bit |
+| a shell command | the command exits 0 |
 
-A command is one of `` shell`...` ``, which runs with bash, `` pwsh`...` ``, which only a Windows profile's steps take, `script(path)`, a script of the repo run with bash from the repo root, and `installer(url)`, an `https://` URL whose download runs with bash. The bash is the first on `PATH`, and on Windows Git for Windows' `bash.exe` beside `git` before that, since the first bash on a Windows `PATH` is usually the WSL launcher. A machine without bash fails each such step with `bash is required to run install steps`. A `pwsh` command runs with the first `pwsh` on the extended tool path, or `powershell` where there is none, so PowerShell 7 that an earlier step installed runs the steps after it in the same apply. The text of a `shell` or `pwsh` command is passed as the owner wrote it, byte for byte, so `grep '\.json$'` keeps its backslash, except for the two escapes TypeScript needs inside a template: `\${` reaches the shell as `${` and `` \` `` as a backtick. So `\${NAME}` is expanded by bash, and a PowerShell backtick is written `` \` ``. A string or a number of rig.ts may stand in it as `${...}`, since the build knows it and it becomes text of the command. A value of the machine may not: one there, also inside a string, fails the build on the line of the command and says to name it in `env`.
+A command is one of `download(spec)`, `` shell`...` ``, which runs with bash, `` pwsh`...` ``, which only a Windows profile's steps take, `script(path)`, a script of the repo run with bash from the repo root, and `installer(url)`, an `https://` URL whose download runs with bash. The bash is the first on `PATH`, and on Windows Git for Windows' `bash.exe` beside `git` before that, since the first bash on a Windows `PATH` is usually the WSL launcher. A machine without bash fails each such step with `bash is required to run install steps`. A `pwsh` command runs with the first `pwsh` on the extended tool path, or `powershell` where there is none, so PowerShell 7 that an earlier step installed runs the steps after it in the same apply. The text of a `shell` or `pwsh` command is passed as the owner wrote it, byte for byte, so `grep '\.json$'` keeps its backslash, except for the two escapes TypeScript needs inside a template: `\${` reaches the shell as `${` and `` \` `` as a backtick. So `\${NAME}` is expanded by bash, and a PowerShell backtick is written `` \` ``. A string or a number of rig.ts may stand in it as `${...}`, since the build knows it and it becomes text of the command. A value of the machine may not: one there, also inside a string, fails the build on the line of the command and says to name it in `env`.
 
 ```ts
 m.step("note", {
@@ -545,6 +546,14 @@ skills:
 - Skill links follow the one linking rule (see `aqt-rig apply`). An agent folder that is itself a link, for example to a whole skills folder of an old checkout, gets nothing linked into it, and the run fails for that agent until the owner removes the link.
 
 The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool writes it.
+
+## Optional Argus worker
+
+`aqt-rig module add argus` copies the TypeScript module and its release pins into `lib/argus/`. Only profiles that call `argus(m, options)` get a worker. Rig can send its normal HTTP reports with or without the module.
+
+The module writes `~/.config/argus/worker.json`. Its `url` is the Hub origin, without `/api/report`. The worker defaults to the token file `aqt-rig init --report-token-file` saves. The module puts the path in the JSON and keeps the token out of Git and step commands. The [module guide](../hub/rig/README.md) lists the settings.
+
+The released module uses `m.match(m.arch, ...)` to download one executable for the profile's OS with the SHA-256 from the copy. A separate step checks that executable and the user service, installs or upgrades it if needed and records the undo. A source build without release pins, or `release: "path"`, uses an installed `argus-worker` on the tool path. An explicit release table can pin an independent worker release. The worker owns registration with the OS, reloads the file and stops claiming jobs if the configuration or token disappears. Normal step undo rules apply. Removing the service leaves the cache and report token in place.
 
 ## Coding agents
 
@@ -958,7 +967,7 @@ Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo wit
 
 ## `aqt-rig module add <module>`
 
-Copies a module of the library built into aqt-rig, `agents` or `git`, into the repo at `lib/<module>/`, and records the copy in `lib/modules.json`. A copy is the only way a repo uses a module: the build serves none of them (see Building and keeping it deterministic), and the library stays in aqt-rig only as what `module add` and `module update` copy from. It refuses a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig module update <module>` for the latter when `lib/modules.json` lists the module, and otherwise says to move the folder away and add again.
+Copies a module of the library built into aqt-rig, `agents`, `argus` or `git`, into the repo at `lib/<module>/`, and records the copy in `lib/modules.json`. A copy is the only way a repo uses a module: the build serves none of them (see Building and keeping it deterministic), and the library stays in aqt-rig only as what `module add` and `module update` copy from. It refuses a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig module update <module>` for the latter when `lib/modules.json` lists the module, and otherwise says to move the folder away and add again.
 
 - Each file is copied with the bytes aqt-rig ships, with no header, so two machines that copy one release write the same files. Where the copy came from lives only in `lib/modules.json`.
 - It rewrites only module specifiers of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, which esbuild finds by the syntax of each file as a build reads it: in an `import`, an `export ... from` and an `import()` of a string or a template literal without `${}`. An `import type` or `export type ... from` is rewritten too: esbuild drops it before it resolves anything, so add blanks its `type` keyword in the text esbuild reads. It does so in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.

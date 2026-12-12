@@ -16,8 +16,8 @@ import (
 	"github.com/Aquitano/aqt-rig/examples"
 )
 
-//go:embed lib/git
-var gitModule embed.FS
+//go:embed lib/git lib/argus
+var modules embed.FS
 
 // The example must work as a checkout, so its agents module is the copy we ship.
 var library = map[string]struct {
@@ -25,7 +25,8 @@ var library = map[string]struct {
 	dir  string
 }{
 	"agents": {examples.ConfigRepo, "config-repo/lib"},
-	"git":    {gitModule, "lib"},
+	"argus":  {modules, "lib"},
+	"git":    {modules, "lib"},
 }
 
 func libNames() string {

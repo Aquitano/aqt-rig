@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "argus-v*"]
 
 permissions:
   contents: write
@@ -20,8 +20,8 @@ jobs:
         id: notes
         shell: bash
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Use a release tag such as v0.6.0"
+          if [[ ! "$GITHUB_REF_NAME" =~ ^(argus-)?v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Use a release tag such as v0.7.0 or argus-v0.7.1"
             exit 1
           fi
           if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
@@ -30,18 +30,24 @@ jobs:
           fi
           header="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$header" ]; then echo "args=--release-header $header" >> "$GITHUB_OUTPUT"; fi
-      - name: Package the standalone Argus source
-        run: git archive --prefix=argus/ --format=tar.gz -o "$RUNNER_TEMP/argus-source.tar.gz" HEAD:hub
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Build Argus and pin the worker files before building Rig
+        run: bash scripts/argus-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/argus"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        if: startsWith(github.ref_name, 'v')
         with:
           version: v2.20.3
           args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Attach the Argus source
-        run: gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/argus-source.tar.gz"
+      - name: Publish Argus alongside Rig or as a separate release
+        run: |
+          if [[ $GITHUB_REF_NAME == argus-* ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Argus $GITHUB_REF_NAME" --generate-notes "$RUNNER_TEMP"/argus/*
+          else
+            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/argus/*
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

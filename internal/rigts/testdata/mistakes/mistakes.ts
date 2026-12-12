@@ -5,11 +5,18 @@ import { env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
+import { argus } from "aqt-rig/argus";
 
 declare const any: Machine;
 declare const mac: Mac;
 declare const lin: Linux;
 declare const win: Windows;
+
+argus(win, { url: "https://hub.example", slots: 2 });
+// @ts-expect-error a worker needs an origin using HTTPS outside localhost
+argus(mac, { url: "http://hub.example" });
+// @ts-expect-error a local job has a program and arguments
+argus(lin, { url: "https://hub.example", projects: { example: { repo: "~/work", jobs: { test: { command: [] } } } } });
 
 type Expr = number | ["+", Expr, Expr];
 type Row = [[string], ...[number, boolean][]];
