@@ -5,14 +5,14 @@ export { Badge, BadgeChooser, Glyph } from "./badge";
 
 export function Mark() {
   return (
-    <svg className="mark" viewBox="0 0 32 34" fill="none" aria-hidden="true">
-      <g stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
-        <path d="M2 10 16 2l14 8-14 8z" />
-        {[15, 20, 25].map((y) => (
-          <path key={y} d={`M2 ${y}l14 7 14-7`} />
-        ))}
-      </g>
-      <path d="m11 10 5-2.8 5 2.8-5 2.8z" fill="#ecb45c" />
+    <svg className="mark" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="currentColor" fillRule="evenodd" d="M1 17 18 5l17 12-17 12Zm5.1 0L18 25.5 29.9 17 18 8.5Z" />
+      <path
+        fill="currentColor"
+        opacity=".65"
+        d="m6 22 12 8.55L30 22v3.4l-12 8.5-12-8.5ZM6 12 18 3.5 30 12V8.6L18 .2 6 8.6Z"
+      />
+      <path fill="var(--amber)" d="m12 17 6-5.8 6 5.8-6 5.8Z" />
     </svg>
   );
 }

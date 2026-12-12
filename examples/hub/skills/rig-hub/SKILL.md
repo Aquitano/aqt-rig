@@ -1,9 +1,9 @@
 ---
 name: rig-hub
-description: Offload named tests, type checks, or builds to a Rig Hub worker when the user requests remote compute or the project authorizes it. Inspect available jobs, submit a Git snapshot, and follow the result.
+description: Offload named tests, type checks, or builds to an Argus worker when the user requests remote compute or the project authorizes it. Inspect available jobs, submit a Git snapshot, and follow the result.
 ---
 
-# Rig Hub
+# Argus
 
 Use the installed `rig-hub` command or `node <path-to>/rig-hub.cjs`. The client reads `RIG_HUB_CONFIG` or `~/.config/rig-hub/client.json`. It needs a submitter token. A worker token cannot list or queue jobs. Leave token files out of output.
 

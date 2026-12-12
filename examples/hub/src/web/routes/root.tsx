@@ -67,7 +67,7 @@ function Frame() {
   const dirty = useDrafts((state) => unsaved(state.drafts));
   const state = states[connection];
   useEffect(() => {
-    document.title = `${page} · Rig Hub${live ? "" : " · Sample fleet"}`;
+    document.title = `${page} · Argus${live ? "" : " · Sample fleet"}`;
   }, [page]);
   useEffect(() => {
     if (!live || !dirty) {
@@ -121,11 +121,11 @@ function Frame() {
         >
           <Link
             to={paths.Overview}
-            aria-label="Rig Hub home"
+            aria-label="Argus home"
             className="tw:flex tw:items-center tw:gap-[11px] tw:whitespace-nowrap tw:text-[22px] tw:font-semibold tw:tracking-[-.04em] tw:max-2xl:gap-[7px] tw:max-2xl:text-[20px] tw:max-md:text-[19px]"
           >
             <Mark />
-            Rig Hub
+            Argus
           </Link>
           <Navigation page={page} />
           <button
@@ -205,7 +205,7 @@ function Frame() {
         )}
         <footer className="tw:mt-8 tw:flex tw:justify-between tw:gap-2 tw:border-t tw:border-line tw:pt-[18px] tw:pb-7 tw:text-[12px] tw:text-muted tw:max-md:text-[11px]">
           <button type="button" onClick={() => open("Guide")}>
-            Rig Hub · {live ? "Connections" : "Sample fleet"}
+            Argus · {live ? "Connections" : "Sample fleet"}
           </button>
           {live ? (
             <a href="/demo" target="_blank" rel="noreferrer">

@@ -123,7 +123,7 @@ code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
 @media (prefers-reduced-motion: no-preference) {
   :is(.action, .icon-btn, .pressable, .tabs button):not(:disabled):active { transform: scale(.97) }
 }
-.mark { width: 30px; height: 33px; color: var(--blue) }
+.mark { width: 30px; height: 32px; flex-shrink: 0; color: var(--blue) }
 nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 .stacks {
   container-type: inline-size; display: flex; align-items: center; justify-content: center;
@@ -219,10 +219,11 @@ dialog::backdrop { background: rgb(0 0 0 / 63%); backdrop-filter: blur(3px) }
 .actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 20px }
 .badge, .sigil { display: inline-grid; place-items: center; flex-shrink: 0 }
 .sigil { width: 20px; height: 20px }
-.badge { width: 62px; height: 42px; border-radius: 5px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); background-color: color-mix(in srgb, currentColor 16%, var(--badge-ink)); background-image: repeating-linear-gradient(130deg, transparent 0 2px, color-mix(in srgb, currentColor 16%, transparent) 2px 3px) }
+.badge { position: relative; isolation: isolate; overflow: hidden; width: 62px; height: 42px; border-radius: 5px; border: 1px solid color-mix(in srgb, currentColor 22%, var(--badge-ink)); background-color: color-mix(in srgb, currentColor 11%, var(--badge-ink)) }
 .sigil svg { width: 100% }
 .light .sigil { filter: brightness(.63) saturate(1.25) }
-.badge svg { width: 26px; filter: drop-shadow(0 1px 3px var(--badge-ink)) }
+.badge .engraving { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; opacity: .29; pointer-events: none }
+.badge svg:last-child { width: 26px; filter: drop-shadow(0 1px 2px var(--badge-ink)) }
 .grid-scroll { overflow-x: auto }
 table { border-collapse: collapse; width: 100%; text-align: left; font-size: 14px; white-space: nowrap }
 th, td { padding: 12px 12px 12px 0; text-align: left; border-bottom: 1px solid var(--line) }

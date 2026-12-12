@@ -98,7 +98,7 @@
   .forge-worker-load i { width: 4px; height: 4px; margin-right: 4px }
   .forge-worker small { display: none }
   .forge-worker .badge { grid-row: span 2; width: 34px; height: 32px }
-  .forge-worker .badge svg { width: 20px }
+  .forge-worker .badge svg:last-child { width: 20px }
   .forge-orbit { width: 31px; height: 32px }
   .forge-project { min-height: 60px }
   .forge-project small { font-size: 11px }

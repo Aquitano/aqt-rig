@@ -38,7 +38,7 @@ dialog .traffic .cursor b { font-size: 12px }
 .machines td, .machines button { white-space: normal; overflow-wrap: anywhere }
 .machines td:last-child { color: var(--muted) }
 .machines .badge { width: 45px; height: 31px; border-radius: 4px }
-.machines .badge svg { width: 21px }
+.machines .badge svg:last-child { width: 21px }
 .machines .row button { line-height: 1.34 }
 .scroll-frame { position: relative }
 .scroll-frame::after {
@@ -47,7 +47,7 @@ dialog .traffic .cursor b { font-size: 12px }
 }
 .scroll-frame[data-more]::after { opacity: 1 }
 .field .badge { width: 52px; height: 37px }
-.field .badge svg { width: 22px }
+.field .badge svg:last-child { width: 22px }
 .swatch { display: grid; place-items: center; height: 32px; border: 1px solid transparent; border-radius: 6px; cursor: pointer }
 .swatch i { width: 14px; height: 14px; border-radius: 50%; background: currentColor }
 .swatch:has(:checked) { background: var(--current); border-color: var(--track) }

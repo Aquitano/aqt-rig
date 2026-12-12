@@ -44,7 +44,7 @@ const hub = Effect.gen(function* () {
   const hostname = proxied ? "0.0.0.0" : "127.0.0.1";
   const address = yield* listen(createAdaptorServer({ fetch: app.fetch }), { hostname, port });
   yield* Console.log(
-    `Rig Hub listening on ${hostname}:${address.port}${proxied ? " behind the access proxy" : " (local only)"}`,
+    `Argus listening on ${hostname}:${address.port}${proxied ? " behind the access proxy" : " (local only)"}`,
   );
   yield* Effect.forkScoped(
     Effect.gen(function* () {

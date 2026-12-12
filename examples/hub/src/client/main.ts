@@ -12,7 +12,7 @@ const jobId = Schema.decodeUnknownSync(uuid);
 
 const program = new Command()
   .name("rig-hub")
-  .description("Run named project jobs on your Rig Hub fleet")
+  .description("Run named project jobs on your Argus fleet")
   .option(
     "-c, --config <file>",
     "client or worker JSON",

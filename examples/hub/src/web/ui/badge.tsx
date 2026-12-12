@@ -6,7 +6,12 @@ import { colors, sigils, type Sigil } from "../../domain/identity";
 function Shape({ name }: { name: Sigil }) {
   switch (name) {
     case "Peak":
-      return <path fill="currentColor" d="M3 16 10.2 3h3.5L6.4 16l2 3h9.2L16 22H6.6zM15 4l7 12H10l1.9-3h4.8l-3.5-6z" />;
+      return (
+        <path
+          fill="currentColor"
+          d="M.6 20.25 10.4 3.1h3.25l2.1 3.7-2 3.55-1.7-3L4.8 20.25Zm6.45 0 10.2-17.16 6.1 10.55-2.1 3.55-4.1-7.15-5.95 10.21Zm6.55 0 3.5-6 3.45 6Z"
+        />
+      );
     case "Tide":
       return (
         <>
@@ -18,49 +23,99 @@ function Shape({ name }: { name: Sigil }) {
       return (
         <path
           fill="currentColor"
-          d="m12 2 4.5 6L12 6 7.5 8zM8 9.5 12 8l4 1.5 3 4.2-7-2.5-7 2.5zM5 15l7-2 7 2 3.5 5.2L12 17 1.5 20.2zM11 18.5h2v3h-2z"
+          d="m12 .9 5.4 7.6L12 6.3 6.6 8.5ZM5.7 11 12 8.35l6.3 2.7 2.95 4.3L12 11.6l-9.25 3.75Zm-2.1 6L12 13.6l8.4 3.4 2.55 4.2L13.5 18v4.6h-3V18l-9.45 3.2Z"
         />
       );
     case "Dome":
-      return <path fill="currentColor" d="M3 13a9 9 0 0 1 18 0zM1 14.5h22v1.7H1zM4 18h16v1.3H4zM8 21h8v1H8z" />;
+      return (
+        <path fill="currentColor" d="M2.45 12a9.6 9.6 0 0 1 19.1 0ZM.5 13.9h23l-2.75 3h-17.5Zm4.5 5h14l-2.8 2.35H7.8Z" />
+      );
     case "Flare":
       return (
         <path
           fill="currentColor"
           fillRule="evenodd"
-          d="m12 0 1.9 7.3 5.6-3.5-2.6 6.1L24 12l-7.1 2.1 2.6 6.1-5.6-3.5L12 24l-1.9-7.3-5.6 3.5 2.6-6.1L0 12l7.1-2.1-2.6-6.1 5.6 3.5ZM10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0"
+          d="m12 .1 2.35 6.95 5.9-3.3-3.3 5.9L24 12l-7.05 2.35 3.3 5.9-5.9-3.3L12 23.9 9.65 16.95l-5.9 3.3 3.3-5.9L0 12l7.05-2.35-3.3-5.9 5.9 3.3Zm0 8.75L8.85 12 12 15.15 15.15 12Z"
         />
       );
     case "Hex":
       return (
-        <path
-          fill="currentColor"
-          fillRule="evenodd"
-          d="M12 1.5 21.1 6.75v10.5L12 22.5l-9.1-5.25V6.75zM12 7.2 7.85 9.6v4.8L12 16.8l4.15-2.4V9.6z"
-        />
-      );
-    case "Crescent":
-      return <path fill="currentColor" d="M20.6 14.9A9.3 9.3 0 1 1 9.1 3.4a9 9 0 0 0 11.5 11.5z" />;
-    case "Grid":
-      return (
         <>
-          <path fill="currentColor" d="M3 3h8v8H3zM13 13h8v8h-8z" />
-          <circle cx="17" cy="7" r="4" fill="currentColor" />
-          <circle cx="7" cy="17" r="4" fill="currentColor" />
+          <path
+            fill="currentColor"
+            fillRule="evenodd"
+            d="M12 .7 22 6.35v11.3L12 23.3 2 17.65V6.35ZM5 8v8l7 3.95L19 16V8l-7-3.95Z"
+          />
+          <path fill="currentColor" d="m12 6.7 4.65 2.65v5.3L12 17.3l-4.65-2.65v-5.3Z" />
         </>
       );
+    case "Crescent":
+      return (
+        <path
+          fill="currentColor"
+          d="M11.5 1.8A10.25 10.25 0 1 0 22 14.85C11.3 18.9 5 8.9 11.5 1.8Zm6-.2 1.4 4.15L23 7.1l-4.1 1.35-1.4 4.1-1.4-4.1-4-1.35 4-1.35Z"
+        />
+      );
+    case "Grid":
+      return <path fill="currentColor" d="m12 .5 5 5-5 5-5-5ZM.5 12l5-5 5 5-5 5Zm13 0 5-5 5 5-5 5ZM12 13.5l5 5-5 5-5-5Z" />;
     case "Diamond":
-      return <path fill="currentColor" d="M12 2 21.5 11h-19zM2.5 13h19L12 22z" />;
+      return (
+        <path
+          fill="currentColor"
+          d="M1.1 9.4 6.2 3.7H10L7.5 9.4Zm8.65 0L12 3.7l2.25 5.7Zm6.75 0L14 3.7h3.8l5.1 5.7Zm-15.3 2h6.2l2.7 9.8zm8.3 0h5l-2.5 9.8zm7.1 0h6.2l-8.9 9.8z"
+        />
+      );
     case "Steps":
-      return <path fill="currentColor" d="M3 14h4.5v7H3zM9.75 8.5h4.5V21h-4.5zM16.5 3H21v18h-4.5z" />;
+      return <path fill="currentColor" d="m1.5 13 5.4-2.9v10.8H1.5Zm7.8-4.1 5.4-2.8v14.8H9.3Zm7.8-4.1 5.4-2.9v19h-5.4Z" />;
   }
 }
 
+const tenth = (n: number) => Math.round(n * 10) / 10;
+const repeat = (count: number, draw: (i: number) => string) =>
+  Array.from({ length: count }, (_, i) => draw(i)).join("");
+const around = (radius: number, degrees: number) => {
+  const angle = (degrees * Math.PI) / 180;
+  return `${tenth(32 + radius * Math.cos(angle))} ${tenth(21 + radius * Math.sin(angle))}`;
+};
+const ring = (sides: number, radius: number, turn = 0) =>
+  `M${Array.from({ length: sides }, (_, i) => around(radius, turn + (i * 360) / sides)).join("L")}Z`;
+
+/** The lines behind each icon, drawn on the 64 by 42 tile around its center (32, 21). */
+const engravings: Record<Sigil, string> = {
+  Peak: repeat(20, (i) => `M-8 ${tenth(4.5 * i - 2)}l40-30 40 30`),
+  Tide: repeat(15, (i) => `M-4 ${tenth(3.9 * i - 2)}q7-6 18-3t18-1 18 2 20-3`),
+  Pine: repeat(18, (i) => `M-5 ${tenth(4.1 * i - 3)}l37-19 37 19M${5 * i - 15} -3l-10 48`),
+  Dome: repeat(13, (i) => `M-2 ${3.5 * i + 2}q19 1 32-2t36 2`),
+  Flare: repeat(40, (i) => `M32 21L${around(40, 9 * i)}`),
+  Hex: repeat(11, (i) => ring(6, 3.6 * i + 5, 30)),
+  Crescent: repeat(11, (i) => {
+    const width = tenth(3.7 * i + 6);
+    const arc = `a${width} ${tenth(1.6 * i + 2)} -32 1 0 `;
+    return `M${tenth(30 - width)} 26${arc}${tenth(2 * width)} -11${arc}${tenth(-2 * width)} 11`;
+  }),
+  Grid: repeat(22, (i) => `M${5 * i - 22} -2l-29 46M${5 * i - 22} -2l29 46`),
+  Diamond: repeat(12, (i) => ring(4, 4 * i + 4)),
+  Steps: repeat(20, (i) => `M${5 * i - 19} 43V${tenth(35 - 1.8 * i)}l4-3v-40`),
+};
+
 export function Glyph({ choice, small = false }: { choice: BadgeChoice; small?: boolean }) {
+  const name = sigils[choice.icon];
   return (
     <span aria-hidden="true" className={small ? "sigil" : "badge"} style={{ color: colors[choice.color].value }}>
+      {!small && (
+        <svg
+          className="engraving"
+          viewBox="0 0 64 42"
+          preserveAspectRatio="xMidYMid slice"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth=".85"
+        >
+          <path d={engravings[name]} />
+        </svg>
+      )}
       <svg viewBox="0 0 24 24" fill="none">
-        <Shape name={sigils[choice.icon]} />
+        <Shape name={name} />
       </svg>
     </span>
   );

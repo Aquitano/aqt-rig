@@ -31,7 +31,7 @@ test("the message is present", () => {
   await git(repo, ["add", "message.txt", "message.test.cjs"]);
   await git(repo, [
     "-c",
-    "user.name=Rig Hub",
+    "user.name=Argus",
     "-c",
     "user.email=trial@example.org",
     "-c",

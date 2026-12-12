@@ -65,7 +65,7 @@ func observe(method *C.char, data *C.uint8_t, size C.size_t, out *C.buffer) C.in
 			if old := active.Swap(next); old != nil {
 				old.stop()
 			}
-			response = `{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"rig-hub","Version":"1.0.0","Author":"Rig Hub","GitHubRepository":"https://github.com/Aquitano/aqt-rig","ConfigFields":[]},"capabilities":{"usage_plugin":true}}}`
+			response = `{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"rig-hub","Version":"1.0.0","Author":"Argus","GitHubRepository":"https://github.com/Aquitano/aqt-rig","ConfigFields":[]},"capabilities":{"usage_plugin":true}}}`
 		}
 	case "plugin.shutdown":
 		stopObserver()

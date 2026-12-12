@@ -1,6 +1,8 @@
-# Rig Hub
+# Argus
 
-Rig Hub puts rig reports, machine readings and jobs in one dashboard. One Node process owns the SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
+Argus is the optional dashboard for aqt-rig. It shows rig reports, machine readings and jobs. The hub runs as one Node process with a SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
+
+The CLI and agent skill use the name `rig-hub`. Existing workers and submitters keep their credentials, configuration and machine IDs.
 
 ## Try it locally
 
@@ -30,7 +32,7 @@ From `examples/hub` in the checkout, run the following command with Docker Compo
 docker compose -f compose.pilot.yaml up --build
 ```
 
-Open [Router on the local pilot](http://127.0.0.1:8788/#router). The first build downloads the pinned CLIProxyAPI 8.1.23 release and checks its SHA-256. The Linux image supports amd64 and arm64. The pilot runs a real proxy with the Rig Hub observer and a simulated provider inside one container. Only the dashboard port is published to the host, on loopback. It uses no existing login or provider key.
+Open [Router on the local pilot](http://127.0.0.1:8788/#router). The first build downloads the pinned CLIProxyAPI 8.1.23 release and checks its SHA-256. The Linux image supports amd64 and arm64. The pilot runs a real proxy with the Argus observer and a simulated provider inside one container. Only the dashboard port is published to the host, on loopback. It uses no existing login or provider key.
 
 Expect three calls. A Responses request and a streamed Chat Completions request succeed. A third request deliberately returns HTTP 400. Choose **Failed** to inspect it. Choose **Run pilot again** to repeat the sequence. The chart fills as calls arrive. The times measure this local test provider. Stop with Ctrl+C. The pilot keeps its data in memory and its temporary config in a RAM-backed folder.
 
@@ -111,7 +113,7 @@ The hub validates [the rig report schema](../../docs/report.schema.json), accept
 
 ## Submit work from an agent
 
-Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Choose **Rig Hub · Connections** in the page footer, then **Agent skill**, to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
+Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Choose **Argus · Connections** in the page footer, then **Agent skill**, to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
 
 ```sh
 node rig-hub.cjs -c submitter.json offers --json
