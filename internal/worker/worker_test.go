@@ -76,6 +76,10 @@ func TestClaimRetriesAreIdempotentAndRespectDraining(t *testing.T) {
 			rw.WriteHeader(http.StatusBadGateway)
 			return
 		}
+		if len(ids) == 4 {
+			rw.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		_, _ = io.WriteString(rw, "null")
 	}))
 	defer server.Close()
@@ -98,12 +102,20 @@ func TestClaimRetriesAreIdempotentAndRespectDraining(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = drain.Unlock() }()
+	deadline := w.replayUntil
+	if err := w.claim(t.Context(), false); err == nil || w.replayUntil != deadline || !w.busy.Locked() {
+		t.Fatal("a failed replay changed the deadline or released the busy lock")
+	}
 	if err := w.claim(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	server.Close()
-	if len(ids) != 4 || ids[0] == "" || len(slices.Compact(ids)) != 1 || w.requestID != "" || w.busy.Locked() {
+	if len(ids) != 5 || ids[0] == "" || len(slices.Compact(ids)) != 1 || w.requestID != "" || w.busy.Locked() {
 		t.Fatalf("claim IDs %v or lock retained", ids)
+	}
+	w.requestID, w.replayUntil = "expired", time.Now().Add(-time.Second)
+	if err := w.claim(t.Context(), false); !errors.Is(err, context.DeadlineExceeded) || w.requestID != "" || w.busy.Locked() {
+		t.Fatalf("expired claim blocked the drain: %v", err)
 	}
 }
 

@@ -228,10 +228,16 @@ func (w *worker) start(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		w.requestID = id.String()
-	}
-	job, err := w.api.claim(ctx, w.requestID)
-	if err != nil {
+		// Replays share one window so repeated errors cannot prevent a drain.
 		w.replayUntil = time.Now().Add(90 * time.Second)
+	}
+	attempt, cancel := context.WithDeadline(ctx, w.replayUntil)
+	job, err := w.api.claim(attempt, w.requestID)
+	cancel()
+	if err != nil {
+		if !time.Now().Before(w.replayUntil) {
+			w.requestID = ""
+		}
 		return false, err
 	}
 	w.requestID = ""
