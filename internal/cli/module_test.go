@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -145,6 +146,45 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	}
 	if code := f.run("--repo", f.repo, "module", "add", "agents"); code != 1 || !strings.Contains(f.err.String(), "lib/modules.json does not list it; move it away and add again") {
 		t.Errorf("add over a copy the manifest does not list: exit %d, stderr:\n%s", code, f.err.String())
+	}
+}
+
+func TestGitUsesTheIdentityForTheMostSpecificRepositoryFolder(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.expect(0, "--repo", f.repo, "module", "add", "git")
+	f.write(f.repo, "tsconfig.json", mustRead(t, filepath.Join("..", "..", "examples", "config-repo", "tsconfig.json")))
+	entry := `import { profile, rig } from "aqt-rig";
+import { gitIdentities } from "./lib/git/index.ts";
+export default rig({ profiles: {
+  main: profile("OS", (m) => {
+    m.gitconfig("~/.gitconfig", { user: { name: m.user, email: "default@example.test" } });
+    gitIdentities(m, {
+      client: { under: "~/work/client/", email: "client@example.test" },
+      work: { under: ["~/work", "~/old projects"], email: "work@example.test" },
+    });
+  }),
+  win: profile("windows", (m) => gitIdentities(m, { work: { under: "~/WÖRK", email: "work@example.test" } })),
+}, default: { OS: "main" } });
+`
+	f.write(f.repo, "rig.ts", strings.ReplaceAll(entry, "OS", string(f.config.Profiles["main"].OS)))
+	f.expect(0, "--repo", f.repo, "validate")
+	if out := f.expect(0, "--repo", f.repo, "plan", "win"); !strings.Contains(out, "gitdir/i:~/WÖRK/") {
+		t.Errorf("Windows include changed the folder name:\n%s", out)
+	}
+	f.expect(0, "--repo", f.repo, "apply")
+	for folder, want := range map[string]string{
+		"work/client/a": "client@example.test", "work/b": "work@example.test",
+		"old projects/c": "work@example.test", "workbench/d": "default@example.test",
+	} {
+		dir := filepath.Join(f.home, folder)
+		f.git(f.home, "init", "-q", dir)
+		cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "config", "--get", "user.email")
+		cmd.Env = append(os.Environ(), "HOME="+f.home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(f.home, ".gitconfig"))
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Errorf("git config user.email in %s: %v, %s, want %s", folder, err, out, want)
+		}
 	}
 }
 

@@ -102,17 +102,17 @@ func TestADeadlineThatEndsAChildIsTheErrorEvenWhenItsProgramFailed(t *testing.T)
 	}
 }
 
-// A step or a tool runs in another folder than aqt-rig, so a program found through a relative
-// folder of PATH is named by its absolute path.
-func TestFindNamesAProgramByItsAbsolutePath(t *testing.T) {
+func TestFindPassesOverARelativeFolder(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	name := "aqt-rig-test-tool"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o750); err != nil {
-		t.Fatal(err)
+	for _, folder := range []string{"bin", "first"} {
+		if err := os.MkdirAll(filepath.Join(dir, folder), 0o750); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "bin", name), nil, 0o700); err != nil {
 		t.Fatal(err)
@@ -123,20 +123,17 @@ func TestFindNamesAProgramByItsAbsolutePath(t *testing.T) {
 		}
 		return ""
 	}
-	if got, ok := command.Find("aqt-rig-test-tool", "bin", pathext); !ok || !filepath.IsAbs(got) {
-		t.Errorf("Find = %q, %v; want an absolute path", got, ok)
+	if got, ok := command.Find("aqt-rig-test-tool", "bin", pathext); ok {
+		t.Errorf("Find through a relative folder = %q; want nothing", got)
 	}
 	// A file nothing can run, without an extension on Windows and without the executable bit
 	// elsewhere, in an earlier folder.
-	if err := os.MkdirAll(filepath.Join(dir, "first"), 0o750); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(dir, "first", "aqt-rig-test-tool"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	noPathext := func(string) string { return "" }
-	path := "first" + string(os.PathListSeparator) + "bin"
-	if got, ok := command.Find("aqt-rig-test-tool", path, noPathext); !ok || filepath.Base(filepath.Dir(got)) != "bin" {
+	path := filepath.Join(dir, "first") + string(os.PathListSeparator) + filepath.Join(dir, "bin")
+	if got, ok := command.Find("aqt-rig-test-tool", path, noPathext); !ok || got != filepath.Join(dir, "bin", name) {
 		t.Errorf("without PATHEXT, Find = %q, %v; want the program in bin", got, ok)
 	}
 }

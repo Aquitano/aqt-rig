@@ -321,9 +321,9 @@ func (u use) at(repo, message string) *config.Error {
 
 // undefined finds each value a call reads that .env.schema does not declare for the profile, on
 // the line of the call, with the profiles that make it.
-func undefined(repo string, plans map[string]config.Plan, values declared) config.Errors {
+func undefined(repo string, plans map[string]config.Plan, declarations declared) config.Errors {
 	undeclared := func(profile, name string) bool {
-		_, ok := values[profile][name]
+		_, ok := declarations[profile][name]
 		return !ok
 	}
 	lacking := uses(plans, config.Call.Refs, undeclared)
@@ -334,18 +334,14 @@ func undefined(repo string, plans map[string]config.Plan, values declared) confi
 	}
 	var list config.Errors
 	for u, profiles := range lacking {
-		names := slices.Sorted(maps.Keys(values[profiles[0]]))
+		names := slices.Sorted(maps.Keys(declarations[profiles[0]]))
 		message := fmt.Sprintf("%s is not in %s, so Varlock gives it no value; %s it", u.name, secrets.Schema, profilesThat(profiles, "reads", "read"))
 		if suggestion := config.Suggest(u.name, names); suggestion != "" {
 			message += suggestion + " "
 		} else {
 			message += "; "
 		}
-		help := "help: aqt-rig env add " + u.name
-		if publicOnly[u.name] {
-			help = "help: a step's env and a condition take only a public value, so declare it with aqt-rig env add --public " + u.name + " if it may be shown, or read it in a file's content instead"
-		}
-		list = append(list, u.at(repo, message+help))
+		list = append(list, u.at(repo, message+"help: "+values.DeclareHint(u.name, publicOnly[u.name])))
 	}
 	return list
 }

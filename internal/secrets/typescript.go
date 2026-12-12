@@ -52,7 +52,7 @@ func (t Tools) typeScriptPath() string {
 // TypeCheckTimeout bounds one run of tsc.
 const TypeCheckTimeout = 2 * time.Minute
 
-// TypeCheck runs tsc on the repo's tsconfig.json and returns what it printed, without colour.
+// TypeCheck returns tsc's diagnostics and the files it checked, without colour.
 // It writes nothing into the repo, whatever the tsconfig.json says about output. Its error is
 // why tsc did not run, or how it exited.
 func (t Tools) TypeCheck(ctx context.Context) ([]byte, error) {
@@ -62,7 +62,9 @@ func (t Tools) TypeCheck(ctx context.Context) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, TypeCheckTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "--project", TSConfig, "--noEmit", "--incremental", "false", "--composite", "false", "--pretty", "false")
+	cmd := exec.CommandContext(ctx, program, "--project", TSConfig, "--noEmit", "--incremental", "false",
+		"--composite", "false", "--pretty", "false", "--noCheck", "false", "--listFilesOnly", "false",
+		"--explainFiles", "false", "--listFiles")
 	cmd.Dir = t.Repo
 	// The PATH it was found on, since an npm tsc starts node from there.
 	cmd.Env = command.WithEnv(t.Environ, map[string]string{"PATH": t.typeScriptPath()})

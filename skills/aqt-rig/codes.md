@@ -9,7 +9,7 @@ Every value below is stable and closed: act on it. A `message`, `hint` or line `
 | 0 | Done. Also a sync that ended `offline`, and `status` whenever it can read the state. | Nothing. |
 | 1 | A step or the command failed. | Read the `fail` lines and `error`, fix what they name, and run the command again. |
 | 2 | Wrong usage, such as a missing flag, or a command that would ask a question without a terminal. | Read `aqt-rig <command> --help` and pass the flags it needs. |
-| 3 | Stopped safely and needs a person: `sync` on `conflict` or `blocked`; `init`, `apply` or `diff` on a checkout whose pin this release does not meet; `diff --exit-code` with differences; `module add` or `module update` with something only a person can merge. | For sync, act on `sync.reason.code`. For a pin, follow the pinned release in `sync.md`. Otherwise read the command's lines. |
+| 3 | Stopped safely and needs a person: `sync` on `conflict` or `blocked`; `init`, `apply` or `diff` on a checkout whose pin this release does not meet; `diff --exit-code` or `plan --from <profile> --exit-code` with differences; `module add` or `module update` with something only a person can merge. | For sync, act on `sync.reason.code`. For a pin, follow the pinned release in `sync.md`. Otherwise read the command's lines. |
 
 ## `health.verdict`
 

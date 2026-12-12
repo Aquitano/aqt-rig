@@ -26,6 +26,9 @@ var helper string
 //go:embed status.ts
 var statusType string
 
+//go:embed plan.ts
+var planTypes string
+
 // HelperFile is the module rig.ts and its modules import rig() and module() from.
 const HelperFile = ".rig/aqt-rig.ts"
 
@@ -63,9 +66,9 @@ func insideRepo(repo, dir string) error {
 	return nil
 }
 
-// served is the module the build serves for "aqt-rig": the helper and the types of the status.
+// served is the module the build serves for "aqt-rig": the helper and the status and plan types.
 // What Helper adds for the repo is types only, which the build removes.
-var served = helper + statusType
+var served = helper + statusType + planTypes
 
 // Helper is the text of .rig/aqt-rig.ts for the repo: the helper, and the types written from the
 // repo: those of its values, RepoPath from its files, SkillName from its skills.

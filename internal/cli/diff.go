@@ -2,9 +2,11 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -22,12 +24,17 @@ import (
 )
 
 func diffCommand(sys *System, g *globals) *cobra.Command {
-	var exitCode bool
+	var exitCode, showContent bool
 	cmd := &cobra.Command{
 		Use:     "diff [<file>]",
 		Short:   "Show how generated files differ from what the profile wants",
 		Example: "aqt-rig diff ~/.gitconfig",
-		Args:    cobra.MaximumNArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if showContent && len(args) == 0 {
+				return errors.New("--show-content needs one file to inspect")
+			}
+			return cobra.MaximumNArgs(1)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := g.builtMachine(cmd.Context(), sys, false, true)
 			switch {
@@ -58,16 +65,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			unguarded, err := values.FindUnguarded(cmd.Context(), m.repo, plan.Profile)
-			if err != nil {
-				p.line(apply.Warn, "values", err.Error())
-			}
-			for _, u := range unguarded {
-				p.line(apply.Warn, "values", u.Problem())
-			}
-			for _, problem := range machine.Problems {
-				p.line(apply.Warn, "values", problem)
-			}
+			printValueWarnings(cmd.Context(), p, m.repo, plan.Profile, machine.Problems)
 			env := generated.Env{
 				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: before.LinkPaths(), Known: machine.Known(),
 			}
@@ -78,7 +76,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				}
 				files = append(files, released...)
 			}
-			differ := printComparisons(p, generated.Compare(env, files, machine.Hidden()))
+			differ := printComparisons(p, generated.Compare(env, files, machine.Hidden()), showContent)
 			g.result = struct {
 				Files []diffFile `json:"files"`
 			}{differ}
@@ -89,7 +87,21 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "exit with 3 when a file differs")
+	cmd.Flags().BoolVar(&showContent, "show-content", false, "show one file's diff even if Git or npm may have added credentials. Values marked sensitive stay hidden")
 	return cmd
+}
+
+func printValueWarnings(ctx context.Context, p printer, repo, profile string, problems []string) {
+	unguarded, err := values.FindUnguarded(ctx, repo, profile)
+	if err != nil {
+		p.line(apply.Warn, "values", err.Error())
+	}
+	for _, u := range unguarded {
+		p.line(apply.Warn, "values", u.Problem())
+	}
+	for _, problem := range problems {
+		p.line(apply.Warn, "values", problem)
+	}
 }
 
 var errNoSuchFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
@@ -99,8 +111,9 @@ type diffFile struct {
 	Target     string            `json:"target"`
 	Difference status.Difference `json:"difference"`
 	Leaves     []diffLeaf        `json:"leaves,omitempty"`
-	// Diff is the unified diff of a file written whole, absent where it would show a sensitive value.
-	Diff string `json:"diff,omitempty"`
+	// Hidden says a whole-file diff was withheld.
+	Hidden bool   `json:"hidden,omitempty"`
+	Diff   string `json:"diff,omitempty"`
 }
 
 // diffLeaf is a leaf of a file written key by key. Want and Holds are nil where Hidden says
@@ -116,9 +129,7 @@ type diffLeaf struct {
 	wants, holds string
 }
 
-// printComparisons prints the files that differ and returns them. Here and in leavesOf, and
-// nowhere else, it is decided what diff leaves out because it may be sensitive.
-func printComparisons(p printer, comparisons []generated.Comparison) []diffFile {
+func printComparisons(p printer, comparisons []generated.Comparison, showContent bool) []diffFile {
 	differ := []diffFile{}
 	for _, c := range comparisons {
 		if c.Difference == generated.Same {
@@ -127,18 +138,7 @@ func printComparisons(p printer, comparisons []generated.Comparison) []diffFile 
 		file := diffFile{Target: c.Target, Difference: status.DifferenceOf(c.Difference)}
 		switch c.Difference {
 		case generated.Differs:
-			switch {
-			case len(c.Leaves) > 0:
-				file.Leaves = leavesOf(c)
-				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants:")
-				printLeaves(p.w, file)
-			case c.Hidden:
-				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants; it holds sensitive values, so the diff is hidden")
-			default:
-				file.Diff = withFinalNewline(c.Diff)
-				p.line(apply.Warn, "file", c.Target+" differs from what the profile wants:")
-				fmt.Fprint(p.w, file.Diff)
-			}
+			file.printDifference(p, c, showContent)
 		case generated.NotGenerated:
 			p.line(apply.Warn, "file", c.Target+": not generated yet")
 		case generated.WaitsForValues:
@@ -157,6 +157,32 @@ func printComparisons(p printer, comparisons []generated.Comparison) []diffFile 
 		p.line(apply.OK, "files", "all generated files hold what the profile wants")
 	}
 	return differ
+}
+
+func (file *diffFile) printDifference(p printer, c generated.Comparison, showContent bool) {
+	message := c.Target + " differs from what the profile wants"
+	switch {
+	case len(c.Leaves) > 0:
+		file.Leaves = leavesOf(c)
+		p.line(apply.Warn, "file", message+":")
+		printLeaves(p.w, *file)
+	case c.Hidden:
+		file.Hidden = true
+		p.line(apply.Warn, "file", message+". It holds sensitive values, so the diff is hidden")
+	case !showContent && mayHoldCredentials(c.File):
+		file.Hidden = true
+		p.line(apply.Warn, "file", message+". Git or npm may have added credentials. To inspect it privately, run aqt-rig diff --show-content "+command.ShellArg(c.Target))
+	default:
+		file.Diff = withFinalNewline(c.Diff)
+		p.line(apply.Warn, "file", message+":")
+		fmt.Fprint(p.w, file.Diff)
+	}
+}
+
+func mayHoldCredentials(file generated.File) bool {
+	target := strings.ToLower(file.Target)
+	return file.Format == config.GitconfigFile || strings.HasSuffix(target, ".gitconfig") ||
+		path.Base(target) == ".npmrc" || strings.HasSuffix(target, "/git/config") || strings.HasSuffix(target, "/.git/config")
 }
 
 // leavesOf is each leaf of c: what the profile wants, what the file holds, and what apply does

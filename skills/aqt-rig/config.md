@@ -2,7 +2,7 @@
 
 ## The shape of the config
 
-`rig.ts` declares the profiles, and `default` there names each OS's profile. `aqt-rig profiles` lists the profiles and the default for each OS. A profile is `profile("linux", (m) => { ... })`. A module is a plain function that takes the machine `m` and calls it:
+`rig.ts` declares profiles. `aqt-rig profiles` lists them and the default for each OS. A profile calls its modules on one machine in order, as in `profile("linux", base, codingAgents)`. A module is an ordinary function that takes the machine `m`. Pass `(m) => base(m, options)` to supply options. A `Module` accepts any OS and a `Module<"linux">` can use `m.wsl`. Keep the single callback form until every machine that applies the repo runs at least 0.6.0.
 
 - `m.link(target, source)` links a file or folder of the repo into the home folder.
 - `m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes. `m.ini`, `m.gitconfig` and `m.text` write a whole file. See `files.md`.
@@ -10,8 +10,9 @@
 - `m.skills(dir, { only, exclude, requires })` links the shared skills into an agent's folder, usually through `agents()` (see `agents.md`).
 - `m.clean(...folders)` removes dead links into the repo from those folders.
 - `m.when(env.NAME.is(value), () => { ... })` makes calls only when a value holds.
+- `m.match(m.arch, { amd64: x64Tools, arm64: armTools })` calls a module per case under `m.when`. TypeScript checks every option of a public string enum. Use `.or(fallback)` first for an optional value. Keep step names and link targets unique across cases.
 
-Everything comes from `import { ... } from "aqt-rig"`. Calls run in the order the code makes them. Targets start with `~/`. Link sources and the paths of `script()` and `unchanged()` are slash paths from the repository root. A file's content reads every name `.env.schema` declares as `env.NAME`, inside `` fmt`...` `` for text, and facts of the machine such as `m.user` and `m.home`. See `values.md` for where a value may go.
+Import the core helpers and types from `"aqt-rig"`. Import modules from the files in the repo, including copies in `lib/`. Calls run in the order the code makes them. Targets start with `~/`. Link sources and the paths of `script()` and `unchanged()` are slash paths from the repository root. A file's content reads every name `.env.schema` declares as `env.NAME`, inside `` fmt`...` `` for text, and facts of the machine such as `m.user` and `m.home`. See `values.md` for where a value may go.
 
 `only` and `exclude` of `m.skills` take skill names or glob patterns. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`, so `only` and `exclude` on `opencode` cannot hide a skill `claude` or `codex` gets.
 
@@ -22,10 +23,13 @@ Everything comes from `import { ... } from "aqt-rig"`. Calls run in the order th
 Every command that needs the plan runs `rig.ts` itself, so an edit needs no build before `apply`. After you change `rig.yaml` or a `.ts` file:
 
 1. Run `aqt-rig validate`. It prints every problem as `file:line: message`, with `did you mean` for a close misspelling; a problem between two calls names both lines. It also checks the types with the TypeScript aqt-rig pins, and a type error is a problem with tsc's code, such as `modules/base.ts:7: TS2551: Property 'lnk' does not exist on type 'Machine'. Did you mean 'link'?`. Fix each one and run it again until it exits 0. When it says the types went unchecked because no tsc is there, run `aqt-rig tools --install-tools auto` once and validate again.
-2. Run `aqt-rig apply --dry-run` to see what the change does on this machine.
-3. Commit the files you edited, `rig.yaml` included. `.rig/` is ignored and never committed.
+2. Run `aqt-rig plan <profile>` to see calls and source lines. `aqt-rig plan win --from lin` shows what changes from `lin` to `win` without reading machine values or running steps. The output includes literals from the repo.
+3. Run `aqt-rig apply --dry-run` to see what the change does on this machine. It runs the checks the steps declare.
+4. Commit the files you edited, `rig.yaml` included. `.rig/` is ignored and never committed.
 
 To find which line of `rig.ts` made a file or a link, run `aqt-rig why <path>`. When `status` says the plan could not be built, fix what the reason names in the TypeScript, or ask the owner.
+
+If `validate` says TypeScript reads `.rig/lib/`, remove the `aqt-rig/*` mapping in `tsconfig.json`. Replace `.rig/**/*.ts` with `.rig/aqt-rig.ts`, include `lib/**/*.ts` and point imports at the copies in `lib/`. Leave `.rig/lib/` alone. See `agents.md` for a missing copy.
 
 ## The pre-push hook
 

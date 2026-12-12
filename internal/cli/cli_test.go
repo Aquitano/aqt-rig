@@ -234,17 +234,20 @@ func TestDiffOfAFileWithASensitiveValueShowsNothingOfIt(t *testing.T) {
 	f.write(f.repo, ".env.local", "NPM_AUTH_TOKEN=s3cr3t-value\n")
 	f.setFile(npmrcWithToken)
 	f.write(f.home, ".npmrc", "token=an-old-value\n")
-	f.write(f.home, ".gitconfig", "[user]\n  name = someone else\n")
+	f.write(f.home, ".gitconfig", "[http]\n  extraHeader = local-only\n")
 	f.run("--repo", f.repo, "diff")
 	output := f.out.String()
 	if strings.Contains(output, "s3cr3t-value") || strings.Contains(output, "an-old-value") {
 		t.Errorf("the diff showed a secret:\n%s", output)
 	}
-	if !strings.Contains(output, "npmrc differs from what the profile wants; it holds sensitive values, so the diff is hidden") {
+	if !strings.Contains(output, "npmrc differs from what the profile wants. It holds sensitive values, so the diff is hidden") {
 		t.Errorf("output:\n%s", output)
 	}
-	if !strings.Contains(output, "-  name = someone else") || !strings.Contains(output, "+  name = tester") {
-		t.Errorf("a file without secrets showed no diff:\n%s", output)
+	if strings.Contains(output, "local-only") || !strings.Contains(output, "--show-content") {
+		t.Errorf("a git config may hold credentials added by a tool:\n%s", output)
+	}
+	if out := f.expect(0, "--repo", f.repo, "diff", "--show-content", "~/.npmrc"); strings.Contains(out, "an-old-value") || !strings.Contains(out, "diff is hidden") {
+		t.Errorf("--show-content bypassed the sensitivity mark:\n%s", out)
 	}
 }
 
@@ -292,6 +295,32 @@ func TestNoQuestionWithoutATerminal(t *testing.T) {
 	}
 	if code := f.run("--repo", f.repo, "apply"); code != 0 || !strings.Contains(f.out.String(), "except what waits for values: ~/.npmrc") {
 		t.Errorf("exit %d:\n%s", code, f.out.String())
+	}
+}
+
+func TestMatchAppliesOnlyTheModuleForThisMachinesValue(t *testing.T) {
+	t.Parallel()
+	needVarlock(t)
+	f := setup(t)
+	f.write(f.repo, ".env.schema", "# @sensitive=false @type=enum(light, dark)\nTHEME=light\n# @optional @sensitive=false\nMODE=\n")
+	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
+export function base(m: Machine) {
+  m.match(env.THEME, {
+    light: (m) => m.text("~/.theme", "day"),
+    dark: (m) => m.text("~/.theme", "night"),
+  });
+  m.match(env.MODE.or(""), { "": (m) => m.text("~/.mode", "default") });
+}
+`)
+	for _, theme := range []struct{ value, want string }{{"dark", "night"}, {"light", "day"}} {
+		f.write(f.repo, ".env.local", "THEME="+theme.value+"\n")
+		f.expect(0, "--repo", f.repo, "apply")
+		if got := mustRead(t, filepath.Join(f.home, ".theme")); got != theme.want {
+			t.Errorf("THEME=%s gave %q, want %q", theme.value, got, theme.want)
+		}
+	}
+	if got := mustRead(t, filepath.Join(f.home, ".mode")); got != "default" {
+		t.Errorf("unset MODE gave %q, want default", got)
 	}
 }
 
@@ -475,14 +504,16 @@ func TestApplyEndsByNamingTheFilesThatKeepValuesOfTheirOwn(t *testing.T) {
 	}
 }
 
-// aqt-rig writes an INI file whole from its object, as it writes a text file, so diff shows a text
-// diff of it.
-func TestDiffShowsAnINIFileAsText(t *testing.T) {
+func TestDiffOfAnNpmrcRequiresOptingInEvenWithoutASchema(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.setFile(rigtest.File{Target: "~/.npmrc", Format: "ini", JSON: map[string]any{"fund": false}})
-	f.write(f.home, ".npmrc", "fund=true\n")
-	f.run("--repo", f.repo, "diff", filepath.Join(f.home, ".npmrc"))
+	f.write(f.home, ".npmrc", "fund=true\n//example.test/:_authToken=local-only\n")
+	if out := f.expect(3, "--repo", f.repo, "diff", "~/.npmrc", "--exit-code", "--json"); strings.Contains(out, "local-only") || !strings.Contains(out, `"hidden": true`) {
+		t.Errorf("diff of npm credentials:\n%s", out)
+	}
+	f.expect(2, "--repo", f.repo, "diff", "--show-content")
+	f.expect(0, "--repo", f.repo, "diff", "--show-content", filepath.Join(f.home, ".npmrc"))
 	if out := f.out.String(); !strings.Contains(out, "-fund=true") || !strings.Contains(out, "+fund=false") {
 		t.Errorf("no text diff in:\n%s", out)
 	}

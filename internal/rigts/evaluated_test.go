@@ -51,6 +51,14 @@ func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
 	}
 }
 
+func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
+	t.Parallel()
+	text, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
+	if err != nil || !strings.Contains(text, "export type RepoPath = never;") {
+		t.Errorf("expected the helper to declare RepoPath as never, got error %v", err)
+	}
+}
+
 // The skill names the types allow are those of skills.source in rig.yaml, where the linker
 // looks, and no other folder's.
 func TestSkillNameComesFromTheSkillSource(t *testing.T) {

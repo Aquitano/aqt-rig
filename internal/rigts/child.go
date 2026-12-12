@@ -98,14 +98,9 @@ func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 			fmt.Fprintf(stderr, "aqt-rig: rig.ts printed %d bytes more than the %d KiB shown\n", printed.dropped, PrintLimit>>10)
 		}
 		if o.err != nil {
-			var refused *config.Error
-			var thrown thrownError
-			switch {
-			case errors.As(o.err, &refused):
-				data, _ := json.Marshal(failedAt{File: refused.Path, Line: refused.Line, Message: refused.Message})
-				_, _ = stdout.Write(data)
-			case errors.As(o.err, &thrown):
-				data, _ := json.Marshal(failedAt{File: thrown.file, Line: thrown.line})
+			var problem *config.Error
+			if errors.As(o.err, &problem) {
+				data, _ := json.Marshal(failedAt{File: problem.Path, Line: problem.Line, Message: problem.Message})
 				_, _ = stdout.Write(data)
 			}
 			fmt.Fprintln(stderr, readable(o.err.Error()))
@@ -119,9 +114,7 @@ func Child(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 	}
 }
 
-// failedAt is what a failed child writes to stdout, so the problem reaches validate on its line:
-// an import aqt-rig refuses, with the refusal as the message, or the line where rig.ts threw,
-// without one, which leaves the build's own message.
+// An empty Message keeps the build's full diagnostic, including the column and stack.
 type failedAt struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`

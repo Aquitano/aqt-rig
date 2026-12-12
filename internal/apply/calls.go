@@ -106,18 +106,7 @@ func (r *run) decideConditions() {
 func (r *run) settleKindChanges(files []generated.File) error {
 	r.unsettled, r.settled = map[string]bool{}, map[string]bool{}
 	fileTargets := r.generatedPaths()
-	var old []state.Link
-	for _, l := range r.recorded {
-		if fileTargets[filepath.Clean(l.Path)] {
-			old = append(old, l)
-		}
-	}
-	for _, e := range r.planLinks(nil, old) {
-		r.link(e)
-		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == e.Path && !result.Failed() }) {
-			r.unsettled[e.Path] = true
-		}
-	}
+	r.settleLinks(fileTargets)
 	// releasedFiles reports a record file that cannot be read, after the calls.
 	released, _ := generated.Released(r.generatedEnv(), files)
 	linkTargets := map[string]bool{}
@@ -138,6 +127,23 @@ func (r *run) settleKindChanges(files []generated.File) error {
 		}
 	}
 	return nil
+}
+
+func (r *run) settleLinks(fileTargets map[string]bool) {
+	var old []state.Link
+	for _, l := range r.recorded {
+		if fileTargets[filepath.Clean(l.Path)] {
+			old = append(old, l)
+		}
+	}
+	for _, e := range r.planLinks(nil, old) {
+		r.link(e)
+		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == e.Path && !result.Failed() }) {
+			r.unsettled[e.Path] = true
+		} else if r.opts.DryRun && (e.Action == links.RemoveStale || e.Action == links.MoveBack) {
+			r.afterRelease[e.Path] = generated.Restoration{Copy: e.Restore}
+		}
+	}
 }
 
 // keepsRecordsOf says whether the records of file are still there after it was given back.
@@ -190,6 +196,9 @@ func (r *run) linkWants() (wants []links.Want, held map[string]bool) {
 // askInTheWay asks once whether to replace what is in the way of the links and files: a link, a
 // real file or a folder at a target, and a value of a file aqt-rig has no record of.
 func (r *run) askInTheWay(entries []links.Entry, files []generated.File) error {
+	if r.opts.DryRun {
+		return r.interrupted()
+	}
 	linksInTheWay := links.InTheWayOf(entries)
 	generatedInTheWay := generated.InTheWayOf(r.generatedEnv(), files)
 	valuesInTheWay := generated.ValuesInTheWay(r.generatedEnv(), files)

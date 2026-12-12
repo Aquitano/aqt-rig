@@ -207,7 +207,10 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 
 // A name .env.schema does not declare is declared there, not answered or added to .env.local.
 func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
-	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "UNDECLARED")
+	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "UNDECLARED", "PORT")
+	plan.Calls = append(plan.Calls, config.Call{Kind: config.StepCall, Env: map[string]config.Value{
+		"PORT": {Kind: config.Reference, Ref: &config.Ref{Kind: config.RefEnv, Name: "PORT"}},
+	}})
 	m, err := values.Load(context.Background(), tools, plan, facts)
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +218,7 @@ func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
 	if got := m.Missing(plan); slices.Contains(got, "UNDECLARED") {
 		t.Errorf("asked for %v", got)
 	}
-	if hint := m.Hint([]string{"UNDECLARED"}); hint != "declare them with aqt-rig env add UNDECLARED" {
+	if hint := m.Hint([]string{"UNDECLARED", "PORT"}); !strings.Contains(hint, "aqt-rig env add UNDECLARED. aqt-rig env add --public PORT if it may be shown") {
 		t.Errorf("hint %q", hint)
 	}
 }

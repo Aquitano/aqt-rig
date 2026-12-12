@@ -235,7 +235,7 @@ func newRoot(sys *System, g *globals) *cobra.Command {
 		return g.applyHome(sys)
 	}
 	root.AddCommand(
-		newCommand(sys, g), initCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
+		newCommand(sys, g), initCommand(sys, g), planCommand(sys, g), applyCommand(sys, g), diffCommand(sys, g), whyCommand(sys, g), syncCommand(sys, g), statusCommand(sys, g),
 		upgradeCommand(sys, g), timerCommand(sys, g), toolsCommand(sys, g), validateCommand(sys, g), profilesCommand(sys, g), pinCommand(sys, g), moduleCommand(sys, g), envCommand(sys, g), skillCommand(sys, g), hookCommand(sys),
 	)
 	wrapArgs(root)

@@ -53,22 +53,47 @@ func (r *Report) CheckTypes(ctx context.Context, tools secrets.Tools) {
 // it. One about the project, with no place, is a problem of tsconfig.json.
 func diagnostics(repo, out string) config.Errors {
 	var list config.Errors
+	legacy := filepath.Join(repo, ".rig", "lib")
+	readsLegacy := false
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\r\n")
 		if found := diagnostic.FindStringSubmatch(line); found != nil {
 			file, number := secrets.TSConfig, 0
 			if found[1] != "" {
-				file = filepath.ToSlash(found[1])
+				file = filepath.ToSlash(inRepo(repo, found[1]))
 				number, _ = strconv.Atoi(found[2])
 			}
 			list = append(list, &config.Error{Path: file, Line: number, Message: found[3] + ": " + inRepo(repo, found[4])})
+			continue
+		}
+		if filepath.IsAbs(line) {
+			readsLegacy = readsLegacy || inLegacyLibrary(line, legacy)
 			continue
 		}
 		if last := len(list) - 1; last >= 0 && elaboration.MatchString(line) {
 			list[last].Message += "\n" + inRepo(repo, line)
 		}
 	}
+	if readsLegacy {
+		list = append(list, &config.Error{Path: secrets.TSConfig, Message: `TypeScript reads .rig/lib/ from an older aqt-rig. A fresh clone lacks those files. Remove the aqt-rig/* mapping, include .rig/aqt-rig.ts instead of .rig/**/*.ts and import the repo's copy from lib/`})
+	}
 	return list
+}
+
+// tsc can list a file through a different link to the checkout. A folder above the
+// checkout can also be named .rig/lib, so compare the directories themselves.
+func inLegacyLibrary(file, legacy string) bool {
+	for dir := filepath.Dir(file); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		if strings.EqualFold(filepath.Base(parent), ".rig") && strings.EqualFold(filepath.Base(dir), "lib") &&
+			config.SameFolder(dir, legacy) {
+			return true
+		}
+		dir = parent
+	}
 }
 
 // inRepo writes paths of the repo in a message of tsc relative to it.

@@ -33,7 +33,8 @@ Every state, code and `why` is a closed set that `codes.md` lists. A `hint` or `
 ```
 
 - `lines` are what the command prints for people, in order. `level` is `info`, `ok`, `warn` or `fail`. Act on `level` and `label`; `text` may change between releases.
-- `result` is there for `apply`, `sync`, `upgrade`, `timer`, `diff`, `new`, `init`, `profiles`, `pin`, `skill install`, `skill print` and the `module` commands. For `apply` it holds the keys of the `apply` part of `status --json` plus `waiting`, the files that wait for values; a dry run of `apply` has no `result`. For `sync` it holds `sync`, as in `status --json`, and `apply` when sync applied. For `--help` and `--version` it holds `text`.
+- `result` is there for `apply`, `sync`, `upgrade`, `timer`, `diff`, `new`, `init`, `profiles`, `plan`, `pin`, `skill install`, `skill print` and the `module` commands. For `apply` it holds the keys of the `apply` part of `status --json` plus `waiting`, the files that wait for values; a dry run of `apply` has no `result`. For `sync` it holds `sync`, as in `status --json`, and `apply` when sync applied. For `--help` and `--version` it holds `text`.
+- For `plan`, read `result.calls` for the declarations. Use `kind` to distinguish `link`, `file`, `step`, `clean` and `skills`. Each call lists the schema names it uses in `env`, when present. A link has a `source` and a `target`, and `sync` when true. With `--from`, read `result.changes` for the calls the target profile added, changed, removed or moved. The helper exports `ProfilePlan`, `PlannedCall` and `PlanComparison` for those results.
 - `error` is there only when the command failed with an error.
 - Output of the programs a command runs, such as install steps and extensions, goes to standard error.
 

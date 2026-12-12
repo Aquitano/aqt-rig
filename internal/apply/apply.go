@@ -143,6 +143,7 @@ type run struct {
 	// settled are the targets whose file of the kind they had before was decided before the
 	// calls, and unsettled those whose record of that kind could not be settled.
 	settled, unsettled map[string]bool
+	afterRelease       map[string]generated.Restoration
 	// entries are the planned links by path, and linkResults what became of the links so far.
 	entries     map[string]links.Entry
 	linkResults []links.Result
@@ -181,6 +182,9 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	r := &run{
 		ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Entry{},
 		unchanged: map[string]string{}, facts: values.Facts(env.Home, values.User(env.Getenv), env.OS),
+	}
+	if opts.DryRun {
+		r.afterRelease = map[string]generated.Restoration{}
 	}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {

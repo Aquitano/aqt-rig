@@ -16,12 +16,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check the release tag and select its notes
+        id: notes
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Use a release tag such as v0.6.0"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::The release commit must be on main"
+            exit 1
+          fi
+          header="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$header" ]; then echo "args=--release-header $header" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.3
-          args: release --clean
+          args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

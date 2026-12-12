@@ -31,55 +31,52 @@ func envCommand(sys *System, g *globals) *cobra.Command {
 	return cmd
 }
 
-// valueName is a name Varlock and the shells of steps read alike.
-var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
 func envAddCommand(sys *System, g *globals) *cobra.Command {
 	var public bool
 	cmd := &cobra.Command{
-		Use:     "add <NAME>...",
-		Short:   "Declare values in .env.schema, sensitive unless --public, and download Varlock when it is missing; it takes no value",
+		Use:     "add <NAME>",
+		Short:   "Declare one name in .env.schema, sensitive unless --public, and download Varlock if missing",
 		Example: "aqt-rig env add GIT_EMAIL --public\naqt-rig env add NPM_TOKEN",
-		Args:    cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			for _, name := range args {
-				if before, _, found := strings.Cut(name, "="); found {
-					return fail(ExitUsage, fmt.Errorf("aqt-rig env add declares %s and takes no value, so it printed none of it; aqt-rig apply asks for it at a terminal, or set it in %s", before, secrets.Local))
-				}
-				if !valueName.MatchString(name) {
-					return fail(ExitUsage, fmt.Errorf("%s is not a name: letters, digits and _, not starting with a digit", name))
-				}
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 1 || strings.Contains(args[0], "=") {
+				return errors.New("aqt-rig env add takes one name and no value. Run aqt-rig apply at a terminal to set the value")
 			}
+			if !values.ValidName(args[0]) {
+				return errors.New("a name must use letters, digits and _ and cannot start with a digit")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
 			repo, _, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			declared, err := declare(repo, args, public)
+			held, err := takeRunLock(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			defer func() { _ = held.Release() }()
+			declared, err := declare(repo, name, public)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
 			p := g.printer(sys)
 			if declared.created {
 				p.line(apply.OK, "env", secrets.Schema+": created, with a header that says how Varlock reads it")
 			}
-			for _, name := range declared.added {
+			if declared.added {
 				p.line(apply.OK, "env", name+": declared in "+secrets.Schema+", "+pick(public, "public", "sensitive"))
-			}
-			for _, name := range declared.present {
-				p.line(apply.Info, "env", name+": already in "+secrets.Schema+", so it stays as it is")
-			}
-			if err != nil {
-				return fail(ExitFailed, err)
+			} else {
+				p.line(apply.Info, "env", name+": already in "+secrets.Schema+". To change its sensitivity, edit the declaration there")
 			}
 			tools := secretTools(sys, repo)
 			if !tools.HasVarlock(cmd.Context()) {
-				held, err := takeRunLock(sys)
-				if err != nil {
-					return fail(ExitFailed, err)
-				}
-				defer func() { _ = held.Release() }()
 				if _, err := installTools(cmd.Context(), sys, p, tools, installAuto, []secrets.Tool{secrets.Varlock}, "run aqt-rig tools to download it"); err != nil {
 					return fail(ExitFailed, err)
 				}
 			}
-			if len(declared.added) > 0 {
+			if declared.added {
 				where := "which git ignores"
 				if ignored, err := values.LocalIgnored(cmd.Context(), repo); err != nil || !ignored {
 					where = "which git does not ignore here yet; add " + secrets.Local + " and .env.*.local to .gitignore first"
@@ -89,18 +86,17 @@ func envAddCommand(sys *System, g *globals) *cobra.Command {
 			return nil
 		},
 	}
+	// A pasted value beginning with a dash would otherwise be quoted in the flag error.
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, _ error) error {
+		return errors.New("invalid flag for aqt-rig env add. Pass one name, optionally with --public, and no value")
+	})
 	cmd.Flags().BoolVar(&public, "public", false, "a value output may show, such as an email; without it the value is sensitive and output never shows it")
 	return cmd
 }
 
-type declaration struct {
-	created        bool
-	added, present []string
-}
+type declaration struct{ created, added bool }
 
-// declare adds each name .env.schema does not declare yet, with no value, and creates the file
-// with the example's header when it is missing.
-func declare(repo string, names []string, public bool) (declaration, error) {
+func declare(repo, name string, public bool) (declaration, error) {
 	path := filepath.Join(repo, secrets.Schema)
 	var d declaration
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
@@ -118,50 +114,36 @@ func declare(repo string, names []string, public bool) (declaration, error) {
 		return d, fmt.Errorf("read %s: %w", secrets.Schema, err)
 	}
 	text := string(data)
-	newline := "\n"
-	if strings.Contains(text, "\r\n") {
-		newline = "\r\n"
-	}
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		text += newline
-	}
-	// Written out, since a schema may set @defaultSensitive=false.
-	decorator := "# @sensitive"
-	if public {
-		decorator = "# @sensitive=false"
-	}
-	var out strings.Builder
-	out.WriteString(text)
-	present := declared(text)
-	for _, name := range names {
-		if present[name] {
-			d.present = append(d.present, name)
-			continue
+	if !declared(text, name) {
+		newline := pick(strings.Contains(text, "\r\n"), "\r\n", "\n")
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			text += newline
 		}
-		out.WriteString(newline + decorator + newline + name + "=" + newline)
-		d.added, present[name] = append(d.added, name), true
-	}
-	if len(d.added) == 0 && !d.created {
+		// Written out, since a schema may set @defaultSensitive=false.
+		decorator := pick(public, "# @sensitive=false", "# @sensitive")
+		text += newline + decorator + newline + name + "=" + newline
+		d.added = true
+	} else if !d.created {
 		return d, nil
 	}
-	if err := os.WriteFile(path, []byte(out.String()), 0o600); err != nil {
-		return declaration{present: d.present}, fmt.Errorf("write %s: %w", secrets.Schema, err)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return declaration{}, fmt.Errorf("write %s: %w", secrets.Schema, err)
 	}
 	return d, nil
 }
 
-// declared is every name an item of schema sets, read as Varlock 1.25.0's env-spec grammar reads
-// items: a line inside a value that spans lines, such as a quoted string, is part of that value.
-func declared(schema string) map[string]bool {
-	names := map[string]bool{}
+// A line inside a multiline value is part of that value, even if it looks like a declaration.
+func declared(schema, name string) bool {
 	lines := strings.Split(strings.ReplaceAll(schema, "\r\n", "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		if m := itemLine.FindStringSubmatch(lines[i]); m != nil {
-			names[m[1]] = true
+			if m[1] == name {
+				return true
+			}
 			i += spanned(lines[i+1:], strings.TrimLeft(m[2], " \t"))
 		}
 	}
-	return names
+	return false
 }
 
 var itemLine = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=(.*)$`)

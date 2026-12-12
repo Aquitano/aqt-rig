@@ -173,23 +173,23 @@ func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.repo, "rig.yaml", string(rig)+"skills:\n  source: shared/skills\n")
-	entry, err := os.ReadFile(filepath.Join(f.repo, "rig.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.write(f.repo, "rig.ts", strings.Replace(string(entry), `      codingAgents(m);
-`, `      m.skills("~/.claude/skills", { exclude: "review" } as never);
-      m.skills("~/../etc/skills");
-      m.skills("~/.editorconfig");
-      m.skills("~/.agents/skills", { requires: { "pdf-tools": ["pdftotext"] } } as never);
-`, 1))
+	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
+import { base } from "./modules/base.ts";
+export default rig({ profiles: {
+  lin: profile("linux", base, (m) => {
+    m.skills("~/.claude/skills", { exclude: "review" } as never);
+    m.skills("~/../etc/skills");
+    m.skills("~/.editorconfig");
+    m.skills("~/.agents/skills", { requires: { "pdf-tools": ["pdftotext"] } } as never);
+  }),
+} });
+`)
 	f.write(f.repo, "shared/skills/pdf-tools/SKILL.md", "# pdf-tools\n")
-	f.expect(1, "--repo", f.repo, "validate")
 	want := []string{
-		"rig.ts:10: skills ~/.claude/skills: exclude: expected a list",
-		"rig.ts:11: skills ~/../etc/skills: is not in the home folder; write it as ~/...",
-		"rig.ts:12: skills ~/.editorconfig is also linked by profile lin; drop one of them",
-		"rig.ts:13: skills ~/.agents/skills: requires: pdf-tools: expected a single value",
+		"rig.ts:5: skills ~/.claude/skills: exclude: expected a list",
+		"rig.ts:6: skills ~/../etc/skills: is not in the home folder; write it as ~/...",
+		"rig.ts:7: skills ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:8: skills ~/.agents/skills: requires: pdf-tools: expected a single value",
 		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
@@ -208,18 +208,42 @@ func TestValidatePutsAValueThatBreaksItsTypeOnItsLine(t *testing.T) {
 	}
 }
 
-// A program reading validate --json gets the file and line rig.ts threw at, not only the text.
-func TestValidateJSONGivesTheLineAnErrorWasThrownOn(t *testing.T) {
+func TestValidateJSONGivesTheFileAndLineOfABuildError(t *testing.T) {
 	t.Parallel()
-	f := exampleRepo(t)
-	f.write(f.repo, "modules/base.ts", "import \"./thrown here.ts\";\nexport const x = 1;\n")
-	f.write(f.repo, "modules/thrown here.ts", "export const x = 1;\nfunction f(): number { return (null as any).y; }\nf();\n")
+	for _, code := range []string{
+		"function f(): number { return (null as never).y; }\nf();\n",
+		"export const stamp = Date.now();\n",
+		"await Promise.resolve(); export const stamp = Date.now();\n",
+		"export const broken = ;\n",
+		"import './missing.ts';\n",
+		"await import('./missing.ts');\n",
+		"const file = './missing.ts'; await import(file);\n",
+	} {
+		f := exampleRepo(t)
+		withoutTypeCheck(f)
+		f.write(f.repo, "modules/base.ts", "import \"./broken here.ts\";\nexport function base() {}\n")
+		f.write(f.repo, "modules/broken here.ts", "export const x = 1;\n"+code)
+		var problems []validate.Problem
+		if err := json.Unmarshal([]byte(f.expect(1, "--repo", f.repo, "validate", "--json")), &problems); err != nil {
+			t.Fatal(err)
+		}
+		if len(problems) != 1 || problems[0].File != "modules/broken here.ts" || problems[0].Line != 2 {
+			t.Errorf("validate --json for %q: %+v", code, problems)
+		}
+	}
+}
+
+func TestValidateLocatesAMissingDependencyInsideADynamicImport(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "rig.ts", "await import('./base/module.ts');\n")
+	f.write(f.repo, "base/module.ts", "export const x = 1;\nimport './missing.ts';\n")
 	var problems []validate.Problem
 	if err := json.Unmarshal([]byte(f.expect(1, "--repo", f.repo, "validate", "--json")), &problems); err != nil {
 		t.Fatal(err)
 	}
-	if len(problems) != 1 || problems[0].File != "modules/thrown here.ts" || problems[0].Line != 2 {
-		t.Errorf("validate --json of a rig.ts that throws: %+v", problems)
+	if len(problems) != 1 || problems[0].File != "base/module.ts" || problems[0].Line != 2 {
+		t.Errorf("validate --json: %+v", problems)
 	}
 }
 
@@ -324,10 +348,40 @@ func TestValidateReportsTypeErrorsWithTheirCode(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.repo, ".env.schema")); err != nil {
 		t.Fatal(err)
 	}
+	project := mustRead(t, filepath.Join(f.repo, "tsconfig.json"))
+	f.write(f.repo, "tsconfig.json", strings.Replace(project, `"compilerOptions": {`, `"compilerOptions": { "noCheck": true, "listFilesOnly": true,`, 1))
 	f.write(f.repo, "modules/extra.ts", "import { type Machine } from \"aqt-rig\";\n\nexport function extra(m: Machine) {\n  m.lnk(\"~/.extra\", \"base/editorconfig\");\n}\n")
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "modules/extra.ts:4: TS2551: ") {
 		t.Errorf("exit %d, printed:\n%s\nstderr: %s", code, f.out.String(), f.err.String())
 	}
+}
+
+func TestValidateRefusesTypesFromAnOldLibraryOnlyWhenTscReadsThem(t *testing.T) {
+	t.Parallel()
+	needTypeScript(t)
+	f := setup(t)
+	project := mustRead(t, filepath.Join("..", "..", "examples", "config-repo", "tsconfig.json"))
+	f.write(f.repo, ".rig/lib/agents/index.ts", "export interface Adapter {}\n")
+	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "aqt-rig/agents";`)
+	checkStale := func(repo, library string) {
+		t.Helper()
+		f.write(f.repo, "tsconfig.json", strings.Replace(project, `"paths": {`, `"explainFiles": true, "paths": { "aqt-rig/*": ["`+library+`/*"],`, 1))
+		if out := f.expect(1, "--repo", repo, "validate"); !strings.Contains(out, "tsconfig.json: TypeScript reads .rig/lib/") {
+			t.Errorf("validate %s with stale types from %s:\n%s", repo, library, out)
+		}
+	}
+	checkStale(f.repo, "./.rig/lib")
+	alias := filepath.Join(filepath.Dir(f.repo), "checkout")
+	if err := os.Symlink(f.repo, alias); err != nil {
+		t.Logf("cannot link the checkout: %v", err)
+	} else {
+		checkStale(alias, "./.rig/lib")
+		checkStale(f.repo, "../checkout/.rig/lib")
+	}
+	f.write(f.repo, "lib/agents/index.ts", "export interface Adapter {}\n")
+	f.write(f.repo, "modules/imports.ts", `import type { Adapter } from "../lib/agents/index.ts";`)
+	f.write(f.repo, "tsconfig.json", project)
+	f.expect(0, "--repo", f.repo, "validate")
 }
 
 // A composite project with its build info outside the repo checks the same and writes nothing.

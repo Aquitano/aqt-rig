@@ -356,6 +356,9 @@ func Test_s50_target_changes_kind(t *testing.T) {
 			m.apply(apply.Options{})
 			c.to(m)
 			m.apply(apply.Options{DryRun: true})
+			if !m.printed("~/.x: would be created") {
+				t.Errorf("a dry run should create the new target after releasing the old one:\n%s", strings.Join(m.lines, "\n"))
+			}
 			if given := slices.DeleteFunc(slices.Clone(m.lines), func(l string) bool { return !strings.Contains(l, "would give back") }); len(given) > 1 {
 				t.Errorf("a dry run names the give-back more than once:\n%s", strings.Join(m.lines, "\n"))
 			}
@@ -373,6 +376,62 @@ func Test_s50_target_changes_kind(t *testing.T) {
 				t.Errorf("removing the line left ~/.x: %q\n%s", m.read(".x"), strings.Join(m.lines, "\n"))
 			}
 		})
+	}
+}
+
+func TestDryRunChecksTheFileThePreviousDeclarationWouldGiveBack(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"link", "text"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.writeHome(".x", `{"key":"mine"}`)
+			const content = "this is not JSON\n"
+			if kind == "link" {
+				m.write("common/x.conf", content)
+				m.declareX(rigtest.Paths{{"~/.x", "x.conf"}}, nil)
+			} else {
+				m.declareX(nil, &rigtest.File{Target: "~/.x", Text: []any{content}})
+			}
+			m.applyAtTerminal("main")
+			m.declareX(nil, &rigtest.File{Target: "~/.x", JSON: map[string]any{"key": "profile"}})
+			preview := m.apply(apply.Options{DryRun: true})
+			if m.read(".x") != content || m.isX() != (kind == "link") || len(preview.Failed) > 0 || !slices.Contains(preview.Kept, "~/.x") {
+				t.Fatalf("the dry run should leave the target alone and keep the original file's key:\n%s", strings.Join(m.lines, "\n"))
+			}
+			m.apply(apply.Options{})
+			if m.isX() || m.read(".x") != `{"key":"mine"}` {
+				t.Errorf("apply disagreed with the dry run:\n%s", strings.Join(m.lines, "\n"))
+			}
+		})
+	}
+}
+
+func TestDryRunKeepsAnOwnersLinkInFrontOfASavedFolder(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeHome(".x/inside", "mine\n")
+	m.declareX(nil, &rigtest.File{Target: "~/.x", Text: []any{"managed\n"}})
+	m.applyAtTerminal("main")
+	m.declareX(nil, &rigtest.File{Target: "~/.x", JSON: map[string]any{"key": "profile"}})
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed("would move back from ~/.x.pre-aqt-rig") || !m.printed("~/.x: a real folder is in the way") {
+		t.Fatalf("the dry run missed the folder the release would restore:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.writeHome("other", "not JSON\n")
+	path := filepath.Join(m.home, ".x")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(m.home, "other"), path); err != nil {
+		t.Skip(err)
+	}
+	for _, preview := range []bool{true, false} {
+		m.apply(apply.Options{DryRun: preview})
+		if !m.printed("~/.x: a link to ") || !m.printed("a yes leaves it for now: does not parse") ||
+			m.printed("would replace the link") || m.printed("would move back") || !m.isX() || m.read(".x.pre-aqt-rig/inside") != "mine\n" {
+			t.Errorf("dry run %t: the owner's link should stay in the way:\n%s", preview, strings.Join(m.lines, "\n"))
+		}
 	}
 }
 

@@ -17,7 +17,7 @@ A command works on the repo `--repo` or `$AQT_RIG_REPO` names, else the current 
 ## Commands, in the order to run them
 
 1. `aqt-rig status --json` reads the state. It never fetches and changes nothing. Start with `health.findings`, worst first, and look up each `code` in `codes.md`.
-2. `aqt-rig validate` runs `rig.ts` as it is and prints every problem as `file:line: message`. Run it after every edit to `rig.yaml` or a `.ts` file, and again until it exits 0.
+2. `aqt-rig validate` runs `rig.ts` as it is and prints every problem as `file:line: message`. Run it after every edit to `rig.yaml` or a `.ts` file, and again until it exits 0. Use `aqt-rig plan <profile>` to inspect the calls on any OS without loading machine values or running step checks.
 3. `aqt-rig apply --dry-run` says what apply would change. `aqt-rig diff [<file>]` shows how a generated file differs, and `aqt-rig why <path>` names the line of `rig.ts` that made a file or link. None of them writes a file, link or record, but a dry run still runs each step's check, which can be any command the repo wrote, so read a new or changed step's check before a dry run.
 4. `aqt-rig apply` applies. Without a terminal it asks nothing and leaves what needs a person.
 5. `aqt-rig sync` commits, takes in, pushes and applies. `aqt-rig sync --dry-run` says what it would do.
@@ -36,6 +36,7 @@ Every command takes `--json` and then prints one JSON document. `status.md` says
 - Edit an own skill in place and leave the commit to sync. Change a skill copied from another repository in its source repository (see `sync.md`).
 - Never read, print or edit `.env.local` or `.env.<profile>.local`, and never run `varlock load`: even with `--agent` it prints the first two characters of every sensitive value. `aqt-rig apply --dry-run` names each missing value, and `aqt-rig validate` the file and line of an invalid one, without showing a sensitive value (see `values.md`).
 - A sensitive value goes only into a file's content, never into a step's `env`, a condition or a command's text.
+- Leave `aqt-rig diff --show-content` to the owner in a private terminal. Git and npm can add credentials that the profile never declared.
 - Leave a path that apply reports as in the way. Only the owner replaces it, at a terminal.
 - Never edit or remove `rig:` in `rig.yaml` to match this machine. The pin holds for every machine.
 - When a push fails with `aqt-rig: refused the push of ...`, fix what the message lists, commit the fix and push again. Never push with `--no-verify`.

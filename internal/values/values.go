@@ -44,7 +44,8 @@ type Machine struct {
 	// tools run Varlock for the profile the values were loaded for.
 	tools secrets.Tools
 	// local are the names .env.local has a line for, which are never asked for again.
-	local []string
+	local      []string
+	publicOnly []string
 }
 
 // Load runs Varlock once for the plan, with its profile as RIG_PROFILE. Names the plan uses are
@@ -61,6 +62,7 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 		return Machine{}, err
 	}
 	m := Machine{Variables: map[string]string{}, Raw: map[string]jsontext.Value{}, Facts: facts, loaded: loaded, tools: tools, local: local}
+	m.publicOnly = namesIn(plan, config.Call.OutsideContent)
 	if loaded.Unread != nil {
 		m.Problems = append(m.Problems, loaded.Unread.Error())
 	}
@@ -135,9 +137,13 @@ func LocalIgnored(ctx context.Context, repo string) (bool, error) {
 
 // Names are the names of .env.schema the plan's calls use.
 func Names(plan config.Plan) []string {
+	return namesIn(plan, config.Call.Refs)
+}
+
+func namesIn(plan config.Plan, refs func(config.Call) []config.Ref) []string {
 	var names []string
 	for _, c := range plan.Calls {
-		for _, ref := range c.Refs() {
+		for _, ref := range refs(c) {
 			if ref.Kind == config.RefEnv && !slices.Contains(names, ref.Name) {
 				names = append(names, ref.Name)
 			}
@@ -209,23 +215,43 @@ func (m Machine) Hidden() []string {
 	return hidden
 }
 
+const namePattern = `[A-Za-z_][A-Za-z0-9_]*`
+
+var valueName = regexp.MustCompile("^" + namePattern + "$")
+
+func ValidName(name string) bool { return valueName.MatchString(name) }
+
+// DeclareHint gives the same command for a missing name in apply and validate.
+func DeclareHint(name string, publicOnly bool) string {
+	if !ValidName(name) {
+		return "check the name in rig.ts and declare it in " + secrets.Schema
+	}
+	if publicOnly {
+		return "aqt-rig env add --public " + name + " if it may be shown, or use it only in a file's content"
+	}
+	return "aqt-rig env add " + name
+}
+
 // Hint says how to get the missing values a template waits for.
 func (m Machine) Hint(missing []string) string {
+	if m.loaded.Unread != nil && !m.loaded.NoSchema {
+		return "see the values warning"
+	}
 	invalid := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].Invalid() })
 	inLocal := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.local, name) })
 	var undeclared []string
 	for _, name := range missing {
 		if _, declared := m.loaded.Items[name]; !declared {
-			undeclared = append(undeclared, name)
+			undeclared = append(undeclared, DeclareHint(name, slices.Contains(m.publicOnly, name)))
 		}
 	}
 	switch {
-	case m.loaded.NoSchema:
-		return "declare them with aqt-rig env add " + strings.Join(undeclared, " ") + ", then run aqt-rig apply in a terminal"
-	case m.loaded.Unread != nil:
-		return "see the values warning"
 	case len(undeclared) > 0:
-		return "declare them with aqt-rig env add " + strings.Join(undeclared, " ")
+		hint := strings.Join(undeclared, ". ")
+		if m.loaded.NoSchema {
+			hint += ". Then run aqt-rig apply in a terminal"
+		}
+		return hint
 	case invalid:
 		return "see the values warning, then fix them where aqt-rig validate names the file and line that set them"
 	case inLocal:
@@ -338,7 +364,7 @@ func (m Machine) Ask(ctx context.Context, names []string, prompter Prompter, out
 }
 
 // assignment is a line of an .env file that sets a name, as Varlock reads it.
-var assignment = regexp.MustCompile(`^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=`)
+var assignment = regexp.MustCompile(`^\s*(?:export\s+)?(` + namePattern + `)\s*=`)
 
 // localNames are the names the file has a line for. A file that does not exist has none.
 func localNames(path string) ([]string, error) {

@@ -208,6 +208,8 @@ func (v Value) Refs() []Ref {
 	return refs
 }
 
+var escapeTemplate = strings.NewReplacer("\\", "\\\\", "`", "\\`", "${", "\\${")
+
 // String is the value as rig.ts names it: a literal as written, env.NAME, m.home or fmt`...`.
 func (r Ref) String() string {
 	switch r.Kind {
@@ -223,7 +225,7 @@ func (r Ref) String() string {
 		out.WriteString("fmt`")
 		for _, part := range r.Parts {
 			if text, ok := part.Text(); ok {
-				out.WriteString(strings.ReplaceAll(text, "`", "\\`"))
+				out.WriteString(escapeTemplate.Replace(text))
 				continue
 			}
 			out.WriteString("${" + part.String() + "}")

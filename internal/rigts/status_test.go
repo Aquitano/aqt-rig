@@ -16,10 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
-var update = flag.Bool("update", false, "write status.ts and docs/report.schema.json from the Go types in internal/status")
+var update = flag.Bool("update", false, "write status.ts, plan.ts and docs/report.schema.json from the Go types")
 
 // The Status type an extension reads is generated from the Go types status --json marshals, so
 // the two cannot drift.
@@ -28,27 +29,47 @@ func TestTheStatusTypeMatchesTheGoTypes(t *testing.T) {
 	root := reflect.TypeFor[status.Status]()
 	ts := tsTypes{t: t, module: strings.TrimSuffix(root.PkgPath(), "/internal/status")}
 	want := "\n/** What aqt-rig status --json prints. Generated from the Go types in internal/status. */\nexport interface Status " + ts.object(root, "") + "\n"
+	checkTypes(t, "status.ts", want)
+}
+
+func TestThePlanTypesMatchTheGoTypes(t *testing.T) {
+	t.Parallel()
+	plan := reflect.TypeFor[config.ProfilePlan]()
+	comparison := reflect.TypeFor[config.PlanComparison]()
+	ts := tsTypes{t: t, module: strings.TrimSuffix(plan.PkgPath(), "/internal/config"), nonNilSlices: true}
+	want := "\n/** The fields of a plan call. Generated from internal/config. */\ninterface PlanFields " + ts.object(reflect.TypeFor[config.PlannedCall](), "") + "\n" +
+		"\n/** The result of aqt-rig plan --json. */\nexport interface ProfilePlan " + ts.object(plan, "") + "\n" +
+		"\n/** The result of aqt-rig plan --from with --json. */\nexport interface PlanComparison " + ts.object(comparison, "") + "\n"
+	checkTypes(t, "plan.ts", want)
+}
+
+func checkTypes(t *testing.T, name, want string) {
+	t.Helper()
 	if *update {
-		if err := os.WriteFile("status.ts", []byte(want), 0o600); err != nil {
+		if err := os.WriteFile(name, []byte(want), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	if got, err := os.ReadFile("status.ts"); err != nil || string(got) != want {
-		t.Errorf("internal/rigts/status.ts is not what the Go types in internal/status give; run mise exec -- go test ./internal/rigts -run %s -update\nwant:\n%s", t.Name(), want)
+	if got, err := os.ReadFile(name); err != nil || string(got) != want {
+		t.Errorf("internal/rigts/%s differs from the Go types; run mise exec -- go test ./internal/rigts -run %s -update\nwant:\n%s", name, t.Name(), want)
 	}
 }
 
 // tsTypes writes a Go type as the TypeScript type of its JSON: a pointer, slice or map may be
 // null, an omitempty field is optional, and a string type with constants is their union.
 type tsTypes struct {
-	t      *testing.T
-	module string
+	t            *testing.T
+	module       string
+	nonNilSlices bool
 }
 
 func (w tsTypes) of(t reflect.Type, indent string) string {
-	if t == reflect.TypeFor[time.Time]() {
+	switch t {
+	case reflect.TypeFor[time.Time]():
 		return "string"
+	case reflect.TypeFor[config.PlannedCall]():
+		return "PlannedCall"
 	}
 	switch t.Kind() {
 	case reflect.Pointer:
@@ -57,6 +78,9 @@ func (w tsTypes) of(t reflect.Type, indent string) string {
 		elem := w.of(t.Elem(), indent)
 		if strings.Contains(elem, " | ") && !strings.HasPrefix(elem, "{") {
 			elem = "(" + elem + ")"
+		}
+		if w.nonNilSlices {
+			return "readonly " + elem + "[]"
 		}
 		return "readonly " + elem + "[] | null"
 	case reflect.Map:
