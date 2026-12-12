@@ -24,7 +24,9 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 
 ## Updates and removal
 
-Run `aqt-rig module update argus` with a newer Rig release. Review and commit the changed pins. To update the worker independently, save the release's `argus-release.ts` in `modules/`. Inspect the URLs and hashes before committing the file. Import `{ release }` from `"./argus-release.ts"` in your wrapper and pass `release` to `argus(m, { url, release })`. The next apply downloads a separate file. The installer pauses new claims and waits up to 25 minutes for current work to finish. A timeout keeps the old service in place for a later retry.
+Run `aqt-rig module update argus` with a newer Rig release. Review and commit the changed pins. Each release embeds its version in the worker, so updating the bundled pins replaces the worker even if its source is unchanged.
+
+To update the worker independently, save the release's `argus-release.ts` in `modules/`. Inspect the URLs and hashes before committing the file. Import `{ release }` from `"./argus-release.ts"` in your wrapper and pass `release` to `argus(m, { url, release })`. The next apply downloads a separate file. The installer pauses new claims and waits up to 25 minutes for current work to finish. A timeout keeps the old service in place for a later retry.
 
 To remove the worker, remove the profile call and run `aqt-rig apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply uses the last successful install to unregister the service, even after a failed upgrade. A failed uninstall stays pending for the next manual apply. Cached executables and the report token stay in place. Revoke the machine in Maintenance only when you also want its reports to stop.
 

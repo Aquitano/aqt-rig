@@ -207,7 +207,18 @@ function Issued({
               </>
             ) : (
               <>
-                <p>Use the native worker with the two downloaded files in the same folder.</p>
+                <p>
+                  Download the worker for your OS and architecture from{" "}
+                  <a className="blue" href="https://github.com/Aquitano/aqt-rig/releases/latest" target="_blank" rel="noreferrer">
+                    Rig releases
+                  </a>
+                  . Check its SHA-256 against{" "}
+                  <a className="blue" href="https://github.com/Aquitano/aqt-rig/releases/latest/download/argus-checksums.txt" target="_blank" rel="noreferrer">
+                    argus-checksums.txt
+                  </a>
+                  . Put it on your PATH as <code>argus-worker.exe</code> on Windows. On Linux and macOS, name it <code>argus-worker</code> and give it execute permission.
+                </p>
+                <p>Run it from the folder containing worker.json and worker.token.</p>
                 <pre>argus-worker --config worker.json run</pre>
                 <p>Or use the bundled client with Node 26.</p>
                 <pre>node rig-hub.cjs -c worker.json worker</pre>
