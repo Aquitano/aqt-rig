@@ -1,0 +1,79 @@
+package worker
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/gofrs/flock"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/lock"
+)
+
+// Service registers the current executable for one config under the current user.
+type Service struct {
+	Home, File, Binary string
+	Managed            bool
+	Run                command.Runner
+}
+
+func (s Service) name() string {
+	sum := sha256.Sum256([]byte(s.File))
+	return fmt.Sprintf("argus-worker-%x", sum[:6])
+}
+
+func (s Service) owner() string {
+	if s.Managed {
+		return s.name() + " installed by aqt-rig"
+	}
+	return s.name() + " installed manually"
+}
+
+func (s Service) Manage(ctx context.Context, action string) error {
+	if strings.ContainsAny(s.File+s.Binary, "\n\r") {
+		return errors.New("service paths cannot contain line breaks")
+	}
+	switch action {
+	case "status":
+		return s.manage(ctx, action)
+	case "install":
+		raw, err := os.ReadFile(s.File)
+		if err != nil {
+			return err
+		}
+		if _, err := parse(raw, s.File, s.Home); err != nil {
+			return err
+		}
+	case "uninstall":
+	default:
+		return errors.New("use service install, status or uninstall")
+	}
+	// The worker takes busy before testing drain. Once both are ours there is
+	// no assignment in flight, including one still waiting for its claim reply.
+	drain, err := lock.Take(s.File + ".drain")
+	if err != nil {
+		return fmt.Errorf("start draining: %w", err)
+	}
+	defer func() { _ = drain.Release() }()
+	busy := flock.New(s.File + ".busy")
+	wait, cancel := context.WithTimeout(ctx, 25*time.Minute)
+	defer cancel()
+	ok, err := busy.TryLockContext(wait, 250*time.Millisecond)
+	if err != nil || !ok {
+		return fmt.Errorf("worker still busy, leaving the service unchanged: %w", err)
+	}
+	defer func() { _ = busy.Unlock() }()
+	return s.manage(ctx, action)
+}
+
+func (s Service) call(ctx context.Context, program string, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err := s.Run(ctx, program, args...)
+	return err
+}

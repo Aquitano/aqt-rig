@@ -43,6 +43,7 @@ export const offer = record({
   fetch: Schema.optional(Schema.Boolean),
 });
 export const heartbeat = record({
+  workerVersion: Schema.optional(label),
   slots: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
   reserve: nonnegative,
   onBattery: Schema.Boolean,

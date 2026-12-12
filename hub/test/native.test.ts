@@ -1,0 +1,72 @@
+import { strict as assert } from "node:assert";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { serve } from "@hono/node-server";
+import { capture } from "../src/client/git.ts";
+import { createApp } from "../src/server/http.ts";
+import { openStore } from "../src/server/store.ts";
+
+const binary = process.env.ARGUS_WORKER;
+
+await test("the native worker reloads its offers and runs a patch in a disposable checkout", { skip: !binary }, async (t) => {
+  assert.ok(binary);
+  const repo = await mkdtemp(join(tmpdir(), "argus-native-"));
+  const store = openStore(":memory:");
+  const app = createApp({ store, html: "" });
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+  let stop: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    await stop?.();
+    server.close();
+    store.db.close();
+    await rm(repo, { recursive: true, force: true });
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const git = (...args: Array<string>) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("init", "-q");
+  const source = join(repo, "source.txt");
+  await writeFile(source, "committed\n");
+  git("add", "source.txt");
+  git("-c", "user.name=sample", "-c", "user.email=sample@example.org", "commit", "-qm", "base");
+  await writeFile(source, "sent as a patch\n");
+  const changes = await capture(repo, []);
+  await writeFile(source, "local edits\n");
+
+  const file = join(repo, "worker.json");
+  const config = { url: `http://127.0.0.1:${address.port}`, reserveGiB: 0, onBattery: true, tokenFile: "worker.token" };
+  await writeFile(join(repo, config.tokenFile), store.issue("worker", "build"));
+  await writeFile(file, JSON.stringify(config));
+  const child = spawn(binary, ["--config", file, "run"], { cwd: repo });
+  const closed = once(child, "close");
+  let errors = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    errors += chunk;
+  });
+  stop = async () => {
+    child.kill();
+    await closed;
+    if (errors) {
+      t.diagnostic(errors);
+    }
+  };
+  const wait = { interval: 100, timeout: 20_000 };
+  await t.waitFor(() => assert.ok(store.hosts()[0]?.info?.workerVersion), wait);
+  assert.deepEqual(store.hosts()[0].info?.offers, []);
+  const command = [process.execPath, "-e", "console.log(require('node:fs').readFileSync('source.txt','utf8'))"];
+  const projects = { demo: { repo, jobs: { check: { command } } } };
+  await writeFile(file, JSON.stringify({ ...config, projects }));
+  await t.waitFor(() => assert.equal(store.hosts()[0].info?.offers[0]?.head, changes.commit), wait);
+  const job = store.submit({ project: "demo", task: "check", ...changes });
+  await t.waitFor(() => assert.notEqual(store.getJob(job.id).finished, null), wait);
+  const result = store.getJob(job.id);
+  assert.equal(result.state, "succeeded", result.error ?? result.log);
+  assert.match(result.log, /sent as a patch/);
+  assert.equal(await readFile(source, "utf8"), "local edits\n");
+  assert.equal(git("worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1);
+});

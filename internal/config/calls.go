@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -152,14 +153,15 @@ func parseDownload(value json.RawMessage) (Action, error) {
 	}
 	u, err := url.Parse(file.URL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return Action{}, fmt.Errorf("download() needs an HTTPS URL without credentials or a fragment")
+		return Action{}, errors.New("download() needs an HTTPS URL without credentials or a fragment")
 	}
 	if _, err := hex.DecodeString(file.SHA256); err != nil || len(file.SHA256) != 64 {
-		return Action{}, fmt.Errorf("download() needs a SHA-256 of 64 hex digits")
+		return Action{}, errors.New("download() needs a SHA-256 of 64 hex digits")
 	}
+	file.SHA256 = strings.ToLower(file.SHA256)
 	name, home := strings.CutPrefix(file.Target, "~/")
 	if !home || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, ":\\\x00") {
-		return Action{}, fmt.Errorf("download() needs a file under ~/ without . or .. in its path")
+		return Action{}, errors.New("download() needs a file under ~/ without . or .. in its path")
 	}
 	arg := fmt.Sprintf("%s to %s (sha256 %s, executable %t)", file.URL, file.Target, file.SHA256, file.Executable)
 	return Action{Kind: Download, Arg: arg, File: &file}, nil

@@ -1,0 +1,92 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
+)
+
+var (
+	commitID = regexp.MustCompile(`^([[:xdigit:]]{40}|[[:xdigit:]]{64})$`)
+	jobID    = regexp.MustCompile(`^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$`)
+)
+
+func git(ctx context.Context, repo string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repo
+	cmd.Env = command.WithEnv(os.Environ(), map[string]string{"GIT_TERMINAL_PROMPT": "0"})
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := command.Exec(ctx, cmd); err != nil {
+		return "", command.NewError("git", args, stderr.String(), err)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+func inWorktree(ctx context.Context, p project, job *assignment, run func(string) error) (err error) {
+	if _, err := git(ctx, p.Repo, "cat-file", "-e", job.Commit+"^{commit}"); err != nil {
+		if !p.Fetch {
+			return fmt.Errorf("commit %s unavailable and fetch disabled: %w", job.Commit, err)
+		}
+		if _, err := git(ctx, p.Repo, "fetch", "--no-tags", "origin", job.Commit); err != nil {
+			return fmt.Errorf("fetch commit: %w", err)
+		}
+	}
+	temp, err := os.MkdirTemp("", "argus-job-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(temp)) }()
+	root, err := filepath.EvalSymlinks(temp)
+	if err != nil {
+		return err
+	}
+	work, hooks := filepath.Join(root, "work"), filepath.Join(root, "hooks")
+	if err := os.Mkdir(hooks, 0o700); err != nil {
+		return err
+	}
+	added := false
+	defer func() {
+		err = errors.Join(err, removeWorktree(context.WithoutCancel(ctx), p.Repo, work, added))
+	}()
+	if _, err := git(ctx, p.Repo, "-c", "core.hooksPath="+filepath.ToSlash(hooks), "worktree", "add", "--detach", work, job.Commit); err != nil {
+		return fmt.Errorf("add worktree: %w", err)
+	}
+	added = true
+	if len(job.Patch) > 0 {
+		patch := filepath.Join(root, "changes.patch")
+		if err := os.WriteFile(patch, job.Patch, 0o600); err != nil {
+			return fmt.Errorf("save patch: %w", err)
+		}
+		if _, err := git(ctx, work, "apply", "--binary", "--whitespace=nowarn", patch); err != nil {
+			return fmt.Errorf("apply patch: %w", err)
+		}
+	}
+	return run(work)
+}
+
+func removeWorktree(ctx context.Context, repo, path string, added bool) error {
+	// Git can register a worktree before an interrupted checkout creates its .git file.
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	if !added {
+		list, err := git(ctx, repo, "worktree", "list", "--porcelain", "-z")
+		if err != nil || !strings.Contains("\x00"+list, "\x00worktree "+filepath.ToSlash(path)+"\x00") {
+			return err
+		}
+	}
+	_, err := git(ctx, repo, "worktree", "remove", "--force", "--force", path)
+	return err
+}
