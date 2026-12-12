@@ -254,7 +254,7 @@ The machine `m` has these members:
 | `m.toml(...)` | the same for a TOML file (see Files from an object) |
 | `m.ini(target, doc)`, `m.gitconfig(target, doc)` | a whole INI or git config file, written from these keys |
 | `m.text(target, content)` | the whole content of a file |
-| `m.step(name, { env, check, run, undo })` | a command that runs when its check fails, and the one that removes what it installed |
+| `m.step(name, { env, check, run, undo, strictUndo })` | a command that runs when its check fails, and the one that removes what it installed |
 | `m.clean(...folders)` | dead links into the repo to remove from these folders |
 | `m.when(condition, body)` | the calls of `body` hold only on a machine where `condition` does |
 | `m.match(value, cases)` | each case declares a module under a condition that compares a public string with the case name |
@@ -358,7 +358,7 @@ const tool = download({ url, sha256, target: "~/.local/bin/example-1", executabl
 m.step("example", { check: tool, run: tool });
 ```
 
-`m.step(name, { env, check, run, undo })` runs `run` when `check` fails. The build refuses a step with any other key, naming the line. A check is one of:
+`m.step(name, { env, check, run, undo, strictUndo })` runs `run` when `check` fails. The build refuses a step with any other key, naming the line. A check is one of:
 
 | Check | Passes when |
 |---|---|
@@ -382,6 +382,8 @@ m.step("note", {
 `env` maps a name to a public value of the machine: `env.NAME`, `env.NAME.or(...)`, a fact such as `m.hostname`, or a literal. The check and the command of the step, whatever their kind, get each name in their environment, which bash reads as `"$EMAIL"` and PowerShell as `$env:EMAIL`, so a space, a quote or a `$(...)` in a value reaches the command as that text and runs nothing. A name is letters, digits and `_`, not starting with a digit, so bash and PowerShell both read it as a variable. `HOME`, `PATH` and `DOTFILES`, which aqt-rig sets for every step, and any name that starts with `AQT_RIG_`, aqt-rig's own, are refused in any case, and so are two names that differ only in case, which Windows reads as one variable. A sensitive value in `env` fails the step at apply with `env.NAME is sensitive, so it may go only into a file's content`, before anything runs. A step that names a value the machine does not have waits. No output shows a value of `env`: a dry run prints the command as written and the names it would get.
 
 `undo`, which a step may leave out, removes what `run` installed once the step is no longer declared for the machine: its line was removed, its `m.when` no longer holds, or the machine took another profile.
+
+Use `strictUndo: true` with an idempotent undo when a failed check can mean that an installation is out of date or offline. A failed install or upgrade then keeps the previous record, including its environment. Rig saves no recovery check for this step. Only a successful undo confirms removal. An undo that finds the installation already absent should succeed. The default rules below still apply to other steps.
 
 ```ts
 m.step("lazygit", {

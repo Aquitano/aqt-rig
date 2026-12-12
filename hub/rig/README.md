@@ -17,7 +17,7 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 
 ## What runs on a machine
 
-- Rig writes `~/.config/argus/worker.json`. The default `tokenFile` points to `~/.config/aqt-rig/report.token`. Override it to run without Rig reports. Keep the token itself out of Git.
+- Rig writes `~/.config/argus/worker.json`. The worker resolves `../aqt-rig/report.token` beside that file, so it uses the home selected by Rig even with `--home`. Override `tokenFile` to run without Rig reports. Keep the token itself out of Git.
 - A release build downloads the pinned worker for the current OS and architecture under `~/.local/share/argus/workers/<sha256>/`. The service step checks the digest again before running it. Source builds without release pins expect `argus-worker` on PATH. Set `release: "path"` to choose this explicitly.
 - The worker runs as your account. Linux uses systemd user services. A headless host needs a running user manager, with lingering enabled if it should run while logged out. macOS uses a LaunchAgent. Windows runs a scheduled task at sign-in. These are separate from Rig's sync timer.
 - The worker rereads the config and token between heartbeats. Jobs already running keep their original commands. A missing file leaves the worker waiting. Use the installed executable with `--managed service status` to check registration or `check` to check the config and token.
@@ -26,7 +26,7 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 
 Run `aqt-rig module update argus` with a newer Rig release. Review and commit the changed pins. To update the worker independently, save the release's `argus-release.ts` in `modules/`. Inspect the URLs and hashes before committing the file. Import `{ release }` from `"./argus-release.ts"` in your wrapper and pass `release` to `argus(m, { url, release })`. The next apply downloads a separate file. The installer pauses new claims and waits up to 25 minutes for current work to finish. A timeout keeps the old service in place for a later retry.
 
-To remove the worker, remove the profile call and run `aqt-rig apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply uninstalls a service Rig installed. Cached executables and the report token stay in place. Revoke the machine in Maintenance only when you also want its reports to stop.
+To remove the worker, remove the profile call and run `aqt-rig apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply uses the last successful install to unregister the service, even after a failed upgrade. A failed uninstall stays pending for the next manual apply. Cached executables and the report token stay in place. Revoke the machine in Maintenance only when you also want its reports to stop.
 
 ## Other services
 

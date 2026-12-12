@@ -29,8 +29,9 @@ export type ArgusOptions = {
 };
 
 /** Configure a machine and run Argus as a service of the current user. */
-export function argus(m: Machine, { release = bundled, ...config }: ArgusOptions) {
-  m.json("~/.config/argus/worker.json", { tokenFile: "~/.config/aqt-rig/report.token", ...config });
+export function argus(m: Machine, options: ArgusOptions) {
+  const { release = bundled, tokenFile = "../aqt-rig/report.token", ...config } = options;
+  m.json("~/.config/argus/worker.json", { tokenFile, ...config });
   if (release === "path") {
     service(m);
     return;
@@ -70,7 +71,7 @@ if ($sha) {
 }
 & $worker --managed --config (Join-Path $env:HOME '.config/argus/worker.json') service ${action}
 exit $LASTEXITCODE`;
-    m.step("argus-service", { env, check: run("status"), run: run("install"), undo: run("uninstall") });
+    m.step("argus-service", { env, check: run("status"), run: run("install"), undo: run("uninstall"), strictUndo: true });
   } else {
     const run = (action: Action) => shell`
 set -eu
@@ -83,6 +84,6 @@ if [ -n "$sha" ]; then
   [ "\${hash%% *}" = "$sha" ] || { echo 'Argus worker checksum mismatch' >&2; exit 1; }
 fi
 exec "$worker" --managed --config "$HOME/.config/argus/worker.json" service ${action}`;
-    m.step("argus-service", { env, check: run("status"), run: run("install"), undo: run("uninstall") });
+    m.step("argus-service", { env, check: run("status"), run: run("install"), undo: run("uninstall"), strictUndo: true });
   }
 }

@@ -175,7 +175,7 @@ export default rig({ profiles: {
 	}
 	for profile, verify := range map[string]string{"lin": "sha256sum", "mac": "shasum -a 256", "win": "Get-FileHash"} {
 		out := f.expect(0, "--repo", f.repo, "plan", profile)
-		for _, want := range []string{"~/.config/aqt-rig/report.token", "argus-download-amd64", "argus-download-arm64", "https://example.test/worker", verify, "service uninstall"} {
+		for _, want := range []string{"../aqt-rig/report.token", "argus-download-amd64", "argus-download-arm64", "https://example.test/worker", verify, "service uninstall"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("%s plan missing %s:\n%s", profile, want, out)
 			}
@@ -189,7 +189,7 @@ export default rig({ profiles: {
 	}
 }
 
-func TestArgusAppliesOnceAndUndoesItsServiceAfterTheConfigIsReleased(t *testing.T) {
+func TestArgusUninstallsTheLastSuccessfulWorkerAfterAFailedUpgrade(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the cached worker here is a POSIX shell script")
@@ -199,6 +199,7 @@ func TestArgusAppliesOnceAndUndoesItsServiceAfterTheConfigIsReleased(t *testing.
 	const worker = `#!/bin/sh
 set -eu
 test "$1" = --managed && test "$2" = --config && test "$4" = service || exit 1
+test ! -f "$HOME/offline" || exit 1
 case "$5" in
   status) test -f "$HOME/active" ;;
   install) test -f "$3" && echo installed >> "$HOME/active" ;;
@@ -223,7 +224,16 @@ export default rig({ profiles: { main: profile("OS", (m) => {
 	f.write(f.repo, "rig.ts", entry)
 	f.expect(0, "--repo", f.repo, "apply")
 	f.expect(0, "--repo", f.repo, "apply")
+	next := strings.Repeat("a", 64)
+	f.write(f.home, strings.Replace(path, digest, next, 1), "wrong digest")
+	f.write(f.repo, "rig.ts", strings.Replace(entry, digest, next, 1))
+	f.expect(1, "--repo", f.repo, "apply")
+	f.write(f.home, "offline", "")
 	f.write(f.repo, "rig.ts", strings.Replace(entry, "argus(m, { url: \"https://hub.example\", release });", "", 1))
+	f.expect(1, "--repo", f.repo, "apply")
+	if err := os.Remove(filepath.Join(f.home, "offline")); err != nil {
+		t.Fatal(err)
+	}
 	f.expect(0, "--repo", f.repo, "apply")
 	if got := mustRead(t, filepath.Join(f.home, "active")); got != "installed\nstopped\n" {
 		t.Fatalf("worker calls: %q", got)
