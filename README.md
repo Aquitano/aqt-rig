@@ -12,6 +12,7 @@
 <p align="center">
   <a href="docs/spec.md">Spec</a> ·
   <a href="examples/config-repo">Example config</a> ·
+  <a href="examples/hub">Rig Hub</a> ·
   <a href="skills/aqt-rig/SKILL.md">Agent skill</a>
 </p>
 
@@ -134,6 +135,7 @@ Upgrading from 0.5.0? Follow the [0.6.0 migration steps](docs/releases/v0.6.0.md
 
 - [Spec](docs/spec.md) holds every rule: `rig.ts` and `rig.yaml`, generated files, the scheduler, sync states, and exit codes.
 - [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, generated files, a step, and two skills.
+- [Rig Hub](examples/hub) is a self-hosted dashboard for rig reports, machine telemetry, named build jobs, and agent config reviews. It includes a sample fleet and a local trial.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and act on each code, with a reference file per topic beside it.
 
 ## License

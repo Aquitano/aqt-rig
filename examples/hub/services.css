@@ -1,0 +1,32 @@
+.pilot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.pilot [role=alert] { color: var(--red) }
+.router-columns .traffic .section-title, .request-table .section-title { flex-wrap: wrap; row-gap: 8px }
+.request-table { margin-bottom: 36px }
+.request-table .section-title { margin-bottom: 12px }
+.request-table .section-title small { margin-right: auto }
+.machine-id { display: block; font: 11px var(--mono); overflow-wrap: anywhere; max-width: 48vw; white-space: normal }
+.request-table td:not(:first-child) { font-family: var(--mono); font-size: 13px }
+.request-table td:first-child { overflow-wrap: anywhere; max-width: min(45vw, 360px); white-space: normal }
+.request-table td:first-child button { text-align: left; overflow-wrap: anywhere }
+.timeline { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); max-height: 340px; overflow-y: auto }
+.timeline li { display: grid; align-items: center; grid-template-columns: auto 16px 1fr auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; font-size: 14px }
+.timeline li small { display: block }
+.timeline time, .timeline li > span:last-child { font: 12px var(--mono) }
+.timeline time { color: var(--muted) }
+.timeline-nav { padding-block: 12px }
+.session-columns { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 32px }
+.session-columns section > h3:first-child, .session-columns .section-title h3 { margin: 0 }
+.session-columns section > h3:first-child, .session-columns .section-title:first-child { padding: 8px 0 12px }
+.session-columns .detail { min-height: 38px }
+.session-columns .timeline { max-height: 460px; scrollbar-color: var(--track) transparent; scrollbar-width: thin }
+.session-columns p { font-size: 13px; margin-top: 6px }
+@media (max-width: 760px) {
+  .session-columns { grid-template-columns: minmax(0, 1fr); gap: 18px }
+  .session-columns .timeline { max-height: 340px }
+}
+@media (max-width: 470px) {
+  .timeline li { gap: 6px; font-size: 13px }
+  .timeline time, .timeline li > span:last-child { font-size: 11px }
+  .searchable .tabs { max-width: 100%; overflow: auto }
+  .searchable .tabs button { font-size: 12px; padding: 6px }
+}

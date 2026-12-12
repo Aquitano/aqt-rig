@@ -1,0 +1,64 @@
+# Observe one CLIProxyAPI gateway
+
+Start with the [local pilot](../README.md#try-cliproxyapi-without-an-account) for a test without credentials. It runs the same native [usage plugin](https://help.router-for.me/plugin/usage-plugin) as the optional gateway. Both examples pin [CLIProxyAPI 8.1.23](https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.23).
+
+## Use your own provider on the Docker host
+
+Use this option on a machine where you trust other local users. It needs a provider you already have permission to use, with a Chat Completions endpoint and a model that supports the tools your agent needs. Requests can incur charges. The example uses an API key and a single model. It has no OAuth account store or management panel.
+
+1. Prepare the [hub and operator proxy](../README.md#docker-behind-your-existing-access-proxy). Work in `examples/hub`. Keep `settings` and `gateway` private. Both directories are ignored by Git. The containers run as UID 1000.
+2. Create `gateway/config.yaml` from [gateway.example.yaml](../gateway.example.yaml). Replace the provider URL, upstream model ID and upstream key. Replace **both** example client keys with different random values. Keep the alias `rig-pilot`. Only the gateway mounts this config.
+3. Put the catalog key alone in `settings/router.token`. Keep the client key for your agent. Generate a third random value for `settings/observer.token`. Use a single line per file. The observer credential only permits submitting measurements. CLIProxyAPI client keys can call models, including the key used to list the catalog.
+4. Add this section to `settings/settings.json`, preserving other integrations.
+
+```json
+{
+  "router": {
+    "url": "http://127.0.0.1:8317",
+    "keyFile": "/run/hub/router.token",
+    "observerTokenFile": "/run/hub/observer.token"
+  }
+}
+```
+
+5. Start both services from the checkout.
+
+```sh
+docker compose -f compose.yaml -f compose.gateway.yaml up --build
+```
+
+The hub and gateway share a network namespace. The host publishes the hub on `127.0.0.1:8787` and the model API on `127.0.0.1:8317`. The observer uses loopback inside the containers. Keep port 8317 off public interfaces. The operator proxy still protects browser access. The hub's settings file contains only addresses and file paths.
+
+6. Open **Router**. Look for `rig-pilot` under **Model coverage** and a recent observer heartbeat. Choose [the optional Codex profile](../rig/README.md#try-one-codex-session) on this host. After a request, compare its result and latency with the catalog checks. Use regular `codex` to return to your original provider.
+7. To stop both services, run `docker compose -f compose.yaml -f compose.gateway.yaml down`. Plain `docker compose up` starts the hub alone. Remove the `router` section if you retire the gateway.
+
+## Use an existing Linux proxy
+
+Point the hub's `router.url` at the proxy origin or its `/v1` URL. Use HTTPS between machines. A model API key in `keyFile` lets the hub list models. With no `observerTokenFile`, Router shows **Catalog only**. Never give the hub a gateway management key.
+
+To enable call measurements, compile the plugin on a compatible Linux system with Go 1.26 and a C compiler. Run this from `examples/hub`.
+
+```sh
+mkdir -p data/plugins
+(cd observer && go build -trimpath -buildmode=c-shared -o ../data/plugins/rig-hub.so .)
+```
+
+Copy the shared library into the trusted plugin directory of the proxy. Use a writable temporary directory that permits loading native code. A native plugin runs in the proxy process. Use a build you trust and check compatibility before changing proxy versions.
+
+```yaml
+plugins:
+  enabled: true
+  dir: /opt/gateway/plugins
+  configs:
+    rig-hub:
+      enabled: true
+```
+
+Set `RIG_HUB_URL` to the hub origin and `RIG_HUB_OBSERVER_TOKEN_FILE` to a private file on the proxy containing the same value as the hub's `router.observerTokenFile`. Forward `POST /api/router/observe` through the access proxy with its bearer header intact. Restart both services after changing the observer token.
+
+## Read the measurements
+
+- Router groups executions by receipt minute for the last hour. It summarizes up to the latest 20,000 calls and shows up to 30 recent calls and 30 failures. Retries with distinct execution IDs count separately. Redelivering the same event leaves the totals unchanged.
+- The median and P95 measure successful requests. Only successful streams that report a first-token time contribute to that median. The catalog timer measures the separate request for the model list. Provider quotas and reset windows are unavailable from these feeds.
+- The observer sends a heartbeat about every 20 seconds. At 65 seconds the hub flags it as stale. Delivery runs off the request path with a 512-event queue and one retry for transport or server errors. Overflow and failed deliveries count as drops for this plugin run. A restart can lose queued events.
+- The plugin forwards model and provider labels, an optional alias, outcome, HTTP failure status when available, timings, token counts and hashed IDs for deduplication and exact session matching. It excludes prompts, replies, upstream error text, keys and account details. The hub prunes records older than an hour on refresh and startup. Turnstash remains the source for usage history.

@@ -1,0 +1,31 @@
+services:
+  hub:
+    ports:
+      - "127.0.0.1:8317:8317"
+  gateway:
+    build:
+      context: ../..
+      dockerfile: examples/hub/Dockerfile
+      target: gateway
+    network_mode: service:hub
+    environment:
+      RIG_HUB_URL: http://127.0.0.1:8787
+      RIG_HUB_OBSERVER_TOKEN_FILE: /run/observer.token
+    volumes:
+      - type: bind
+        source: ./gateway/config.yaml
+        target: /etc/gateway/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./settings/observer.token
+        target: /run/observer.token
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:exec,uid=1000,gid=1000,mode=700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

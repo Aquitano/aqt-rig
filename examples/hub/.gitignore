@@ -1,0 +1,10 @@
+/node_modules/
+/data/
+/dist/
+/settings/
+/gateway/
+/*.token
+/*.secret
+/client.json
+/worker.json
+/settings.json

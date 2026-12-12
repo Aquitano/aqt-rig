@@ -1,0 +1,16 @@
+**
+!docs/report.schema.json
+!examples/config-repo/**
+!examples/hub/*.ts
+!examples/hub/*.tsx
+!examples/hub/*.css
+!examples/hub/index.html
+!examples/hub/tsconfig.json
+!examples/hub/package.json
+!examples/hub/bun.lock
+!examples/hub/client/*.ts
+!examples/hub/server/*.ts
+!examples/hub/skills/rig-hub/SKILL.md
+!examples/hub/observer/go.mod
+!examples/hub/observer/*.go
+!examples/hub/rig/modules/*.ts

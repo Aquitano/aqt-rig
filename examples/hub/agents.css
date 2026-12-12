@@ -1,0 +1,44 @@
+.inventory-title { margin: 26px 0 16px }
+.inventory { min-width: 760px }
+.inventory th { padding-block: 12px }
+.inventory :is(th, td):nth-child(n+3) { text-align: center; padding-inline: 8px; color: var(--muted) }
+.inventory :is(th, td):nth-last-child(2) { text-align: right }
+.inventory :is(th, td):last-child { width: 23px; padding: 0 2px 0 6px }
+.inventory th:first-child { width: 17% }
+.inventory th:nth-child(2) { width: 18% }
+.inventory td { height: 53px; padding-block: 10px; white-space: normal; overflow-wrap: anywhere }
+.inventory .numeric, .inventory td:nth-child(2) { font-size: 13px }
+.inventory td b { font-size: 17px }
+.baseline, .editor-baseline {
+  display: flex; flex-wrap: wrap; align-items: center; font-size: 14px; gap: 18px; color: var(--muted); padding-block: 17px;
+}
+.baseline code { color: var(--text); font-weight: 550 }
+.baseline > button { color: var(--blue); font-weight: 450 }
+.baseline > button:hover { color: var(--text) }
+.baseline small, .editor-baseline span { margin-left: auto }
+.rollout { margin-top: 21px }
+.rollout h2 { margin-bottom: 14px }
+.rollout summary { overflow-wrap: anywhere }
+.rollout summary > span:last-child { float: right; margin-left: 16px }
+.editor-baseline { padding-top: 0; gap: 10px; font-size: 13px; overflow-wrap: anywhere }
+.editor-baseline strong { color: var(--text) }
+.modal-body textarea, .diff {
+  width: 100%; font: 13.5px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  display: block; min-height: 255px; height: min(390px, 42vh); padding: 16px; tab-size: 2; resize: vertical; overflow: auto;
+}
+.diff { padding-inline: 0 }
+.diff span { display: block; padding: 0 16px }
+.diff .added { background: color-mix(in srgb, var(--green) 11%, transparent); color: var(--green) }
+.diff .removed { background: color-mix(in srgb, var(--red) 11%, transparent); color: var(--red) }
+@media (max-width: 760px) {
+  .inventory { min-width: 620px }
+  .inventory th:first-child { width: 108px }
+  .inventory td, .inventory th { font-size: 12px }
+  .inventory button.inline { font-size: 14px; gap: 7px }
+  .baseline { gap: 14px; font-size: 13px }
+  .baseline > span { flex-basis: 100% }
+  .baseline small { margin-left: 0 }
+  .rollout summary > span:last-child { display: block; margin: 7px 0 0 18px; float: none }
+  .editor-baseline span { margin-left: 0 }
+  .modal-body textarea { padding: 9px }
+}
