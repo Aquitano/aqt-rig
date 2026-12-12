@@ -7,60 +7,44 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
+
+	"github.com/Aquitano/aqt-rig/examples"
 )
 
-// lib is the library of modules, such as agents, that aqt-rig module add copies into a repo.
-//
-//go:embed lib
-var lib embed.FS
+//go:embed lib/git
+var gitModule embed.FS
 
-const libRoot = "lib"
-
-// libFile says whether file, a slash path below the library's root, is a file of the library.
-func libFile(file string) bool {
-	if !fs.ValidPath(file) {
-		return false
-	}
-	info, err := fs.Stat(lib, path.Join(libRoot, file))
-	return err == nil && !info.IsDir()
+// The example must work as a checkout, so its agents module is the copy we ship.
+var library = map[string]struct {
+	root fs.FS
+	dir  string
+}{
+	"agents": {examples.ConfigRepo, "config-repo/lib"},
+	"git":    {gitModule, "lib"},
 }
 
-// libModule is the file aqt-rig/<module> named in an import before add pointed it at the copy:
-// the file, the file with .ts, or the index.ts of the folder, as tsc finds it.
-func libModule(module string) (string, bool) {
-	for _, file := range []string{module, module + ".ts", module + "/index.ts"} {
-		if libFile(file) {
+func libNames() string {
+	return strings.Join(slices.Sorted(maps.Keys(library)), ", ")
+}
+
+// Resolve an old aqt-rig/<module> import as tsc would before pointing it at the local copy.
+func libModule(specifier string) (string, bool) {
+	name, _, _ := strings.Cut(specifier, "/")
+	source, ok := library[name]
+	if !ok || !fs.ValidPath(specifier) {
+		return "", false
+	}
+	for _, file := range []string{specifier, specifier + ".ts", specifier + "/index.ts"} {
+		if info, err := fs.Stat(source.root, path.Join(source.dir, file)); err == nil && !info.IsDir() {
 			return file, true
 		}
 	}
 	return "", false
-}
-
-// libModules names the modules of the library, such as agents.
-func libModules() []string {
-	entries, _ := lib.ReadDir(libRoot)
-	modules := make([]string, len(entries))
-	for i, entry := range entries {
-		modules[i] = entry.Name()
-	}
-	return modules
-}
-
-// walkLib calls fn with each file of the library below dir, by its slash path below the root.
-func walkLib(dir string, fn func(file string, data []byte) error) error {
-	return fs.WalkDir(lib, path.Join(libRoot, dir), func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := lib.ReadFile(name)
-		if err != nil {
-			return err
-		}
-		return fn(strings.TrimPrefix(name, libRoot+"/"), data)
-	})
 }
 
 // writeInRoot writes data with perm to the slash path name below root when its bytes differ,

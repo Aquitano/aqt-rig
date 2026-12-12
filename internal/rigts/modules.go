@@ -118,31 +118,27 @@ func moduleRequires(module string) string {
 
 // shippedFiles are the files of a module of the library, by slash path below its folder.
 func shippedFiles(module string) map[string][]byte {
-	files := map[string][]byte{}
-	_ = walkLib(module, func(file string, data []byte) error {
-		files[strings.TrimPrefix(file, module+"/")] = data
+	source, ok := library[module]
+	if !ok {
 		return nil
-	})
+	}
+	files, _ := moduleFiles(source.root, path.Join(source.dir, module))
 	return files
 }
 
-// copyFiles are the files below dir in root, by slash path below it. A part that is neither a
-// folder nor a regular file, such as a link, counts as a file whose content no copy has.
-func copyFiles(root *os.Root, dir string) (map[string][]byte, error) {
+// A link or other non-regular file must make a local copy count as edited.
+func moduleFiles(root fs.FS, dir string) (map[string][]byte, error) {
 	files := map[string][]byte{}
-	err := fs.WalkDir(root.FS(), dir, func(name string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
+	err := fs.WalkDir(root, dir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
 			return err
-		case d.IsDir():
-			return nil
 		}
 		rel := strings.TrimPrefix(name, dir+"/")
 		if !d.Type().IsRegular() {
 			files[rel] = []byte("\x00not a regular file")
 			return nil
 		}
-		data, err := root.ReadFile(name)
+		data, err := fs.ReadFile(root, name)
 		files[rel] = data
 		return err
 	})
@@ -174,8 +170,8 @@ type Added struct {
 // came from. It checks every path it would write before it writes any, and refuses one a link
 // leads to.
 func Add(ctx context.Context, repo, module, version string) (done Added, err error) {
-	if !slices.Contains(libModules(), module) {
-		return Added{}, fmt.Errorf("aqt-rig has no module %s; it has %s", module, strings.Join(libModules(), ", "))
+	if _, ok := library[module]; !ok {
+		return Added{}, fmt.Errorf("aqt-rig has no module %s; it has %s", module, libNames())
 	}
 	manifest, err := ReadManifest(repo)
 	if err != nil {
@@ -559,7 +555,7 @@ func Outdated(repo, version string) ([]ModuleStatus, error) {
 	statuses := make([]ModuleStatus, 0, len(manifest.Modules))
 	for _, c := range manifest.Modules {
 		s := ModuleStatus{Name: c.Name, Path: c.Path, Copied: c.Version, State: ModuleUnknown}
-		if slices.Contains(libModules(), c.Name) {
+		if _, ok := library[c.Name]; ok {
 			s.Shipped = version
 			s.State = stateOf(edited(root, c), hashFiles(shippedFiles(c.Name)) != c.Hash)
 		}
@@ -594,7 +590,7 @@ func pristineCopy(root *os.Root, c CopiedModule) (map[string][]byte, error) {
 	if !fs.ValidPath(c.Path) || linkOnPath(root, c.Path) != "" {
 		return nil, edited
 	}
-	files, err := copyFiles(root, c.Path)
+	files, err := moduleFiles(root.FS(), c.Path)
 	if err != nil || hashFiles(files) != c.Hash {
 		return nil, edited
 	}
@@ -687,7 +683,7 @@ func EditedDiff(repo, name string) (string, error) {
 	defer func() { _ = root.Close() }()
 	var local map[string][]byte
 	if fs.ValidPath(c.Path) && linkOnPath(root, c.Path) == "" {
-		if local, err = copyFiles(root, c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if local, err = moduleFiles(root.FS(), c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
 	}
