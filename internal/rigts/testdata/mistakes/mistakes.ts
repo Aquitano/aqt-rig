@@ -11,13 +11,17 @@ declare const mac: Mac;
 declare const lin: Linux;
 declare const win: Windows;
 
+type Expr = number | ["+", Expr, Expr];
+
 declare module "aqt-rig" {
   interface JsonFiles {
     "~/.build.json": { signing?: "openpgp" | "ssh"; target: readonly [arch: "amd64" | "arm64", wsl: boolean] };
+    "~/.calc.json": { expr: Expr };
   }
 
   interface TomlFiles {
     "~/.codex/config.toml": { model: number };
+    "~/.calc.toml": { expr: Expr };
   }
 }
 
@@ -129,6 +133,17 @@ export function ownFiles() {
   lin.json("~/.build.json", { target: ["amd64"] });
   // @ts-expect-error a repo's own type for a path is checked
   any.toml("~/.codex/config.toml", { model: "gpt" });
+}
+
+export function recursiveTuples() {
+  lin.json("~/.other.json", { value: 1 });
+  lin.toml("~/.other.toml", { value: 1 });
+  lin.json("~/.calc.json", { expr: ["+", 1, ["+", 2, env.BASH_TIMEOUT_MS]] });
+  lin.toml("~/.calc.toml", { expr: ["+", ["+", 1, 2], 3] });
+  // @ts-expect-error a nested sum still needs two operands
+  lin.json("~/.calc.json", { expr: ["+", 1, ["+", 2]] });
+  // @ts-expect-error the only operator is +
+  lin.toml("~/.calc.toml", { expr: ["+", ["-", 1, 2], 3] });
 }
 
 function macOnly(m: Mac) {
