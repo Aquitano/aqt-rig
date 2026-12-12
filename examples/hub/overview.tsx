@@ -1,0 +1,270 @@
+import {
+  ArrowUpRight,
+  Bot,
+  ChartNoAxesColumn,
+  ChevronRight,
+  Database,
+  GitBranch,
+  Layers,
+  Monitor,
+  Network,
+  Plus,
+  TreePine,
+  Wrench,
+} from "lucide-react";
+import { age, capacity, count, total } from "./fleet";
+import { live, useHub } from "./hub";
+import { Traffic } from "./chart";
+import { routerHealth } from "./traffic";
+import { Gauge, LinkRow, Meter, Metric } from "./ui";
+
+const issueIcons = { sync: GitBranch, disk: Database, upgrade: Wrench, timer: Wrench, agent: Bot };
+
+export function Attention({ all = false }: { all?: boolean }) {
+  const { open, devices, findings, sources, now } = useHub();
+  const health = routerHealth(sources, now);
+  const { traffic } = sources;
+  const issue =
+    sources.router?.error ??
+    (health.tone === "amber"
+      ? traffic?.failed && health.state === "Some failed"
+        ? `${traffic.failed} of ${traffic.count} calls failed`
+        : health.state
+      : null);
+  const links = [
+    ...findings.map((f) => ({
+      text: `${f.id} · ${f.issue}`,
+      icon: issueIcons[f.kind],
+      go: () => open(devices.find((m) => m.name === f.id)!),
+    })),
+    ...(issue ? [{ text: `CLIProxyAPI · ${issue}`, icon: Network, go: () => open("Router") }] : []),
+    ...(traffic?.dropped
+      ? [{ text: `Observer · ${traffic.dropped} events dropped`, icon: Network, go: () => open("Router") }]
+      : []),
+    ...(sources.turnstash?.error
+      ? [{ text: `Turnstash · ${sources.turnstash.error}`, icon: ChartNoAxesColumn, go: () => open("Tokens") }]
+      : []),
+    ...(sources.traces?.error
+      ? [{ text: `Traces · ${sources.traces.error}`, icon: Network, go: () => open("Traces") }]
+      : []),
+  ];
+  return (
+    <section className="attention">
+      <div className="section-title">
+        <h2>Needs attention</h2>
+        <span className={links.length ? "amber numeric" : "green numeric"}>{links.length}</span>
+      </div>
+      {!links.length && (
+        <p className="empty">{devices.length ? "No issues reported." : "No machines connected."}</p>
+      )}
+      {links.slice(0, all ? links.length : 6).map(({ icon, text, go }, i) => (
+        <LinkRow key={i} icon={icon} onClick={go}>
+          {text}
+        </LinkRow>
+      ))}
+      {!all && links.length > 6 && (
+        <a className="more blue" href="#maintenance">
+          See all {links.length} findings
+        </a>
+      )}
+    </section>
+  );
+}
+
+export function Onboarding() {
+  const { open } = useHub();
+  return (
+    <div className="onboard">
+      <div>
+        <h2>Connect your first machine</h2>
+        <p>
+          Register its rig ID, then start the collector on that machine. Add named jobs when you want it to take
+          Forge work.
+        </p>
+      </div>
+      <div className="inline files">
+        <a className="action" href="/demo" target="_blank" rel="noreferrer">
+          Sample fleet <ArrowUpRight size={15} />
+        </a>
+        <button className="action primary" onClick={() => open("Connect")}>
+          <Plus size={16} />
+          Connect machine
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function Overview() {
+  const { open, devices, workload, sources, now } = useHub();
+  const { workers, running, queued, used, slots } = workload;
+  const reporting = devices.filter(
+    (m) =>
+      m.age < 45 || (!m.host?.seen && m.host?.history[0] && now - m.host.history[0].at < m.host.interval * 3000),
+  ).length;
+  const online = workers.filter((w) => w.state !== "Offline").length;
+  const storage = devices
+    .filter((m) => m.total > 0)
+    .sort((a, b) => b.free - a.free)
+    .slice(0, 2)
+    .reverse();
+  const { turnstash, router, traffic } = sources;
+  const health = routerHealth(sources, now);
+  const usage = turnstash?.data?.overall;
+  const profiles = total(devices, (m) => m.agents.length);
+  const recent = (at?: number) => (at ? age((now - at) / 1000) : "");
+  const services = [
+    {
+      name: "Forge",
+      icon: Layers,
+      value: running,
+      unit: "running",
+      info: `${queued} queued`,
+      time: online ? age(Math.min(...workers.map((w) => w.machine.age))) : "",
+      page: "Forge",
+      state: online ? "Online" : "No workers",
+    },
+    {
+      name: "CLIProxyAPI",
+      icon: Network,
+      value: traffic?.count ?? router?.data?.models.length ?? "N/A",
+      unit: traffic ? "calls · 1h" : "models",
+      info: traffic ? `${traffic.failed} failed` : "Model access",
+      time: recent(traffic?.seen ?? router?.at),
+      page: "Router",
+      state: health.state,
+    },
+    {
+      name: "Turnstash",
+      icon: ChartNoAxesColumn,
+      value: usage ? count(usage.inputTokens + usage.outputTokens) : "N/A",
+      unit: "tokens · 24h",
+      info: "Usage by model",
+      time: recent(turnstash?.at),
+      page: "Tokens",
+      state: turnstash?.error ? "Error" : turnstash ? "Ready" : "Not linked",
+    },
+    {
+      name: "Rig",
+      icon: Bot,
+      value: profiles,
+      unit: "agent profiles",
+      info: "Agent inventory",
+      time: live ? recent(Math.max(0, ...devices.map((m) => m.host?.history[0]?.at ?? 0))) : "1m ago",
+      page: "Agents",
+      state: !live || devices.some((m) => m.host?.report) ? "Reporting" : "Waiting",
+    },
+  ] as const;
+  return (
+    <>
+      <div className="metrics">
+        <Metric
+          icon={Monitor}
+          label="Machines"
+          value={reporting}
+          unit={`/ ${devices.length}`}
+          sub="Reporting now"
+          chart={<Meter value={reporting} max={devices.length} />}
+          onClick={() => open("Machines")}
+        />
+        <Metric
+          icon={Layers}
+          label="Forge workers"
+          value={online}
+          unit={`/ ${workers.length}`}
+          sub={`${running} running · ${queued} queued`}
+          chart={<Meter value={online} max={workers.length} />}
+          onClick={() => open("Forge")}
+        />
+        {storage.map((m, i) => {
+          const [value, unit] = capacity(m.free).split(" ");
+          return (
+            <Metric
+              key={m.name}
+              icon={i ? Database : TreePine}
+              color={i ? "var(--blue)" : "var(--green)"}
+              label={`${m.name} free`}
+              value={value}
+              unit={unit}
+              sub={i ? `${capacity(m.total)} total` : `${m.reserve} GiB target reserve`}
+              chart={<Gauge value={m.free / m.total} />}
+              onClick={() => open(m)}
+            />
+          );
+        })}
+        {!storage.length && (
+          <Metric
+            icon={Database}
+            label="Volumes"
+            value={0}
+            sub="Awaiting telemetry"
+            onClick={() => open("Storage")}
+          />
+        )}
+        {storage.length < 2 && (
+          <Metric
+            icon={Bot}
+            label="Agent profiles"
+            value={profiles}
+            sub="Configured agents"
+            onClick={() => open("Agents")}
+          />
+        )}
+      </div>
+      {!devices.length ? (
+        <Onboarding />
+      ) : (
+        <div className="overview-columns">
+          <Traffic choices={storage} />
+          <Attention />
+        </div>
+      )}
+      <a className="forge-strip" href="#forge">
+        <Layers size={17} />
+        <b>Forge</b>
+        <span>Capacity</span>
+        <progress value={used} max={slots || 1} />
+        <span>
+          {used} / {slots} slots in use
+        </span>
+        <ChevronRight size={17} />
+      </a>
+      <section className="services">
+        <h2>Services</h2>
+        {services.map(({ name, icon: Icon, value, unit, info, time, page, state }) => (
+          <button key={name} className="service" onClick={() => open(page)}>
+            <span>
+              <Icon size={17} />
+              <strong>{name}</strong>
+              <ArrowUpRight size={15} />
+            </span>
+            <span
+              className={
+                page === "Router"
+                  ? health.tone
+                  : ["Ready", "Online", "Reporting"].includes(state)
+                    ? "green"
+                    : state === "Error"
+                      ? "amber"
+                      : ""
+              }
+            >
+              <i className="dot" />
+              {state}
+            </span>
+            <span>
+              <b>{value}</b>
+              {unit}
+            </span>
+            <span className="blue">
+              {info}
+              <ChevronRight size={14} />
+            </span>
+            <small>{time}</small>
+            <ChevronRight size={14} />
+          </button>
+        ))}
+      </section>
+    </>
+  );
+}

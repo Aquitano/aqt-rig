@@ -1,0 +1,331 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createApp } from "../server/http.ts";
+import { github } from "../server/github.ts";
+import { sources } from "../server/sources.ts";
+import { observer, sessionKey } from "../server/observer.ts";
+import { routerHealth } from "../traffic.ts";
+import { openStore } from "../server/store.ts";
+
+test("the proxy, workers and submitters have separate access, and a collection error survives a restart", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "rig-store-"));
+  const file = join(temp, "hub.sqlite");
+  let store = openStore(file);
+  t.after(async () => {
+    store.db.close();
+    await rm(temp, { recursive: true, force: true });
+  });
+  const app = createApp({ store, html: "", proxySecret: "example" });
+  const token = store.issue("worker", "atlas");
+  const submitter = store.issue("submitter", "tester");
+  const send = (id: string, key: string) =>
+    app.request("/api/report", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "X-Aqt-Rig-Source": "scheduled", "X-Aqt-Rig-Event": "sync" },
+      body: JSON.stringify({
+        schema_version: 8,
+        machine: { id, aqt_rig_version: "0.6.1" },
+        error: "Cannot read saved state",
+      }),
+    });
+  assert.equal((await app.request("/api/fleet")).status, 403);
+  assert.equal((await app.request("/api/fleet", { headers: { "X-Rig-Hub-Proxy": "example" } })).status, 200);
+  assert.equal(
+    (await app.request("/api/jobs", { method: "POST", headers: { authorization: `Bearer ${token}` } })).status,
+    401,
+  );
+  assert.equal((await send("atlas", submitter)).status, 401);
+  assert.equal((await send("haven", token)).status, 403);
+  assert.equal((await send("atlas", token)).status, 204);
+  store.db.close();
+  store = openStore(file);
+  const host = store.snapshot().hosts[0];
+  assert.equal(host.history.length, 1);
+  assert.equal(host.history[0].verdict, "failing");
+  assert.equal(host.history[0].summary, "Cannot read saved state");
+  store.revoke("worker", "atlas");
+  assert.equal(store.identify(token), undefined);
+});
+
+test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
+  const store = openStore(":memory:");
+  const tmp = await mkdtemp(join(tmpdir(), "rig-pr-"));
+  const tokenFile = join(tmp, "token");
+  await writeFile(tokenFile, "fixture");
+  t.after(async () => {
+    store.db.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const base = "a".repeat(40);
+  const tree = "b".repeat(40);
+  const blob = "c".repeat(40);
+  const path = "common/agents/AGENTS.md";
+  const revision = "d".repeat(40);
+  const writes: string[] = [];
+  let merged = false;
+  t.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    const route = new URL(input).pathname.slice("/repos/test/rig".length);
+    if (options.method === "POST") writes.push(route);
+    const data = options.body ? JSON.parse(String(options.body)) : null;
+    switch (route) {
+      case "/commits/main":
+        return Response.json({ sha: base, commit: { tree: { sha: tree } } });
+      case `/git/trees/${tree}`:
+        return Response.json({
+          truncated: false,
+          tree: [path, ".env"].map((p) => ({ path: p, type: "blob", mode: "100644", sha: blob })),
+        });
+      case `/git/blobs/${blob}`:
+        return Response.json({ encoding: "base64", content: Buffer.from("before").toString("base64") });
+      case "/git/trees":
+        assert.equal(data.base_tree, tree);
+        assert.equal(data.tree[0].content, "after");
+        return Response.json({ sha: revision });
+      case "/git/commits":
+        assert.deepEqual(data.parents, [base]);
+        return Response.json({ sha: revision });
+      case "/git/refs":
+        assert.match(data.ref, /^refs\/heads\/rig\/agents-/);
+        return Response.json({});
+      case "/pulls":
+      case "/pulls/7":
+        return Response.json({
+          number: 7,
+          html_url: "https://github.com/test/rig/pull/7",
+          state: merged ? "closed" : "open",
+          merged_at: merged ? "2026-01-01" : null,
+          merge_commit_sha: revision,
+        });
+      default:
+        assert.fail(route);
+    }
+  });
+  const repo = github(store, { repo: "test/rig", branch: "main", tokenFile }, "http://localhost");
+  assert.deepEqual((await repo.catalog()).files, [{ path, sha: blob }]);
+  await assert.rejects(repo.propose({ base: tree, path, text: "after" }), /config changed/);
+  await assert.rejects(repo.propose({ base, path: ".env", text: "after" }), /Unknown config/);
+  assert.equal(writes.length, 0);
+  const change = await repo.propose({ base, path, text: "after" });
+  assert.equal(change.merge, null);
+  assert.deepEqual(writes, ["/git/trees", "/git/commits", "/git/refs", "/pulls"]);
+  merged = true;
+  assert.equal((await repo.catalog()).changes[0].merge, revision);
+});
+
+test("the dashboard reads catalog latency and Turnstash totals without forwarding conversations or keys", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const tmp = await mkdtemp(join(tmpdir(), "rig-stats-"));
+  const tokenFile = join(tmp, "token");
+  await writeFile(tokenFile, "fixture-key");
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const url = "http://localhost";
+  const id = "15578997-fbcc-4f2c-adaf-3da3868ee9a7";
+  const session = "3014cd61-caca-47cb-b3c1-a19ff923da18";
+  const version = "a".repeat(32);
+  let includeSessions = true;
+  const totals = {
+    inputTokens: 10,
+    outputTokens: 3,
+    cacheReadTokens: 4,
+    cacheWriteTokens: 5,
+    costUsd: 1.5,
+    requests: 2,
+  };
+  t.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    assert.equal(new Headers(options.headers).get("Authorization"), "Bearer fixture-key");
+    switch (new URL(input).pathname) {
+      case "/v1/models":
+        return Response.json({ data: [{ id: "local", owned_by: "example" }] });
+      case "/api/stats":
+        assert.equal(new URL(input).searchParams.get("timeZone"), "Europe/Berlin");
+        return Response.json({
+          overall: { ...totals, reasoningTokens: 3, unpricedRequests: 0, conversations: 1 },
+          generatedAt: "now",
+          byModel: [{ ...totals, modelId: "local", route: null }],
+          byMachine: [],
+          byProject: [{ projectKey: "rig", requests: 2, conversations: 1, costUsd: 1.5, projectPath: "private" }],
+          subscriptions: [
+            { provider: "codex", plans: ["Plan"], planCosts: [{ currency: "EUR", amount: 2.5 }], apiUsd: 1.5 },
+          ],
+          topConversations: ["private"],
+        });
+      case "/api/conversations":
+        return includeSessions
+          ? Response.json({
+              items: [
+                {
+                  id,
+                  conversationKey: session,
+                  title: "private",
+                  startedAt: "now",
+                  endedAt: "now",
+                  machineIds: [],
+                  provider: "codex",
+                  projectKey: null,
+                  requestCount: 1,
+                  costUsd: 0.4,
+                  messageCount: 2,
+                },
+              ],
+            })
+          : new Response(null, { status: 503 });
+      case "/api/stats/daily":
+        return Response.json({ daily: [] });
+      case `/api/conversations/${id}/timeline`: {
+        const q = new URL(input).searchParams;
+        if (q.has("cursor")) {
+          assert.equal(q.get("cursor"), "request:r1");
+          assert.equal(q.get("expectedVersion"), version);
+          return new Response(null, { status: 409 });
+        }
+        assert.equal(q.get("limit"), "50");
+        return Response.json({
+          version,
+          nextCursor: "request:r1",
+          totalEvents: 2,
+          items: [
+            {
+              kind: "request",
+              modelId: "local",
+              previousModelId: null,
+              toolName: null,
+              toolStatus: null,
+              timestamp: "now",
+              costUsd: 0.4,
+              cumulativeCostUsd: 0.4,
+              requestId: "private",
+              messageKey: "private",
+              text: "private",
+            },
+          ],
+        });
+      }
+      default:
+        assert.fail(input);
+    }
+  });
+  const observerTokenFile = join(tmp, "observer");
+  await writeFile(observerTokenFile, "observe");
+  const integration = sources(store, {
+    router: { url: url + "/v1/", keyFile: tokenFile, observerTokenFile },
+    turnstash: { url, tokenFile, timeZone: "Europe/Berlin" },
+  });
+  await integration.refresh();
+  const app = createApp({ store, html: "", ...integration, proxySecret: "operator" });
+  const headers = { "X-Rig-Hub-Proxy": "operator" };
+  const trace = `/api/traces/${id}/timeline`;
+  assert.equal((await app.request(trace)).status, 403);
+  const page = await app.request(trace, { headers });
+  assert.equal(page.status, 200);
+  const events = await page.text();
+  assert.match(events, /local/);
+  assert.doesNotMatch(events, /private/);
+  assert.equal((await app.request(trace + "?cursor=request:r1", { headers })).status, 400);
+  assert.equal(
+    (await app.request(trace + "?cursor=request:r1&expectedVersion=" + version, { headers })).status,
+    409,
+  );
+  const call = {
+    id: "e".repeat(64),
+    provider: "openai",
+    model: "local",
+    ms: 500,
+    failed: false,
+    input: 4,
+    output: 2,
+    cached: 1,
+  };
+  integration.measurements?.accept({
+    records: [
+      { ...call, session: sessionKey("codex", session) },
+      { ...call, id: "f".repeat(64), session: sessionKey("claude", session) },
+    ],
+    dropped: 0,
+  });
+  const traffic = integration.measurements?.snapshot();
+  assert.equal(traffic?.sessions.length, 1);
+  assert.equal(traffic?.sessions[0].name, id);
+  assert.equal(traffic?.sessions[0].count, 1);
+  assert.ok(!JSON.stringify(integration.feeds).includes(session));
+  assert.equal(integration.feeds.turnstash?.data?.byProject?.[0].requests, 2);
+  assert.equal(integration.feeds.turnstash?.data?.subscriptions?.[0].planCosts[0].currency, "EUR");
+  assert.equal(integration.feeds.router?.data?.models.length, 1);
+  assert.equal(integration.feeds.router?.data?.timings[0].checks, 1);
+  assert.equal(integration.feeds.turnstash?.data?.overall.costUsd, 1.5);
+  assert.equal(integration.feeds.traces?.data?.sessions[0].requestCount, 1);
+  assert.doesNotMatch(JSON.stringify(integration.feeds), /private|fixture-key/);
+  includeSessions = false;
+  await integration.refresh();
+  assert.match(integration.feeds.traces?.error ?? "", /503/);
+  assert.equal(integration.measurements?.snapshot().sessions.length, 0);
+  assert.equal(integration.feeds.turnstash?.data?.overall.costUsd, 1.5);
+});
+
+test("the observer accepts only its own metrics, deduplicates delivery and expires calls", async (t) => {
+  const store = openStore(":memory:");
+  const tmp = await mkdtemp(join(tmpdir(), "rig-usage-"));
+  const file = join(tmp, "observer");
+  t.after(async () => {
+    store.db.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  await writeFile(file, "observe");
+  let now = Date.now();
+  const measurements = observer(store.db, file, () => now);
+  const app = createApp({ store, html: "", proxySecret: "proxy", measurements });
+  const record = {
+    id: "a".repeat(64),
+    provider: "pilot",
+    model: "test",
+    ms: 220,
+    first: 40,
+    input: 6,
+    output: 4,
+    cached: 2,
+    failed: false,
+  };
+  const payload = {
+    records: [
+      record,
+      { ...record, id: "b".repeat(64), first: undefined, ms: 120 },
+      { ...record, id: "c".repeat(64), ms: 6000, first: undefined, failed: true, code: 429 },
+    ],
+    dropped: 3,
+  };
+  const send = (key: string, data: unknown = payload) =>
+    app.request("/api/router/observe", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body: JSON.stringify(data),
+    });
+  for (const key of ["proxy", store.issue("worker", "a"), store.issue("submitter", "b")])
+    assert.equal((await send(key)).status, 401);
+  assert.equal((await app.request("/api/sources", { headers: { authorization: "Bearer observe" } })).status, 403);
+  assert.equal((await send("observe", { records: [{ ...record, prompt: "private" }], dropped: 0 })).status, 400);
+  assert.equal((await send("observe")).status, 204);
+  assert.equal((await send("observe")).status, 204);
+  const traffic = measurements.snapshot();
+  assert.deepEqual(
+    [traffic.count, traffic.failed, traffic.p50, traffic.p95, traffic.first, traffic.input, traffic.dropped],
+    [3, 1, 120, 220, 40, 12, 3],
+  );
+  assert.equal(traffic.failures[0].code, 429);
+  assert.ok(!JSON.stringify(traffic).includes(record.id));
+  const feeds = {
+    router: { at: now, data: { models: [{ id: "test" }], auth: true, timings: [] } },
+    turnstash: null,
+    traces: null,
+  };
+  assert.equal(routerHealth(feeds, now).state, "Catalog only");
+  assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Some failed");
+  now += 70000;
+  assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Observer stale");
+  now += 3600000;
+  measurements.expire();
+  assert.equal(measurements.snapshot().count, 0);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM observations").get()?.n, 0);
+});

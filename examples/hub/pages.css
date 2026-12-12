@@ -1,0 +1,171 @@
+.red, .demo.disconnected, .modal-body p[role=alert] { color: var(--red) }
+input:not([type=radio]), select, textarea {
+  border-radius: 6px; border: 1px solid var(--track); background: var(--bg); padding: 8px 11px;
+  min-width: 0; max-width: 100%; color: var(--text); font-size: 14px;
+}
+select { cursor: pointer }
+.field { display: grid; gap: 7px; color: var(--muted); font-size: 14px; margin-bottom: 14px }
+pre { margin: 10px 0 16px; padding: 12px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line) }
+details { border-top: 1px solid var(--line) }
+summary { cursor: pointer; color: var(--muted); padding-block: 15px; font-size: 14px }
+summary:hover { color: var(--blue) }
+details pre { max-height: 45vh; overflow-y: auto }
+.detail + details { margin-top: 12px }
+.detail strong, .link-row, .metric-name, .metric-note, .axis, .detail, .inline, .more, .modal-body h2, .modal-body p { overflow-wrap: anywhere }
+.more { min-height: 49px; padding: 13px 0; border-top: 1px solid var(--line); font-size: 14px }
+.empty { color: var(--muted); padding: 30px 0; border-top: 1px solid var(--line); font-size: 14px }
+.separated { margin-top: 32px }
+.onboard, .unavailable { padding-block: 36px }
+.onboard { display: flex; justify-content: space-between; align-items: center; gap: 20px }
+.unavailable { max-width: 650px; border-top: 1px solid var(--line) }
+.unavailable pre { background: var(--surface) }
+.onboard p, .unavailable p, p.explain { margin: 12px 0 18px; max-width: 610px; font-size: 14px; color: var(--muted) }
+.onboard p { margin-bottom: 0 }
+.notice { padding: 12px 0; color: var(--amber); font-size: 14px; border-top: 1px solid var(--line) }
+.machine-intro { margin-bottom: 16px; gap: 12px }
+.files { display: flex; gap: 6px; flex-wrap: wrap }
+.files .action { font-size: 13px; padding: 7px }
+dialog .traffic { margin-block: 24px }
+dialog .traffic .chart { height: 95px }
+dialog .traffic h2 { font-size: 17px }
+dialog .traffic .legend { flex-wrap: wrap; gap: 12px }
+dialog .traffic .legend b { font-size: 14px }
+dialog .traffic .cursor b { font-size: 12px }
+.service > span:nth-child(2) { white-space: nowrap }
+.metric .meter { flex-shrink: 1; min-width: 0 }
+.meter i { flex-shrink: 1 }
+.machines .section-title { margin: 0 0 12px }
+.section-title h2 small { margin-left: 4px; font-weight: 400; letter-spacing: 0 }
+.machines table { table-layout: fixed; min-width: 785px }
+.machines th:first-child { width: 21% }
+.machines th:last-child { width: 9% }
+.machines td { padding-block: 10px }
+.machines td, .machines button { white-space: normal; overflow-wrap: anywhere }
+.machines td:last-child { color: var(--muted) }
+.machines .badge { width: 45px; height: 31px; border-radius: 4px }
+.machines .badge svg { width: 21px }
+.machines .row button { line-height: 1.34 }
+.page-note { margin-top: 22px !important }
+.page-note button { white-space: nowrap; font-size: 14px }
+.volumes { grid-template-columns: minmax(0, 1.42fr) minmax(375px, 1fr) }
+.volumes .traffic .section-title { flex-wrap: wrap }
+.volumes .tabs { flex-wrap: wrap }
+.disk { display: grid; width: 100%; align-items: center; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding-block: 13px; font-size: 14px; border-top: 1px solid var(--line) }
+.disk > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.disk > span:nth-child(2) { font: 12px var(--mono) }
+.disk progress { grid-column: span 2; height: 4px }
+.section-title + .disk { margin-top: 8px }
+.metrics.compact .readout b { font-size: clamp(26px, 3vw, 40px) }
+.activity-metrics { padding-block: 21px }
+.activity-metrics .readout b { font-size: 49px }
+.activity-metrics .readout > span:not(.meter) { font-size: 17px; letter-spacing: -.025em }
+.spark { height: 30px; width: 36%; max-width: 100px; min-width: 0; align-self: center; margin-left: auto }
+.activity { grid-template-columns: minmax(0, 1.9fr) minmax(310px, 1fr); align-items: start; padding-top: 30px }
+.activity > section > .section-title { margin-bottom: 10px }
+.activity small, .heat-index, .heat > span:last-child { font: 13px var(--mono) }
+.heat {
+  display: grid; align-items: center; width: 100%; grid-template-columns: minmax(105px, 18%) 1fr 56px;
+  gap: 15px; min-height: 48px; border-top: 1px solid var(--line); font-size: 15px;
+}
+.heat > span:first-child { min-width: 0; overflow-wrap: anywhere }
+.heat > span:last-child { text-align: right }
+.heat-index { min-height: 35px; border-top: none; font-size: 13px; color: var(--muted) }
+.ticks { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); gap: 2px }
+.ticks i { height: 21px; border-radius: 1px; background: var(--bar-blue) }
+.key { display: flex; align-items: center; gap: 3px }
+.key i { width: 8px; height: 12px; border-radius: 1px; background: var(--bar-blue) }
+.key i:first-child { margin-left: 5px; background: var(--track) }
+.key i:nth-child(2) { opacity: .43 }
+.key i:nth-child(3) { opacity: .72 }
+.key i:last-child { margin-right: 5px }
+.queue-item { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-block: 17px }
+.queue-item strong, .queue-item small { overflow-wrap: anywhere }
+.queue-item svg { margin-left: auto }
+.queue-item progress { grid-column: span 2 }
+.activity .more { color: var(--muted) }
+.activity .more:hover { color: var(--blue) }
+.service-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; padding-block: 25px; border-block: 1px solid var(--line) }
+.service-strip button { gap: 14px }
+.service-strip small { display: block }
+.service-strip svg:last-child, .maintenance .link-row small:last-child { margin-left: auto }
+.maintenance { align-items: start; grid-template-columns: minmax(0, 1.5fr) minmax(315px, 1fr) }
+.maintenance h3 { margin: 16px 0 7px }
+.metrics.framed { border: 1px solid var(--line); border-radius: 3px; padding: 21px 0; gap: 0 }
+.framed .metric { padding: 0 30px; border-left: 1px solid var(--line) }
+.framed .metric:first-child { border: none }
+.framed .metric-note, .compact .metric-note { font-family: inherit; letter-spacing: 0 }
+.provider-title { margin: 15px 0 }
+.provider-title h2 { font-size: 22px }
+.status { font: 12px var(--mono); background: color-mix(in srgb, currentColor 8%, transparent); display: inline-flex; gap: 6px; align-items: center; padding: 5px 8px; border-radius: 4px }
+.status .dot { width: 5px; height: 5px }
+.searchable { margin-bottom: 14px }
+.search { position: relative; color: var(--muted) }
+.search svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%) }
+.search input[type=search] { padding: 7px 8px 7px 32px; width: 232px }
+.coverage { display: flex; gap: 1px; height: 8px; margin-block: 18px 13px }
+.owner summary {
+  display: grid; grid-template-columns: 1.4fr 1fr 1fr .8fr 16px; align-items: center;
+  font-size: 16px; gap: 15px; color: var(--text); padding-block: 17px;
+}
+.owner[open] summary > svg { transform: rotate(90deg) }
+.owner summary::-webkit-details-marker { display: none }
+.owner summary .inline { gap: 14px }
+.owner summary .green { justify-self: end; gap: 7px; font-size: 13px }
+.owner summary .dot { width: 5px; height: 5px }
+.disc { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid color-mix(in srgb, currentColor 50%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); border-radius: 50% }
+.model-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); gap: 14px; color: var(--muted); padding: 4px 0 20px }
+.chart.daily > span { flex: 1; padding-inline: .5% }
+.traffic .empty { margin-top: 23px; min-height: 150px }
+@media (max-width: 960px) {
+  .framed .metric { padding-inline: 16px }
+  .activity-metrics .readout b { font-size: 35px }
+  .activity-metrics .readout > span:not(.meter) { font-size: 14px }
+  .heat { gap: 8px; grid-template-columns: 100px 1fr 48px }
+  .heat, .heat > span:last-child { font-size: 12px }
+  .ticks { gap: 1px }
+  .activity small { font-size: 11px }
+  .volumes { grid-template-columns: minmax(0, 1.3fr) minmax(306px, 1fr) }
+}
+@media (max-width: 760px) {
+  .grid-scroll { scrollbar-width: thin; scrollbar-color: var(--track) transparent }
+  .grid-scroll table :is(th,td):first-child {
+    position: sticky; left: 0; z-index: 1; background: var(--bg); max-width: 39vw; white-space: normal; overflow-wrap: anywhere;
+    box-shadow: 7px 0 7px -6px #0005;
+  }
+  .grid-scroll .row:hover td:first-child { background: var(--hover) }
+  dialog .grid-scroll table :is(th,td):first-child { background: var(--surface) }
+  .grid-scroll table :is(th,td):last-child { padding-left: 6px }
+  .grid-scroll .jobs :is(th,td):nth-child(2), .grid-scroll .jobs :is(th,td):last-child { display: none }
+  .grid-scroll .jobs :is(th,td):nth-child(4) { text-align: right; padding-right: 0 }
+  .grid-scroll .jobs :is(th,td,button) { font-size: 13px }
+  .onboard { align-items: start; flex-direction: column }
+  .searchable, .machines .section-title, .page-note, .maintenance .link-row { flex-wrap: wrap; gap: 12px }
+  .machines .page-note { margin-top: 12px !important }
+  .activity .section-title { gap: 8px }
+  .activity section, .maintenance section { width: 100% }
+  .heat { grid-template-columns: minmax(75px, 21%) minmax(0, 1fr) 44px }
+  .heat .sigil { width: 15px }
+  .ticks i { height: 16px }
+  .service-strip { grid-template-columns: 1fr; gap: 19px }
+  .service-strip button { font-size: 14px }
+  .framed .metric { padding: 12px }
+  .framed .metric:nth-child(3) { border: none }
+  .metrics.framed { padding-block: 1px }
+  .framed .readout b { font-size: 30px }
+  .framed .metric-name { font-size: 13px }
+  .owner summary { grid-template-columns: 1.5fr 1fr auto; font-size: 14px; gap: 8px }
+  .owner summary > small, .owner summary .green { display: none }
+  .owner summary .inline { gap: 8px }
+  .owner .disc { width: 27px; height: 27px }
+  .activity-metrics .meter { display: none }
+  .activity-metrics .readout b { font-size: 29px }
+  .activity-metrics .readout > span:not(.meter) { font-size: 13px }
+  .queue-item { gap: 8px }
+  .search, .search input[type=search] { width: 100% }
+  .metric .readout b { max-width: 100%; text-overflow: ellipsis; overflow: hidden }
+  .metric .readout { align-items: center }
+  .metric .readout > span:not(.meter) { align-self: end; padding-bottom: 3px }
+  .volumes .traffic .section-title .tabs { flex-basis: 100% }
+  .disk { font-size: 13px }
+  .disk > span:nth-child(2) { font-size: 11px }
+}

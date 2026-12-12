@@ -1,0 +1,149 @@
+import { useState, type ReactNode } from "react";
+import { age, io, rate, type Device } from "./fleet";
+import { useHub } from "./hub";
+import { Tabs } from "./ui";
+
+type Pair = readonly [number | null, number | null];
+
+export function Chart({
+  title,
+  labels,
+  samples,
+  format,
+  peak,
+  caption,
+  detail,
+  controls,
+  dates,
+  summary,
+}: {
+  title: string;
+  labels: [string, string];
+  samples: Pair[];
+  format: (n: number | null) => string;
+  peak: string;
+  caption: string;
+  detail: string;
+  controls?: ReactNode;
+  dates?: string[];
+  summary?: Pair;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const end = samples.length - 1;
+  const index = Math.min(end, hover ?? end);
+  const top = Math.max(1, ...samples.flat().map((n) => n ?? 0));
+  const when = dates?.[index] ?? (end === index ? "This minute" : `${end - index}m ago`);
+  function legend(pair: Pair) {
+    return pair.map((n, i) => (
+      <span key={labels[i]}>
+        <i className={i ? "dot blue" : "dot green"} />
+        {labels[i]} <b>{format(n)}</b>
+      </span>
+    ));
+  }
+  return (
+    <section className="traffic">
+      <div className="section-title">
+        <h2>{title}</h2>
+        {controls}
+      </div>
+      {!samples.length || samples.every((pair) => pair.every((n) => n === null)) ? (
+        <p className="empty">No readings in this period.</p>
+      ) : (
+        <>
+          <div className="legend">{legend(summary ?? samples[end])}</div>
+          <div
+            className={dates ? "chart daily" : "chart"}
+            role="slider"
+            aria-label={title}
+            tabIndex={0}
+            aria-valuenow={index}
+            aria-valuetext={`${when}, ${samples[index].map((n, i) => labels[i] + " " + format(n)).join(", ")}`}
+            aria-valuemin={0}
+            aria-valuemax={end}
+            onBlur={() => setHover(null)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                setHover(Math.max(0, Math.min(end, index + (event.key === "ArrowLeft" ? -1 : 1))));
+              }
+            }}
+            onPointerLeave={() => setHover(null)}
+          >
+            {samples.map((pair, i) => (
+              <span
+                key={i}
+                className={hover === i ? "highlight" : ""}
+                onPointerEnter={() => setHover(i)}
+                onClick={() => setHover(i)}
+              >
+                {pair.map((n, j) => (
+                  <i key={j} style={n === null ? { visibility: "hidden" } : { height: `${(100 * n) / top}%` }} />
+                ))}
+              </span>
+            ))}
+          </div>
+          <div className="axis">
+            <span>{dates?.[0] ?? "1 hour ago"}</span>
+            <span>{peak}</span>
+            <span>{dates?.[end] ?? "Now"}</span>
+          </div>
+          <div className="legend cursor">
+            <span>{when}</span>
+            {legend(samples[index])}
+          </div>
+        </>
+      )}
+      <div className="axis chart-caption">
+        <span>{caption}</span>
+        <span>{detail}</span>
+      </div>
+    </section>
+  );
+}
+
+export function Traffic({ choices }: { choices: Device[] }) {
+  const { revision, now } = useHub();
+  const [selection, select] = useState("");
+  const machine = choices.find((m) => m.name === selection) ?? choices[0];
+  if (!machine)
+    return (
+      <section>
+        <h2>Disk traffic</h2>
+        <p className="empty">Waiting for the first volume report.</p>
+      </section>
+    );
+  const samples = io(machine, revision, now);
+  const current = machine.host?.info?.sample;
+  const rates = samples.flatMap(([read, write]) => (read === null || write === null ? [] : [read + write]));
+  const missing = samples.length - rates.length;
+  let detail = "";
+  if (!missing) detail = `1h combined avg · ${rate(rates.reduce((sum, n) => sum + n, 0) / rates.length)}`;
+  else if (rates.length) detail = `${missing} min with missing data`;
+  else if (samples.some(([r, w]) => r !== null || w !== null)) detail = "No paired read and write samples";
+  return (
+    <Chart
+      title="Disk traffic"
+      labels={["Read", "Write"]}
+      samples={samples}
+      format={rate}
+      summary={current ? [current.read, current.write] : undefined}
+      peak={rates.length ? `Peak minute · ${rate(Math.max(...rates))}` : ""}
+      caption={`${machine.name} · ${machine.host ? "Host disk I/O" : machine.volume}`}
+      detail={detail}
+      controls={
+        <>
+          <small>{age(machine.age)}</small>
+          {choices.length > 1 && (
+            <Tabs
+              choices={choices.map((c) => c.name)}
+              label="Disk traffic by machine"
+              value={machine.name}
+              onChange={select}
+            />
+          )}
+        </>
+      }
+    />
+  );
+}

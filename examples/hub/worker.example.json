@@ -1,0 +1,24 @@
+{
+  "url": "https://hub.example.org",
+  "tokenFile": "worker.token",
+  "slots": 2,
+  "reserveGiB": 20,
+  "onBattery": false,
+  "configRepo": "~/.dotfiles",
+  "agents": {
+    "Claude": { "instructions": "~/.claude/CLAUDE.md", "skills": "~/.claude/skills" },
+    "Codex": { "instructions": "~/.codex/AGENTS.md", "skills": "~/.agents/skills" },
+    "OpenCode": { "instructions": "~/.config/opencode/AGENTS.md", "skills": "~/.config/opencode/skills" }
+  },
+  "projects": {
+    "aqt-rig": {
+      "repo": "~/code/aqt-rig",
+      "fetch": false,
+      "jobs": {
+        "test": { "command": ["go", "test", "./..."], "timeout": 1200 },
+        "typecheck": { "command": ["go", "test", "-run", "^$", "./..."], "timeout": 600 },
+        "build": { "command": ["go", "build", "./cmd/aqt-rig"], "timeout": 600 }
+      }
+    }
+  }
+}
