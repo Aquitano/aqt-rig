@@ -14,5 +14,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["vite.config.ts", "src", "scripts", "test"]
+  "include": ["vite.config.ts", "oxlint.config.ts", "src", "scripts", "test"]
 }

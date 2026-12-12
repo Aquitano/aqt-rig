@@ -16,8 +16,11 @@ const rows = artifacts.map(({ file, budget }) => {
 });
 
 const kib = (bytes: number) => `${(bytes / KiB).toFixed(1)} KiB`;
-for (const row of rows) {
+const lines = rows.map((row) => {
   const budget = row.budget === undefined ? "" : `  budget ${kib(row.budget)}${row.over ? "  OVER" : ""}`;
-  console.log(`${row.file.padEnd(12)} ${kib(row.raw).padStart(10)} raw ${kib(row.gzip).padStart(10)} gzip${budget}`);
+  return `${row.file.padEnd(12)} ${kib(row.raw).padStart(10)} raw ${kib(row.gzip).padStart(10)} gzip${budget}\n`;
+});
+process.stdout.write(lines.join(""));
+if (rows.some((row) => row.over)) {
+  process.exitCode = 1;
 }
-if (rows.some((row) => row.over)) process.exitCode = 1;

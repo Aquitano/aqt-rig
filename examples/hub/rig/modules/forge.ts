@@ -3,7 +3,7 @@ import type { Machine, Val } from "aqt-rig";
 type Project = {
   repo: string;
   fetch?: boolean;
-  jobs: Record<string, { command: readonly [string, ...string[]]; timeout?: number }>;
+  jobs: Record<string, { command: readonly [string, ...Array<string>]; timeout?: number }>;
 };
 
 type Worker = {

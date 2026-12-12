@@ -20,7 +20,7 @@ If the bundles already exist, only the last command is needed. The trial binds a
 3. Choose **Sample fleet** in the hub menu for two Linux servers, two MacBooks and a Windows desktop. Try a simulated job or edit **Agents**, **Instructions** and download the reviewed patch. The sample never calls the API. You can also open `dist/index.html` directly.
 4. Stop the trial with Ctrl+C. This removes its temporary files. Use the persistent service below for real client tokens.
 
-To run the example's type check, build and tests, use `mise exec -- bun run check` in this folder. To run rig's own checks, use `mise run check` at the repository root.
+In this folder, `mise exec -- bun run lint` runs Oxlint with the `@nkzw/oxlint-config` preset. `mise exec -- bun run check` runs the type check, lint, build, size report and tests. To run rig's own checks, use `mise run check` at the repository root.
 
 ## Try CLIProxyAPI without an account
 
@@ -176,7 +176,7 @@ Merge through GitHub. While Agents is open, it refreshes the baseline and the la
 | `scripts/size.ts` | The size report for the four bundles. |
 | `test` | Node tests. They import the TypeScript sources directly, so a relative import of a value needs its `.ts` extension. |
 
-Client, server and web validate input with Effect `Schema`. The client and server also use Effect for retries, timeouts and typed errors.
+Client, server and web validate input with the Effect schemas in `src/contract`. Use Effect for new code that waits, retries, times out or holds something that must be released, such as a request, a child process or a timer. Keep calculations as plain functions in `src/domain`. The store uses the synchronous `node:sqlite` API, so its queries stay plain calls. In the dashboard, `hub/client.ts` runs each request as an Effect and pages read the results through TanStack Query.
 
 The dashboard uses TanStack Router with hash history. A page address looks like `/#/forge?project=aqt-rig`, and the older `#forge?project=aqt-rig` form still opens the same page. Hash links work when `dist/index.html` is opened from disk. TanStack Query polls the hub and caches the replies.
 
