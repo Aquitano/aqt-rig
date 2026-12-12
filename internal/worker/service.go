@@ -17,9 +17,9 @@ import (
 
 // Service registers the current executable for one config under the current user.
 type Service struct {
-	Home, File, Binary string
-	Managed            bool
-	Run                command.Runner
+	Home, File, Binary, Version string
+	Managed                     bool
+	Run                         command.Runner
 }
 
 func (s Service) name() string {
@@ -34,13 +34,37 @@ func (s Service) owner() string {
 	return s.name() + " installed manually"
 }
 
+// A scheduler can still be running the previous executable after the definition changed.
+func (s Service) running() error {
+	data, err := os.ReadFile(s.File + ".running")
+	if err != nil {
+		return fmt.Errorf("read running worker version: %w", err)
+	}
+	held, err := lock.Take(s.File + ".lock")
+	if err == nil {
+		_ = held.Release()
+		return errors.New("worker is not running")
+	}
+	if !errors.Is(err, lock.ErrHeld) {
+		return err
+	}
+	version, binary, _ := strings.Cut(string(data), "\n")
+	if version != s.Version || binary != s.Binary {
+		return fmt.Errorf("running worker %s at %s differs from %s at %s", version, binary, s.Version, s.Binary)
+	}
+	return nil
+}
+
 func (s Service) Manage(ctx context.Context, action string) error {
 	if strings.ContainsAny(s.File+s.Binary, "\n\r") {
 		return errors.New("service paths cannot contain line breaks")
 	}
 	switch action {
 	case "status":
-		return s.manage(ctx, action)
+		if err := s.manage(ctx, action); err != nil {
+			return err
+		}
+		return s.running()
 	case "install":
 		raw, err := os.ReadFile(s.File)
 		if err != nil {

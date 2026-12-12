@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 func (s Service) unit() (string, string) {
@@ -75,7 +76,7 @@ func (s Service) manage(ctx context.Context, action string) error {
 		return nil
 	}
 	if action == "install" && string(data) != want {
-		if err := writeUnit(path, want); err != nil {
+		if err := state.WriteFile(path, []byte(want)); err != nil {
 			return err
 		}
 	}
@@ -83,23 +84,6 @@ func (s Service) manage(ctx context.Context, action string) error {
 		return s.launchd(ctx, action, path)
 	}
 	return s.systemd(ctx, action, path)
-}
-
-func writeUnit(path, data string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".argus-")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(f.Name()) }()
-	_, err = f.WriteString(data)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
 }
 
 func (s Service) systemd(ctx context.Context, action, path string) error {

@@ -18,9 +18,7 @@ await test("the native worker reloads its offers and runs a patch in a disposabl
   const store = openStore(":memory:");
   const app = createApp({ store, html: "" });
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-  let stop: (() => Promise<void>) | undefined;
   t.after(async () => {
-    await stop?.();
     server.close();
     store.db.close();
     await rm(repo, { recursive: true, force: true });
@@ -48,25 +46,26 @@ await test("the native worker reloads its offers and runs a patch in a disposabl
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     errors += chunk;
   });
-  stop = async () => {
+  try {
+    const wait = { interval: 100, timeout: 20_000 };
+    await t.waitFor(() => assert.ok(store.hosts()[0]?.info?.workerVersion), wait);
+    assert.deepEqual(store.hosts()[0].info?.offers, []);
+    const command = [process.execPath, "-e", "console.log(require('node:fs').readFileSync('source.txt','utf8'))"];
+    const projects = { demo: { repo, jobs: { check: { command } } } };
+    await writeFile(file, JSON.stringify({ ...config, projects }));
+    await t.waitFor(() => assert.equal(store.hosts()[0].info?.offers[0]?.head, changes.commit), wait);
+    const job = store.submit({ project: "demo", task: "check", ...changes });
+    await t.waitFor(() => assert.notEqual(store.getJob(job.id).finished, null), wait);
+    const result = store.getJob(job.id);
+    assert.equal(result.state, "succeeded", result.error ?? result.log);
+    assert.match(result.log, /sent as a patch/);
+    assert.equal(await readFile(source, "utf8"), "local edits\n");
+    assert.equal(git("worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1);
+  } finally {
     child.kill();
     await closed;
     if (errors) {
       t.diagnostic(errors);
     }
-  };
-  const wait = { interval: 100, timeout: 20_000 };
-  await t.waitFor(() => assert.ok(store.hosts()[0]?.info?.workerVersion), wait);
-  assert.deepEqual(store.hosts()[0].info?.offers, []);
-  const command = [process.execPath, "-e", "console.log(require('node:fs').readFileSync('source.txt','utf8'))"];
-  const projects = { demo: { repo, jobs: { check: { command } } } };
-  await writeFile(file, JSON.stringify({ ...config, projects }));
-  await t.waitFor(() => assert.equal(store.hosts()[0].info?.offers[0]?.head, changes.commit), wait);
-  const job = store.submit({ project: "demo", task: "check", ...changes });
-  await t.waitFor(() => assert.notEqual(store.getJob(job.id).finished, null), wait);
-  const result = store.getJob(job.id);
-  assert.equal(result.state, "succeeded", result.error ?? result.log);
-  assert.match(result.log, /sent as a patch/);
-  assert.equal(await readFile(source, "utf8"), "local edits\n");
-  assert.equal(git("worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1);
+  }
 });

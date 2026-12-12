@@ -18,7 +18,7 @@ import (
 
 type output struct {
 	mu      sync.Mutex
-	pending []byte
+	pending bytes.Buffer
 	part    part
 }
 
@@ -26,26 +26,35 @@ func (o *output) Write(p []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	const limit = 512 << 10
-	o.pending = append(o.pending, p...)
-	if len(o.pending) > limit {
-		o.pending = o.pending[len(o.pending)-limit:]
+	written := len(p)
+	p = p[max(0, written-limit):]
+	if excess := o.pending.Len() + len(p) - limit; excess > 0 {
+		o.pending.Next(excess)
+		// With half the buffer free, bytes.Buffer can slide the tail instead of reallocating it.
+		if o.pending.Cap() < 2*limit {
+			o.pending.Grow(limit + len(p))
+		}
 	}
-	return len(p), nil
+	_, _ = o.pending.Write(p)
+	return written, nil
 }
 
-func (o *output) take() string {
+func (o *output) take(final bool) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	n := min(len(o.pending), 60000)
-	for n > 0 && n < len(o.pending) && !utf8.RuneStart(o.pending[n]) {
-		n--
+	p := o.pending.Bytes()
+	n := min(len(p), 60_000)
+	if n > 0 && (!final || n < len(p)) {
+		start := n - 1
+		for start > 0 && n-start < utf8.UTFMax && !utf8.RuneStart(p[start]) {
+			start--
+		}
+		if !utf8.FullRune(p[start:n]) {
+			n = start
+		}
 	}
-	if n == 0 {
-		n = min(len(o.pending), 60000)
-	}
-	msg := strings.ToValidUTF8(string(bytes.ReplaceAll(o.pending[:n], []byte{0}, nil)), "�")
-	o.pending = o.pending[n:]
-	return msg
+	msg := strings.ReplaceAll(string(o.pending.Next(n)), "\x00", "")
+	return strings.ToValidUTF8(msg, "�")
 }
 
 func (o *output) flush(ctx context.Context, api client, path string, cancel context.CancelFunc, final bool) error {
@@ -55,7 +64,7 @@ func (o *output) flush(ctx context.Context, api client, path string, cancel cont
 	}
 	for {
 		if o.part.Log == "" {
-			o.part.Log = o.take()
+			o.part.Log = o.take(final)
 		}
 		if o.part.Log == "" && !final {
 			return nil
@@ -70,7 +79,7 @@ func (o *output) flush(ctx context.Context, api client, path string, cancel cont
 		}
 		o.part.Sequence++
 		o.part.Log = ""
-		if !final || len(o.pending) == 0 {
+		if !final || o.pending.Len() == 0 {
 			return nil
 		}
 	}

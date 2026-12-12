@@ -73,7 +73,7 @@ func dispatch(flags *flag.FlagSet, home, config string, managed bool, out, stder
 		var binary string
 		binary, err = os.Executable()
 		if err == nil {
-			svc := worker.Service{File: config, Home: home, Binary: binary, Managed: managed, Run: run}
+			svc := worker.Service{File: config, Home: home, Binary: binary, Version: version, Managed: managed, Run: run}
 			err = svc.Manage(ctx, flags.Arg(1))
 		}
 	default:

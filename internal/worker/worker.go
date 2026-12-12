@@ -17,6 +17,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 type activeJob struct {
@@ -47,8 +48,16 @@ func Run(ctx context.Context, file, home, version string, run command.Runner) er
 		return err
 	}
 	defer func() { _ = held.Release() }()
+	binary, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate running worker: %w", err)
+	}
+	if err := state.WriteFile(file+".running", []byte(version+"\n"+binary)); err != nil {
+		return fmt.Errorf("record running worker: %w", err)
+	}
+	defer func() { _ = os.Remove(file + ".running") }()
 	w := &worker{
-		file: file, home: home, info: heartbeat{Version: version},
+		file: file, home: home, info: heartbeat{Version: version, Active: []string{}},
 		metrics: collector{run: run}, active: make(map[string]activeJob), done: make(chan string, 64),
 		busy: flock.New(file + ".busy"), drain: flock.New(file + ".drain"),
 	}
@@ -122,11 +131,7 @@ func (w *worker) reload() error {
 
 const leaseLimit = 70 * time.Second
 
-func (w *worker) pass(ctx context.Context) error {
-	issue := w.reload()
-	if issue != nil && len(w.active) == 0 {
-		return issue
-	}
+func (w *worker) refresh(ctx context.Context) error {
 	cfg := w.cfg
 	info := &w.info
 	if time.Now().After(w.scanAt) {
@@ -135,6 +140,8 @@ func (w *worker) pass(ctx context.Context) error {
 		cancel()
 		w.scanAt = time.Now().Add(time.Minute)
 	}
+	info.Slots, info.Reserve, info.OnBattery = cfg.Slots, cfg.Reserve, cfg.OnBattery
+	info.TurnstashID = cfg.TurnstashID
 	readings, err := w.metrics.collect(ctx, cfg.Volume)
 	if err != nil {
 		return err
@@ -142,11 +149,24 @@ func (w *worker) pass(ctx context.Context) error {
 	if cfg.Volume == w.home {
 		readings.Volume = "Home"
 	}
-	info.Slots, info.Reserve, info.OnBattery = cfg.Slots, cfg.Reserve, cfg.OnBattery
-	info.Sample, info.TurnstashID = readings, cfg.TurnstashID
-	info.Active = append([]string{}, slices.Sorted(maps.Keys(w.active))...)
+	info.Sample = readings
+	return nil
+}
+
+func (w *worker) pass(ctx context.Context) error {
+	issue := w.reload()
+	if issue == nil {
+		issue = w.refresh(ctx)
+	}
+	if issue != nil && len(w.active) == 0 {
+		return issue
+	}
+	info := &w.info
+	info.Active = slices.AppendSeq(info.Active[:0], maps.Keys(w.active))
+	slices.Sort(info.Active)
 	update := *info
 	if issue != nil {
+		// Renew existing leases with the last sample, but offer no new work.
 		update.Offers = []offer{}
 	}
 	var reply reply
@@ -162,7 +182,7 @@ func (w *worker) pass(ctx context.Context) error {
 			job.cancel()
 		}
 	}
-	if issue != nil || len(w.active) >= cfg.Slots || (w.requestID == "" && (reply.Reserved || len(info.Offers) == 0)) {
+	if issue != nil || len(w.active) >= w.cfg.Slots || (w.requestID == "" && (reply.Reserved || len(info.Offers) == 0)) {
 		return issue
 	}
 	return w.claim(ctx, reply.Reserved)

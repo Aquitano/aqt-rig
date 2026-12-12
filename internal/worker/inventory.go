@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 type inventory struct {
@@ -26,7 +27,10 @@ type skill struct {
 	Hash string `json:"hash"`
 }
 
-func blob(path string) (*string, error) {
+func blob(ctx context.Context, path string, buf []byte) (*string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -44,47 +48,79 @@ func blob(path string) (*string, error) {
 	defer func() { _ = f.Close() }()
 	sum := sha1.New() //nolint:gosec // Match git hash-object.
 	fmt.Fprintf(sum, "blob %d\x00", info.Size())
-	if _, err := io.Copy(sum, f); err != nil {
-		return nil, err
+	for left := info.Size(); left > 0; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n, err := io.ReadFull(f, buf[:min(left, int64(len(buf)))])
+		if err != nil {
+			return nil, err
+		}
+		_, _ = sum.Write(buf[:n])
+		left -= int64(n)
 	}
 	return new(hex.EncodeToString(sum.Sum(nil))), nil
 }
 
 func observe(ctx context.Context, agents map[string]agent) ([]inventory, error) {
 	result := make([]inventory, 0, len(agents))
+	if len(agents) == 0 {
+		return result, nil
+	}
+	buf := make([]byte, 32<<10)
 	for _, id := range slices.Sorted(maps.Keys(agents)) {
 		a := agents[id]
-		hash, err := blob(a.Instructions)
+		hash, err := blob(ctx, a.Instructions, buf)
 		if err != nil {
 			return nil, err
 		}
-		entries, err := os.ReadDir(a.Skills)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
 		item := inventory{Agent: id, Instructions: hash, Skills: []skill{}}
-		for _, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if !entry.IsDir() && entry.Type()&(os.ModeSymlink|os.ModeIrregular) == 0 {
-				continue
-			}
-			file := filepath.Join(a.Skills, entry.Name(), "SKILL.md")
-			hash, err := blob(file)
-			if err != nil {
-				return nil, err
-			}
-			if hash != nil {
-				item.Skills = append(item.Skills, skill{Name: entry.Name(), Hash: *hash})
-			}
-		}
-		if len(item.Skills) > 2500 {
-			return nil, fmt.Errorf("more than 2500 skills for %s", id)
+		if err := item.readSkills(ctx, a.Skills, buf); err != nil {
+			return nil, err
 		}
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+func (item *inventory) readSkills(ctx context.Context, path string, buf []byte) error {
+	dir, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(128)
+		if errors.Is(err, io.EOF) {
+			slices.SortFunc(item.Skills, func(a, b skill) int { return strings.Compare(a.Name, b.Name) })
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() && entry.Type()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+				continue
+			}
+			file := filepath.Join(path, entry.Name(), "SKILL.md")
+			hash, err := blob(ctx, file, buf)
+			if err != nil {
+				return err
+			}
+			if hash != nil {
+				item.Skills = append(item.Skills, skill{Name: entry.Name(), Hash: *hash})
+				if len(item.Skills) > 2500 {
+					return fmt.Errorf("more than 2500 skills for %s", item.Agent)
+				}
+			}
+		}
+	}
 }
 
 func (h *heartbeat) scan(ctx context.Context, cfg settings) {

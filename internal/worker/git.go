@@ -20,16 +20,27 @@ var (
 	jobID    = regexp.MustCompile(`^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$`)
 )
 
+type gitDiagnostic struct{ text strings.Builder }
+
+func (d *gitDiagnostic) Write(p []byte) (int, error) {
+	_, _ = d.text.Write(p[:min(len(p), 4096-d.text.Len())])
+	return len(p), nil
+}
+
 func git(ctx context.Context, repo string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repo
 	cmd.Env = command.WithEnv(os.Environ(), map[string]string{"GIT_TERMINAL_PROMPT": "0"})
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
+	var out bytes.Buffer
+	if len(args) >= 2 && (args[0] == "rev-parse" || args[0] == "worktree" && args[1] == "list") {
+		cmd.Stdout = &out
+	}
+	var stderr gitDiagnostic
+	cmd.Stderr = &stderr
 	if err := command.Exec(ctx, cmd); err != nil {
-		return "", command.NewError("git", args, stderr.String(), err)
+		return "", command.NewError("git", args, stderr.text.String(), err)
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -69,6 +80,7 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 		if err := os.WriteFile(patch, job.Patch, 0o600); err != nil {
 			return fmt.Errorf("save patch: %w", err)
 		}
+		job.Patch = nil
 		if _, err := git(ctx, work, "apply", "--binary", "--whitespace=nowarn", patch); err != nil {
 			return fmt.Errorf("apply patch: %w", err)
 		}
