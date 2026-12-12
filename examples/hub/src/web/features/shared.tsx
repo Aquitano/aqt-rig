@@ -26,6 +26,16 @@ export function reportLine(report: ReportState, now: number) {
   }
 }
 
+export function GuideLink({ href }: { href: string }) {
+  return (
+    <p>
+      <a className="tw:text-blue tw:underline" href={href} target="_blank" rel="noreferrer">
+        Rig 0.6.0 upgrade steps
+      </a>
+    </p>
+  );
+}
+
 /** A worker the hub would hand a new job to right now. */
 export const accepting = (w: Worker) =>
   w.state !== "Offline" && w.free > 0 && !w.machine.reserved && w.machine.free >= w.machine.reserve;

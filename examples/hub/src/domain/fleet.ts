@@ -34,6 +34,7 @@ export type Finding = {
   check: string;
   kind: "sync" | "disk" | "upgrade" | "timer" | "agent";
   rejected?: boolean;
+  guide?: string;
 };
 
 export const total = <T>(list: ReadonlyArray<T>, get: (item: T) => number) =>
@@ -155,7 +156,18 @@ export type ReportState =
   | { kind: "rejected"; rejection: ReportRejection; accepted: number | null }
   | { kind: "failed" | "stale" | "accepted"; accepted: number };
 
-const overdue = (host: Host, now: number, at: number) => now - at >= host.interval * 3000;
+function scheduled(host: Host) {
+  switch (status(host)?.timer.state ?? "unknown") {
+    case "on":
+    case "outdated":
+      return true;
+    case "off":
+      return false;
+    case "unknown":
+      // Older scheduled events may predate a removed timer.
+      return host.history[0]?.source === "scheduled";
+  }
+}
 
 export function reportState(host: Host, now: number): ReportState {
   const accepted = host.history[0]?.at ?? null;
@@ -168,7 +180,8 @@ export function reportState(host: Host, now: number): ReportState {
   if (host.report && !("health" in host.report)) {
     return { kind: "failed", accepted };
   }
-  return { kind: overdue(host, now, accepted) ? "stale" : "accepted", accepted };
+  const overdue = scheduled(host) && now - accepted >= host.interval * 3000;
+  return { kind: overdue ? "stale" : "accepted", accepted };
 }
 
 /** An absent report is quiet because reporting is optional. Only an accepted one is healthy. */
@@ -197,12 +210,12 @@ export function rejectionAdvice(
   rejection: ReportRejection,
   id: string,
   expected?: number,
-): Pick<Finding, "issue" | "cause" | "check"> {
+): Pick<Finding, "issue" | "cause" | "check" | "guide"> {
   const sender = rejection.version ? `Rig ${rejection.version}` : "Rig";
   switch (rejection.reason) {
     case "schema": {
       const sent = rejection.schema;
-      if (sent === undefined || expected === undefined || sent === expected) {
+      if (sent === undefined || expected === undefined) {
         const wants = expected === undefined ? "" : ` Argus expects schema ${expected}.`;
         return {
           issue: "Rig report rejected for its schema",
@@ -210,10 +223,25 @@ export function rejectionAdvice(
           check: "aqt-rig --version",
         };
       }
+      if (sent === expected) {
+        return {
+          issue: `Earlier Rig report rejected for schema ${sent}`,
+          cause: `Argus now reads schema ${sent} from ${sender}. Check for a fresh report after the next normal sync or apply on ${id}.`,
+          check: "",
+        };
+      }
       const issue = `Rig report rejected for schema ${sent}`;
       const mismatch = `${sender} sent schema ${sent}. Argus expects schema ${expected}.`;
       if (sent > expected) {
         return { issue, cause: `${mismatch} Update Argus to a build that supports schema ${sent}.`, check: "" };
+      }
+      if (sent === 7 && expected === 8) {
+        return {
+          issue,
+          cause: `${mismatch} Upgrade Rig on ${id} to 0.6.0. The timer stores the binary path. If sync is scheduled, run aqt-rig timer off before upgrading and aqt-rig timer on with the new binary afterward.`,
+          check: "aqt-rig --version",
+          guide: "https://github.com/Aquitano/aqt-rig/blob/v0.6.0/docs/releases/v0.6.0.md#upgrading-from-050",
+        };
       }
       // 0.6.0 is the only release known to send schema 8. Other schemas get advice without a version.
       const release = expected === 8 ? " to 0.6.0" : "";
@@ -260,7 +288,7 @@ export function issues(machine: Device, now: number, reportSchema?: number) {
       rejected: true,
       ...rejectionAdvice(host.reportRejection, host.id, reportSchema),
     });
-  } else if (host.history[0] && overdue(host, now, host.history[0].at)) {
+  } else if (reportState(host, now).kind === "stale") {
     add("No recent report", "Three sync intervals have passed since the last rig report.");
   }
   if (host.info?.inventoryError) {

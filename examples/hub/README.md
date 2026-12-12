@@ -114,8 +114,10 @@ aqt-rig init --id macbook-pro --report-url https://hub.example.org/api/report --
 A heartbeat tells Argus the worker is running. Rig reports are optional and arrive separately. Open **Machines** and select the worker to see its last heartbeat, its last accepted report and any later rejection.
 
 - **No report yet.** If you enabled reports, check the URL, the worker token and the last Rig command's output. Argus cannot attribute a request that never reached it or failed authentication.
-- **Report rejected.** Compare `machine.id` in `aqt-rig status --json` with the worker ID. For a schema mismatch, check `aqt-rig --version`. Rig 0.5.0 sends schema 7. This Argus build reads schema 8 from [Rig 0.6.0](../../docs/releases/v0.6.0.md). If Rig sends a newer schema, use an Argus build that supports it.
+- **Report rejected.** Compare `machine.id` in `aqt-rig status --json` with the worker ID. For a schema mismatch, check `aqt-rig --version`. If Rig sends a newer schema, update Argus. If Argus now reads a previously rejected schema, check for a fresh report after the next normal `sync` or `apply`.
+- **Rig 0.5.0 sends schema 7.** This Argus build reads schema 8. Follow the [Rig 0.6.0 upgrade steps](../../docs/releases/v0.6.0.md#upgrading-from-050). A timer stores the binary path, which can change during an upgrade. Only on machines with scheduled sync, run `aqt-rig timer off` before upgrading and `aqt-rig timer on` with the new binary afterward.
 - **Collection failed.** Argus accepted the report, but Rig could not collect the machine's status. Run `aqt-rig status --json` on that machine to investigate.
+- **Overdue.** Argus warns after three sync intervals when the timer is on or outdated. If the timer state is unknown, Argus checks whether the latest report came from a scheduled run. With the timer off, the last accepted report keeps its age and never goes overdue.
 
 Neither `status` nor a dry run sends a report. The next accepted report from a normal `init`, `apply`, `sync` or `upgrade` clears the rejection. Argus keeps the latest rejection separate from the 96 accepted events per machine. See the [report schema](../../docs/report.schema.json) and [sender behavior](../../docs/spec.md#report).
 

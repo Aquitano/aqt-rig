@@ -5,7 +5,7 @@ import type { BadgeChoice, ClientRef, Registration } from "../../../contract";
 import { rejectionAdvice, reportState, reportTone, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
 import { message, requests, useHub } from "../../hub";
-import { ago, reportLine } from "../shared";
+import { ago, GuideLink, reportLine } from "../shared";
 import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
@@ -73,6 +73,7 @@ function ReportHelp({ report, id, schema }: { report: ReportState; id: string; s
         <>
           <p className="amber tw:mb-1">{advice.issue}</p>
           <p>{advice.cause}</p>
+          {advice.guide && <GuideLink href={advice.guide} />}
           {advice.check && <pre>{advice.check}</pre>}
         </>
       );

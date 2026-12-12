@@ -16,7 +16,7 @@ import {
   type Device,
 } from "../../../domain/fleet";
 import { message, useHub } from "../../hub";
-import { ago, reportLine } from "../shared";
+import { ago, GuideLink, reportLine } from "../shared";
 import { Traffic } from "../../ui/chart";
 import { BadgeChooser, Detail, Glyph } from "../../ui";
 
@@ -110,6 +110,7 @@ export function Machine({ m }: { m: Device }) {
           <div key={i}>
             <h3 className="amber">{f.issue}</h3>
             <p>{f.cause}</p>
+            {f.guide && <GuideLink href={f.guide} />}
             {f.check && <pre>{f.check}</pre>}
           </div>
         ))}
