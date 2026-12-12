@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -75,15 +76,47 @@ func (s Service) manage(ctx context.Context, action string) error {
 	if action == "uninstall" && !exists {
 		return nil
 	}
-	if action == "install" && string(data) != want {
-		if err := state.WriteFile(path, []byte(want)); err != nil {
-			return err
-		}
+	if action != "install" || string(data) == want {
+		return s.schedule(ctx, action, path)
 	}
+	if err := state.WriteFile(path, []byte(want)); err != nil {
+		return err
+	}
+	if err := s.schedule(ctx, action, path); err != nil {
+		return errors.Join(err, s.restore(context.WithoutCancel(ctx), path, data))
+	}
+	return nil
+}
+
+func (s Service) schedule(ctx context.Context, action, path string) error {
 	if runtime.GOOS == "darwin" {
 		return s.launchd(ctx, action, path)
 	}
 	return s.systemd(ctx, action, path)
+}
+
+func (s Service) restore(ctx context.Context, path string, previous []byte) error {
+	if previous != nil {
+		if err := state.WriteFile(path, previous); err != nil {
+			return err
+		}
+		return s.schedule(ctx, "install", path)
+	}
+	// Even an offline scheduler may load a leftover unit at the next login.
+	if err := s.schedule(ctx, "uninstall", path); err != nil {
+		if remove := os.Remove(path); !errors.Is(remove, fs.ErrNotExist) {
+			return errors.Join(err, remove)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s Service) call(ctx context.Context, program string, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err := s.Run(ctx, program, args...)
+	return err
 }
 
 func (s Service) systemd(ctx context.Context, action, path string) error {

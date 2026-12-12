@@ -94,10 +94,3 @@ func (s Service) Manage(ctx context.Context, action string) error {
 	defer func() { _ = busy.Unlock() }()
 	return s.manage(ctx, action)
 }
-
-func (s Service) call(ctx context.Context, program string, args ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	_, err := s.Run(ctx, program, args...)
-	return err
-}

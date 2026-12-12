@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -70,12 +71,8 @@ func dispatch(flags *flag.FlagSet, home, config string, managed bool, out, stder
 	case flags.NArg() == 1 && flags.Arg(0) == "check":
 		err = worker.Check(config, home)
 	case flags.NArg() == 2 && flags.Arg(0) == "service":
-		var binary string
-		binary, err = os.Executable()
-		if err == nil {
-			svc := worker.Service{File: config, Home: home, Binary: binary, Version: version, Managed: managed, Run: run}
-			err = svc.Manage(ctx, flags.Arg(1))
-		}
+		svc := worker.Service{File: config, Home: home, Version: version, Managed: managed, Run: run}
+		err = service(ctx, svc, flags.Arg(1))
 	default:
 		flags.Usage()
 		return 2
@@ -84,8 +81,31 @@ func dispatch(flags *flag.FlagSet, home, config string, managed bool, out, stder
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if flags.Arg(0) != "run" {
+	if flags.Arg(flags.NArg()-1) != "run" {
 		fmt.Fprintf(out, "argus-worker %s: %s OK (%s)\n", version, flags.Arg(flags.NArg()-1), config)
 	}
 	return 0
+}
+
+func service(ctx context.Context, svc worker.Service, action string) error {
+	if runtime.GOOS == "windows" && action == "run" {
+		// Task Scheduler can stop conhost without stopping its child.
+		host, err := os.FindProcess(os.Getppid())
+		if err != nil {
+			return fmt.Errorf("open task host: %w", err)
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			_, _ = host.Wait()
+			cancel()
+		}()
+		return worker.Run(ctx, svc.File, svc.Home, svc.Version, svc.Run)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate worker: %w", err)
+	}
+	svc.Binary = binary
+	return svc.Manage(ctx, action)
 }

@@ -113,11 +113,24 @@ func TestServiceUsesTheCurrentBinaryAndWaitsForWork(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`{"url":"https://hub.example","tokenFile":"pending"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	held := flock.New(file + ".lock")
+	defer func() { _ = held.Unlock() }()
 	var calls []string
-	s := Service{File: file, Home: home, Binary: filepath.Join(home, "one space", "argus-worker"), Managed: true, Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
-		calls = append(calls, fmt.Sprintf("%s %s", name, strings.Join(args, " ")))
+	s := Service{File: file, Home: home, Binary: filepath.Join(home, "one space", "argus-worker"), Version: "1.0.0", Managed: true}
+	start := func() error {
+		if err := held.Lock(); err != nil {
+			return err
+		}
+		return os.WriteFile(file+".running", []byte(s.Version+"\n"+s.Binary), 0o600)
+	}
+	s.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		call := fmt.Sprintf("%s %s", name, strings.Join(args, " "))
+		calls = append(calls, call)
+		if slices.Contains(args, "restart") || slices.Contains(args, "bootstrap") || strings.Contains(call, "$op='install'") {
+			return nil, start()
+		}
 		return nil, nil
-	}}
+	}
 	busy := flock.New(file + ".busy")
 	if err := busy.Lock(); err != nil {
 		t.Fatal(err)
@@ -131,13 +144,6 @@ func TestServiceUsesTheCurrentBinaryAndWaitsForWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.Manage(t.Context(), "install"); err != nil {
-		t.Fatal(err)
-	}
-	held := flock.New(file + ".lock")
-	if err := held.Lock(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file+".running", []byte("1.0.0\n"+s.Binary), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s.Version = "2.0.0"
