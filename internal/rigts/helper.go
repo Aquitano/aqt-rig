@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,7 +12,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -80,7 +80,7 @@ func Helper(ctx context.Context, repo string, types ValueTypes) (string, error) 
 	var tail strings.Builder
 	tail.WriteString("\n// ---- Written for this repo: from .env.schema, the repo's files and the skills. ----\n")
 	tail.WriteString(types.declarations())
-	tail.WriteString("\n/** The files and folders of the repo. */\nexport type RepoPath = " + treeOf(files).sources(".") + ";\n")
+	tail.WriteString("\n/** The files and folders of the repo. */\nexport type RepoPath = " + sourceUnion(files) + ";\n")
 	tail.WriteString("\n/** The skills in skills.source of rig.yaml. */\nexport type SkillName = " + skillUnion(repo) + ";\n")
 	return helperHeader + served + tail.String(), nil
 }
@@ -100,9 +100,8 @@ const (
 // ValueTypes are the types of the values .env.schema declares, for the helper. The zero value is a
 // repo without values.
 type ValueTypes struct {
-	// fromVarlock says Varlock wrote typesFile, and public are the names of it that may be shown.
-	fromVarlock bool
-	public      []string
+	// publicNames is a TypeScript union, "never" for a schema with no public names.
+	publicNames string
 	// Loose says why Varlock wrote no types, so that the helper allows every name as public text.
 	Loose error
 }
@@ -142,26 +141,21 @@ func GenerateTypes(ctx context.Context, tools secrets.Tools) ValueTypes {
 	if found == nil {
 		return ValueTypes{Loose: fmt.Errorf("%s holds no PublicTypedEnvSchema, so the version of varlock writes types aqt-rig cannot read", typesFile)}
 	}
-	types := ValueTypes{fromVarlock: true, public: []string{}}
+	var public []string
 	for _, name := range quotedName.FindAllStringSubmatch(found[2], -1) {
-		types.public = append(types.public, name[1])
+		public = append(public, name[1])
 	}
-	return types
+	return ValueTypes{publicNames: stringUnion(public)}
 }
 
 // declarations are the TypeScript of the values: the types Varlock wrote, every name as public
 // text when it wrote none, and no name without .env.schema.
 func (v ValueTypes) declarations() string {
 	switch {
-	case v.fromVarlock:
-		quoted := make([]string, len(v.public))
-		for i, name := range v.public {
-			quoted[i] = strconv.Quote(name)
-		}
-		public := cmp.Or(strings.Join(quoted, " | "), "never")
+	case v.publicNames != "":
 		return "\nimport type { CoercedEnvSchema } from \"./" + path.Base(typesFile) + "\";\n" +
 			"/** The values Varlock may show. */\n" +
-			"type PublicNames = " + public + ";\n" +
+			"type PublicNames = " + v.publicNames + ";\n" +
 			"type Env = EnvOf<CoercedEnvSchema, PublicNames>;\n"
 	case v.Loose != nil:
 		return "\n/** Varlock wrote no types for .env.schema, so every name is allowed as public text. */\n" +
@@ -181,9 +175,14 @@ func skillUnion(repo string) string {
 	if len(names) == 0 {
 		return "string"
 	}
+	return stringUnion(names)
+}
+
+func stringUnion(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
-		quoted[i] = strconv.Quote(name)
+		literal, _ := json.Marshal(name)
+		quoted[i] = string(literal)
 	}
-	return strings.Join(quoted, " | ")
+	return cmp.Or(strings.Join(quoted, " | "), "never")
 }

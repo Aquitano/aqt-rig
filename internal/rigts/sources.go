@@ -2,10 +2,8 @@ package rigts
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"maps"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,9 +12,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 )
 
-// RepoPath lists paths up to maxDepth below the root, and fewer levels when that would be more
-// than maxSources, so a large tree costs tsc a bounded union.
-// skippedFolders hold nothing rig.ts may name.
 var skippedFolders = []string{".git", ".rig", "node_modules"}
 
 const (
@@ -50,72 +45,45 @@ func repoFiles(ctx context.Context, repo string) ([]string, error) {
 	return files, err
 }
 
-// tree is every folder that holds a listed file, by slash path from the root, with the names in
-// it and whether each is a folder.
-type tree map[string]map[string]bool
-
-func treeOf(files []string) tree {
-	t := tree{}
-	for _, file := range files {
-		// A JavaScript string holds UTF-16, so a name that is not UTF-8 has no exact spelling in it.
-		if !utf8.ValidString(file) {
-			continue
-		}
-		for child, folder := file, false; child != "."; child, folder = path.Dir(child), true {
-			parent := path.Dir(child)
-			if t[parent] == nil {
-				t[parent] = map[string]bool{}
-			}
-			t[parent][path.Base(child)] = folder
-		}
-	}
-	return t
-}
-
-// sources is the TypeScript union of the paths below dir: every file and folder to some depth,
-// and any path inside a folder at that depth.
-func (t tree) sources(dir string) string {
-	if len(t[dir]) == 0 {
-		return "never"
-	}
+// Try fewer levels until the editor needs at most maxSources union members.
+func sourceUnion(files []string) string {
 	for depth := maxDepth; depth > 0; depth-- {
-		if members := t.below(dir, "", depth); len(members) <= maxSources {
-			return strings.Join(members, " | ")
+		if union := sourcesAtDepth(files, depth); union != "" {
+			return union
 		}
 	}
 	return "string"
 }
 
-func (t tree) below(dir, prefix string, depth int) []string {
-	var members []string
-	for _, child := range slices.Sorted(maps.Keys(t[dir])) {
-		name := prefix + child
-		members = append(members, `"`+jsText(name, '"')+`"`)
-		if !t[dir][child] {
+func sourcesAtDepth(files []string, depth int) string {
+	paths, folders := map[string]bool{}, map[string]bool{}
+	for _, file := range files {
+		// A name that is not UTF-8 has no exact spelling in a JavaScript string.
+		if !utf8.ValidString(file) {
 			continue
 		}
-		if depth == 1 {
-			members = append(members, "`"+jsText(name, '`')+"/${string}`")
-			continue
+		remaining := depth
+		for i, ch := range file {
+			if ch != '/' {
+				continue
+			}
+			paths[file[:i]] = true
+			remaining--
+			if remaining == 0 {
+				folders[file[:i]] = true
+				break
+			}
 		}
-		members = append(members, t.below(path.Join(dir, child), name+"/", depth-1)...)
-	}
-	return members
-}
-
-// jsText escapes s for a JavaScript literal that quote encloses. A template literal reads a raw
-// carriage return as a line feed, so every control character is an escape.
-func jsText(s string, quote rune) string {
-	var text strings.Builder
-	for i, r := range s {
-		switch {
-		case r == '\\' || r == quote || quote == '`' && strings.HasPrefix(s[i:], "${"):
-			text.WriteString(`\` + string(r))
-		case r < 0x20 || r == '\u2028' || r == '\u2029':
-			fmt.Fprintf(&text, `\u%04x`, r)
-		default:
-			text.WriteRune(r)
+		if remaining > 0 {
+			paths[file] = true
+		}
+		if len(paths)+len(folders) > maxSources {
+			return ""
 		}
 	}
-	return text.String()
+	union := stringUnion(slices.Sorted(maps.Keys(paths)))
+	if len(folders) != 0 {
+		union += " | PathIn<" + stringUnion(slices.Sorted(maps.Keys(folders))) + ">"
+	}
+	return union
 }

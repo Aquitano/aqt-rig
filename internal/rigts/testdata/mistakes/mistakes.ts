@@ -12,6 +12,10 @@ declare const lin: Linux;
 declare const win: Windows;
 
 declare module "aqt-rig" {
+  interface JsonFiles {
+    "~/.build.json": { signing?: "openpgp" | "ssh"; target: readonly [arch: "amd64" | "arm64", wsl: boolean] };
+  }
+
   interface TomlFiles {
     "~/.codex/config.toml": { model: number };
   }
@@ -22,6 +26,10 @@ export function targets() {
   any.link("/etc/hosts", "base/editorconfig");
   // @ts-expect-error a link's source is a file of the repo
   any.link("~/.editorconfig", "base/editorconfg");
+  any.link("~/.skills", "common/agents/skills");
+  any.link("~/.review", "common/agents/skills/review/SKILL.md");
+  // @ts-expect-error a deep path still has to start with a known folder
+  any.link("~/.review", "common/agents/skill/review/SKILL.md");
   // @ts-expect-error a file holds data, not a function
   any.json("~/.x.json", { run: () => 1 });
   // @ts-expect-error text is text
@@ -112,6 +120,13 @@ export function steps() {
 }
 
 export function ownFiles() {
+  lin.json("~/.build.json", { signing: env.GIT_SIGNING_FORMAT, target: [lin.arch, lin.wsl] });
+  // @ts-expect-error a string with no known choices cannot set the signing format
+  lin.json("~/.build.json", { signing: lin.user, target: ["arm64", false] });
+  // @ts-expect-error the architecture comes before the WSL flag
+  lin.json("~/.build.json", { target: [true, "amd64"] });
+  // @ts-expect-error the tuple needs both fields
+  lin.json("~/.build.json", { target: ["amd64"] });
   // @ts-expect-error a repo's own type for a path is checked
   any.toml("~/.codex/config.toml", { model: "gpt" });
 }
