@@ -21,7 +21,8 @@ jobs:
           go-version-file: go.mod
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
-          install_args: node bun@1.4.5
+          working_directory: hub
+          install_args: node bun
       - run: go build -o "$RUNNER_TEMP/argus-worker" ./cmd/argus-worker
       - run: bun install --frozen-lockfile --ignore-scripts && ARGUS_WORKER="$RUNNER_TEMP/argus-worker" bun run check
         working-directory: hub
