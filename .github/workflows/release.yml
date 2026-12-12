@@ -34,7 +34,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Build Argus and pin the worker files before building Rig
-        run: bash scripts/argus-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/argus"
+        run: bash scripts/argus-release.sh "$GITHUB_REF_NAME" bin/argus-release
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         if: startsWith(github.ref_name, 'v')
         with:
@@ -42,12 +42,8 @@ jobs:
           args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish Argus alongside Rig or as a separate release
-        run: |
-          if [[ $GITHUB_REF_NAME == argus-* ]]; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Argus $GITHUB_REF_NAME" --generate-notes "$RUNNER_TEMP"/argus/*
-          else
-            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/argus/*
-          fi
+      - name: Publish an independent Argus release
+        if: startsWith(github.ref_name, 'argus-')
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Argus $GITHUB_REF_NAME" --generate-notes bin/argus-release/argus-*
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
