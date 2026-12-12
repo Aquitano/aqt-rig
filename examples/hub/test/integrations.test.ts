@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createApp } from "../server/http.ts";
-import { github } from "../server/github.ts";
-import { sources } from "../server/sources.ts";
-import { observer, sessionKey } from "../server/observer.ts";
-import { routerHealth } from "../traffic.ts";
-import { openStore } from "../server/store.ts";
+import { createApp } from "../src/server/http.ts";
+import { github } from "../src/server/github.ts";
+import { sources } from "../src/server/sources.ts";
+import { observer, sessionKey } from "../src/server/observer.ts";
+import { routerHealth } from "../src/domain/traffic.ts";
+import { openStore } from "../src/server/store.ts";
 
 test("the proxy, workers and submitters have separate access, and a collection error survives a restart", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-store-"));
@@ -66,9 +66,14 @@ test("config edits reject stale diffs and create a review branch without updatin
   const revision = "d".repeat(40);
   const writes: string[] = [];
   let merged = false;
+  let rejectWrites = false;
   t.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    assert.equal(options.redirect, "error");
     const route = new URL(input).pathname.slice("/repos/test/rig".length);
-    if (options.method === "POST") writes.push(route);
+    if (options.method === "POST") {
+      writes.push(route);
+      if (rejectWrites) return new Response(null, { status: 503 });
+    }
     const data = options.body ? JSON.parse(String(options.body)) : null;
     switch (route) {
       case "/commits/main":
@@ -108,6 +113,10 @@ test("config edits reject stale diffs and create a review branch without updatin
   await assert.rejects(repo.propose({ base: tree, path, text: "after" }), /config changed/);
   await assert.rejects(repo.propose({ base, path: ".env", text: "after" }), /Unknown config/);
   assert.equal(writes.length, 0);
+  rejectWrites = true;
+  await assert.rejects(repo.propose({ base, path, text: "after" }), /GitHub returned 503/);
+  assert.deepEqual(writes.splice(0), ["/git/trees"]);
+  rejectWrites = false;
   const change = await repo.propose({ base, path, text: "after" });
   assert.equal(change.merge, null);
   assert.deepEqual(writes, ["/git/trees", "/git/commits", "/git/refs", "/pulls"]);
@@ -127,6 +136,9 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
   const session = "3014cd61-caca-47cb-b3c1-a19ff923da18";
   const version = "a".repeat(32);
   let includeSessions = true;
+  let sessionReads = 0;
+  let timelineReads = 0;
+  let timelineStatus: number | undefined;
   const totals = {
     inputTokens: 10,
     outputTokens: 3,
@@ -154,6 +166,7 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
           topConversations: ["private"],
         });
       case "/api/conversations":
+        sessionReads++;
         return includeSessions
           ? Response.json({
               items: [
@@ -177,6 +190,8 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
         return Response.json({ daily: [] });
       case `/api/conversations/${id}/timeline`: {
         const q = new URL(input).searchParams;
+        timelineReads++;
+        if (timelineStatus) return new Response(null, { status: timelineStatus });
         if (q.has("cursor")) {
           assert.equal(q.get("cursor"), "request:r1");
           assert.equal(q.get("expectedVersion"), version);
@@ -229,6 +244,21 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
     (await app.request(trace + "?cursor=request:r1&expectedVersion=" + version, { headers })).status,
     409,
   );
+  for (timelineStatus of [404, 405]) {
+    const reads = timelineReads;
+    const missing = await app.request(trace, { headers });
+    assert.equal(missing.status, 404);
+    const reply = await missing.text();
+    assert.match(reply, /may lack event timelines/);
+    assert.ok(!reply.includes(id));
+    assert.equal(timelineReads, reads + 1);
+  }
+  timelineStatus = 503;
+  assert.equal((await app.request(trace, { headers })).status, 502);
+  assert.equal(
+    (await app.request(`/api/traces/${id.replace("1", "2")}/timeline`, { headers })).status,
+    404,
+  );
   const call = {
     id: "e".repeat(64),
     provider: "openai",
@@ -261,6 +291,7 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
   includeSessions = false;
   await integration.refresh();
   assert.match(integration.feeds.traces?.error ?? "", /503/);
+  assert.equal(sessionReads, 3);
   assert.equal(integration.measurements?.snapshot().sessions.length, 0);
   assert.equal(integration.feeds.turnstash?.data?.overall.costUsd, 1.5);
 });

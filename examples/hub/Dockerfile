@@ -10,7 +10,7 @@ COPY docs/report.schema.json ../../docs/
 RUN bun run build
 
 FROM build AS pilot-build
-RUN bun build server/pilot.ts --target=node --format=esm --outfile=dist/pilot.mjs --minify
+RUN bun build src/server/pilot.ts --target=node --format=esm --outfile=dist/pilot.mjs --minify
 
 FROM golang:1.26-bookworm AS observer
 WORKDIR /src
