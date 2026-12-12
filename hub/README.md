@@ -2,11 +2,11 @@
 
 Argus is the optional dashboard for aqt-rig. It shows rig reports, machine readings and jobs. The hub runs as one Node process with a SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
 
-The CLI and agent skill use the name `rig-hub`. Existing workers and submitters keep their credentials, configuration and machine IDs.
+The native worker is a separate Go executable called `argus-worker`. The Node CLI still supports submitters, the trial and existing workers. Both workers speak the [same HTTP protocol](protocol.md).
 
 ## Try it locally
 
-Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. You can copy the entire `hub/` directory into your own repository. It includes the report schema, TypeScript definitions, sample data and Docker build context. Rig checks the two generated files in `src/contract/` against its Go types in CI.
+Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. Copy the entire `hub/` directory into your own repository or unpack `argus-source.tar.gz` from a release. It includes the report schema, TypeScript definitions, sample data and Docker build context. Rig checks the two generated files in `src/contract/` against its Go types in CI.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
@@ -61,11 +61,32 @@ Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interf
 
 ## Enroll a worker
 
-Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Download `worker.token`, `worker.json` and `rig-hub.cjs` together to a private folder on that machine. The hub shows the download once and stores a hash. Restrict token files to the account running the client.
+Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
+
+### With Rig
+
+In your private config repo, run `aqt-rig module add argus`. Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
+
+On the machine, add the following flags to your normal setup command. Keep your usual Git URL, profile and timer options. Replace the ID and address with the ones from Connect.
 
 ```sh
-node rig-hub.cjs --config worker.json worker
+aqt-rig init --id macbook-pro --report-url https://hub.example.org/api/report --report-token-file worker.token
 ```
+
+Rig stores the token before it applies the profile. The native worker uses that same file. Node and Bun are unnecessary on a worker unless a named job needs them.
+
+### Without Rig
+
+Choose **Manual** and download `worker.json` beside `worker.token`. For a remote machine, set `url` to a reachable HTTPS origin. Download the matching `argus-worker-<os>_<arch>` release asset, check it against `argus-checksums.txt`, and put it on your PATH as `argus-worker` (with `.exe` on Windows). On Linux and macOS give the file execute permission.
+
+```sh
+argus-worker --config worker.json check
+argus-worker --config worker.json run
+```
+
+To run at login, stop the foreground process and use `argus-worker --config worker.json service install`. Keep that file and the executable at stable paths. Use `service status` or `service uninstall` with the same config path.
+
+For the existing Node 26 client, download `rig-hub.cjs` as well. Run `node rig-hub.cjs --config worker.json worker`. Run only one worker per machine ID. When switching, stop the old process and disable its startup entry first.
 
 ### Icon and color
 
@@ -79,19 +100,20 @@ A worker token authorizes three kinds of data. They arrive separately, and a mac
 
 | Data | Sender | Timing |
 | --- | --- | --- |
-| Heartbeat | `rig-hub.cjs worker` | Every five seconds. It carries the readings, the slot count, the IDs of running jobs and the advertised jobs. The hub shows a worker as offline 45 seconds after the last one. |
-| Advertised jobs | `rig-hub.cjs worker` | The worker reads `projects` from its JSON and each checkout's HEAD once a minute. It sends the list inside the heartbeat. It skips a project whose HEAD it cannot read and logs the reason. |
+| Heartbeat | Worker | Every five seconds. It carries the readings, the slot count, the IDs of running jobs and the advertised jobs. The hub shows a worker as offline 45 seconds after the last one. |
+| Advertised jobs | Worker | The worker scans each checkout's HEAD once a minute. It sends the list inside the heartbeat. It skips a project whose HEAD it cannot read and logs the reason. |
 | Rig report | `aqt-rig` | After init, sync, apply and upgrade, once the machine has the report flags below. The worker process plays no part in it. |
 
 A submitter token belongs to a CLI or an agent and not to a machine. It can list advertised jobs and queue, read and cancel jobs. It cannot send heartbeats or reports, and a worker token cannot queue jobs.
 
 ### Worker settings
 
-A fresh worker sends telemetry only. Edit its JSON and restart the process to add named jobs and file inventory. [The worker example](worker.example.json) shows Go tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. Use native executables on Windows or put the interpreter first. Relative paths resolve from the client JSON. `~/` means the current user's home. The client rejects a key it does not know, at any depth, prints the key's path and exits with code 1. One worker advertises at most 256 jobs across all projects.
+A fresh worker sends telemetry only. The native worker reloads its JSON. For a managed worker, edit the module call and apply it. Restart the Node worker after changing its JSON. [The worker example](worker.example.json) shows Go tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. Use native executables on Windows or put the interpreter first. Relative paths resolve from the client JSON. `~/` means the current user's home. Use `argus-worker --config worker.json check` to catch an unknown setting or a missing token before starting. One worker advertises at most 256 jobs across all projects.
 
 | Setting | Meaning |
 | --- | --- |
 | `url` | The root origin the machine can reach. Use HTTPS beyond localhost. |
+| `tokenFile` | The private worker token file. A relative path starts beside the JSON. |
 | `slots`, `reserveGiB` | Maximum parallel jobs and minimum free space. Defaults are one job and 10 GiB. |
 | `volume` | A path on the filesystem to measure. Defaults to the home folder. Pick the volume holding the worker's temporary worktrees for disk protection. |
 | `onBattery` | Set to `true` to accept jobs while on battery. The default pauses new work when battery use is detected. |
@@ -102,13 +124,7 @@ A fresh worker sends telemetry only. Edit its JSON and restart the process to ad
 
 Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show N/A. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in Maintenance before issuing a replacement.
 
-For rig reports, use these flags on the machine's next normal `aqt-rig init`. The command also applies the config and normally enables its timer. Keep your usual profile, repo and timer flags.
-
-```sh
-aqt-rig init --id macbook-pro --report-url https://hub.example.org/api/report --report-token-file worker.token
-```
-
-If you re-enroll the same worker ID, Argus keeps its report history. Rig stores its own copy of the token. Include `--report-token-file worker.token` with the new file on your next `aqt-rig init`, even if the collector is already online. Check that the last accepted report advances.
+To send reports alone, use the same [init flags](#with-rig) and omit the module. Re-enrolling the same worker ID preserves its report history. Pass the new token file to `init` again. Update the file used by any manually configured worker too.
 
 ### When a worker is online but its Rig report is missing
 

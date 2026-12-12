@@ -6,7 +6,7 @@ import review from "../../../../rig/sample/review.md?raw";
 import pdfTools from "../../../../rig/sample/pdf-tools.md?raw";
 import configs from "../../../../rig/sample/agents.ts.txt?raw";
 import fleet from "../../../../rig/modules/fleet.ts?raw";
-import forge from "../../../../rig/modules/forge.ts?raw";
+import argus from "../../../../rig/modules/argus.ts?raw";
 import gateway from "../../../../rig/modules/gateway.ts?raw";
 import turnstash from "../../../../rig/modules/turnstash.ts?raw";
 
@@ -16,7 +16,7 @@ export const sampleFiles = {
   [skillFolder + "pdf-tools/SKILL.md"]: pdfTools,
   "modules/agents.ts": configs,
   "modules/fleet.ts": fleet,
-  "modules/forge.ts": forge,
+  "modules/argus.ts": argus,
   "modules/gateway.ts": gateway,
   "modules/turnstash.ts": turnstash,
 };

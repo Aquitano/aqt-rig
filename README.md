@@ -12,7 +12,7 @@
 <p align="center">
   <a href="docs/spec.md">Spec</a> ·
   <a href="examples/config-repo">Example config</a> ·
-  <a href="examples/hub">Argus</a> ·
+  <a href="hub">Argus</a> ·
   <a href="skills/aqt-rig/SKILL.md">Agent skill</a>
 </p>
 
@@ -105,7 +105,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig profiles` | Lists the profiles `rig.ts` declares and the default for each OS. |
 | `aqt-rig plan <profile> [--from <profile>]` | Lists the calls and their source lines or compares two profiles. Add `--exit-code` to a comparison to exit with 3 when the calls differ. |
 | `aqt-rig pin [--min] [<version>] [--dry-run]` | Writes the aqt-rig release every machine applies the repo with into `rig.yaml`, or with `--min` the lowest one, after checking that GitHub has that release. A machine on a release the pin does not allow holds its sync and apply until it has one that it allows. |
-| `aqt-rig module add <module>` | Copies a module of aqt-rig's library, such as `agents`, into `lib/` of the repo, points the repo's imports at the copy, and records it in `lib/modules.json`. A repo uses a module only through such a copy. |
+| `aqt-rig module add <module>` | Copies a module of aqt-rig's library, such as `agents`, `argus` or `git`, into `lib/` of the repo, points the repo's imports at the copy, and records it in `lib/modules.json`. A repo uses a module only through such a copy. |
 | `aqt-rig module update [<module>...]` | Updates a copy the repo has not edited to the module this release ships and prints how each profile's plan changes, running no step. An edited copy gets a diff and stays as it is. |
 | `aqt-rig module outdated` | Says for each copied module whether it is current, behind, edited, edited and behind, or unknown to this release. |
 | `aqt-rig skill install [--global \| --local]` | Writes the embedded aqt-rig agent skill globally (`~/.claude/skills` and `~/.agents/skills`) or into the config repo's shared skills folder. |
@@ -135,7 +135,7 @@ Upgrading from 0.5.0? Follow the [0.6.0 migration steps](docs/releases/v0.6.0.md
 
 - [Spec](docs/spec.md) holds every rule: `rig.ts` and `rig.yaml`, generated files, the scheduler, sync states, and exit codes.
 - [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, generated files, a step, and two skills.
-- [Argus](examples/hub) is an optional self-hosted dashboard for rig reports, machine telemetry, named build jobs, and agent config reviews. It includes a sample fleet and a local trial.
+- [Argus](hub) is an optional TypeScript dashboard you can copy and host yourself. The [Rig module](hub/rig) installs a separate Go worker on the profiles you choose. It sends readings and can run named jobs. Rig can also send reports on its own.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and act on each code, with a reference file per topic beside it.
 
 ## License
