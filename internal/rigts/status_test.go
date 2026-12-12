@@ -30,6 +30,7 @@ func TestTheStatusTypeMatchesTheGoTypes(t *testing.T) {
 	ts := tsTypes{t: t, module: strings.TrimSuffix(root.PkgPath(), "/internal/status")}
 	want := "\n/** What aqt-rig status --json prints. Generated from the Go types in internal/status. */\nexport interface Status " + ts.object(root, "") + "\n"
 	checkTypes(t, "status.ts", want)
+	checkTypes(t, filepath.Join("..", "..", "hub", "src", "contract", "status.ts"), want)
 }
 
 func TestThePlanTypesMatchTheGoTypes(t *testing.T) {
@@ -221,16 +222,8 @@ func TestTheReportSchemaMatchesTheGoTypes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join("..", "..", "docs", "report.schema.json")
-	if *update {
-		if err := os.WriteFile(file, want.Bytes(), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, want.Bytes()) {
-		t.Errorf("docs/report.schema.json is not what the Go types in internal/status give; run mise exec -- go test ./internal/rigts -run %s -update", t.Name())
-	}
+	checkTypes(t, filepath.Join("..", "..", "docs", "report.schema.json"), want.String())
+	checkTypes(t, filepath.Join("..", "..", "hub", "src", "contract", "report.schema.json"), want.String())
 }
 
 // reportSchema writes a Go type as the JSON Schema of its JSON, by the rules of tsTypes. A struct

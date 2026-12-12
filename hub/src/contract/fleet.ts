@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import type { Status } from "../../../../internal/rigts/status.ts";
+import type { Status } from "./status.ts";
 import { count, list, machineId, record } from "./core.ts";
 import { job } from "./jobs.ts";
 import { heartbeat } from "./worker.ts";
@@ -60,7 +60,7 @@ const displayed = Schema.Struct({
 });
 const readable = Schema.is(Schema.Union([displayed, failed]));
 
-// The server validates a report against docs/report.schema.json before storing it. This only proves the fields the
+// The server validates a report against report.schema.json before storing it. This only proves the fields the
 // dashboard reads, so a bad response fails at the decoder instead of in a view.
 export const report = Schema.declare<Report>((value): value is Report => readable(value), {
   expected: "a rig report",

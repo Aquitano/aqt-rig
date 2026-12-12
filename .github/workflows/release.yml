@@ -30,6 +30,8 @@ jobs:
           fi
           header="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$header" ]; then echo "args=--release-header $header" >> "$GITHUB_OUTPUT"; fi
+      - name: Package the standalone Argus source
+        run: git archive --prefix=argus/ --format=tar.gz -o "$RUNNER_TEMP/argus-source.tar.gz" HEAD:hub
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -39,3 +41,7 @@ jobs:
           args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Attach the Argus source
+        run: gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/argus-source.tar.gz"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

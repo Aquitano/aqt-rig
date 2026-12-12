@@ -1,5 +1,5 @@
 {
-  "name": "aqt-rig-hub-example",
+  "name": "aqt-rig-hub",
   "private": true,
   "packageManager": "bun@1.4.5",
   "type": "module",

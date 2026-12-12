@@ -4,8 +4,8 @@ services:
       - "127.0.0.1:8317:8317"
   gateway:
     build:
-      context: ../..
-      dockerfile: examples/hub/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: gateway
     network_mode: service:hub
     environment:

@@ -1,12 +1,10 @@
 FROM oven/bun:1.4.5 AS bun
 FROM node:26.14.0-bookworm-slim AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
-WORKDIR /src/examples/hub
-COPY examples/hub/package.json examples/hub/bun.lock ./
+WORKDIR /src/hub
+COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
-COPY examples/hub/ ./
-COPY examples/config-repo/ ../config-repo/
-COPY docs/report.schema.json ../../docs/
+COPY . ./
 RUN bun run build
 
 FROM build AS pilot-build
@@ -14,7 +12,7 @@ RUN bun build src/server/pilot.ts --target=node --format=esm --outfile=dist/pilo
 
 FROM golang:1.26-bookworm AS observer
 WORKDIR /src
-COPY examples/hub/observer/ ./
+COPY observer/ ./
 RUN go build -trimpath -buildmode=c-shared -ldflags="-s -w" -o /rig-hub.so .
 
 FROM observer AS proxy
@@ -39,7 +37,7 @@ ENTRYPOINT ["/opt/gateway/cli-proxy-api", "-config", "/etc/gateway/config.yaml",
 FROM node:26.14.0-bookworm-slim AS runtime
 WORKDIR /app
 RUN mkdir data && chown node:node data
-COPY --from=build /src/examples/hub/dist/index.html /src/examples/hub/dist/server.mjs /src/examples/hub/dist/rig-hub.cjs dist/
+COPY --from=build /src/hub/dist/index.html /src/hub/dist/server.mjs /src/hub/dist/rig-hub.cjs dist/
 ENV NODE_ENV=production HUB_DATA=/app/data PORT=8787
 USER node
 EXPOSE 8787
@@ -47,7 +45,7 @@ HEALTHCHECK --interval=30s --timeout=3s CMD ["node","-e","fetch('http://127.0.0.
 
 FROM runtime AS pilot
 COPY --from=proxy /src/cli-proxy-api /src/LICENSE /rig-hub.so /opt/pilot/
-COPY --from=pilot-build /src/examples/hub/dist/pilot.mjs dist/
+COPY --from=pilot-build /src/hub/dist/pilot.mjs dist/
 CMD ["node", "dist/pilot.mjs"]
 
 FROM runtime AS hub
