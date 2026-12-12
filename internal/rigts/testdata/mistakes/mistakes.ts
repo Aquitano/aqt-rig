@@ -11,9 +11,20 @@ declare const mac: Mac;
 declare const lin: Linux;
 declare const win: Windows;
 
+type Expr = number | ["+", Expr, Expr];
+type Row = [[string], ...[number, boolean][]];
+
 declare module "aqt-rig" {
+  interface JsonFiles {
+    "~/.build.json": { signing?: "openpgp" | "ssh"; target: readonly [arch: "amd64" | "arm64", wsl: boolean] };
+    "~/.calc.json": { expr: Expr };
+    "~/.table.json": { rows: Row[] };
+  }
+
   interface TomlFiles {
     "~/.codex/config.toml": { model: number };
+    "~/.calc.toml": { expr: Expr };
+    "~/.table.toml": { rows: Row[] };
   }
 }
 
@@ -22,6 +33,10 @@ export function targets() {
   any.link("/etc/hosts", "base/editorconfig");
   // @ts-expect-error a link's source is a file of the repo
   any.link("~/.editorconfig", "base/editorconfg");
+  any.link("~/.skills", "common/agents/skills");
+  any.link("~/.review", "common/agents/skills/review/SKILL.md");
+  // @ts-expect-error a deep path still has to start with a known folder
+  any.link("~/.review", "common/agents/skill/review/SKILL.md");
   // @ts-expect-error a file holds data, not a function
   any.json("~/.x.json", { run: () => 1 });
   // @ts-expect-error text is text
@@ -112,8 +127,35 @@ export function steps() {
 }
 
 export function ownFiles() {
+  lin.json("~/.build.json", { signing: env.GIT_SIGNING_FORMAT, target: [lin.arch, lin.wsl] });
+  // @ts-expect-error a string with no known choices cannot set the signing format
+  lin.json("~/.build.json", { signing: lin.user, target: ["arm64", false] });
+  // @ts-expect-error the architecture comes before the WSL flag
+  lin.json("~/.build.json", { target: [true, "amd64"] });
+  // @ts-expect-error the tuple needs both fields
+  lin.json("~/.build.json", { target: ["amd64"] });
   // @ts-expect-error a repo's own type for a path is checked
   any.toml("~/.codex/config.toml", { model: "gpt" });
+}
+
+export function recursiveTuples() {
+  lin.json("~/.other.json", { value: 1 });
+  lin.toml("~/.other.toml", { value: 1 });
+  lin.json("~/.calc.json", { expr: ["+", 1, ["+", 2, env.BASH_TIMEOUT_MS]] });
+  lin.toml("~/.calc.toml", { expr: ["+", ["+", 1, 2], 3] });
+  // @ts-expect-error a nested sum still needs two operands
+  lin.json("~/.calc.json", { expr: ["+", 1, ["+", 2]] });
+  // @ts-expect-error the only operator is +
+  lin.toml("~/.calc.toml", { expr: ["+", ["-", 1, 2], 3] });
+}
+
+export function rows() {
+  lin.json("~/.table.json", { rows: [[["header"], [1, true], [env.BASH_TIMEOUT_MS, lin.wsl]]] });
+  lin.toml("~/.table.toml", { rows: [[["header"]]] });
+  // @ts-expect-error only the first entry can be a header
+  lin.json("~/.table.json", { rows: [[["header"], ["bad"]]] });
+  // @ts-expect-error each entry after the header must be a pair
+  lin.toml("~/.table.toml", { rows: [[["header"], [1, false], ["bad"]]] });
 }
 
 function macOnly(m: Mac) {
