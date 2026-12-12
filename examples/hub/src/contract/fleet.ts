@@ -76,6 +76,16 @@ const reportEvent = record({
 });
 export type ReportEvent = typeof reportEvent.Type;
 
+export const schemaVersion = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }));
+export const release = Schema.String.check(Schema.isPattern(/^v?\d{1,4}\.\d{1,4}\.\d{1,4}$/));
+export const reportRejection = record({
+  at: Schema.Finite,
+  reason: Schema.Literals(["schema", "headers", "body", "identity"]),
+  schema: Schema.optional(schemaVersion),
+  version: Schema.optional(release),
+});
+export type ReportRejection = typeof reportRejection.Type;
+
 const digit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }));
 export const badge = record({ icon: digit, color: digit });
 export type BadgeChoice = typeof badge.Type;
@@ -96,6 +106,7 @@ const host = record({
   observed: Schema.NullOr(Schema.Finite),
   history: list(reportEvent),
   report: Schema.NullOr(report),
+  reportRejection: Schema.optional(reportRejection),
   interval: Schema.Finite,
   readings: list(
     record({
@@ -115,6 +126,7 @@ export const hubData = record({
   hosts: list(host),
   jobs: list(job),
   config: Schema.Boolean,
+  reportSchema: Schema.optional(schemaVersion),
   submitters: list(Schema.String),
   jobStats: Schema.optional(
     record({

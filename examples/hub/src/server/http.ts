@@ -20,13 +20,14 @@ import {
   submission,
   timelineQuery,
   uuid,
+  type ClientRef,
   type HubData,
   type Sources,
 } from "../contract/index.ts";
 import { Forbidden, Invalid, isRouteFailure, status, TooLarge, Unauthorized } from "./errors.ts";
 import type { GitHub } from "./github.ts";
 import { batch } from "./observer.ts";
-import { validReport } from "./reports.ts";
+import { explain, rejection, reportSchema, validReport } from "./reports.ts";
 import type { Integrations } from "./sources.ts";
 import type { Store } from "./store.ts";
 
@@ -39,6 +40,7 @@ const outputPart = Schema.Struct({
 const event = Schema.decodeUnknownOption(events);
 const source = Schema.decodeUnknownOption(reportSource);
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
+const bearerToken = (c: Context) => c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
 
 type Decoder = Schema.ConstraintDecoder<unknown>;
 function parse<S extends Decoder>(schema: S, input: unknown): S["Type"] {
@@ -97,6 +99,13 @@ export function createApp({
   loadTimeline,
 }: Options) {
   const app = new Hono<{ Variables: { id: string } }>();
+  const clientId = (token: string | undefined, kind: ClientRef["kind"]) => {
+    const sender = token && store.identify(token);
+    if (!sender || sender.kind !== kind) {
+      throw new Unauthorized({ message: "Invalid client token" });
+    }
+    return sender.id;
+  };
   app.onError((error, c) => {
     if (isRouteFailure(error)) {
       return c.json({ error: error.message }, status[error._tag]);
@@ -119,18 +128,14 @@ export function createApp({
     const path = c.req.path;
     const workerRoute = path === "/api/report" || path.startsWith("/api/worker/");
     const jobRoute = path === "/api/jobs" || path.startsWith("/api/jobs/") || path === "/api/offers";
-    const bearer = c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+    const bearer = bearerToken(c);
     const panelRequest = c.req.header("X-Rig-Hub") === "operator" && operator(c, proxySecret);
     if (path === "/api/router/observe") {
       if (!measurements?.authorized(bearer)) {
         throw new Unauthorized({ message: "Observer access required" });
       }
     } else if (workerRoute || (jobRoute && bearer && !panelRequest)) {
-      const sender = bearer && store.identify(bearer);
-      if (!sender || sender.kind !== (workerRoute ? "worker" : "submitter")) {
-        throw new Unauthorized({ message: "Invalid client token" });
-      }
-      c.set("id", sender.id);
+      c.set("id", clientId(bearer, workerRoute ? "worker" : "submitter"));
     } else {
       if (!operator(c, proxySecret)) {
         throw new Forbidden({ message: "Access through the operator proxy is required" });
@@ -160,7 +165,7 @@ export function createApp({
       }),
     );
   }
-  app.get("/api/fleet", (c) => c.json({ ...store.snapshot(), config: !!config } satisfies HubData));
+  app.get("/api/fleet", (c) => c.json({ ...store.snapshot(), config: !!config, reportSchema } satisfies HubData));
   app.get("/api/sources", (c) =>
     c.json({
       ...(feeds ?? { router: null, turnstash: null, traces: null }),
@@ -207,15 +212,18 @@ export function createApp({
   change("/api/badge", badgeChange, ({ id, badge }) => store.setBadge(id, badge));
   app.post("/api/report", async (c) => {
     const data: unknown = await c.req.json().catch(() => null);
+    // The operator may have revoked the worker while its report was arriving.
+    const id = clientId(bearerToken(c), "worker");
     const reported = Option.all([event(c.req.header("X-Aqt-Rig-Event")), source(c.req.header("X-Aqt-Rig-Source"))]);
-    if (Option.isNone(reported) || !validReport(data)) {
-      throw new Invalid({ message: "Invalid rig report or event headers" });
+    const valid = validReport(data);
+    if (Option.isSome(reported) && valid && data.machine.id === id) {
+      store.report(data, ...reported.value);
+      return c.body(null, 204);
     }
-    if (data.machine.id !== c.get("id")) {
-      throw new Forbidden({ message: "Report does not match this machine" });
-    }
-    store.report(data, ...reported.value);
-    return c.body(null, 204);
+    const rejected = rejection(data, id, { headers: Option.isSome(reported), body: valid });
+    store.rejectReport(id, rejected);
+    const message = explain(rejected);
+    throw rejected.reason === "identity" ? new Forbidden({ message }) : new Invalid({ message });
   });
   app.post("/api/worker/heartbeat", async (c) => c.json(store.heartbeat(c.get("id"), await body(c, heartbeat))));
   app.post("/api/worker/claim", async (c) => {

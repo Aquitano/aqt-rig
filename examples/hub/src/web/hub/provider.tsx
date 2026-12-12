@@ -81,8 +81,8 @@ function useHubValue(): Hub {
   const demo = useMemo(() => sample.map((job) => advance(job, demoAt)), [sample, demoAt]);
   const jobs = real?.jobs ?? demo;
   const findings: ReadonlyArray<Finding> = useMemo(
-    () => (live ? devices.flatMap((machine) => issues(machine, now)) : sampleFindings),
-    [devices, now],
+    () => (live ? devices.flatMap((machine) => issues(machine, now, real?.reportSchema)) : sampleFindings),
+    [devices, now, real?.reportSchema],
   );
   const workload = useMemo(() => work(devices, jobs, live, real?.jobStats), [devices, jobs, real?.jobStats]);
 

@@ -314,3 +314,105 @@ await test("a database from an earlier hub gains the new columns, keeps its jobs
   store.finish("build", id, succeeded);
   assert.deepEqual(store.snapshot().jobStats.finishedByProject, [{ project: "demo", count: 1 }]);
 });
+
+const uncollected = (schema_version: number, aqt_rig_version: string, id = "atlas") => ({
+  schema_version,
+  machine: { id, aqt_rig_version },
+  error: "Cannot read saved state",
+});
+
+await test("a rejected report explains itself on its own worker until a report is accepted or the worker is revoked", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "rig-rejection-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "hub.sqlite");
+  const time = { now: 5 * minute };
+  let store = openStore(file, () => time.now);
+  t.after(() => store.db.close());
+  const token = store.issue("worker", "atlas");
+  store.issue("worker", "haven");
+  const app = () => createApp({ store, html: "", proxySecret: "example" });
+  const send = (data: unknown, headers: Record<string, string> = {}) => {
+    const body = typeof data === "string" ? data : JSON.stringify(data);
+    return app().request("/api/report", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "Content-Length": String(Buffer.byteLength(body)),
+        "X-Aqt-Rig-Event": "sync",
+        "X-Aqt-Rig-Source": "scheduled",
+        ...headers,
+      },
+      body,
+    });
+  };
+  const fleet = async () => {
+    const text = await (await app().request("/api/fleet", { headers: { "X-Rig-Hub-Proxy": "example" } })).text();
+    return { text, data: Schema.decodeUnknownSync(hubData)(JSON.parse(text)) };
+  };
+  const host = async (id: string) => (await fleet()).data.hosts.find((entry) => entry.id === id);
+
+  assert.equal((await send(uncollected(8, "0.6.1"))).status, 204);
+  store.heartbeat("atlas", beat(commit));
+  const accepted = await host("atlas");
+  assert.equal((await fleet()).data.reportSchema, 8);
+
+  time.now += minute;
+  const older = await send(uncollected(7, "0.5.0 (commit 8843ef25)"));
+  assert.equal(older.status, 400);
+  assert.deepEqual(await older.json(), {
+    error: "This hub reads report schema 8, not 7. Run an aqt-rig release that sends schema 8.",
+  });
+  time.now += minute;
+  store.heartbeat("atlas", beat(commit));
+  store.db.close();
+  store = openStore(file, () => time.now);
+  const rejected = await host("atlas");
+  assert.deepEqual(rejected?.reportRejection, { at: 6 * minute, reason: "schema", schema: 7, version: "0.5.0" });
+  assert.deepEqual(rejected?.report, accepted?.report);
+  assert.deepEqual(rejected?.history, accepted?.history);
+  assert.equal(rejected?.interval, accepted?.interval);
+  assert.equal(rejected?.seen, 7 * minute);
+
+  const secret = "ghp_leaked-credential";
+  const cases = [
+    [{ ...uncollected(8, "0.6.1"), token: secret }, {}, 400, { reason: "body", schema: 8, version: "0.6.1" }],
+    [uncollected(9, "v0.7.0 (commit 69b2a147, built 2026-12-01T10:00:00Z)"), {}, 400, { reason: "schema", schema: 9, version: "v0.7.0" }],
+    [uncollected(7, `0.6.0 (commit 69b2a147) ${secret}`), {}, 400, { reason: "schema", schema: 7 }],
+    ["{ not json", {}, 400, { reason: "body" }],
+    [uncollected(8, "0.6.1"), { "X-Aqt-Rig-Event": secret }, 400, { reason: "headers", schema: 8, version: "0.6.1" }],
+    [uncollected(8, "0.6.1", "intruder"), {}, 403, { reason: "identity" }],
+    [uncollected(7, "0.5.0", "haven"), {}, 400, { reason: "schema" }],
+  ] as const;
+  for (const [body, headers, status, expected] of cases) {
+    const response = await send(body, headers);
+    assert.equal(response.status, status);
+    assert.ok(!(await response.text()).includes(secret));
+    const { text, data } = await fleet();
+    assert.deepEqual(data.hosts.find((entry) => entry.id === "atlas")?.reportRejection, {
+      at: 7 * minute,
+      ...expected,
+    });
+    assert.equal(data.hosts.find((entry) => entry.id === "haven")?.reportRejection, undefined);
+    assert.ok(!text.includes(secret) && !text.includes("intruder"));
+  }
+
+  assert.deepEqual(await (await send(uncollected(9, "0.7.0"))).json(), {
+    error: "This hub reads report schema 8, not 9. Run an Argus build that reads schema 9.",
+  });
+  store.db.exec("CREATE TRIGGER full BEFORE INSERT ON reports BEGIN SELECT RAISE(FAIL, 'disk full'); END");
+  assert.throws(() => store.report(uncollected(8, "0.6.1"), "sync", "scheduled"), /disk full/);
+  store.db.exec("DROP TRIGGER full");
+  assert.equal((await host("atlas"))?.reportRejection?.schema, 9);
+  assert.equal((await host("atlas"))?.history.length, 1);
+
+  assert.equal((await send(uncollected(8, "0.6.1"))).status, 204);
+  assert.equal((await host("atlas"))?.reportRejection, undefined);
+  assert.equal((await host("atlas"))?.history.length, 2);
+  assert.equal((await send(uncollected(7, "0.5.0"))).status, 400);
+  const pending = [send(uncollected(7, "0.5.0")), send(uncollected(8, "0.6.1"))];
+  store.revoke("worker", "atlas");
+  store.issue("worker", "atlas");
+  assert.deepEqual((await Promise.all(pending)).map((reply) => reply.status), [401, 401]);
+  assert.equal((await host("atlas"))?.reportRejection, undefined);
+  assert.equal((await host("atlas"))?.history.length, 2);
+});

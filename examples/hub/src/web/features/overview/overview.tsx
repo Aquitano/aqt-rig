@@ -12,13 +12,29 @@ import {
   TreePine,
   Wrench,
 } from "lucide-react";
-import { age, capacity, count, offline, total } from "../../../domain/fleet";
+import {
+  age,
+  capacity,
+  count,
+  fleetReport,
+  offline,
+  reportTone,
+  total,
+  type ReportState,
+} from "../../../domain/fleet";
 import { live, useHub } from "../../hub";
 import { Traffic } from "../../ui/chart";
 import { routerHealth } from "../../../domain/traffic";
 import { Gauge, LinkRow, Meter, Metric } from "../../ui";
 
 const issueIcons = { sync: GitBranch, disk: Database, upgrade: Wrench, timer: Wrench, agent: Bot };
+const rigStates = {
+  none: "Waiting",
+  accepted: "Reporting",
+  stale: "Report overdue",
+  failed: "Collection failed",
+  rejected: "Report rejected",
+} satisfies Record<ReportState["kind"], string>;
 
 export function Attention({ all = false }: { all?: boolean }) {
   const { open, devices, findings, sources, now } = useHub();
@@ -38,7 +54,7 @@ export function Attention({ all = false }: { all?: boolean }) {
     { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces" },
   ] as const;
   const links = [
-    ...findings.map((f) => ({
+    ...[...findings.filter((f) => f.rejected), ...findings.filter((f) => !f.rejected)].map((f) => ({
       text: `${f.id} · ${f.issue}`,
       icon: issueIcons[f.kind],
       go: () => open(devices.find((m) => m.name === f.id)!),
@@ -95,12 +111,12 @@ export function Onboarding() {
 }
 
 export function Overview() {
-  const { open, devices, workload, sources, now } = useHub();
+  const { open, devices, workload, sources, now, real } = useHub();
   const { workers, running, queued, used, slots } = workload;
-  const reporting = devices.filter(
-    (m) =>
-      !offline(m) || (!m.host?.seen && m.host?.history[0] && now - m.host.history[0].at < m.host.interval * 3000),
-  ).length;
+  const reporting = devices.filter((m) => !offline(m)).length;
+  const hosts = real?.hosts ?? [];
+  const rig = live ? fleetReport(hosts, now) : "accepted";
+  const reportProblem = rig !== "accepted" && rig !== "none";
   const online = workers.filter((w) => w.state !== "Offline").length;
   const disks = devices.filter((m) => m.total > 0);
   const storage = [...disks]
@@ -122,6 +138,7 @@ export function Overview() {
       time: online ? age(Math.min(...workers.map((w) => w.machine.age))) : "",
       page: "Forge",
       state: online ? "Online" : "No workers",
+      tone: online ? "green" : "",
     },
     {
       name: "CLIProxyAPI",
@@ -132,6 +149,7 @@ export function Overview() {
       time: recent(traffic?.seen ?? router?.at),
       page: "Router",
       state: health.state,
+      tone: health.tone,
     },
     {
       name: "Turnstash",
@@ -142,16 +160,18 @@ export function Overview() {
       time: recent(turnstash?.at),
       page: "Tokens",
       state: turnstash?.error ? "Error" : turnstash ? "Ready" : "Not linked",
+      tone: turnstash?.error ? "amber" : turnstash ? "green" : "",
     },
     {
       name: "Rig",
       icon: Bot,
       value: profiles,
       unit: "agent profiles",
-      info: "Agent inventory",
-      time: live ? recent(Math.max(0, ...devices.map((m) => m.host?.history[0]?.at ?? 0))) : "1m ago",
-      page: "Agents",
-      state: !live || devices.some((m) => m.host?.report) ? "Reporting" : "Waiting",
+      info: reportProblem ? "Report details" : "Agent inventory",
+      time: !live ? "1m ago" : reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.history[0]?.at ?? 0))),
+      page: reportProblem ? "Maintenance" : "Agents",
+      state: rigStates[rig],
+      tone: rig === "accepted" ? "green" : reportTone[rig],
     },
   ] as const;
   return (
@@ -162,7 +182,7 @@ export function Overview() {
           label="Machines"
           value={reporting}
           unit={`/ ${devices.length}`}
-          sub="Reporting now"
+          sub={live ? "Workers online" : "Reporting now"}
           chart={<Meter value={reporting} max={devices.length} />}
           onClick={() => open("Machines")}
         />
@@ -230,24 +250,14 @@ export function Overview() {
       </a>
       <section className="services">
         <h2>Services</h2>
-        {services.map(({ name, icon: Icon, value, unit, info, time, page, state }) => (
+        {services.map(({ name, icon: Icon, value, unit, info, time, page, state, tone }) => (
           <button type="button" key={name} className="service" onClick={() => open(page)}>
             <span>
               <Icon size={17} />
               <strong>{name}</strong>
               <ArrowUpRight size={15} />
             </span>
-            <span
-              className={
-                page === "Router"
-                  ? health.tone
-                  : ["Ready", "Online", "Reporting"].includes(state)
-                    ? "green"
-                    : state === "Error"
-                      ? "amber"
-                      : ""
-              }
-            >
+            <span className={tone}>
               <i className="dot" />
               {state}
             </span>

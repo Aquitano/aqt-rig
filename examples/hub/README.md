@@ -109,7 +109,15 @@ For rig reports, use these flags on the machine's next normal `aqt-rig init`. Th
 aqt-rig init --id macbook-pro --report-url https://hub.example.org/api/report --report-token-file worker.token
 ```
 
-The hub validates [the rig report schema](../../docs/report.schema.json), accepts successful reports and collection errors, and keeps 96 events per ID. An operator can inspect the latest report in Machines. See [the report contract](../../docs/spec.md#report) for the sender's behavior.
+### When a worker is online but its Rig report is missing
+
+A heartbeat tells Argus the worker is running. Rig reports are optional and arrive separately. Open **Machines** and select the worker to see its last heartbeat, its last accepted report and any later rejection.
+
+- **No report yet.** If you enabled reports, check the URL, the worker token and the last Rig command's output. Argus cannot attribute a request that never reached it or failed authentication.
+- **Report rejected.** Compare `machine.id` in `aqt-rig status --json` with the worker ID. For a schema mismatch, check `aqt-rig --version`. Rig 0.5.0 sends schema 7. This Argus build reads schema 8 from [Rig 0.6.0](../../docs/releases/v0.6.0.md). If Rig sends a newer schema, use an Argus build that supports it.
+- **Collection failed.** Argus accepted the report, but Rig could not collect the machine's status. Run `aqt-rig status --json` on that machine to investigate.
+
+Neither `status` nor a dry run sends a report. The next accepted report from a normal `init`, `apply`, `sync` or `upgrade` clears the rejection. Argus keeps the latest rejection separate from the 96 accepted events per machine. See the [report schema](../../docs/report.schema.json) and [sender behavior](../../docs/spec.md#report).
 
 ## Submit work from an agent
 

@@ -1,11 +1,13 @@
 import { Plus } from "lucide-react";
-import { age, status } from "../../../domain/fleet";
+import { age, reported, reportState, reportTone, status, type Device } from "../../../domain/fleet";
 import { live, useHub } from "../../hub";
 import { Attention } from "../overview/overview";
 import { Credentials } from "../quick-view/credentials";
 import { Badge, Detail } from "../../ui";
 import { Records } from "../records";
-import { ago, MachineName } from "../shared";
+import { ago, MachineName, reportLine } from "../shared";
+
+const known = (m: Device, value: string) => (reported(m) ? value : "Unknown");
 
 export function Maintenance() {
   const { devices, real, open, now } = useHub();
@@ -30,14 +32,23 @@ export function Maintenance() {
           columns={[
             { label: "Machine", cell: (m) => <MachineName machine={m} /> },
             { label: "Rig", cell: (m) => m.version },
-            { label: "Sync", className: (m) => (m.sync === "ok" ? "green" : "amber"), cell: (m) => m.sync },
-            { label: "Apply", cell: (m) => status(m.host)?.apply.state ?? m.revision },
-            { label: "Timer", cell: (m) => m.timer },
-            { label: "Upgrade", cell: (m) => m.upgrade },
+            {
+              label: "Sync",
+              className: (m) => {
+                if (!reported(m)) {
+                  return "muted";
+                }
+                return m.sync === "ok" ? "green" : "amber";
+              },
+              cell: (m) => known(m, m.sync),
+            },
+            { label: "Apply", cell: (m) => status(m.host)?.apply.state ?? known(m, m.revision) },
+            { label: "Timer", cell: (m) => known(m, m.timer) },
+            { label: "Upgrade", cell: (m) => known(m, m.upgrade) },
             {
               label: "Last report",
-              className: "aside",
-              cell: (m) => (m.host ? ago(now, m.host.history[0]?.at ?? -Infinity) : age(m.syncMinutes * 60)),
+              className: (m) => (m.host ? `aside ${reportTone[reportState(m.host, now).kind]}` : "aside"),
+              cell: (m) => (m.host ? reportLine(reportState(m.host, now), now) : age(m.syncMinutes * 60)),
             },
           ]}
         />

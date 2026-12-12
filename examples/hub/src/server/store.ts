@@ -3,12 +3,14 @@ import { Option, Schema } from "effect";
 import {
   badge as badgeChoice,
   minute,
+  reportRejection,
   type BadgeChoice,
   type Heartbeat,
   type Host,
   type JobQuery,
   type Report,
   type ReportEvent,
+  type ReportRejection,
 } from "../contract/index.ts";
 import { Conflict, Invalid, NotFound } from "./errors.ts";
 import { jobHistory } from "./job-history.ts";
@@ -18,6 +20,7 @@ import { jobQueue } from "./scheduling.ts";
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const storedBadge = Schema.decodeUnknownOption(Schema.fromJsonString(badgeChoice));
+const storedRejection = Schema.decodeUnknownOption(Schema.fromJsonString(reportRejection));
 
 export function openStore(file: string, clock: Clock = Date.now) {
   const { db, sql } = openDatabase(file);
@@ -49,21 +52,33 @@ export function openStore(file: string, clock: Clock = Date.now) {
   function revoke(kind: string, id: string) {
     sql("DELETE FROM clients WHERE kind=? AND id=?").run(kind, id);
     if (kind === "worker") {
-      sql("UPDATE machines SET seen=NULL, info=NULL, observed=NULL WHERE id=?").run(id);
+      sql("UPDATE machines SET seen=NULL, info=NULL, observed=NULL, rejection=NULL WHERE id=?").run(id);
       queue.lose(id);
     }
   }
 
   function report(data: Report, event: ReportEvent["event"], source: ReportEvent["source"]) {
     const { id } = data.machine;
-    if ("health" in data && data.sync.interval_seconds > 0) {
-      sql("UPDATE machines SET interval=? WHERE id=?").run(data.sync.interval_seconds, id);
-    }
+    const interval = "health" in data && data.sync.interval_seconds > 0 ? data.sync.interval_seconds : null;
     const meta = describe(data, event, source, clock());
-    sql("INSERT INTO reports(id, event, body) VALUES(?,?,?)").run(id, JSON.stringify(meta), JSON.stringify(data));
-    sql(
-      "DELETE FROM reports WHERE id=? AND seq < (SELECT seq FROM reports WHERE id=? ORDER BY seq DESC LIMIT 1 OFFSET 95)",
-    ).run(id, id);
+    db.exec("BEGIN");
+    try {
+      sql("UPDATE machines SET interval=coalesce(?, interval), rejection=NULL WHERE id=?").run(interval, id);
+      sql("INSERT INTO reports(id, event, body) VALUES(?,?,?)").run(id, JSON.stringify(meta), JSON.stringify(data));
+      sql(
+        "DELETE FROM reports WHERE id=? AND seq < (SELECT seq FROM reports WHERE id=? ORDER BY seq DESC LIMIT 1 OFFSET 95)",
+      ).run(id, id);
+      db.exec("COMMIT");
+    } catch (error) {
+      if (db.isTransaction) {
+        db.exec("ROLLBACK");
+      }
+      throw error;
+    }
+  }
+
+  function rejectReport(id: string, rejection: Omit<ReportRejection, "at">) {
+    sql("UPDATE machines SET rejection=? WHERE id=?").run(JSON.stringify({ at: clock(), ...rejection }), id);
   }
 
   function update(id: string, column: "reserved" | "badge", value: number | string | null) {
@@ -106,7 +121,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
       (row) => String(row.id),
     );
     return sql(
-      `SELECT id, reserved, seen, info, observed, interval, badge,
+      `SELECT id, reserved, seen, info, observed, interval, badge, rejection,
       (SELECT body FROM reports WHERE id=m.id ORDER BY seq DESC LIMIT 1) AS report
       FROM machines m WHERE id IN (SELECT id FROM clients WHERE kind='worker') ORDER BY id COLLATE NOCASE`,
     )
@@ -114,6 +129,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
       .map((row) => {
         const id = String(row.id);
         const badge = Option.getOrUndefined(storedBadge(row.badge));
+        const rejection = Option.getOrUndefined(storedRejection(row.rejection));
         return {
           id,
           interval: Number(row.interval),
@@ -132,6 +148,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
             write: r.w === null ? null : Number(r.w),
           })),
           ...(badge && { badge }),
+          ...(rejection && { reportRejection: rejection }),
         };
       });
   }
@@ -162,6 +179,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     reserve,
     setBadge,
     report,
+    rejectReport,
     heartbeat,
     hosts,
     submit: queue.submit,
