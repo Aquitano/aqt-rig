@@ -93,21 +93,26 @@ export type Doc<T> = T extends string | number | boolean
   : T extends null | undefined
     ? T
     : T extends readonly unknown[]
-      ? { readonly [K in keyof T]: DocItem<T[K]> }
+      ? DocArray<T>
       : T extends object ? { readonly [K in keyof T]: Doc<T[K]> } : never;
 
-type DocItem<T> = T extends readonly (infer E)[]
-  ? E[] extends T ? readonly Doc<E>[] : NestedTuple<T>
+type DocArray<T extends readonly unknown[], Parents = T> = {
+  readonly [K in keyof T]: DocItem<T[K], Parents>;
+};
+
+type DocItem<T, Parents> = T extends readonly (infer E)[]
+  ? E[] extends T ? readonly Doc<E>[]
+    : T extends Parents ? RecursiveTuple<T> : DocArray<T, Parents | T>
   : Doc<T>;
 
-// TypeScript expands mapped tuples eagerly. Keep the shape shallow and check named indices
-// lazily so a tuple can contain itself. The optional index gives array literals tuple context.
-type NestedTuple<T extends readonly unknown[]> = readonly Doc<T[number]>[]
+// TypeScript expands mapped tuples eagerly. Defer the named indices only when a tuple recurs,
+// so ordinary rest elements keep their positions. The optional index gives array literals tuple context.
+type RecursiveTuple<T extends readonly unknown[]> = readonly Doc<T[number]>[]
   & { readonly 0?: Doc<T[number]> }
   & { readonly [K in keyof T]: TupleSlot<T[K]> }
   & { readonly [K in keyof T as K extends `${number}` ? K : never]: Doc<T[K]> };
 
-type TupleSlot<T> = T extends readonly unknown[] ? readonly unknown[] : Doc<T>;
+type TupleSlot<T> = T extends readonly (infer E)[] ? readonly Doc<E>[] : Doc<T>;
 
 /**
  * The type of a JSON file by its path. A repo adds its own:

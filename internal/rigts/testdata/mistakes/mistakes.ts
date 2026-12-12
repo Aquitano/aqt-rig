@@ -12,16 +12,19 @@ declare const lin: Linux;
 declare const win: Windows;
 
 type Expr = number | ["+", Expr, Expr];
+type Row = [[string], ...[number, boolean][]];
 
 declare module "aqt-rig" {
   interface JsonFiles {
     "~/.build.json": { signing?: "openpgp" | "ssh"; target: readonly [arch: "amd64" | "arm64", wsl: boolean] };
     "~/.calc.json": { expr: Expr };
+    "~/.table.json": { rows: Row[] };
   }
 
   interface TomlFiles {
     "~/.codex/config.toml": { model: number };
     "~/.calc.toml": { expr: Expr };
+    "~/.table.toml": { rows: Row[] };
   }
 }
 
@@ -144,6 +147,15 @@ export function recursiveTuples() {
   lin.json("~/.calc.json", { expr: ["+", 1, ["+", 2]] });
   // @ts-expect-error the only operator is +
   lin.toml("~/.calc.toml", { expr: ["+", ["-", 1, 2], 3] });
+}
+
+export function rows() {
+  lin.json("~/.table.json", { rows: [[["header"], [1, true], [env.BASH_TIMEOUT_MS, lin.wsl]]] });
+  lin.toml("~/.table.toml", { rows: [[["header"]]] });
+  // @ts-expect-error only the first entry can be a header
+  lin.json("~/.table.json", { rows: [[["header"], ["bad"]]] });
+  // @ts-expect-error each entry after the header must be a pair
+  lin.toml("~/.table.toml", { rows: [[["header"], [1, false], ["bad"]]] });
 }
 
 function macOnly(m: Mac) {
