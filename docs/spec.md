@@ -2,7 +2,7 @@
 
 The project and its command are both `aqt-rig`. The shorter `rig` is taken: Homebrew has a formula and Debian a package of that name.
 
-This design went through three independent reviews before any code existed, and its `sync` and `apply` rules were first tested in the Python model in `sim/sim.py`. The model runs 115 checks across 53 scenarios on three simulated machines. The Go tests run the same scenarios against real Git repositories. Neither the CLI nor config repositories need Python.
+The original Python model tested the `sync` and `apply` rules before the CLI existed. Today `mise run sim` runs those 53 scenarios against the Go implementation in temporary folders. The sync tests use three checkouts that share a bare Git repository.
 
 ## Scope of version 1
 
@@ -759,8 +759,6 @@ One run at a time, through an OS lock (`sync.lock` in the state folder) that is 
 Each run that is not a dry run appends its lines to `sync.log` in the state folder, which moves to `sync.log.1` past one megabyte.
 
 Exit codes: `ok` and `offline` 0, `conflict` and `blocked` 3, the hold for the pin included, `push-failed`, `error` and a failed `apply` step 1.
-
-The run lock, `init`, links, steps, `upgrade` and the timer are not part of the Python model.
 
 ## `aqt-rig status`
 

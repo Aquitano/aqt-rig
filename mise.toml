@@ -12,6 +12,10 @@ node = "26.14.0"
 description = "Run every Go test"
 run = "go test ./..."
 
+[tasks.sim]
+description = "Run the numbered sync and apply scenarios in fresh temporary folders"
+run = 'go test -count=1 -v -run "^Test_s[0-9]+_" ./internal/sync ./internal/apply'
+
 [tasks.lint]
 description = "Run golangci-lint with the repository's rules"
 run = "golangci-lint run"

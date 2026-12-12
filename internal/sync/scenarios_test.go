@@ -16,9 +16,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
-// Each test is the scenario of sim/sim.py with the same name, and each check is one of its
-// checks, with the model's promise as the message.
-
 func Test_s01_edit_travels(t *testing.T) {
 	m := setup(t)
 	m.pc.write(ownA, "line1\nline2 own-a PC\nline3\n")
