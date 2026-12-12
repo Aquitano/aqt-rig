@@ -4,6 +4,8 @@ import { live, useHub } from "../../hub";
 import { Attention } from "../overview/overview";
 import { Credentials } from "../quick-view/credentials";
 import { Badge, Detail } from "../../ui";
+import { Records } from "../records";
+import { ago, MachineName } from "../shared";
 
 export function Maintenance() {
   const { devices, real, open, now } = useHub();
@@ -21,43 +23,24 @@ export function Maintenance() {
             </button>
           )}
         </div>
-        <div className="tw:overflow-x-auto">
-          <table className="records">
-            <thead>
-              <tr>
-                <th>Machine</th>
-                <th>Rig</th>
-                <th>Sync</th>
-                <th>Apply</th>
-                <th>Timer</th>
-                <th>Upgrade</th>
-                <th>Last report</th>
-              </tr>
-            </thead>
-            <tbody>
-              {devices.map((m) => (
-                <tr key={m.name} className="row" onClick={() => open(m)}>
-                  <td>
-                    <button type="button" className="inline">
-                      <Badge small machine={m} />
-                      <span className="tw:line-clamp-2 tw:wrap-anywhere" title={m.name}>
-                        {m.name}
-                      </span>
-                    </button>
-                  </td>
-                  <td data-label="Rig">{m.version}</td>
-                  <td data-label="Sync" className={m.sync === "ok" ? "green" : "amber"}>{m.sync}</td>
-                  <td data-label="Apply">{status(m.host)?.apply.state ?? m.revision}</td>
-                  <td data-label="Timer">{m.timer}</td>
-                  <td data-label="Upgrade">{m.upgrade}</td>
-                  <td data-label="Last report" className="aside">
-                    {age(m.host ? (now - (m.host.history[0]?.at ?? -Infinity)) / 1000 : m.syncMinutes * 60)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Records
+          rows={devices}
+          id={(m) => m.name}
+          open={open}
+          columns={[
+            { label: "Machine", cell: (m) => <MachineName machine={m} /> },
+            { label: "Rig", cell: (m) => m.version },
+            { label: "Sync", className: (m) => (m.sync === "ok" ? "green" : "amber"), cell: (m) => m.sync },
+            { label: "Apply", cell: (m) => status(m.host)?.apply.state ?? m.revision },
+            { label: "Timer", cell: (m) => m.timer },
+            { label: "Upgrade", cell: (m) => m.upgrade },
+            {
+              label: "Last report",
+              className: "aside",
+              cell: (m) => (m.host ? ago(now, m.host.history[0]?.at ?? -Infinity) : age(m.syncMinutes * 60)),
+            },
+          ]}
+        />
       </section>
       <div className="overview-columns maintenance">
         <Attention all />
@@ -104,7 +87,7 @@ export function Maintenance() {
                 {r.machine.name} · {r.event} · {r.source} · {r.verdict}
               </span>
               <small>{r.summary}</small>
-              <small className="tw:ml-auto">{age((now - r.at) / 1000)}</small>
+              <small className="tw:ml-auto">{ago(now, r.at)}</small>
             </button>
           ))}
         </section>

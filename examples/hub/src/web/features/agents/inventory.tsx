@@ -32,6 +32,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
       ))}
       <div className="actions">
         <button
+          type="button"
           className="action"
           onClick={() => {
             close();
@@ -46,14 +47,19 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
 }
 
 function Alignment({ profile }: { profile?: Profile }) {
-  if (!profile) return <Minus size={16} aria-label="Not configured" />;
-  if (profile.files === false || profile.skills === false)
+  if (!profile) {
+    return <Minus size={16} aria-label="Not configured" />;
+  }
+  if (profile.files === false || profile.skills === false) {
     return (
       <b className="amber" aria-label="Differs">
         !
       </b>
     );
-  if (profile.files && profile.skills) return <Check className="green" size={18} aria-label="Aligned" />;
+  }
+  if (profile.files && profile.skills) {
+    return <Check className="green" size={18} aria-label="Aligned" />;
+  }
   return (
     <span className="muted" aria-label="Unknown">
       ?
@@ -61,13 +67,15 @@ function Alignment({ profile }: { profile?: Profile }) {
   );
 }
 
-export function Inventory({ rows, compared }: { rows: Inspection[]; compared: boolean }) {
+export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
   const { devices, now } = useHub();
   const [selected, select] = useState("");
   const names = [...new Set(rows.flatMap((r) => r.machine.agents))];
   const row = rows.find((r) => r.machine.name === selected);
   const elapsed = (m: Inspection["machine"]) => {
-    if (!m.host) return m.syncMinutes * 60;
+    if (!m.host) {
+      return m.syncMinutes * 60;
+    }
     const timestamp = m.host.info?.inventory?.length
       ? (m.host.observed ?? -Infinity)
       : (m.host.history[0]?.at ?? -Infinity);

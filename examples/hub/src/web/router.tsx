@@ -7,7 +7,7 @@ import {
   redirect,
   stringifySearchWith,
 } from "@tanstack/react-router";
-import { home, parseHash, paths, type Page } from "./hub";
+import { home, parseHash, paths, type Page, type Search } from "./hub";
 import { pages } from "./routes/pages";
 import { Shell } from "./routes/root";
 
@@ -29,7 +29,7 @@ function parseSearch(search: string) {
 const root = createRootRoute({
   component: Shell,
   notFoundComponent: () => <Navigate to={paths[home]} replace />,
-  validateSearch: (search: Record<string, unknown>): { job?: string; session?: string; project?: string } => ({
+  validateSearch: (search): Search => ({
     job: text(search.job),
     session: text(search.session),
     project: text(search.project),
@@ -63,15 +63,20 @@ const routeTree = root.addChildren([
 // "#/machines" form before the router reads it, on load and whenever the hash changes by hand or by such a link.
 function settle() {
   const link = parseHash(location.hash);
-  if (!link) return;
+  if (!link) {
+    return;
+  }
   const search = new URLSearchParams();
   for (const key of ["project", "job", "session"] as const) {
     const value = link[key];
-    if (value) search.set(key, value);
+    if (value) {
+      search.set(key, value);
+    }
   }
   const hash = `#${paths[link.page]}${search.size ? `?${search}` : ""}`;
-  if (location.hash.split("?")[0] !== `#${paths[link.page]}`)
+  if (location.hash.split("?")[0] !== `#${paths[link.page]}`) {
     history.replaceState(history.state, "", `${location.pathname}${location.search}${hash}`);
+  }
 }
 settle();
 window.addEventListener("popstate", settle);

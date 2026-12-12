@@ -116,7 +116,7 @@ export function Tabs<T extends string>({
   label,
   disabled = false,
 }: {
-  choices: readonly T[];
+  choices: ReadonlyArray<T>;
   value: T;
   onChange: (choice: T) => void;
   label: string;
@@ -162,7 +162,9 @@ export function Modal({
     return () => {
       dialog.close();
       const active = document.activeElement;
-      if (active && active !== document.body && !dialog.contains(active)) return;
+      if (active && active !== document.body && !dialog.contains(active)) {
+        return;
+      }
       // The opener is gone, or the dialog came from a link. Focus stays in the dialog underneath, or goes to the view.
       const below = [...document.querySelectorAll("dialog[open]")].at(-1);
       const target = below?.querySelector("button") ?? document.getElementById("content");
@@ -184,7 +186,9 @@ export function Modal({
       }}
       onClick={(e) => {
         // A drag that starts inside, such as selecting text, must not close the dialog when it ends outside.
-        if (e.target === e.currentTarget && pressedBackdrop.current) close();
+        if (e.target === e.currentTarget && pressedBackdrop.current) {
+          close();
+        }
       }}
     >
       <div className="modal-body">

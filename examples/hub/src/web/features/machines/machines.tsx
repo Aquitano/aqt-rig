@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { age, capacity, io, percent, rate, type Device } from "../../../domain/fleet";
-import { live, useHub, usePreference } from "../../hub";
+import { age, capacity, io, offline, percent, rate, type Device } from "../../../domain/fleet";
+import { live, useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Badge, Tabs } from "../../ui";
+import { ago, turnstashId, useChoice } from "../shared";
 
 export { Activity } from "./activity";
 export { Maintenance } from "./maintenance";
@@ -11,7 +12,6 @@ export { Storage } from "./storage";
 
 const modes = ["Resources", "Transfers", "Thermals"] as const;
 type Mode = (typeof modes)[number];
-const isMode = (value: unknown): value is Mode => modes.some((mode) => mode === value);
 const steps = [
   ["Show earlier readings", ChevronLeft, -1],
   ["Show more readings", ChevronRight, 1],
@@ -22,8 +22,9 @@ const columns = {
   Thermals: ["CPU", "GPU", "Fan", "Power"],
 };
 
+const temperature = (n: number | null) => (n === null ? "N/A" : `${Math.round(n)} °C`);
+
 function values(m: Device, mode: Mode, revision: number, now: number) {
-  const temperature = (n: number | null) => (n === null ? "N/A" : `${Math.round(n)} °C`);
   switch (mode) {
     case "Resources":
       return [
@@ -48,33 +49,43 @@ function values(m: Device, mode: Mode, revision: number, now: number) {
 }
 
 export function Machines() {
-  const [mode, setMode] = usePreference<Mode>("machines:mode", "Resources", isMode);
+  const [mode, setMode] = useChoice("machines:mode", modes);
   const { devices, revision, now, open, sources } = useHub();
   const showArchive = !live || devices.some((d) => d.host?.info?.turnstashId);
   const archive = new Map(sources.turnstash?.data?.byMachine.map((m) => [m.id, m]));
   function lastSeen(machine: Device) {
-    const id = live ? machine.host?.info?.turnstashId : machine.name;
-    if (!id) return "Not linked";
+    const id = turnstashId(machine);
+    if (!id) {
+      return "Not linked";
+    }
     const record = archive.get(id);
-    if (!record) return "N/A";
-    return record.lastSeenAt ? age((now - Date.parse(record.lastSeenAt)) / 1000) : "Never";
+    if (!record) {
+      return "N/A";
+    }
+    return record.lastSeenAt ? ago(now, Date.parse(record.lastSeenAt)) : "Never";
   }
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [hidden, setHidden] = useState({ before: false, after: false });
-  function measure() {
-    if (!scroller) return;
+  const measure = useCallback(() => {
+    if (!scroller) {
+      return;
+    }
     const before = scroller.scrollLeft >= 1;
     const after = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1;
     setHidden((was) => (was.before === before && was.after === after ? was : { before, after }));
-  }
+  }, [scroller]);
   useEffect(() => {
-    if (!scroller) return;
+    if (!scroller) {
+      return;
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, [scroller]);
+  }, [scroller, measure]);
   const scrolls = hidden.before || hidden.after;
-  if (!devices.length) return <Onboarding />;
+  if (!devices.length) {
+    return <Onboarding />;
+  }
   return (
     <section className="machines">
       <div className="section-title">
@@ -135,13 +146,13 @@ export function Machines() {
                           {m.name}
                         </span>
                         <small>
-                          <i className={m.age < 45 ? "dot green" : "dot amber"} /> {age(m.age)}
+                          <i className={offline(m) ? "dot amber" : "dot green"} /> {age(m.age)}
                         </small>
                       </span>
                     </button>
                   </td>
                   {values(m, mode, revision, now).map((value, i) => (
-                    <td className={value === "N/A" || m.age >= 45 ? "numeric muted" : "numeric"} key={i}>
+                    <td className={value === "N/A" || offline(m) ? "numeric muted" : "numeric"} key={i}>
                       {value}
                     </td>
                   ))}

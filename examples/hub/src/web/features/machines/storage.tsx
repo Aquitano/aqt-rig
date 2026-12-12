@@ -4,14 +4,19 @@ import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Traffic } from "../../ui/chart";
 import { Badge, Metric } from "../../ui";
+import { Records } from "../records";
+import { MachineName } from "../shared";
 
 export function Storage() {
   const { devices, open } = useHub();
   const disks = devices.filter((m) => m.total > 0);
   const low = disks.filter((m) => m.free < m.reserve);
-  if (!devices.length) return <Onboarding />;
-  if (!disks.length)
+  if (!devices.length) {
+    return <Onboarding />;
+  }
+  if (!disks.length) {
     return <p className="empty">The worker reports its home volume by default. Waiting for the first reading.</p>;
+  }
   const [free, unit] = capacity(total(disks, (m) => m.free)).split(" ");
   const [size, measure] = capacity(total(disks, (m) => m.total)).split(" ");
   return (
@@ -55,46 +60,23 @@ export function Storage() {
         </section>
       </div>
       <h2>Disk reserves</h2>
-      <div className="tw:overflow-x-auto">
-        <table className="records">
-          <thead>
-            <tr>
-              <th>Machine</th>
-              <th>Volume</th>
-              <th>Reserve</th>
-              <th>Above reserve</th>
-              <th>Worker</th>
-              <th>Observed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {disks.map((m) => (
-              <tr className="row" key={m.name} onClick={() => open(m)}>
-                <td>
-                  <button type="button" className="inline">
-                    <Badge small machine={m} />
-                    <span className="tw:line-clamp-2 tw:wrap-anywhere" title={m.name}>
-                      {m.name}
-                    </span>
-                  </button>
-                </td>
-                <td data-label="Volume">{m.volume}</td>
-                <td data-label="Reserve">{capacity(m.reserve)}</td>
-                <td data-label="Above reserve">{capacity(Math.max(0, m.free - m.reserve))}</td>
-                <td
-                  data-label="Worker"
-                  className={`tw:max-md:col-span-full ${m.free < m.reserve ? "amber" : "muted"}`}
-                >
-                  {m.free < m.reserve ? "Held for disk space" : m.slots ? "Within reserve" : "Telemetry only"}
-                </td>
-                <td data-label="Observed" className="aside">
-                  {age(m.age)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Records
+        rows={disks}
+        id={(m) => m.name}
+        open={open}
+        columns={[
+          { label: "Machine", cell: (m) => <MachineName machine={m} /> },
+          { label: "Volume", cell: (m) => m.volume },
+          { label: "Reserve", cell: (m) => capacity(m.reserve) },
+          { label: "Above reserve", cell: (m) => capacity(Math.max(0, m.free - m.reserve)) },
+          {
+            label: "Worker",
+            className: (m) => `tw:max-md:col-span-full ${m.free < m.reserve ? "amber" : "muted"}`,
+            cell: (m) => (m.free < m.reserve ? "Held for disk space" : m.slots ? "Within reserve" : "Telemetry only"),
+          },
+          { label: "Observed", className: "aside", cell: (m) => age(m.age) },
+        ]}
+      />
     </>
   );
 }

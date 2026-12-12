@@ -14,7 +14,9 @@ function pace() {
   const wanted = listeners.size > 0 && !document.hidden;
   if (wanted && timer === undefined) {
     timer = window.setInterval(tick, 1000);
-    if (Date.now() - current >= 1000) tick();
+    if (Date.now() - current >= 1000) {
+      tick();
+    }
   } else if (!wanted && timer !== undefined) {
     window.clearInterval(timer);
     timer = undefined;

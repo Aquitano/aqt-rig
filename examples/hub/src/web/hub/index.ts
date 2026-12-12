@@ -1,7 +1,7 @@
-export { message, requests, type ClientKind, type Edit, type FileText, type Issued, type JobQuery, type TimelineQuery } from "./client";
+export { message, requests } from "./client";
 export { useNow } from "./clock";
+export type { Search } from "./navigation";
 export { home, live, pageAt, parseHash, paths, pilot, trial, type Page } from "./mode";
 export { usePreference, useTheme, type Theme } from "./preferences";
-export { HubProvider, useHub, type Connection, type Hub, type Open } from "./provider";
-export { queryClient, type Panel } from "./state";
-export type { BadgeChoice } from "../../contract";
+export { HubProvider, useHub, type Hub, type Open } from "./provider";
+export { queryClient, useConnection, usePanel, type Connection, type Panel } from "./state";

@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import type { Job, JobPage } from "../../../contract";
+import { jobSections, type Job, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { live, message, requests, useHub, useNow } from "../../hub";
 import { Detail, Modal, Tabs } from "../../ui";
 
-export const sections = ["All", "Running", "Queued", "Publishing", "Finished"] as const;
-export type Section = (typeof sections)[number];
+export const sections = jobSections;
+export type Section = JobQuery["section"];
 
+const queues = ["forge", "jobs"] as const;
 export const jobKeys = {
-  queues: ["forge", "jobs"] as const,
-  queue: (section: Section, project?: string) => ["forge", "jobs", section, project ?? null] as const,
+  queues,
+  queue: (section: Section, project?: string) => [...queues, section, project ?? null] as const,
   job: (id: string) => ["forge", "job", id] as const,
 };
 
@@ -77,18 +78,19 @@ export function Jobs({
   footer,
   empty = none,
 }: {
-  list: readonly Job[];
+  list: ReadonlyArray<Job>;
   footer?: ReactNode;
   empty?: ReactNode;
 }) {
   const { setJobId } = useHub();
-  if (!list.length)
+  if (!list.length) {
     return (
       <>
         {empty}
         {footer}
       </>
     );
+  }
   return (
     <>
       <div className="grid-scroll">
@@ -106,7 +108,7 @@ export function Jobs({
             {list.map((j) => (
               <tr key={j.id} className="row" onClick={() => setJobId(j.id)}>
                 <td>
-                  <button>
+                  <button type="button">
                     {j.project} · {j.task}
                   </button>
                 </td>
@@ -131,14 +133,14 @@ export function Jobs({
   );
 }
 
-function SampleQueue({ list }: { list: readonly Job[] }) {
+function SampleQueue({ list }: { list: ReadonlyArray<Job> }) {
   const [size, setSize] = useState(pageSize);
   return (
     <Jobs
       list={list.slice(0, size)}
       footer={
         list.length > size && (
-          <button className="more blue tw:w-full" onClick={() => setSize((n) => n + pageSize)}>
+          <button type="button" className="more blue tw:w-full" onClick={() => setSize((n) => n + pageSize)}>
             Show more jobs
           </button>
         )
@@ -147,19 +149,20 @@ function SampleQueue({ list }: { list: readonly Job[] }) {
   );
 }
 
-function merged(pages: readonly JobPage[]) {
+function merged(pages: ReadonlyArray<JobPage>) {
   const seen = new Set<string>();
-  const list: Job[] = [];
-  for (const page of pages)
-    for (const job of page.jobs) {
-      if (seen.has(job.id)) continue;
-      seen.add(job.id);
-      list.push(job);
-    }
-  return list;
+  return pages.flatMap((page) => page.jobs).filter((job) => !seen.has(job.id) && seen.add(job.id));
 }
 
-function LiveQueue({ section, project, snapshot }: { section: Section; project?: string; snapshot: readonly Job[] }) {
+function LiveQueue({
+  section,
+  project,
+  snapshot,
+}: {
+  section: Section;
+  project?: string;
+  snapshot: ReadonlyArray<Job>;
+}) {
   const { jobs } = useHub();
   const client = useQueryClient();
   const history = useInfiniteQuery({
@@ -173,7 +176,9 @@ function LiveQueue({ section, project, snapshot }: { section: Section; project?:
   const moved = useMemo(() => jobs.map((j) => `${j.id}:${j.state}`).join(), [jobs]);
   const settled = useRef(moved);
   useEffect(() => {
-    if (settled.current === moved) return;
+    if (settled.current === moved) {
+      return;
+    }
     settled.current = moved;
     void client.invalidateQueries({ queryKey: jobKeys.queues });
   }, [moved, client]);
@@ -185,6 +190,7 @@ function LiveQueue({ section, project, snapshot }: { section: Section; project?:
         <p role="alert">
           {history.isFetchNextPageError ? "Could not load more jobs" : "Could not load the job history"}: {message(history.error)}{" "}
           <button
+            type="button"
             className="tw:text-blue tw:underline"
             onClick={() => void (history.isFetchNextPageError ? history.fetchNextPage() : history.refetch())}
           >
@@ -204,6 +210,7 @@ function LiveQueue({ section, project, snapshot }: { section: Section; project?:
             history.hasNextPage &&
             !failed && (
               <button
+                type="button"
                 className="more blue tw:w-full"
                 disabled={history.isFetchingNextPage}
                 onClick={() => void history.fetchNextPage()}
@@ -251,6 +258,7 @@ export function QueueDialog({
       </div>
       <div className="actions">
         <button
+          type="button"
           className="action primary"
           disabled={!recipes.some((r) => !project || project === r.project)}
           onClick={send}
@@ -283,10 +291,14 @@ export function JobDialog({ id }: { id: string }) {
   useEffect(() => {
     const previous = shown.current;
     shown.current = state;
-    if (live && previous && state && previous !== state) refresh();
+    if (live && previous && state && previous !== state) {
+      refresh();
+    }
   }, [state, refresh]);
   useEffect(() => {
-    if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
+    if (log.current && follow.current) {
+      log.current.scrollTop = log.current.scrollHeight;
+    }
   }, [job?.log]);
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
@@ -296,7 +308,7 @@ export function JobDialog({ id }: { id: string }) {
         <p role="alert">
           {message(problem)}{" "}
           {!job && (
-            <button className="tw:text-blue tw:underline" onClick={() => void detail.refetch()}>
+            <button type="button" className="tw:text-blue tw:underline" onClick={() => void detail.refetch()}>
               Try again
             </button>
           )}
@@ -332,6 +344,7 @@ export function JobDialog({ id }: { id: string }) {
           <div className="actions">
             {job.finished === null && (
               <button
+                type="button"
                 className="action amber"
                 disabled={stopping.isPending || stopping.isSuccess || job.state === "cancelling"}
                 onClick={() => stopping.mutate()}
@@ -339,7 +352,7 @@ export function JobDialog({ id }: { id: string }) {
                 Cancel job
               </button>
             )}
-            <button className="action primary" onClick={close}>
+            <button type="button" className="action primary" onClick={close}>
               {job.finished !== null ? "Done" : "View on map"}
             </button>
           </div>

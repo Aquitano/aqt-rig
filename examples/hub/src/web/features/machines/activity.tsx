@@ -12,30 +12,18 @@ import {
   Network,
   Route,
 } from "lucide-react";
-import type { Job } from "../../../contract";
-import { lastHour, total, waveform } from "../../../domain/fleet";
+import { lastHour, total } from "../../../domain/fleet";
+import { occupancy } from "../../../domain/job-history";
+import { waveform } from "../../../domain/sample";
 import { routerHealth } from "../../../domain/traffic";
 import { live, useHub } from "../../hub";
 import { Badge, Detail, Meter, Metric } from "../../ui";
+import { accepting } from "../shared";
 
 const sampleWave = (seed: number) => waveform(seed).map((n, i) => n * 0.19 + 0.52 + Math.sin(i / 7) * 0.17);
 const sampleHistory = { running: sampleWave(93), queued: sampleWave(72) };
 
-/** Jobs open at the end of each minute, split by whether they had started. The last minute ends now. */
-function occupancy(jobs: readonly Job[], minutes: readonly number[], now: number) {
-  const running = minutes.map(() => 0);
-  const queued = minutes.map(() => 0);
-  for (const job of jobs)
-    for (const [i, start] of minutes.entries()) {
-      const t = Math.min(start + 59999, now);
-      if (job.created > t || (job.finished && job.finished <= t)) continue;
-      if (job.started && job.started <= t) running[i]++;
-      else queued[i]++;
-    }
-  return { running, queued };
-}
-
-function Sparkline({ values, gold = false }: { values: readonly number[]; gold?: boolean }) {
+function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
   const max = Math.max(...values, 1);
   return (
     <svg className={gold ? "spark amber" : "spark blue"} viewBox="0 0 120 32" aria-hidden="true">
@@ -53,15 +41,17 @@ export function Activity() {
   const { devices, workload, jobs, sources, now, open, real } = useHub();
   const { running, queued, workers, projects, used, slots } = workload;
   const online = workers.filter((w) => w.state !== "Offline").length;
-  const accepting = workers.some(
-    (w) => w.state !== "Offline" && w.free && !w.machine.reserved && w.machine.free >= w.machine.reserve,
-  );
+  const takers = workers.filter(accepting);
   const window = lastHour(now);
   const stats = real?.jobStats;
   const history = useMemo(() => {
-    if (!live) return sampleHistory;
-    if (stats?.running.length === 60 && stats.queued.length === 60) return stats;
-    return occupancy(jobs, lastHour(now), now);
+    if (!live) {
+      return sampleHistory;
+    }
+    if (stats?.running.length === 60 && stats.queued.length === 60) {
+      return stats;
+    }
+    return occupancy(jobs, now);
   }, [stats, jobs, now]);
   const health = routerHealth(sources, now);
   const section = [
@@ -203,8 +193,8 @@ export function Activity() {
               </a>
             </h2>
             <small className="inline">
-              {accepting ? <Check size={16} className="green" /> : <Clock3 size={15} />}
-              {accepting ? "Accepting jobs" : "Waiting for capacity"}
+              {takers.length ? <Check size={16} className="green" /> : <Clock3 size={15} />}
+              {takers.length ? "Accepting jobs" : "Waiting for capacity"}
             </small>
           </div>
           {!projects.length && <p className="empty">Add named jobs to a worker to populate the queue.</p>}
@@ -233,14 +223,7 @@ export function Activity() {
           </a>
           <details>
             <summary>Coordinator details</summary>
-            <Detail name="Available slots">
-              {total(
-                workers.filter(
-                  (w) => w.state !== "Offline" && !w.machine.reserved && w.machine.free >= w.machine.reserve,
-                ),
-                (w) => w.free,
-              )}
-            </Detail>
+            <Detail name="Available slots">{total(takers, (w) => w.free)}</Detail>
             <Detail name="Waiting for a specific machine">
               {jobs.filter((j) => j.pin && j.state === "queued").length}
             </Detail>

@@ -1,10 +1,14 @@
-import { ArrowUpRight, ChevronRight, Clock3, GitBranch, MessagesSquare, Monitor, Search } from "lucide-react";
-import { age, count, total } from "../../../domain/fleet";
+import { ArrowUpRight, ChevronRight, Clock3, GitBranch, MessagesSquare, Monitor } from "lucide-react";
+import { count, total } from "../../../domain/fleet";
 import { useHub, usePreference } from "../../hub";
 import { Detail, Metric, Modal } from "../../ui";
+import { Records } from "../records";
+import { ago, Search } from "../shared";
 import { duration, usd, type Session } from "./format";
 import { MatchedCalls, Timeline } from "./timeline";
 import { Unavailable } from "./unavailable";
+
+const narrowHidden = "tw:max-[760px]:hidden";
 
 export function Traces() {
   const {
@@ -15,7 +19,9 @@ export function Traces() {
   } = useHub();
   const [query, setQuery] = usePreference("traces.search", "");
   const data = traces?.data;
-  if (!data) return <Unavailable name="Turnstash" error={traces?.error} />;
+  if (!data) {
+    return <Unavailable name="Turnstash" error={traces?.error} />;
+  }
   const selected = data.sessions.find((s) => s.id === traceId);
   const calls = new Map(traffic?.sessions.map((s) => [s.name, s]));
   const names = new Map(turnstash?.data?.byMachine.map((m) => [m.id, m.name]));
@@ -54,62 +60,49 @@ export function Traces() {
       </div>
       <div className="section-title searchable separated">
         <h2>Session traces</h2>
-        <label className="search">
-          <Search size={15} />
-          <input
-            type="search"
-            placeholder="Project, machine or agent"
-            aria-label="Filter traces"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <Search label="Filter traces" placeholder="Project, machine or agent" value={query} onChange={setQuery} />
       </div>
-      <div className="tw:overflow-x-auto">
-        <table className="records">
-          <thead>
-            <tr>
-              <th>Project</th>
-              <th>Agent</th>
-              <th>Machine</th>
-              <th>Duration</th>
-              <th>Requests</th>
-              {traffic && <th>Proxy calls · 1h</th>}
-              <th>API estimate</th>
-              <th>Last activity</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sessions.map((s) => (
-              <tr className="row" key={s.id} onClick={() => setTraceId(s.id)}>
-                <td>
-                  <button type="button" aria-haspopup="dialog">
-                    {s.projectKey || s.id.slice(0, 10)}
-                  </button>
-                  <small>{s.gitBranch || s.id.slice(0, 10)}</small>
-                </td>
-                <td data-label="Agent">{s.provider}</td>
-                <td data-label="Machine">{machines(s)}</td>
-                <td data-label="Duration" className="tw:max-[760px]:hidden">
-                  {duration(s)}
-                </td>
-                <td data-label="Requests" className="tw:max-[760px]:hidden">
-                  {s.requestCount}
-                </td>
-                {traffic && (
-                  <td data-label="Proxy calls · 1h" className="tw:max-[760px]:hidden">
-                    {calls.get(s.id)?.count ?? "N/A"}
-                  </td>
-                )}
-                <td data-label="API estimate">{usd(s.costUsd)}</td>
-                <td data-label="Last activity" className="aside">
-                  {age((now - Date.parse(s.endedAt)) / 1000)} <ChevronRight size={14} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Records
+        rows={sessions}
+        id={(s) => s.id}
+        open={(s) => setTraceId(s.id)}
+        columns={[
+          {
+            label: "Project",
+            cell: (s) => (
+              <>
+                <button type="button" aria-haspopup="dialog">
+                  {s.projectKey || s.id.slice(0, 10)}
+                </button>
+                <small>{s.gitBranch || s.id.slice(0, 10)}</small>
+              </>
+            ),
+          },
+          { label: "Agent", cell: (s) => s.provider },
+          { label: "Machine", cell: machines },
+          { label: "Duration", className: narrowHidden, cell: duration },
+          { label: "Requests", className: narrowHidden, cell: (s) => s.requestCount },
+          ...(traffic
+            ? [
+                {
+                  label: "Proxy calls · 1h",
+                  className: narrowHidden,
+                  cell: (s: Session) => calls.get(s.id)?.count ?? "N/A",
+                },
+              ]
+            : []),
+          { label: "API estimate", cell: (s) => usd(s.costUsd) },
+          {
+            label: "Last activity",
+            className: "aside",
+            cell: (s) => (
+              <>
+                {ago(now, Date.parse(s.endedAt))} <ChevronRight size={14} />
+              </>
+            ),
+          },
+        ]}
+      />
       {!sessions.length && <p className="empty">No matching sessions.</p>}
       {selected && (
         <Modal wide title={selected.projectKey || "Session trace"} close={() => setTraceId(null)}>

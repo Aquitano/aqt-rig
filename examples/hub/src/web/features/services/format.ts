@@ -16,8 +16,3 @@ export function duration(s: Session) {
       ? `${Math.floor(seconds / 60)}m ${seconds % 60}s`
       : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`;
 }
-
-export const oneOf =
-  <const T extends string>(choices: readonly T[]) =>
-  (value: unknown): value is T =>
-    choices.some((choice) => choice === value);

@@ -1,19 +1,20 @@
 import { ArrowUpRight, Waypoints } from "lucide-react";
-import { age, count, lastHour, total } from "../../../domain/fleet";
+import { count, lastHour, total } from "../../../domain/fleet";
 import { routerHealth } from "../../../domain/traffic";
-import { useHub, usePreference } from "../../hub";
+import { useHub } from "../../hub";
 import { Detail, Metric, Tabs } from "../../ui";
 import { Chart } from "../../ui/chart";
-import { ms, oneOf, success } from "./format";
+import { ago, useChoice } from "../shared";
+import { ms, success } from "./format";
 
 const charts = ["Inference", "Volume", "Catalog"] as const;
-const automatic = "";
-const isMode = oneOf([automatic, ...charts]);
+// The empty choice follows the data: inference once calls are observed, the catalog until then.
+const modes = ["", ...charts] as const;
 
 export function RouterReadings() {
   const { sources, now } = useHub();
   const { router, traffic: t } = sources;
-  const [mode, choose] = usePreference<(typeof charts)[number] | typeof automatic>("router.chart", automatic, isMode);
+  const [mode, choose] = useChoice("router.chart", modes);
   const { state, tone } = routerHealth(sources, now);
   const show = mode || (t?.count ? "Inference" : "Catalog");
   const catalog = router?.data;
@@ -27,8 +28,8 @@ export function RouterReadings() {
   const controls = t ? <Tabs label="Router chart" choices={charts} value={show} onChange={choose} /> : null;
   const models = catalog?.models.length;
   const owners = new Set(catalog?.models.map((m) => m.owned_by || "Unspecified")).size;
-  const since = router ? age((now - router.at) / 1000) : "";
-  const observed = t?.seen ? age((now - t.seen) / 1000) : "Waiting";
+  const since = router ? ago(now, router.at) : "";
+  const observed = t?.seen ? ago(now, t.seen) : "Waiting";
   return (
     <>
       <div className="metrics framed compact">
@@ -116,7 +117,7 @@ export function RouterReadings() {
           {t ? (
             <>
               <Detail name="Last call">
-                {t.recent[0] ? age((now - t.recent[0].at) / 1000) : "No calls this hour"}
+                {t.recent[0] ? ago(now, t.recent[0].at) : "No calls this hour"}
               </Detail>
               <Detail name="Events dropped">
                 {t.seen === null ? (

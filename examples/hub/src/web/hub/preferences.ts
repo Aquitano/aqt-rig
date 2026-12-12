@@ -1,20 +1,24 @@
 import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 
+type Area = "sessionStorage" | "localStorage";
+type Accepts<T> = (value: unknown) => value is T;
+
 const prefix = "rig-hub:";
 const values = new Map<string, unknown>();
 const listeners = new Map<string, Set<() => void>>();
 
-// A page opened from a file or in a locked-down browser may refuse storage. The preference then lasts until the tab closes.
-function stored(area: "sessionStorage" | "localStorage", key: string): unknown {
+// A page opened from a file or in a locked-down browser may refuse storage. The value then lasts until the tab closes.
+function load<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): T {
   try {
     const text = window[area].getItem(prefix + key);
-    return text === null ? undefined : JSON.parse(text);
+    const saved: unknown = text === null ? undefined : JSON.parse(text);
+    return accepts(saved) ? saved : initial;
   } catch {
-    return undefined;
+    return initial;
   }
 }
 
-function store(area: "sessionStorage" | "localStorage", key: string, value: unknown) {
+function save(area: Area, key: string, value: unknown) {
   try {
     window[area].setItem(prefix + key, JSON.stringify(value));
   } catch {
@@ -23,23 +27,46 @@ function store(area: "sessionStorage" | "localStorage", key: string, value: unkn
 }
 
 function sameKind<T>(value: unknown, initial: T): value is T {
-  if (initial === null || typeof initial !== "object") return typeof value === typeof initial;
+  if (initial === null || typeof initial !== "object") {
+    return typeof value === typeof initial;
+  }
   return typeof value === "object" && value !== null && Array.isArray(value) === Array.isArray(initial);
 }
 
-function read<T>(key: string, initial: T, accepts: (value: unknown) => value is T): T {
-  if (!values.has(key)) {
-    const saved = stored("sessionStorage", key);
-    values.set(key, accepts(saved) ? saved : initial);
-  }
-  const value = values.get(key);
-  return accepts(value) ? value : initial;
-}
-
-function subscribe(key: string, listener: () => void) {
-  const set = listeners.get(key) ?? new Set();
-  listeners.set(key, set.add(listener));
-  return () => void set.delete(listener);
+// The first initial value for a key stands for its lifetime, as with useState.
+function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): [T, Dispatch<SetStateAction<T>>] {
+  const id = `${area}/${key}`;
+  const read = () => {
+    if (!values.has(id)) {
+      values.set(id, load(area, key, initial, accepts));
+    }
+    const value = values.get(id);
+    return accepts(value) ? value : initial;
+  };
+  const value = useSyncExternalStore(
+    useCallback(
+      (listener) => {
+        const set = listeners.get(id) ?? new Set();
+        listeners.set(id, set.add(listener));
+        return () => void set.delete(listener);
+      },
+      [id],
+    ),
+    read,
+  );
+  return [
+    value,
+    (next) => {
+      const previous = read();
+      const value = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
+      if (Object.is(value, previous)) {
+        return;
+      }
+      values.set(id, value);
+      save(area, key, value);
+      listeners.get(id)?.forEach((listener) => listener());
+    },
+  ];
 }
 
 /**
@@ -49,51 +76,13 @@ function subscribe(key: string, listener: () => void) {
 export function usePreference<T>(
   key: string,
   initial: T,
-  accepts: (value: unknown) => value is T = (value): value is T => sameKind(value, initial),
-): [T, Dispatch<SetStateAction<T>>] {
-  const value = useSyncExternalStore(
-    useCallback((listener) => subscribe(key, listener), [key]),
-    () => read(key, initial, accepts),
-  );
-  const set = useCallback<Dispatch<SetStateAction<T>>>(
-    (next) => {
-      const previous = read(key, initial, accepts);
-      const value = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
-      if (Object.is(value, previous)) return;
-      values.set(key, value);
-      store("sessionStorage", key, value);
-      listeners.get(key)?.forEach((listener) => listener());
-    },
-    // The first initial value and check for a key stand for its lifetime, as with useState.
-    [key],
-  );
-  return [value, set];
+  accepts: Accepts<T> = (value): value is T => sameKind(value, initial),
+) {
+  return useStored("sessionStorage", key, initial, accepts);
 }
 
 export type Theme = "dark" | "light";
 const isTheme = (value: unknown): value is Theme => value === "dark" || value === "light";
-let theme: Theme | undefined;
-const themeListeners = new Set<() => void>();
 
-function currentTheme(): Theme {
-  if (!theme) {
-    const saved = stored("localStorage", "theme");
-    theme = isTheme(saved) ? saved : "dark";
-  }
-  return theme;
-}
-
-export function useTheme(): [Theme, (next: Theme) => void] {
-  const value = useSyncExternalStore((listener) => {
-    themeListeners.add(listener);
-    return () => void themeListeners.delete(listener);
-  }, currentTheme);
-  return [
-    value,
-    (next) => {
-      theme = next;
-      store("localStorage", "theme", next);
-      themeListeners.forEach((listener) => listener());
-    },
-  ];
-}
+/** The one choice that outlives the tab. */
+export const useTheme = () => useStored<Theme>("localStorage", "theme", "dark", isTheme);

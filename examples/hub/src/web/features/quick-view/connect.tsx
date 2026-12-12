@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { Check, ChevronDown, CircleCheck, CircleDashed, Copy, Download } from "lucide-react";
-import type { BadgeChoice } from "../../../contract";
+import type { BadgeChoice, ClientRef, Registration } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
 import { message, requests, useHub } from "../../hub";
@@ -8,11 +9,6 @@ import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
 type Role = (typeof roles)[number];
-type Kind = "worker" | "submitter";
-type Client = { id: string; kind: Kind; token: string };
-type Request = { id: string; kind: Kind; badge?: BadgeChoice };
-// The dialog stays open from the moment a request leaves until its token is saved or knowingly discarded.
-type Stage = { at: "form" } | { at: "creating" } | { at: "issued"; client: Client; saved: boolean };
 
 function Step({
   title,
@@ -74,7 +70,7 @@ function Issued({
   requestClose,
   discard,
 }: {
-  client: Client;
+  client: ClientRef & { token: string };
   saved: boolean;
   onSaved: () => void;
   leaving: boolean;
@@ -217,12 +213,22 @@ function Issued({
   );
 }
 
-function Enroll({ busy, create }: { busy: boolean; create: (request: Request) => Promise<string> }) {
+function Enroll({
+  busy,
+  error,
+  create,
+  amend,
+}: {
+  busy: boolean;
+  error: string;
+  create: (request: Registration) => void;
+  /** The form changed, so the last refusal no longer describes it. */
+  amend: () => void;
+}) {
   const [mode, setMode] = useState<Role>("Worker");
   const [id, setId] = useState("");
   const [badge, setBadge] = useState<BadgeChoice | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const [error, setError] = useState("");
   const hint = useId();
   const chooser = useId();
   const worker = mode === "Worker";
@@ -231,12 +237,11 @@ function Enroll({ busy, create }: { busy: boolean; create: (request: Request) =>
   const rule = "Use 1 to 64 letters, digits, dots, underscores or hyphens.";
   return (
     <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (busy || !valid) return;
-        setError("");
-        const failure = await create({ id, kind, ...(worker && badge && { badge }) });
-        if (failure) setError(failure);
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && valid) {
+          create({ id, kind, ...(worker && badge && { badge }) });
+        }
       }}
     >
       <Tabs
@@ -244,7 +249,7 @@ function Enroll({ busy, create }: { busy: boolean; create: (request: Request) =>
         value={mode}
         onChange={(next) => {
           setMode(next);
-          setError("");
+          amend();
         }}
         label="Client role"
         disabled={busy}
@@ -266,9 +271,9 @@ function Enroll({ busy, create }: { busy: boolean; create: (request: Request) =>
             readOnly={busy}
             placeholder={worker ? "macbook-pro" : "local-cli"}
             value={id}
-            onChange={(e) => {
-              setId(e.target.value);
-              setError("");
+            onChange={(event) => {
+              setId(event.target.value);
+              amend();
             }}
             pattern={rigId.source}
             title={rule}
@@ -310,7 +315,7 @@ function Enroll({ busy, create }: { busy: boolean; create: (request: Request) =>
       {error && <p role="alert">{error}</p>}
       {/* Never disabled, so focus is still on it when the hub refuses the request. */}
       <div className="actions tw:sticky tw:bottom-0 tw:-mx-4 tw:-mb-4 tw:mt-0 tw:border-t tw:border-line tw:bg-surface tw:p-4 tw:md:-mx-6 tw:md:-mb-6 tw:md:px-6 tw:md:pb-6">
-        <button aria-disabled={busy} className={`action primary ${busy ? "tw:opacity-60" : ""}`}>
+        <button type="submit" aria-disabled={busy} className={`action primary ${busy ? "tw:opacity-60" : ""}`}>
           {busy ? "Creating token" : `Create ${kind} token`}
         </button>
       </div>
@@ -320,47 +325,49 @@ function Enroll({ busy, create }: { busy: boolean; create: (request: Request) =>
 
 export function ConnectModal({ close }: { close: () => void }) {
   const { refresh } = useHub();
-  const [stage, setStage] = useState<Stage>({ at: "form" });
+  const issue = useMutation({ mutationFn: requests.issueClient, onSuccess: refresh });
+  const [saved, setSaved] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const unsaved = stage.at === "issued" && !stage.saved;
-  const held = stage.at === "creating" || unsaved;
+  const unsaved = issue.isSuccess && !saved;
+  // The dialog stays open from the moment a request leaves until its token is saved or knowingly discarded.
+  const held = issue.isPending || unsaved;
   const requestClose = () => {
-    if (stage.at === "creating") return;
-    if (unsaved) setLeaving(true);
-    else close();
-  };
-  async function create(request: Request) {
-    setStage({ at: "creating" });
-    try {
-      const { id, token } = await requests.issueClient(request);
-      setStage({ at: "issued", client: { id, kind: request.kind, token }, saved: false });
-      refresh();
-      return "";
-    } catch (e) {
-      setStage({ at: "form" });
-      return message(e);
+    if (issue.isPending) {
+      return;
     }
-  }
+    if (unsaved) {
+      setLeaving(true);
+    } else {
+      close();
+    }
+  };
   useEffect(() => {
-    if (!held) return;
+    if (!held) {
+      return;
+    }
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
   }, [held]);
   return (
     <Modal title="Connect a client" close={requestClose}>
-      {stage.at === "issued" ? (
+      {issue.isSuccess ? (
         <Issued
-          client={stage.client}
-          saved={stage.saved}
-          onSaved={() => setStage({ ...stage, saved: true })}
+          client={{ ...issue.data, kind: issue.variables.kind }}
+          saved={saved}
+          onSaved={() => setSaved(true)}
           leaving={leaving && unsaved}
           stay={() => setLeaving(false)}
           requestClose={requestClose}
           discard={close}
         />
       ) : (
-        <Enroll busy={stage.at === "creating"} create={create} />
+        <Enroll
+          busy={issue.isPending}
+          error={issue.isError ? message(issue.error) : ""}
+          create={issue.mutate}
+          amend={issue.reset}
+        />
       )}
     </Modal>
   );

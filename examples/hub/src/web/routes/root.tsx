@@ -1,4 +1,4 @@
-import { Link, Outlet, useRouter } from "@tanstack/react-router";
+import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, type MouseEvent } from "react";
 import { Grid2X2, Moon, RefreshCw, Sun } from "lucide-react";
 import { JobDialog } from "../features/forge/forge";
@@ -6,11 +6,14 @@ import { QuickView } from "../features/quick-view/quick-view";
 import {
   HubProvider,
   live,
+  pageAt,
   parseHash,
   paths,
   trial,
+  useConnection,
   useHub,
   useNow,
+  usePanel,
   useTheme,
   type Connection,
 } from "../hub";
@@ -42,10 +45,23 @@ function Clock() {
   );
 }
 
+// The dialogs read what is open themselves, so opening or closing one leaves the view under it as it was.
+function Dialogs() {
+  const [panel, setPanel] = usePanel();
+  const jobId = useRouterState({ select: (state): string | undefined => state.location.search.job });
+  return (
+    <>
+      {panel && <QuickView view={panel} close={() => setPanel(null)} />}
+      {jobId && <JobDialog key={jobId} id={jobId} />}
+    </>
+  );
+}
+
 function Frame() {
   const router = useRouter();
-  const { page, open, setPanel, error, sourcesError, sources, refresh, real, panel, jobId, connection, revision } =
-    useHub();
+  const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
+  const { open, sources, refresh, real, revision } = useHub();
+  const { connection, error, sourcesError } = useConnection();
   const [theme, setTheme] = useTheme();
   const light = theme === "light";
   const dirty = useDrafts((state) => unsaved(state.drafts));
@@ -54,20 +70,32 @@ function Frame() {
     document.title = `${page} · Rig Hub${live ? "" : " · Sample fleet"}`;
   }, [page]);
   useEffect(() => {
-    if (!live || !dirty) return;
+    if (!live || !dirty) {
+      return;
+    }
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
   // Views link to each other with plain "#forge" anchors. They go through the router like every other move.
   function follow(event: MouseEvent<HTMLDivElement>) {
-    if (event.defaultPrevented || event.button !== 0) return;
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+    if (event.defaultPrevented || event.button !== 0) {
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    const anchor = event.nativeEvent.composedPath().find(
+      (node): node is HTMLAnchorElement => "tagName" in node && node.tagName === "A",
+    );
     const href = anchor?.getAttribute("href");
-    if (!anchor || anchor.target || !href?.startsWith("#")) return;
+    if (!anchor || anchor.target || !href?.startsWith("#")) {
+      return;
+    }
     const link = parseHash(href);
-    if (!link) return;
+    if (!link) {
+      return;
+    }
     event.preventDefault();
     void router.navigate({
       to: paths[link.page],
@@ -101,6 +129,7 @@ function Frame() {
           </Link>
           <Navigation page={page} />
           <button
+            type="button"
             className="icon-btn tw:-mr-1.5 tw:shrink-0 tw:max-md:mr-0"
             onClick={() => open("Guide")}
             aria-label="Open hub menu"
@@ -115,6 +144,7 @@ function Frame() {
           <Stacks />
           <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:font-mono tw:text-[12.5px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents tw:md:relative tw:md:isolate tw:md:col-start-3 tw:md:row-start-1 tw:md:before:absolute tw:md:before:inset-[-10px_0_-10px_-32px] tw:md:before:-z-1 tw:md:before:bg-[radial-gradient(ellipse_68%_50%_at_58%_50%,var(--bg)_10%,transparent_100%)] tw:md:before:content-['']">
             <button
+              type="button"
               className={`pressable tw:flex tw:items-center tw:gap-[9px] tw:rounded-[5px] tw:p-[7px] tw:transition-colors tw:duration-300 tw:hover:bg-hover tw:max-md:gap-1.5 tw:max-md:text-[12px] tw:max-sm:col-start-1 tw:max-sm:row-start-2 tw:max-sm:self-start tw:max-sm:justify-self-start tw:max-sm:px-0 tw:max-sm:py-1.5 ${state.tone}`}
               onClick={() => open("Guide")}
             >
@@ -122,10 +152,17 @@ function Frame() {
               <span role="status">{state.label}</span>
             </button>
             <Clock />
-            <button aria-label="Refresh readings" title="Refresh readings" className={tool} onClick={refresh}>
+            <button
+              type="button"
+              aria-label="Refresh readings"
+              title="Refresh readings"
+              className={tool}
+              onClick={refresh}
+            >
               <RefreshCw key={revision} className={revision ? "turn" : ""} size={16} />
             </button>
             <button
+              type="button"
               aria-label={light ? "Use dark theme" : "Use light theme"}
               className={tool}
               onClick={() => setTheme(light ? "dark" : "light")}
@@ -137,7 +174,7 @@ function Frame() {
         {error && (
           <div className="notice" role="alert">
             {error} {real && "Showing the last snapshot."}{" "}
-            <button className="blue" onClick={refresh}>
+            <button type="button" className="blue" onClick={refresh}>
               Retry
             </button>
           </div>
@@ -146,7 +183,7 @@ function Frame() {
           <div className="notice" role="status">
             Service readings did not update: {sourcesError} {hasFeeds && "Showing the last readings."} Machines and
             jobs are current.{" "}
-            <button className="blue" onClick={refresh}>
+            <button type="button" className="blue" onClick={refresh}>
               Retry
             </button>
           </div>
@@ -167,7 +204,9 @@ function Frame() {
           <Outlet />
         )}
         <footer className="tw:mt-8 tw:flex tw:justify-between tw:gap-2 tw:border-t tw:border-line tw:pt-[18px] tw:pb-7 tw:text-[12px] tw:text-muted tw:max-md:text-[11px]">
-          <button onClick={() => open("Guide")}>Rig Hub · {live ? "Connections" : "Sample fleet"}</button>
+          <button type="button" onClick={() => open("Guide")}>
+            Rig Hub · {live ? "Connections" : "Sample fleet"}
+          </button>
           {live ? (
             <a href="/demo" target="_blank" rel="noreferrer">
               Open sample fleet
@@ -177,8 +216,7 @@ function Frame() {
           )}
         </footer>
       </main>
-      {panel && <QuickView view={panel} close={() => setPanel(null)} />}
-      {jobId && <JobDialog key={jobId} id={jobId} />}
+      <Dialogs />
     </div>
   );
 }

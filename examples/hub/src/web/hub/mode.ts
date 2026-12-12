@@ -19,7 +19,11 @@ export type Page = keyof typeof paths;
 export const home: Page = pilot ? "Router" : "Overview";
 
 const byPath = new Map<string, Page>();
-for (const page of Object.keys(paths)) if (isPage(page)) byPath.set(paths[page], page);
+for (const page of Object.keys(paths)) {
+  if (isPage(page)) {
+    byPath.set(paths[page], page);
+  }
+}
 
 function isPage(name: string): name is Page {
   return Object.hasOwn(paths, name);
@@ -35,7 +39,9 @@ export type Link = { page: Page; project?: string; job?: string; session?: strin
 export function parseHash(hash: string): Link | null {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
   const page = byPath.get(`/${path.toLowerCase().replace(/\/+$/, "")}`);
-  if (!page) return null;
+  if (!page) {
+    return null;
+  }
   const search = new URLSearchParams(query);
   return {
     page,

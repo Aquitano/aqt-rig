@@ -1,5 +1,5 @@
 import type { Catalog } from "../../../contract";
-import { baseline } from "../../../domain/fleet";
+import { baseline } from "../../../domain/sample";
 import { instructions, skillFolder } from "../../../domain/inventory";
 import guidance from "../../../../../config-repo/common/agents/AGENTS.md?raw";
 import review from "../../../../../config-repo/common/agents/skills/review/SKILL.md?raw";
@@ -10,7 +10,7 @@ import forge from "../../../../rig/modules/forge.ts?raw";
 import gateway from "../../../../rig/modules/gateway.ts?raw";
 import turnstash from "../../../../rig/modules/turnstash.ts?raw";
 
-export const sampleFiles: Record<string, string> = {
+export const sampleFiles = {
   [instructions]: guidance,
   [skillFolder + "review/SKILL.md"]: review,
   [skillFolder + "pdf-tools/SKILL.md"]: pdfTools,

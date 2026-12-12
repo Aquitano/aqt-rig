@@ -8,7 +8,9 @@ export { Credentials } from "./credentials";
 
 export function QuickView({ view, close }: { view: Panel; close: () => void }) {
   const { devices } = useHub();
-  if (view === "Connect") return <ConnectModal close={close} />;
+  if (view === "Connect") {
+    return <ConnectModal close={close} />;
+  }
   const title = typeof view === "object" ? view.name : "Rig Hub";
   return (
     <Modal key={title} title={title} close={close}>

@@ -5,7 +5,9 @@ import { Detail } from "../../ui";
 
 export function Rollout({ changes }: { changes: Catalog["changes"] }) {
   const { devices } = useHub();
-  if (!changes.length) return null;
+  if (!changes.length) {
+    return null;
+  }
   return (
     <section className="rollout tw:mt-5">
       <h2 className="tw:mb-3.5">Review and rollout</h2>

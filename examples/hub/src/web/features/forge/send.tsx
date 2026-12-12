@@ -20,7 +20,9 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   const destination = target || auto?.name;
   const sending = useMutation({
     mutationFn: async () => {
-      if (task) await submit(task, destination ?? "", target || undefined);
+      if (task) {
+        await submit(task, destination ?? "", target || undefined);
+      }
     },
     onSuccess: close,
   });
@@ -99,10 +101,11 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
       )}
       {sending.isError && <p role="alert">{message(sending.error)}</p>}
       <div className="actions">
-        <button className="action" disabled={sending.isPending} onClick={close}>
+        <button type="button" className="action" disabled={sending.isPending} onClick={close}>
           Cancel
         </button>
         <button
+          type="button"
           className="action primary"
           disabled={!task || sending.isPending || (!live && !destination)}
           onClick={() => sending.mutate()}

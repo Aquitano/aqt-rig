@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sampleMachines } from "../src/domain/fleet.ts";
-import { sampleJob, work, type Recipe } from "../src/domain/work.ts";
+import { sampleJob, sampleMachines } from "../src/domain/sample.ts";
+import { work, type Recipe } from "../src/domain/work.ts";
 
 const recipe: Recipe = { project: "aqt-rig", label: "Go tests", command: "mise run test", commit: "fe345cb0" };
 const finished = (created: number) => ({ ...sampleJob(recipe, "Atlas", created, "succeeded"), finished: created + 1 });
 
-test("project progress counts every finished job the hub reports, not only the ones in the snapshot", () => {
+await test("project progress counts every finished job the hub reports, not only the ones in the snapshot", () => {
   const jobs = [
     sampleJob(recipe, "Atlas", 4, "running"),
     sampleJob(recipe, "Atlas", 3, "queued"),
@@ -24,7 +24,7 @@ test("project progress counts every finished job the hub reports, not only the o
   );
 });
 
-test("a worker is busy with the running and publishing jobs assigned to it", () => {
+await test("a worker is busy with the running and publishing jobs assigned to it", () => {
   const jobs = [
     sampleJob(recipe, "Atlas", 3, "running"),
     sampleJob(recipe, "Atlas", 2, "publishing"),

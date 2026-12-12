@@ -12,7 +12,7 @@ type Draft = { base: string; original: string; text: string };
 export type Drafts = Record<string, Draft>;
 export type DraftProps = { drafts: Drafts; setDrafts: Dispatch<SetStateAction<Drafts>> };
 
-const largest = 262144;
+const largest = 262_144;
 
 function Diff({ patch }: { patch: string }) {
   return (
@@ -53,7 +53,9 @@ export function Editor({
   const file = useFile(catalog.base, path, !stored && !result);
   const draft: Draft | undefined =
     stored ?? (file.data && { base: catalog.base, original: file.data.text, text: file.data.text });
-  const changed = !!draft && draft.original !== draft.text;
+  const original = draft?.original ?? "";
+  const text = draft?.text ?? "";
+  const changed = original !== text;
   const outdated = !!draft && draft.base !== catalog.base;
   const drop = (target: string) =>
     setDrafts((list) => {
@@ -73,18 +75,20 @@ export function Editor({
   const error = propose.error ?? (stored ? null : file.error);
   const patch = useMemo(
     () =>
-      review && changed
-        ? createTwoFilesPatch("a/" + path, "b/" + path, draft.original, draft.text, "", "", { context: 3 })
-        : "",
-    [review, changed, path, draft],
+      review && changed ? createTwoFilesPatch("a/" + path, "b/" + path, original, text, "", "", { context: 3 }) : "",
+    [review, changed, path, original, text],
   );
   function reload() {
     refresh();
     propose.reset();
-    if (file.isError) void file.refetch();
+    if (file.isError) {
+      void file.refetch();
+    }
   }
   function discard() {
-    if (error || outdated) reload();
+    if (error || outdated) {
+      reload();
+    }
     drop(path);
     setReview(false);
   }
@@ -93,7 +97,9 @@ export function Editor({
       title={result ? "Pull request created" : review ? "Review Git diff" : category}
       wide
       close={() => {
-        if (!saving) close();
+        if (!saving) {
+          close();
+        }
       }}
     >
       {result ? (
@@ -105,7 +111,7 @@ export function Editor({
             Open pull request #{result.number} <ArrowUpRight size={16} />
           </a>
           <div className="actions">
-            <button className="action" onClick={close}>
+            <button type="button" className="action" onClick={close}>
               View rollout
             </button>
           </div>
@@ -145,8 +151,8 @@ export function Editor({
               value={draft.text}
               onChange={(e) => {
                 const value = e.currentTarget.value;
-                const text = draft.original.includes("\r\n") ? value.replaceAll("\n", "\r\n") : value;
-                setDrafts((list) => ({ ...list, [path]: { ...draft, text } }));
+                const typed = original.includes("\r\n") ? value.replaceAll("\n", "\r\n") : value;
+                setDrafts((list) => ({ ...list, [path]: { ...draft, text: typed } }));
               }}
             />
           )}
@@ -174,11 +180,12 @@ export function Editor({
           <div className="actions">
             {review ? (
               <>
-                <button className="action" disabled={saving} onClick={() => setReview(false)}>
+                <button type="button" className="action" disabled={saving} onClick={() => setReview(false)}>
                   <PenLine size={15} />
                   Edit
                 </button>
                 <button
+                  type="button"
                   className={live ? "action" : "action primary"}
                   disabled={!patch}
                   onClick={() => download(path.replaceAll("/", "-") + ".patch", patch)}
@@ -188,11 +195,13 @@ export function Editor({
                 </button>
                 {live && (
                   <button
+                    type="button"
                     className="action primary"
                     disabled={!patch || saving || outdated}
                     onClick={() => {
-                      if (draft && changed && !outdated && !saving)
-                        propose.mutate({ base: draft.base, path, text: draft.text });
+                      if (draft && changed && !outdated && !saving) {
+                        propose.mutate({ base: draft.base, path, text });
+                      }
                     }}
                   >
                     <GitPullRequest size={16} />
@@ -203,13 +212,14 @@ export function Editor({
             ) : (
               <>
                 {(changed || outdated || error) && (
-                  <button className="action" onClick={discard}>
+                  <button type="button" className="action" onClick={discard}>
                     {changed ? "Discard changes" : "Reload file"}
                   </button>
                 )}
                 <button
+                  type="button"
                   className="action primary"
-                  disabled={!changed || !draft.text.trim() || draft.text.length > largest}
+                  disabled={!changed || !text.trim() || text.length > largest}
                   onClick={() => {
                     propose.reset();
                     setReview(true);

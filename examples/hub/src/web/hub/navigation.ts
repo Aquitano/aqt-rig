@@ -1,6 +1,7 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef } from "react";
 import { pageAt, paths, type Page } from "./mode";
+import { leaveView } from "./state";
 
 export type Search = { job?: string; session?: string; project?: string };
 export type Move = { page?: Page; job?: string | null; session?: string | null; project?: string | null };
@@ -8,22 +9,22 @@ export type Move = { page?: Page; job?: string | null; session?: string | null; 
 declare module "@tanstack/history" {
   interface HistoryState {
     /** What each entry opened from this view showed, oldest first, so closing a dialog goes back to it. */
-    under?: Search[];
+    under?: Array<Search>;
   }
 }
 
 const keys = ["job", "session", "project"] as const;
 const same = (a: Search, b: Search) => keys.every((key) => a[key] === b[key]);
 
-/** The page and dialogs the address names, and the one way to change them. */
-export function useNavigation(onLeave: () => void) {
+/** What the address names for the views, and the one way to change it. */
+export function useNavigation() {
   const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const search = useRouterState({ select: (state): Search => state.location.search });
   const page = pageAt(pathname);
   const pending = useRef<Move | null>(null);
 
-  useEffect(onLeave, [pathname, onLeave]);
+  useEffect(leaveView, [pathname]);
 
   // setTraceId("x") followed by open("Traces") is one step in the history, so Back undoes both.
   const move = useCallback(
@@ -50,11 +51,13 @@ export function useNavigation(onLeave: () => void) {
           project: pick("project", page === "Forge"),
         };
         if (page !== from) {
-          onLeave();
+          leaveView();
           void router.navigate({ to: paths[page], search: next });
           return;
         }
-        if (same(next, search)) return;
+        if (same(next, search)) {
+          return;
+        }
         // A dialog opened here closes by going back to the entry it was opened from, so Back never reopens it.
         // One that came with the address has no such entry and is replaced, which keeps a pasted link in the app.
         const under = state.under ?? [];
@@ -73,12 +76,10 @@ export function useNavigation(onLeave: () => void) {
         });
       });
     },
-    [router, onLeave],
+    [router],
   );
 
   return {
-    page,
-    jobId: search.job ?? null,
     traceId: page === "Traces" ? (search.session ?? null) : null,
     project: page === "Forge" ? (search.project ?? null) : null,
     move,

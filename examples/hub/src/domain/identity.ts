@@ -1,4 +1,4 @@
-import type { BadgeChoice } from "../contract";
+import type { BadgeChoice } from "../contract/index.ts";
 
 export { machineIdPattern as rigId } from "../contract/core.ts";
 
@@ -31,12 +31,14 @@ export const colors = [
 
 /** FNV-1a over the UTF-16 units, then the murmur3 finalizer so the low digits spread evenly. */
 export function hash(id: string) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
+  let h = 0x81_1c_9d_c5;
+  for (let i = 0; i < id.length; i++) {
+    h = Math.imul(h ^ id.charCodeAt(i), 0x01_00_01_93);
+  }
   h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b);
+  h = Math.imul(h, 0x85_eb_ca_6b);
   h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
+  h = Math.imul(h, 0xc2_b2_ae_35);
   h ^= h >>> 16;
   return h >>> 0;
 }

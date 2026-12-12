@@ -12,7 +12,7 @@ import {
   TreePine,
   Wrench,
 } from "lucide-react";
-import { age, capacity, count, total } from "../../../domain/fleet";
+import { age, capacity, count, offline, total } from "../../../domain/fleet";
 import { live, useHub } from "../../hub";
 import { Traffic } from "../../ui/chart";
 import { routerHealth } from "../../../domain/traffic";
@@ -31,22 +31,21 @@ export function Attention({ all = false }: { all?: boolean }) {
         ? `${traffic.failed} of ${traffic.count} calls failed`
         : health.state
       : null);
+  const services = [
+    { name: "CLIProxyAPI", issue, icon: Network, page: "Router" },
+    { name: "Observer", issue: traffic?.dropped && `${traffic.dropped} events dropped`, icon: Network, page: "Router" },
+    { name: "Turnstash", issue: sources.turnstash?.error, icon: ChartNoAxesColumn, page: "Tokens" },
+    { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces" },
+  ] as const;
   const links = [
     ...findings.map((f) => ({
       text: `${f.id} · ${f.issue}`,
       icon: issueIcons[f.kind],
       go: () => open(devices.find((m) => m.name === f.id)!),
     })),
-    ...(issue ? [{ text: `CLIProxyAPI · ${issue}`, icon: Network, go: () => open("Router") }] : []),
-    ...(traffic?.dropped
-      ? [{ text: `Observer · ${traffic.dropped} events dropped`, icon: Network, go: () => open("Router") }]
-      : []),
-    ...(sources.turnstash?.error
-      ? [{ text: `Turnstash · ${sources.turnstash.error}`, icon: ChartNoAxesColumn, go: () => open("Tokens") }]
-      : []),
-    ...(sources.traces?.error
-      ? [{ text: `Traces · ${sources.traces.error}`, icon: Network, go: () => open("Traces") }]
-      : []),
+    ...services.flatMap(({ name, issue, icon, page }) =>
+      issue ? [{ text: `${name} · ${issue}`, icon, go: () => open(page) }] : [],
+    ),
   ];
   return (
     <section className="attention">
@@ -100,7 +99,7 @@ export function Overview() {
   const { workers, running, queued, used, slots } = workload;
   const reporting = devices.filter(
     (m) =>
-      m.age < 45 || (!m.host?.seen && m.host?.history[0] && now - m.host.history[0].at < m.host.interval * 3000),
+      !offline(m) || (!m.host?.seen && m.host?.history[0] && now - m.host.history[0].at < m.host.interval * 3000),
   ).length;
   const online = workers.filter((w) => w.state !== "Offline").length;
   const disks = devices.filter((m) => m.total > 0);

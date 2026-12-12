@@ -1,187 +1,108 @@
 import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronRight, Coins } from "lucide-react";
 import type { Turnstash } from "../../../contract";
-import { age, count } from "../../../domain/fleet";
-import { live, useHub, usePreference } from "../../hub";
+import { count } from "../../../domain/fleet";
+import { live, useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
 import { Chart } from "../../ui/chart";
-import { oneOf, usd } from "./format";
+import { Records, type Column } from "../records";
+import { ago, turnstashId, useChoice } from "../shared";
+import { usd } from "./format";
 import { Unavailable } from "./unavailable";
 
 const usageBy = ["Models", "Machines", "Projects", "Subscriptions"] as const;
 
-function Models({ models }: { models: Turnstash["byModel"] }) {
-  return (
-    <table className="records">
-      <thead>
-        <tr>
-          <th>Model</th>
-          <th>Route</th>
-          <th>Requests</th>
-          <th>Input</th>
-          <th>Output</th>
-          <th>Cache read</th>
-          <th>Cache write</th>
-          <th>API estimate</th>
-        </tr>
-      </thead>
-      <tbody>
-        {models.map((m, i) => (
-          <tr key={i}>
-            <td>
-              <b>{m.modelId}</b>
-            </td>
-            <td data-label="Route">{m.route ?? "N/A"}</td>
-            <td data-label="Requests" className="numeric">
-              {m.requests.toLocaleString()}
-            </td>
-            <td data-label="Input" className="numeric">
-              {m.inputTokens.toLocaleString()}
-            </td>
-            <td data-label="Output" className="numeric">
-              {m.outputTokens.toLocaleString()}
-            </td>
-            <td data-label="Cache read" className="numeric">
-              {m.cacheReadTokens.toLocaleString()}
-            </td>
-            <td data-label="Cache write" className="numeric">
-              {m.cacheWriteTokens.toLocaleString()}
-            </td>
-            <td data-label="API estimate" className="numeric aside">
-              {usd(m.costUsd)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
+const number = (n: number) => n.toLocaleString();
 
 function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
   const { devices, now, open } = useHub();
-  const workers = new Map(devices.map((d) => [live ? d.host?.info?.turnstashId : d.name, d]));
+  const workers = new Map(devices.map((d) => [turnstashId(d), d]));
   return (
-    <table className="records">
-      <thead>
-        <tr>
-          <th>Machine</th>
-          <th>Rig worker</th>
-          <th>Collector</th>
-          <th>Sessions</th>
-          <th>Last seen</th>
-          <th>API estimate</th>
-        </tr>
-      </thead>
-      <tbody>
-        {machines.map((m) => {
-          const worker = workers.get(m.id);
-          return (
-            <tr key={m.id}>
-              <td>
-                {m.name}
-                <small className="machine-id">{m.id !== m.name ? m.id : ""}</small>
-              </td>
-              <td data-label="Rig worker">
-                {worker ? (
-                  <button className="blue inline" aria-haspopup="dialog" onClick={() => open(worker)}>
-                    {worker.name} <ChevronRight size={14} />
-                  </button>
-                ) : (
-                  "Not linked"
-                )}
-              </td>
-              <td data-label="Collector">
-                {m.agentVersion ?? "N/A"}
-                <small className="machine-id">{[m.os, m.arch].filter(Boolean).join(" · ")}</small>
-              </td>
-              <td data-label="Sessions">{m.conversations}</td>
-              <td data-label="Last seen">
-                {m.lastSeenAt ? age((now - Date.parse(m.lastSeenAt)) / 1000) : "Never"}
-              </td>
-              <td data-label="API estimate" className="aside">
-                {usd(m.costUsd)}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <Records
+      rows={machines}
+      id={(m) => m.id}
+      columns={[
+        {
+          label: "Machine",
+          cell: (m) => (
+            <>
+              {m.name}
+              <small className="machine-id">{m.id === m.name ? "" : m.id}</small>
+            </>
+          ),
+        },
+        {
+          label: "Rig worker",
+          cell: (m) => {
+            const worker = workers.get(m.id);
+            return worker ? (
+              <button type="button" className="blue inline" aria-haspopup="dialog" onClick={() => open(worker)}>
+                {worker.name} <ChevronRight size={14} />
+              </button>
+            ) : (
+              "Not linked"
+            );
+          },
+        },
+        {
+          label: "Collector",
+          cell: (m) => (
+            <>
+              {m.agentVersion ?? "N/A"}
+              <small className="machine-id">{[m.os, m.arch].filter(Boolean).join(" · ")}</small>
+            </>
+          ),
+        },
+        { label: "Sessions", cell: (m) => m.conversations },
+        { label: "Last seen", cell: (m) => (m.lastSeenAt ? ago(now, Date.parse(m.lastSeenAt)) : "Never") },
+        { label: "API estimate", className: "aside", cell: (m) => usd(m.costUsd) },
+      ]}
+    />
   );
 }
 
-function Projects({ projects }: { projects: NonNullable<Turnstash["byProject"]> }) {
-  return (
-    <table className="records">
-      <thead>
-        <tr>
-          <th>Project</th>
-          <th>Sessions</th>
-          <th>Requests</th>
-          <th>API estimate</th>
-        </tr>
-      </thead>
-      <tbody>
-        {projects
-          .toSorted((a, b) => b.costUsd - a.costUsd)
-          .map((f, i) => (
-            <tr key={i}>
-              <td>{f.projectKey}</td>
-              <td data-label="Sessions">{f.conversations}</td>
-              <td data-label="Requests">{f.requests.toLocaleString()}</td>
-              <td data-label="API estimate" className="aside">
-                {usd(f.costUsd)}
-              </td>
-            </tr>
-          ))}
-      </tbody>
-    </table>
-  );
-}
+const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
+  { label: "Model", cell: (m) => <b>{m.modelId}</b> },
+  { label: "Route", cell: (m) => m.route ?? "N/A" },
+  { label: "Requests", className: "numeric", cell: (m) => number(m.requests) },
+  { label: "Input", className: "numeric", cell: (m) => number(m.inputTokens) },
+  { label: "Output", className: "numeric", cell: (m) => number(m.outputTokens) },
+  { label: "Cache read", className: "numeric", cell: (m) => number(m.cacheReadTokens) },
+  { label: "Cache write", className: "numeric", cell: (m) => number(m.cacheWriteTokens) },
+  { label: "API estimate", className: "numeric aside", cell: (m) => usd(m.costUsd) },
+];
 
-function Subscriptions({ subscriptions }: { subscriptions: NonNullable<Turnstash["subscriptions"]> }) {
-  return (
-    <table className="records">
-      <thead>
-        <tr>
-          <th>Agent</th>
-          <th>Plans</th>
-          <th>Prorated plan cost</th>
-          <th>API equivalent</th>
-        </tr>
-      </thead>
-      <tbody>
-        {subscriptions.map((s) => (
-          <tr key={s.provider}>
-            <td>{s.provider}</td>
-            <td data-label="Plans">{s.plans.join(", ") || "No plan"}</td>
-            <td data-label="Prorated plan cost">
-              {s.planCosts
-                .map((c) =>
-                  c.amount.toLocaleString("en-US", {
-                    style: "currency",
-                    currency: c.currency,
-                    currencyDisplay: "code",
-                  }),
-                )
-                .join(" + ") || "N/A"}
-            </td>
-            <td data-label="API equivalent" className="aside">
-              {usd(s.apiUsd)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
+const projectColumns: Array<Column<NonNullable<Turnstash["byProject"]>[number]>> = [
+  { label: "Project", cell: (p) => p.projectKey },
+  { label: "Sessions", cell: (p) => p.conversations },
+  { label: "Requests", cell: (p) => number(p.requests) },
+  { label: "API estimate", className: "aside", cell: (p) => usd(p.costUsd) },
+];
+
+const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[number]>> = [
+  { label: "Agent", cell: (s) => s.provider },
+  { label: "Plans", cell: (s) => s.plans.join(", ") || "No plan" },
+  {
+    label: "Prorated plan cost",
+    cell: (s) =>
+      s.planCosts
+        .map((c) =>
+          c.amount.toLocaleString("en-US", { style: "currency", currency: c.currency, currencyDisplay: "code" }),
+        )
+        .join(" + ") || "N/A",
+  },
+  { label: "API equivalent", className: "aside", cell: (s) => usd(s.apiUsd) },
+];
 
 export function Tokens() {
   const {
     sources: { turnstash },
     now,
   } = useHub();
-  const [by, setBy] = usePreference("tokens.usage", usageBy[0], oneOf(usageBy));
+  const [by, setBy] = useChoice("tokens.usage", usageBy);
   const usage = turnstash?.data;
-  if (!usage) return <Unavailable name="Turnstash" error={turnstash?.error} />;
+  if (!usage) {
+    return <Unavailable name="Turnstash" error={turnstash?.error} />;
+  }
   const { overall, daily, byMachine, byModel, byProject, subscriptions } = usage;
   const recent = daily.toSorted((a, b) => a.date.localeCompare(b.date)).slice(-14);
   const peak = Math.max(...recent.map((d) => d.inputTokens + d.outputTokens), 0);
@@ -222,7 +143,7 @@ export function Tokens() {
           dates={recent.map((d) => d.date.slice(5))}
           format={(n) => (n === null ? "N/A" : count(n))}
           peak={`Peak day · ${count(peak)}`}
-          controls={<small>{age((now - turnstash.at) / 1000)}</small>}
+          controls={<small>{ago(now, turnstash.at)}</small>}
           caption="Turnstash · Last 14 days"
           detail={usage.dailyError ?? `Daily totals · ${usage.timeZone ?? "UTC"}`}
         />
@@ -245,22 +166,20 @@ export function Tokens() {
         <h2>Usage · Last 24 hours</h2>
         <Tabs label="Group usage" choices={usageBy} value={by} onChange={setBy} />
       </div>
-      <div className="tw:overflow-x-auto">
-        {by === "Models" && <Models models={ranked} />}
-        {by === "Machines" && <Machines machines={byMachine} />}
-        {by === "Projects" &&
-          (byProject?.length ? (
-            <Projects projects={byProject} />
-          ) : (
-            <p className="empty">Turnstash reported no project totals for this period.</p>
-          ))}
-        {by === "Subscriptions" &&
-          (subscriptions?.length ? (
-            <Subscriptions subscriptions={subscriptions} />
-          ) : (
-            <p className="empty">No subscription data. Set up plans in Turnstash to compare costs.</p>
-          ))}
-      </div>
+      {by === "Models" && <Records rows={ranked} columns={modelColumns} />}
+      {by === "Machines" && <Machines machines={byMachine} />}
+      {by === "Projects" &&
+        (byProject?.length ? (
+          <Records rows={byProject.toSorted((a, b) => b.costUsd - a.costUsd)} columns={projectColumns} />
+        ) : (
+          <p className="empty">Turnstash reported no project totals for this period.</p>
+        ))}
+      {by === "Subscriptions" &&
+        (subscriptions?.length ? (
+          <Records rows={subscriptions} id={(s) => s.provider} columns={subscriptionColumns} />
+        ) : (
+          <p className="empty">No subscription data. Set up plans in Turnstash to compare costs.</p>
+        ))}
       {by === "Subscriptions" && !!subscriptions?.length && (
         <p className="explain">
           Turnstash prorates your plans over this period. The API equivalent estimates what the same usage would

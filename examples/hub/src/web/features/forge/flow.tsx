@@ -13,7 +13,7 @@ import {
   type RefObject,
 } from "react";
 import { percent } from "../../../domain/fleet";
-import { blocked, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
+import { blocked, groupBy, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
 import { live, useHub } from "../../hub";
 import { Badge } from "../../ui";
 
@@ -37,21 +37,18 @@ export type Link = {
 };
 
 export function links(
-  projects: readonly ProjectQueue[],
-  workers: readonly Worker[],
-  recipes: readonly Recipe[],
-): Link[] {
-  const offers = new Map<string, Recipe[]>();
-  for (const recipe of recipes) {
-    const list = offers.get(recipe.project);
-    if (list) list.push(recipe);
-    else offers.set(recipe.project, [recipe]);
-  }
+  projects: ReadonlyArray<ProjectQueue>,
+  workers: ReadonlyArray<Worker>,
+  recipes: ReadonlyArray<Recipe>,
+): Array<Link> {
+  const offers = groupBy(recipes, (recipe) => recipe.project);
   const loads = workers.map((w) => {
     const load = new Map<string, { running: number; publishing: number }>();
     for (const job of w.assigned) {
       let entry = load.get(job.project);
-      if (!entry) load.set(job.project, (entry = { running: 0, publishing: 0 }));
+      if (!entry) {
+        load.set(job.project, (entry = { running: 0, publishing: 0 }));
+      }
       entry[job.state === "publishing" ? "publishing" : "running"]++;
     }
     return load;
@@ -73,18 +70,21 @@ export function links(
         end: w.machine.accent,
       });
       const load = loads[target].get(p.name);
-      if (load)
+      if (load) {
         return [
           ...(load.running ? [link("running", load.running)] : []),
           ...(load.publishing ? [link("publishing", load.publishing)] : []),
         ];
-      if (pins.has(name)) return [link("pinned", 1)];
+      }
+      if (pins.has(name)) {
+        return [link("pinned", 1)];
+      }
       return offers.get(p.name)?.some((recipe) => !blocked(w, recipe)) ? [link("available", 1)] : [];
     });
   });
 }
 
-type Shape = Link & { strands: string[]; route: Keyframe[]; duration: number; phase: number };
+type Shape = Link & { strands: Array<string>; route: Array<Keyframe>; duration: number; phase: number };
 
 function shape(link: Link, projects: number, workers: number, width: number, height: number): Shape {
   const from = (frame * (link.row + 0.5)) / projects;
@@ -120,7 +120,9 @@ function useSize(ref: RefObject<Element | null>) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element) {
+      return;
+    }
     const observer = new ResizeObserver(([entry]) => {
       const width = Math.round(entry.contentRect.width);
       const height = Math.round(entry.contentRect.height);
@@ -146,11 +148,23 @@ function useMedia(query: string) {
   );
 }
 
+/** The last value whose signature differs from the one before it, so equal content keeps one identity. */
+function useStable<T>(value: T, signature: string) {
+  const [held, hold] = useState({ value, signature });
+  if (held.signature === signature) {
+    return held.value;
+  }
+  hold({ value, signature });
+  return value;
+}
+
 function useOnScreen(ref: RefObject<Element | null>) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element) {
+      return;
+    }
     let inView = false;
     const update = () => setShown(inView && !document.hidden);
     const observer = new IntersectionObserver((entries) => {
@@ -171,7 +185,9 @@ const projectKey = (name: string) => `project\n${name}`;
 const workerKey = (name: string) => `worker\n${name}`;
 
 function emphasis(link: Link, focus: string | null) {
-  if (focus === null) return undefined;
+  if (focus === null) {
+    return undefined;
+  }
   return focus === projectKey(link.project) || focus === workerKey(link.worker) ? "lit" : "dim";
 }
 
@@ -201,17 +217,18 @@ const Ribbons = memo(function Ribbons({
   width,
   focus,
 }: {
-  shapes: readonly Shape[];
+  shapes: ReadonlyArray<Shape>;
   width: number;
   focus: string | null;
 }) {
-  const id = useId().replace(/[^\w-]/g, "");
+  const id = useId().replaceAll(/[^\w-]/g, "");
   const paints = useMemo(() => {
     const map = new Map<string, { id: string; start: string; end: string }>();
     for (const { kind, start, end } of shapes) {
       const pair = `${start}\n${end}`;
-      if ((kind === "running" || kind === "publishing") && !map.has(pair))
+      if ((kind === "running" || kind === "publishing") && !map.has(pair)) {
         map.set(pair, { id: `${id}-${map.size}`, start, end });
+      }
     }
     return map;
   }, [shapes, id]);
@@ -242,17 +259,14 @@ const Particle = memo(function Particle({
   shape,
   lane,
   lanes,
-  playing,
   state,
 }: {
   shape: Shape;
   lane: number;
   lanes: number;
-  playing: boolean;
   state?: "lit" | "dim";
 }) {
   const dot = useRef<HTMLElement>(null);
-  const motion = useRef<Animation | null>(null);
   useEffect(() => {
     // Transform keyframes run on the compositor, so the ribbons underneath are never repainted for a moving dot.
     const animation = dot.current?.animate(shape.route, {
@@ -261,38 +275,18 @@ const Particle = memo(function Particle({
       delay: -(shape.phase + (shape.duration * lane) / lanes),
       direction: shape.kind === "publishing" ? "reverse" : "normal",
     });
-    motion.current = animation ?? null;
     return () => animation?.cancel();
   }, [shape, lane, lanes]);
-  useEffect(() => {
-    if (playing) motion.current?.play();
-    else motion.current?.pause();
-  }, [playing, shape, lane, lanes]);
   return <i ref={dot} className="forge-particle" data-state={state} />;
 });
 
-const Particles = memo(function Particles({
-  shapes,
-  playing,
-  focus,
-}: {
-  shapes: readonly Shape[];
-  playing: boolean;
-  focus: string | null;
-}) {
+const Particles = memo(function Particles({ shapes, focus }: { shapes: ReadonlyArray<Shape>; focus: string | null }) {
   return (
     <div className="forge-particles" aria-hidden="true">
       {shapes.flatMap((s) => {
         const lanes = s.route.length ? Math.min(s.count, 3) : 0;
         return Array.from({ length: lanes }, (_, lane) => (
-          <Particle
-            key={`${s.key}\n${lane}`}
-            shape={s}
-            lane={lane}
-            lanes={lanes}
-            playing={playing}
-            state={emphasis(s, focus)}
-          />
+          <Particle key={`${s.key}\n${lane}`} shape={s} lane={lane} lanes={lanes} state={emphasis(s, focus)} />
         ));
       })}
     </div>
@@ -321,7 +315,7 @@ export function Flow({
   inspect,
   project,
 }: {
-  workers: Worker[];
+  workers: Array<Worker>;
   inspect: (w: Worker) => void;
   project: (name: string) => void;
 }) {
@@ -334,22 +328,29 @@ export function Flow({
   const onScreen = useOnScreen(area);
   const moving = useMedia("(min-width: 761px) and (prefers-reduced-motion: no-preference)");
 
-  const graph = useMemo(() => links(projects, workers, recipes), [projects, workers, recipes]);
-  const drawn = `${projects.length}\n${workers.length}\n${graph.map((l) => `${l.key}\n${l.count}\n${l.row}\n${l.target}\n${l.start}\n${l.end}`).join("\n")}`;
   // Every fleet snapshot builds a new graph. The paths are rebuilt only when what is drawn changes, never for a hover or a tick.
+  const next = useMemo(() => {
+    const graph = { list: links(projects, workers, recipes), rows: projects.length, targets: workers.length };
+    return { graph, signature: JSON.stringify(graph) };
+  }, [projects, workers, recipes]);
+  const graph = useStable(next.graph, next.signature);
   const shapes = useMemo(
-    () => (width && height ? graph.map((l) => shape(l, projects.length, workers.length, width, height)) : []),
-    [drawn, width, height],
+    () => (width && height ? graph.list.map((l) => shape(l, graph.rows, graph.targets, width, height)) : []),
+    [graph, width, height],
   );
 
   function highlight(key: string) {
     return {
       onPointerEnter: (event: PointerEvent) => {
-        if (event.pointerType === "mouse") setFocus(key);
+        if (event.pointerType === "mouse") {
+          setFocus(key);
+        }
       },
       onPointerLeave: () => setFocus(null),
       onFocus: (event: FocusEvent) => {
-        if (event.currentTarget.matches(":focus-visible")) setFocus(key);
+        if (event.currentTarget.matches(":focus-visible")) {
+          setFocus(key);
+        }
       },
       onBlur: () => setFocus(null),
     };
@@ -367,7 +368,13 @@ export function Flow({
       </h2>
       <div className="forge-nodes">
         {projects.map((p, i) => (
-          <button key={p.name} className="forge-project" onClick={() => project(p.name)} {...highlight(projectKey(p.name))}>
+          <button
+            type="button"
+            key={p.name}
+            className="forge-project"
+            onClick={() => project(p.name)}
+            {...highlight(projectKey(p.name))}
+          >
             <Orbit index={i} />
             <span>
               <strong>{p.name}</strong>
@@ -384,14 +391,20 @@ export function Flow({
       </div>
       <div className="forge-ribbons" ref={area}>
         <Ribbons shapes={shapes} width={width} focus={focus} />
-        {moving && <Particles shapes={shapes} playing={onScreen} focus={focus} />}
+        {moving && onScreen && <Particles shapes={shapes} focus={focus} />}
       </div>
       <div className="forge-nodes">
         {workers.map((w) => {
           const { machine: m, assigned, state } = w;
           const names = [...new Set(assigned.map((r) => r.project))].join(", ");
           return (
-            <button key={m.name} className="forge-worker" {...highlight(workerKey(m.name))} onClick={() => inspect(w)}>
+            <button
+              type="button"
+              key={m.name}
+              className="forge-worker"
+              {...highlight(workerKey(m.name))}
+              onClick={() => inspect(w)}
+            >
               <i className="dot" style={{ color: m.accent }} />
               <Badge machine={m} />
               <span className="forge-worker-name">

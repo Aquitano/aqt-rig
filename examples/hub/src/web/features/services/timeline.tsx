@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Wrench } from "lucide-react";
 import type { Timeline as Page, Traffic } from "../../../contract";
@@ -33,13 +33,17 @@ function example(session: Session): Page {
 
 /** The status of a request the hub refused for good. Asking again gets the same answer, so nothing retries it. */
 function refusal(error: unknown) {
-  if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number") return null;
+  if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number") {
+    return null;
+  }
   return error.status >= 400 && error.status < 500 ? error.status : null;
 }
 const versionChanged = (error: unknown) => refusal(error) === 409;
 
 export function MatchedCalls({ calls }: { calls?: Traffic["sessions"][number] }) {
-  if (!calls) return null;
+  if (!calls) {
+    return null;
+  }
   return (
     <>
       <h3>CLIProxyAPI · Last hour</h3>
@@ -84,14 +88,32 @@ function Event({ item }: { item: Page["items"][number] }) {
 
 export function Timeline({ session }: { session: Session }) {
   const client = useQueryClient();
-  const [history, seek] = useState<Step[]>([]);
+  const [history, seek] = useState<Array<Step>>([]);
   const [restarted, setRestarted] = useState(false);
   const step = history.at(-1);
   const scope = ["timeline", session.id];
+  const restart = () => {
+    client.removeQueries({ queryKey: scope });
+    seek([]);
+  };
   const { data, error, isPlaceholderData, isFetching, refetch } = useQuery({
     // A cursor only works with the version that issued it, so a later page never changes and the first one does.
     queryKey: step ? [...scope, step.expectedVersion, step.cursor] : [...scope, "first", session.endedAt],
-    queryFn: ({ signal }) => (live ? requests.timeline(session.id, step ?? {}, signal) : example(session)),
+    queryFn: async ({ signal }) => {
+      if (!live) {
+        return example(session);
+      }
+      try {
+        return await requests.timeline(session.id, step ?? {}, signal);
+      } catch (error_) {
+        // The session grew while a later page was open, so its cursor is void. Page 1 is read again.
+        if (step && versionChanged(error_)) {
+          restart();
+          setRestarted(true);
+        }
+        throw error_;
+      }
+    },
     staleTime: step ? Infinity : 30_000,
     placeholderData: keepPreviousData,
     retry: (failures, failure) => failures < 1 && refusal(failure) === null,
@@ -103,18 +125,13 @@ export function Timeline({ session }: { session: Session }) {
   const again = () => {
     // A later page the hub refuses will be refused again, so the way out is page 1.
     if (step && refusal(error) !== null) {
-      client.removeQueries({ queryKey: scope });
-      seek([]);
-    } else void refetch();
+      restart();
+    } else {
+      void refetch();
+    }
   };
   const outdated = !!step && versionChanged(error);
   const absent = refusal(error) === 404;
-  useEffect(() => {
-    if (!outdated) return;
-    client.removeQueries({ queryKey: ["timeline", session.id] });
-    seek([]);
-    setRestarted(true);
-  }, [outdated, client, session.id]);
 
   return (
     <>
@@ -128,14 +145,14 @@ export function Timeline({ session }: { session: Session }) {
       {absent ? (
         <p role="status">
           {message(error)}{" "}
-          <button className="tw:text-blue tw:underline" disabled={isFetching} onClick={() => void refetch()}>
+          <button type="button" className="tw:text-blue tw:underline" disabled={isFetching} onClick={() => void refetch()}>
             Check again
           </button>
         </p>
       ) : error && !outdated ? (
         <>
           <p role="alert">{message(error)}</p>
-          <button className="action" disabled={isFetching} onClick={again}>
+          <button type="button" className="action" disabled={isFetching} onClick={again}>
             Reload timeline
           </button>
         </>
@@ -158,6 +175,7 @@ export function Timeline({ session }: { session: Session }) {
           {(history.length > 0 || data.nextCursor) && (
             <div className="section-title tw:py-3">
               <button
+                type="button"
                 className="action"
                 disabled={!history.length}
                 onClick={() => {
@@ -169,12 +187,14 @@ export function Timeline({ session }: { session: Session }) {
               </button>
               <small>Page {history.length + 1}</small>
               <button
+                type="button"
                 className="action"
                 disabled={!data.nextCursor || isPlaceholderData}
                 onClick={() => {
                   setRestarted(false);
-                  if (data.nextCursor)
+                  if (data.nextCursor) {
                     seek([...history, { cursor: data.nextCursor, expectedVersion: data.version }]);
+                  }
                 }}
               >
                 Next

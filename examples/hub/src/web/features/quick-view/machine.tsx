@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { Palette } from "lucide-react";
 import type { BadgeChoice } from "../../../contract";
 import { age, capacity, chosenBadge, defaultBadge, osName, status, type Device } from "../../../domain/fleet";
@@ -8,18 +9,22 @@ import { BadgeChooser, Detail, Glyph } from "../../ui";
 
 export function Machine({ m }: { m: Device }) {
   const { findings, workload, reserve, setBadge } = useHub();
-  const [error, setError] = useState("");
   const [choosing, setChoosing] = useState(false);
-  const [badgeError, setBadgeError] = useState("");
   const chooser = useId();
   const chosen = chosenBadge(m);
-  const choose = (choice: BadgeChoice | null) => {
-    setBadgeError("");
-    void setBadge(m, choice).catch((e) => setBadgeError(message(e)));
-  };
+  const badge = useMutation({ mutationFn: (choice: BadgeChoice | null) => setBadge(m, choice) });
+  const reserving = useMutation({ mutationFn: () => reserve(m) });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const s = status(m.host);
   const manual = m.host?.reserved ?? m.reserved;
+  const notes = s
+    ? [
+        ...(s.files.differ?.map((f) => [f.path, f.difference]) ?? []),
+        ...(s.waiting.files?.map((f) => [f.path, f.why]) ?? []),
+        ...(s.extensions.failed?.map((f) => [f.name, f.error]) ?? []),
+        ...(s.upgrade.managers?.map((g) => [g.manager, g.message || g.outcome]) ?? []),
+      ]
+    : [];
   return (
     <>
       <div className="tw:mb-4 tw:flex tw:items-center tw:gap-3">
@@ -46,8 +51,8 @@ export function Machine({ m }: { m: Device }) {
       </div>
       {choosing && (
         <div id={chooser} className="tw:mb-4">
-          <BadgeChooser auto={defaultBadge(m)} value={chosen} onChange={choose} />
-          {badgeError && <p role="alert">{badgeError}</p>}
+          <BadgeChooser auto={defaultBadge(m)} value={chosen} onChange={badge.mutate} />
+          {badge.isError && <p role="alert">{message(badge.error)}</p>}
         </div>
       )}
       {findings
@@ -101,18 +106,11 @@ export function Machine({ m }: { m: Device }) {
             </Detail>
           ))}
           <div className="actions">
-            <button
-              type="button"
-              className="action"
-              onClick={() => {
-                setError("");
-                void reserve(m).catch((e) => setError(message(e)));
-              }}
-            >
+            <button type="button" className="action" onClick={() => reserving.mutate()}>
               {manual ? "Release worker" : "Reserve worker"}
             </button>
           </div>
-          {error && <p role="alert">{error}</p>}
+          {reserving.isError && <p role="alert">{message(reserving.error)}</p>}
           <p>
             {manual
               ? "New jobs wait until you release this worker."
@@ -120,30 +118,11 @@ export function Machine({ m }: { m: Device }) {
           </p>
         </>
       )}
-      {s && (
-        <>
-          {s.files.differ?.map((f) => (
-            <Detail key={f.path} name={f.path}>
-              {f.difference}
-            </Detail>
-          ))}
-          {s.waiting.files?.map((f) => (
-            <Detail key={f.path} name={f.path}>
-              {f.why}
-            </Detail>
-          ))}
-          {s.extensions.failed?.map((f) => (
-            <Detail key={f.name} name={f.name}>
-              {f.error}
-            </Detail>
-          ))}
-          {s.upgrade.managers?.map((g) => (
-            <Detail key={g.manager} name={g.manager}>
-              {g.message || g.outcome}
-            </Detail>
-          ))}
-        </>
-      )}
+      {notes.map(([name, note], i) => (
+        <Detail key={i} name={name}>
+          {note}
+        </Detail>
+      ))}
       {m.total > 0 && <Traffic memory="machine" choices={[m]} />}
       {m.host?.report && (
         <>

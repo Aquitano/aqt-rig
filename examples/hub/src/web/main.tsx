@@ -10,7 +10,9 @@ import "./features/agents/agents.css";
 import "./features/services/services.css";
 
 const container = document.getElementById("root");
-if (!container) throw new Error("index.html has no #root element");
+if (!container) {
+  throw new Error("index.html has no #root element");
+}
 
 createRoot(container).render(
   <QueryClientProvider client={queryClient}>

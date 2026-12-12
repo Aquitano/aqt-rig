@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { ArrowUpRight, ChevronRight, CircleDashed } from "lucide-react";
-import { live, useHub, usePreference } from "../../hub";
+import { live, useHub } from "../../hub";
 import { Metric } from "../../ui";
-import { arrange, Filters, filters, Legend, oneOf, orders, type Filter, type Order } from "./filters";
+import { accepting, useChoice } from "../shared";
+import { arrange, Filters, filters, Legend, orders } from "./filters";
 import { Flow } from "./flow";
 import { Jobs, QueueDialog, sections, type Section } from "./jobs";
 import { SendTask } from "./send";
@@ -14,29 +15,32 @@ const recent = 8;
 export function Forge() {
   const { open, devices, workload, jobs, project, setProject } = useHub();
   const { workers, projects, running, publishing, queued, slots, used, recipes } = workload;
-  const [filter, setFilter] = usePreference<Filter>("forge.filter", "All", oneOf(filters));
-  const [order, setOrder] = usePreference<Order>("forge.order", "Fleet", oneOf(orders));
-  const [section, setSection] = usePreference<Section>("forge.section", "All", oneOf(sections));
+  const [filter, setFilter] = useChoice("forge.filter", filters);
+  const [order, setOrder] = useChoice("forge.order", orders);
+  const [section, setSection] = useChoice("forge.section", sections);
   const [listing, setListing] = useState(false);
   const [sending, setSending] = useState<{ project?: string } | null>(null);
 
   const visible = useMemo(() => arrange(workers, filter, order), [workers, filter, order]);
   const latest = useMemo(() => jobs.slice(0, recent), [jobs]);
   const low = devices.filter((m) => m.slots && m.free < m.reserve);
-  const accepting = workers.filter(
-    (w) => w.state !== "Offline" && w.free && !w.machine.reserved && w.machine.free >= w.machine.reserve,
-  );
+  const takers = workers.filter(accepting).length;
   // The address names the project, so a link from another view and the Back button both land here.
   const linked = project !== null && (live || projects.some((p) => p.name === project)) ? project : undefined;
 
   const queue = (next: Section, name?: string) => {
     setSection(next);
-    if (name) setProject(name);
-    else setListing(true);
+    if (name) {
+      setProject(name);
+    } else {
+      setListing(true);
+    }
   };
   const closeQueue = () => {
     setListing(false);
-    if (project !== null) setProject(null);
+    if (project !== null) {
+      setProject(null);
+    }
   };
   return (
     <>
@@ -46,6 +50,7 @@ export function Forge() {
         <Metric label="Publishing" value={publishing} onClick={() => queue("Publishing")} />
         <Metric label="Slots in use" value={used} unit={`/ ${slots}`} onClick={() => open("Activity")} />
         <button
+          type="button"
           className="tw:text-right tw:text-sm tw:font-medium tw:text-blue tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:items-center tw:max-[760px]:gap-[5px] tw:max-[760px]:py-1"
           onClick={() => setSending({})}
           disabled={!recipes.length}
@@ -65,7 +70,7 @@ export function Forge() {
           <CircleDashed />
           <h2>{workers.length ? `No ${filter.toLowerCase()} workers` : "No jobs advertised"}</h2>
           {workers.length ? (
-            <button className="action" onClick={() => setFilter("All")}>
+            <button type="button" className="action" onClick={() => setFilter("All")}>
               Show all workers
             </button>
           ) : (
@@ -74,7 +79,7 @@ export function Forge() {
                 Add a project checkout and a named job to a worker configuration. The worker advertises its Git commit
                 when it connects.
               </p>
-              <button className="action" onClick={() => open("Connect")}>
+              <button type="button" className="action" onClick={() => open("Connect")}>
                 Connect worker
               </button>
             </>
@@ -83,10 +88,10 @@ export function Forge() {
       )}
       <div className="tw:flex tw:items-center tw:justify-between tw:gap-5 tw:border-y tw:border-line tw:py-4 tw:text-[13px] tw:text-muted tw:max-[760px]:text-xs">
         <span>
-          <i className={accepting.length ? "dot green tw:mr-[5px]" : "dot amber tw:mr-[5px]"} /> {accepting.length}{" "}
-          {accepting.length === 1 ? "worker" : "workers"} accepting jobs
+          <i className={`dot tw:mr-[5px] ${takers ? "green" : "amber"}`} /> {takers} {takers === 1 ? "worker" : "workers"}{" "}
+          accepting jobs
         </span>
-        <button className="tw:text-blue tw:hover:underline" onClick={() => queue("All")}>
+        <button type="button" className="tw:text-blue tw:hover:underline" onClick={() => queue("All")}>
           View job queue <ChevronRight size={15} />
         </button>
       </div>

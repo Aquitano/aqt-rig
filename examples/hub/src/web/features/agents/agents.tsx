@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ArrowUpRight, Bot, Check, Database, Monitor, RefreshCw } from "lucide-react";
+import { offline } from "../../../domain/fleet";
 import { group, inspect, type Category } from "../../../domain/inventory";
 import { live, message, useHub } from "../../hub";
 import { Detail, Metric, Modal } from "../../ui";
@@ -10,7 +11,7 @@ import { Rollout } from "./rollout";
 
 export type { Drafts } from "./editor";
 
-const categories: Category[] = ["Instructions", "Configs", "Skills"];
+const categories: Array<Category> = ["Instructions", "Configs", "Skills"];
 
 export function Agents(props: DraftProps) {
   const { devices, now } = useHub();
@@ -22,7 +23,7 @@ export function Agents(props: DraftProps) {
   const reporting = devices.filter(
     (m) =>
       !m.host ||
-      (m.age < 45 && m.host.info?.inventory?.length && !m.host.info.inventoryError) ||
+      (!offline(m) && m.host.info?.inventory?.length && !m.host.info.inventoryError) ||
       (m.host.history[0] && now - m.host.history[0].at < m.host.interval * 3000),
   ).length;
   const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
@@ -42,7 +43,7 @@ export function Agents(props: DraftProps) {
       {error && (
         <div className="notice" role="alert">
           {message(error)} {catalog && "Showing the last baseline."}{" "}
-          <button className="blue" onClick={refresh}>
+          <button type="button" className="blue" onClick={refresh}>
             Retry
           </button>
         </div>
@@ -53,25 +54,26 @@ export function Agents(props: DraftProps) {
             <span className="tw:max-[760px]:basis-full">
               Baseline <code>{catalog.base.slice(0, 10)}</code>
             </span>
-            {categories
-              .filter((category) => catalog.files.some((f) => group(f.path) === category))
-              .map((category) => {
-                const dirty = Object.entries(props.drafts).some(
-                  ([p, draft]) => group(p) === category && draft.text !== draft.original,
-                );
-                return (
-                  <button key={category} aria-haspopup="dialog" onClick={() => edit(category)}>
-                    {category}
-                    {dirty && <span className="amber"> · Draft</span>} <ArrowUpRight size={15} />
-                  </button>
-                );
-              })}
-            <button aria-haspopup="dialog" onClick={() => showInventory(true)}>
+            {categories.map((category) => {
+              if (!catalog.files.some((f) => group(f.path) === category)) {
+                return null;
+              }
+              const dirty = Object.entries(props.drafts).some(
+                ([p, draft]) => group(p) === category && draft.text !== draft.original,
+              );
+              return (
+                <button type="button" key={category} aria-haspopup="dialog" onClick={() => edit(category)}>
+                  {category}
+                  {dirty && <span className="amber"> · Draft</span>} <ArrowUpRight size={15} />
+                </button>
+              );
+            })}
+            <button type="button" aria-haspopup="dialog" onClick={() => showInventory(true)}>
               Inventory <ArrowUpRight size={15} />
             </button>
             <small className="tw:ml-auto tw:max-[760px]:ml-0">
               {live ? (
-                <button className="inline" disabled={refreshing} onClick={refresh}>
+                <button type="button" className="inline" disabled={refreshing} onClick={refresh}>
                   <RefreshCw size={13} className={refreshing ? "tw:motion-safe:animate-spin" : ""} />
                   Refresh baseline
                 </button>

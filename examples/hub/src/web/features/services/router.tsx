@@ -1,8 +1,9 @@
-import { ChevronRight, Layers, Search } from "lucide-react";
+import { ChevronRight, Layers } from "lucide-react";
 import { useHub, usePreference } from "../../hub";
 import { Pilot } from "./pilot";
 import { RouterCalls } from "./router-calls";
 import { RouterReadings } from "./router-readings";
+import { Search } from "../shared";
 import { Unavailable } from "./unavailable";
 
 const palette = ["var(--bar-blue)", "var(--bar-green)", "#ad9ad8", "#e7b874", "#de9086", "#66b6c8"];
@@ -13,13 +14,14 @@ export function Router() {
   } = useHub();
   const [query, setQuery] = usePreference("router.models", "");
   const catalog = router?.data;
-  if (!catalog && !traffic)
+  if (!catalog && !traffic) {
     return (
       <>
         <Pilot />
         <Unavailable name="CLIProxyAPI" error={router?.error} />
       </>
     );
+  }
   const models = catalog?.models ?? [];
   const needle = query.trim().toLowerCase();
   const owners = Object.entries(Object.groupBy(models, (m) => m.owned_by || "Unspecified"))
@@ -38,16 +40,7 @@ export function Router() {
         <>
           <div className="section-title searchable">
             <h2>Model coverage</h2>
-            <label className="search">
-              <Search size={15} />
-              <input
-                aria-label="Filter models"
-                type="search"
-                value={query}
-                placeholder="Filter models"
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
+            <Search label="Filter models" value={query} onChange={setQuery} />
           </div>
           <div className="coverage">
             {owners.map(({ name, list, shown }, i) => (

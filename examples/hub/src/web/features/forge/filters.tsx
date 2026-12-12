@@ -8,14 +8,14 @@ export const orders = ["Fleet", "Name", "Busy first"] as const;
 export type Filter = (typeof filters)[number];
 export type Order = (typeof orders)[number];
 
-export function oneOf<T extends string>(choices: readonly T[]) {
-  return (value: unknown): value is T => choices.some((choice) => choice === value);
-}
-
-export function arrange(workers: readonly Worker[], filter: Filter, order: Order) {
+export function arrange(workers: ReadonlyArray<Worker>, filter: Filter, order: Order) {
   const visible = workers.filter((w) => filter === "All" || w.state === filter);
-  if (order === "Name") visible.sort((a, b) => a.machine.name.localeCompare(b.machine.name));
-  if (order === "Busy first") visible.sort((a, b) => b.assigned.length - a.assigned.length);
+  if (order === "Name") {
+    visible.sort((a, b) => a.machine.name.localeCompare(b.machine.name));
+  }
+  if (order === "Busy first") {
+    visible.sort((a, b) => b.assigned.length - a.assigned.length);
+  }
   return visible;
 }
 
@@ -26,14 +26,16 @@ export function Filters({
   order,
   setOrder,
 }: {
-  workers: readonly Worker[];
+  workers: ReadonlyArray<Worker>;
   filter: Filter;
   setFilter: (filter: Filter) => void;
   order: Order;
   setOrder: (order: Order) => void;
 }) {
   const counts: Record<Filter, number> = { All: workers.length, Busy: 0, Ready: 0, Reserved: 0, Offline: 0 };
-  for (const w of workers) counts[w.state]++;
+  for (const w of workers) {
+    counts[w.state]++;
+  }
   return (
     <div className="forge-filters tw:flex tw:items-center tw:justify-between tw:gap-5 tw:border-b tw:border-line tw:py-[11px] tw:max-[760px]:flex-wrap tw:max-[760px]:items-start tw:max-[760px]:gap-1">
       <div
@@ -42,7 +44,7 @@ export function Filters({
         className="forge-states tw:flex tw:items-center tw:gap-[27px] tw:overflow-x-auto tw:whitespace-nowrap tw:max-[1000px]:gap-4 tw:max-[760px]:grow tw:max-[760px]:justify-between tw:max-[760px]:gap-3.5 tw:max-[520px]:gap-2.5"
       >
         {filters.map((f) => (
-          <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+          <button type="button" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
             {f} <small>{counts[f]}</small>
           </button>
         ))}
@@ -74,7 +76,7 @@ export function Legend({ low, inspectLow }: { low: number; inspectLow: () => voi
         </span>
       )}
       {low > 0 && (
-        <button className="tw:ml-auto tw:text-amber tw:hover:text-blue tw:max-[760px]:ml-0" onClick={inspectLow}>
+        <button type="button" className="tw:ml-auto tw:text-amber tw:hover:text-blue tw:max-[760px]:ml-0" onClick={inspectLow}>
           {low} below disk reserve <ChevronRight size={14} />
         </button>
       )}
