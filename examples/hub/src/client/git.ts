@@ -7,7 +7,7 @@ import { commit, maxPatch, type Assignment } from "../contract/index.ts";
 import { errorText, type Project } from "./config.ts";
 import { ownTree, signalTree, windows } from "./process.ts";
 
-const killAfter = 5_000;
+const killAfter = 5000;
 
 const timeout = 60_000;
 
@@ -17,11 +17,13 @@ const timeout = 60_000;
  * and kills it after `killAfter`. Once Git has exited, nothing it started may keep running, a filter
  * for one, because the caller goes on to remove the folder that process writes into.
  */
-function stoppableGit(cwd: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal) {
+function stoppableGit(cwd: string, args: Array<string>, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   return new Promise<Buffer>((resolve, reject) => {
-    if (signal.aborted) return reject(signal.reason);
+    if (signal.aborted) {
+      return reject(signal.reason);
+    }
     const child = spawn("git", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], ...ownTree });
-    const stdout: Buffer[] = [];
+    const stdout: Array<Buffer> = [];
     let size = 0;
     let stderr = "";
     let failure: Error | undefined;
@@ -29,7 +31,9 @@ function stoppableGit(cwd: string, args: string[], env: NodeJS.ProcessEnv, signa
     let kill: NodeJS.Timeout | undefined;
     const stop = (cause?: Error) => {
       failure ??= cause;
-      if (!running || kill) return;
+      if (!running || kill) {
+        return;
+      }
       signalTree(child, "SIGTERM");
       kill = setTimeout(() => signalTree(child, "SIGKILL"), killAfter);
     };
@@ -44,8 +48,11 @@ function stoppableGit(cwd: string, args: string[], env: NodeJS.ProcessEnv, signa
     signal.addEventListener("abort", abort, { once: true });
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > maxPatch) stop(new Error(`git ${args[0]} wrote more than ${maxPatch} bytes`));
-      else stdout.push(chunk);
+      if (size > maxPatch) {
+        stop(new Error(`git ${args[0]} wrote more than ${maxPatch} bytes`));
+      } else {
+        stdout.push(chunk);
+      }
     });
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
       stderr = (stderr + text).slice(-4096);
@@ -58,26 +65,35 @@ function stoppableGit(cwd: string, args: string[], env: NodeJS.ProcessEnv, signa
       running = false;
       clearTimeout(kill);
       // Windows offers no way to find what Git started once Git is gone.
-      if (!windows) signalTree(child, "SIGKILL");
+      if (!windows) {
+        signalTree(child, "SIGKILL");
+      }
     });
     child.once("close", (code, ended) => {
       settle();
-      if (signal.aborted) reject(signal.reason);
-      else if (failure) reject(failure);
-      else if (code !== 0) reject(new Error(`Command failed: git ${args.join(" ")}\n${stderr || (ended ?? code)}`));
-      else resolve(Buffer.concat(stdout));
+      if (signal.aborted) {
+        reject(signal.reason);
+      } else if (failure) {
+        reject(failure);
+      } else if (code !== 0) {
+        reject(new Error(`Command failed: git ${args.join(" ")}\n${stderr || (ended ?? code)}`));
+      } else {
+        resolve(Buffer.concat(stdout));
+      }
     });
   });
 }
 
-function gitBytes(cwd: string, args: string[], signal?: AbortSignal, index?: string) {
+function gitBytes(cwd: string, args: Array<string>, signal?: AbortSignal, index?: string) {
   const env = {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
     GIT_LITERAL_PATHSPECS: "1",
     ...(index && { GIT_INDEX_FILE: index }),
   };
-  if (signal) return stoppableGit(cwd, args, env, signal);
+  if (signal) {
+    return stoppableGit(cwd, args, env, signal);
+  }
   return new Promise<Buffer>((resolve, reject) => {
     execFile(
       "git",
@@ -88,7 +104,7 @@ function gitBytes(cwd: string, args: string[], signal?: AbortSignal, index?: str
   });
 }
 
-export async function git(cwd: string, args: string[], signal?: AbortSignal, index?: string) {
+export async function git(cwd: string, args: Array<string>, signal?: AbortSignal, index?: string) {
   return new TextDecoder("utf-8", { fatal: true }).decode(await gitBytes(cwd, args, signal, index));
 }
 
@@ -98,10 +114,12 @@ export async function head(repo: string) {
   return decodeCommit((await git(repo, ["rev-parse", "--verify", "HEAD"])).trim());
 }
 
-export async function capture(repo: string, include: string[]) {
+export async function capture(repo: string, include: Array<string>) {
   const root = (await git(repo, ["rev-parse", "--show-toplevel"])).trimEnd();
   const base = await head(root);
-  if (await git(root, ["ls-files", "-u"])) throw new Error("Resolve merge conflicts before submitting a job");
+  if (await git(root, ["ls-files", "-u"])) {
+    throw new Error("Resolve merge conflicts before submitting a job");
+  }
   const diff = [
     "diff",
     "--binary",
@@ -122,7 +140,9 @@ export async function capture(repo: string, include: string[]) {
         .filter(Boolean),
     );
     for (const path of include) {
-      if (!names.has(path)) throw new Error(`${path} must be an untracked, non-ignored file relative to the repo root`);
+      if (!names.has(path)) {
+        throw new Error(`${path} must be an untracked, non-ignored file relative to the repo root`);
+      }
     }
     const temp = await mkdtemp(join(tmpdir(), "rig-index-"));
     const index = join(temp, "index");
@@ -135,8 +155,12 @@ export async function capture(repo: string, include: string[]) {
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
-  } else patch = await gitBytes(root, diff);
-  if (patch.length > maxPatch) throw new Error("The patch exceeds the 4 MiB limit");
+  } else {
+    patch = await gitBytes(root, diff);
+  }
+  if (patch.length > maxPatch) {
+    throw new Error("The patch exceeds the 4 MiB limit");
+  }
   return { commit: base, patch: patch.toString("base64") };
 }
 
@@ -150,7 +174,7 @@ const attempt = <A>(run: (signal: AbortSignal) => Promise<A>) =>
       .then(() => run(abort.signal))
       .then(
         (value) => resume(Effect.succeed(value)),
-        (cause) => resume(Effect.fail(new GitError({ message: errorText(cause) }))),
+        (error) => resume(Effect.fail(new GitError({ message: errorText(error) }))),
       );
     return Effect.promise(() => {
       abort.abort();
@@ -213,7 +237,9 @@ export const inWorktree = <A, E>(project: Project, job: Assignment, use: (dir: s
             added ||= (await git(repo, ["worktree", "list", "--porcelain", "-z"]))
               .split("\0")
               .includes(`worktree ${path.replaceAll("\\", "/")}`);
-            if (added) await git(repo, ["worktree", "remove", "--force", "--force", path]);
+            if (added) {
+              await git(repo, ["worktree", "remove", "--force", "--force", path]);
+            }
           }
         }),
     );

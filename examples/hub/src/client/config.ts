@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { Effect, Schedule, Schema } from "effect";
+import { Effect, Option, Schedule, Schema } from "effect";
 import { name } from "../contract/index.ts";
 
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -31,7 +31,7 @@ const project = Schema.Struct({
     name,
     Schema.Struct({
       command: Schema.NonEmptyArray(Schema.NonEmptyString),
-      timeout: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86400 })).pipe(
+      timeout: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400 })).pipe(
         Schema.withDecodingDefaultKey(Effect.succeed(1200)),
       ),
     }),
@@ -95,35 +95,48 @@ export class HubError extends Schema.TaggedError<HubError>()("Hub.RequestFailed"
   status: Schema.optionalKey(Schema.Number),
 }) {}
 
-const failure = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
+/** Makes a GET without `body`, or a POST that sends it as JSON. */
+export type Client = (path: string, body?: unknown) => Promise<Response>;
 
-export function client(config: Pick<WorkerConfig, "url" | "tokenFile">) {
+export function client(config: Pick<WorkerConfig, "url" | "tokenFile">): Client {
   const token = readFileSync(config.tokenFile, "utf8").split("\n")[0].trim();
-  if (!token) throw new Error("The client token file is empty");
-  return async (path: string, value?: unknown): Promise<unknown> => {
-    const response = await fetch(new URL(path, config.url), {
+  if (!token) {
+    throw new Error("The client token file is empty");
+  }
+  return (path, body) =>
+    fetch(new URL(path, config.url), {
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
-      ...(value !== undefined && { method: "POST", body: JSON.stringify(value) }),
+      ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
     });
-    if (!response.ok) {
-      const reason = failure(await response.json().catch(() => null));
-      throw new HubError({
-        message: `${path}: ${response.status} ${reason._tag === "Some" ? reason.value.error : response.statusText}`,
-        status: response.status,
-      });
-    }
-    return response.status === 204 ? null : response.json();
-  };
 }
-export type Client = ReturnType<typeof client>;
 
-export const request = (api: Client, path: string, value?: unknown) =>
-  Effect.tryPromise({
-    try: () => api(path, value),
-    catch: (cause) => (cause instanceof HubError ? cause : new HubError({ message: errorText(cause) })),
-  });
+const failure = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
+const unreachable = (cause: unknown) => new HubError({ message: errorText(cause) });
+
+/** Sends one request and decodes its reply, null for a 204, with `reply`. */
+export const request = Effect.fnUntraced(function* <A>(
+  api: Client,
+  path: string,
+  reply: Schema.Decoder<A>,
+  body?: unknown,
+) {
+  const response = yield* Effect.tryPromise({ try: () => api(path, body), catch: unreachable });
+  if (!response.ok) {
+    const reason = yield* Effect.tryPromise(() => response.json()).pipe(
+      Effect.map((body) => Option.map(failure(body), ({ error }) => error)),
+      Effect.orElseSucceed(Option.none),
+    );
+    return yield* new HubError({
+      message: `${path}: ${response.status} ${Option.getOrElse(reason, () => response.statusText)}`,
+      status: response.status,
+    });
+  }
+  const value =
+    response.status === 204 ? null : yield* Effect.tryPromise({ try: () => response.json(), catch: unreachable });
+  return yield* Schema.decodeUnknownEffect(reply)(value);
+});
 
 const transient = (error: unknown) =>
   error instanceof HubError && (error.status === undefined || error.status === 429 || error.status >= 500);

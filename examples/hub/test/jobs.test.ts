@@ -1,20 +1,33 @@
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { Deferred, Effect, Schema } from "effect";
 import { assignment, jobDetail, type Completion, type Heartbeat } from "../src/contract/index.ts";
 import { capture } from "../src/client/git.ts";
-import { HubError, workerConfig, type Client } from "../src/client/config.ts";
+import { request, workerConfig, type Client } from "../src/client/config.ts";
 import { perform } from "../src/client/job.ts";
 import { startWorker } from "../src/client/worker.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
 
 const workerWait = { interval: 20, timeout: 15_000 };
+
+const git = (cwd: string, ...args: Array<string>) => execFileSync("git", args, { cwd, encoding: "utf8" });
+const shell = (path: string) => `'${path.replaceAll("\\", "/")}'`;
+const bearer =
+  (app: ReturnType<typeof createApp>, token: string): Client =>
+  async (path, body) =>
+    app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+const noContent = () => new Response(null, { status: 204 });
 
 const sample: Heartbeat["sample"] = {
   os: "linux",
@@ -39,7 +52,7 @@ const sample: Heartbeat["sample"] = {
   total: 128,
 };
 
-test("a worker runs the selected Git changes, retries delivery and releases the worktree", async (t) => {
+await test("a worker runs the selected Git changes, retries delivery and releases the worktree", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
   const store = openStore(":memory:");
   t.after(async () => {
@@ -47,41 +60,32 @@ test("a worker runs the selected Git changes, retries delivery and releases the 
     await rm(temp, { recursive: true, force: true });
   });
   const app = createApp({ store, html: "" });
-  const workerToken = store.issue("worker", "build");
-  const submitterToken = store.issue("submitter", "tester");
-  const api: Client = async (path, data) => {
-    const token = path === "/api/jobs" ? submitterToken : workerToken;
-    const response = await app.request(path, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    assert.ok(response.ok, `${path} ${response.status}`);
-    return response.status === 204 ? null : response.json();
-  };
-  const submitter = join(temp, "caller");
+  const worker = bearer(app, store.issue("worker", "build"));
+  const submitter = bearer(app, store.issue("submitter", "tester"));
+  const call = <A>(path: string, reply: Schema.Decoder<A>, body: unknown) =>
+    Effect.runPromise(request(path === "/api/jobs" ? submitter : worker, path, reply, body));
+  const caller = join(temp, "caller");
   const repo = join(temp, "worker");
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
-  git(temp, "init", "-q", "--initial-branch=main", submitter);
-  await writeFile(join(submitter, "source.txt"), "committed\n");
-  await writeFile(join(submitter, "legacy.txt"), Buffer.from("café\n", "latin1"));
-  await writeFile(join(submitter, "image.bin"), new Uint8Array([0, 1, 2, 255]));
-  await writeFile(join(submitter, "restored.txt"), "before\n");
-  git(submitter, "add", "source.txt", "legacy.txt", "image.bin", "restored.txt");
-  git(submitter, "-c", "user.name=sample", "-c", "user.email=sample@example.org", "commit", "-qm", "base");
-  git(temp, "clone", "-q", submitter, repo);
+  git(temp, "init", "-q", "--initial-branch=main", caller);
+  await writeFile(join(caller, "source.txt"), "committed\n");
+  await writeFile(join(caller, "legacy.txt"), Buffer.from("café\n", "latin1"));
+  await writeFile(join(caller, "image.bin"), new Uint8Array([0, 1, 2, 255]));
+  await writeFile(join(caller, "restored.txt"), "before\n");
+  git(caller, "add", "source.txt", "legacy.txt", "image.bin", "restored.txt");
+  git(caller, "-c", "user.name=sample", "-c", "user.email=sample@example.org", "commit", "-qm", "base");
+  git(temp, "clone", "-q", caller, repo);
   await writeFile(join(repo, "source.txt"), "worker's edits\n");
-  await writeFile(join(submitter, "source.txt"), "changed\n");
-  await writeFile(join(submitter, "legacy.txt"), Buffer.from("déjà vu\n", "latin1"));
-  await writeFile(join(submitter, "image.bin"), new Uint8Array([0, 220, 18, 245]));
-  git(submitter, "add", "image.bin");
-  await writeFile(join(submitter, "new.txt"), "hello\n");
-  git(submitter, "rm", "-q", "restored.txt");
-  await writeFile(join(submitter, "restored.txt"), "after\n");
-  await writeFile(join(submitter, "private.txt"), "leave behind");
-  const before = git(submitter, "status", "--short");
-  const snapshot = await capture(submitter, ["new.txt", "restored.txt"]);
-  assert.equal(git(submitter, "status", "--short"), before);
+  await writeFile(join(caller, "source.txt"), "changed\n");
+  await writeFile(join(caller, "legacy.txt"), Buffer.from("déjà vu\n", "latin1"));
+  await writeFile(join(caller, "image.bin"), new Uint8Array([0, 220, 18, 245]));
+  git(caller, "add", "image.bin");
+  await writeFile(join(caller, "new.txt"), "hello\n");
+  git(caller, "rm", "-q", "restored.txt");
+  await writeFile(join(caller, "restored.txt"), "after\n");
+  await writeFile(join(caller, "private.txt"), "leave behind");
+  const before = git(caller, "status", "--short");
+  const snapshot = await capture(caller, ["new.txt", "restored.txt"]);
+  assert.equal(git(caller, "status", "--short"), before);
   assert.equal(Buffer.from(snapshot.patch, "base64").toString("latin1").match(/^diff --git a\/restored.txt/gm)?.length, 1);
   const input = { project: "demo", task: "check", ...snapshot };
   const beat = {
@@ -92,7 +96,7 @@ test("a worker runs the selected Git changes, retries delivery and releases the 
     active: [],
     offers: [{ project: "demo", task: "check", head: snapshot.commit, timeout: 10 }],
   };
-  await api("/api/worker/heartbeat", beat);
+  await call("/api/worker/heartbeat", Schema.Unknown, beat);
   const config = workerConfig.parse({
     url: "http://localhost",
     tokenFile: "test",
@@ -122,9 +126,9 @@ test("a worker runs the selected Git changes, retries delivery and releases the 
       },
     },
   });
-  const job = Schema.decodeUnknownSync(jobDetail)(await api("/api/jobs", input));
+  const job = await call("/api/jobs", jobDetail, input);
   assert.equal(job.bytes, Buffer.from(snapshot.patch, "base64").length);
-  const claim = Schema.decodeUnknownSync(assignment)(await api("/api/worker/claim", {}));
+  const claim = await call("/api/worker/claim", assignment, {});
   let liveOutput = false;
   let lostOutputReply = false;
   let finishAttempts = 0;
@@ -132,16 +136,21 @@ test("a worker runs the selected Git changes, retries delivery and releases the 
     perform(
       config,
       async (path, value) => {
-        if (path.endsWith("/finish") && ++finishAttempts === 1) throw new Error("Dropped completion request");
-        const result = await api(path, value);
+        if (path.endsWith("/finish") && ++finishAttempts === 1) {
+          throw new Error("Dropped completion request");
+        }
+        const result = await worker(path, value);
         const status = store.getJob(job.id);
         if (status.state === "publishing" && !lostOutputReply) {
           lostOutputReply = true;
           throw new Error("Dropped output response");
         }
-        if (path.endsWith("/finish") && finishAttempts === 2) throw new Error("Dropped completion response");
-        if (status.state === "running" && status.log.includes("checking") && !status.log.includes("done"))
+        if (path.endsWith("/finish") && finishAttempts === 2) {
+          throw new Error("Dropped completion response");
+        }
+        if (status.state === "running" && status.log.includes("checking") && !status.log.includes("done")) {
           liveOutput = true;
+        }
         return result;
       },
       claim,
@@ -159,14 +168,13 @@ test("a worker runs the selected Git changes, retries delivery and releases the 
   assert.equal(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1);
 });
 
-test("a job's worktree is created without the checkout's Git hooks, which ordinary Git commands still run", async (t) => {
+await test("a job's worktree is created without the checkout's Git hooks, which ordinary Git commands still run", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const repo = join(temp, "repo");
   const hooks = join(temp, "hooks");
   const ran = join(temp, "ran");
   const seen = join(temp, "seen");
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
   git(temp, "init", "-q", "--initial-branch=main", repo);
   git(repo, "-c", "user.name=sample", "-c", "user.email=sample@example.org", "commit", "-qm", "base", "--allow-empty");
   await mkdir(hooks);
@@ -197,9 +205,11 @@ test("a job's worktree is created without the checkout's Git hooks, which ordina
     perform(
       config,
       async (path, value) => {
-        if (path.endsWith("/output")) return { cancel: false };
+        if (path.endsWith("/output")) {
+          return Response.json({ cancel: false });
+        }
         result = value;
-        return null;
+        return noContent();
       },
       {
         id: "018f4e2a-7c1b-4d3e-9a5f-2b6c8d0e1f3a",
@@ -221,7 +231,7 @@ test("a job's worktree is created without the checkout's Git hooks, which ordina
   await t.waitFor(() => assert.ok(existsSync(join(repo, "late"))), workerWait);
 });
 
-test("a job cancelled while Git prepares its worktree ends Git and its filter, then leaves no worktree and no scratch folder", { timeout: 30_000 }, async (t) => {
+await test("a job cancelled while Git prepares its worktree ends Git and its filter, then leaves no worktree and no scratch folder", { timeout: 30_000 }, async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
   const scratch = join(temp, "scratch");
   const repo = join(temp, "repo");
@@ -232,13 +242,14 @@ test("a job cancelled while Git prepares its worktree ends Git and its filter, t
   const environment = names.map((name) => process.env[name]);
   t.after(async () => {
     names.forEach((name, i) => {
-      if (environment[i] === undefined) delete process.env[name];
-      else process.env[name] = environment[i];
+      if (environment[i] === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = environment[i];
+      }
     });
     await rm(temp, { recursive: true, force: true });
   });
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
-  const shell = (path: string) => `'${path.replaceAll("\\", "/")}'`;
   git(temp, "init", "-q", "--initial-branch=main", repo);
   await writeFile(join(repo, ".gitattributes"), "source.txt filter=slow\n");
   await writeFile(join(repo, "source.txt"), "committed\n");
@@ -260,7 +271,9 @@ cat
 `,
   );
   git(repo, "config", "filter.slow.smudge", `sh ${shell(smudge)}`);
-  for (const name of names) process.env[name] = scratch;
+  for (const name of names) {
+    process.env[name] = scratch;
+  }
   const config = workerConfig.parse({
     url: "http://localhost",
     tokenFile: "token",
@@ -272,9 +285,11 @@ cat
     perform(
       config,
       async (path, value) => {
-        if (path.endsWith("/output")) return { cancel: false };
+        if (path.endsWith("/output")) {
+          return Response.json({ cancel: false });
+        }
         result = value;
-        return null;
+        return noContent();
       },
       {
         id: "018f4e2a-7c1b-4d3e-9a5f-2b6c8d0e1f3a",
@@ -302,7 +317,7 @@ cat
   assert.deepEqual(await readdir(scratch), []);
 });
 
-test("workers share work by revision, spare slots and load, while pinned jobs wait for their target", (t) => {
+await test("workers share work by revision, spare slots and load, while pinned jobs wait for their target", (t) => {
   const store = openStore(":memory:");
   t.after(() => store.db.close());
   const commit = "a".repeat(40);
@@ -337,7 +352,7 @@ test("workers share work by revision, spare slots and load, while pinned jobs wa
   assert.equal(store.claim("a")?.id, pinned.id);
 });
 
-test("reservations, limited slots, cancellation and expired leases control job assignment", (t) => {
+await test("reservations, limited slots, cancellation and expired leases control job assignment", (t) => {
   let now = Date.now();
   const store = openStore(":memory:", () => now);
   t.after(() => store.db.close());
@@ -372,7 +387,7 @@ test("reservations, limited slots, cancellation and expired leases control job a
   assert.throws(() => store.finish("runner", second.id, { state: "succeeded", exitCode: 0, error: null }));
 });
 
-test("a worker config that offers more jobs than a heartbeat carries is rejected", () => {
+await test("a worker config that offers more jobs than a heartbeat carries is rejected", () => {
   const jobs = Object.fromEntries(Array.from({ length: 257 }, (_, i) => [`job-${i}`, { command: ["true"] }]));
   const config = { url: "http://localhost", tokenFile: "token", projects: { demo: { repo: ".", jobs } } };
   assert.throws(() => workerConfig.parse(config), /at most 256 jobs/);
@@ -380,7 +395,7 @@ test("a worker config that offers more jobs than a heartbeat carries is rejected
   assert.equal(Object.keys(workerConfig.parse(config).projects.demo.jobs).length, 256);
 });
 
-test("a job whose final log cannot be delivered is still finished, with a note", async () => {
+await test("a job whose final log cannot be delivered is still finished, with a note", async () => {
   const config = workerConfig.parse({ url: "http://localhost", tokenFile: "token" });
   const id = "018f4e2a-7c1b-4d3e-9a5f-2b6c8d0e1f3a";
   let result: unknown;
@@ -388,9 +403,11 @@ test("a job whose final log cannot be delivered is still finished, with a note",
     perform(
       config,
       async (path, value) => {
-        if (path.endsWith("/output")) throw new HubError({ message: "Payload rejected", status: 413 });
+        if (path.endsWith("/output")) {
+          return Response.json({ error: "Payload rejected" }, { status: 413 });
+        }
         result = value;
-        return null;
+        return noContent();
       },
       { id, project: "demo", task: "check", commit: "a".repeat(40), patch: "" },
       Deferred.makeUnsafe(),
@@ -403,34 +420,33 @@ test("a job whose final log cannot be delivered is still finished, with a note",
   } satisfies Completion);
 });
 
-test("a worker that loses the reply to a claim runs the job once, or not at all if it was cancelled meanwhile", { timeout: 60_000 }, async (t) => {
+await test("a worker that loses the reply to a claim runs the job once, or not at all if it was cancelled meanwhile", { timeout: 60_000 }, async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
   const store = openStore(":memory:");
   const app = createApp({ store, html: "" });
-  const token = store.issue("worker", "build");
+  const worker = bearer(app, store.issue("worker", "build"));
   const repo = join(temp, "repo");
   const runs = join(temp, "runs");
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
   git(temp, "init", "-q", "--initial-branch=main", repo);
   git(repo, "-c", "user.name=sample", "-c", "user.email=sample@example.org", "commit", "-qm", "base", "--allow-empty");
-  const claims: unknown[] = [];
+  const claims: Array<unknown> = [];
   let doomed = "";
   const api: Client = async (path, data) => {
-    const response = await app.request(path, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    assert.ok(response.ok, `${path} ${response.status}`);
-    const reply: unknown = response.status === 204 ? null : await response.json();
-    if (path === "/api/worker/claim" && reply) {
-      if (claims.push(data) <= 3) throw new Error("Dropped claim response");
+    const response = await worker(path, data);
+    if (path !== "/api/worker/claim") {
+      return response;
+    }
+    const reply: unknown = await response.json();
+    if (reply) {
+      if (claims.push(data) <= 3) {
+        throw new Error("Dropped claim response");
+      }
       if (Schema.decodeUnknownSync(assignment)(reply).id === doomed) {
         store.cancel(doomed);
         throw new Error("Dropped claim response");
       }
     }
-    return reply;
+    return Response.json(reply);
   };
   const command = [process.execPath, "-e", `require("node:fs").appendFileSync(${JSON.stringify(runs)}, "run\\n")`];
   const stop = startWorker(
@@ -467,4 +483,14 @@ test("a worker that loses the reply to a claim runs the job once, or not at all 
   assert.equal(store.getJob(after.id).state, "succeeded");
   assert.equal(await readFile(runs, "utf8"), "run\nrun\n");
   assert.equal(new Set(claims.map((claim) => JSON.stringify(claim))).size, 3);
+});
+
+await test("the CLI reports a broken worker config as one JSON error", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const config = join(temp, "worker.json");
+  await writeFile(config, "{}");
+  const cli = fileURLToPath(new URL("../src/client/main.ts", import.meta.url));
+  const run = spawnSync(process.execPath, [cli, "--config", config, "--json", "worker"], { encoding: "utf8" });
+  assert.deepEqual([run.status, run.stderr, JSON.parse(run.stdout)], [1, "", { error: 'Missing key\n  at ["url"]' }]);
 });

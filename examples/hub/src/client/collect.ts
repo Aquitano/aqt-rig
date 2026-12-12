@@ -60,7 +60,9 @@ export async function fileHash(path: string) {
     const bytes = await readFile(path);
     return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return null;
+    }
     throw error;
   }
 }
@@ -70,14 +72,20 @@ export async function observe(agents: WorkerConfig["agents"]): Promise<Inventory
   for (const [agent, config] of Object.entries(agents)) {
     const folder = config.skills;
     const entries = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
+      if (error.code === "ENOENT") {
+        return [];
+      }
       throw error;
     });
     const skills = [];
     for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) {
+        continue;
+      }
       const hash = await fileHash(join(folder, entry.name, "SKILL.md"));
-      if (hash) skills.push({ name: entry.name, hash });
+      if (hash) {
+        skills.push({ name: entry.name, hash });
+      }
     }
     result.push({ agent, instructions: await fileHash(config.instructions), skills });
   }

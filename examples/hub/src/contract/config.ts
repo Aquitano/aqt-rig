@@ -23,3 +23,11 @@ export const catalog = record({
   changes: list(record({ ...changeFields, applied: machines, checkedOut: machines, unknown: machines })),
 });
 export type Catalog = typeof catalog.Type;
+
+export const maxText = 256 * 1024;
+export const edit = record({
+  base: commit,
+  path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maxText)),
+});
+export type Edit = typeof edit.Type;

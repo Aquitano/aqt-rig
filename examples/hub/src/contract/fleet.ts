@@ -17,18 +17,14 @@ export const events = Schema.Literals(["init", "sync", "apply", "upgrade"]);
 export const reportSource = Schema.Literals(["scheduled", "manual"]);
 const verdict = Schema.Literals(["ok", "attention", "failing"]);
 
-const failed = Schema.Struct({
-  schema_version: Schema.Number,
-  machine: Schema.Struct({ id: Schema.String, aqt_rig_version: Schema.String }),
-  error: Schema.String,
-});
+const machine = { id: Schema.String, aqt_rig_version: Schema.String };
+const failed = Schema.Struct({ schema_version: Schema.Number, machine: Schema.Struct(machine), error: Schema.String });
 const rows = <const Fields extends Schema.Struct.Fields>(fields: Fields) =>
   Schema.NullOr(Schema.Array(Schema.Struct(fields)));
 const displayed = Schema.Struct({
   schema_version: Schema.Number,
   machine: Schema.Struct({
-    id: Schema.String,
-    aqt_rig_version: Schema.String,
+    ...machine,
     profile: Schema.String,
     os: Schema.String,
     aqt_rig_pin: Schema.String,
@@ -64,7 +60,8 @@ const displayed = Schema.Struct({
 });
 const readable = Schema.is(Schema.Union([displayed, failed]));
 
-// The server validates a report against docs/report.schema.json before storing it. This only proves the fields the dashboard reads, so a bad response fails at the decoder instead of in a view.
+// The server validates a report against docs/report.schema.json before storing it. This only proves the fields the
+// dashboard reads, so a bad response fails at the decoder instead of in a view.
 export const report = Schema.declare<Report>((value): value is Report => readable(value), {
   expected: "a rig report",
 });
@@ -82,6 +79,14 @@ export type ReportEvent = typeof reportEvent.Type;
 const digit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }));
 export const badge = record({ icon: digit, color: digit });
 export type BadgeChoice = typeof badge.Type;
+
+const clientFields = { id: machineId, kind: Schema.Literals(["worker", "submitter"]) };
+export const clientRef = record(clientFields);
+export type ClientRef = typeof clientRef.Type;
+export const registration = record({ ...clientFields, badge: Schema.optional(badge) });
+export type Registration = typeof registration.Type;
+export const reservation = record({ id: machineId, reserved: Schema.Boolean });
+export const badgeChange = record({ id: machineId, badge: Schema.NullOr(badge) });
 
 const host = record({
   id: machineId,

@@ -12,9 +12,12 @@ export const ownTree = { detached: !windows, windowsHide: true } as const;
  */
 export function signalTree(child: ChildProcess, signal: "SIGTERM" | "SIGKILL") {
   const { pid } = child;
-  if (pid === undefined) return;
-  if (windows) execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
-  else {
+  if (pid === undefined) {
+    return;
+  }
+  if (windows) {
+    execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
+  } else {
     try {
       process.kill(-pid, signal);
     } catch {

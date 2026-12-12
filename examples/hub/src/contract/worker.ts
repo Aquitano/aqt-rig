@@ -39,7 +39,7 @@ export const offer = record({
   project: name,
   task: name,
   head: commit,
-  timeout: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86400 })),
+  timeout: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400 })),
   fetch: Schema.optional(Schema.Boolean),
 });
 export const heartbeat = record({
@@ -58,7 +58,8 @@ export type Heartbeat = typeof heartbeat.Type;
 export const workerReply = record({ cancel: list(uuid), reserved: Schema.Boolean });
 
 export function held(info: Heartbeat) {
-  if (info.sample.free < info.reserve) return "Below disk reserve";
-  if (!info.onBattery && info.sample.battery === true) return "Reserved on battery";
-  return null;
+  if (info.sample.free < info.reserve) {
+    return "Below disk reserve";
+  }
+  return !info.onBattery && info.sample.battery === true ? "Reserved on battery" : null;
 }

@@ -17,7 +17,7 @@ export type Assignment = typeof assignment.Type;
 
 export const completion = record({
   state: Schema.Literals(["succeeded", "failed", "cancelled", "timed-out"]),
-  exitCode: Schema.Int.check(Schema.isBetween({ minimum: -2147483648, maximum: 4294967295 })),
+  exitCode: Schema.Int.check(Schema.isBetween({ minimum: -2_147_483_648, maximum: 4_294_967_295 })),
   error: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4096))),
 }).check(
   Schema.makeFilter(
@@ -55,3 +55,11 @@ export const jobDetail = record({ ...jobFields, log: Schema.String });
 export type JobDetail = typeof jobDetail.Type;
 export const jobPage = record({ jobs: list(job), nextCursor: Schema.NullOr(Schema.String) });
 export type JobPage = typeof jobPage.Type;
+
+export const jobSections = ["All", "Running", "Queued", "Publishing", "Finished"] as const;
+export const jobQuery = record({
+  section: Schema.Literals(jobSections).pipe(Schema.withDecodingDefault(Effect.succeed("All" as const))),
+  project: Schema.optional(name),
+  cursor: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,16}-\d{1,16}$/))),
+});
+export type JobQuery = typeof jobQuery.Type;

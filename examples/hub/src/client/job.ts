@@ -9,10 +9,14 @@ import { ownTree, signalTree } from "./process.ts";
 
 class ProcessError extends Schema.TaggedError<ProcessError>()("Job.ProcessFailed", { message: Schema.String }) {}
 
-function queued(command: readonly string[]) {
-  if (command[0] === "q") return command;
+function queued(command: ReadonlyArray<string>) {
+  if (command[0] === "q") {
+    return command;
+  }
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
+    if (!dir) {
+      continue;
+    }
     const q = join(dir, process.platform === "win32" ? "q.exe" : "q");
     try {
       accessSync(q, constants.X_OK);
@@ -28,7 +32,7 @@ const allowed =
   /^(PATH|HOME|USER|LANG|SHELL|TMP|TEMP|TMPDIR|USERPROFILE|APPDATA|LOCALAPPDATA|SYSTEMROOT|COMSPEC|PATHEXT|PROGRAMFILES|WINDIR|HOMEDRIVE|HOMEPATH)$/i;
 
 /** Interrupting this effect kills the whole process tree and waits until it is gone. */
-const execute = (cwd: string, command: readonly string[], log: (data: string) => void) =>
+const execute = (cwd: string, command: ReadonlyArray<string>, log: (data: string) => void) =>
   Effect.callback<number, ProcessError>((resume) => {
     const [bin, ...args] = queued(command);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key)));
@@ -41,21 +45,23 @@ const execute = (cwd: string, command: readonly string[], log: (data: string) =>
         stdio: ["ignore", "pipe", "pipe"],
         ...ownTree,
       });
-    } catch (cause) {
-      return failed(cause);
+    } catch (error) {
+      return failed(error);
     }
     child.stdout.setEncoding("utf8").on("data", log);
     child.stderr.setEncoding("utf8").on("data", log);
     child.once("error", failed);
     child.once("close", (code) => resume(Effect.succeed(code ?? -1)));
     return Effect.callback<void>((gone) => {
-      if (child.pid === undefined) return gone(Effect.void);
+      if (child.pid === undefined) {
+        return gone(Effect.void);
+      }
       child.once("close", () => gone(Effect.void));
       signalTree(child, "SIGKILL");
     });
   });
 
-const reply = Schema.decodeUnknownEffect(Schema.Struct({ cancel: Schema.Boolean }));
+const outputReply = Schema.Struct({ cancel: Schema.Boolean });
 
 /** The log of one job: what the command wrote, cut into numbered parts the hub accepts more than once. */
 function output(api: Client, path: string, cancel: Deferred.Deferred<void>) {
@@ -64,17 +70,19 @@ function output(api: Client, path: string, cancel: Deferred.Deferred<void>) {
   let sequence = 1;
   const send = (publishing: boolean) =>
     Effect.gen(function* () {
-      if (!part && !pending && !publishing) return;
+      if (!part && !pending && !publishing) {
+        return;
+      }
       if (!part) {
         part = pending.slice(0, 60_000);
         pending = pending.slice(part.length);
       }
-      const { cancel: stop } = yield* request(api, path, { log: part, publishing, sequence }).pipe(
-        Effect.flatMap(reply),
-      );
+      const { cancel: stop } = yield* request(api, path, outputReply, { log: part, publishing, sequence });
       part = "";
       sequence++;
-      if (stop) Deferred.doneUnsafe(cancel, Effect.void);
+      if (stop) {
+        Deferred.doneUnsafe(cancel, Effect.void);
+      }
     }).pipe(Effect.uninterruptible);
   return {
     write(data: string) {
@@ -133,6 +141,7 @@ export const perform = (config: WorkerConfig, api: Client, job: Assignment, canc
     yield* request(
       api,
       `${path}/finish`,
+      Schema.Unknown,
       complete ? result : { ...result, error: [result.error, note].filter(Boolean).join("\n").slice(-4096) },
     ).pipe(Effect.retry(redeliver(4)));
   });

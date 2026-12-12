@@ -43,40 +43,58 @@ const reading: Heartbeat["sample"] = {
   free: 10,
   total: 100,
 };
+type Json = null | boolean | number | string | Array<Json> | { [key: string]: Json };
 type Node = {
   $ref?: string;
-  anyOf?: Node[];
-  const?: unknown;
-  enum?: unknown[];
-  type?: string | string[];
+  anyOf?: Array<Node>;
+  const?: Json;
+  enum?: Array<Json>;
+  type?: string | Array<string>;
   format?: string;
   properties?: Record<string, Node>;
-  required?: string[];
+  required?: Array<string>;
   items?: Node;
 };
 const definitions: Record<string, Node> = schema.$defs;
 
 /** A report built from the Go schema: the fewest keys with every list null, or every key with one row per list. */
-function built(node: Node, full: boolean): unknown {
-  if (node.$ref) return built(definitions[node.$ref.replace("#/$defs/", "")], full);
-  if (node.anyOf) return built(node.anyOf[full ? 0 : node.anyOf.length - 1], full);
-  if ("const" in node) return node.const;
-  if (node.enum) return node.enum[0];
-  const types = [node.type].flat();
-  if (!full && types.includes("null")) return null;
-  if (types[0] === "object") {
-    const keys = Object.keys(node.properties ?? {}).filter((key) => full || node.required?.includes(key));
-    return Object.fromEntries(keys.map((key) => [key, built(node.properties?.[key] ?? {}, full)]));
+function built(node: Node, full: boolean): Json {
+  if (node.$ref) {
+    return built(definitions[node.$ref.replace("#/$defs/", "")], full);
   }
-  if (types[0] === "array") return full && node.items ? [built(node.items, full)] : [];
-  if (types[0] === "string") return node.format === "date-time" ? "2026-12-12T08:00:00Z" : "text";
-  return types[0] === "boolean" ? true : 1;
+  if (node.anyOf) {
+    return built(node.anyOf[full ? 0 : node.anyOf.length - 1], full);
+  }
+  if (node.const !== undefined) {
+    return node.const;
+  }
+  if (node.enum) {
+    return node.enum[0];
+  }
+  const types = [node.type].flat();
+  if (!full && types.includes("null")) {
+    return null;
+  }
+  switch (types[0]) {
+    case "object": {
+      const keys = Object.keys(node.properties ?? {}).filter((key) => full || node.required?.includes(key));
+      return Object.fromEntries(keys.map((key) => [key, built(node.properties?.[key] ?? {}, full)]));
+    }
+    case "array":
+      return full && node.items ? [built(node.items, full)] : [];
+    case "string":
+      return node.format === "date-time" ? "2026-12-12T08:00:00Z" : "text";
+    case "boolean":
+      return true;
+    default:
+      return 1;
+  }
 }
 
 const accepts = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
   Schema.decodeUnknownResult(schema)(value)._tag === "Success";
 
-test("a submission defaults its patch, rejects unknown fields and takes a 4 MiB patch", () => {
+await test("a submission defaults its patch, rejects unknown fields and takes a 4 MiB patch", () => {
   const decode = Schema.decodeUnknownSync(submission);
   assert.deepEqual(decode(request), { ...request, patch: "" });
   assert.equal(decode({ ...request, pin: ".devbox" }).pin, ".devbox");
@@ -88,7 +106,7 @@ test("a submission defaults its patch, rejects unknown fields and takes a 4 MiB 
   assert.equal(accepts(submission, { ...request, patch: `${largest}AAAA` }), false);
 });
 
-test("cross-field checks hold", () => {
+await test("cross-field checks hold", () => {
   assert.equal(accepts(completion, { state: "succeeded", exitCode: 0, error: null }), true);
   assert.equal(accepts(completion, { state: "succeeded", exitCode: 1, error: null }), false);
   assert.equal(accepts(completion, { state: "failed", exitCode: 0, error: null }), false);
@@ -99,7 +117,7 @@ test("cross-field checks hold", () => {
   assert.equal(accepts(timelineQuery, { id, cursor: "tool:1", expectedVersion: "0".repeat(32) }), true);
 });
 
-test("ids and badges keep their ranges", () => {
+await test("ids and badges keep their ranges", () => {
   assert.equal(accepts(machineId, ".devbox"), true);
   assert.equal(accepts(machineId, "a".repeat(65)), false);
   assert.equal(accepts(machineId, "dev box"), false);
@@ -108,7 +126,7 @@ test("ids and badges keep their ranges", () => {
   assert.equal(accepts(badge, { icon: 1.5, color: 0 }), false);
 });
 
-test("a job decodes from a database row and drops fields outside the contract", () => {
+await test("a job decodes from a database row and drops fields outside the contract", () => {
   const row = Object.assign(Object.create(null), {
     ...request,
     id,
@@ -139,7 +157,7 @@ test("a job decodes from a database row and drops fields outside the contract", 
   assert.deepEqual(Schema.decodeUnknownSync(sessions)({ items: [{ ...item, prompt: "private" }] }).items, [item]);
 });
 
-test("the fleet response checks the report fields the dashboard reads", () => {
+await test("the fleet response checks the report fields the dashboard reads", () => {
   const host = {
     id: ".devbox",
     reserved: false,
@@ -180,6 +198,7 @@ test("the fleet response checks the report fields the dashboard reads", () => {
     { extensions: { failed: [{ name: "audit" }] } },
     { upgrade: { state: "ok", managers: "none" } },
     { skills: { agents: [{ name: "~/.claude/skills", linked: 1, blocked: false, not_linked: {} }] } },
-  ])
+  ]) {
     assert.equal(shown(Object.assign({}, built(schema.oneOf[0], true), unreadable)), false, JSON.stringify(unreadable));
+  }
 });

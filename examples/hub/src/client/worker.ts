@@ -12,7 +12,6 @@ const probe = <A>(read: () => Promise<A>) =>
   Effect.tryPromise({ try: read, catch: (cause) => new ProbeError({ message: errorText(cause) }) });
 
 const decodeHeartbeat = Schema.decodeUnknownEffect(heartbeat);
-const decodeReply = Schema.decodeUnknownEffect(workerReply);
 const decodeClaim = Schema.decodeUnknownEffect(Schema.NullOr(assignment));
 
 const report = (label: string) => (cause: Cause.Cause<{ readonly message: string }>) =>
@@ -29,10 +28,14 @@ function worker(config: WorkerConfig, api: Client, interval: number) {
 
   const cancel = (id: string) => {
     const job = active.get(id);
-    if (job) Deferred.doneUnsafe(job.cancel, Effect.void);
+    if (job) {
+      Deferred.doneUnsafe(job.cancel, Effect.void);
+    }
   };
   const cancelAll = () => {
-    for (const id of active.keys()) cancel(id);
+    for (const id of active.keys()) {
+      cancel(id);
+    }
   };
 
   const scan = Effect.gen(function* () {
@@ -41,7 +44,9 @@ function worker(config: WorkerConfig, api: Client, interval: number) {
       const revision = yield* probe(() => head(repo)).pipe(
         Effect.catch((error) => Console.error(`${project} not offered: ${error.message}`).pipe(Effect.as(null))),
       );
-      if (!revision) continue;
+      if (!revision) {
+        continue;
+      }
       for (const [task, { timeout }] of Object.entries(jobs)) {
         offers.push({ project, task, timeout, head: revision, fetch });
       }
@@ -65,9 +70,13 @@ function worker(config: WorkerConfig, api: Client, interval: number) {
 
   const start = (job: Assignment) =>
     Effect.gen(function* () {
-      if (started.has(job.id)) return yield* Console.error(`Job ${job.id}: assigned twice, not run again`);
+      if (started.has(job.id)) {
+        return yield* Console.error(`Job ${job.id}: assigned twice, not run again`);
+      }
       started.add(job.id);
-      if (started.size > 1024) started.delete(started.values().next().value ?? job.id);
+      if (started.size > 1024) {
+        started.delete(started.values().next().value ?? job.id);
+      }
       const stop = Deferred.makeUnsafe<void>();
       const fiber = yield* perform(config, api, job, stop).pipe(
         Effect.catchCause(report(`Job ${job.id}`)),
@@ -82,11 +91,15 @@ function worker(config: WorkerConfig, api: Client, interval: number) {
   // always, or an empty reply would repeat for good. Shutdown waits for the reply for the same reason.
   const claim = Effect.gen(function* () {
     unsettled = true;
-    const reply = yield* request(api, "/api/worker/claim", { requestId }).pipe(Effect.retry(redeliver(2)));
+    const reply = yield* request(api, "/api/worker/claim", Schema.Unknown, { requestId }).pipe(
+      Effect.retry(redeliver(2)),
+    );
     unsettled = false;
     requestId = randomUUID();
     const job = yield* decodeClaim(reply);
-    if (!job) return false;
+    if (!job) {
+      return false;
+    }
     yield* start(job);
     return true;
   }).pipe(Effect.uninterruptible);
@@ -102,7 +115,7 @@ function worker(config: WorkerConfig, api: Client, interval: number) {
       ...(config.turnstashId && { turnstashId: config.turnstashId }),
       active: [...active.keys()],
     });
-    const reply = yield* request(api, "/api/worker/heartbeat", info).pipe(Effect.flatMap(decodeReply));
+    const reply = yield* request(api, "/api/worker/heartbeat", workerReply, info);
     lastSuccess = yield* Clock.currentTimeMillis;
     if (fresh) {
       lastScan = lastSuccess;
@@ -110,12 +123,16 @@ function worker(config: WorkerConfig, api: Client, interval: number) {
     }
     reply.cancel.forEach(cancel);
     while ((unsettled || (!reply.reserved && info.offers.length > 0)) && active.size < config.slots) {
-      if (!(yield* claim)) break;
+      if (!(yield* claim)) {
+        break;
+      }
     }
   });
 
   const watchdog = Effect.gen(function* () {
-    if ((yield* Clock.currentTimeMillis) - lastSuccess > 70_000) cancelAll();
+    if ((yield* Clock.currentTimeMillis) - lastSuccess > 70_000) {
+      cancelAll();
+    }
   });
 
   return Effect.gen(function* () {

@@ -16,9 +16,9 @@ export const strict = <S extends Schema.Struct<Schema.Struct.Fields>>(schema: S)
     .pipe(Schema.decodeTo(schema, SchemaTransformation.passthrough({ strict: false })));
 
 export const name = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/));
-// Rig's own rule for a machine ID (internal/config/machines.go). The hyphen is escaped so the source is also a valid
-// HTML pattern attribute, which the browser compiles with the v flag.
-export const machineIdPattern = /^[A-Za-z0-9._\-]{1,64}$/;
+// Rig's own rule for a machine ID (internal/config/machines.go). The hyphen stays outside the class so the source is
+// also a valid HTML pattern attribute, which the browser compiles with the v flag.
+export const machineIdPattern = /^(?:[A-Za-z0-9._]|-){1,64}$/;
 export const machineId = Schema.String.check(Schema.isPattern(machineIdPattern));
 export const commit = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 export const uuid = Schema.String.check(Schema.isUUID());
