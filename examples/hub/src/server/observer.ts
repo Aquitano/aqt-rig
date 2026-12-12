@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { Schema } from "effect";
-import { minute, uuid, type Traffic } from "../contract/index.ts";
+import { minute, uuid, type Call, type Traffic } from "../contract/index.ts";
 import { count, strict } from "../contract/core.ts";
 import { traffic } from "../domain/traffic.ts";
 
@@ -27,65 +27,95 @@ const observation = strict(
 export const batch = strict(
   Schema.Struct({ records: Schema.Array(observation).check(Schema.isMaxLength(64)), dropped: count }),
 );
-export type Observation = typeof observation.Type;
+type Observation = typeof observation.Type;
 
+const shown = 20_000;
 const isUuid = Schema.is(uuid);
 export function sessionKey(provider: string, key?: string) {
-  if ((provider === "codex" || provider === "claude") && key && isUuid(key))
+  if ((provider === "codex" || provider === "claude") && key && isUuid(key)) {
     return createHash("sha256").update(`${provider}:${key.toLowerCase()}`).digest("hex");
+  }
 }
 
 export function observer(db: DatabaseSync, tokenFile: string, clock = Date.now) {
   const token = Buffer.from(readFileSync(tokenFile, "utf8").trim());
-  if (!token.length) throw new Error("The router observer token file is empty");
+  if (!token.length) {
+    throw new Error("The router observer token file is empty");
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS observations (
     id TEXT PRIMARY KEY, received INTEGER NOT NULL, payload TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS observations_time ON observations(received);`);
   const recent = db.prepare(
-    "SELECT received, payload FROM observations WHERE received>=? ORDER BY received DESC, rowid DESC LIMIT 20001",
+    `SELECT received, payload FROM observations WHERE received>=? ORDER BY received DESC, rowid DESC LIMIT ${shown + 1}`,
   );
   const insert = db.prepare("INSERT OR IGNORE INTO observations VALUES(?,?,?)");
   const trim = db.prepare("DELETE FROM observations WHERE received<?");
   let seen: number | null = null;
   let dropped = 0;
   let links = new Map<string, string>();
-  let cache: { from: number; data: Traffic } | undefined;
+  // The public calls of one window, newest first, and their traffic. A batch adds the rows it inserted, so a snapshot reads the table once a minute.
+  let held: { from: number; newest: number; limited: boolean; calls: Array<Call>; traffic?: Traffic } | undefined;
+  const project = (at: number, { session, ...call }: Omit<Observation, "id">): Call => ({
+    ...call,
+    at,
+    sessionId: session ? links.get(session) : undefined,
+  });
 
   function accept(value: typeof batch.Type) {
     const now = clock();
+    const added: Array<Call> = [];
     if (value.records.length) {
       db.exec("BEGIN");
       try {
-        for (const { id, ...record } of value.records) insert.run(id, now, JSON.stringify(record));
+        for (const { id, ...record } of value.records) {
+          if (insert.run(id, now, JSON.stringify(record)).changes) {
+            added.unshift(project(now, record));
+          }
+        }
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
       }
     }
+    if (added.length && held && now >= held.newest) {
+      held.calls.unshift(...added);
+      held.limited ||= held.calls.length > shown;
+      held.calls.length = Math.min(held.calls.length, shown);
+      held.newest = now;
+      held.traffic = undefined;
+    } else if (added.length) {
+      // The clock went back, so the new rows do not sort first.
+      held = undefined;
+    }
     seen = now;
     dropped = value.dropped;
-    cache = undefined;
   }
 
   function expire() {
-    trim.run(clock() - 60 * minute);
+    const before = clock() - 60 * minute;
+    trim.run(before);
+    if (held && before > held.from) {
+      held = undefined;
+    }
   }
   expire();
-  function snapshot() {
+  function snapshot(): Traffic {
     const now = clock();
     const from = now - (now % minute) - 59 * minute;
-    if (cache?.from === from) return cache.data;
-    const rows = recent.all(from);
-    // Rows hold only records that passed the batch schema, and this runs over up to 20000 of them, so they are not decoded again.
-    const calls = rows.slice(0, 20000).map(({ received, payload }) => {
-      const { session, ...record }: Omit<Observation, "id"> = JSON.parse(String(payload));
-      return { ...record, at: Number(received), sessionId: session ? links.get(session) : undefined };
-    });
-    const data = traffic(calls, seen, dropped, rows.length > 20000);
-    cache = { from, data };
-    return data;
+    if (held?.from !== from) {
+      const rows = recent.all(from);
+      held = {
+        from,
+        newest: rows.length ? Number(rows[0].received) : from,
+        limited: rows.length > shown,
+        // Rows hold only records that passed the batch schema, and a window has thousands of them, so they are not decoded again.
+        calls: rows.slice(0, shown).map((row) => project(Number(row.received), JSON.parse(String(row.payload)))),
+      };
+    }
+    held.traffic ??= traffic(held.calls, seen, dropped, held.limited);
+    return { ...held.traffic, seen, dropped };
   }
 
   return {
@@ -94,8 +124,10 @@ export function observer(db: DatabaseSync, tokenFile: string, clock = Date.now) 
       return input.length === token.length && timingSafeEqual(token, input);
     },
     link(sessions: Map<string, string>) {
-      links = sessions;
-      cache = undefined;
+      if (sessions.size !== links.size || [...sessions].some(([digest, id]) => links.get(digest) !== id)) {
+        links = sessions;
+        held = undefined;
+      }
     },
     accept,
     expire,

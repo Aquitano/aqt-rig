@@ -6,7 +6,6 @@ import { createApp } from "./http.ts";
 import {
   assets,
   attempt,
-  attemptPromise,
   environment,
   Environment,
   every,
@@ -14,6 +13,7 @@ import {
   HubStore,
   listen,
   runMain,
+  StartupError,
 } from "./runtime.ts";
 import { settings, sources } from "./sources.ts";
 
@@ -21,10 +21,13 @@ const hub = Effect.gen(function* () {
   const { port, settingsFile, proxySecret } = yield* Environment;
   const store = yield* HubStore;
   const options = yield* Option.match(settingsFile, {
-    onNone: () => Effect.succeed({}),
-    onSome: (file) => attempt("Read HUB_SETTINGS", (): unknown => JSON.parse(readFileSync(file, "utf8"))),
-  }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(settings)));
-  const config = options.github && github(store, options.github);
+    onNone: () => Effect.succeed("{}"),
+    onSome: (file) => attempt("Read HUB_SETTINGS", () => readFileSync(file, "utf8")),
+  }).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(settings))),
+    Effect.mapError((error) => new StartupError({ message: `HUB_SETTINGS: ${error.message}` })),
+  );
+  const config = options.github && (yield* github(store, options.github));
   const { feeds, refresh, refreshCatalog, measurements, loadTimeline } = sources(store, options);
   const { html, cli } = yield* assets;
   const app = createApp({
@@ -45,16 +48,14 @@ const hub = Effect.gen(function* () {
   );
   yield* Effect.forkScoped(
     Effect.gen(function* () {
-      yield* attemptPromise("Refresh the feeds", refresh);
+      yield* refresh;
       // Compose starts the hub before the gateway sharing its network.
-      if (options.router?.observerTokenFile && feeds.router?.error)
-        yield* attemptPromise("Refresh the router catalog", refreshCatalog).pipe(Effect.delay(1500));
-    }).pipe(
-      Effect.tapError((error) => Effect.logError(error.message)),
-      Effect.ignore,
-    ),
+      if (options.router?.observerTokenFile && feeds.router?.error) {
+        yield* Effect.delay(refreshCatalog, 1500);
+      }
+    }).pipe(Effect.catchCause((cause) => Effect.logError(cause))),
   );
-  yield* every(30_000, "Refresh the feeds", refresh);
+  yield* every(30_000, refresh);
 });
 
 runMain(Layer.launch(Layer.effectDiscard(hub).pipe(Layer.provide(fileStore), Layer.provide(environment))));

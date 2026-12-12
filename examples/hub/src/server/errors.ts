@@ -8,8 +8,20 @@ export class NotFound extends Schema.TaggedError<NotFound>()("Hub.NotFound", fie
 export class Conflict extends Schema.TaggedError<Conflict>()("Hub.Conflict", fields) {}
 export class TooLarge extends Schema.TaggedError<TooLarge>()("Hub.TooLarge", fields) {}
 export class Unprocessable extends Schema.TaggedError<Unprocessable>()("Hub.Unprocessable", fields) {}
+export class Misconfigured extends Schema.TaggedError<Misconfigured>()("Hub.Misconfigured", fields) {}
+export class Upstream extends Schema.TaggedError<Upstream>()("Hub.Upstream", fields) {}
 
-const failure = Schema.Union([Invalid, Unauthorized, Forbidden, NotFound, Conflict, TooLarge, Unprocessable]);
+const failure = Schema.Union([
+  Invalid,
+  Unauthorized,
+  Forbidden,
+  NotFound,
+  Conflict,
+  TooLarge,
+  Unprocessable,
+  Misconfigured,
+  Upstream,
+]);
 export type RouteFailure = typeof failure.Type;
 export const isRouteFailure = Schema.is(failure);
 
@@ -21,4 +33,6 @@ export const status = {
   "Hub.Conflict": 409,
   "Hub.TooLarge": 413,
   "Hub.Unprocessable": 422,
+  "Hub.Misconfigured": 500,
+  "Hub.Upstream": 502,
 } as const satisfies Record<RouteFailure["_tag"], number>;

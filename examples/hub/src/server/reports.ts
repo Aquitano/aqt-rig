@@ -13,7 +13,9 @@ export function describe(
   source: ReportEvent["source"],
   at: number,
 ): ReportEvent {
-  if (!("health" in report)) return { at, event, source, verdict: "failing", summary: report.error, head: "" };
+  if (!("health" in report)) {
+    return { at, event, source, verdict: "failing", summary: report.error, head: "" };
+  }
   const { sync, health, machine, upgrade, apply } = report;
   const messages = {
     init: `Profile ${machine.profile || "unassigned"}`,

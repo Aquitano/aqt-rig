@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
+import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { Console, Effect } from "effect";
 import { createApp } from "./http.ts";
@@ -48,12 +49,7 @@ function prepare() {
 }
 
 const provider = createServer(async (req, res) => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const input = JSON.parse(Buffer.concat(chunks).toString()) as {
-    messages: { content: string }[];
-    stream?: boolean;
-  };
+  const input: { messages: Array<{ content: string }>; stream?: boolean } = JSON.parse(await text(req));
   if (input.messages[0]?.content === "fail") {
     res.writeHead(400, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Expected pilot rejection", type: "invalid_request_error" } }));
@@ -64,19 +60,17 @@ const provider = createServer(async (req, res) => {
   const message = { role: "assistant", content: "Local pilot response" };
   if (input.stream) {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
-    const chunk = (delta: object, finish_reason: string | null) =>
-      "data: " +
-      JSON.stringify({
+    const event = (delta: Partial<typeof message>, finish_reason: "stop" | null) =>
+      `data: ${JSON.stringify({
         ...fields,
         object: "chat.completion.chunk",
         choices: [{ index: 0, delta, finish_reason }],
-        ...(finish_reason ? { usage } : {}),
-      }) +
-      "\n\n";
+        usage: finish_reason ? usage : undefined,
+      })}\n\n`;
     await delay(35);
-    res.write(chunk(message, null));
+    res.write(event(message, null));
     await delay(120);
-    res.end(chunk({}, "stop") + "data: [DONE]\n\n");
+    res.end(event({}, "stop") + "data: [DONE]\n\n");
   } else {
     await delay(90);
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -112,13 +106,20 @@ const pilot = Effect.gen(function* () {
   );
   const exited = Effect.callback<never, StartupError>((resume) => {
     const stopped = () => resume(Effect.fail(new StartupError({ message: "Pilot proxy exited." })));
-    if (proxy.exitCode === null) proxy.once("exit", stopped);
-    else stopped();
+    if (proxy.exitCode === null) {
+      proxy.once("exit", stopped);
+    } else {
+      stopped();
+    }
   });
   const connected = Effect.callback<void>((resume) => {
     createInterface({ input: proxy.stdout }).on("line", (line) => {
-      if (line.includes("pluginhost:") || line.startsWith("CLIProxyAPI Version")) console.log(line);
-      if (line.includes("API server started successfully")) resume(Effect.void);
+      if (line.includes("pluginhost:") || line.startsWith("CLIProxyAPI Version")) {
+        process.stdout.write(`${line}\n`);
+      }
+      if (line.includes("API server started successfully")) {
+        resume(Effect.void);
+      }
     });
   }).pipe(
     Effect.timeoutOrElse({
@@ -127,48 +128,55 @@ const pilot = Effect.gen(function* () {
     }),
   );
 
-  let ready = false;
-  let busy = false;
-  async function run() {
-    busy = true;
-    try {
-      const session = randomUUID();
-      for (const mode of ["normal", "stream", "fail"]) {
-        const path = mode === "normal" ? "/v1/responses" : "/v1/chat/completions";
-        const input =
-          mode === "normal"
-            ? { input: [{ role: "user", type: "message", content: [{ type: "input_text", text: "normal" }] }] }
-            : { messages: [{ role: "user", content: mode }] };
-        const response = await fetch(proxyURL + path, {
-          method: "POST",
-          headers: { Authorization: "Bearer " + clientKey, "Content-Type": "application/json", session_id: session },
-          signal: AbortSignal.timeout(6000),
-          body: JSON.stringify({ model: alias, ...input, stream: mode === "stream" }),
-        });
-        await response.text();
-        if (response.status !== (mode === "fail" ? 400 : 200))
-          throw new Error(`Pilot call returned HTTP ${response.status}`);
+  const call = (session: string, mode: "normal" | "stream" | "fail") =>
+    Effect.tryPromise(async () => {
+      const path = mode === "normal" ? "/v1/responses" : "/v1/chat/completions";
+      const input =
+        mode === "normal"
+          ? { input: [{ role: "user", type: "message", content: [{ type: "input_text", text: "normal" }] }] }
+          : { messages: [{ role: "user", content: mode }] };
+      const response = await fetch(proxyURL + path, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + clientKey, "Content-Type": "application/json", session_id: session },
+        signal: AbortSignal.timeout(6000),
+        body: JSON.stringify({ model: alias, ...input, stream: mode === "stream" }),
+      });
+      await response.text();
+      if (response.status !== (mode === "fail" ? 400 : 200)) {
+        throw new Error(`Pilot call returned HTTP ${response.status}`);
       }
-      await refresh();
-      console.log("CLIProxyAPI pilot completed. Expected two successful calls and one HTTP 400.");
-    } finally {
-      busy = false;
-    }
-  }
+    });
+
+  // False while the proxy starts and while a test runs.
+  let idle = false;
+  const run = Effect.suspend(() => {
+    idle = false;
+    const session = randomUUID();
+    return Effect.forEach(["normal", "stream", "fail"] as const, (mode) => call(session, mode), { discard: true });
+  }).pipe(
+    Effect.andThen(refresh),
+    Effect.andThen(Console.log("CLIProxyAPI pilot completed. Expected two successful calls and one HTTP 400.")),
+    Effect.ensuring(
+      Effect.sync(() => {
+        idle = true;
+      }),
+    ),
+  );
 
   const { html, cli } = yield* assets;
   const app = createApp({ store, html, cli, pilot: true, measurements, feeds });
   app.post("/api/pilot", async (c) => {
-    if (!ready || busy) return c.json({ error: "The proxy is starting or already testing." }, 409);
-    await run();
+    if (!idle) {
+      return c.json({ error: "The proxy is starting or already testing." }, 409);
+    }
+    await Effect.runPromise(run);
     return c.body(null, 204);
   });
   yield* listen(createAdaptorServer({ fetch: app.fetch }), { hostname: "0.0.0.0", port: 8787 });
-  yield* every(30_000, "Refresh the feeds", refresh);
+  yield* every(30_000, refresh);
   const serving = Effect.gen(function* () {
     yield* connected;
-    ready = true;
-    yield* Effect.tryPromise(run).pipe(Effect.catch((error) => Console.error(error)));
+    yield* Effect.catch(run, (error) => Console.error(error));
     return yield* Effect.never;
   });
   return yield* Effect.raceFirst(serving, exited);

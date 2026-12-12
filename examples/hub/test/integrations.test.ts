@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { Effect } from "effect";
 import { createApp } from "../src/server/http.ts";
 import { github } from "../src/server/github.ts";
 import { sources } from "../src/server/sources.ts";
@@ -10,7 +11,7 @@ import { observer, sessionKey } from "../src/server/observer.ts";
 import { routerHealth } from "../src/domain/traffic.ts";
 import { openStore } from "../src/server/store.ts";
 
-test("the proxy, workers and submitters have separate access, and a collection error survives a restart", async (t) => {
+await test("the proxy, workers and submitters have separate access, and a collection error survives a restart", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-store-"));
   const file = join(temp, "hub.sqlite");
   let store = openStore(file);
@@ -50,7 +51,7 @@ test("the proxy, workers and submitters have separate access, and a collection e
   assert.equal(store.identify(token), undefined);
 });
 
-test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
+await test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
   const store = openStore(":memory:");
   const tmp = await mkdtemp(join(tmpdir(), "rig-pr-"));
   const tokenFile = join(tmp, "token");
@@ -64,7 +65,7 @@ test("config edits reject stale diffs and create a review branch without updatin
   const blob = "c".repeat(40);
   const path = "common/agents/AGENTS.md";
   const revision = "d".repeat(40);
-  const writes: string[] = [];
+  const writes: Array<string> = [];
   let merged = false;
   let rejectWrites = false;
   t.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
@@ -72,7 +73,9 @@ test("config edits reject stale diffs and create a review branch without updatin
     const route = new URL(input).pathname.slice("/repos/test/rig".length);
     if (options.method === "POST") {
       writes.push(route);
-      if (rejectWrites) return new Response(null, { status: 503 });
+      if (rejectWrites) {
+        return new Response(null, { status: 503 });
+      }
     }
     const data = options.body ? JSON.parse(String(options.body)) : null;
     switch (route) {
@@ -108,23 +111,24 @@ test("config edits reject stale diffs and create a review branch without updatin
         assert.fail(route);
     }
   });
-  const repo = github(store, { repo: "test/rig", branch: "main", tokenFile }, "http://localhost");
-  assert.deepEqual((await repo.catalog()).files, [{ path, sha: blob }]);
-  await assert.rejects(repo.propose({ base: tree, path, text: "after" }), /config changed/);
-  await assert.rejects(repo.propose({ base, path: ".env", text: "after" }), /Unknown config/);
+  const repo = Effect.runSync(github(store, { repo: "test/rig", branch: "main", tokenFile }, "http://localhost"));
+  const propose = (input: Parameters<typeof repo.propose>[0]) => Effect.runPromise(repo.propose(input));
+  assert.deepEqual((await Effect.runPromise(repo.catalog())).files, [{ path, sha: blob }]);
+  await assert.rejects(propose({ base: tree, path, text: "after" }), /config changed/);
+  await assert.rejects(propose({ base, path: ".env", text: "after" }), /Unknown config/);
   assert.equal(writes.length, 0);
   rejectWrites = true;
-  await assert.rejects(repo.propose({ base, path, text: "after" }), /GitHub returned 503/);
+  await assert.rejects(propose({ base, path, text: "after" }), /GitHub returned 503/);
   assert.deepEqual(writes.splice(0), ["/git/trees"]);
   rejectWrites = false;
-  const change = await repo.propose({ base, path, text: "after" });
+  const change = await propose({ base, path, text: "after" });
   assert.equal(change.merge, null);
   assert.deepEqual(writes, ["/git/trees", "/git/commits", "/git/refs", "/pulls"]);
   merged = true;
-  assert.equal((await repo.catalog()).changes[0].merge, revision);
+  assert.equal((await Effect.runPromise(repo.catalog())).changes[0].merge, revision);
 });
 
-test("the dashboard reads catalog latency and Turnstash totals without forwarding conversations or keys", async (t) => {
+await test("the dashboard reads catalog latency and Turnstash totals without forwarding conversations or keys", async (t) => {
   const store = openStore(":memory:");
   t.after(() => store.db.close());
   const tmp = await mkdtemp(join(tmpdir(), "rig-stats-"));
@@ -191,7 +195,9 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
       case `/api/conversations/${id}/timeline`: {
         const q = new URL(input).searchParams;
         timelineReads++;
-        if (timelineStatus) return new Response(null, { status: timelineStatus });
+        if (timelineStatus) {
+          return new Response(null, { status: timelineStatus });
+        }
         if (q.has("cursor")) {
           assert.equal(q.get("cursor"), "request:r1");
           assert.equal(q.get("expectedVersion"), version);
@@ -229,7 +235,7 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
     router: { url: url + "/v1/", keyFile: tokenFile, observerTokenFile },
     turnstash: { url, tokenFile, timeZone: "Europe/Berlin" },
   });
-  await integration.refresh();
+  await Effect.runPromise(integration.refresh);
   const app = createApp({ store, html: "", ...integration, proxySecret: "operator" });
   const headers = { "X-Rig-Hub-Proxy": "operator" };
   const trace = `/api/traces/${id}/timeline`;
@@ -289,14 +295,16 @@ test("the dashboard reads catalog latency and Turnstash totals without forwardin
   assert.equal(integration.feeds.traces?.data?.sessions[0].requestCount, 1);
   assert.doesNotMatch(JSON.stringify(integration.feeds), /private|fixture-key/);
   includeSessions = false;
-  await integration.refresh();
+  await Effect.runPromise(integration.refresh);
   assert.match(integration.feeds.traces?.error ?? "", /503/);
   assert.equal(sessionReads, 3);
   assert.equal(integration.measurements?.snapshot().sessions.length, 0);
+  assert.ok(traffic?.recent.some((c) => c.sessionId === id));
+  assert.doesNotMatch(JSON.stringify(traffic), /[0-9a-f]{64}/);
   assert.equal(integration.feeds.turnstash?.data?.overall.costUsd, 1.5);
 });
 
-test("the observer accepts only its own metrics, deduplicates delivery and expires calls", async (t) => {
+await test("the observer accepts only its own metrics, deduplicates delivery and expires calls", async (t) => {
   const store = openStore(":memory:");
   const tmp = await mkdtemp(join(tmpdir(), "rig-usage-"));
   const file = join(tmp, "observer");
@@ -333,8 +341,9 @@ test("the observer accepts only its own metrics, deduplicates delivery and expir
       headers: { authorization: `Bearer ${key}` },
       body: JSON.stringify(data),
     });
-  for (const key of ["proxy", store.issue("worker", "a"), store.issue("submitter", "b")])
+  for (const key of ["proxy", store.issue("worker", "a"), store.issue("submitter", "b")]) {
     assert.equal((await send(key)).status, 401);
+  }
   assert.equal((await app.request("/api/sources", { headers: { authorization: "Bearer observe" } })).status, 403);
   assert.equal((await send("observe", { records: [{ ...record, prompt: "private" }], dropped: 0 })).status, 400);
   assert.equal((await send("observe")).status, 204);
@@ -353,9 +362,9 @@ test("the observer accepts only its own metrics, deduplicates delivery and expir
   };
   assert.equal(routerHealth(feeds, now).state, "Catalog only");
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Some failed");
-  now += 70000;
+  now += 70_000;
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Observer stale");
-  now += 3600000;
+  now += 3_600_000;
   measurements.expire();
   assert.equal(measurements.snapshot().count, 0);
   assert.equal(store.db.prepare("SELECT count(*) n FROM observations").get()?.n, 0);

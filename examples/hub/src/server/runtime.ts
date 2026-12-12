@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
-import { Config, Context, Effect, Layer, Option, Redacted, Runtime, Schema } from "effect";
+import { Config, Context, Effect, Layer, Option, Redacted, Runtime, Schema, type Duration } from "effect";
 import { dist } from "./dist.ts";
 import { openStore, type Store } from "./store.ts";
 
@@ -17,7 +17,7 @@ export const attemptPromise = <A>(step: string, run: () => PromiseLike<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new StartupError({ message: `${step}: ${text(cause)}` }) });
 
 // Port 0 asks the system for a free port, which Config.Port refuses.
-const port = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65535 }));
+const port = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }));
 
 export class Environment extends Context.Service<
   Environment,
@@ -37,7 +37,9 @@ export const environment = Layer.effect(
       Option.map(secretFile, (file) =>
         attempt("Read HUB_PROXY_SECRET_FILE", () => {
           const secret = readFileSync(file, "utf8").trim();
-          if (!secret) throw new Error("the file is empty");
+          if (!secret) {
+            throw new Error("the file is empty");
+          }
           return Redacted.make(secret);
         }),
       ),
@@ -103,11 +105,11 @@ export const listen = (server: Server | ServerType, options: { hostname: string;
     }),
   );
 
-export const every = (interval: number, step: string, pass: () => PromiseLike<unknown>) =>
-  Effect.sleep(interval).pipe(
-    Effect.andThen(attemptPromise(step, pass)),
-    Effect.tapError((error) => Effect.logError(error.message)),
-    Effect.ignore,
+// A pass that dies is logged, and the next one still runs.
+export const every = <E, R>(interval: Duration.Input, pass: Effect.Effect<void, E, R>) =>
+  pass.pipe(
+    Effect.catchCause((cause) => Effect.logError(cause)),
+    Effect.delay(interval),
     Effect.forever,
     Effect.forkScoped,
   );

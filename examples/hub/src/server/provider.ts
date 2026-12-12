@@ -1,32 +1,34 @@
 import { readFileSync } from "node:fs";
-import { Effect, Layer, ManagedRuntime, Redacted, Schedule, Schema, type Duration } from "effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import type { HttpClientError } from "effect/http/HttpClientError";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { Effect, Layer, Redacted, Schedule, Schema, type Duration } from "effect";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+  type HttpClientError,
+} from "effect/http";
 
-export class CredentialUnavailable extends Schema.TaggedError<CredentialUnavailable>()(
+class CredentialUnavailable extends Schema.TaggedError<CredentialUnavailable>()(
   "Provider.CredentialUnavailable",
   { message: Schema.String },
 ) {}
-export class ProviderUnreachable extends Schema.TaggedError<ProviderUnreachable>()("Provider.Unreachable", {
+class ProviderUnreachable extends Schema.TaggedError<ProviderUnreachable>()("Provider.Unreachable", {
   path: Schema.String,
   reason: Schema.Literals(["transport", "timeout"]),
   message: Schema.String,
 }) {}
-export class ProviderRejected extends Schema.TaggedError<ProviderRejected>()("Provider.Rejected", {
+class ProviderRejected extends Schema.TaggedError<ProviderRejected>()("Provider.Rejected", {
   path: Schema.String,
   status: Schema.Int,
   message: Schema.String,
 }) {}
-export class ProviderMalformed extends Schema.TaggedError<ProviderMalformed>()("Provider.Malformed", {
+class ProviderMalformed extends Schema.TaggedError<ProviderMalformed>()("Provider.Malformed", {
   path: Schema.String,
   message: Schema.String,
 }) {}
 export type ProviderError = CredentialUnavailable | ProviderUnreachable | ProviderRejected | ProviderMalformed;
 
-export interface Target {
+interface Target {
   readonly base: string;
   readonly tokenFile?: string | undefined;
   readonly timeout: Duration.Input;
@@ -41,12 +43,14 @@ const credential = Effect.fnUntraced(function* (file: string) {
     try: () => readFileSync(file, "utf8").trim(),
     catch: () => new CredentialUnavailable({ message: "Could not read the integration token file" }),
   });
-  if (!token) return yield* new CredentialUnavailable({ message: "Empty integration token file" });
+  if (!token) {
+    return yield* new CredentialUnavailable({ message: "Empty integration token file" });
+  }
   return Redacted.make(token);
 });
 
 // The transport error holds the request and its Authorization header, so only its kind leaves this module.
-const classify = (path: string, { reason }: HttpClientError): ProviderError => {
+const classify = (path: string, { reason }: HttpClientError.HttpClientError): ProviderError => {
   switch (reason._tag) {
     case "StatusCodeError":
       return new ProviderRejected({
@@ -63,6 +67,16 @@ const classify = (path: string, { reason }: HttpClientError): ProviderError => {
       return new ProviderUnreachable({ path, reason: "transport", message: `No response for ${path}` });
   }
 };
+
+// Every provider talks through fetch, so the requests carry their transport and run anywhere.
+const transport = Layer.mergeAll(
+  FetchHttpClient.layer,
+  Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
+  // The reference caches its default, which would pin whichever fetch was installed at the first request.
+  Layer.succeed(FetchHttpClient.Fetch, (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)),
+  // Span headers would tell every provider about this process.
+  Layer.succeed(HttpClient.TracerPropagationEnabled, false),
+);
 
 export function provider(target: Target) {
   const base = target.base.replace(/\/+$/, "");
@@ -92,6 +106,7 @@ export function provider(target: Target) {
         orElse: () =>
           Effect.fail(new ProviderUnreachable({ path, reason: "timeout", message: `Timed out on ${path}` })),
       }),
+      Effect.provide(transport),
     );
 
   return {
@@ -114,14 +129,3 @@ export function provider(target: Target) {
   };
 }
 export type Provider = ReturnType<typeof provider>;
-
-const transport = Layer.mergeAll(
-  FetchHttpClient.layer,
-  Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
-  // The reference caches its default, which would pin whichever fetch was installed at the first request.
-  Layer.succeed(FetchHttpClient.Fetch, (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)),
-  // Span headers would tell every provider about this process.
-  Layer.succeed(HttpClient.TracerPropagationEnabled, false),
-);
-export const runtime = ManagedRuntime.make(transport);
-export type Transport = Layer.Success<typeof transport>;
