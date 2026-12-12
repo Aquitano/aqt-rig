@@ -118,7 +118,7 @@ func (d *decided) leaves(hidden []string) []Leaf {
 	for _, x := range d.decisions {
 		switch x.Outcome {
 		case engine.Wrote, engine.GaveBack, engine.InTheWay, engine.ChangedOutside, engine.Conflict:
-		case engine.FoundAsDeclared, engine.Settled, engine.Released, engine.ChangedSince, engine.Waiting, engine.Failed, engine.Raced:
+		case engine.FoundAsDeclared, engine.Settled, engine.Released, engine.ChangedSince, engine.Failed, engine.Raced:
 			continue
 		}
 		m := d.meta[x.Key]
