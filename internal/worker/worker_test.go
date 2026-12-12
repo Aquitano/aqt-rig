@@ -72,7 +72,7 @@ func TestClaimRetriesAreIdempotentAndRespectDraining(t *testing.T) {
 			t.Error(err)
 		}
 		ids = append(ids, body.RequestID)
-		if len(ids) == 1 {
+		if len(ids) <= 3 {
 			rw.WriteHeader(http.StatusBadGateway)
 			return
 		}
@@ -91,11 +91,18 @@ func TestClaimRetriesAreIdempotentAndRespectDraining(t *testing.T) {
 	if err := drain.Unlock(); err != nil {
 		t.Fatal(err)
 	}
+	if err := w.claim(t.Context(), false); err == nil || !w.busy.Locked() || w.requestID == "" {
+		t.Fatal("released an unresolved claim")
+	}
+	if err := drain.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = drain.Unlock() }()
 	if err := w.claim(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	server.Close()
-	if len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] || w.requestID != "" || w.busy.Locked() {
+	if len(ids) != 4 || ids[0] == "" || len(slices.Compact(ids)) != 1 || w.requestID != "" || w.busy.Locked() {
 		t.Fatalf("claim IDs %v or lock retained", ids)
 	}
 }

@@ -34,6 +34,7 @@ type worker struct {
 	metrics     collector
 	scanAt      time.Time
 	requestID   string
+	replayUntil time.Time
 	active      map[string]activeJob
 	started     []string
 	done        chan string
@@ -93,12 +94,20 @@ func (w *worker) completed(id string) {
 	job.watchdog.Stop()
 	job.cancel()
 	delete(w.active, id)
-	if len(w.active) == 0 {
+	w.releaseIfIdle()
+}
+
+func (w *worker) releaseIfIdle() {
+	if len(w.active) == 0 && w.requestID == "" {
 		_ = w.busy.Unlock()
 	}
 }
 
 func (w *worker) reload() error {
+	if w.requestID != "" && time.Now().After(w.replayUntil) {
+		w.requestID = ""
+		w.releaseIfIdle()
+	}
 	raw, err := os.ReadFile(w.file)
 	if err != nil {
 		return fmt.Errorf("waiting for worker configuration: %w", err)
@@ -117,10 +126,10 @@ func (w *worker) reload() error {
 	}
 	api := client{url: cfg.URL, token: token}
 	if api != w.api {
-		if len(w.active) != 0 {
+		if len(w.active) != 0 || w.requestID != "" {
 			return errors.New("waiting for jobs to finish before changing the hub connection")
 		}
-		w.api, w.requestID = api, ""
+		w.api = api
 		changed = true
 	}
 	if changed {
@@ -193,21 +202,10 @@ func (w *worker) claim(ctx context.Context, reserved bool) error {
 		if ok, err := w.busy.TryLock(); err != nil || !ok {
 			return err
 		}
-		defer func() {
-			if len(w.active) == 0 {
-				_ = w.busy.Unlock()
-			}
-		}()
 	}
+	defer w.releaseIfIdle()
 	until := time.Now().Add(4 * time.Second)
 	for len(w.active) < w.cfg.Slots && time.Now().Before(until) {
-		// An upgrade holds drain and waits for busy. Existing jobs keep renewing.
-		if ok, err := w.drain.TryLock(); err != nil || !ok {
-			return err
-		}
-		if err := w.drain.Unlock(); err != nil {
-			return err
-		}
 		started, err := w.start(ctx)
 		if err != nil || !started || reserved {
 			return err
@@ -218,6 +216,13 @@ func (w *worker) claim(ctx context.Context, reserved bool) error {
 
 func (w *worker) start(ctx context.Context) (bool, error) {
 	if w.requestID == "" {
+		// A drain blocks fresh requests. A missing reply may already have assigned work.
+		if ok, err := w.drain.TryLock(); err != nil || !ok {
+			return false, err
+		}
+		if err := w.drain.Unlock(); err != nil {
+			return false, err
+		}
 		id, err := uuid.NewRandom()
 		if err != nil {
 			return false, err
@@ -226,6 +231,7 @@ func (w *worker) start(ctx context.Context) (bool, error) {
 	}
 	job, err := w.api.claim(ctx, w.requestID)
 	if err != nil {
+		w.replayUntil = time.Now().Add(90 * time.Second)
 		return false, err
 	}
 	w.requestID = ""

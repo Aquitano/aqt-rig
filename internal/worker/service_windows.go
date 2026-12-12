@@ -11,7 +11,8 @@ func (s Service) manage(ctx context.Context, action string) error {
 	script := "$name=" + literal(s.name()) + "\n$owner=" + literal(s.owner()) + "\n$op=" + literal(action) + "\n$arguments=" + literal(`--headless "`+s.Binary+`" --config "`+s.File+`" run`) + `
 $ErrorActionPreference = 'Stop'
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
-$task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
+$task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue -ErrorVariable lookup
+if ($lookup -and $lookup[0].CategoryInfo.Category -ne 'ObjectNotFound') { throw $lookup[0] }
 if ($task -and $task.Description -ne $owner) { throw "Another installation owns task $name" }
 if ($op -eq 'status') {
   if (!$task -or $task.State -ne 'Running' -or $task.Actions.Execute -ne $conhost -or $task.Actions.Arguments -cne $arguments) { exit 1 }
