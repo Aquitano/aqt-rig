@@ -28,6 +28,9 @@ jobs:
             echo "::error::The release commit must be on main"
             exit 1
           fi
+          if [[ "$GITHUB_REF_NAME" == v* ]] && previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^); then
+            echo "GORELEASER_PREVIOUS_TAG=$previous" >> "$GITHUB_ENV"
+          fi
           header="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$header" ]; then echo "args=--release-header $header" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -42,6 +45,7 @@ jobs:
           args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
       - name: Publish an independent Argus release
         if: startsWith(github.ref_name, 'argus-')
         run: gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Argus $GITHUB_REF_NAME" --generate-notes bin/argus-release/argus-*

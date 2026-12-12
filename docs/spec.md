@@ -1091,7 +1091,11 @@ For 1Password, Varlock's [1Password plugin](https://varlock.dev/plugins/1passwor
 
 ## Releases
 
-GoReleaser, pinned in `mise.toml`, builds archives for Linux, macOS and Windows on amd64 and arm64, with checksums and the version stamped in, and adds `report.schema.json` (see Report) to the release and to the checksums. A pushed `v*` tag starts `.github/workflows/release.yml`. It publishes only a tag of the form `vMAJOR.MINOR.PATCH`, with decimal numbers without leading zeroes, on a commit reachable from `main`. For a breaking change, `docs/releases/<tag>.md` explains what breaks and how to upgrade. When this file exists it appears above the changelog. Breaking commits, features, fixes and other commits have separate groups. The `release-config` job in `check.yml` runs `goreleaser check` and a snapshot build on every pull request.
+The release workflow accepts `vMAJOR.MINOR.PATCH` for Rig and `argus-vMAJOR.MINOR.PATCH` for Argus alone. Each number is decimal without leading zeroes. The tagged commit must be reachable from `main`. Both releases include the six worker binaries for Linux, macOS and Windows on amd64 and arm64, the Hub source archive, the worker pins in `argus-release.ts` and the checksums in `argus-checksums.txt`.
+
+For Rig, the workflow builds the workers first so it can embed the matching URLs and hashes in the Argus module. GoReleaser, pinned in `mise.toml`, publishes these files with the versioned Rig archives for the same six targets. It includes `report.schema.json` (see Report) in the release and in `checksums.txt`. Only Rig tags set the bounds of the Rig changelog. An independent Argus release leaves the latest Rig release in place.
+
+For a breaking change, `docs/releases/<tag>.md` explains what breaks and how to upgrade. When this file exists it appears above the Rig changelog. Breaking commits, features, fixes and other commits have separate groups. The `release-config` job in `check.yml` builds the Argus assets, checks the pins, runs `goreleaser check` and makes a snapshot build on every pull request.
 
 ## Exit codes
 
