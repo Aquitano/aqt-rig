@@ -1026,8 +1026,9 @@ func Test_s62_step_found_in_place(t *testing.T) {
 	mac.sync()
 	pc.declareSteps("feat: no tool")
 	mac.sync()
+	mac.apply()
 	if mac.readHome("tool") != "the owner's\n" || mac.printed("undone") {
-		t.Errorf("a step whose check passed without aqt-rig running anything is never undone:\n%s", strings.Join(mac.lines, "\n"))
+		t.Errorf("a step whose check passed without aqt-rig running anything is never undone, also by apply run by hand:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }
 
