@@ -180,9 +180,7 @@ func hooksDir(ctx context.Context, repo string) (dir string, inside bool, err er
 	if err != nil {
 		return "", false, err
 	}
-	rel, err := filepath.Rel(links.Canonical(gitDir), links.Canonical(dir))
-	inside = err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	return dir, inside, nil
+	return dir, links.Within(links.Canonical(dir), links.Canonical(gitDir)), nil
 }
 
 // zero is the object name git gives a ref that does not exist on one side of a push, in either
