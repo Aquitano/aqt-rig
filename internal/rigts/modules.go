@@ -81,12 +81,25 @@ func ReadManifest(repo string) (Manifest, error) {
 	return m, nil
 }
 
-func (m Manifest) find(name string) (CopiedModule, bool) {
+func (m Manifest) find(name string) (CopiedModule, error) {
 	i := slices.IndexFunc(m.Modules, func(c CopiedModule) bool { return c.Name == name })
 	if i < 0 {
-		return CopiedModule{}, false
+		return CopiedModule{}, fmt.Errorf("%s lists no module %s", ModulesManifest, name)
 	}
-	return m.Modules[i], true
+	return m.Modules[i], nil
+}
+
+// openCopies reads lib/modules.json and opens the repo, which the caller closes.
+func openCopies(repo string) (Manifest, *os.Root, error) {
+	manifest, err := ReadManifest(repo)
+	if err != nil {
+		return Manifest{}, nil, err
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return Manifest{}, nil, err
+	}
+	return manifest, root, nil
 }
 
 // with is the manifest with c in place of the module of its name, sorted by name.
@@ -177,11 +190,7 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 	if _, ok := library[module]; !ok {
 		return Added{}, fmt.Errorf("aqt-rig has no module %s; it has %s", module, libNames())
 	}
-	manifest, err := ReadManifest(repo)
-	if err != nil {
-		return Added{}, err
-	}
-	root, err := os.OpenRoot(repo)
+	manifest, root, err := openCopies(repo)
 	if err != nil {
 		return Added{}, err
 	}
@@ -231,7 +240,7 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 }
 
 func thereAlready(manifest Manifest, into, module string) error {
-	if _, listed := manifest.find(module); !listed {
+	if _, err := manifest.find(module); err != nil {
 		return fmt.Errorf("%s is there already and %s does not list it; move it away and add again", into, ModulesManifest)
 	}
 	return fmt.Errorf("%s is there already; aqt-rig module update %s updates it", into, module)
@@ -547,11 +556,7 @@ type ModuleStatus struct {
 // whose release is version. Edited is the hash of the files on disk against the manifest's, and
 // behind the hash of the module this aqt-rig ships against it.
 func Outdated(repo, version string) ([]ModuleStatus, error) {
-	manifest, err := ReadManifest(repo)
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(repo)
+	manifest, root, err := openCopies(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -611,11 +616,7 @@ type Updated struct {
 // edited, with those of the module this aqt-rig ships, whose release is version, removes a file
 // the module no longer has, and records it in lib/modules.json.
 func Update(repo string, names []string, version string) (done []Updated, err error) {
-	manifest, err := ReadManifest(repo)
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(repo)
+	manifest, root, err := openCopies(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -624,9 +625,9 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 		return nil, fmt.Errorf("%s is a link, and update writes only into folders of the repo", linked)
 	}
 	for _, name := range names {
-		c, ok := manifest.find(name)
-		if !ok {
-			return done, fmt.Errorf("%s lists no module %s", ModulesManifest, name)
+		c, err := manifest.find(name)
+		if err != nil {
+			return done, err
 		}
 		old, err := pristineCopy(root, c)
 		if err != nil {
@@ -672,19 +673,15 @@ func holds(files map[string][]byte, file string, shipped []byte) bool {
 // EditedDiff is a unified diff of the copy of a module lib/modules.json lists against the module
 // built into this aqt-rig, file by file, with the copy's CRLF read as LF.
 func EditedDiff(repo, name string) (string, error) {
-	manifest, err := ReadManifest(repo)
-	if err != nil {
-		return "", err
-	}
-	c, ok := manifest.find(name)
-	if !ok {
-		return "", fmt.Errorf("%s lists no module %s", ModulesManifest, name)
-	}
-	root, err := os.OpenRoot(repo)
+	manifest, root, err := openCopies(repo)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = root.Close() }()
+	c, err := manifest.find(name)
+	if err != nil {
+		return "", err
+	}
 	var local map[string][]byte
 	if fs.ValidPath(c.Path) && linkOnPath(root, c.Path) == "" {
 		if local, err = moduleFiles(root.FS(), c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -718,13 +715,9 @@ func EditedDiff(repo, name string) (string, error) {
 // does not reach.
 func CheckModules(repo string, pin config.Pin) config.Errors {
 	file := filepath.Join(repo, filepath.FromSlash(ModulesManifest))
-	manifest, err := ReadManifest(repo)
+	manifest, root, err := openCopies(repo)
 	if err != nil {
 		return config.Errors{{Path: file, Message: strings.TrimPrefix(err.Error(), ModulesManifest+" ")}}
-	}
-	root, err := os.OpenRoot(repo)
-	if err != nil {
-		return config.Errors{{Path: file, Message: err.Error()}}
 	}
 	defer func() { _ = root.Close() }()
 	data, _ := root.ReadFile(ModulesManifest)
