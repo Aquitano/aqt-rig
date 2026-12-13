@@ -846,7 +846,7 @@ repo: /home/me/.dotfiles
 profile: lin
 id: m-7f3a
 report:
-  url: https://hub.tailnet.example/api/report
+  url: https://hub.tailnet.example/api/worker/report
 ```
 
 - A report describes the checkout `machine.yaml` remembers, else `~/.dotfiles`. A command that works on another repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, sends none, since its result says nothing about this machine's own config. A remembered checkout that lost its `rig.yaml` still reports, with that error. `init` describes the checkout it set up, with the profile `status` would choose there: after `init --profile X` on a machine whose id `machines.yaml` assigns another profile, that is the assigned one, which the next sync applies.
