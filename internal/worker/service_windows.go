@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 )
 
@@ -16,13 +17,26 @@ func (s Service) status(ctx context.Context) error {
 
 // install stops a running worker before it replaces the installed file, because Windows cannot
 // replace a running executable. Its jobs end with it.
-func (s Service) install(ctx context.Context) error {
+func (s Service) install(ctx context.Context) (err error) {
 	update, err := s.update()
 	if err != nil {
 		return err
 	}
 	if update == nil && s.status(ctx) == nil {
 		return nil
+	}
+	registered, err := s.registered(ctx)
+	if err != nil {
+		return err
+	}
+	if !registered {
+		// Rig records no undo for a failed first install, and a task left behind starts a worker
+		// at the next logon.
+		defer func() {
+			if err != nil {
+				_ = s.uninstall(context.WithoutCancel(ctx))
+			}
+		}()
 	}
 	if err := s.task(ctx, `if ($task) { Stop-ScheduledTask -InputObject $task }`); err != nil {
 		return fmt.Errorf("stop the scheduled task: %w", err)
@@ -59,6 +73,14 @@ func (s Service) uninstall(ctx context.Context) error {
 		return fmt.Errorf("unregister the scheduled task: %w", err)
 	}
 	return nil
+}
+
+func (s Service) registered(ctx context.Context) (bool, error) {
+	err := s.task(ctx, `if (!$task) { exit 2 }`)
+	if command.Exited(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (s Service) exited() error {

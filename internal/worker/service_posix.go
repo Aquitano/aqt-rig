@@ -95,6 +95,7 @@ func (s Service) install(ctx context.Context) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
+	first := err != nil
 	changed := string(data) != want
 	if changed {
 		if err := state.WriteFile(path, []byte(want)); err != nil {
@@ -102,9 +103,17 @@ func (s Service) install(ctx context.Context) error {
 		}
 	}
 	if runtime.GOOS == "darwin" {
-		return s.bootstrap(ctx, path, changed)
+		err = s.bootstrap(ctx, path, changed)
+	} else {
+		err = s.enable(ctx, changed)
 	}
-	return s.enable(ctx, changed)
+	if err != nil && first {
+		// Rig records no undo for a failed first install, and a definition left behind starts a
+		// worker at the next login.
+		_ = s.uninstall(context.WithoutCancel(ctx))
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 func (s Service) uninstall(ctx context.Context) error {

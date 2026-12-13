@@ -13,6 +13,28 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
+func TestAFailedFirstInstallUnregistersItsTask(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, "worker.json")
+	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"pending"}`)
+	s := Service{Home: home, File: file, Binary: filepath.Join(home, "argus-worker-new.exe")}
+	writeFile(t, s.Binary, "first build")
+	unregistered := false
+	s.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		script := args[len(args)-1]
+		switch {
+		case strings.Contains(script, "Unregister-ScheduledTask"):
+			unregistered = true
+		case strings.Contains(script, "Register-ScheduledTask"), strings.Contains(script, "exit "):
+			return nil, &command.Error{Name: "powershell.exe", Code: 1}
+		}
+		return nil, nil
+	}
+	if err := s.Manage(t.Context(), Install); err == nil || !unregistered {
+		t.Fatalf("failed first install: %v, unregistered %v", err, unregistered)
+	}
+}
+
 func TestInstallReplacesTheWorkerOnlyAfterTheTaskStopped(t *testing.T) {
 	home := t.TempDir()
 	file := filepath.Join(home, "worker.json")

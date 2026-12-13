@@ -4,6 +4,8 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,13 +18,15 @@ import (
 // scheduler answers systemctl and launchctl like a user scheduler whose one service runs once
 // started, and records every call.
 type scheduler struct {
-	active bool
-	calls  []string
+	active, down bool
+	calls        []string
 }
 
 func (f *scheduler) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	switch {
+	case f.down:
+		return nil, &command.Error{Name: name, Args: args, Code: 1}
 	case slices.Contains(args, "is-active"), slices.Contains(args, "print"):
 		if !f.active {
 			return nil, &command.Error{Name: name, Args: args, Code: 3}
@@ -58,6 +62,22 @@ func release(t *testing.T, home, build string) string {
 	}
 	writeFile(t, filepath.Join(dir, "argus-worker"), build)
 	return filepath.Join(dir, "argus-worker")
+}
+
+func TestAFailedInstallRemovesOnlyTheDefinitionItCreated(t *testing.T) {
+	s, f := newService(t)
+	path, want := s.definition()
+	f.down = true
+	if err := s.Manage(t.Context(), Install); err == nil {
+		t.Fatal("install succeeded without a scheduler")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("definition after a failed first install: %v", err)
+	}
+	writeFile(t, path, "an earlier definition")
+	if err := s.Manage(t.Context(), Install); err == nil || mustRead(t, path) != want {
+		t.Fatalf("failed install over an earlier definition: %v", err)
+	}
 }
 
 func TestInstallPlacesTheWorkerAndRestartsOnlyForANewDefinition(t *testing.T) {
