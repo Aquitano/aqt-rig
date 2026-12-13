@@ -383,7 +383,7 @@ m.step("note", {
 
 `undo`, which a step may leave out, removes what `run` installed once the step is no longer declared for the machine: its line was removed, its `m.when` no longer holds, or the machine took another profile.
 
-Use `strictUndo: true` with an idempotent undo when a failed check can mean that an installation is out of date or offline. A failed install or upgrade then keeps the previous record, including its environment. Rig saves no recovery check for this step. Only a successful undo confirms removal. An undo that finds the installation already absent should succeed. The default rules below still apply to other steps.
+Use `strictUndo: true` with an idempotent undo when a failed check can mean that an installation is out of date or offline. Only a successful `run` replaces the recorded commands and environment. A passing check or a failed upgrade keeps the previous install's values. Enabling this option also clears any saved recovery check, even if the upgrade fails. Only a successful undo confirms removal. An undo that finds the installation already absent should succeed. The default rules below still apply to other steps.
 
 ```ts
 m.step("lazygit", {
