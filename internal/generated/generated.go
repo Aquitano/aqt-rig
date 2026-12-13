@@ -894,17 +894,66 @@ type Question struct {
 func ValuesInTheWay(env Env, files []File) []Question {
 	var questions []Question
 	for _, file := range files {
-		d := decideFile(env, file, false)
-		for _, x := range d.decisions {
-			// The rule also keeps a leaf an app removed as in the way. The question leaves it out:
-			// it names only a value the file holds.
-			if x.Want.Released() || x.Outcome != engine.InTheWay || x.Blocked || x.Live == nil {
-				continue
-			}
-			questions = append(questions, Question{Target: file.Target, Path: d.meta[x.Key].path, key: x.Key, seen: x.Live})
+		rendering := Render(env.Known, file)
+		if !rendering.renders() || env.Overwrite[file.Target] {
+			continue
 		}
+		path, found, _ := inspect(env, file)
+		if inTheWay(found) || links.OnTheWay(path, env.Home) != nil {
+			continue
+		}
+		live, hasLive, err := readLive(env, path, found)
+		if err != nil || !hasLive {
+			continue
+		}
+		stored, err := records(env, file)
+		if err != nil {
+			continue
+		}
+		questions = append(questions, questionsOf(file, rendering, live, stored)...)
 	}
 	return questions
+}
+
+func questionsOf(file File, rendering Rendering, live string, stored state.StoreRecords) []Question {
+	format, keyWise := file.Format.KeyWise()
+	held := map[string]*engine.Record[*doc.Value]{}
+	for _, r := range stored.Records {
+		key := ""
+		if keyWise {
+			key = doc.Key(r.Address)
+		}
+		if record, err := recordOf(r); err == nil {
+			held[key] = record
+		}
+	}
+	if !keyWise {
+		seen := text(live)
+		if !yesTakes(&textStore{}, held[""], seen, text(rendering.Text)) {
+			return nil
+		}
+		return []Question{{Target: file.Target, seen: seen}}
+	}
+	tree, err := doc.Parse(format, []byte(live))
+	if err != nil {
+		return nil
+	}
+	var questions []Question
+	for _, leaf := range rendering.Leaves {
+		key := doc.Key(leaf.Path)
+		seen, blocked := doc.Look(tree, leaf.Path)
+		if seen == nil || blocked || !yesTakes(&keyStore{}, held[key], seen, doc.InFormat(format, leaf.Value)) {
+			continue
+		}
+		questions = append(questions, Question{Target: file.Target, Path: leaf.Path, key: key, seen: seen})
+	}
+	return questions
+}
+
+// yesTakes says whether the rule keeps the value found at an address as in the way without a
+// yes, and so takes it with one.
+func yesTakes(kind engine.Kind[*doc.Value], record *engine.Record[*doc.Value], seen, want *doc.Value) bool {
+	return engine.Decide(kind, record, seen, engine.Declare(want), engine.Consent{}).Outcome == engine.InTheWay
 }
 
 // Agree is env with a yes to the questions: each covers its address while it holds what the
