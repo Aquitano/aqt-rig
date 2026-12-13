@@ -34,6 +34,7 @@ function Delivery({ host, offline, now }: { host: Host; offline: boolean; now: n
         ) : (
           `Online · heartbeat ${since(host.seen)}`
         )}
+        {host.info?.workerVersion && <small> · argus-worker {host.info.workerVersion}</small>}
       </Detail>
       <Detail name="Rig report">
         <span className={reportTone[report.kind]}>

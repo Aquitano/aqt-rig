@@ -84,6 +84,8 @@ Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pic
 node rig-hub.cjs --config worker.json worker
 ```
 
+The Go worker can use the same `worker.json` and token. Build it from the Rig repository root with `go build ./cmd/argus-worker`. Stop the Node worker first, then run `argus-worker --config worker.json check` and `argus-worker --config worker.json run` with the binary on your PATH. Run only one worker per machine ID. The [machine protocol](protocol.md) describes the requests a custom Hub needs to handle.
+
 ### Icon and color
 
 Each machine gets a badge, which is one of 10 icons in one of 10 colors. The hub derives the pair from a hash of the ID, so the same ID always gets the same badge. There are 100 pairs, so two machines can share one. With 12 machines the odds of a shared pair are about even.
