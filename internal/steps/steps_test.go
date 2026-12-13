@@ -121,6 +121,25 @@ func TestCheckSaysNoOnlyForACheckThatRanToItsEnd(t *testing.T) {
 	}
 }
 
+// A folder link on Windows is a junction, which Go reports as an irregular file.
+func TestALinkCheckPassesForAJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions exist only on Windows")
+	}
+	r, dir := runner(t)
+	path := filepath.Join(r.Home, "j")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", path, dir).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v %s", err, out)
+	}
+	check := steps.Action{Kind: config.IsLink, Arg: "~/j"}
+	if passed, err := r.Check(context.Background(), check); !passed || err != nil {
+		t.Errorf("Check: passed %v, %v; want a junction to count as a link", passed, err)
+	}
+	if result := run(r, steps.Step{Name: "linked", Check: check, Run: sh("exit 1")}, false); result.Outcome != steps.Present {
+		t.Errorf("outcome %v, why %q; want Present for a junction", result.Outcome, result.Why)
+	}
+}
+
 func TestUnchangedComparesWithTheHashOfTheLastSuccess(t *testing.T) {
 	r, dir := runner(t)
 	if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte("true\n"), 0o755); err != nil {
