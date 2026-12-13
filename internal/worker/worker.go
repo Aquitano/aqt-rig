@@ -151,7 +151,8 @@ func (w *worker) refresh(ctx context.Context) error {
 	}
 	info.Slots, info.Reserve, info.OnBattery = cfg.Slots, cfg.Reserve, cfg.OnBattery
 	info.TurnstashID = cfg.TurnstashID
-	readings, err := w.metrics.collect(ctx, cfg.Volume)
+	checkPower := !cfg.OnBattery && len(info.Offers) > 0
+	readings, err := w.metrics.collect(ctx, cfg.Volume, checkPower)
 	if err != nil {
 		return err
 	}

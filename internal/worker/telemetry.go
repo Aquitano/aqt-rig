@@ -63,7 +63,7 @@ type collector struct {
 	run                 command.Runner
 }
 
-func (c *collector) collect(ctx context.Context, volume string) (sample, error) {
+func (c *collector) collect(ctx context.Context, volume string, checkPower bool) (sample, error) {
 	const gib = 1 << 30
 	if c.OS == "" {
 		c.OS, c.Arch, c.Cores, c.Chip = runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.GOARCH
@@ -94,9 +94,14 @@ func (c *collector) collect(ctx context.Context, volume string) (sample, error) 
 		c.readIO(ctx, now)
 		c.nextIO = now.Add(10 * time.Second)
 	}
-	if now.After(c.nextSensors) {
-		c.readSensors(ctx)
-		c.nextSensors = now.Add(30 * time.Second)
+	if sensorsDue := now.After(c.nextSensors); sensorsDue || checkPower {
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		c.Battery, c.Power = power(probe, c.run)
+		if sensorsDue {
+			c.readSensors(probe)
+			c.nextSensors = now.Add(30 * time.Second)
+		}
+		cancel()
 	}
 	return c.sample, nil
 }
@@ -117,9 +122,6 @@ func (c *collector) readIO(ctx context.Context, now time.Time) {
 }
 
 func (c *collector) readSensors(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	c.Battery, c.Power = power(ctx, c.run)
 	c.CPUTemp, c.GPUTemp, c.GPU, c.GPUFan = nil, nil, nil, nil
 	// Windows reports ACPI thermal zones via WMI, with no reliable mapping to a CPU or GPU.
 	if runtime.GOOS != "windows" {
