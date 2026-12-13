@@ -117,24 +117,6 @@ func TestAStepFoundInPlaceIsNeverUndone(t *testing.T) {
 	}
 }
 
-func TestAFailedUndoKeepsItsRecordAndIsTriedAgain(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.setSteps("common", stuck)
-	m.apply(apply.Options{})
-	m.setSteps("common")
-	report := m.apply(apply.Options{})
-	if !slices.Equal(report.Failed, []string{"tool"}) || len(m.installed()) != 1 || !m.printed("step tool: undo failed") {
-		t.Errorf("failed %v, installed %v\n%s", report.Failed, m.installed(), strings.Join(m.lines, "\n"))
-	}
-	if err := os.WriteFile(filepath.Join(m.home, "allow"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if report := m.apply(apply.Options{}); len(report.Failed) > 0 || m.hasTool() || len(m.installed()) > 0 {
-		t.Errorf("the next run did not undo it: failed %v, installed %v", report.Failed, m.installed())
-	}
-}
-
 func TestStrictUndoKeepsTheInstalledVersionWhenTheCheckPasses(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

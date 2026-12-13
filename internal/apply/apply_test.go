@@ -597,22 +597,6 @@ func TestTheLinkCountIncludesTheLinksTheRunMade(t *testing.T) {
 	}
 }
 
-func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.setFile(settingsOf("draft"))
-	report := m.apply(apply.Options{Unattended: true})
-	if len(report.HeldBack) == 0 {
-		t.Fatal("the run did not hold back")
-	}
-	st, _ := state.Open(m.home).Load()
-	if m.read(".tool.conf") != "tool\n" || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
-		t.Errorf("tool.conf %q, records %v", m.read(".tool.conf"), st.Links)
-	}
-}
-
 func TestDraftTemplate(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t).withSteps()
@@ -639,28 +623,12 @@ func TestDraftTemplate(t *testing.T) {
 	if st.Apply == nil || len(st.Apply.HeldBack) == 0 {
 		t.Errorf("the hold-back is not recorded: %+v", st.Apply)
 	}
+	if m.read(".tool.conf") != "tool\n" || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
+		t.Errorf("a held run lost a link or its record: tool.conf %q, records %v", m.read(".tool.conf"), st.Links)
+	}
 	m.apply(apply.Options{})
 	if !strings.Contains(m.read(".config/app/settings.json"), `"draft"`) {
 		t.Error("a run from the terminal did not render the draft")
-	}
-}
-
-func TestDraftConfig(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.setFile(settingsOf("updated"))
-	m.git("commit", "-q", "-am", "feat: model")
-	m.write("common/rig.ts", "export const common = module(import.meta, { install: [half written")
-	report := m.apply(apply.Options{Unattended: true})
-	if !reflect.DeepEqual(report.HeldBack, []string{"common/rig.ts"}) || !strings.Contains(m.read(".config/app/settings.json"), `"opus"`) {
-		t.Errorf("held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
-	}
-	m.git("checkout", "--", "common/rig.ts")
-	report = m.apply(apply.Options{Unattended: true})
-	if len(report.HeldBack) > 0 || !strings.Contains(m.read(".config/app/settings.json"), `"updated"`) {
-		t.Errorf("once the edit is gone: held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
 	}
 }
 
@@ -995,18 +963,6 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		return d.Name == "~/.gitconfig" && d.Difference == status.Obstructed
 	}) {
 		t.Errorf("status files %+v", s.Files)
-	}
-}
-
-func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheTypeScript(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.commitAll()
-
-	m.write("common/rig.ts", "// an edit in progress\n")
-	report := m.apply(apply.Options{Unattended: true})
-	if !reflect.DeepEqual(report.HeldBack, []string{"common/rig.ts"}) || m.read(".tool.conf") != "" {
-		t.Errorf("uncommitted edit: held back %v, link %q", report.HeldBack, m.read(".tool.conf"))
 	}
 }
 

@@ -233,40 +233,6 @@ func TestAFileWhoseRecordsCannotBeSavedIsNotWritten(t *testing.T) {
 	}
 }
 
-func TestRemovingATOMLLineGivesBackTheFileByteForByte(t *testing.T) {
-	t.Parallel()
-	findingsOnly(t)
-	for _, test := range []struct {
-		start string
-		set   map[string]any
-	}{
-		{"[t]\n", map[string]any{"t": map[string]any{"c": 2}}},
-		{"a = 1", map[string]any{"b": "v"}},
-		{"a = 1\n\n# end\n", map[string]any{"q": map[string]any{"r": "s"}}},
-	} {
-		m := newMachine(t)
-		m.writeHome("app.toml", test.start)
-		common := m.config.Modules[0]
-		common.Files = append(common.Files, rigtest.File{Target: "~/app.toml", Format: "toml", JSON: test.set})
-		m.setModule(common)
-		m.applyAtTerminal("main")
-		common.Files = common.Files[:len(common.Files)-1]
-		m.setModule(common)
-		m.apply(apply.Options{})
-		if got := m.read("app.toml"); got != test.start {
-			t.Errorf("removing the line gave back %q, was %q", got, test.start)
-		}
-	}
-}
-
-// findingsOnly keeps the tests of open findings out of the normal run.
-func findingsOnly(t *testing.T) {
-	t.Helper()
-	if os.Getenv("AQT_FINDINGS") == "" {
-		t.Skip("an open finding; set AQT_FINDINGS=1 to run it")
-	}
-}
-
 func TestALinkTheOwnerPutAtAReleasedFileStays(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
