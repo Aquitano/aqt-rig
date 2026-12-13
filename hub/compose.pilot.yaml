@@ -2,8 +2,8 @@ name: rig-hub-pilot
 services:
   pilot:
     build:
-      context: ../..
-      dockerfile: examples/hub/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       target: pilot
     ports:
       - "127.0.0.1:8788:8787"

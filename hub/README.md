@@ -6,13 +6,12 @@ The CLI and agent skill use the name `rig-hub`. Existing workers and submitters 
 
 ## Try it locally
 
-Use Node 26 and Git. The source build also uses Bun 1.4.5. Run these commands from the repository root.
+Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. You can copy the entire `hub/` directory into your own repository. It includes the report schema, TypeScript definitions, sample data and Docker build context. Rig checks the two generated files in `src/contract/` against its Go types in CI.
 
 ```sh
-cd examples/hub
-mise exec -- bun install --frozen-lockfile --ignore-scripts
-mise exec -- bun run build
-mise exec -- node dist/trial.mjs
+bun install --frozen-lockfile --ignore-scripts
+bun run build
+node dist/trial.mjs
 ```
 
 If the bundles already exist, only the last command is needed. The trial binds a random loopback port and prints its URL. It uses a temporary repository, an in-memory database and one real local worker. Keep the terminal open.
@@ -22,11 +21,11 @@ If the bundles already exist, only the last command is needed. The trial binds a
 3. Choose **Sample fleet** in the hub menu for two Linux servers, two MacBooks and a Windows desktop. Try a simulated job or edit **Agents**, **Instructions** and download the reviewed patch. The sample never calls the API. You can also open `dist/index.html` directly.
 4. Stop the trial with Ctrl+C. This removes its temporary files. Use the persistent service below for real client tokens.
 
-In this folder, `mise exec -- bun run lint` runs Oxlint with the `@nkzw/oxlint-config` preset. `mise exec -- bun run check` runs the type check, lint, build, size report and tests. To run rig's own checks, use `mise run check` at the repository root.
+In this folder, `bun run lint` runs Oxlint with the `@nkzw/oxlint-config` preset. `bun run check` runs the type check, lint, build, size report and tests.
 
 ## Try CLIProxyAPI without an account
 
-From `examples/hub` in the checkout, run the following command with Docker Compose.
+From `hub` in the checkout, run the following command with Docker Compose.
 
 ```sh
 docker compose -f compose.pilot.yaml up --build
@@ -38,6 +37,23 @@ Expect three calls. A Responses request and a streamed Chat Completions request 
 
 For a real account, follow [the observer guide](observer/README.md) and [the opt-in Rig modules](rig/README.md). The regular hub image contains neither the proxy nor a model provider.
 
+## Upgrade from `examples/hub/`
+
+Git moves the tracked files to `hub/` and leaves your local files in `examples/hub/`. Stop the old Hub and any gateway before the first start from the new folder. Back up the data and settings. If a destination already exists, compare the two copies before moving anything.
+
+### Docker Compose
+
+1. Move `examples/hub/settings/` to `hub/settings/`. If you use the gateway, move `examples/hub/gateway/` to `hub/gateway/` too. Preserve ownership and permissions so the containers can still read `proxy.secret`, `settings.json`, `observer.token` and `gateway/config.yaml`.
+2. Restart from `hub/` using the same Compose files and project name. Both folders default to project `hub`, which reuses the `hub_hub-data` volume. Keep any custom project name and leave the volume in place.
+
+### Node
+
+1. In `hub/`, run the [install and build commands](#try-it-locally), `bun install --frozen-lockfile --ignore-scripts` and `bun run build`. Set the service working directory to `hub/` and its command to `node dist/server.mjs`.
+2. Keep `HUB_DATA` pointing at the same absolute directory. If you used the default, move the entire `examples/hub/data/` directory to `hub/data/` while the Hub is stopped, or set `HUB_DATA` to the old directory's absolute path.
+3. Check `HUB_SETTINGS`, `HUB_PROXY_SECRET_FILE` and file paths inside the settings JSON, including `router.observerTokenFile`. Node resolves relative paths from the service working directory. Update them to reach the existing files before restarting.
+
+For either setup, check that your existing machines and job history appear before enrolling another worker.
+
 ## Start a persistent hub
 
 Run `node dist/server.mjs` from this folder. Open [the local hub](http://127.0.0.1:8787). The default operator interface trusts local access and binds to IPv4 loopback. Use it on a machine where you trust the other local users. Set `HUB_DATA` to choose the database directory (default `./data`), `PORT` to change the port and `HUB_SETTINGS` to point to a JSON settings file.
@@ -47,7 +63,7 @@ The live view starts empty. The sample at `/demo` uses the same frontend with se
 ### Docker behind your existing access proxy
 
 1. Create a private `settings` directory here. Put a new random shared secret in `settings/proxy.secret`. Use the same value in the authenticated proxy's header configuration. Create `settings/settings.json` containing `{}` to start without integrations. Add sections from [the settings example](settings.example.json) as needed. Ensure the container's `node` user (UID 1000) can read these files.
-2. Run `docker compose up --build` from `examples/hub`. Compose publishes only `127.0.0.1:8787` on the Docker host. It mounts the settings read-only and stores the database in the `hub-data` volume. The health endpoint is `/healthz`.
+2. Run `docker compose up --build` from `hub`. Compose publishes only `127.0.0.1:8787` on the Docker host. It mounts the settings read-only and stores the database in the `hub-data` volume. The health endpoint is `/healthz`.
 3. Route a dedicated HTTPS origin to the hub. Set the following policies in your SSO or private access proxy. Strip any incoming `X-Rig-Hub-Proxy` before adding your own header. Keep the backend port private.
 
 | Request | Proxy policy |
@@ -117,11 +133,11 @@ A heartbeat tells Argus the worker is running. Rig reports are optional and arri
 
 - **No report yet.** If you enabled reports, check the URL, the worker token and the last Rig command's output. Argus cannot attribute a request that never reached it or failed authentication.
 - **Report rejected.** Compare `machine.id` in `aqt-rig status --json` with the worker ID. For a schema mismatch, check `aqt-rig --version`. If Rig sends a newer schema, update Argus. If Argus now reads a previously rejected schema, check for a fresh report after the next normal `sync` or `apply`.
-- **Rig 0.5.0 sends schema 7.** This Argus build reads schema 8. Follow the [Rig 0.6.0 upgrade steps](../../docs/releases/v0.6.0.md#upgrading-from-050). A timer stores the binary path, which can change during an upgrade. Only on machines with scheduled sync, run `aqt-rig timer off` before upgrading and `aqt-rig timer on` with the new binary afterward.
+- **Rig 0.5.0 sends schema 7.** This Argus build reads schema 8. Follow the [Rig 0.6.0 upgrade steps](https://github.com/Aquitano/aqt-rig/blob/main/docs/releases/v0.6.0.md#upgrading-from-050). A timer stores the binary path, which can change during an upgrade. Only on machines with scheduled sync, run `aqt-rig timer off` before upgrading and `aqt-rig timer on` with the new binary afterward.
 - **Collection failed.** Argus accepted the report, but Rig could not collect the machine's status. Run `aqt-rig status --json` on that machine to investigate.
 - **Overdue.** Argus warns after three sync intervals when the timer is on or outdated. If the timer state is unknown, Argus checks whether the latest report came from a scheduled run. With the timer off, the last accepted report keeps its age and never goes overdue.
 
-Neither `status` nor a dry run sends a report. The next accepted report from a normal `init`, `apply`, `sync` or `upgrade` clears the rejection. Argus keeps the latest rejection separate from the 96 accepted events per machine. See the [report schema](../../docs/report.schema.json) and [sender behavior](../../docs/spec.md#report).
+Neither `status` nor a dry run sends a report. The next accepted report from a normal `init`, `apply`, `sync` or `upgrade` clears the rejection. Argus keeps the latest rejection separate from the 96 accepted events per machine. See the [report schema](src/contract/report.schema.json) and [sender behavior](https://github.com/Aquitano/aqt-rig/blob/main/docs/spec.md#report).
 
 ## Submit work from an agent
 
@@ -196,4 +212,4 @@ The dashboard uses TanStack Router with hash history. A page address looks like 
 
 Tailwind utilities carry the `tw:` prefix, as in `tw:flex`. Rules in the feature CSS files sit in a lower cascade layer, so a `tw:` utility on the same element wins.
 
-Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file, and the sample works offline. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 260 KiB gzipped. It runs as part of `bun run check`, after the build. The Docker build and the repository's CI do not run it.
+Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file, and the sample works offline. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 260 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.

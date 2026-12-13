@@ -1,10 +1,10 @@
 import type { Catalog } from "../../../contract";
 import { baseline } from "../../../domain/sample";
 import { instructions, skillFolder } from "../../../domain/inventory";
-import guidance from "../../../../../config-repo/common/agents/AGENTS.md?raw";
-import review from "../../../../../config-repo/common/agents/skills/review/SKILL.md?raw";
-import pdfTools from "../../../../../config-repo/common/agents/skills/pdf-tools/SKILL.md?raw";
-import configs from "../../../../../config-repo/modules/agents.ts?raw";
+import guidance from "../../../../rig/sample/instructions.md?raw";
+import review from "../../../../rig/sample/review.md?raw";
+import pdfTools from "../../../../rig/sample/pdf-tools.md?raw";
+import configs from "../../../../rig/sample/agents.ts.txt?raw";
 import fleet from "../../../../rig/modules/fleet.ts?raw";
 import forge from "../../../../rig/modules/forge.ts?raw";
 import gateway from "../../../../rig/modules/gateway.ts?raw";

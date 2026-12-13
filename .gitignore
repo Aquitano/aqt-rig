@@ -1,3 +1,5 @@
+# Existing Hub checkouts can still hold local settings and data here.
+/examples/hub/
 /bin/
 /dist/
 /sim/work/
