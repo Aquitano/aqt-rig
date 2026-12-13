@@ -1,0 +1,163 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/disk"
+	"github.com/shirou/gopsutil/v4/mem"
+	network "github.com/shirou/gopsutil/v4/net"
+	"github.com/shirou/gopsutil/v4/sensors"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
+)
+
+type sample struct {
+	OS       string   `json:"os"`
+	System   string   `json:"system"`
+	Arch     string   `json:"arch"`
+	Chip     string   `json:"chip"`
+	Cores    int      `json:"cores"`
+	CPU      *float64 `json:"cpu"`
+	Memory   float64  `json:"memory"`
+	RAM      float64  `json:"ram"`
+	GPU      *float64 `json:"gpu"`
+	GPUFan   *float64 `json:"gpuFan"`
+	CPUTemp  *float64 `json:"cpuTemp"`
+	GPUTemp  *float64 `json:"gpuTemp"`
+	Battery  *bool    `json:"battery"`
+	Power    *string  `json:"power"`
+	Received *float64 `json:"received"`
+	Sent     *float64 `json:"sent"`
+	Read     *float64 `json:"read"`
+	Write    *float64 `json:"write"`
+	Volume   string   `json:"volume"`
+	Free     float64  `json:"free"`
+	Total    float64  `json:"total"`
+}
+
+type counters struct {
+	at      time.Time
+	in, out uint64
+}
+
+func (c *counters) rates(now time.Time, in, out uint64) (*float64, *float64) {
+	last := *c
+	*c = counters{at: now, in: in, out: out}
+	if last.at.IsZero() || !now.After(last.at) || last.in > in || last.out > out {
+		return nil, nil
+	}
+	scale := 1024 * now.Sub(last.at).Seconds()
+	return new(float64(in-last.in) / scale), new(float64(out-last.out) / scale)
+}
+
+type collector struct {
+	sample
+	disk, net           counters
+	nextIO, nextSensors time.Time
+	run                 command.Runner
+}
+
+func (c *collector) collect(ctx context.Context, volume string) (sample, error) {
+	const gib = 1 << 30
+	if c.OS == "" {
+		c.OS, c.Arch, c.Cores, c.Chip = runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.GOARCH
+		if c.OS == "darwin" {
+			c.OS = "mac"
+		}
+		c.System = runtime.GOOS + " " + runtime.GOARCH
+		if chips, err := cpu.InfoWithContext(ctx); err == nil && len(chips) > 0 && strings.TrimSpace(chips[0].ModelName) != "" {
+			c.Chip = strings.TrimSpace(chips[0].ModelName)
+		}
+	}
+	space, err := disk.UsageWithContext(ctx, volume)
+	if err != nil {
+		return sample{}, fmt.Errorf("read disk: %w", err)
+	}
+	ram, err := mem.VirtualMemoryWithContext(ctx)
+	if err != nil {
+		return sample{}, fmt.Errorf("read memory: %w", err)
+	}
+	c.Volume, c.Total, c.Free = volume, float64(space.Total)/gib, float64(space.Free)/gib
+	c.Memory, c.RAM = float64(ram.Total)/gib, ram.UsedPercent
+	c.CPU = nil
+	if load, err := cpu.PercentWithContext(ctx, 0, false); err == nil && len(load) > 0 {
+		c.CPU = &load[0]
+	}
+	now := time.Now()
+	if now.After(c.nextIO) {
+		c.readIO(ctx, now)
+		c.nextIO = now.Add(10 * time.Second)
+	}
+	if now.After(c.nextSensors) {
+		c.readSensors(ctx)
+		c.nextSensors = now.Add(30 * time.Second)
+	}
+	return c.sample, nil
+}
+
+func (c *collector) readIO(ctx context.Context, now time.Time) {
+	c.Received, c.Sent, c.Read, c.Write = nil, nil, nil, nil
+	if net, err := network.IOCountersWithContext(ctx, false); err == nil && len(net) != 0 {
+		c.Received, c.Sent = c.net.rates(now, net[0].BytesRecv, net[0].BytesSent)
+	}
+	if disks, err := disk.IOCountersWithContext(ctx); err == nil && len(disks) != 0 {
+		var read, written uint64
+		for _, d := range disks {
+			read += d.ReadBytes
+			written += d.WriteBytes
+		}
+		c.Read, c.Write = c.disk.rates(now, read, written)
+	}
+}
+
+func (c *collector) readSensors(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	c.Battery, c.Power = power(ctx, c.run)
+	c.CPUTemp, c.GPUTemp, c.GPU, c.GPUFan = nil, nil, nil, nil
+	// Windows reports ACPI thermal zones via WMI, with no reliable mapping to a CPU or GPU.
+	if runtime.GOOS != "windows" {
+		temperatures, _ := sensors.TemperaturesWithContext(ctx)
+		for _, sensor := range temperatures {
+			key := strings.ToLower(sensor.SensorKey)
+			switch {
+			case strings.Contains(key, "cpu"), strings.Contains(key, "coretemp"), strings.Contains(key, "k10temp"):
+				c.CPUTemp = &sensor.Temperature
+			case strings.Contains(key, "gpu"):
+				c.GPUTemp = &sensor.Temperature
+			}
+		}
+	}
+	raw, err := c.run(ctx, "nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu,fan.speed", "--format=csv,noheader,nounits")
+	if err != nil {
+		return
+	}
+	first, _, _ := strings.Cut(string(raw), "\n")
+	if fields := strings.Split(first, ","); len(fields) == 3 {
+		c.GPU, c.GPUTemp, c.GPUFan = reading(fields[0]), reading(fields[1]), reading(fields[2])
+	}
+}
+
+func reading(text string) *float64 {
+	if n, err := strconv.Atoi(strings.TrimSpace(text)); err == nil && n >= 0 && n <= 100 {
+		return new(float64(n))
+	}
+	return nil
+}
+
+func powerLabel(battery bool, percent int) (*bool, *string) {
+	label := "AC"
+	if battery {
+		label = "Battery"
+	}
+	if percent >= 0 && percent <= 100 {
+		label += fmt.Sprintf(" · %d%%", percent)
+	}
+	return &battery, &label
+}
