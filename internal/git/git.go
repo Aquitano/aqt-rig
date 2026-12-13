@@ -793,14 +793,9 @@ func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byt
 	for _, name := range names {
 		input.WriteString(name + "\n")
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", r.Dir, "--no-optional-locks", "cat-file", "--batch")
-	cmd.Env = append(append(os.Environ(), quietEnv...), r.env...)
-	cmd.Stdin = strings.NewReader(input.String())
-	out, err := cmd.Output()
+	out, err := r.runWith(ctx, timeout, nil, strings.NewReader(input.String()), "cat-file", "--batch")
 	if err != nil {
-		return nil, fmt.Errorf("git cat-file --batch: %w", err)
+		return nil, err
 	}
 	objects := map[string][]byte{}
 	for _, name := range names {
@@ -1174,10 +1169,10 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 		args = append(args, ":(literal)"+file)
 	}
 	out, err := r.run(ctx, args...)
-	if err != nil && Head(ctx, r.Dir) == "" {
-		return head, nil
-	}
 	if err != nil {
+		if _, unborn := r.Resolve(ctx, "HEAD"); unborn != nil {
+			return head, nil //nolint:nilerr // A HEAD without a commit holds nothing.
+		}
 		return nil, err
 	}
 	for _, entry := range splitZ(out) {

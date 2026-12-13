@@ -133,6 +133,23 @@ func TestAFolderInsideAnotherCheckoutInstallsNoExtensions(t *testing.T) {
 	}
 }
 
+// The checkout's own git dir wins over GIT_COMMON_DIR in the environment, as it does for tools,
+// so the install reads the files from the checkout's objects, not from another checkout's.
+func TestInstallIgnoresAGitCommonDirFromTheEnvironment(t *testing.T) {
+	repo, _ := installedExtension(t)
+	other := t.TempDir()
+	git(t, other, "init", "-q", "-b", "main")
+	git(t, other, "commit", "-q", "--allow-empty", "-m", "no extension")
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
+	store := state.Open(t.TempDir())
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(installedFolder(t, store), "extensions", "changelog", "index.ts")); got != "// committed\n" {
+		t.Errorf("installed index.ts = %q, want the checkout's committed one", got)
+	}
+}
+
 // A branch whose commit is not in the repo fails the install, whether that commit is installed
 // already or not, and the previous install stays.
 func TestABranchWhoseCommitIsMissingFailsTheInstall(t *testing.T) {
