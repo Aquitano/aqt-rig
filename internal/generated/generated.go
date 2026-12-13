@@ -251,10 +251,15 @@ func Released(env Env, files []File) ([]File, error) {
 	if err != nil {
 		err = fmt.Errorf("read the records: %w", err)
 	}
+	type declaration struct{ format, target string }
+	declared := map[declaration]bool{}
+	for _, f := range files {
+		declared[declaration{string(f.Format), f.Target}] = true
+	}
 	var released []File
 	for _, records := range all {
-		if len(records.Records) == 0 && records.MovedTo == "" && !gone(env, records.Target) || slices.ContainsFunc(files, func(f File) bool {
-			return string(f.Format) == records.Format && (f.Target == records.Target || sameFile(env, f.Target, records.Target))
+		if len(records.Records) == 0 && records.MovedTo == "" && !gone(env, records.Target) || declared[declaration{records.Format, records.Target}] || slices.ContainsFunc(files, func(f File) bool {
+			return string(f.Format) == records.Format && sameFile(env, f.Target, records.Target)
 		}) {
 			continue
 		}
