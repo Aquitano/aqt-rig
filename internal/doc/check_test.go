@@ -33,9 +33,10 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// TestCheckRefusesNamesAFormatCannotWrite: what Edit cannot write, Check refuses at build. Git
-// takes a section of letters, digits and -, and a variable of those that starts with a letter, as
-// git config --file f a_b.c x shows; npm ends a key at the first = and a line at a line break.
+// TestCheckRefusesNamesAFormatCannotWrite: what WriteINI and WriteGitconfig cannot write, Check
+// refuses at build. Git takes a section of letters, digits and -, and a variable of those that
+// starts with a letter, as git config --file f a_b.c x shows; npm ends a key at the first = and a
+// line at a line break.
 func TestCheckRefusesNamesAFormatCannotWrite(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -56,6 +57,7 @@ func TestCheckRefusesNamesAFormatCannotWrite(t *testing.T) {
 		{Gitconfig, Path{"a", "b_c"}, errGitName},
 		{Gitconfig, Path{"a", "x\ny", "v"}, errGitName},
 	}
+	writers := map[Format]func([]Leaf) ([]byte, error){INI: WriteINI, Gitconfig: WriteGitconfig}
 	for _, c := range cases {
 		desired := newObject()
 		if err := set(c.format, desired, c.path, text("v")); err != nil {
@@ -64,8 +66,8 @@ func TestCheckRefusesNamesAFormatCannotWrite(t *testing.T) {
 		if err := Check(c.format, desired); !errors.Is(err, c.want) {
 			t.Errorf("Check(%s, %q) = %v, want %v", c.format, c.path, err, c.want)
 		}
-		if out, err := Edit(c.format, nil, []Change{{c.path, text("v")}}); err == nil {
-			t.Errorf("Edit(%s, %q) wrote %q, which Check refuses", c.format, c.path, out)
+		if out, err := writers[c.format](Leaves(desired)); err == nil {
+			t.Errorf("%s %q wrote %q, which Check refuses", c.format, c.path, out)
 		}
 	}
 }
