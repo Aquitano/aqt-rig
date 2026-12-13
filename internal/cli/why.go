@@ -100,7 +100,10 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 				}
 			}
 			if g.json {
-				return g.document(report)
+				if err := g.document(report); err != nil {
+					return fail(ExitFailed, err)
+				}
+				return nil
 			}
 			printWhy(sys.Stdout, report)
 			return nil
