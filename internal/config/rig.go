@@ -100,7 +100,7 @@ var movedToEntry = map[string]string{
 	"config":   "is not read any more, since every repo writes its config in " + EntryFile + "; remove this key",
 	"profiles": "belongs in " + EntryFile + " now: write it in rig({ profiles })",
 	"default":  "belongs in " + EntryFile + " now: write it in rig({ default })",
-	"modules":  "belongs in " + EntryFile + " now: declare each with module() in a file " + EntryFile + " imports",
+	"modules":  "belongs in " + EntryFile + " now: call each module from a profile in rig({ profiles })",
 }
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each

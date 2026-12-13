@@ -621,7 +621,7 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
 	if linked := linkOnPath(root, ModulesManifest); linked != "" {
-		return nil, fmt.Errorf("%s is a link, and add writes only into folders of the repo", linked)
+		return nil, fmt.Errorf("%s is a link, and update writes only into folders of the repo", linked)
 	}
 	for _, name := range names {
 		c, ok := manifest.find(name)

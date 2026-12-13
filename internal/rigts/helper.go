@@ -29,7 +29,7 @@ var statusType string
 //go:embed plan.ts
 var planTypes string
 
-// HelperFile is the module rig.ts and its modules import rig() and module() from.
+// HelperFile is the module rig.ts and its modules import rig(), profile() and the rest of the helper from.
 const HelperFile = ".rig/aqt-rig.ts"
 
 const helperHeader = "// Written by aqt-rig for an editor and tsc from aqt-rig's own helpers and .env.schema. Do not\n" +
