@@ -320,8 +320,10 @@ func rendersAsWritten(store state.Store, known config.Known, file generated.File
 }
 
 func sameText(a, b string) bool {
-	return strings.ReplaceAll(a, "\r\n", "\n") == strings.ReplaceAll(b, "\r\n", "\n")
+	return newlines.Replace(a) == newlines.Replace(b)
 }
+
+var newlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 func heldText(h heldState) string {
 	switch h {
