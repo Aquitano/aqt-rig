@@ -54,3 +54,35 @@ func TestLinuxPowerReleasesBatteryHoldWhenMainsReturns(t *testing.T) {
 		t.Fatal("ignored a discharging battery with the adapter online")
 	}
 }
+
+func TestLinuxPowerReleasesBatteryHoldOnSystemUSB(t *testing.T) {
+	for _, tc := range []struct {
+		port, scope, online, status string
+		hold                        bool
+	}{
+		{"USB", "Device", "1", "Charging", true},
+		{"USB", "Unknown", "1", "", true},
+		{"USB", "", "1", "Charging", true},
+		{"USB", "System", "1", "", false},
+		{"USB", "System", "2", "", false},
+		{"CROS_USBPD_CHARGER0", "", "1", "Not charging", true},
+		{"CROS_USBPD_CHARGER0", "", "1", "Charging", false},
+	} {
+		supplies := fstest.MapFS{
+			"BAT0/type":         {Data: []byte("Battery")},
+			"BAT0/status":       {Data: []byte("Unknown")},
+			tc.port + "/type":   {Data: []byte("USB")},
+			tc.port + "/online": {Data: []byte(tc.online)},
+			tc.port + "/status": {Data: []byte(tc.status)},
+		}
+		if tc.scope != "" {
+			supplies[tc.port+"/scope"] = &fstest.MapFile{Data: []byte(tc.scope)}
+		}
+		var s sample
+		s.updatePower(powerLabel(true, 57))
+		s.updatePower(linuxPower(supplies))
+		if s.Battery == nil || *s.Battery != tc.hold {
+			t.Errorf("unexpected battery hold for %+v", tc)
+		}
+	}
+}
