@@ -128,6 +128,27 @@ func (m *machine) edit(name, text string) {
 	}
 }
 
+// agreeToReplace says yes to replacing what is in the way of the files.
+func (m *machine) agreeToReplace(files []generated.File) {
+	for _, e := range generated.InTheWayOf(m.env(), files) {
+		m.replace[e.Path] = e
+	}
+}
+
+func mkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (m *machine) settings() map[string]any {
 	m.t.Helper()
 	var v map[string]any
@@ -217,9 +238,7 @@ func TestALiveFileThatCannotBeReadIsKeptAndNotCalledBrokenJSON(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(m.repo, "folder"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(m.repo, "folder"), live); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, filepath.Join(m.repo, "folder"), live)
 	got := m.apply()["~/.claude/settings.json"]
 	if info, err := os.Stat(live); got.State != generated.Unreadable || got.Err == nil || err != nil || !info.IsDir() {
 		t.Errorf("a live file that cannot be read: %v, %v; still in place: %v", got.State, got.Err, err)
@@ -359,19 +378,13 @@ func TestALinkIntoTheRepoBecomesTheFileWithItsContent(t *testing.T) {
 	m.apply()
 	edited := "[user]\n  name = me\n[core]\n  editor = vim\n"
 	old := filepath.Join(m.repo, "out", "gitconfig")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(old, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, filepath.Dir(old))
+	writeLive(t, old, edited)
 	home := m.target("~/.gitconfig")
 	if err := os.Remove(home); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(old, home); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, old, home)
 	m.recorded[home] = true
 	if got := m.apply()["~/.gitconfig"]; got.State != generated.AppEdited || got.Found.Kind != links.Replaceable {
 		t.Errorf("state %v, found %v", got.State, got.Found)
@@ -387,17 +400,11 @@ func TestALinkIntoTheRepoBecomesTheFileWithItsContent(t *testing.T) {
 func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 	m := newMachine(t)
 	outside := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(outside, []byte(gitconfig), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeLive(t, outside, gitconfig)
 	home := m.target("~/.gitconfig")
-	if err := os.Symlink(outside, home); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, outside, home)
 	settings := m.target("~/.claude/settings.json")
-	if err := os.MkdirAll(filepath.Join(settings, "inside"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, filepath.Join(settings, "inside"))
 	if got := generated.InTheWayOf(m.env(), m.files()); len(got) != 2 {
 		t.Errorf("in the way: %v", got)
 	}
@@ -411,9 +418,7 @@ func TestALinkElsewhereOrAFolderIsInTheWayUntilSomeoneAgrees(t *testing.T) {
 	if _, isLink := links.Target(home); !isLink || !links.Exists(filepath.Join(settings, "inside")) {
 		t.Error("what was in the way was replaced without a yes")
 	}
-	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
-		m.replace[e.Path] = e
-	}
+	m.agreeToReplace(m.files())
 	got = m.apply()
 	if got["~/.gitconfig"].State != generated.InStep || got["~/.claude/settings.json"].State != generated.Created {
 		t.Errorf("after a yes: %v, %v", got["~/.gitconfig"].State, got["~/.claude/settings.json"].State)
@@ -430,16 +435,10 @@ func TestAFailedWriteLeavesTheLinkItWouldReplace(t *testing.T) {
 	m := newMachine(t)
 	const edited = "[user]\n  name = tester\n  editor = vim\n"
 	outside := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(outside, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeLive(t, outside, edited)
 	home := m.target("~/.gitconfig")
-	if err := os.Symlink(outside, home); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
-		m.replace[e.Path] = e
-	}
+	symlink(t, outside, home)
+	m.agreeToReplace(m.files())
 	generated.FailWrites(t, errors.New("disk full"))
 	if got := m.apply(); got["~/.gitconfig"].Err == nil {
 		t.Errorf("the write did not fail: %+v", got["~/.gitconfig"])
@@ -452,18 +451,12 @@ func TestAFailedWriteLeavesTheLinkItWouldReplace(t *testing.T) {
 func TestAYesCoversOnlyWhatWasThereWhenItWasGiven(t *testing.T) {
 	m := newMachine(t)
 	home := m.target("~/.gitconfig")
-	if err := os.Symlink(filepath.Join(t.TempDir(), "gitconfig"), home); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
-		m.replace[e.Path] = e
-	}
+	symlink(t, filepath.Join(t.TempDir(), "gitconfig"), home)
+	m.agreeToReplace(m.files())
 	if err := os.Remove(home); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(home, "inside"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, filepath.Join(home, "inside"))
 	if got := m.apply(); got["~/.gitconfig"].State != generated.InTheWay || !links.Exists(filepath.Join(home, "inside")) {
 		t.Errorf("a folder that replaced the approved link: %v", got["~/.gitconfig"].State)
 	}
@@ -471,9 +464,7 @@ func TestAYesCoversOnlyWhatWasThereWhenItWasGiven(t *testing.T) {
 
 func TestATargetInTheWayIsReportedBeforeMissingValues(t *testing.T) {
 	m := newMachine(t)
-	if err := os.MkdirAll(m.target("~/.gitconfig"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, m.target("~/.gitconfig"))
 	file := textFile("~/.gitconfig", fmtOf(config.Text("[user]\n\temail = "), envRef("GIT_EMAIL")))
 	got := map[string]generated.Outcome{}
 	for _, o := range generated.Apply(m.env(), []generated.File{file}) {
@@ -488,15 +479,9 @@ func TestAnApprovedFolderAtATargetMovesAside(t *testing.T) {
 	m := newMachine(t)
 	m.template("gitconfig.template", "[user]\n\tname = me\n")
 	home := m.target("~/.gitconfig")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "mine"), []byte("kept\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
-		m.replace[e.Path] = e
-	}
+	mkdir(t, home)
+	writeLive(t, filepath.Join(home, "mine"), "kept\n")
+	m.agreeToReplace(m.files())
 	got := m.apply()["~/.gitconfig"]
 	kept, err := os.ReadFile(filepath.Join(home+".pre-aqt-rig", "mine"))
 	if got.Moved != home+".pre-aqt-rig" || err != nil || string(kept) != "kept\n" || m.live("~/.gitconfig") != "[user]\n\tname = me\n" {
@@ -507,12 +492,8 @@ func TestAnApprovedFolderAtATargetMovesAside(t *testing.T) {
 func TestAFolderMovedAsideForAWriteThatFailsIsAChange(t *testing.T) {
 	m := newMachine(t)
 	home := m.target("~/.gitconfig")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range generated.InTheWayOf(m.env(), m.files()) {
-		m.replace[e.Path] = e
-	}
+	mkdir(t, home)
+	m.agreeToReplace(m.files())
 	generated.FailWrites(t, errors.New("disk full"))
 	got := m.apply()["~/.gitconfig"]
 	change, ok := got.Change(m.home)
@@ -527,31 +508,13 @@ func TestAFolderMovedAsideForAWriteThatFailsIsAChange(t *testing.T) {
 func TestAFolderMovedAsideByARunCutOffMovesBackWhenTheLineGoes(t *testing.T) {
 	m := newMachine(t)
 	home := m.target("~/.gitconfig")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "mine"), []byte("kept\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, home)
+	writeLive(t, filepath.Join(home, "mine"), "kept\n")
 	files := m.files()[1:]
-	for _, e := range generated.InTheWayOf(m.env(), files) {
-		m.replace[e.Path] = e
-	}
-	generated.CutAt(t, engine.Written)
-	func() {
-		defer func() {
-			if r, _ := recover().(error); !errors.Is(r, generated.ErrCut) {
-				t.Fatalf("the run was not cut off: %v", r)
-			}
-		}()
-		generated.Apply(m.env(), files)
-	}()
+	m.agreeToReplace(files)
+	cutApply(t, m.env(), files, engine.Written)
 	generated.Apply(m.env(), files)
-	released, err := generated.Released(m.env(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	generated.Apply(m.env(), released)
+	applyReleased(t, m.env())
 	if kept, err := os.ReadFile(filepath.Join(home, "mine")); err != nil || string(kept) != "kept\n" {
 		t.Errorf("the folder did not move back: %q, %v", kept, err)
 	}
@@ -567,22 +530,12 @@ func TestASecondFolderMovedAsideKeepsWhereTheFirstWent(t *testing.T) {
 		if err := os.RemoveAll(home); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(home, name), []byte("kept\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range generated.InTheWayOf(m.env(), files) {
-			m.replace[e.Path] = e
-		}
+		mkdir(t, home)
+		writeLive(t, filepath.Join(home, name), "kept\n")
+		m.agreeToReplace(files)
 		generated.Apply(m.env(), files)
 	}
-	released, err := generated.Released(m.env(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	generated.Apply(m.env(), released)
+	applyReleased(t, m.env())
 	if kept, err := os.ReadFile(filepath.Join(home, "first")); err != nil || string(kept) != "kept\n" {
 		t.Errorf("the first folder did not move back: %q, %v", kept, err)
 	}
@@ -596,17 +549,11 @@ func TestASecondFolderMovedAsideKeepsWhereTheFirstWent(t *testing.T) {
 func TestAFolderInTheWayStaysWhenItsSavedPathIsTakenBeforeTheMove(t *testing.T) {
 	m := newMachine(t)
 	home := m.target("~/.gitconfig")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, home)
 	files := m.files()[1:]
-	for _, e := range generated.InTheWayOf(m.env(), files) {
-		m.replace[e.Path] = e
-	}
+	m.agreeToReplace(files)
 	generated.BeforeWrite(t, func() {
-		if err := os.MkdirAll(filepath.Join(home+".pre-aqt-rig", "unrelated"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		mkdir(t, filepath.Join(home+".pre-aqt-rig", "unrelated"))
 	})
 	o := generated.Apply(m.env(), files)[0]
 	if info, err := os.Stat(home); o.Err == nil || err != nil || !info.IsDir() {
@@ -622,17 +569,11 @@ func TestAFolderInTheWayStaysWhenItsSavedPathIsTakenBeforeTheMove(t *testing.T) 
 func TestAFolderInTheWayMovesOnlyToItsSavedPath(t *testing.T) {
 	m := newMachine(t)
 	home := m.target("~/.gitconfig")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, home)
 	files := m.files()[1:]
-	for _, e := range generated.InTheWayOf(m.env(), files) {
-		m.replace[e.Path] = e
-	}
+	m.agreeToReplace(files)
 	generated.BeforeMove(t, func() {
-		if err := os.MkdirAll(filepath.Join(home+".pre-aqt-rig", "unrelated"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		mkdir(t, filepath.Join(home+".pre-aqt-rig", "unrelated"))
 	})
 	o := generated.Apply(m.env(), files)[0]
 	if info, err := os.Stat(home); o.Err == nil || o.Written || o.Moved != "" || err != nil || !info.IsDir() {
@@ -651,19 +592,13 @@ func TestAFileThatKeepsTheAppsVersionAndReplacesALinkIsALinkReplaced(t *testing.
 	m.apply()
 	live := `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "light"}`
 	inRepo := filepath.Join(m.repo, "out", "settings.json")
-	if err := os.MkdirAll(filepath.Dir(inRepo), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(inRepo, []byte(live), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, filepath.Dir(inRepo))
+	writeLive(t, inRepo, live)
 	home := m.target("~/.claude/settings.json")
 	if err := os.Remove(home); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(inRepo, home); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, inRepo, home)
 	m.recorded[home] = true
 	m.template("settings.json.template", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`)
 	got := m.apply()["~/.claude/settings.json"]
@@ -706,9 +641,7 @@ func TestAFileWrittenKeyByKeyKeepsEveryOtherByte(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := config.ExpandHome(test.target, m.home)
-			if err := os.WriteFile(path, []byte(test.live), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeLive(t, path, test.live)
 			files := []generated.File{fileOf(test.target, test.format, []config.Value{part})}
 			first := generated.Apply(m.env(), files)[0]
 			if data, _ := os.ReadFile(path); first.State != generated.Updated || string(data) != test.want {
@@ -728,9 +661,7 @@ func TestABaseRecordedForAnotherTargetIsNone(t *testing.T) {
 	one, _ := config.ParseValue([]byte(`{"k": 1}`))
 	two, _ := config.ParseValue([]byte(`{"k": 2}`))
 	generated.Apply(m.env(), []generated.File{jsonFile("~/.a", one)})
-	if err := os.WriteFile(filepath.Join(m.home, "a"), []byte(`{"k": 1}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeLive(t, filepath.Join(m.home, "a"), `{"k": 1}`)
 	got := generated.Apply(m.env(), []generated.File{jsonFile("~/a", two)})[0]
 	if data, _ := os.ReadFile(filepath.Join(m.home, "a")); got.State != generated.KeptLeaves || string(data) != `{"k": 1}` {
 		t.Errorf("state %v, file %q; want the file's own k kept", got.State, data)
@@ -798,11 +729,7 @@ func TestADeletedFileWrittenAgainKeepsWhatWasThereBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	generated.Apply(m.env(), files)
-	released, err := generated.Released(m.env(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o := generated.Apply(m.env(), released)[0]; o.Removed || m.live("~/.gitconfig") != gitconfig {
+	if o := applyReleased(t, m.env())[0]; o.Removed || m.live("~/.gitconfig") != gitconfig {
 		t.Errorf("removing the line removed the owner's file: %v", o.State)
 	}
 }
@@ -813,25 +740,17 @@ func TestALinkWithNothingToWriteThatChangesDuringTheRunStaysALink(t *testing.T) 
 	m := newMachine(t)
 	m.apply()
 	old := filepath.Join(m.repo, "out", "settings.json")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(old, []byte(m.live("~/.claude/settings.json")), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, filepath.Dir(old))
+	writeLive(t, old, m.live("~/.claude/settings.json"))
 	home := m.target("~/.claude/settings.json")
 	if err := os.Remove(home); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(old, home); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, old, home)
 	m.recorded[home] = true
 	raced := `{"model": "app", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`
 	generated.BeforeWrite(t, func() {
-		if err := os.WriteFile(old, []byte(raced), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeLive(t, old, raced)
 	})
 	got := m.apply()["~/.claude/settings.json"]
 	if _, isLink := links.Target(home); got.State != generated.Raced || got.Written || !isLink || m.live("~/.claude/settings.json") != raced {
@@ -845,26 +764,18 @@ func TestALinkIntoTheRepoThatChangesDuringTheRunStaysALink(t *testing.T) {
 	m := newMachine(t)
 	m.apply()
 	old := filepath.Join(m.repo, "out", "settings.json")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(old, []byte(`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "old"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, filepath.Dir(old))
+	writeLive(t, old, `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "old"}`)
 	home := m.target("~/.claude/settings.json")
 	if err := os.Remove(home); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(old, home); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, old, home)
 	m.recorded[home] = true
 	m.template("settings.json.template", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`)
 	raced := `{"model": "app", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "new"}`
 	generated.BeforeWrite(t, func() {
-		if err := os.WriteFile(old, []byte(raced), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeLive(t, old, raced)
 	})
 	got := m.apply()["~/.claude/settings.json"]
 	if _, isLink := links.Target(home); got.State != generated.Raced || got.Written || !isLink || m.live("~/.claude/settings.json") != raced {
@@ -886,21 +797,15 @@ func TestALinkReplacedByAnotherLinkDuringTheRunStays(t *testing.T) {
 			m := newMachine(t)
 			m.apply()
 			first, second := filepath.Join(m.repo, "out", "settings.json"), filepath.Join(m.repo, "out", "other.json")
-			if err := os.MkdirAll(filepath.Dir(first), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			mkdir(t, filepath.Dir(first))
 			for path, content := range map[string]string{first: settingsTemplate, second: `{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dark", "app": "second"}`} {
-				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				writeLive(t, path, content)
 			}
 			home := m.target("~/.claude/settings.json")
 			if err := os.Remove(home); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(first, home); err != nil {
-				t.Fatal(err)
-			}
+			symlink(t, first, home)
 			m.recorded[home] = true
 			m.template("settings.json.template", test.template)
 			pointee := first
@@ -908,9 +813,7 @@ func TestALinkReplacedByAnotherLinkDuringTheRunStays(t *testing.T) {
 				pointee = second
 			}
 			generated.BeforeWrite(t, func() {
-				if err := os.Symlink(pointee, home+".next"); err != nil {
-					t.Fatal(err)
-				}
+				symlink(t, pointee, home+".next")
 				if err := os.Rename(home+".next", home); err != nil {
 					t.Fatal(err)
 				}
@@ -933,15 +836,7 @@ func TestARunCutOffOnARealFileConverges(t *testing.T) {
 			m.edit("~/.claude/settings.json", `{"model": "sonnet", "app": 1}`)
 			files := m.files()[:1]
 			env := m.env().Agree(generated.ValuesInTheWay(m.env(), files))
-			generated.CutAt(t, point)
-			func() {
-				defer func() {
-					if r, _ := recover().(error); !errors.Is(r, generated.ErrCut) {
-						t.Fatalf("the run was not cut off: %v", r)
-					}
-				}()
-				generated.Apply(env, files)
-			}()
+			cutApply(t, env, files, point)
 			generated.Apply(m.env(), files)
 			if again := generated.Apply(m.env(), files)[0]; again.State != generated.InStep || m.settings()["model"] != "opus" {
 				t.Errorf("the next run did not converge: %v, %v", again.State, m.settings())
@@ -951,11 +846,7 @@ func TestARunCutOffOnARealFileConverges(t *testing.T) {
 			if before, err := doc.UnmarshalTyped(stored.Records[i].Before); err != nil || !doc.Equal(before, &doc.Value{Kind: doc.String, Text: "sonnet"}) {
 				t.Errorf("before = %s, %v", stored.Records[i].Before, err)
 			}
-			released, err := generated.Released(m.env(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			generated.Apply(m.env(), released)
+			applyReleased(t, m.env())
 			if got := m.settings(); !reflect.DeepEqual(got, map[string]any{"model": "sonnet", "app": 1.0}) {
 				t.Errorf("removing the line gave back %v", got)
 			}
@@ -976,14 +867,8 @@ func TestACreatedFileWithAByteOrderMarkGoesWithItsLastKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, append([]byte("\xef\xbb\xbf"), data...), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			released, err := generated.Released(m.env(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			o := generated.Apply(m.env(), released)[0]
+			writeLive(t, path, "\xef\xbb\xbf"+string(data))
+			o := applyReleased(t, m.env())[0]
 			if _, err := os.Stat(path); !o.Removed || !errors.Is(err, os.ErrNotExist) {
 				left, _ := os.ReadFile(path)
 				t.Errorf("removed %v, left %q", o.Removed, left)
