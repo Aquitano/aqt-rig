@@ -20,13 +20,14 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 		return nil, nil
 	}
 	var acPercent *int
-	var unknown bool
+	var unknown, externalPower bool
 	for _, entry := range entries {
 		read := func(key string) string {
 			data, _ := fs.ReadFile(supplies, entry.Name()+"/"+key)
 			return strings.TrimSpace(string(data))
 		}
-		if read("scope") == "Device" || read("present") == "0" {
+		scope := read("scope")
+		if scope == "Device" || read("present") == "0" {
 			continue
 		}
 		kind := read("type")
@@ -34,6 +35,7 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 			unknown = true
 		}
 		if kind != "Battery" {
+			externalPower = externalPower || adapterOnline(entry.Name(), kind, scope, read)
 			continue
 		}
 		percent, err := strconv.Atoi(read("capacity"))
@@ -50,8 +52,23 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 		}
 	}
 	// A second, idle battery cannot rule out discharge on an unreadable one.
-	if unknown || acPercent == nil {
-		return nil, nil
+	if !unknown && acPercent != nil {
+		return powerLabel(false, *acPercent)
 	}
-	return powerLabel(false, *acPercent)
+	if externalPower {
+		return powerLabel(false, -1)
+	}
+	return nil, nil
+}
+
+func adapterOnline(name, kind, scope string, read func(string) string) bool {
+	// Linux reports 1 for fixed voltage and 2 for programmable voltage.
+	if online := read("online"); online != "1" && online != "2" {
+		return false
+	}
+	if kind == "Mains" || scope == "System" && strings.HasPrefix(kind, "USB") {
+		return true
+	}
+	// ChromeOS EC omits scope and reports even an inactive input as online.
+	return kind == "USB" && scope == "" && strings.HasPrefix(name, "CROS_USBPD_CHARGER") && read("status") == "Charging"
 }
