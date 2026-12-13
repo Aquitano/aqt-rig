@@ -77,10 +77,14 @@ func (s Service) uninstall(ctx context.Context) error {
 
 func (s Service) registered(ctx context.Context) (bool, error) {
 	err := s.task(ctx, `if (!$task) { exit 2 }`)
-	if command.Exited(err) {
+	var exit *command.Error
+	if errors.As(err, &exit) && exit.Code == 2 {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, fmt.Errorf("look up the scheduled task: %w", err)
+	}
+	return true, nil
 }
 
 func (s Service) exited() error {

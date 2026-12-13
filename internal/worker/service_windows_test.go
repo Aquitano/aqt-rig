@@ -25,8 +25,10 @@ func TestAFailedFirstInstallUnregistersItsTask(t *testing.T) {
 		switch {
 		case strings.Contains(script, "Unregister-ScheduledTask"):
 			unregistered = true
-		case strings.Contains(script, "Register-ScheduledTask"), strings.Contains(script, "exit "):
+		case strings.Contains(script, "Register-ScheduledTask"):
 			return nil, &command.Error{Name: "powershell.exe", Code: 1}
+		case strings.Contains(script, "exit 2"):
+			return nil, &command.Error{Name: "powershell.exe", Code: 2}
 		}
 		return nil, nil
 	}
