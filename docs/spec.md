@@ -254,7 +254,7 @@ The machine `m` has these members:
 | `m.toml(...)` | the same for a TOML file (see Files from an object) |
 | `m.ini(target, doc)`, `m.gitconfig(target, doc)` | a whole INI or git config file, written from these keys |
 | `m.text(target, content)` | the whole content of a file |
-| `m.step(name, { env, check, run, undo })` | a command that runs when its check fails, and the one that removes what it installed |
+| `m.step(name, { env, check, run, undo, strictUndo })` | a command that runs when its check fails, and the one that removes what it installed |
 | `m.clean(...folders)` | dead links into the repo to remove from these folders |
 | `m.when(condition, body)` | the calls of `body` hold only on a machine where `condition` does |
 | `m.match(value, cases)` | each case declares a module under a condition that compares a public string with the case name |
@@ -351,7 +351,14 @@ m.link("~/.config/starship.toml", "base/starship.toml", { sync: true });
 
 ### Steps
 
-`m.step(name, { env, check, run, undo })` runs `run` when `check` fails. The build refuses a step with any other key, naming the line. A check is one of:
+`download({ url, sha256, target, executable })` is a native step action for one file. It takes an HTTPS URL, a SHA-256 of 64 hex digits, a file under `~/` and an optional boolean `executable` (default false). As a check it reads the local file only. A missing file fails the check. A wrong digest, a link, a target inside the repo or a missing execute bit on Unix stops the step. As a run it downloads at most 512 MiB over HTTPS, verifies the digest in a temporary file beside the target and installs it without replacing an existing file. Downloads never run the file. Use a distinct path for each version. The step owns no file record. Declare an explicit undo if you want to remove it.
+
+```ts
+const tool = download({ url, sha256, target: "~/.local/bin/example-1", executable: true });
+m.step("example", { check: tool, run: tool });
+```
+
+`m.step(name, { env, check, run, undo, strictUndo })` runs `run` when `check` fails. The build refuses a step with any other key, naming the line. A check is one of:
 
 | Check | Passes when |
 |---|---|
@@ -359,9 +366,10 @@ m.link("~/.config/starship.toml", "base/starship.toml", { sync: true });
 | `exists(path)` | `path` in the home folder exists |
 | `onPath(command)` | `command` is on the extended tool path |
 | `unchanged(path)` | the file or folder `path` of the repo holds what it held when the step last succeeded |
-| a command | the command exits 0 |
+| `download(spec)` | the target is a regular file with the requested digest and, where requested, the execute bit |
+| a shell command | the command exits 0 |
 
-A command is one of `` shell`...` ``, which runs with bash, `` pwsh`...` ``, which only a Windows profile's steps take, `script(path)`, a script of the repo run with bash from the repo root, and `installer(url)`, an `https://` URL whose download runs with bash. The bash is the first on `PATH`, and on Windows Git for Windows' `bash.exe` beside `git` before that, since the first bash on a Windows `PATH` is usually the WSL launcher. A machine without bash fails each such step with `bash is required to run install steps`. A `pwsh` command runs with the first `pwsh` on the extended tool path, or `powershell` where there is none, so PowerShell 7 that an earlier step installed runs the steps after it in the same apply. The text of a `shell` or `pwsh` command is passed as the owner wrote it, byte for byte, so `grep '\.json$'` keeps its backslash, except for the two escapes TypeScript needs inside a template: `\${` reaches the shell as `${` and `` \` `` as a backtick. So `\${NAME}` is expanded by bash, and a PowerShell backtick is written `` \` ``. A string or a number of rig.ts may stand in it as `${...}`, since the build knows it and it becomes text of the command. A value of the machine may not: one there, also inside a string, fails the build on the line of the command and says to name it in `env`.
+A command is one of `download(spec)`, `` shell`...` ``, which runs with bash, `` pwsh`...` ``, which only a Windows profile's steps take, `script(path)`, a script of the repo run with bash from the repo root, and `installer(url)`, an `https://` URL whose download runs with bash. The bash is the first on `PATH`, and on Windows Git for Windows' `bash.exe` beside `git` before that, since the first bash on a Windows `PATH` is usually the WSL launcher. A machine without bash fails each such step with `bash is required to run install steps`. A `pwsh` command runs with the first `pwsh` on the extended tool path, or `powershell` where there is none, so PowerShell 7 that an earlier step installed runs the steps after it in the same apply. The text of a `shell` or `pwsh` command is passed as the owner wrote it, byte for byte, so `grep '\.json$'` keeps its backslash, except for the two escapes TypeScript needs inside a template: `\${` reaches the shell as `${` and `` \` `` as a backtick. So `\${NAME}` is expanded by bash, and a PowerShell backtick is written `` \` ``. A string or a number of rig.ts may stand in it as `${...}`, since the build knows it and it becomes text of the command. A value of the machine may not: one there, also inside a string, fails the build on the line of the command and says to name it in `env`.
 
 ```ts
 m.step("note", {
@@ -374,6 +382,8 @@ m.step("note", {
 `env` maps a name to a public value of the machine: `env.NAME`, `env.NAME.or(...)`, a fact such as `m.hostname`, or a literal. The check and the command of the step, whatever their kind, get each name in their environment, which bash reads as `"$EMAIL"` and PowerShell as `$env:EMAIL`, so a space, a quote or a `$(...)` in a value reaches the command as that text and runs nothing. A name is letters, digits and `_`, not starting with a digit, so bash and PowerShell both read it as a variable. `HOME`, `PATH` and `DOTFILES`, which aqt-rig sets for every step, and any name that starts with `AQT_RIG_`, aqt-rig's own, are refused in any case, and so are two names that differ only in case, which Windows reads as one variable. A sensitive value in `env` fails the step at apply with `env.NAME is sensitive, so it may go only into a file's content`, before anything runs. A step that names a value the machine does not have waits. No output shows a value of `env`: a dry run prints the command as written and the names it would get.
 
 `undo`, which a step may leave out, removes what `run` installed once the step is no longer declared for the machine: its line was removed, its `m.when` no longer holds, or the machine took another profile.
+
+Use `strictUndo: true` with an idempotent undo when a failed check can mean that an installation is out of date or offline. Only a successful `run` replaces the recorded commands and environment. A passing check or a failed upgrade keeps the previous install's values. Enabling this option also clears any saved recovery check, even if the upgrade fails. Only a successful undo confirms removal. An undo that finds the installation already absent should succeed. The default rules below still apply to other steps.
 
 ```ts
 m.step("lazygit", {

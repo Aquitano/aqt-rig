@@ -51,6 +51,7 @@ type Step struct {
 type Action struct {
 	Kind config.ActionKind
 	Arg  string
+	File *config.DownloadSpec
 	Env  map[string]string
 }
 
@@ -81,6 +82,7 @@ type Runner struct {
 	Limits  Limits
 	// Download fetches an installer; nil downloads it over HTTPS.
 	Download func(ctx context.Context, url string) ([]byte, error)
+	HTTP     *http.Client
 }
 
 // Limits are how long a check and a step may run; zero is no limit.
@@ -136,7 +138,7 @@ func (r Runner) Check(ctx context.Context, check Action) (bool, error) {
 	case config.OnPath:
 		check = Action{Kind: config.Shell, Arg: "command -v " + quote(check.Arg)}
 	case config.Shell, config.Pwsh:
-	case config.Unchanged, config.Script, config.Installer:
+	case config.Unchanged, config.Script, config.Installer, config.Download:
 		return false, fmt.Errorf("a %s check cannot tell whether what a step installed is gone", check.Kind)
 	}
 	started, err := r.command(ctx, r.Limits.Check, check, io.Discard, io.Discard)
@@ -177,6 +179,9 @@ func (r Runner) check(ctx context.Context, step Step) (passed bool, why, hash st
 			why = "the step has not succeeded here yet"
 		}
 		return hash == step.Unchanged, why, hash, nil
+	case config.Download:
+		ok, err := r.matches(c.File)
+		return ok, c.File.Target + " is missing", "", err
 	case config.Shell, config.Pwsh, config.Script, config.Installer:
 	}
 	_, err = r.command(ctx, r.Limits.Check, c, io.Discard, io.Discard)
@@ -199,6 +204,8 @@ func (r Runner) command(ctx context.Context, limit time.Duration, a Action, stdo
 		return r.shell(ctx, limit, a.Env, stdout, stderr, "-c", a.Arg)
 	case config.Script:
 		return r.shell(ctx, limit, a.Env, stdout, stderr, filepath.Join(r.Repo, filepath.FromSlash(a.Arg)))
+	case config.Download:
+		return true, r.download(ctx, a.File)
 	case config.Installer:
 		file, err := r.fetch(ctx, a.Arg)
 		if err != nil {

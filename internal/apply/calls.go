@@ -402,7 +402,9 @@ func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
 		exposed = append(exposed, resolved.Sensitive...)
 		env[name] = resolved.Plain()
 	}
-	action := func(a config.Action) steps.Action { return steps.Action{Kind: a.Kind, Arg: a.Arg, Env: env} }
+	action := func(a config.Action) steps.Action {
+		return steps.Action{Kind: a.Kind, Arg: a.Arg, File: a.File, Env: env}
+	}
 	step = steps.Step{Name: c.Name, Unchanged: r.before.Unchanged[c.Name], Check: action(c.Check), Run: action(c.Run)}
 	return step, missing, exposed
 }

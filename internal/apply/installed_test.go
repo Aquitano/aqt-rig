@@ -93,6 +93,51 @@ func TestAFailedUndoKeepsItsRecordAndIsTriedAgain(t *testing.T) {
 	}
 }
 
+func TestStrictUndoKeepsTheInstalledVersionWhenTheCheckPasses(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	step := tool
+	step.StrictUndo = true
+	step.Env = map[string]any{"PIN": "v1"}
+	step.Undo = `test "$PIN" = v1 && rm "$HOME/tool"`
+	m.setSteps("common", step)
+	m.apply(apply.Options{})
+	step.Env, step.Run, step.Undo = map[string]any{"PIN": "v2"}, "false", "false"
+	m.setSteps("common", step)
+	if report := m.apply(apply.Options{}); len(report.Failed) > 0 || !m.hasTool() {
+		t.Fatalf("check failures %v, tool there %v", report.Failed, m.hasTool())
+	}
+	m.setSteps("common")
+	if report := m.apply(apply.Options{}); len(report.Failed) > 0 || m.hasTool() || len(m.installed()) > 0 {
+		t.Errorf("undo failures %v, installed %v, tool there %v", report.Failed, m.installed(), m.hasTool())
+	}
+}
+
+func TestStrictUndoRetriesWithTheLastSuccessfulInstall(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	step := rigtest.Step{
+		Name: "tool", Run: tool.Run, Env: map[string]any{"PIN": "v1"},
+		Undo: `test -f "$HOME/$PIN" && rm "$HOME/tool"`,
+	}
+	m.setSteps("common", step)
+	m.apply(apply.Options{})
+	step.StrictUndo = true
+	step.Run, step.Env = "false", map[string]any{"PIN": "v2"}
+	m.setSteps("common", step)
+	if report := m.apply(apply.Options{}); !slices.Equal(report.Failed, []string{"tool"}) {
+		t.Fatalf("upgrade failures %v", report.Failed)
+	}
+	m.setSteps("common")
+	if report := m.apply(apply.Options{}); !slices.Equal(report.Failed, []string{"tool"}) || len(m.installed()) != 1 {
+		t.Fatalf("undo failures %v, installed %v", report.Failed, m.installed())
+	}
+	m.writeHome("v1", "")
+	if report := m.apply(apply.Options{}); len(report.Failed) > 0 || m.hasTool() || len(m.installed()) > 0 {
+		t.Errorf("retry failures %v, installed %v, tool there %v", report.Failed, m.installed(), m.hasTool())
+	}
+}
+
 func TestAnotherProfileUndoesTheStepsOfTheOld(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

@@ -186,7 +186,7 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "an argument a call does not take", want: "aqt-rig: m.json() takes 2 arguments, not 3 at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  (m.json as Function)(\"~/.k.json\", { a: 1 }, { from: \"x.json\", sync: true });\n}) } });\n",
 		}},
-		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check, run and undo, not after at rig.ts:3:", extra: []string{
+		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check, run, undo and strictUndo, not after at rig.ts:3:", extra: []string{
 			"rig.ts", "import { onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { after: [\"links\"], check: onPath(\"x\"), run: shell`true` } as never);\n}) } });\n",
 		}},
 		{name: "an undo that is a script", want: "aqt-rig: m.step(\"s\"): undo takes shell`...` or pwsh`...`, whose text aqt-rig keeps on the machine, not script() at rig.ts:3:", extra: []string{

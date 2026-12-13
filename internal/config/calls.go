@@ -1,9 +1,13 @@
 package config
 
 import (
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -122,6 +126,7 @@ const (
 	Pwsh      ActionKind = "pwsh"
 	Script    ActionKind = "script"
 	Installer ActionKind = "installer"
+	Download  ActionKind = "download"
 )
 
 var actionKinds = []ActionKind{IsLink, Exists, OnPath, Unchanged, Shell, Pwsh, Script, Installer}
@@ -131,6 +136,35 @@ var actionKinds = []ActionKind{IsLink, Exists, OnPath, Unchanged, Shell, Pwsh, S
 type Action struct {
 	Kind ActionKind
 	Arg  string
+	File *DownloadSpec `json:",omitempty"`
+}
+
+type DownloadSpec struct {
+	URL        string `json:"url"`
+	SHA256     string `json:"sha256"`
+	Target     string `json:"target"`
+	Executable bool   `json:"executable"`
+}
+
+func parseDownload(value json.RawMessage) (Action, error) {
+	var file DownloadSpec
+	if err := json.Unmarshal(value, &file); err != nil {
+		return Action{}, fmt.Errorf("download(): %w", err)
+	}
+	u, err := url.Parse(file.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return Action{}, errors.New("download() needs an HTTPS URL without credentials or a fragment")
+	}
+	if _, err := hex.DecodeString(file.SHA256); err != nil || len(file.SHA256) != 64 {
+		return Action{}, errors.New("download() needs a SHA-256 of 64 hex digits")
+	}
+	file.SHA256 = strings.ToLower(file.SHA256)
+	name, home := strings.CutPrefix(file.Target, "~/")
+	if !home || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, ":\\\x00") {
+		return Action{}, errors.New("download() needs a file under ~/ without . or .. in its path")
+	}
+	arg := fmt.Sprintf("%s to %s (sha256 %s, executable %t)", file.URL, file.Target, file.SHA256, file.Executable)
+	return Action{Kind: Download, Arg: arg, File: &file}, nil
 }
 
 // Call is one call rig.ts made on the machine of a profile.
@@ -155,11 +189,12 @@ type Call struct {
 
 	// Name, Env, Check, Run and Undo belong to a step. Env names the public values of the machine
 	// its check and commands get in their environment. Undo is a shell or pwsh command, or nil.
-	Name  string
-	Env   map[string]Value
-	Check Action
-	Run   Action
-	Undo  *Action
+	Name       string
+	Env        map[string]Value
+	Check      Action
+	Run        Action
+	Undo       *Action
+	StrictUndo bool `json:",omitempty"`
 
 	Folders []string
 }
@@ -207,22 +242,23 @@ func (c Call) OutsideContent() []Ref {
 }
 
 type rawCall struct {
-	ID      string                     `json:"id"`
-	Kind    CallKind                   `json:"kind"`
-	At      Site                       `json:"at"`
-	Via     []Site                     `json:"via"`
-	When    []json.RawMessage          `json:"when"`
-	Target  string                     `json:"target"`
-	Source  string                     `json:"source"`
-	Format  FileFormat                 `json:"format"`
-	Doc     json.RawMessage            `json:"doc"`
-	Sync    bool                       `json:"sync"`
-	Name    string                     `json:"name"`
-	Env     map[string]json.RawMessage `json:"env"`
-	Check   json.RawMessage            `json:"check"`
-	Run     json.RawMessage            `json:"run"`
-	Undo    json.RawMessage            `json:"undo"`
-	Folders []string                   `json:"folders"`
+	ID         string                     `json:"id"`
+	Kind       CallKind                   `json:"kind"`
+	At         Site                       `json:"at"`
+	Via        []Site                     `json:"via"`
+	When       []json.RawMessage          `json:"when"`
+	Target     string                     `json:"target"`
+	Source     string                     `json:"source"`
+	Format     FileFormat                 `json:"format"`
+	Doc        json.RawMessage            `json:"doc"`
+	Sync       bool                       `json:"sync"`
+	Name       string                     `json:"name"`
+	Env        map[string]json.RawMessage `json:"env"`
+	Check      json.RawMessage            `json:"check"`
+	Run        json.RawMessage            `json:"run"`
+	Undo       json.RawMessage            `json:"undo"`
+	StrictUndo bool                       `json:"strictUndo"`
+	Folders    []string                   `json:"folders"`
 }
 
 func (raw rawCall) call() (Call, error) {
@@ -306,6 +342,7 @@ func (c *Call) parseStep(raw rawCall) error {
 		return err
 	}
 	if raw.Undo != nil {
+		c.StrictUndo = raw.StrictUndo
 		if c.Undo, err = parseUndo(raw.Undo); err != nil {
 			return err
 		}
@@ -338,6 +375,9 @@ func parseAction(raw json.RawMessage) (Action, error) {
 	}
 	for key, value := range fields {
 		kind := ActionKind(key)
+		if kind == Download {
+			return parseDownload(value)
+		}
 		if !slices.Contains(actionKinds, kind) {
 			return Action{}, fmt.Errorf("%s is no check or command", key)
 		}
