@@ -78,7 +78,7 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 		return fmt.Errorf("add worktree: %w", err)
 	}
 	added = true
-	if _, err := git(ctx, work, "-c", noHooks, "reset", "--hard", "--quiet"); err != nil {
+	if _, err := git(ctx, work, "-c", noHooks, "reset", "--hard", "--quiet", "--no-recurse-submodules"); err != nil {
 		return fmt.Errorf("check out commit: %w", err)
 	}
 	if len(job.Patch) > 0 {
