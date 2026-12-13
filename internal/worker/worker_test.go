@@ -168,6 +168,31 @@ func TestOutputRetriesKeepTheirSequenceAndOnlyThePendingTail(t *testing.T) {
 	}
 }
 
+func TestBatteryReservationRefreshesPowerBetweenSensorScans(t *testing.T) {
+	w := worker{cfg: settings{Volume: t.TempDir()}, scanAt: time.Now().Add(time.Minute)}
+	w.metrics.nextIO, w.metrics.nextSensors = w.scanAt, w.scanAt
+	w.metrics.Power = new("previous reading")
+	w.metrics.run = func(_ context.Context, name string, _ ...string) ([]byte, error) {
+		if name != "pmset" {
+			t.Errorf("unexpected sensor command %s", name)
+		}
+		return []byte("Battery Power 57%"), nil
+	}
+	if err := w.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p := w.info.Sample.Power; p == nil || *p != "previous reading" {
+		t.Fatal("monitoring alone refreshed the cached power reading")
+	}
+	w.info.Offers = []offer{{Project: "demo"}}
+	if err := w.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p := w.info.Sample.Power; p != nil && *p == "previous reading" {
+		t.Fatal("advertised work with an old power reading")
+	}
+}
+
 func TestMissingVolumeStillRenewsAndCancelsActiveWork(t *testing.T) {
 	home := t.TempDir()
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {

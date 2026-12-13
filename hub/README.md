@@ -37,6 +37,23 @@ Expect three calls. A Responses request and a streamed Chat Completions request 
 
 For a real account, follow [the observer guide](observer/README.md) and [the opt-in Rig modules](rig/README.md). The regular hub image contains neither the proxy nor a model provider.
 
+## Upgrade from `examples/hub/`
+
+Git moves the tracked files to `hub/` and leaves your local files in `examples/hub/`. Stop the old Hub and any gateway before the first start from the new folder. Back up the data and settings. If a destination already exists, compare the two copies before moving anything.
+
+### Docker Compose
+
+1. Move `examples/hub/settings/` to `hub/settings/`. If you use the gateway, move `examples/hub/gateway/` to `hub/gateway/` too. Preserve ownership and permissions so the containers can still read `proxy.secret`, `settings.json`, `observer.token` and `gateway/config.yaml`.
+2. Restart from `hub/` using the same Compose files and project name. Both folders default to project `hub`, which reuses the `hub_hub-data` volume. Keep any custom project name and leave the volume in place.
+
+### Node
+
+1. In `hub/`, run the [install and build commands](#try-it-locally), `bun install --frozen-lockfile --ignore-scripts` and `bun run build`. Set the service working directory to `hub/` and its command to `node dist/server.mjs`.
+2. Keep `HUB_DATA` pointing at the same absolute directory. If you used the default, move the entire `examples/hub/data/` directory to `hub/data/` while the Hub is stopped, or set `HUB_DATA` to the old directory's absolute path.
+3. Check `HUB_SETTINGS`, `HUB_PROXY_SECRET_FILE` and file paths inside the settings JSON, including `router.observerTokenFile`. Node resolves relative paths from the service working directory. Update them to reach the existing files before restarting.
+
+For either setup, check that your existing machines and job history appear before enrolling another worker.
+
 ## Start a persistent hub
 
 Run `node dist/server.mjs` from this folder. Open [the local hub](http://127.0.0.1:8787). The default operator interface trusts local access and binds to IPv4 loopback. Use it on a machine where you trust the other local users. Set `HUB_DATA` to choose the database directory (default `./data`), `PORT` to change the port and `HUB_SETTINGS` to point to a JSON settings file.

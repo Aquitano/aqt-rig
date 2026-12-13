@@ -256,9 +256,8 @@ func (r *run) gone(step state.InstalledStep) bool {
 	return err == nil && !passed && r.ctx.Err() == nil
 }
 
-// keepInstalled records a step whose run succeeded here with the undo it declares, keeps the undo
-// of one recorded before in step with the config, and forgets one that declares no undo any more.
-// It says whether the records changed.
+// keepInstalled records installs Rig performed. By default an edited undo takes effect on
+// the next apply. A strict undo stays with the version that actually ran.
 func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcome) (changed bool) {
 	i := slices.IndexFunc(r.installed, func(s state.InstalledStep) bool { return s.Name == c.Name && s.Profile == r.plan.Profile })
 	switch {
@@ -267,8 +266,11 @@ func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcom
 		return true
 	case c.Undo == nil || i < 0 && outcome != steps.Installed:
 		return false
-	case c.StrictUndo && outcome == steps.Failed:
-		return false
+	case c.StrictUndo && outcome != steps.Installed:
+		// Opting in also disables the previous check as proof of removal.
+		changed = r.installed[i].Check != nil
+		r.installed[i].Check = nil
+		return changed
 	}
 	now := state.InstalledStep{Name: c.Name, Profile: r.plan.Profile, Run: asRecorded(c.Run), Undo: asRecorded(*c.Undo), Env: step.Run.Env}
 	if !c.StrictUndo {
