@@ -193,7 +193,7 @@ func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	files, err := repo.ReadAt(context.Background(), "HEAD", []string{"my module.ts", "a\nb", "rig.ts"})
+	files, err := git.ReadAt(repo, context.Background(), "HEAD", []string{"my module.ts", "a\nb", "rig.ts"})
 	if err != nil || len(files) != 1 || string(files["rig.ts"]) != "export {}\n" {
 		t.Errorf("ReadAt = %q, %v; want rig.ts alone", files, err)
 	}

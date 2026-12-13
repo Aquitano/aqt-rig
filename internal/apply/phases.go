@@ -281,7 +281,7 @@ func (r *run) remindOwnSkills() {
 	if err != nil {
 		return
 	}
-	uncommitted, err := git.Uncommitted(r.ctx, r.env.Repo)
+	uncommitted, err := git.Repo{Dir: r.env.Repo}.Status(r.ctx)
 	if err != nil || len(uncommitted) == 0 {
 		return
 	}
@@ -291,9 +291,9 @@ func (r *run) remindOwnSkills() {
 	}
 	scope.AddSkills(committed)
 	own := map[string]bool{}
-	for path := range uncommitted {
-		if scope.Own(path) {
-			skill, _ := scope.SkillOf(path)
+	for _, c := range uncommitted {
+		if scope.Own(c.Path) {
+			skill, _ := scope.SkillOf(c.Path)
 			own[skill.Name] = true
 		}
 	}

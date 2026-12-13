@@ -188,20 +188,6 @@ func (r Repo) Files(ctx context.Context) ([]string, error) {
 	return files, nil
 }
 
-// Uncommitted lists the files with uncommitted changes, untracked ones included, as slash
-// paths relative to the repo. It does not touch the index.
-func Uncommitted(ctx context.Context, repo string) (map[string]bool, error) {
-	changes, err := Repo{Dir: repo}.Status(ctx)
-	if err != nil {
-		return nil, err
-	}
-	paths := make(map[string]bool, len(changes))
-	for _, c := range changes {
-		paths[c.Path] = true
-	}
-	return paths, nil
-}
-
 // Head is the commit HEAD points at, or "" outside a repository and before the first commit.
 func Head(ctx context.Context, repo string) string {
 	head, err := Repo{Dir: repo}.Resolve(ctx, "HEAD")
@@ -757,9 +743,9 @@ func literal(paths ...string) []string {
 	return specs
 }
 
-// ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
+// readAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
 // file the commit does not have is missing from the result.
-func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
+func (r Repo) readAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
 	// The batch reads one name per line, so a path with a newline cannot be asked for and counts
 	// as missing.
 	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return strings.Contains(p, "\n") })
@@ -869,7 +855,7 @@ func (r Repo) WriteFiles(ctx context.Context, rev string, entries []TreeEntry, d
 		files = append(files, e.Path)
 		executable[e.Path] = e.Mode == "100755"
 	}
-	contents, err := r.ReadAt(ctx, rev, files)
+	contents, err := r.readAt(ctx, rev, files)
 	if err != nil {
 		return err
 	}
@@ -927,8 +913,9 @@ func (r Repo) MergeBase(ctx context.Context, a, b string) (string, error) {
 	return base, err
 }
 
-// ReadFilesAt is ReadAt for regular files only: an entry the commit has as a link or a submodule
-// is missing from the result, as a file the commit does not have is.
+// ReadFilesAt reads files as the commit rev has them, by slash path, regular files only: an entry
+// the commit has as a link or a submodule is missing from the result, as a file the commit does
+// not have is.
 func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
 	if len(paths) == 0 {
 		return map[string][]byte{}, nil
@@ -943,7 +930,7 @@ func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[
 			regular = append(regular, e.Path)
 		}
 	}
-	return r.ReadAt(ctx, rev, regular)
+	return r.readAt(ctx, rev, regular)
 }
 
 // InIndex says whether the index holds path.
