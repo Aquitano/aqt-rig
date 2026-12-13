@@ -16,17 +16,14 @@ import (
 func TestAFolderSavedOverAReleasedFileIsKeptAndItsRecordDropped(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"mine\n"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/notes.txt", Text: []any{"mine\n"}})
 	m.apply(apply.Options{})
 	path := filepath.Join(m.home, "notes.txt")
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	m.writeHome("notes.txt/inside", "the owner's\n")
-	common.Files = common.Files[:len(common.Files)-1]
-	m.setModule(common)
+	release()
 	m.apply(apply.Options{})
 	if _, recorded, _ := state.Open(m.home).Records("~/notes.txt"); recorded || m.printed("asks to replace") {
 		t.Errorf("a released file whose target is now a folder keeps its record or asks to replace the folder:\n%s", strings.Join(m.lines, "\n"))
@@ -40,16 +37,13 @@ func TestAFolderSavedOverAReleasedFileIsKeptAndItsRecordDropped(t *testing.T) {
 func TestRemovingAFileLineMovesBackTheFolderAYesMovedAside(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
 	m.writeHome("notes.txt/inside", "the owner's\n")
 	m.applyAtTerminal("main")
 	if m.read("notes.txt") != "wanted\n" {
 		t.Fatalf("a yes did not write the file: %q\n%s", m.read("notes.txt"), strings.Join(m.lines, "\n"))
 	}
-	common.Files = common.Files[:len(common.Files)-1]
-	m.setModule(common)
+	release()
 	m.apply(apply.Options{})
 	if m.read("notes.txt/inside") != "the owner's\n" {
 		t.Errorf("removing the line left the owner's folder at ~/notes.txt.pre-aqt-rig:\n%s", strings.Join(m.lines, "\n"))
@@ -62,9 +56,7 @@ func TestRemovingAFileLineMovesBackTheFolderAYesMovedAside(t *testing.T) {
 func TestAReleasedFileWhoseTargetIsTheOwnersLeavesItsCopyAndDropsTheRecord(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
 	m.writeHome("notes.txt/inside", "the owner's\n")
 	m.applyAtTerminal("main")
 	copied := filepath.Join(m.home, "notes.txt.pre-aqt-rig")
@@ -72,12 +64,9 @@ func TestAReleasedFileWhoseTargetIsTheOwnersLeavesItsCopyAndDropsTheRecord(t *te
 		if err := os.RemoveAll(path); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(filepath.Join(m.home, "elsewhere"), path); err != nil {
-			t.Skip(err)
-		}
+		symlink(t, filepath.Join(m.home, "elsewhere"), path, t.Skip)
 	}
-	common.Files = common.Files[:len(common.Files)-1]
-	m.setModule(common)
+	release()
 	report := m.apply(apply.Options{})
 	if len(report.Failed) > 0 || !m.printed("stays at ~/notes.txt.pre-aqt-rig") {
 		t.Errorf("failed %v\n%s", report.Failed, strings.Join(m.lines, "\n"))
@@ -93,13 +82,9 @@ func TestAReleasedFileWhoseTargetIsTheOwnersLeavesItsCopyAndDropsTheRecord(t *te
 func TestAFileBehindAFolderLinkIntoTheRepoIsNotAskedAbout(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	m.addFiles(rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
 	m.write("common/cfg/notes.txt", "the repo's\n")
-	if err := os.Symlink(filepath.Join(m.repo, "common/cfg"), filepath.Join(m.home, "cfg")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, filepath.Join(m.repo, "common/cfg"), filepath.Join(m.home, "cfg"), t.Skip)
 	yes := m.applyAtTerminal("main")
 	if len(yes.asked) > 0 || m.read("cfg/notes.txt") != "the repo's\n" || !m.printed("~/cfg/notes.txt: it is in the repo") {
 		t.Errorf("asked %q, file %q\n%s", yes.asked, m.read("cfg/notes.txt"), strings.Join(m.lines, "\n"))
@@ -109,16 +94,12 @@ func TestAFileBehindAFolderLinkIntoTheRepoIsNotAskedAbout(t *testing.T) {
 func TestAFolderBehindAnOwnersFolderLinkIsNeitherAskedAboutNorMoved(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	m.addFiles(rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
 	outside := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(outside, "notes.txt"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(m.home, "cfg")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, outside, filepath.Join(m.home, "cfg"), t.Skip)
 	yes := m.applyAtTerminal("main")
 	if info, err := os.Stat(filepath.Join(outside, "notes.txt")); err != nil || !info.IsDir() || len(yes.asked) > 0 || !m.printed("~/cfg is a link") {
 		t.Errorf("asked %q, folder %v\n%s", yes.asked, err, strings.Join(m.lines, "\n"))
@@ -128,17 +109,13 @@ func TestAFolderBehindAnOwnersFolderLinkIsNeitherAskedAboutNorMoved(t *testing.T
 func TestALinkBehindAnOwnersFolderLinkIsNeitherAskedAboutNorMade(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Link = append(common.Link, [2]string{"~/cfg/x", "x"})
-	m.setModule(common)
+	m.addLink("~/cfg/x", "x")
 	m.write("common/x", "x\n")
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "x"), []byte("mine x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(m.home, "cfg")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, outside, filepath.Join(m.home, "cfg"), t.Skip)
 	yes := m.applyAtTerminal("main")
 	if _, isLink := links.Target(filepath.Join(outside, "x")); isLink || len(yes.asked) > 0 || !m.printed("~/cfg is a link") {
 		t.Errorf("asked %q\n%s", yes.asked, strings.Join(m.lines, "\n"))
@@ -153,12 +130,8 @@ func TestCleanRemovesNoLinkBehindAFolderThatIsALink(t *testing.T) {
 	m.setModule(common)
 	outside := t.TempDir()
 	dead := filepath.Join(outside, "dead")
-	if err := os.Symlink(filepath.Join(m.repo, "gone"), dead); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(m.home, "cfg")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, filepath.Join(m.repo, "gone"), dead, t.Fatal)
+	symlink(t, outside, filepath.Join(m.home, "cfg"), t.Skip)
 	for _, opts := range []apply.Options{{DryRun: true}, {}} {
 		m.lines = nil
 		m.apply(opts)
@@ -171,18 +144,15 @@ func TestCleanRemovesNoLinkBehindAFolderThatIsALink(t *testing.T) {
 func TestAFolderMovedAsideIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
 	m.writeHome("cfg/notes.txt/inside", "the owner's\n")
 	m.applyAtTerminal("main")
 	if err := os.RemoveAll(filepath.Join(m.home, "cfg")); err != nil {
 		t.Fatal(err)
 	}
 	m.write("common/cfg/notes.txt.pre-aqt-rig/repo", "the repo's\n")
-	common.Files = common.Files[:len(common.Files)-1]
-	common.Link = append(common.Link, [2]string{"~/cfg", "cfg"})
-	m.setModule(common)
+	release()
+	m.addLink("~/cfg", "cfg")
 	m.apply(apply.Options{})
 	if _, err := os.Stat(filepath.Join(m.repo, "common/cfg/notes.txt.pre-aqt-rig/repo")); err != nil || m.printed("moved back") || !m.printed("it is in the repo") {
 		t.Errorf("apply moved a folder of the repo back through a link: %v\n%s", err, strings.Join(m.lines, "\n"))
@@ -195,9 +165,7 @@ func TestAFolderMovedAsideIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
 func TestALinksCopyIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Link = append(common.Link, [2]string{"~/cfg/x", "x"})
-	m.setModule(common)
+	release := m.addLink("~/cfg/x", "x")
 	m.write("common/x", "x\n")
 	m.writeHome("cfg/x", "mine x\n")
 	m.applyAtTerminal("main")
@@ -205,11 +173,8 @@ func TestALinksCopyIsNotMovedBackThroughALinkIntoTheRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.write("common/cfg/x.pre-aqt-rig", "the repo's\n")
-	if err := os.Symlink(filepath.Join(m.repo, "common/cfg"), filepath.Join(m.home, "cfg")); err != nil {
-		t.Skip(err)
-	}
-	common.Link = common.Link[:len(common.Link)-1]
-	m.setModule(common)
+	symlink(t, filepath.Join(m.repo, "common/cfg"), filepath.Join(m.home, "cfg"), t.Skip)
+	release()
 	m.apply(apply.Options{})
 	if _, err := os.Stat(filepath.Join(m.repo, "common/cfg/x.pre-aqt-rig")); err != nil || m.printed("moved back") || !m.printed("move it back by hand") {
 		t.Errorf("apply moved a file of the repo back through a link: %v\n%s", err, strings.Join(m.lines, "\n"))
@@ -222,9 +187,7 @@ func TestAReleasedLinkKeepsItsRecordWhileItsFolderCannotBeRead(t *testing.T) {
 		t.Skip("a folder nobody can read needs file modes that hold for the user")
 	}
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Link = append(common.Link, [2]string{"~/cfg/x", "x"})
-	m.setModule(common)
+	release := m.addLink("~/cfg/x", "x")
 	m.write("common/x", "x\n")
 	m.writeHome("cfg/x", "mine x\n")
 	m.applyAtTerminal("main")
@@ -232,8 +195,7 @@ func TestAReleasedLinkKeepsItsRecordWhileItsFolderCannotBeRead(t *testing.T) {
 	if err := os.Chmod(cfg, 0); err != nil {
 		t.Fatal(err)
 	}
-	common.Link = common.Link[:len(common.Link)-1]
-	m.setModule(common)
+	release()
 	m.apply(apply.Options{})
 	if err := os.Chmod(cfg, 0o755); err != nil {
 		t.Fatal(err)
@@ -308,9 +270,7 @@ func findingsOnly(t *testing.T) {
 func TestALinkTheOwnerPutAtAReleasedFileStays(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
 	m.writeHome("notes.txt", "mine\n")
 	m.applyAtTerminal("main")
 	path := filepath.Join(m.home, "notes.txt")
@@ -318,11 +278,8 @@ func TestALinkTheOwnerPutAtAReleasedFileStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.write("common/notes.txt", "the repo's\n")
-	if err := os.Symlink(filepath.Join(m.repo, "common/notes.txt"), path); err != nil {
-		t.Skip(err)
-	}
-	common.Files = common.Files[:len(common.Files)-1]
-	m.setModule(common)
+	symlink(t, filepath.Join(m.repo, "common/notes.txt"), path, t.Skip)
+	release()
 	m.apply(apply.Options{})
 	if target, isLink := links.Target(path); !isLink || target != filepath.Join(m.repo, "common/notes.txt") || m.read("notes.txt") != "the repo's\n" {
 		t.Errorf("a released file replaced the owner's link: %q\n%s", m.read("notes.txt"), strings.Join(m.lines, "\n"))
@@ -338,13 +295,10 @@ func TestAFolderMovedAsideKeepsItsRecordWhileItsFolderCannotBeRead(t *testing.T)
 		t.Skip("an unreadable folder needs file modes that hold for the user")
 	}
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/cfg/notes.txt", Text: []any{"wanted\n"}})
 	m.writeHome("cfg/notes.txt/inside", "the owner's\n")
 	m.applyAtTerminal("main")
-	common.Files = common.Files[:len(common.Files)-1]
-	m.setModule(common)
+	release()
 	cfg := filepath.Join(m.home, "cfg")
 	if err := os.Chmod(cfg, 0o000); err != nil {
 		t.Fatal(err)

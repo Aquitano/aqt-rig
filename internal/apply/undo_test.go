@@ -39,6 +39,21 @@ func (m *machine) applyAtTerminal(profile string) *transcript {
 	return yes
 }
 
+// applyCutAt runs an apply at a terminal that answers yes, and ends it at point as if the process
+// ended there. A test that calls it cannot run in parallel, since CutAt changes the package.
+func (m *machine) applyCutAt(point engine.Point) {
+	m.t.Helper()
+	env := m.env("main")
+	env.Prompter = &transcript{}
+	apply.CutAt(m.t, point)
+	defer func() {
+		if r, _ := recover().(error); !errors.Is(r, apply.ErrCut) {
+			m.t.Fatalf("the run was not cut off: %v", r)
+		}
+	}()
+	_, _ = apply.Run(context.Background(), env, apply.Options{})
+}
+
 func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -193,9 +208,7 @@ func TestALinkInTheWayKeepsItsRecordedSourceWhenTheSourceChanges(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(m.repo, "common", "tool.conf"), path); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, filepath.Join(m.repo, "common", "tool.conf"), path, t.Fatal)
 	common.Link = nil
 	m.setModule(common)
 	m.apply(apply.Options{})
@@ -274,16 +287,12 @@ func TestAValueGivenBackKeepsItsType(t *testing.T) {
 	m := newMachine(t)
 	before := "when = 1979-05-27T07:32:00Z\nday = 1979-05-27\nbig = 9007199254740993\nratio = 1.0\nlimit = inf\n"
 	m.writeHome(".tool.toml", before)
-	common := m.config.Modules[0]
-	files := common.Files
-	common.Files = append(slices.Clone(files), rigtest.File{Target: "~/.tool.toml", Format: "toml", JSON: map[string]any{"when": "later", "day": "today", "big": 1, "ratio": 2, "limit": 3}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/.tool.toml", Format: "toml", JSON: map[string]any{"when": "later", "day": "today", "big": 1, "ratio": 2, "limit": 3}})
 	m.applyAtTerminal("main")
 	if got := m.read(".tool.toml"); strings.Contains(got, "1979") || strings.Contains(got, "inf") {
 		t.Fatalf("a yes did not replace the values: %s\n%s", got, strings.Join(m.lines, "\n"))
 	}
-	common.Files = files
-	m.setModule(common)
+	release()
 	m.apply(apply.Options{})
 	if got := m.read(".tool.toml"); got != before {
 		t.Errorf("given back as\n%s\nwant\n%s\n%s", got, before, strings.Join(m.lines, "\n"))
@@ -298,17 +307,7 @@ func TestARunCutOffWhileALinkReplacesARealFileConverges(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t)
 			m.writeHome(".tool.conf", "mine\n")
-			env := m.env("main")
-			env.Prompter = &transcript{}
-			apply.CutAt(t, point)
-			func() {
-				defer func() {
-					if r, _ := recover().(error); !errors.Is(r, apply.ErrCut) {
-						t.Fatalf("the run was not cut off: %v", r)
-					}
-				}()
-				_, _ = apply.Run(context.Background(), env, apply.Options{})
-			}()
+			m.applyCutAt(point)
 			m.apply(apply.Options{})
 			moved := m.read(".tool.conf.pre-aqt-rig")
 			if _, isLink := links.Target(filepath.Join(m.home, ".tool.conf")); isLink != (moved == "mine\n") || !isLink && m.read(".tool.conf") != "mine\n" {
@@ -438,9 +437,7 @@ func TestDryRunKeepsAnOwnersLinkInFrontOfASavedFolder(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(m.home, "other"), path); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, filepath.Join(m.home, "other"), path, t.Skip)
 	for _, preview := range []bool{true, false} {
 		m.apply(apply.Options{DryRun: preview})
 		if !m.printed("~/.x: a link to ") || !m.printed("a yes leaves it for now: does not parse") ||
@@ -505,9 +502,7 @@ func TestATargetThatIsTheSameFileAsAnotherIsTheSameTarget(t *testing.T) {
 	m := newMachine(t)
 	m.declareFile(rigtest.File{Target: "~/e/y", Text: []any{"mine\n"}})
 	m.apply(apply.Options{})
-	if err := os.Symlink(filepath.Join(m.home, "e"), filepath.Join(m.home, "d")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, filepath.Join(m.home, "e"), filepath.Join(m.home, "d"), t.Skip)
 	m.declareFile(rigtest.File{Target: "~/d/y", Text: []any{"mine\n"}})
 	m.apply(apply.Options{})
 	if m.read("e/y") != "mine\n" || m.printed("gave back") {
@@ -531,9 +526,7 @@ func TestALinkThatPointsElsewhereLosesItsRecordWhenItsLineGoes(t *testing.T) {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(to, path); err != nil {
-			t.Fatal(err)
-		}
+		symlink(t, to, path, t.Fatal)
 	}
 	relink(filepath.Join(m.repo, "extra", "extra.conf"))
 	common := m.config.Modules[0]
@@ -558,16 +551,12 @@ func TestAFileGivenBackComesBackByteForByte(t *testing.T) {
 	text, ini := "one\r\ntwo \xff\r\n", "key = caf\xe9\r\nother = 1\r\n"
 	m.writeHome(".x", text)
 	m.writeHome(".y.ini", ini)
-	common := m.config.Modules[0]
-	files := common.Files
-	common.Files = append(slices.Clone(files), rigtest.File{Target: "~/.x", Text: []any{"aqt-rig\n"}}, rigtest.File{Target: "~/.y.ini", Format: "ini", JSON: map[string]any{"key": "new"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/.x", Text: []any{"aqt-rig\n"}}, rigtest.File{Target: "~/.y.ini", Format: "ini", JSON: map[string]any{"key": "new"}})
 	m.applyAtTerminal("main")
 	if m.read(".x") != "aqt-rig\n" || strings.Contains(m.read(".y.ini"), "caf") {
 		t.Fatalf("a yes did not replace the content: %q %q\n%s", m.read(".x"), m.read(".y.ini"), strings.Join(m.lines, "\n"))
 	}
-	common.Files = files
-	m.setModule(common)
+	release()
 	m.apply(apply.Options{})
 	if m.read(".x") != text || m.read(".y.ini") != ini {
 		t.Errorf("given back as %q and %q, want %q and %q\n%s", m.read(".x"), m.read(".y.ini"), text, ini, strings.Join(m.lines, "\n"))
@@ -646,10 +635,7 @@ func TestARecordThatCannotBeReadDoesNotStopTheOthers(t *testing.T) {
 		t.Skip("needs a file this user cannot read")
 	}
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	files := common.Files
-	common.Files = append(slices.Clone(files), rigtest.File{Target: "~/.p", Text: []any{"p\n"}}, rigtest.File{Target: "~/.q", Text: []any{"q\n"}})
-	m.setModule(common)
+	release := m.addFiles(rigtest.File{Target: "~/.p", Text: []any{"p\n"}}, rigtest.File{Target: "~/.q", Text: []any{"q\n"}})
 	m.apply(apply.Options{})
 	dir := filepath.Join(state.Open(m.home).Dir(), "records")
 	entries, err := os.ReadDir(dir)
@@ -663,8 +649,7 @@ func TestARecordThatCannotBeReadDoesNotStopTheOthers(t *testing.T) {
 			}
 		}
 	}
-	common.Files = files
-	m.setModule(common)
+	release()
 	report := m.apply(apply.Options{})
 	if _, err := os.Lstat(filepath.Join(m.home, ".q")); err == nil || m.read(".p") != "p\n" || len(report.Failed) == 0 {
 		t.Errorf("~/.q is %q and ~/.p %q, failed %v\n%s", m.read(".q"), m.read(".p"), report.Failed, strings.Join(m.lines, "\n"))
@@ -730,20 +715,13 @@ func TestAnUnchangedGeneratedFileSaysUpToDate(t *testing.T) {
 func TestTheQuestionNamesOnlyWhatAYesDecides(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	common := m.config.Modules[0]
-	common.Files = append(common.Files, rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
-	m.setModule(common)
+	m.addFiles(rigtest.File{Target: "~/notes.txt", Text: []any{"wanted\n"}})
 	m.writeHome("notes.txt", "mine\n")
 	broken := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(broken, []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(m.home, ".config/app"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(broken, filepath.Join(m.home, ".config/app/settings.json")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, broken, filepath.Join(m.home, ".config/app/settings.json"), t.Skip)
 	env := m.env("main")
 	yes := &transcript{}
 	env.Prompter = yes

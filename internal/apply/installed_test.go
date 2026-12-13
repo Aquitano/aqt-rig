@@ -2,7 +2,6 @@ package apply_test
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +17,9 @@ import (
 
 // tool is a step that installs a file into the home folder and whose undo removes it.
 var tool = rigtest.Step{Name: "tool", Check: `test -e "$HOME/tool"`, Run: `touch "$HOME/tool"`, Undo: `rm "$HOME/tool"`}
+
+// stuck is tool with an undo that fails until ~/allow exists.
+var stuck = rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
 
 func (m *machine) setSteps(dir string, install ...rigtest.Step) {
 	m.t.Helper()
@@ -41,6 +43,46 @@ func (m *machine) installed() []string {
 }
 
 func (m *machine) hasTool() bool { return fileExists(filepath.Join(m.home, "tool")) }
+
+// installUnderOther installs step with the profile other, from the module extra, and takes it out
+// of extra again, so the next apply of main meets a record of another profile.
+func (m *machine) installUnderOther(step rigtest.Step) {
+	m.t.Helper()
+	m.setSteps("extra", step)
+	m.applyOther()
+	if !m.hasTool() {
+		m.t.Fatalf("the profile other did not install the tool\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.setSteps("extra")
+}
+
+// leaveUndoWaiting installs steps from a commit, makes change in the next commit, and checks that
+// an unattended run then leaves the undo of each step waiting.
+func (m *machine) leaveUndoWaiting(change func(), steps ...rigtest.Step) {
+	m.t.Helper()
+	m.setSteps("common", steps...)
+	m.commitAll()
+	m.apply(apply.Options{})
+	change()
+	m.commitAll()
+	var want []string
+	for _, step := range steps {
+		want = append(want, step.Name)
+	}
+	report := m.apply(apply.Options{Unattended: true})
+	if got := slices.Sorted(slices.Values(report.Saved.UndoWaiting)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		m.t.Fatalf("waiting %v, want %v\n%s", got, want, strings.Join(m.lines, "\n"))
+	}
+}
+
+// applyInterrupted runs an apply that ends when it calls interrupt, which arm puts into its env.
+func (m *machine) applyInterrupted(arm func(env *apply.Env, interrupt func())) (apply.Report, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := m.env("main")
+	arm(&env, cancel)
+	return apply.Run(ctx, env, apply.Options{})
+}
 
 func TestAStepAqtRigRanIsUndoneWhenItsLineGoes(t *testing.T) {
 	t.Parallel()
@@ -78,7 +120,7 @@ func TestAStepFoundInPlaceIsNeverUndone(t *testing.T) {
 func TestAFailedUndoKeepsItsRecordAndIsTriedAgain(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.setSteps("common", rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`})
+	m.setSteps("common", stuck)
 	m.apply(apply.Options{})
 	m.setSteps("common")
 	report := m.apply(apply.Options{})
@@ -141,10 +183,7 @@ func TestStrictUndoRetriesWithTheLastSuccessfulInstall(t *testing.T) {
 func TestAnotherProfileUndoesTheStepsOfTheOld(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.setSteps("extra", tool)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
+	m.installUnderOther(tool)
 	m.apply(apply.Options{})
 	if m.hasTool() || !m.printed("step tool: undone, since the machine took another profile") {
 		t.Errorf("tool there %v\n%s", m.hasTool(), strings.Join(m.lines, "\n"))
@@ -201,11 +240,7 @@ func TestAnotherProfileKeepsOnlyTheStepsWithTheSameRun(t *testing.T) {
 	m := newMachine(t)
 	shared := rigtest.Step{Name: "shared", Check: `test -e "$HOME/shared"`, Run: `touch "$HOME/shared"`, Undo: `rm "$HOME/shared"`}
 	m.setSteps("common", shared)
-	m.setSteps("extra", tool)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
+	m.installUnderOther(tool)
 	m.setSteps("common", shared, rigtest.Step{Name: "tool", Check: "true", Run: "exit 1", Undo: `touch "$HOME/wrong"`})
 	m.apply(apply.Options{})
 	if m.hasTool() || !fileExists(filepath.Join(m.home, "shared")) || !slices.Equal(m.installed(), []string{`shared: rm "$HOME/shared"`}) {
@@ -238,11 +273,7 @@ func TestAnotherProfileReleasesAStepWithAnotherEnv(t *testing.T) {
 	m := newMachine(t)
 	withEnv := tool
 	withEnv.Env = map[string]any{"FLAVOUR": "old"}
-	m.setSteps("extra", withEnv)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
+	m.installUnderOther(withEnv)
 	withEnv.Env = map[string]any{"FLAVOUR": "new"}
 	m.setSteps("common", withEnv)
 	m.apply(apply.Options{})
@@ -258,11 +289,7 @@ func TestAnotherProfileKeepsAStepWhoseEnvWaitsForAValue(t *testing.T) {
 	m := newMachine(t)
 	withEnv := tool
 	withEnv.Env = map[string]any{"MODE": "work"}
-	m.setSteps("extra", withEnv)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
+	m.installUnderOther(withEnv)
 	withEnv.Env = map[string]any{"MODE": rigtest.Env("MODE")}
 	m.setSteps("common", withEnv)
 	m.apply(apply.Options{})
@@ -276,12 +303,7 @@ func TestAnotherProfileKeepsAStepWhoseEnvWaitsForAValue(t *testing.T) {
 func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
-	m.setSteps("extra", stuck)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
+	m.installUnderOther(stuck)
 	m.setSteps("common", rigtest.Step{Name: "tool", Check: `test -e "$HOME/other-tool"`, Run: `touch "$HOME/other-tool"`, Undo: `rm "$HOME/other-tool"`})
 	m.apply(apply.Options{})
 	m.setSteps("common", rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `rm "$HOME/other-tool"`})
@@ -296,12 +318,7 @@ func TestAFailedUndoOfAnotherProfileNeverMatchesTheCurrentStep(t *testing.T) {
 func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
-	m.setSteps("extra", stuck)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
+	m.installUnderOther(stuck)
 	m.setSteps("common", rigtest.Step{Name: "tool", Check: "true", Run: "true"})
 	m.apply(apply.Options{})
 	m.setSteps("common", rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run})
@@ -317,14 +334,10 @@ func TestAFailedUndoOfAnotherProfileIsTriedAgainAndNotMoved(t *testing.T) {
 func TestAnotherProfileReleasesAStepWhoseConditionDoesNotHold(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	stuck := rigtest.Step{Name: "tool", Check: tool.Check, Run: tool.Run, Undo: `test -e "$HOME/allow" && rm "$HOME/tool"`}
-	m.setSteps("extra", stuck)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
-	stuck.When = &rigtest.Cond{On: rigtest.Fact("user"), Is: "nobody"}
-	m.setSteps("common", stuck)
+	m.installUnderOther(stuck)
+	guarded := stuck
+	guarded.When = &rigtest.Cond{On: rigtest.Fact("user"), Is: "nobody"}
+	m.setSteps("common", guarded)
 	m.apply(apply.Options{})
 	st, err := state.Open(m.home).Load()
 	if err != nil {
@@ -340,11 +353,7 @@ func TestAnotherProfileReleasesAStepWhoseConditionDoesNotHold(t *testing.T) {
 func TestAnotherProfileMovesAStepWithTheSameUndo(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.setSteps("extra", tool)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
+	m.installUnderOther(tool)
 	quiet := tool
 	quiet.Run = `touch "$HOME/tool" "$HOME/quiet"`
 	m.setSteps("common", quiet)
@@ -377,17 +386,7 @@ func TestAStepsRecordIsSavedBeforeTheRunEnds(t *testing.T) {
 	m := newMachine(t)
 	m.setSteps("common", tool)
 	m.writeHome(".tool.conf", "mine\n")
-	env := m.env("main")
-	env.Prompter = &transcript{}
-	apply.CutAt(t, engine.Claimed)
-	func() {
-		defer func() {
-			if r, _ := recover().(error); !errors.Is(r, apply.ErrCut) {
-				t.Fatalf("the run was not cut off: %v", r)
-			}
-		}()
-		_, _ = apply.Run(context.Background(), env, apply.Options{})
-	}()
+	m.applyCutAt(engine.Claimed)
 	if !m.hasTool() || !slices.Equal(m.installed(), []string{`tool: rm "$HOME/tool"`}) {
 		t.Errorf("tool there %v, installed %v\n%s", m.hasTool(), m.installed(), strings.Join(m.lines, "\n"))
 	}
@@ -444,17 +443,7 @@ func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
 	m.writeHome(".tool.conf", "mine\n")
 	hashed.Name = "tool2"
 	m.setSteps("common", hashed)
-	env := m.env("main")
-	env.Prompter = &transcript{}
-	apply.CutAt(t, engine.Claimed)
-	func() {
-		defer func() {
-			if r, _ := recover().(error); !errors.Is(r, apply.ErrCut) {
-				t.Fatalf("the run was not cut off: %v", r)
-			}
-		}()
-		_, _ = apply.Run(context.Background(), env, apply.Options{})
-	}()
+	m.applyCutAt(engine.Claimed)
 	st, err := state.Open(m.home).Load()
 	if err != nil {
 		t.Fatal(err)
@@ -469,14 +458,7 @@ func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
 func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.setSteps("common", tool)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.setSteps("common")
-	m.commitAll()
-	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
-		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
-	}
+	m.leaveUndoWaiting(func() { m.setSteps("common") }, tool)
 	m.setFile(settingsOf("draft"))
 	report := m.apply(apply.Options{Unattended: true})
 	if len(report.HeldBack) == 0 || !m.hasTool() || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
@@ -489,28 +471,21 @@ func TestAnUndoThatWaitsStaysNamedAfterARunThatHeldBack(t *testing.T) {
 func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedWhileValuesLoad(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.setSteps("common", tool)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.write(".env.schema", "# ---\n\n# @sensitive=false\nMODE=\n")
-	m.setSteps("common", rigtest.Step{Name: "other", Check: "false", Run: "true", Env: map[string]any{"MODE": rigtest.Env("MODE")}})
-	m.commitAll()
-	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
-		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	env := m.env("main")
-	planned := false
-	env.Print = func(_ apply.Level, label, _ string) { planned = planned || label == "profile" }
-	getenv := env.Getenv
-	env.Getenv = func(name string) string {
-		if planned {
-			cancel()
+	m.leaveUndoWaiting(func() {
+		m.write(".env.schema", "# ---\n\n# @sensitive=false\nMODE=\n")
+		m.setSteps("common", rigtest.Step{Name: "other", Check: "false", Run: "true", Env: map[string]any{"MODE": rigtest.Env("MODE")}})
+	}, tool)
+	report, err := m.applyInterrupted(func(env *apply.Env, interrupt func()) {
+		planned := false
+		env.Print = func(_ apply.Level, label, _ string) { planned = planned || label == "profile" }
+		getenv := env.Getenv
+		env.Getenv = func(name string) string {
+			if planned {
+				interrupt()
+			}
+			return getenv(name)
 		}
-		return getenv(name)
-	}
-	report, err := apply.Run(ctx, env, apply.Options{})
+	})
 	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
 		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
 	}
@@ -521,23 +496,14 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedBeforeItsUndo(t *testing.T
 	t.Parallel()
 	m := newMachine(t)
 	second := rigtest.Step{Name: "second", Check: `test -e "$HOME/second"`, Run: `touch "$HOME/second"`, Undo: `rm "$HOME/second"`}
-	m.setSteps("common", tool, second)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.setSteps("common")
-	m.commitAll()
-	if report := m.apply(apply.Options{Unattended: true}); len(report.Saved.UndoWaiting) != 2 {
-		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	env := m.env("main")
-	env.Print = func(_ apply.Level, label, text string) {
-		if label == "step" && strings.Contains(text, "undone") {
-			cancel()
+	m.leaveUndoWaiting(func() { m.setSteps("common") }, tool, second)
+	report, err := m.applyInterrupted(func(env *apply.Env, interrupt func()) {
+		env.Print = func(_ apply.Level, label, text string) {
+			if label == "step" && strings.Contains(text, "undone") {
+				interrupt()
+			}
 		}
-	}
-	report, err := apply.Run(ctx, env, apply.Options{})
+	})
 	if err == nil || !m.hasTool() || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"tool"}) {
 		t.Errorf("error %v, tool there %v, saved %+v", err, m.hasTool(), report.Saved)
 	}
@@ -552,11 +518,7 @@ func TestAnotherProfileReleasesAStepWhoseEnvReadsAnotherSensitiveValue(t *testin
 	m.write(values.Local, "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=new-token\n")
 	withEnv := tool
 	withEnv.Env = map[string]any{"TOKEN": "old-token"}
-	m.setSteps("extra", withEnv)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil || !m.hasTool() {
-		t.Fatalf("%v, tool there %v", err, m.hasTool())
-	}
-	m.setSteps("extra")
+	m.installUnderOther(withEnv)
 	withEnv.Env = map[string]any{"TOKEN": rigtest.Env("NPM_AUTH_TOKEN")}
 	m.setSteps("common", withEnv)
 	m.apply(apply.Options{})
@@ -570,22 +532,13 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedDuringItsUndo(t *testing.T
 	t.Parallel()
 	m := newMachine(t)
 	slow := rigtest.Step{Name: "slow", Check: `test -e "$HOME/slow"`, Run: `touch "$HOME/slow"`, Undo: `echo undoing; exec sleep 30`}
-	m.setSteps("common", slow)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.setSteps("common")
-	m.commitAll()
-	if report := m.apply(apply.Options{Unattended: true}); !slices.Equal(report.Saved.UndoWaiting, []string{"slow"}) {
-		t.Fatalf("waiting %v\n%s", report.Saved.UndoWaiting, strings.Join(m.lines, "\n"))
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	env := m.env("main")
-	env.Stdout = writerFunc(func(p []byte) (int, error) {
-		cancel()
-		return len(p), nil
+	m.leaveUndoWaiting(func() { m.setSteps("common") }, slow)
+	report, err := m.applyInterrupted(func(env *apply.Env, interrupt func()) {
+		env.Stdout = writerFunc(func(p []byte) (int, error) {
+			interrupt()
+			return len(p), nil
+		})
 	})
-	report, err := apply.Run(ctx, env, apply.Options{})
 	if _, statErr := os.Stat(filepath.Join(m.home, "slow")); err == nil || statErr != nil || report.Saved == nil || !slices.Equal(report.Saved.UndoWaiting, []string{"slow"}) {
 		t.Errorf("error %v, slow there %v, saved %+v", err, statErr == nil, report.Saved)
 	}

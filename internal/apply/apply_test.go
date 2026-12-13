@@ -126,6 +126,36 @@ func (m *machine) setModule(module rigtest.Module) {
 	rigtest.Write(m.t, m.repo, m.config)
 }
 
+// addFiles declares files in the module common, and release takes them out again.
+func (m *machine) addFiles(files ...rigtest.File) (release func()) {
+	m.t.Helper()
+	common := m.config.Modules[0]
+	common.Files = append(slices.Clone(common.Files), files...)
+	m.setModule(common)
+	return func() {
+		m.t.Helper()
+		common := m.config.Modules[0]
+		common.Files = slices.DeleteFunc(slices.Clone(common.Files), func(f rigtest.File) bool {
+			return slices.ContainsFunc(files, func(added rigtest.File) bool { return added.Target == f.Target })
+		})
+		m.setModule(common)
+	}
+}
+
+// addLink declares the link target to source in the module common, and release takes it out again.
+func (m *machine) addLink(target, source string) (release func()) {
+	m.t.Helper()
+	common := m.config.Modules[0]
+	common.Link = append(slices.Clone(common.Link), [2]string{target, source})
+	m.setModule(common)
+	return func() {
+		m.t.Helper()
+		common := m.config.Modules[0]
+		common.Link = slices.DeleteFunc(slices.Clone(common.Link), func(link [2]string) bool { return link[0] == target })
+		m.setModule(common)
+	}
+}
+
 func (m *machine) write(path, text string) {
 	m.t.Helper()
 	file := filepath.Join(m.repo, filepath.FromSlash(path))
@@ -166,6 +196,14 @@ func (m *machine) apply(opts apply.Options) apply.Report {
 		m.t.Fatalf("apply: %v", err)
 	}
 	return report
+}
+
+// applyOther applies the profile other, which adds the module extra.
+func (m *machine) applyOther() {
+	m.t.Helper()
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 func (m *machine) git(args ...string) {
@@ -242,9 +280,7 @@ func TestASkillGetsTheCommandAStepInstallsOnTheSameRun(t *testing.T) {
 func TestADryRunWritesNothing(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t).withSteps()
-	if err := os.Symlink(filepath.Join(m.repo, "gone"), filepath.Join(m.home, "dead")); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, filepath.Join(m.repo, "gone"), filepath.Join(m.home, "dead"), t.Fatal)
 	before := snapshot(t, m.home, m.repo)
 	report := m.apply(apply.Options{DryRun: true})
 	if after := snapshot(t, m.home, m.repo); !reflect.DeepEqual(before, after) {
@@ -304,13 +340,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 		".config/app/settings.json": filepath.Join(m.repo, "out", "config-app-settings.json"),
 	}
 	for path, target := range paths {
-		path = filepath.Join(m.home, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(target, path); err != nil {
-			t.Fatal(err)
-		}
+		symlink(t, target, filepath.Join(m.home, filepath.FromSlash(path)), t.Fatal)
 	}
 	settingsPath := filepath.Join(m.home, ".config", "app", "settings.json")
 	store := state.Open(m.home)
@@ -357,9 +387,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	if m.read(".extra.conf") != "extra\n" {
 		t.Fatal("the first profile's link is missing")
 	}
@@ -375,9 +403,7 @@ func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
 func TestAHomeCopiedElsewhereForgetsTheRecordsOfTheOldHome(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	old := m.home
 	stateFile := filepath.Join(".local", "state", "aqt-rig", "state.json")
 	data, err := os.ReadFile(filepath.Join(old, stateFile))
@@ -418,9 +444,7 @@ func TestAMissingLinkSourceIsNamedAsWrittenWithTheNameValidateSuggests(t *testin
 	m := newMachine(t)
 	m.write("extra/nested/ab", "ab\n")
 	m.setModule(rigtest.Module{Dir: "extra", Link: rigtest.Paths{{"~/.extra.conf", "nested/xb"}}})
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	if want := "link ~/.extra.conf: extra/nested/xb does not exist; did you mean extra/nested/ab?"; !slices.Contains(m.lines, want) {
 		t.Errorf("printed:\n%s\nwant %s", strings.Join(m.lines, "\n"), want)
 	}
@@ -523,13 +547,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 		}
 	}
 	for path, target := range paths {
-		path = filepath.Join(m.home, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join(old, filepath.FromSlash(target)), path); err != nil {
-			t.Fatal(err)
-		}
+		symlink(t, filepath.Join(old, filepath.FromSlash(target)), filepath.Join(m.home, filepath.FromSlash(path)), t.Fatal)
 	}
 	if err := os.MkdirAll(filepath.Join(m.home, ".agents", "skills", "delta"), 0o755); err != nil {
 		t.Fatal(err)
@@ -822,6 +840,19 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
+// symlink makes a link at path to target, and the folders above it. Where the link cannot be
+// made, it calls fail: t.Fatal, or t.Skip in a test that needs a link only where the system can
+// make one.
+func symlink(t *testing.T, target, path string, fail func(...any)) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		fail(err)
+	}
+}
+
 func snapshot(t *testing.T, roots ...string) map[string]string {
 	t.Helper()
 	found := map[string]string{}
@@ -880,12 +911,7 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 				t.Fatal(err)
 			}
 			target := filepath.Join(m.home, ".config", "app", "settings.json")
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(foreign, target); err != nil {
-				t.Fatal(err)
-			}
+			symlink(t, foreign, target, t.Fatal)
 			if test.base != "" {
 				if err := state.Open(m.home).SaveRecords(settingsRecords(t, test.base)); err != nil {
 					t.Fatal(err)
@@ -928,9 +954,7 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(m.home, ".gitconfig")
-	if err := os.Symlink(foreign, target); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, foreign, target, t.Fatal)
 	yes := m.env("main")
 	yes.Prompter = &transcript{}
 	unattended := m.env("main")
@@ -1023,9 +1047,7 @@ func TestAnUnattendedRunHoldsBackOnAnInputThatIsALink(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.write("schema", "# @defaultRequired=false\n")
-	if err := os.Symlink("schema", filepath.Join(m.repo, ".env.schema")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, "schema", filepath.Join(m.repo, ".env.schema"), t.Skip)
 	m.commitAll()
 	report := m.apply(apply.Options{Unattended: true})
 	if !reflect.DeepEqual(report.HeldBack, []string{".env.schema"}) || !m.printed(".env.schema is not a regular file") || m.read(".tool.conf") != "" {
@@ -1385,9 +1407,7 @@ func TestTheStatusOfACheckoutLeavesOutTheChangesOfAnApplyOfAnotherEvenThroughAnA
 	other.config.Modules = []rigtest.Module{{Dir: "common", Install: []rigtest.Step{{Name: "elsewhere", Check: "false", Run: "true"}}}}
 	rigtest.Write(t, other.repo, other.config)
 	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(other.repo, alias); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, other.repo, alias, t.Fatal)
 	env := other.env("main")
 	env.Repo = alias
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
@@ -1399,9 +1419,7 @@ func TestTheStatusOfACheckoutLeavesOutTheChangesOfAnApplyOfAnotherEvenThroughAnA
 	if err := os.Remove(alias); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(m.repo, alias); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, m.repo, alias, t.Fatal)
 	for _, repo := range []string{m.repo, alias} {
 		if got := m.appliedIn(repo); !reflect.DeepEqual(got.Changes, state.Changes{}) {
 			t.Errorf("the status of %s shows what an apply of %s changed: %v", repo, other.repo, m.describe(got.Changes))
@@ -1414,9 +1432,7 @@ func TestChangesSavedUnderAPathThatDoesNotResolveAreNeverShown(t *testing.T) {
 	m := newMachine(t)
 	m.apply(apply.Options{})
 	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), alias); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, filepath.Join(t.TempDir(), "gone"), alias, t.Fatal)
 	if err := state.Open(m.home).Update(func(st *state.State) { st.Apply.Repo = alias }); err != nil {
 		t.Fatal(err)
 	}
@@ -1470,9 +1486,7 @@ func TestApplyReportsUnlinkedSkillsPerDroppedAgent(t *testing.T) {
 func TestALaterApplyRecordsWhatItRemovedMergedAndRanInVain(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	if err := os.WriteFile(filepath.Join(m.home, ".config", "app", "settings.json"), []byte(`{"model": "opus", "theme": "light"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
