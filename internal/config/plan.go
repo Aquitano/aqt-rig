@@ -477,6 +477,9 @@ func (s seenCalls) checkStep(repo string, c Call, problem func(format string, ar
 		s.undos[key] = c
 	}
 	for _, action := range []Action{c.Check, c.Run} {
+		if action.File != nil {
+			targetIsSafe(Call{Target: action.File.Target}, s.os, problem)
+		}
 		if (action.Kind == Script || action.Kind == Unchanged) && !inRepo(repo, action.Arg) {
 			problem("%s(): %s is outside the repo", action.Kind, action.Arg)
 		}

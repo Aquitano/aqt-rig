@@ -2,12 +2,17 @@ package steps_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +20,42 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 )
+
+func TestDownloadVerifiesBeforePublishing(t *testing.T) {
+	t.Parallel()
+	r, _ := runner(t)
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, "worker")
+	}))
+	defer server.Close()
+	r.HTTP = server.Client()
+	file := &config.DownloadSpec{URL: server.URL, SHA256: strings.Repeat("0", 64), Target: "~/.local/bin/tool", Executable: true}
+	action := steps.Action{Kind: config.Download, File: file}
+	step := steps.Step{Name: "tool", Check: action, Run: action}
+	target := filepath.Join(r.Home, ".local", "bin", "tool")
+	if got := run(r, step, true); got.Outcome != steps.WouldRun || requests.Load() != 0 {
+		t.Fatal(got)
+	}
+	if got := run(r, step, false); got.Outcome != steps.Failed || !strings.Contains(got.Err.Error(), "SHA-256") || exists(target) {
+		t.Fatal(got)
+	}
+	file.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte("worker")))
+	if got := run(r, step, false); got.Outcome != steps.Installed {
+		t.Fatal(got)
+	}
+	if got := run(r, step, false); got.Outcome != steps.Present || requests.Load() != 2 {
+		t.Fatal(got)
+	}
+	file.SHA256 = strings.Repeat("0", 64)
+	if got := run(r, step, false); got.Outcome != steps.Failed || requests.Load() != 2 {
+		t.Fatal(got)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "worker" {
+		t.Fatalf("installed %q: %v", data, err)
+	}
+}
 
 func runner(t *testing.T) (steps.Runner, string) {
 	t.Helper()

@@ -47,7 +47,7 @@ func (r *run) printCommand(command steps.Action) {
 		for line := range strings.Lines(command.Arg) {
 			r.print(Info, "", "  "+strings.TrimRight(line, "\r\n"))
 		}
-	case config.Script, config.Installer:
+	case config.Script, config.Installer, config.Download:
 		r.print(Info, "", fmt.Sprintf("  %s(%s)", command.Kind, command.Arg))
 	case config.IsLink, config.Exists, config.OnPath, config.Unchanged:
 	}

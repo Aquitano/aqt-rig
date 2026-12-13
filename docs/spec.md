@@ -351,6 +351,13 @@ m.link("~/.config/starship.toml", "base/starship.toml", { sync: true });
 
 ### Steps
 
+`download({ url, sha256, target, executable })` is a native step action for one file. It takes an HTTPS URL, a SHA-256 of 64 hex digits, a file under `~/` and an optional boolean `executable` (default false). As a check it reads the local file only. A missing file fails the check. A wrong digest, a link, a target inside the repo or a missing execute bit on Unix stops the step. As a run it downloads at most 512 MiB over HTTPS, verifies the digest in a temporary file beside the target and installs it without replacing an existing file. Downloads never run the file. Use a distinct path for each version. The step owns no file record. Declare an explicit undo if you want to remove it.
+
+```ts
+const tool = download({ url, sha256, target: "~/.local/bin/example-1", executable: true });
+m.step("example", { check: tool, run: tool });
+```
+
 `m.step(name, { env, check, run, undo })` runs `run` when `check` fails. The build refuses a step with any other key, naming the line. A check is one of:
 
 | Check | Passes when |
@@ -359,9 +366,10 @@ m.link("~/.config/starship.toml", "base/starship.toml", { sync: true });
 | `exists(path)` | `path` in the home folder exists |
 | `onPath(command)` | `command` is on the extended tool path |
 | `unchanged(path)` | the file or folder `path` of the repo holds what it held when the step last succeeded |
-| a command | the command exits 0 |
+| `download(spec)` | the target is a regular file with the requested digest and, where requested, the execute bit |
+| a shell command | the command exits 0 |
 
-A command is one of `` shell`...` ``, which runs with bash, `` pwsh`...` ``, which only a Windows profile's steps take, `script(path)`, a script of the repo run with bash from the repo root, and `installer(url)`, an `https://` URL whose download runs with bash. The bash is the first on `PATH`, and on Windows Git for Windows' `bash.exe` beside `git` before that, since the first bash on a Windows `PATH` is usually the WSL launcher. A machine without bash fails each such step with `bash is required to run install steps`. A `pwsh` command runs with the first `pwsh` on the extended tool path, or `powershell` where there is none, so PowerShell 7 that an earlier step installed runs the steps after it in the same apply. The text of a `shell` or `pwsh` command is passed as the owner wrote it, byte for byte, so `grep '\.json$'` keeps its backslash, except for the two escapes TypeScript needs inside a template: `\${` reaches the shell as `${` and `` \` `` as a backtick. So `\${NAME}` is expanded by bash, and a PowerShell backtick is written `` \` ``. A string or a number of rig.ts may stand in it as `${...}`, since the build knows it and it becomes text of the command. A value of the machine may not: one there, also inside a string, fails the build on the line of the command and says to name it in `env`.
+A command is one of `download(spec)`, `` shell`...` ``, which runs with bash, `` pwsh`...` ``, which only a Windows profile's steps take, `script(path)`, a script of the repo run with bash from the repo root, and `installer(url)`, an `https://` URL whose download runs with bash. The bash is the first on `PATH`, and on Windows Git for Windows' `bash.exe` beside `git` before that, since the first bash on a Windows `PATH` is usually the WSL launcher. A machine without bash fails each such step with `bash is required to run install steps`. A `pwsh` command runs with the first `pwsh` on the extended tool path, or `powershell` where there is none, so PowerShell 7 that an earlier step installed runs the steps after it in the same apply. The text of a `shell` or `pwsh` command is passed as the owner wrote it, byte for byte, so `grep '\.json$'` keeps its backslash, except for the two escapes TypeScript needs inside a template: `\${` reaches the shell as `${` and `` \` `` as a backtick. So `\${NAME}` is expanded by bash, and a PowerShell backtick is written `` \` ``. A string or a number of rig.ts may stand in it as `${...}`, since the build knows it and it becomes text of the command. A value of the machine may not: one there, also inside a string, fails the build on the line of the command and says to name it in `env`.
 
 ```ts
 m.step("note", {
