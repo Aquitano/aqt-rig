@@ -44,6 +44,23 @@ func newRepo(t *testing.T, remote string, config ...string) git.Repo {
 	return git.Repo{Dir: repo}
 }
 
+// gitIn runs git in dir and returns what it printed.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return string(out)
+}
+
+// commitAll commits everything in the working tree of dir.
+func commitAll(t *testing.T, dir, message string) {
+	t.Helper()
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "--no-gpg-sign", "-m", message)
+}
+
 // script writes a shell script that appends its arguments to log and exits with code.
 func script(t *testing.T, name, log, output string, code int) string {
 	t.Helper()
@@ -94,15 +111,7 @@ func TestFetchNeverAsksButUsesTheOwnersCredentialHelper(t *testing.T) {
 
 func TestACommitInterruptedDuringItsHookLeavesNothingStaged(t *testing.T) {
 	repo := newRepo(t, "unused")
-	git := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-		return string(out)
-	}
-	git("commit", "-q", "--allow-empty", "-m", "base")
+	gitIn(t, repo.Dir, "commit", "-q", "--allow-empty", "-m", "base")
 	hook := filepath.Join(repo.Dir, ".git", "hooks", "pre-commit")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nsleep 1\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -115,7 +124,7 @@ func TestACommitInterruptedDuringItsHookLeavesNothingStaged(t *testing.T) {
 	if _, err := repo.Commit(ctx, "sync", "SKILL.md"); err == nil {
 		t.Fatal("a commit whose hook failed succeeded")
 	}
-	if staged := git("diff", "--cached", "--name-only"); staged != "" {
+	if staged := gitIn(t, repo.Dir, "diff", "--cached", "--name-only"); staged != "" {
 		t.Errorf("staged after the interrupted commit: %q", staged)
 	}
 }
@@ -160,9 +169,7 @@ func TestCheckoutNamesEachOperationByItsMarker(t *testing.T) {
 	if c, err := r.Checkout(ctx); err != nil || c.Operation != git.NoOperation || c.Branch == "" || c.Head != "" {
 		t.Fatalf("a repo before its first commit: %+v, %v", c, err)
 	}
-	if out, err := exec.Command("git", "-C", r.Dir, "commit", "-q", "--allow-empty", "-m", "base").CombinedOutput(); err != nil {
-		t.Fatalf("git commit: %v %s", err, out)
-	}
+	gitIn(t, r.Dir, "commit", "-q", "--allow-empty", "-m", "base")
 	if c, err := r.Checkout(ctx); err != nil || c.Head != git.Head(ctx, r.Dir) || c.Head == "" {
 		t.Fatalf("after the first commit: %+v, %v", c, err)
 	}
@@ -188,11 +195,7 @@ func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo.Dir, "rig.ts"), []byte("export {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "--no-gpg-sign", "-m", "base"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
+	commitAll(t, repo.Dir, "base")
 	files, err := git.ReadAt(repo, context.Background(), "HEAD", []string{"my module.ts", "a\nb", "rig.ts"})
 	if err != nil || len(files) != 1 || string(files["rig.ts"]) != "export {}\n" {
 		t.Errorf("ReadAt = %q, %v; want rig.ts alone", files, err)
@@ -225,11 +228,7 @@ func TestDeparturesComparesAFileWhoseNameGitWouldReadDifferently(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "--no-gpg-sign", "-m", "odd names"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
+	commitAll(t, repo.Dir, "odd names")
 	if departed, err := repo.Departures(context.Background(), names); err != nil || len(departed) != 0 {
 		t.Fatalf("a clean checkout: %v, %v", departed, err)
 	}
@@ -261,11 +260,7 @@ func TestDeparturesReadsTheConfigFolderInsideACheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "nested config"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
+	commitAll(t, repo.Dir, "nested config")
 	config := git.Repo{Dir: dir}
 	if departed, err := config.Departures(t.Context(), []string{"rig.ts"}); err != nil || len(departed) != 0 {
 		t.Fatalf("clean config: %v, %v", departed, err)
@@ -287,11 +282,7 @@ func TestDeparturesNamesAFileWhoseFolderIsNowAFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo.Dir, "opt", "optional.ts"), []byte("export {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "--no-gpg-sign", "-m", "optional"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
+	commitAll(t, repo.Dir, "optional")
 	if err := os.RemoveAll(filepath.Join(repo.Dir, "opt")); err != nil {
 		t.Fatal(err)
 	}
@@ -320,11 +311,7 @@ func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "many files"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo.Dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
+	commitAll(t, repo.Dir, "many files")
 	departed, err := repo.Departures(context.Background(), []string{"conf"})
 	if err != nil || len(departed) != 0 {
 		t.Fatalf("a clean folder of 9,000 files: %d departed, %v", len(departed), err)
@@ -336,23 +323,15 @@ func TestDeparturesComparesAFolderOfManyFiles(t *testing.T) {
 func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) {
 	sub := newRepo(t, "")
 	repo := newRepo(t, "")
-	gitIn := func(dir string, args ...string) {
-		t.Helper()
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
 	if err := os.WriteFile(filepath.Join(sub.Dir, "tool"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gitIn(sub.Dir, "add", "-A")
-	gitIn(sub.Dir, "commit", "-q", "--no-gpg-sign", "-m", "tool")
+	commitAll(t, sub.Dir, "tool")
 	if err := os.WriteFile(filepath.Join(repo.Dir, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gitIn(repo.Dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.Dir, "vendor/sub")
-	gitIn(repo.Dir, "add", "-A")
-	gitIn(repo.Dir, "commit", "-q", "--no-gpg-sign", "-m", "vendor")
+	gitIn(t, repo.Dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.Dir, "vendor/sub")
+	commitAll(t, repo.Dir, "vendor")
 	if err := os.WriteFile(filepath.Join(repo.Dir, "vendor", "build.log"), []byte("built\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
