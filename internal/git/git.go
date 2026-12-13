@@ -789,6 +789,10 @@ func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[strin
 // ReadObjects reads objects by the names git cat-file --batch takes, such as an object id, in one
 // run. An object git does not have is missing from the result.
 func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byte, error) {
+	objects := map[string][]byte{}
+	if len(names) == 0 {
+		return objects, nil
+	}
 	var input strings.Builder
 	for _, name := range names {
 		input.WriteString(name + "\n")
@@ -797,7 +801,6 @@ func (r Repo) ReadObjects(ctx context.Context, names []string) (map[string][]byt
 	if err != nil {
 		return nil, err
 	}
-	objects := map[string][]byte{}
 	for _, name := range names {
 		header, rest, ok := bytes.Cut(out, []byte("\n"))
 		if !ok {

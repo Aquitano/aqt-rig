@@ -238,11 +238,15 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if err := notAFile("rig.yaml"); err != nil {
 		return err
 	}
-	top, err := r.ReadFilesAt(ctx, local, []string{"rig.yaml"})
+	rig := slices.IndexFunc(entries, func(e git.TreeEntry) bool { return e.Path == "rig.yaml" })
+	if rig < 0 {
+		return nil
+	}
+	read, err := r.ReadObjects(ctx, []string{entries[rig].Object})
 	if err != nil {
 		return err
 	}
-	data, ok := top["rig.yaml"]
+	data, ok := read[entries[rig].Object]
 	if !ok {
 		return nil
 	}
