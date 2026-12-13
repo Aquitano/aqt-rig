@@ -39,10 +39,7 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 		if kind != "Battery" {
 			continue
 		}
-		percent, err := strconv.Atoi(read("capacity"))
-		if err != nil {
-			percent = -1
-		}
+		percent := batteryPercent(read("capacity"))
 		switch read("status") {
 		case "Discharging":
 			return powerLabel(true, percent)
@@ -60,4 +57,12 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 		return powerLabel(false, -1)
 	}
 	return nil, nil
+}
+
+func batteryPercent(capacity string) int {
+	percent, err := strconv.Atoi(capacity)
+	if err != nil {
+		return -1
+	}
+	return percent
 }
