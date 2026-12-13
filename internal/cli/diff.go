@@ -51,7 +51,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			if len(args) == 1 {
 				file, ok := generated.Find(files, args[0], sys.Home)
 				if !ok {
-					return fmt.Errorf("%s: %w", args[0], errNoSuchFile)
+					return fmt.Errorf("%s: %w", args[0], apply.ErrUnknownFile)
 				}
 				files = []generated.File{file}
 			}
@@ -103,8 +103,6 @@ func printValueWarnings(ctx context.Context, p printer, repo, profile string, pr
 		p.line(apply.Warn, "values", problem)
 	}
 }
-
-var errNoSuchFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
 
 // diffFile is how a generated file differs, as diff says it to people and to --json.
 type diffFile struct {
