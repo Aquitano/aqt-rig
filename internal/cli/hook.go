@@ -16,10 +16,14 @@ import (
 // takes no lock, since sync's own push runs it while sync holds the run lock.
 func hookCommand(sys *System) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:    "hook",
-		Short:  "Run a git hook aqt-rig installed",
-		Hidden: true,
-		Args:   cobra.NoArgs,
+		Use:                        "hook",
+		Short:                      "Run a git hook aqt-rig installed",
+		Hidden:                     true,
+		Args:                       unknownCommand,
+		SuggestionsMinimumDistance: 2,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "pre-push <remote> [<url>]",
