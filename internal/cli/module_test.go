@@ -198,11 +198,11 @@ func TestArgusUninstallsTheLastSuccessfulWorkerAfterAFailedUpgrade(t *testing.T)
 	f.expect(0, "--repo", f.repo, "module", "add", "argus")
 	const worker = `#!/bin/sh
 set -eu
-test "$1" = --managed && test "$2" = --config && test "$4" = service || exit 1
+test "$1" = --config && test "$3" = service || exit 1
 test ! -f "$HOME/offline" || exit 1
-case "$5" in
+case "$4" in
   status) test -f "$HOME/active" ;;
-  install) test -f "$3" && echo installed >> "$HOME/active" ;;
+  install) test -f "$2" && cp "$0" "$HOME/.local/share/argus/argus-worker" && echo installed >> "$HOME/active" ;;
   uninstall) echo stopped >> "$HOME/active" ;;
 esac
 `

@@ -9,13 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
-
-	"github.com/gofrs/flock"
 )
 
 func TestReloadWaitsForEnrollmentAndKeepsTheLastJobConnection(t *testing.T) {
@@ -60,8 +61,7 @@ func TestReloadWaitsForEnrollmentAndKeepsTheLastJobConnection(t *testing.T) {
 	}
 }
 
-func TestClaimRetriesAreIdempotentAndRespectDraining(t *testing.T) {
-	home := t.TempDir()
+func TestADrainingWorkerSettlesItsPendingClaimAndStartsNoOther(t *testing.T) {
 	var ids []string
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/worker/claim" || r.Header.Get("Authorization") != "Bearer machine" {
@@ -72,50 +72,26 @@ func TestClaimRetriesAreIdempotentAndRespectDraining(t *testing.T) {
 			t.Error(err)
 		}
 		ids = append(ids, body.RequestID)
-		if len(ids) <= 3 {
+		switch len(ids) {
+		case 1, 2, 3:
 			rw.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		if len(ids) == 4 {
+		case 4:
 			rw.WriteHeader(http.StatusBadRequest)
-			return
+		default:
+			_, _ = io.WriteString(rw, "null")
 		}
-		_, _ = io.WriteString(rw, "null")
 	}))
 	defer server.Close()
-	path := filepath.Join(home, "drain")
-	w := worker{api: client{url: server.URL, token: "machine"}, cfg: settings{Slots: 1}, drain: flock.New(path), busy: flock.New(filepath.Join(home, "busy"))}
-	drain := flock.New(path)
-	if err := drain.Lock(); err != nil {
-		t.Fatal(err)
+	w := worker{api: client{url: server.URL, token: "machine"}, cfg: settings{Slots: 1}}
+	if err := w.claim(t.Context(), false); err == nil {
+		t.Fatal("expected a lost claim reply")
 	}
-	if err := w.claim(t.Context(), false); err != nil || len(ids) != 0 {
-		t.Fatalf("claimed while draining: %v", err)
+	w.draining = true
+	for range 3 {
+		_ = w.claim(t.Context(), false)
 	}
-	if err := drain.Unlock(); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.claim(t.Context(), false); err == nil || !w.busy.Locked() || w.requestID == "" {
-		t.Fatal("released an unresolved claim")
-	}
-	if err := drain.Lock(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = drain.Unlock() }()
-	deadline := w.replayUntil
-	if err := w.claim(t.Context(), false); err == nil || w.replayUntil != deadline || !w.busy.Locked() {
-		t.Fatal("a failed replay changed the deadline or released the busy lock")
-	}
-	if err := w.claim(t.Context(), false); err != nil {
-		t.Fatal(err)
-	}
-	server.Close()
-	if len(ids) != 5 || ids[0] == "" || len(slices.Compact(ids)) != 1 || w.requestID != "" || w.busy.Locked() {
-		t.Fatalf("claim IDs %v or lock retained", ids)
-	}
-	w.requestID, w.replayUntil = "expired", time.Now().Add(-time.Second)
-	if err := w.claim(t.Context(), false); !errors.Is(err, context.DeadlineExceeded) || w.requestID != "" || w.busy.Locked() {
-		t.Fatalf("expired claim blocked the drain: %v", err)
+	if len(ids) != 5 || ids[0] == "" || len(slices.Compact(ids)) != 1 {
+		t.Fatalf("claim IDs %v, want five requests with one ID", ids)
 	}
 }
 
@@ -245,4 +221,146 @@ func TestMissingVolumeStillRenewsAndCancelsActiveWork(t *testing.T) {
 	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "read disk") || ctx.Err() == nil {
 		t.Fatalf("volume error %v, job cancellation %v", err, ctx.Err())
 	}
+}
+
+func writeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.WriteFile(path+".new", []byte(data), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func gitRepo(t *testing.T) (string, string) {
+	t.Helper()
+	repo := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := git(t.Context(), repo, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	run("init", "-q")
+	run("-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base")
+	return repo, run("rev-parse", "HEAD")
+}
+
+// runWorker starts Run against hub with its own executable file, and returns that file and
+// what Run returns.
+func runWorker(t *testing.T, hub http.HandlerFunc, settings string) (string, <-chan error) {
+	t.Helper()
+	home := t.TempDir()
+	server := httptest.NewServer(hub)
+	t.Cleanup(server.Close)
+	binary := filepath.Join(home, "argus-worker")
+	writeFile(t, binary, "first build")
+	writeFile(t, filepath.Join(home, "token"), "machine")
+	file := filepath.Join(home, "worker.json")
+	writeFile(t, file, fmt.Sprintf(`{"url":%q,"tokenFile":"token","onBattery":true%s}`, server.URL, settings))
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	sensors := func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no sensors") }
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, file, home, "test", binary, sensors) }()
+	return binary, done
+}
+
+func waitForRun(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the worker kept running after its executable was replaced")
+	}
+}
+
+func waitFor(t *testing.T, event <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-event:
+	case <-time.After(20 * time.Second):
+		t.Fatal(what)
+	}
+}
+
+func skipWhereAWorkerNeverDrains(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("install on Windows stops the worker before it replaces the file")
+	}
+}
+
+func TestAReplacedWorkerFinishesItsJobClaimsNothingAndExits(t *testing.T) {
+	skipWhereAWorkerNeverDrains(t)
+	t.Parallel()
+	repo, head := gitRepo(t)
+	var mu sync.Mutex
+	claims := 0
+	finishing, drained, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var drainedOnce, finishingOnce sync.Once
+	binary, done := runWorker(t, func(rw http.ResponseWriter, r *http.Request) {
+		switch path.Base(r.URL.Path) {
+		case "heartbeat":
+			var h heartbeat
+			if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
+				t.Error(err)
+			}
+			if h.Slots == 1 && len(h.Active) == 1 {
+				drainedOnce.Do(func() { close(drained) })
+			}
+			_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false}`)
+		case "claim":
+			mu.Lock()
+			claims++
+			first := claims == 1
+			mu.Unlock()
+			if !first {
+				_, _ = io.WriteString(rw, "null")
+				return
+			}
+			fmt.Fprintf(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"other","commit":%q}`, head)
+		case "output":
+			_, _ = io.WriteString(rw, `{"cancel":false}`)
+		case "finish":
+			finishingOnce.Do(func() { close(finishing) })
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			rw.WriteHeader(http.StatusNoContent)
+		}
+	}, fmt.Sprintf(`,"slots":2,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo))
+	waitFor(t, finishing, "the job never finished")
+	writeFile(t, binary, "second build")
+	waitFor(t, drained, "the worker did not report itself full while its job ran")
+	close(release)
+	waitForRun(t, done)
+	mu.Lock()
+	defer mu.Unlock()
+	if claims != 2 {
+		t.Fatalf("%d claims, want the job and one empty claim before the replacement", claims)
+	}
+}
+
+func TestAnIdleReplacedWorkerExitsAtItsNextPass(t *testing.T) {
+	skipWhereAWorkerNeverDrains(t)
+	t.Parallel()
+	beat := make(chan struct{}, 8)
+	binary, done := runWorker(t, func(rw http.ResponseWriter, r *http.Request) {
+		if path.Base(r.URL.Path) != "heartbeat" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		beat <- struct{}{}
+		_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false}`)
+	}, "")
+	waitFor(t, beat, "the worker sent no heartbeat")
+	writeFile(t, binary, "second build")
+	waitForRun(t, done)
 }

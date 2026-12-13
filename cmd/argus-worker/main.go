@@ -32,7 +32,6 @@ func cli(args []string, out, stderr io.Writer) int {
 	flags := flag.NewFlagSet("argus-worker", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	file := flags.String("config", filepath.Join(home, ".config", "argus", "worker.json"), "path to worker.json")
-	managed := flags.Bool("managed", false, "manage only a service owned by the Rig module")
 	showVersion := flags.Bool("version", false, "show the worker version")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: argus-worker [flags] run|check|service install|status|uninstall")
@@ -53,10 +52,10 @@ func cli(args []string, out, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	return dispatch(flags, home, config, *managed, out, stderr)
+	return dispatch(flags, home, config, out, stderr)
 }
 
-func dispatch(flags *flag.FlagSet, home, config string, managed bool, out, stderr io.Writer) int {
+func dispatch(flags *flag.FlagSet, home, config string, out, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := os.Setenv("PATH", command.ToolPath(home, os.Getenv)); err != nil {
@@ -64,15 +63,18 @@ func dispatch(flags *flag.FlagSet, home, config string, managed bool, out, stder
 		return 1
 	}
 	run := command.Real(home, os.Getenv, os.Environ())
-	var err error
+	binary, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(stderr, "locate worker: %v\n", err)
+		return 1
+	}
 	switch {
 	case flags.NArg() == 1 && flags.Arg(0) == "run":
-		err = worker.Run(ctx, config, home, version, run)
+		err = worker.Run(ctx, config, home, version, binary, run)
 	case flags.NArg() == 1 && flags.Arg(0) == "check":
 		err = worker.Check(config, home)
 	case flags.NArg() == 2 && flags.Arg(0) == "service":
-		svc := worker.Service{File: config, Home: home, Version: version, Managed: managed, Run: run}
-		err = service(ctx, svc, flags.Arg(1))
+		err = service(ctx, worker.Service{File: config, Home: home, Binary: binary, Run: run}, flags.Arg(1))
 	default:
 		flags.Usage()
 		return 2
@@ -100,12 +102,7 @@ func service(ctx context.Context, svc worker.Service, action string) error {
 			_, _ = host.Wait()
 			cancel()
 		}()
-		return worker.Run(ctx, svc.File, svc.Home, svc.Version, svc.Run)
+		return worker.Run(ctx, svc.File, svc.Home, version, svc.Binary, svc.Run)
 	}
-	binary, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate worker: %w", err)
-	}
-	svc.Binary = binary
-	return svc.Manage(ctx, action)
+	return svc.Manage(ctx, worker.Action(action))
 }

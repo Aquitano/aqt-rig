@@ -1,100 +1,120 @@
 package worker
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
-	"time"
-
-	"github.com/gofrs/flock"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
-	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// Service registers the current executable for one config under the current user.
+// Action is what service does with the worker's registration.
+type Action string
+
+const (
+	Install   Action = "install"
+	Status    Action = "status"
+	Uninstall Action = "uninstall"
+)
+
+const serviceName = "argus-worker"
+
+// Service registers the installed worker for one config under the current user. Binary is
+// the running executable, which install copies to the installed path.
 type Service struct {
-	Home, File, Binary, Version string
-	Managed                     bool
-	Run                         command.Runner
+	Home, File, Binary string
+	Run                command.Runner
 }
 
-func (s Service) name() string {
-	sum := sha256.Sum256([]byte(s.File))
-	return fmt.Sprintf("argus-worker-%x", sum[:6])
+func (s Service) installed() string {
+	name := serviceName
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(s.Home, ".local", "share", "argus", name)
 }
 
-func (s Service) owner() string {
-	if s.Managed {
-		return s.name() + " installed by aqt-rig"
-	}
-	return s.name() + " installed manually"
-}
-
-// A scheduler can still be running the previous executable after the definition changed.
-func (s Service) running() error {
-	data, err := os.ReadFile(s.File + ".running")
-	if err != nil {
-		return fmt.Errorf("read running worker version: %w", err)
-	}
-	held, err := lock.Take(s.File + ".lock")
-	if err == nil {
-		_ = held.Release()
-		return errors.New("worker is not running")
-	}
-	if !errors.Is(err, lock.ErrHeld) {
-		return err
-	}
-	version, binary, _ := strings.Cut(string(data), "\n")
-	if version != s.Version || binary != s.Binary {
-		return fmt.Errorf("running worker %s at %s differs from %s at %s", version, binary, s.Version, s.Binary)
-	}
-	return nil
-}
-
-func (s Service) Manage(ctx context.Context, action string) error {
-	if strings.ContainsAny(s.File+s.Binary, "\n\r") {
+func (s Service) Manage(ctx context.Context, action Action) error {
+	if strings.ContainsAny(s.File+s.installed(), "\n\r") {
 		return errors.New("service paths cannot contain line breaks")
 	}
 	switch action {
-	case "status":
-		if err := s.manage(ctx, action); err != nil {
-			return err
-		}
-		return s.running()
-	case "install":
-		raw, err := os.ReadFile(s.File)
+	case Status:
+		update, err := s.update()
 		if err != nil {
 			return err
+		}
+		if update != nil {
+			return fmt.Errorf("%s differs from the running worker %s", s.installed(), s.Binary)
+		}
+		return s.status(ctx)
+	case Install:
+		raw, err := os.ReadFile(s.File)
+		if err != nil {
+			return fmt.Errorf("read worker config: %w", err)
 		}
 		if _, err := parse(raw, s.File, s.Home); err != nil {
 			return err
 		}
-	case "uninstall":
-		// A foreground worker shares these locks even when there is no service.
-		if registered, err := s.registered(ctx); err != nil || !registered {
-			return err
-		}
-	default:
-		return errors.New("use service install, status or uninstall")
+		return s.install(ctx)
+	case Uninstall:
+		return s.uninstall(ctx)
 	}
-	// The worker takes busy before testing drain. Once both are ours there is
-	// no assignment in flight, including one still waiting for its claim reply.
-	drain, err := lock.Take(s.File + ".drain")
+	return fmt.Errorf("unknown service action %q: use install, status or uninstall", action)
+}
+
+// update is the running executable's content when the installed file differs from it, and nil
+// when the installed file already matches.
+func (s Service) update() ([]byte, error) {
+	target := s.installed()
+	running, err := os.Stat(s.Binary)
 	if err != nil {
-		return fmt.Errorf("start draining: %w", err)
+		return nil, fmt.Errorf("inspect the running worker: %w", err)
 	}
-	defer func() { _ = drain.Release() }()
-	busy := flock.New(s.File + ".busy")
-	wait, cancel := context.WithTimeout(ctx, 25*time.Minute)
-	defer cancel()
-	ok, err := busy.TryLockContext(wait, 250*time.Millisecond)
-	if err != nil || !ok {
-		return fmt.Errorf("worker still busy, leaving the service unchanged: %w", err)
+	if placed, err := os.Stat(target); err == nil && os.SameFile(running, placed) {
+		return nil, nil
 	}
-	defer func() { _ = busy.Unlock() }()
-	return s.manage(ctx, action)
+	want, err := os.ReadFile(s.Binary)
+	if err != nil {
+		return nil, fmt.Errorf("read the running worker: %w", err)
+	}
+	got, err := os.ReadFile(target)
+	if err == nil && bytes.Equal(got, want) {
+		return nil, nil
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read the installed worker: %w", err)
+	}
+	return want, nil
+}
+
+func (s Service) staged() string {
+	return s.installed() + ".new"
+}
+
+func (s Service) stage(data []byte) error {
+	next := s.staged()
+	if err := state.WriteFile(next, data); err != nil {
+		return fmt.Errorf("write %s: %w", next, err)
+	}
+	if err := os.Chmod(next, 0o700); err != nil { //nolint:gosec // The service runs this file.
+		return fmt.Errorf("make %s executable: %w", next, err)
+	}
+	return nil
+}
+
+// place renames the staged file into the installed path, so a worker running the old file keeps
+// running it and sees a different file at its path.
+func (s Service) place() error {
+	if err := os.Rename(s.staged(), s.installed()); err != nil {
+		return fmt.Errorf("install %s: %w", s.installed(), err)
+	}
+	return nil
 }

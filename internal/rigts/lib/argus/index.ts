@@ -47,6 +47,7 @@ export function argus(m: Machine, options: ArgusOptions) {
 }
 
 const folder = ".local/share/argus/workers";
+const installed = ".local/share/argus/argus-worker";
 
 function binary(m: Machine, arch: Arch, asset: Asset) {
   const file = m.os === "windows" ? "argus-worker.exe" : "argus-worker";
@@ -55,11 +56,12 @@ function binary(m: Machine, arch: Arch, asset: Asset) {
   m.step(`argus-download-${arch}`, { check: get, run: get });
 }
 
-type Action = "status" | "install" | "uninstall";
+type Action = "status" | "install";
 
 function service(m: Machine, amd64 = "", arm64 = "") {
   const env = { ARGUS_ARCH: m.arch, ARGUS_AMD64: amd64, ARGUS_ARM64: arm64 };
   // Rig continues after a failed step. Check the pin before executing a file left at that path.
+  // The undo runs the installed copy, which stays in place when the pinned download changes or disappears.
   if (m.os === "windows") {
     const run = (action: Action) => pwsh`
 $ErrorActionPreference = 'Stop'
@@ -69,9 +71,13 @@ if ($sha) {
   $worker = Join-Path $env:HOME "${folder}/$sha/argus-worker.exe"
   if ((Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash -ne $sha) { throw 'Argus worker checksum mismatch' }
 }
-& $worker --managed --config (Join-Path $env:HOME '.config/argus/worker.json') service ${action}
+& $worker --config (Join-Path $env:HOME '.config/argus/worker.json') service ${action}
 exit $LASTEXITCODE`;
-    m.step("argus-service", { env, check: run("status"), run: run("install"), undo: run("uninstall"), strictUndo: true });
+    const undo = pwsh`
+$ErrorActionPreference = 'Stop'
+& (Join-Path $env:USERPROFILE '${installed}.exe') --config (Join-Path $env:HOME '.config/argus/worker.json') service uninstall
+exit $LASTEXITCODE`;
+    m.step("argus-service", { env, check: run("status"), run: run("install"), undo, strictUndo: true });
   } else {
     const run = (action: Action) => shell`
 set -eu
@@ -83,7 +89,8 @@ if [ -n "$sha" ]; then
   hash=$(${m.os === "mac" ? "shasum -a 256" : "sha256sum"} < "$worker")
   [ "\${hash%% *}" = "$sha" ] || { echo 'Argus worker checksum mismatch' >&2; exit 1; }
 fi
-exec "$worker" --managed --config "$HOME/.config/argus/worker.json" service ${action}`;
-    m.step("argus-service", { env, check: run("status"), run: run("install"), undo: run("uninstall"), strictUndo: true });
+exec "$worker" --config "$HOME/.config/argus/worker.json" service ${action}`;
+    const undo = shell`exec "$HOME/${installed}" --config "$HOME/.config/argus/worker.json" service uninstall`;
+    m.step("argus-service", { env, check: run("status"), run: run("install"), undo, strictUndo: true });
   }
 }

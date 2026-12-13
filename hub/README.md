@@ -85,7 +85,7 @@ argus-worker --config worker.json check
 argus-worker --config worker.json run
 ```
 
-To run at login, stop the foreground process and use `argus-worker --config worker.json service install`. Keep that file and the executable at stable paths. Use `service status` or `service uninstall` with the same config path. Run only one worker per machine ID.
+To run at login, stop the foreground process and use `argus-worker --config worker.json service install`. It copies the executable to `~/.local/share/argus/argus-worker`, with `.exe` on Windows, and registers that copy as the user service `argus-worker`: a systemd user unit on Linux, a LaunchAgent on macOS and a scheduled task on Windows. Keep the config at a stable path. To upgrade, run `service install` from the new executable. Use `service status` or `service uninstall` with the same config path. Uninstall leaves the installed copy in place. A user account runs one worker service, and a machine ID belongs to one worker.
 
 ### Icon and color
 
