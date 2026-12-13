@@ -111,12 +111,7 @@ func (c *collector) readIO(ctx context.Context, now time.Time) {
 	if net, err := network.IOCountersWithContext(ctx, false); err == nil && len(net) != 0 {
 		c.Received, c.Sent = c.net.rates(now, net[0].BytesRecv, net[0].BytesSent)
 	}
-	if disks, err := disk.IOCountersWithContext(ctx); err == nil && len(disks) != 0 {
-		var read, written uint64
-		for _, d := range disks {
-			read += d.ReadBytes
-			written += d.WriteBytes
-		}
+	if read, written, ok := diskIO(ctx); ok {
 		c.Read, c.Write = c.disk.rates(now, read, written)
 	}
 }
