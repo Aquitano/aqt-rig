@@ -1,0 +1,12 @@
+**
+!vite.config.ts
+!src/**
+!index.html
+!tsconfig.json
+!package.json
+!bun.lock
+!skills/rig-hub/SKILL.md
+!observer/go.mod
+!observer/*.go
+!rig/modules/*.ts
+!rig/sample/*

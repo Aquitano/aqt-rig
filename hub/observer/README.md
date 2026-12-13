@@ -6,7 +6,7 @@ Start with the [local pilot](../README.md#try-cliproxyapi-without-an-account) fo
 
 Use this option on a machine where you trust other local users. It needs a provider you already have permission to use, with a Chat Completions endpoint and a model that supports the tools your agent needs. Requests can incur charges. The example uses an API key and a single model. It has no OAuth account store or management panel.
 
-1. Prepare the [hub and operator proxy](../README.md#docker-behind-your-existing-access-proxy). Work in `examples/hub`. Keep `settings` and `gateway` private. Both directories are ignored by Git. The containers run as UID 1000.
+1. Prepare the [hub and operator proxy](../README.md#docker-behind-your-existing-access-proxy). Work in `hub`. Keep `settings` and `gateway` private. Both directories are ignored by Git. The containers run as UID 1000.
 2. Create `gateway/config.yaml` from [gateway.example.yaml](../gateway.example.yaml). Replace the provider URL, upstream model ID and upstream key. Replace **both** example client keys with different random values. Keep the alias `rig-pilot`. Only the gateway mounts this config.
 3. Put the catalog key alone in `settings/router.token`. Keep the client key for your agent. Generate a third random value for `settings/observer.token`. Use a single line per file. The observer credential only permits submitting measurements. CLIProxyAPI client keys can call models, including the key used to list the catalog.
 4. Add this section to `settings/settings.json`, preserving other integrations.
@@ -36,7 +36,7 @@ The hub and gateway share a network namespace. The host publishes the hub on `12
 
 Point the hub's `router.url` at the proxy origin or its `/v1` URL. Use HTTPS between machines. A model API key in `keyFile` lets the hub list models. With no `observerTokenFile`, Router shows **Catalog only**. Never give the hub a gateway management key.
 
-To enable call measurements, compile the plugin on a compatible Linux system with Go 1.26 and a C compiler. Run this from `examples/hub`.
+To enable call measurements, compile the plugin on a compatible Linux system with Go 1.26 and a C compiler. Run this from `hub`.
 
 ```sh
 mkdir -p data/plugins

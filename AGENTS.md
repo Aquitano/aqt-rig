@@ -49,6 +49,7 @@ internal/validate  reading the whole config and listing every problem in it
 internal/names     lists of names for people: a few, then how many more
 internal/rigtest   for tests: a config repo's rig.ts and modules from Go data, and what running them would give
 examples/config-repo  the example repo for aqt-rig new, including the agents module that module add copies
+hub                Argus, the optional standalone dashboard, server and submitter CLI
 skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 ```
 

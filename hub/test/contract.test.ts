@@ -16,7 +16,7 @@ import {
   type HubData,
 } from "../src/contract/index.ts";
 import { validReport } from "../src/server/reports.ts";
-import schema from "../../../docs/report.schema.json" with { type: "json" };
+import schema from "../src/contract/report.schema.json" with { type: "json" };
 
 const head = "a".repeat(40);
 const id = "0190d5b2-7c1e-7a55-8f3e-1c2d3e4f5a6b";

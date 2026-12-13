@@ -1,6 +1,6 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import schema from "../../../../docs/report.schema.json" with { type: "json" };
+import schema from "../contract/report.schema.json" with { type: "json" };
 import { Effect, Option, Schema, SchemaTransformation } from "effect";
 import {
   events,
