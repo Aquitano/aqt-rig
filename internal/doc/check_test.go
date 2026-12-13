@@ -60,7 +60,7 @@ func TestCheckRefusesNamesAFormatCannotWrite(t *testing.T) {
 	writers := map[Format]func([]Leaf) ([]byte, error){INI: WriteINI, Gitconfig: WriteGitconfig}
 	for _, c := range cases {
 		desired := newObject()
-		if err := set(c.format, desired, c.path, text("v")); err != nil {
+		if err := set(desired, c.path, text("v")); err != nil {
 			t.Fatal(err)
 		}
 		if err := Check(c.format, desired); !errors.Is(err, c.want) {
@@ -99,11 +99,11 @@ func FuzzDesired(f *testing.F) {
 			}
 			var changes []Change
 			for _, l := range Leaves(old) {
-				_, _ = Look(format, live, l.Path)
+				_, _ = Look(live, l.Path)
 				changes = append(changes, Change{l.Path, nil})
 			}
 			for _, l := range Leaves(want) {
-				if _, blocked := Look(format, live, l.Path); !blocked {
+				if _, blocked := Look(live, l.Path); !blocked {
 					changes = append(changes, Change{l.Path, InFormat(format, l.Value)})
 				}
 			}

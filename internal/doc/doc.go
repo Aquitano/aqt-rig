@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 )
 
@@ -111,7 +112,7 @@ func Edit(format Format, data []byte, changes []Change) ([]byte, error) {
 			return nil, fmt.Errorf("set %s: %w", change.Path, errHollow)
 		}
 		change.Value = InFormat(format, change.Value)
-		ok, err := writes(format, tree, change)
+		ok, err := writes(tree, change)
 		if err != nil {
 			return nil, fmt.Errorf("edit %s %s: %w", format, change.Path, err)
 		}
@@ -130,8 +131,8 @@ func Edit(format Format, data []byte, changes []Change) ([]byte, error) {
 
 // writes tells whether a change makes a difference to the file. A leaf may take the place of an
 // empty object, never of one that holds anything.
-func writes(format Format, tree *Value, change Change) (bool, error) {
-	live, state := lookup(format, tree, change.Path)
+func writes(tree *Value, change Change) (bool, error) {
+	live, state := lookup(tree, change.Path)
 	switch state {
 	case found:
 		if live.Kind == Object && (change.Value == nil || len(live.Members) > 0) {
@@ -259,12 +260,12 @@ const (
 	blocked
 )
 
-func lookup(format Format, v *Value, path Path) (*Value, lookupState) {
-	for depth := range path {
+func lookup(v *Value, path Path) (*Value, lookupState) {
+	for _, key := range path {
 		if v.Kind != Object {
 			return v, blocked
 		}
-		i := step(format, v.Members, path, depth)
+		i := step(v.Members, key)
 		if i < 0 {
 			return nil, absent
 		}
@@ -273,14 +274,9 @@ func lookup(format Format, v *Value, path Path) (*Value, lookupState) {
 	return v, found
 }
 
-// step finds the member one key of a path names.
-func step(format Format, members []Member, path Path, depth int) int {
-	for i, m := range members {
-		if sameKey(format, len(path), depth, m.Key, path[depth]) {
-			return i
-		}
-	}
-	return -1
+// step is the index of the member a key names, or -1.
+func step(members []Member, key string) int {
+	return slices.IndexFunc(members, func(m Member) bool { return m.Key == key })
 }
 
 // sameKey compares the key at one depth of a path. Git compares section and variable names
@@ -315,27 +311,15 @@ func Overlaps(format Format, a, b Path) bool {
 }
 
 // Lookup is what a file's tree holds at a path, an object included, or nil.
-func Lookup(format Format, tree *Value, path Path) *Value {
+func Lookup(tree *Value, path Path) *Value {
 	if tree == nil || len(path) == 0 {
 		return nil
 	}
-	v, state := lookup(format, tree, path)
+	v, state := lookup(tree, path)
 	if state != found {
 		return nil
 	}
 	return v
-}
-
-// canonical is a path as a map key under the format's rule for case.
-func canonical(format Format, path Path) string {
-	parts := make([]string, len(path))
-	for i, key := range path {
-		if format == Gitconfig && (i == 0 || i == len(path)-1) {
-			key = strings.ToLower(key)
-		}
-		parts[i] = key
-	}
-	return pathKey(parts)
 }
 
 // pathKey is a path as a map key. Quoting each key keeps two paths apart whatever their keys hold.
@@ -369,11 +353,11 @@ func Leaves(v *Value) []Leaf {
 
 // set puts a leaf into an object, making the objects on its way. It fails when the path runs
 // into a value that is not an object.
-func set(format Format, root *Value, path Path, value *Value) error {
+func set(root *Value, path Path, value *Value) error {
 	v := root
 	for depth, key := range path {
 		last := depth == len(path)-1
-		i := step(format, v.Members, path, depth)
+		i := step(v.Members, key)
 		switch {
 		case last && i >= 0:
 			v.Members[i].Value = value
@@ -393,15 +377,15 @@ func set(format Format, root *Value, path Path, value *Value) error {
 }
 
 // remove takes a leaf out of an object, and with it every object the removal leaves empty.
-func remove(format Format, v *Value, path Path) {
-	removeFrom(format, v, path, 0)
+func remove(v *Value, path Path) {
+	removeFrom(v, path, 0)
 }
 
-func removeFrom(format Format, v *Value, path Path, depth int) {
+func removeFrom(v *Value, path Path, depth int) {
 	if depth >= len(path) || v.Kind != Object {
 		return
 	}
-	i := step(format, v.Members, path, depth)
+	i := step(v.Members, path[depth])
 	if i < 0 {
 		return
 	}
@@ -410,7 +394,7 @@ func removeFrom(format Format, v *Value, path Path, depth int) {
 		if child.Kind != Object {
 			return
 		}
-		removeFrom(format, child, path, depth+1)
+		removeFrom(child, path, depth+1)
 		if len(child.Members) > 0 {
 			return
 		}

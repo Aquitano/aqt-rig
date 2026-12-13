@@ -205,12 +205,12 @@ func (s *keyStore) Equal(a, b *doc.Value) bool { return doc.Equal(a, b) }
 func (s *keyStore) Nothing() *doc.Value        { return nil }
 
 func (s *keyStore) Look(key string) (*doc.Value, bool) {
-	return doc.Look(s.format, s.after, s.paths[key])
+	return doc.Look(s.after, s.paths[key])
 }
 
 func (s *keyStore) Stage(key string, value *doc.Value) {
 	change := doc.Change{Path: s.paths[key], Value: value}
-	change.Apply(s.format, s.after)
+	change.Apply(s.after)
 	s.changes = append(s.changes, change)
 }
 
@@ -242,8 +242,8 @@ func (s *keyStore) Write() error {
 		return fmt.Errorf("%w: %w", engine.ErrChanged, err)
 	}
 	for _, c := range s.changes {
-		was, wasBlocked := doc.Look(s.format, s.tree, c.Path)
-		is, isBlocked := doc.Look(s.format, tree, c.Path)
+		was, wasBlocked := doc.Look(s.tree, c.Path)
+		is, isBlocked := doc.Look(tree, c.Path)
 		if hasNow != s.hasLive || wasBlocked != isBlocked || !doc.Equal(was, is) {
 			return engine.ErrChanged
 		}

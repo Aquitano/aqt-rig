@@ -742,7 +742,7 @@ func addressesOf(env Env, file File, format doc.Format, keyWise bool, rendering 
 		if !keyWise {
 			return ""
 		}
-		return doc.Key(format, path)
+		return doc.Key(path)
 	}
 	held := map[string]*engine.Record[*doc.Value]{}
 	for _, r := range stored.Records {
@@ -837,7 +837,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 	stored, _ := records(env, file)
 	profiles := map[string]string{}
 	for _, r := range stored.Records {
-		profiles[doc.Key(doc.Format(file.Format), r.Address)] = r.Profile
+		profiles[doc.Key(r.Address)] = r.Profile
 	}
 	return func(records engine.Records[*doc.Value]) error {
 		movedTo := stored.MovedTo
@@ -866,7 +866,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 			}
 			profile := env.Profile
 			if a.Want.Released() {
-				profile = profiles[doc.Key(doc.Format(file.Format), metas[a.Key].path)]
+				profile = profiles[doc.Key(metas[a.Key].path)]
 			}
 			out.Records = append(out.Records, state.Record{Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
 		}

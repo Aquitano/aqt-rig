@@ -84,12 +84,12 @@ func checkEdit(t *testing.T, format Format, data []byte, changes []Change) []byt
 	want := clone(before)
 	for _, c := range changes {
 		if v := InFormat(format, c.Value); v == nil {
-			remove(format, want, c.Path)
-		} else if err := set(format, want, c.Path, v); err != nil {
+			remove(want, c.Path)
+		} else if err := set(want, c.Path, v); err != nil {
 			t.Fatalf("set %s in the expected tree: %v", c.Path, err)
 		}
 	}
-	got, expected := leafMap(format, after), leafMap(format, want)
+	got, expected := leafMap(after), leafMap(want)
 	for path, v := range expected {
 		if !Equal(got[path], v) {
 			t.Errorf("after Edit %s = %s, want %s\n%s", path, show(got[path]), show(v), out)
@@ -103,10 +103,10 @@ func checkEdit(t *testing.T, format Format, data []byte, changes []Change) []byt
 	return out
 }
 
-func leafMap(format Format, v *Value) map[string]*Value {
+func leafMap(v *Value) map[string]*Value {
 	out := map[string]*Value{}
 	for _, l := range Leaves(v) {
-		out[canonical(format, l.Path)] = l.Value
+		out[pathKey(l.Path)] = l.Value
 	}
 	return out
 }
@@ -228,7 +228,7 @@ func fuzzFormat(f *testing.F, format Format, seeds ...string) {
 		if len(all) > 1 {
 			changes = append(changes, Change{all[len(all)-1].Path, text("fuzz value")})
 		}
-		if _, state := lookup(format, tree, Path{"zzfuzz", "k"}); state == absent {
+		if _, state := lookup(tree, Path{"zzfuzz", "k"}); state == absent {
 			changes = append(changes, Change{Path{"zzfuzz", "k"}, text("new")})
 		}
 		checkEdit(t, format, data, changes)
@@ -319,7 +319,7 @@ func fuzzGiveBack(f *testing.F, format Format, seeds ...string) {
 			l := all[int(pick)%len(all)]
 			roundTrip("set "+l.Path.String(), []Change{{l.Path, text("fuzz value")}}, []Change{{l.Path, l.Value}})
 		}
-		if _, state := lookup(format, tree, Path{"zzfuzz", "k"}); state == absent {
+		if _, state := lookup(tree, Path{"zzfuzz", "k"}); state == absent {
 			path := Path{"zzfuzz", "k"}
 			roundTrip("add", []Change{{path, text("new")}}, []Change{{path, nil}})
 		}
