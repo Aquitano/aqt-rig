@@ -16,11 +16,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           working_directory: hub
           install_args: node bun
-      - run: bun install --frozen-lockfile --ignore-scripts && bun run check
+      - run: go build -o "$RUNNER_TEMP/argus-worker" ./cmd/argus-worker
+      - run: bun install --frozen-lockfile --ignore-scripts && ARGUS_WORKER="$RUNNER_TEMP/argus-worker" bun run check
         working-directory: hub
 
   lint:
