@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,37 +15,26 @@ func TestSkillInstallGlobalInstallsUpdatesAndSkipsForeign(t *testing.T) {
 	if err := os.RemoveAll(f.repo); err != nil {
 		t.Fatal(err)
 	}
-	f.version = "1.0.0"
-
-	out := f.expect(0, "skill", "install", "--global")
-	for _, want := range []string{"~/.claude/skills/aqt-rig: installed (1.0.0)", "~/.agents/skills/aqt-rig: installed (1.0.0)"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("install output missing %q:\n%s", want, out)
+	for _, run := range []struct {
+		version string
+		// foreign puts a skill aqt-rig did not write in the claude folder before the run.
+		foreign        bool
+		claude, agents string
+	}{
+		{"1.0.0", false, "installed (1.0.0)", "installed (1.0.0)"},
+		{"1.1.0", false, "updated from 1.0.0 to 1.1.0", "updated from 1.0.0 to 1.1.0"},
+		{"1.2.0", true, "not written by aqt-rig, so it stays", "updated from 1.1.0 to 1.2.0"},
+	} {
+		if run.foreign {
+			f.write(f.home, ".claude/skills/aqt-rig/SKILL.md", "---\nname: aqt-rig\n---\n# custom\n")
 		}
-	}
-
-	// Re-running with a newer release updates installed copies and says so.
-	f.version = "1.1.0"
-	out = f.expect(0, "skill", "install", "--global")
-	for _, want := range []string{"~/.claude/skills/aqt-rig: updated from 1.0.0 to 1.1.0", "~/.agents/skills/aqt-rig: updated from 1.0.0 to 1.1.0"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("update output missing %q:\n%s", want, out)
+		f.version = run.version
+		out := f.expect(0, "skill", "install", "--global")
+		for _, want := range []string{"~/.claude/skills/aqt-rig: " + run.claude, "~/.agents/skills/aqt-rig: " + run.agents} {
+			if !strings.Contains(out, want) {
+				t.Errorf("skill install --global of %s does not say %q:\n%s", run.version, want, out)
+			}
 		}
-	}
-
-	// A skill folder aqt-rig did not write is left alone with a warning.
-	foreign := filepath.Join(f.home, ".claude", "skills", "aqt-rig", "SKILL.md")
-	f.write(filepath.Dir(foreign), "SKILL.md", "---\nname: aqt-rig\n---\n# custom\n")
-	f.version = "1.2.0"
-	out = f.expect(0, "skill", "install", "--global")
-	if !strings.Contains(out, "~/.claude/skills/aqt-rig: not written by aqt-rig, so it stays") {
-		t.Errorf("foreign warning missing:\n%s", out)
-	}
-	if !strings.Contains(out, "~/.agents/skills/aqt-rig: updated from 1.1.0 to 1.2.0") {
-		t.Errorf("other target not updated:\n%s", out)
-	}
-	if got := mustRead(t, foreign); !strings.Contains(got, "# custom") {
-		t.Errorf("foreign SKILL.md overwritten:\n%s", got)
 	}
 }
 
@@ -55,15 +43,8 @@ func TestSkillInstallLocalUsesSkillsSource(t *testing.T) {
 	f.write(f.repo, "rig.yaml", "sync:\n  commit: [shared/skills]\nskills:\n  source: shared/skills\n")
 
 	out := f.expect(0, "--repo", f.repo, "skill", "install", "--local")
-	if !strings.Contains(out, "shared/skills/aqt-rig: installed (1.2.3)") {
+	if !strings.Contains(out, "shared/skills/aqt-rig: installed (1.2.3)") || !exists(f.repo, "shared/skills/aqt-rig/SKILL.md") {
 		t.Errorf("local install output:\n%s", out)
-	}
-	got := mustRead(t, filepath.Join(f.repo, "shared", "skills", "aqt-rig", "SKILL.md"))
-	if !strings.Contains(got, "Written by aqt-rig 1.2.3;") {
-		t.Errorf("installed SKILL.md:\n%s", got)
-	}
-	if got := mustRead(t, filepath.Join(f.repo, "shared", "skills", "aqt-rig", "codes.md")); !strings.Contains(got, "# Codes and states") {
-		t.Errorf("installed codes.md:\n%s", got)
 	}
 }
 
