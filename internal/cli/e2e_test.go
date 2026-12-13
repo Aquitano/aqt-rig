@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,28 +11,6 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/status"
 )
-
-// copyTree copies the files under from into to.
-func copyTree(t *testing.T, from, to string) {
-	t.Helper()
-	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel(from, path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(to, filepath.Dir(rel)), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), data, 0o644)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
 
 // decoded is what status --json printed, or the body of a report, which a hub reads the same way.
 func decoded[T status.Status | status.Uncollected](t *testing.T, data []byte) T {
@@ -57,7 +34,9 @@ func TestAnEditedSkillTravelsBetweenTwoMachines(t *testing.T) {
 	t.Parallel()
 	needVarlock(t)
 	seed := &fixture{t: t, repo: t.TempDir()}
-	copyTree(t, filepath.Join("..", "..", "examples", "config-repo"), seed.repo)
+	if err := os.CopyFS(seed.repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
+		t.Fatal(err)
+	}
 	remote := seed.withRemote()
 	machine := func() *fixture {
 		return &fixture{t: t, home: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, machine: newFakeMachine(), executable: binary}

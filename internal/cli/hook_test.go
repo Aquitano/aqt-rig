@@ -78,8 +78,8 @@ func newPushWorld(t *testing.T) *pushWorld {
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
 	w.pc, w.mac = filepath.Join(base, "pc"), filepath.Join(base, "mac")
-	w.git(base, "init", "-q", "--bare", "-b", "main", remote)
-	w.git(base, "clone", "-q", remote, w.pc)
+	w.f.git(base, "init", "-q", "--bare", "-b", "main", remote)
+	w.f.git(base, "clone", "-q", remote, w.pc)
 	f.write(w.pc, "rig.yaml", "hooks: {pre-push: true}\nsync: {quiet: 0s}\n")
 	f.write(w.pc, ".gitignore", ".rig/\n")
 	f.write(w.pc, "rig.ts", fmt.Sprintf(`import { profile, rig } from "aqt-rig";
@@ -90,8 +90,8 @@ export default rig({ profiles: { main: profile(%q, (m) => { a(m); }) }, default:
 	f.write(w.pc, "mods/a.ts", moduleA)
 	f.write(w.pc, "mods/a.conf", "a\n")
 	w.commit(w.pc, "feat: config in TypeScript")
-	w.git(w.pc, "push", "-q", "-u", "origin", "main")
-	w.git(base, "clone", "-q", remote, w.mac)
+	w.f.git(w.pc, "push", "-q", "-u", "origin", "main")
+	w.f.git(base, "clone", "-q", remote, w.mac)
 	return w
 }
 
@@ -125,19 +125,10 @@ func moduleWith(calls ...string) string {
 	return "import type { Machine } from \"aqt-rig\";\n\nexport function a(m: Machine) {\n  " + strings.Join(calls, "\n  ") + "\n}\n"
 }
 
-func (w *pushWorld) git(dir string, args ...string) string {
-	w.t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
-	if err != nil {
-		w.t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
 func (w *pushWorld) commit(repo, message string) {
 	w.t.Helper()
-	w.git(repo, "add", "-A")
-	w.git(repo, "commit", "-qm", message)
+	w.f.git(repo, "add", "-A")
+	w.f.git(repo, "commit", "-qm", message)
 }
 
 // push pushes the clone's main and says whether git took it; what git and the hook printed is in
@@ -165,7 +156,7 @@ func TestThePrePushHookRefusesACommitWhoseRigTSThrows(t *testing.T) {
 	}
 	w.f.write(w.pc, "mods/a.ts", throwing)
 	w.commit(w.pc, "feat: a module that throws")
-	commit := w.git(w.pc, "rev-parse", "--short=7", "HEAD")
+	commit := w.f.git(w.pc, "rev-parse", "--short=7", "HEAD")
 	want := "aqt-rig: refused the push of refs/heads/main: rig.ts at " + commit + " does not build: could not run rig.ts:\nError: not yet at mods/a.ts:1:7\n"
 	if w.push(w.pc) || !strings.Contains(w.lastPush, want) || strings.Contains(w.lastPush, "aqt-rig-pre-push") {
 		t.Errorf("a rig.ts that throws is refused:\n%s", w.lastPush)
@@ -184,7 +175,7 @@ func TestThePrePushHookRefusesAConfigWithProblems(t *testing.T) {
 	w.apply(w.pc)
 	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.cnf");`, `m.text("~/a.conf", "a\\n");`))
 	w.commit(w.pc, "feat: a module with typos")
-	commit := w.git(w.pc, "rev-parse", "--short=7", "HEAD")
+	commit := w.f.git(w.pc, "rev-parse", "--short=7", "HEAD")
 	want := "aqt-rig: refused the push of refs/heads/main: the config at " + commit + " has problems:\n" +
 		"mods/a.ts:4: link ~/a.conf: mods/a.cnf does not exist; did you mean mods/a.conf?\n" +
 		"mods/a.ts:5: file ~/a.conf: is also a link at mods/a.ts:4; make it a link or a file\n"
@@ -198,8 +189,8 @@ func TestThePrePushHookChecksAPushThatDeletesASource(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
-	w.git(w.pc, "rm", "-q", "mods/a.conf")
-	w.git(w.pc, "commit", "-qm", "chore: drop a.conf")
+	w.f.git(w.pc, "rm", "-q", "mods/a.conf")
+	w.f.git(w.pc, "commit", "-qm", "chore: drop a.conf")
 	if w.push(w.pc) || !strings.Contains(w.lastPush, "link ~/a.conf: mods/a.conf does not exist") {
 		t.Errorf("a push that deletes a source is refused:\n%s", w.lastPush)
 	}
@@ -211,32 +202,32 @@ func TestThePrePushHookFollowsLinksAndSubmodulesAsAClone(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
-	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("missing.conf")+",mods/a.conf")
-	w.git(w.pc, "commit", "-qm", "chore: a.conf as a link to nothing")
+	w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("missing.conf")+",mods/a.conf")
+	w.f.git(w.pc, "commit", "-qm", "chore: a.conf as a link to nothing")
 	if w.push(w.pc) || !strings.Contains(w.lastPush, "link ~/a.conf: mods/a.conf does not exist") {
 		t.Errorf("a link to nothing as a source is refused:\n%s", w.lastPush)
 	}
 	w.f.write(w.pc, "mods/b.conf", "b\n")
-	w.git(w.pc, "add", "mods/b.conf")
-	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("b.conf")+",mods/a.conf")
-	w.git(w.pc, "commit", "-qm", "chore: a.conf as a link to b.conf")
+	w.f.git(w.pc, "add", "mods/b.conf")
+	w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("b.conf")+",mods/a.conf")
+	w.f.git(w.pc, "commit", "-qm", "chore: a.conf as a link to b.conf")
 	if !w.push(w.pc) {
 		t.Errorf("a link to a file as a source passes:\n%s", w.lastPush)
 	}
 	// Each target is the only change of its push, and a Linux checkout cannot resolve it.
 	for _, target := range []string{"missing.conf", "missing-dir/../b.conf", "b.conf/"} {
-		w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob(target)+",mods/a.conf")
-		w.git(w.pc, "commit", "-qm", "chore: a.conf as a link to "+target)
+		w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob(target)+",mods/a.conf")
+		w.f.git(w.pc, "commit", "-qm", "chore: a.conf as a link to "+target)
 		if w.push(w.pc) || !strings.Contains(w.lastPush, "link ~/a.conf: mods/a.conf does not exist") {
 			t.Errorf("a link pointed at %s is refused:\n%s", target, w.lastPush)
 		}
-		w.git(w.pc, "reset", "-q", "--soft", "HEAD~1")
+		w.f.git(w.pc, "reset", "-q", "--soft", "HEAD~1")
 	}
-	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("b.conf")+",mods/a.conf")
-	w.git(w.pc, "update-index", "--add", "--cacheinfo", "160000,"+w.git(w.pc, "rev-parse", "HEAD")+",mods/sub")
+	w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("b.conf")+",mods/a.conf")
+	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "160000,"+w.f.git(w.pc, "rev-parse", "HEAD")+",mods/sub")
 	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.conf");`, `m.link("~/sub", "mods/sub");`))
-	w.git(w.pc, "add", "mods/a.ts")
-	w.git(w.pc, "commit", "-qm", "feat: a submodule as a link source")
+	w.f.git(w.pc, "add", "mods/a.ts")
+	w.f.git(w.pc, "commit", "-qm", "feat: a submodule as a link source")
 	if !w.push(w.pc) {
 		t.Errorf("a submodule as a link source passes:\n%s", w.lastPush)
 	}
@@ -248,10 +239,10 @@ func TestThePrePushHookRefusesARigYAMLThatIsNotAFile(t *testing.T) {
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.f.write(w.pc, "bad-rig.yaml", "hooks: {pre-push: true}\nbogus: 1\n")
-	w.git(w.pc, "add", "bad-rig.yaml")
-	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("bad-rig.yaml")+",rig.yaml")
-	w.git(w.pc, "commit", "-qm", "chore: rig.yaml as a link")
-	commit := w.git(w.pc, "rev-parse", "--short=7", "HEAD")
+	w.f.git(w.pc, "add", "bad-rig.yaml")
+	w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("bad-rig.yaml")+",rig.yaml")
+	w.f.git(w.pc, "commit", "-qm", "chore: rig.yaml as a link")
+	commit := w.f.git(w.pc, "rev-parse", "--short=7", "HEAD")
 	if w.push(w.pc) || !strings.Contains(w.lastPush, "refused the push of refs/heads/main: rig.yaml at "+commit+" is a link, where aqt-rig reads a file") {
 		t.Errorf("a rig.yaml that is a link is refused:\n%s", w.lastPush)
 	}
@@ -262,13 +253,13 @@ func TestThePrePushHookRefusesAnEnvSchemaThatIsAFolder(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
-	w.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("mods/a.conf")+",.env.schema/link")
-	w.git(w.pc, "commit", "-qm", "chore: .env.schema as a folder")
+	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("mods/a.conf")+",.env.schema/link")
+	w.f.git(w.pc, "commit", "-qm", "chore: .env.schema as a folder")
 	if w.push(w.pc) || !strings.Contains(w.lastPush, ".env.schema at ") || !strings.Contains(w.lastPush, " is a folder, where aqt-rig reads a file") {
 		t.Errorf("a .env.schema folder that holds only a link is refused:\n%s", w.lastPush)
 	}
-	w.git(w.pc, "rm", "-q", "rig.yaml")
-	w.git(w.pc, "commit", "-qm", "chore: no longer a config repo")
+	w.f.git(w.pc, "rm", "-q", "rig.yaml")
+	w.f.git(w.pc, "commit", "-qm", "chore: no longer a config repo")
 	if !w.push(w.pc) {
 		t.Errorf("a commit without rig.yaml passes, whatever .env.schema is:\n%s", w.lastPush)
 	}
@@ -281,12 +272,12 @@ func TestThePrePushHookTakesGitNamesAsTheyAre(t *testing.T) {
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	// Git for Windows refuses a name that Windows cannot hold unless core.protectNTFS is off.
-	w.git(w.pc, "config", "core.protectNTFS", "false")
-	w.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+w.git(w.pc, "hash-object", "-w", "mods/a.conf")+",mods/aux")
-	w.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("a.conf")+",mods/a\nb.conf")
+	w.f.git(w.pc, "config", "core.protectNTFS", "false")
+	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+w.f.git(w.pc, "hash-object", "-w", "mods/a.conf")+",mods/aux")
+	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("a.conf")+",mods/a\nb.conf")
 	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.conf");`, `m.link("~/aux", "mods/aux");`, `m.link("~/nl", "mods/a\nb.conf");`))
-	w.git(w.pc, "add", "mods/a.ts")
-	w.git(w.pc, "commit", "-qm", "feat: sources with odd names")
+	w.f.git(w.pc, "add", "mods/a.ts")
+	w.f.git(w.pc, "commit", "-qm", "feat: sources with odd names")
 	if !w.push(w.pc) {
 		t.Errorf("sources with names Windows reserves or with a line break pass:\n%s", w.lastPush)
 	}
@@ -297,7 +288,7 @@ func (w *pushWorld) linkBlob(target string) string {
 	w.t.Helper()
 	dir := w.t.TempDir()
 	w.f.write(dir, "target", target)
-	return w.git(w.pc, "hash-object", "-w", filepath.Join(dir, "target"))
+	return w.f.git(w.pc, "hash-object", "-w", filepath.Join(dir, "target"))
 }
 
 // The hook builds the commit that is pushed, so a fix nobody committed does not let it through.
@@ -331,14 +322,14 @@ func TestThePrePushHookBuildsWithoutTheLinksInTheCommit(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
-	blob := w.git(w.pc, "hash-object", "-w", "mods/a.ts")
-	w.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+blob+",mods/b.ts")
-	w.git(w.pc, "commit", "-qm", "chore: mods/b.ts as a link")
+	blob := w.f.git(w.pc, "hash-object", "-w", "mods/a.ts")
+	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+blob+",mods/b.ts")
+	w.f.git(w.pc, "commit", "-qm", "chore: mods/b.ts as a link")
 	if !w.push(w.pc) {
 		t.Errorf("a push of a link rig.ts never imports:\n%s", w.lastPush)
 	}
-	w.git(w.pc, "update-index", "--cacheinfo", "120000,"+blob+",mods/a.ts")
-	w.git(w.pc, "commit", "-qm", "chore: mods/a.ts as a link")
+	w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+blob+",mods/a.ts")
+	w.f.git(w.pc, "commit", "-qm", "chore: mods/a.ts as a link")
 	if w.push(w.pc) || !strings.Contains(w.lastPush, "does not build") || !strings.Contains(w.lastPush, "mods/a.ts") {
 		t.Errorf("a push of a link rig.ts imports:\n%s", w.lastPush)
 	}
@@ -350,13 +341,13 @@ func TestThePrePushHookWritesOnlyWhatTheBuildReads(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
-	blob := w.git(w.pc, "hash-object", "-w", "mods/a.conf")
+	blob := w.f.git(w.pc, "hash-object", "-w", "mods/a.conf")
 	// Git for Windows refuses a name that Windows cannot hold unless core.protectNTFS is off.
-	w.git(w.pc, "config", "core.protectNTFS", "false")
-	w.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+blob+",notes/a\nb.md")
+	w.f.git(w.pc, "config", "core.protectNTFS", "false")
+	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+blob+",notes/a\nb.md")
 	w.f.write(w.pc, "mods/a.ts", moduleA+"// changed\n")
-	w.git(w.pc, "add", "mods/a.ts")
-	w.git(w.pc, "commit", "-qm", "feat: a module and a note")
+	w.f.git(w.pc, "add", "mods/a.ts")
+	w.f.git(w.pc, "commit", "-qm", "feat: a module and a note")
 	if !w.push(w.pc) {
 		t.Errorf("a push with a file the build never reads:\n%s", w.lastPush)
 	}
@@ -371,7 +362,7 @@ func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 	if !w.push(w.pc, "--no-verify") {
 		t.Fatalf("push: %s", w.lastPush)
 	}
-	w.git(w.mac, "pull", "-q", "--ff-only")
+	w.f.git(w.mac, "pull", "-q", "--ff-only")
 	w.f.write(w.mac, "common/agents/skills/review/SKILL.md", "# review\n")
 	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
 	t.Setenv("PATH", w.path)

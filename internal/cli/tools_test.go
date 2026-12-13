@@ -227,7 +227,7 @@ func TestToolsFailsWhenGitCannotReadTheCheckout(t *testing.T) {
 	t.Parallel()
 	for name, breakIt := range map[string]func(*fixture) string{
 		"the branch's commit is missing": func(f *fixture) string {
-			commit := gitOutput(f, f.repo, "rev-parse", "HEAD")
+			commit := f.git(f.repo, "rev-parse", "HEAD")
 			if err := os.Remove(filepath.Join(f.repo, ".git", "objects", commit[:2], commit[2:])); err != nil {
 				f.t.Fatal(err)
 			}
@@ -267,7 +267,7 @@ func TestToolsFetchesNothingIntoAPartialClone(t *testing.T) {
 	f := setup(t)
 	f.write(f.repo, "extensions/notify/index.ts", "// committed\n")
 	f.committed()
-	if version := gitOutput(f, f.repo, "version"); !gitAtLeast(version, 2, 44) {
+	if version := f.git(f.repo, "version"); !gitAtLeast(version, 2, 44) {
 		t.Skipf("%s has no GIT_NO_LAZY_FETCH", version)
 	}
 	f.git(f.repo, "config", "uploadpack.allowFilter", "true")
@@ -440,7 +440,7 @@ func TestToolsFollowsAGitfileWithADriveRootedGitdir(t *testing.T) {
 	offerNode(f)
 	worktree := filepath.Join(t.TempDir(), "worktree")
 	f.git(f.repo, "worktree", "add", "-q", worktree)
-	gitdir := gitOutput(f, worktree, "rev-parse", "--absolute-git-dir")
+	gitdir := f.git(worktree, "rev-parse", "--absolute-git-dir")
 	if filepath.VolumeName(gitdir) != filepath.VolumeName(worktree) {
 		t.Skip("the worktree and its git dir are on different drives")
 	}
@@ -455,15 +455,6 @@ func offerNode(f *fixture) {
 	f.configure = func(sys *cli.System) {
 		sys.Downloads = map[secrets.Tool]secrets.Asset{secrets.Node: {URL: "https://example.test/node.tar.gz", Size: 6e7}}
 	}
-}
-
-func gitOutput(f *fixture, dir string, args ...string) string {
-	f.t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	if err != nil {
-		f.t.Fatalf("git %v: %v", args, err)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // gitAtLeast says git version, as git version prints it, is major.minor or later.

@@ -162,7 +162,7 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 
 	before := snapshot(t, f.home)
 	out = f.expect(0, "init", remote)
-	if after := snapshot(t, f.home); !mapsEqual(before, after) {
+	if after := snapshot(t, f.home); !maps.Equal(before, after) {
 		t.Errorf("the second init changed files:\nbefore %v\nafter  %v", before, after)
 	}
 	if !maps.Equal(f.machine.loaded, map[string]bool{"aqt-rig-sync": true}) {
@@ -192,18 +192,6 @@ func TestTimerOffRemovesTheJobAfterTheCheckoutIsGone(t *testing.T) {
 	if out := f.expect(0, "timer", "off"); !strings.Contains(out, "aqt-rig-sync removed") || f.machine.loaded["aqt-rig-sync"] {
 		t.Errorf("timer off printed:\n%s%s\njobs loaded: %v", out, f.err.String(), f.machine.loaded)
 	}
-}
-
-func mapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if w, ok := b[k]; !ok || w != v {
-			return false
-		}
-	}
-	return true
 }
 
 func TestInitKeepsTheRememberedProfileAndASwitchRemovesOnlyTheOldProfilesLinks(t *testing.T) {
@@ -540,7 +528,7 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 		}
 		example[filepath.Join("common", "agents", "skills", "aqt-rig", file.Name)] = string(data)
 	}
-	if !mapsEqual(written, example) {
+	if !maps.Equal(written, example) {
 		t.Errorf("new wrote\n%v\nthe example is\n%v", written, example)
 	}
 	if branch, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(branch)) != "main" {

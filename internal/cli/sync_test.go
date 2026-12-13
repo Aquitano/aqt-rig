@@ -40,12 +40,18 @@ func (f *fixture) withRemote() string {
 	return remote
 }
 
-// git runs git in dir for the test, whose own commits are not signed.
-func (f *fixture) git(dir string, args ...string) {
+// git runs git in dir for the test, whose own commits are not signed, and returns what git printed
+// on standard output, so a warning on standard error never ends up in a hash.
+func (f *fixture) git(dir string, args ...string) string {
 	f.t.Helper()
-	if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
-		f.t.Fatalf("git %v: %v %s", args, err, out)
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		f.t.Fatalf("git %v: %v\n%s%s", args, err, out, stderr.String())
 	}
+	return strings.TrimSpace(string(out))
 }
 
 func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
