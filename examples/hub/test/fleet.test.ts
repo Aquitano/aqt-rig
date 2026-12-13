@@ -1,0 +1,316 @@
+import { strict as assert } from "node:assert";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import { gunzipSync } from "node:zlib";
+import { Schema } from "effect";
+import { hubData, jobPage, minute, type Heartbeat, type Job } from "../src/contract/index.ts";
+import { createApp } from "../src/server/http.ts";
+import { openStore } from "../src/server/store.ts";
+
+const commit = "a".repeat(40);
+const other = "b".repeat(40);
+const sample: Heartbeat["sample"] = {
+  os: "linux",
+  arch: "arm64",
+  system: "Linux",
+  chip: "ARM",
+  cores: 4,
+  cpu: 10,
+  memory: 16,
+  ram: 50,
+  gpu: null,
+  cpuTemp: null,
+  gpuTemp: null,
+  power: null,
+  battery: false,
+  read: 0,
+  write: 0,
+  received: null,
+  sent: null,
+  volume: "/",
+  free: 24,
+  total: 128,
+};
+const beat = (head: string, projects = ["demo"], rest: Partial<Heartbeat> = {}): Heartbeat => ({
+  slots: 1,
+  reserve: 1,
+  onBattery: false,
+  sample,
+  active: [],
+  offers: projects.map((project) => ({ project, task: "check", head, timeout: 10 })),
+  ...rest,
+});
+const input = (project = "demo") => ({ project, task: "check", commit, patch: "" });
+const succeeded = { state: "succeeded", exitCode: 0, error: null } as const;
+
+function hub(t: TestContext, start = 100 * minute + 30_000) {
+  const time = { now: start };
+  const store = openStore(":memory:", () => time.now);
+  t.after(() => store.db.close());
+  const app = createApp({ store, html: '<div id="root"></div>' + "dashboard ".repeat(200), proxySecret: "example" });
+  const operator = { "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator" };
+  const get = (path: string, headers: Record<string, string> = operator) => app.request(path, { headers });
+  const post = (path: string, data: unknown, headers: Record<string, string> = operator) =>
+    app.request(path, { method: "POST", headers, body: JSON.stringify(data) });
+  return { time, store, app, get, post };
+}
+
+await test("the fleet lists every open job, the 30 newest finished ones and counts for the rest", async (t) => {
+  const { time, store, get } = hub(t);
+  store.issue("worker", "build");
+  store.heartbeat("build", beat(commit, ["demo", "site"]));
+  const ended: Array<string> = [];
+  // Every job of a round is submitted in the same millisecond.
+  for (let round = 0; round < 12; round++) {
+    for (const project of ["demo", "demo", "site"]) {
+      const { id } = store.submit(input(project));
+      assert.equal(store.claim("build")?.id, id);
+      store.finish("build", id, succeeded);
+      ended.push(id);
+    }
+    time.now += 1000;
+  }
+  const running = store.submit(input());
+  assert.equal(store.claim("build")?.id, running.id);
+  for (let renewal = 0; renewal < 2; renewal++) {
+    time.now += minute;
+    store.heartbeat("build", beat(commit, ["demo", "site"], { active: [running.id] }));
+  }
+  const waiting = store.submit(input("site"));
+
+  const fleet = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json());
+  const newest = [waiting.id, running.id, ...ended.toReversed()];
+  assert.deepEqual(
+    fleet.jobs.map((job) => job.id),
+    newest.slice(0, 32),
+  );
+  assert.deepEqual(fleet.jobStats?.finishedByProject, [
+    { project: "demo", count: 24 },
+    { project: "site", count: 12 },
+  ]);
+  assert.equal(fleet.jobStats?.running.length, 60);
+  assert.deepEqual(fleet.jobStats?.running.slice(-4), [0, 1, 1, 1]);
+  assert.deepEqual(fleet.jobStats?.queued.slice(-4), [0, 0, 0, 1]);
+
+  const pages = async (query: string) => {
+    const seen: Array<Job> = [];
+    for (let cursor: string | null = "", requests = 0; cursor !== null; requests++) {
+      assert.ok(requests < 5);
+      const response = await get(`/api/jobs?${query}${cursor && `&cursor=${cursor}`}`);
+      const page = Schema.decodeUnknownSync(jobPage)(await response.json());
+      assert.ok(page.jobs.length <= 30);
+      assert.ok(!("log" in page.jobs[0]) && !("patch" in page.jobs[0]));
+      seen.push(...page.jobs);
+      cursor = page.nextCursor;
+    }
+    return seen.map((job) => job.id);
+  };
+  assert.deepEqual(await pages("section=All"), newest);
+  assert.deepEqual(await pages("section=Finished"), ended.toReversed());
+  assert.deepEqual(await pages("section=Running"), [running.id]);
+  assert.deepEqual(await pages("section=Queued&project=site"), [waiting.id]);
+  assert.deepEqual(
+    await pages("project=site"),
+    [waiting.id, ...ended.filter((_, i) => i % 3 === 2).toReversed()],
+  );
+  assert.equal((await get("/api/jobs?cursor=first")).status, 400);
+  assert.equal((await get("/api/jobs?section=Lost")).status, 400);
+  assert.equal((await get("/api/jobs", {})).status, 403);
+  const submitter = { authorization: `Bearer ${store.issue("submitter", "tester")}` };
+  assert.equal((await get("/api/jobs", submitter)).status, 200);
+});
+
+await test("a held worker at the exact revision does not keep a job from another worker", (t) => {
+  const { store } = hub(t);
+  for (const id of ["exact", "stale"]) {
+    store.issue("worker", id);
+  }
+  store.heartbeat("exact", beat(commit));
+  store.heartbeat("stale", beat(other));
+  const first = store.submit(input());
+  assert.equal(store.claim("stale"), null);
+  assert.equal(store.claim("exact")?.id, first.id);
+
+  const busy = store.submit(input());
+  assert.equal(store.claim("stale"), null, "a worker with the revision is only busy");
+  store.heartbeat("exact", beat(commit, ["demo"], { active: [first.id], sample: { ...sample, free: 0 } }));
+  const pinned = store.submit({ ...input(), pin: "exact" });
+  assert.equal(store.claim("stale")?.id, busy.id);
+  store.finish("stale", busy.id, succeeded);
+  assert.equal(store.claim("stale"), null);
+  assert.equal(store.getJob(pinned.id).state, "queued");
+});
+
+await test("a worker takes the earliest queued job that belongs to it, not the earliest in the queue", (t) => {
+  const { store } = hub(t);
+  for (const id of ["ahead", "behind"]) {
+    store.issue("worker", id);
+  }
+  const twice = [...beat(commit).offers, ...beat(other).offers];
+  store.heartbeat("ahead", beat(commit, ["demo"], { offers: twice }));
+  store.heartbeat("behind", beat(other));
+  const submit = (revision: string, pin?: string) => store.submit({ ...input(), commit: revision, pin }).id;
+  const theirs = submit(commit);
+  const pinned = submit(commit, "behind");
+  const mine = submit(other);
+  const unknown = submit("c".repeat(40));
+
+  assert.equal(store.claim("behind")?.id, pinned, "a pin outweighs the other worker's revision");
+  store.finish("behind", pinned, succeeded);
+  assert.equal(store.claim("behind")?.id, mine, "only the first of the other worker's two offers counts");
+  store.finish("behind", mine, succeeded);
+  assert.equal(store.claim("behind"), null, "no worker has the last revision, so the first idle one takes it");
+  assert.equal(store.claim("ahead")?.id, theirs);
+  store.heartbeat("ahead", beat(commit, ["demo"], { active: [theirs] }));
+  assert.equal(store.claim("behind")?.id, unknown);
+});
+
+await test("a repeated claim receives the same job until the worker acknowledges it", async (t) => {
+  const { time, store, post } = hub(t);
+  const worker = { authorization: `Bearer ${store.issue("worker", "build")}` };
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 4 }));
+  const patch = Buffer.from("diff").toString("base64");
+  const first = store.submit({ ...input(), patch });
+  const second = store.submit(input());
+  const third = store.submit(input());
+  const claim = async (data: unknown) => (await post("/api/worker/claim", data, worker)).json();
+  const requestId = crypto.randomUUID();
+
+  assert.deepEqual(await claim({ requestId }), { ...input(), id: first.id, patch });
+  assert.deepEqual(await claim({ requestId }), { ...input(), id: first.id, patch });
+  assert.deepEqual(store.runners()[0].used, 1);
+  assert.equal(store.getJob(second.id).state, "queued");
+
+  assert.deepEqual(store.heartbeat("build", beat(commit, ["demo"], { slots: 4, active: [first.id] })).cancel, []);
+  assert.equal(await claim({ requestId }), null);
+  assert.equal(store.getJob(second.id).state, "queued");
+  assert.equal(store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(first.id)?.patch, null);
+
+  assert.equal((await claim({})).id, second.id);
+  assert.equal((await post("/api/worker/claim", { requestId: "again" }, worker)).status, 400);
+
+  const lost = crypto.randomUUID();
+  assert.equal((await claim({ requestId: lost })).id, third.id);
+  time.now += 100_000;
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 4 }));
+  const next = store.submit(input());
+  assert.equal(await claim({ requestId: lost }), null);
+  assert.equal(store.getJob(third.id).state, "lost");
+  assert.equal(store.getJob(next.id).state, "queued");
+  assert.equal((await claim({ requestId: crypto.randomUUID() })).id, next.id);
+});
+
+await test("a claim repeated after its job was cancelled delivers nothing and takes no other job", (t) => {
+  const { store } = hub(t);
+  store.issue("worker", "build");
+  const alive = (active: Array<string> = []) => store.heartbeat("build", beat(commit, ["demo"], { slots: 4, active }));
+  alive();
+  const unread = store.submit(input());
+  const acknowledged = store.submit(input());
+
+  const first = crypto.randomUUID();
+  assert.equal(store.claim("build", first)?.id, unread.id);
+  assert.equal(store.cancel(unread.id).state, "cancelling");
+  assert.equal(store.claim("build", first), null);
+  assert.equal(store.getJob(unread.id).state, "cancelled");
+  assert.equal(store.getJob(acknowledged.id).state, "queued");
+  assert.deepEqual(alive([unread.id]).cancel, [unread.id]);
+
+  const second = crypto.randomUUID();
+  assert.equal(store.claim("build", second)?.id, acknowledged.id);
+  assert.deepEqual(alive([acknowledged.id]).cancel, []);
+  store.cancel(acknowledged.id);
+  assert.equal(store.claim("build", second), null);
+  assert.equal(store.getJob(acknowledged.id).state, "cancelling");
+  assert.deepEqual(alive([acknowledged.id]).cancel, [acknowledged.id]);
+  store.finish("build", acknowledged.id, { state: "cancelled", exitCode: -1, error: "Cancelled" });
+  const waiting = store.submit(input());
+  assert.equal(store.claim("build", second), null);
+  assert.equal(store.getJob(acknowledged.id).exitCode, -1);
+  assert.equal(store.getJob(waiting.id).state, "queued");
+});
+
+await test("an operator chooses a worker's badge without changing its identity", async (t) => {
+  const { store, get, post } = hub(t);
+  const registered = await post("/api/clients", { id: ".atlas", kind: "worker", badge: { icon: 3, color: 9 } });
+  assert.equal(registered.status, 201);
+  const { token } = await registered.json();
+  const badge = async () => Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json()).hosts[0].badge;
+  assert.deepEqual(await badge(), { icon: 3, color: 9 });
+
+  assert.equal((await post("/api/badge", { id: ".atlas", badge: { icon: 0, color: 1 } })).status, 204);
+  assert.deepEqual(await badge(), { icon: 0, color: 1 });
+  assert.equal((await post("/api/badge", { id: ".atlas", badge: null })).status, 204);
+  assert.equal(await badge(), undefined);
+  assert.deepEqual(store.identify(token), { id: ".atlas", kind: "worker" });
+
+  assert.equal((await post("/api/badge", { id: ".atlas", badge: { icon: 10, color: 1 } })).status, 400);
+  assert.equal((await post("/api/badge", { id: "nobody", badge: null })).status, 404);
+  const submitter = { id: "cli", kind: "submitter", badge: { icon: 1, color: 1 } };
+  assert.equal((await post("/api/clients", submitter)).status, 400);
+  const worker = { authorization: `Bearer ${token}` };
+  assert.equal((await post("/api/badge", { id: ".atlas", badge: null }, worker)).status, 403);
+});
+
+await test("the dashboard is served compressed to a browser that accepts gzip", async (t) => {
+  const { get } = hub(t);
+  const proxy = { "X-Rig-Hub-Proxy": "example" };
+  const plain = await get("/", proxy);
+  const html = await plain.text();
+  assert.equal(plain.headers.get("Content-Encoding"), null);
+  assert.match(html, /data-live="true"/);
+  for (const path of ["/", "/demo"]) {
+    const response = await get(path, { ...proxy, "Accept-Encoding": "br;q=1, gzip;q=0.8" });
+    assert.equal(response.headers.get("Content-Encoding"), "gzip");
+    assert.equal(response.headers.get("Vary"), "Accept-Encoding");
+    assert.match(response.headers.get("Content-Type") ?? "", /^text\/html/);
+    const packed = Buffer.from(await response.arrayBuffer());
+    assert.ok(packed.length < html.length / 2);
+    assert.equal(gunzipSync(packed).toString().includes('data-live="true"'), path === "/");
+  }
+  assert.equal((await get("/", { ...proxy, "Accept-Encoding": "gzip;q=0" })).headers.get("Content-Encoding"), null);
+  assert.equal((await get("/", { "Accept-Encoding": "gzip" })).status, 403);
+});
+
+await test("a database from an earlier hub gains the new columns, keeps its jobs and counts the finished ones", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "rig-fleet-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "hub.sqlite");
+  const old = new DatabaseSync(file);
+  old.exec(`
+    CREATE TABLE clients (id TEXT, kind TEXT, hash TEXT UNIQUE, PRIMARY KEY (id,kind));
+    CREATE TABLE machines (
+      id TEXT PRIMARY KEY, reserved INTEGER DEFAULT 0, seen INTEGER, info TEXT, observed INTEGER,
+      interval INTEGER DEFAULT 3600
+    );
+    CREATE TABLE jobs (
+      id TEXT PRIMARY KEY, project TEXT, task TEXT, [commit] TEXT, pin TEXT,
+      worker TEXT, state TEXT DEFAULT 'queued', created INTEGER, started INTEGER, finished INTEGER,
+      exitCode INTEGER, error TEXT, patch BLOB, bytes INTEGER, log TEXT DEFAULT '', lease INTEGER
+    );
+    INSERT INTO clients VALUES('build', 'worker', 'hash');
+    INSERT INTO machines(id) VALUES('build');
+  `);
+  const id = crypto.randomUUID();
+  old
+    .prepare("INSERT INTO jobs(id, project, task, [commit], patch, bytes, created) VALUES(?,?,?,?,?,0,1)")
+    .run(id, "demo", "check", commit, new Uint8Array());
+  old
+    .prepare("INSERT INTO jobs(id, project, task, [commit], state, bytes, created, finished) VALUES(?,?,?,?,?,0,1,2)")
+    .run(crypto.randomUUID(), "demo", "check", commit, "succeeded");
+  old.close();
+
+  const store = openStore(file);
+  t.after(() => store.db.close());
+  store.setBadge("build", { icon: 1, color: 2 });
+  store.heartbeat("build", beat(commit));
+  assert.deepEqual(store.snapshot().jobStats.finishedByProject, [{ project: "demo", count: 1 }]);
+  assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
+  assert.deepEqual(store.snapshot().hosts[0].badge, { icon: 1, color: 2 });
+  store.heartbeat("build", beat(commit, ["demo"], { active: [id] }));
+  store.finish("build", id, succeeded);
+  assert.deepEqual(store.snapshot().jobStats.finishedByProject, [{ project: "demo", count: 1 }]);
+});

@@ -1,0 +1,28 @@
+config-version: 8
+server:
+  host: "0.0.0.0"
+  port: 8317
+management:
+  disable-control-panel: true
+  disable-auto-update-panel: true
+access:
+  api-keys:
+    - "replace-with-catalog-key"
+    - "replace-with-client-key"
+oauth:
+  auth-dir: /tmp/accounts
+api-keys:
+  openai-compatibility:
+    - name: personal
+      base-url: "https://provider.example.org/v1"
+      keys:
+        - api-key: "replace-with-upstream-key"
+      models:
+        - name: "replace-with-upstream-model-id"
+          alias: "rig-pilot"
+plugins:
+  enabled: true
+  dir: /opt/gateway/plugins
+  configs:
+    rig-hub:
+      enabled: true

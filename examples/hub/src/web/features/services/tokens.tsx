@@ -1,0 +1,197 @@
+import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronRight, Coins } from "lucide-react";
+import type { Turnstash } from "../../../contract";
+import { count } from "../../../domain/fleet";
+import { live, useHub } from "../../hub";
+import { Metric, Tabs } from "../../ui";
+import { Chart } from "../../ui/chart";
+import { Records, type Column } from "../records";
+import { ago, turnstashId, useChoice } from "../shared";
+import { usd } from "./format";
+import { Unavailable } from "./unavailable";
+
+const usageBy = ["Models", "Machines", "Projects", "Subscriptions"] as const;
+
+const number = (n: number) => n.toLocaleString();
+
+function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
+  const { devices, now, open } = useHub();
+  const workers = new Map(devices.map((d) => [turnstashId(d), d]));
+  return (
+    <Records
+      rows={machines}
+      id={(m) => m.id}
+      columns={[
+        {
+          label: "Machine",
+          cell: (m) => (
+            <>
+              {m.name}
+              <small className="machine-id">{m.id === m.name ? "" : m.id}</small>
+            </>
+          ),
+        },
+        {
+          label: "Rig worker",
+          cell: (m) => {
+            const worker = workers.get(m.id);
+            return worker ? (
+              <button type="button" className="blue inline" aria-haspopup="dialog" onClick={() => open(worker)}>
+                {worker.name} <ChevronRight size={14} />
+              </button>
+            ) : (
+              "Not linked"
+            );
+          },
+        },
+        {
+          label: "Collector",
+          cell: (m) => (
+            <>
+              {m.agentVersion ?? "N/A"}
+              <small className="machine-id">{[m.os, m.arch].filter(Boolean).join(" · ")}</small>
+            </>
+          ),
+        },
+        { label: "Sessions", cell: (m) => m.conversations },
+        { label: "Last seen", cell: (m) => (m.lastSeenAt ? ago(now, Date.parse(m.lastSeenAt)) : "Never") },
+        { label: "API estimate", className: "aside", cell: (m) => usd(m.costUsd) },
+      ]}
+    />
+  );
+}
+
+const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
+  { label: "Model", cell: (m) => <b>{m.modelId}</b> },
+  { label: "Route", cell: (m) => m.route ?? "N/A" },
+  { label: "Requests", className: "numeric", cell: (m) => number(m.requests) },
+  { label: "Input", className: "numeric", cell: (m) => number(m.inputTokens) },
+  { label: "Output", className: "numeric", cell: (m) => number(m.outputTokens) },
+  { label: "Cache read", className: "numeric", cell: (m) => number(m.cacheReadTokens) },
+  { label: "Cache write", className: "numeric", cell: (m) => number(m.cacheWriteTokens) },
+  { label: "API estimate", className: "numeric aside", cell: (m) => usd(m.costUsd) },
+];
+
+const projectColumns: Array<Column<NonNullable<Turnstash["byProject"]>[number]>> = [
+  { label: "Project", cell: (p) => p.projectKey },
+  { label: "Sessions", cell: (p) => p.conversations },
+  { label: "Requests", cell: (p) => number(p.requests) },
+  { label: "API estimate", className: "aside", cell: (p) => usd(p.costUsd) },
+];
+
+const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[number]>> = [
+  { label: "Agent", cell: (s) => s.provider },
+  { label: "Plans", cell: (s) => s.plans.join(", ") || "No plan" },
+  {
+    label: "Prorated plan cost",
+    cell: (s) =>
+      s.planCosts
+        .map((c) =>
+          c.amount.toLocaleString("en-US", { style: "currency", currency: c.currency, currencyDisplay: "code" }),
+        )
+        .join(" + ") || "N/A",
+  },
+  { label: "API equivalent", className: "aside", cell: (s) => usd(s.apiUsd) },
+];
+
+export function Tokens() {
+  const {
+    sources: { turnstash },
+    now,
+  } = useHub();
+  const [by, setBy] = useChoice("tokens.usage", usageBy);
+  const usage = turnstash?.data;
+  if (!usage) {
+    return <Unavailable name="Turnstash" error={turnstash?.error} />;
+  }
+  const { overall, daily, byMachine, byModel, byProject, subscriptions } = usage;
+  const recent = daily.toSorted((a, b) => a.date.localeCompare(b.date)).slice(-14);
+  const peak = Math.max(...recent.map((d) => d.inputTokens + d.outputTokens), 0);
+  const ranked = byModel.toSorted((a, b) => b.costUsd - a.costUsd);
+  return (
+    <>
+      <div className="metrics compact">
+        <Metric
+          icon={ArrowDown}
+          label="Input tokens"
+          value={count(overall.inputTokens)}
+          sub={`${count(overall.cacheReadTokens)} cache reads`}
+        />
+        <Metric
+          icon={ArrowUp}
+          label="Output tokens"
+          value={count(overall.outputTokens)}
+          sub={`${count(overall.reasoningTokens)} reasoning`}
+        />
+        <Metric
+          icon={ChartNoAxesColumn}
+          label="Requests"
+          value={count(overall.requests)}
+          sub={`${count(overall.conversations)} sessions`}
+        />
+        <Metric
+          icon={Coins}
+          label="API estimate"
+          value={usd(overall.costUsd)}
+          sub={`${overall.unpricedRequests} unpriced requests`}
+        />
+      </div>
+      <div className="overview-columns">
+        <Chart
+          title="Daily tokens"
+          labels={["Input", "Output"]}
+          samples={recent.map((d) => [d.inputTokens, d.outputTokens])}
+          dates={recent.map((d) => d.date.slice(5))}
+          format={(n) => (n === null ? "N/A" : count(n))}
+          peak={`Peak day · ${count(peak)}`}
+          controls={<small>{ago(now, turnstash.at)}</small>}
+          caption="Turnstash · Last 14 days"
+          detail={usage.dailyError ?? `Daily totals · ${usage.timeZone ?? "UTC"}`}
+        />
+        <section>
+          <div className="section-title">
+            <h2>API estimate by model</h2>
+            <small>Last 24 hours</small>
+          </div>
+          {ranked.slice(0, 5).map((model, i) => (
+            <div className="disk" key={i}>
+              <span>{model.modelId}</span>
+              <b>{usd(model.costUsd)}</b>
+              <progress aria-label={model.modelId} value={model.costUsd} max={overall.costUsd || 1} />
+            </div>
+          ))}
+          {!ranked.length && <p className="empty">No model usage reported.</p>}
+        </section>
+      </div>
+      <div className="section-title searchable">
+        <h2>Usage · Last 24 hours</h2>
+        <Tabs label="Group usage" choices={usageBy} value={by} onChange={setBy} />
+      </div>
+      {by === "Models" && <Records rows={ranked} columns={modelColumns} />}
+      {by === "Machines" && <Machines machines={byMachine} />}
+      {by === "Projects" &&
+        (byProject?.length ? (
+          <Records rows={byProject.toSorted((a, b) => b.costUsd - a.costUsd)} columns={projectColumns} />
+        ) : (
+          <p className="empty">Turnstash reported no project totals for this period.</p>
+        ))}
+      {by === "Subscriptions" &&
+        (subscriptions?.length ? (
+          <Records rows={subscriptions} id={(s) => s.provider} columns={subscriptionColumns} />
+        ) : (
+          <p className="empty">No subscription data. Set up plans in Turnstash to compare costs.</p>
+        ))}
+      {by === "Subscriptions" && !!subscriptions?.length && (
+        <p className="explain">
+          Turnstash prorates your plans over this period. The API equivalent estimates what the same usage would
+          cost at API rates. Each amount keeps its original currency.
+        </p>
+      )}
+      {by === "Machines" && live && (
+        <p className="explain">
+          Set the worker’s <code>turnstashId</code> to the ID under its Turnstash name. Last seen reflects contact
+          with Turnstash. A shared session can appear on multiple machines.
+        </p>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,53 @@
+@layer app {
+.router-columns .traffic .section-title, .request-table .section-title { flex-wrap: wrap; row-gap: 8px }
+.request-table { margin-bottom: 36px }
+.request-table .section-title { margin-bottom: 12px }
+.request-table .section-title small { margin-right: auto }
+.request-table td:not(:first-child) { font-family: var(--mono); font-size: 13px }
+.machine-id { display: block; font: 11px var(--mono); overflow-wrap: break-word; white-space: normal }
+
+/* A wide table on a wide screen, one labelled record per row on a narrow one. */
+.records tbody td:first-child { min-width: 9em; max-width: 360px; white-space: normal; overflow-wrap: break-word }
+.records tbody td:first-child button { overflow-wrap: break-word }
+.records .row:has(button:focus-visible) { background: var(--hover) }
+@media (max-width: 760px) {
+  .records { display: block; white-space: normal }
+  .records thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .records tbody { display: block; border-top: 1px solid var(--line) }
+  .records tbody tr {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 14px;
+    padding: 13px 0 14px; border-bottom: 1px solid var(--line);
+  }
+  .records tbody td {
+    display: block; min-width: 0; padding: 0; border: 0; text-align: left;
+    font-size: 13px; overflow-wrap: break-word;
+  }
+  .records tbody td:first-child { grid-column: 1 / -1; max-width: none; font-size: 15px }
+  .records tbody tr:has(.aside) td:first-child { grid-column: 1 / 3 }
+  .records tbody td.aside { grid-area: 1 / 3; text-align: right }
+  .records tbody td[data-label]::before {
+    content: attr(data-label); display: block; margin-bottom: 1px;
+    font: 11px/1.5 var(--mono); color: var(--muted);
+  }
+  .records .row button { font-size: 15px }
+}
+
+.timeline { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); max-height: 340px; overflow-y: auto }
+.timeline li { overflow-wrap: anywhere }
+.timeline li small { display: block }
+.timeline time, .timeline li > span:last-child { font: 12px var(--mono) }
+.timeline time { color: var(--muted) }
+.session-columns section > h3:first-child, .session-columns .section-title h3 { margin: 0 }
+.session-columns section > h3:first-child, .session-columns .section-title:first-child { padding: 8px 0 12px }
+.session-columns .detail { min-height: 38px }
+.session-columns .timeline { max-height: 460px; scrollbar-color: var(--track) transparent; scrollbar-width: thin }
+.session-columns p { font-size: 13px; margin-top: 6px }
+@media (max-width: 760px) {
+  .session-columns .timeline { max-height: 340px }
+}
+@media (max-width: 470px) {
+  .timeline time, .timeline li > span:last-child { font-size: 11px }
+  .searchable .tabs { max-width: 100%; overflow: auto }
+  .searchable .tabs button { font-size: 12px; padding: 6px }
+}
+}

@@ -1,0 +1,74 @@
+import type { SQLOutputValue } from "node:sqlite";
+import { Schema } from "effect";
+import { job, minute, type HubData, type JobPage, type JobQuery } from "../contract/index.ts";
+import { occupancy } from "../domain/job-history.ts";
+import { jobFields, newestFirst, type Clock, type Statements } from "./persistence.ts";
+
+const pageSize = 30;
+const sections = {
+  All: "1",
+  Running: "state IN ('running','cancelling')",
+  Queued: "state='queued'",
+  Publishing: "state='publishing'",
+  Finished: "finished IS NOT NULL",
+} satisfies Record<JobQuery["section"], string>;
+
+const decode = Schema.decodeUnknownSync(job);
+const nullable = (value: SQLOutputValue) => (value === null ? null : Number(value));
+
+function* spans(rows: Iterable<Record<string, SQLOutputValue>>) {
+  for (const row of rows) {
+    yield { created: Number(row.created), started: nullable(row.started), finished: nullable(row.finished) };
+  }
+}
+
+export function jobHistory(sql: Statements, clock: Clock) {
+  function recent() {
+    return sql(
+      `SELECT ${jobFields} FROM jobs WHERE finished IS NULL OR rowid IN
+      (SELECT rowid FROM jobs WHERE finished IS NOT NULL ${newestFirst} LIMIT ${pageSize}) ${newestFirst}`,
+    )
+      .all()
+      .map((row) => decode(row));
+  }
+
+  // The cursor names the last row of a page by submission time and rowid, so equal times never skip or repeat a job.
+  function page({ section, project, cursor }: JobQuery): JobPage {
+    const where = [sections[section]];
+    const values: Array<string | number> = [];
+    if (project) {
+      // The unary plus keeps SQLite on the state index for the open sections instead of a project's whole history.
+      where.push(section === "All" || section === "Finished" ? "project=?" : "+project=?");
+      values.push(project);
+    }
+    if (cursor) {
+      where.push("(created, rowid) < (?, ?)");
+      values.push(...cursor.split("-").map(Number));
+    }
+    const rows = sql(
+      `SELECT ${jobFields}, rowid AS position FROM jobs WHERE ${where.join(" AND ")}
+      ${newestFirst} LIMIT ${pageSize + 1}`,
+    ).all(...values);
+    const last = rows.length > pageSize ? rows[pageSize - 1] : null;
+    return {
+      jobs: rows.slice(0, pageSize).map((row) => decode(row)),
+      nextCursor: last && `${last.created}-${last.position}`,
+    };
+  }
+
+  // Only a job still open after the first of the last 60 minutes is read, one row at a time.
+  function stats(): NonNullable<HubData["jobStats"]> {
+    const now = clock();
+    const open = sql("SELECT created, started, finished FROM jobs WHERE finished IS NULL OR finished>?").iterate(
+      (Math.floor(now / minute) - 58) * minute - 1,
+    );
+    return {
+      finishedByProject: sql("SELECT project, count FROM finished_jobs ORDER BY project")
+        .all()
+        .map((row) => ({ project: String(row.project), count: Number(row.count) })),
+      ...occupancy(spans(open), now),
+    };
+  }
+
+  return { recent, page, stats };
+}

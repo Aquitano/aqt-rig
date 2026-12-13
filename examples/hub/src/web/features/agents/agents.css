@@ -1,0 +1,48 @@
+@layer app {
+.inventory th { padding-block: 12px }
+.inventory :is(th, td):nth-child(n+3) { text-align: center; padding-inline: 8px; color: var(--muted) }
+.inventory :is(th, td):nth-last-child(2) { text-align: right }
+.inventory :is(th, td):last-child { width: 23px; padding: 0 2px 0 6px }
+.inventory th:first-child { width: 17% }
+.inventory th:nth-child(2) { width: 18% }
+.inventory td { height: 53px; padding-block: 10px; white-space: normal; overflow-wrap: break-word }
+.inventory .numeric, .inventory td:nth-child(2) { font-size: 13px }
+.inventory td b { font-size: 17px }
+.inventory .row:has(button:focus-visible) { background: var(--hover) }
+/* On a narrow screen a machine is two lines: its name and status, then one labelled mark per configured agent. */
+@media (max-width: 760px) {
+  .inventory, .inventory tbody { display: block }
+  .inventory thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .inventory tbody { border-top: 1px solid var(--line) }
+  .inventory tbody tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; padding: 12px 0 13px; border-bottom: 1px solid var(--line) }
+  .inventory tbody tr::after { content: ""; flex-basis: 100%; order: 1 }
+  .inventory tbody td { display: block; width: auto; height: auto; padding: 0; border: 0; text-align: left; font-size: 12px }
+  .inventory tbody td:first-child { flex: 1 1 0; min-width: 0 }
+  .inventory tbody td:last-child { width: auto; padding: 0; color: var(--muted) }
+  .inventory tbody td[data-label] { order: 2; display: flex; align-items: center; gap: 5px; margin-top: 8px }
+  .inventory tbody td[data-label]::before { content: attr(data-label); font: 11px/1.5 var(--mono); color: var(--muted) }
+  .inventory tbody td.numeric { margin-left: auto; font-size: 11px }
+  .inventory td b { font-size: 14px }
+  .inventory td[data-label] svg { width: 14px; height: 14px }
+  .inventory button.inline { font-size: 15px; gap: 8px }
+}
+.baseline code { color: var(--text); font-weight: 550 }
+.baseline > button { color: var(--blue); font-weight: 450 }
+.baseline > button:hover { color: var(--text) }
+.rollout summary { overflow-wrap: anywhere }
+.rollout summary > span:last-child { float: right; margin-left: 16px }
+.editor-baseline { overflow-wrap: anywhere }
+.editor-baseline strong { color: var(--text) }
+.modal-body textarea, .diff {
+  width: 100%; font: 13.5px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  display: block; min-height: 255px; height: min(390px, 42vh); padding: 16px; tab-size: 2; resize: vertical; overflow: auto;
+}
+.diff { padding-inline: 0 }
+.diff span { display: block; padding: 0 16px }
+.diff .added { background: color-mix(in srgb, var(--green) 11%, transparent); color: var(--green) }
+.diff .removed { background: color-mix(in srgb, var(--red) 11%, transparent); color: var(--red) }
+@media (max-width: 760px) {
+  .rollout summary > span:last-child { display: block; margin: 7px 0 0 18px; float: none }
+  .modal-body textarea { padding: 9px }
+}
+}

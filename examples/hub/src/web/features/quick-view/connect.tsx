@@ -1,0 +1,374 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Check, ChevronDown, CircleCheck, CircleDashed, Copy, Download } from "lucide-react";
+import type { BadgeChoice, ClientRef, Registration } from "../../../contract";
+import { age } from "../../../domain/fleet";
+import { autoBadge, rigId } from "../../../domain/identity";
+import { message, requests, useHub } from "../../hub";
+import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
+
+const roles = ["Worker", "Submitter"] as const;
+type Role = (typeof roles)[number];
+
+function Step({
+  title,
+  optional = false,
+  done,
+  state,
+  children,
+}: {
+  title: string;
+  optional?: boolean;
+  done: boolean;
+  state: string;
+  children: ReactNode;
+}) {
+  return (
+    <li className="tw:border-t tw:border-line tw:pt-3">
+      <div className="tw:mb-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-3 tw:gap-y-1">
+        <h3 className="tw:m-0">
+          {title}
+          {optional && <small className="tw:ml-2 tw:font-normal">Optional</small>}
+        </h3>
+        <span role="status" className={`inline tw:text-[13px] ${done ? "green" : "muted"}`}>
+          {done ? <CircleCheck size={15} /> : <CircleDashed size={15} />}
+          {state}
+        </span>
+      </div>
+      {children}
+    </li>
+  );
+}
+
+function KeepOrDiscard({ id, stay, discard }: { id: string; stay: () => void; discard: () => void }) {
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => keep.current?.focus(), []);
+  return (
+    <div role="alert" className="tw:mt-5 tw:border-t tw:border-line tw:pt-3">
+      <p className="tw:text-amber">
+        This token has not been saved, and the hub cannot show it again. If you discard it, revoke {id} under
+        Maintenance before you create a new one.
+      </p>
+      <div className="actions tw:mt-0">
+        <button type="button" className="action" onClick={discard}>
+          Discard token
+        </button>
+        <button type="button" className="action primary" ref={keep} onClick={stay}>
+          Keep open
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Issued({
+  client,
+  saved,
+  onSaved,
+  leaving,
+  stay,
+  requestClose,
+  discard,
+}: {
+  client: ClientRef & { token: string };
+  saved: boolean;
+  onSaved: () => void;
+  leaving: boolean;
+  stay: () => void;
+  requestClose: () => void;
+  discard: () => void;
+}) {
+  const { real, now } = useHub();
+  const [copy, setCopy] = useState<"ready" | "copied" | "blocked">("ready");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const done = useRef<HTMLButtonElement>(null);
+  const { id, kind, token } = client;
+  const worker = kind === "worker";
+  const config = JSON.stringify({ url: location.origin, tokenFile: `${kind}.token` }, null, 2);
+  const host = real?.hosts.find((h) => h.id === id);
+  const report = host?.history[0];
+  const offers = host?.info?.offers.length ?? 0;
+
+  useEffect(() => heading.current?.focus(), []);
+
+  return (
+    <>
+      <h3 ref={heading} tabIndex={-1} className="tw:outline-none">
+        {id} · {worker ? "Worker" : "Submitter"} token created
+      </h3>
+      <p>
+        Save the token now. The hub keeps only its hash and cannot show it again. Keep these files together in a
+        private folder outside your repositories.
+      </p>
+      <div className="tw:flex tw:flex-wrap tw:gap-1.5">
+        <button
+          type="button"
+          className="action primary tw:p-[7px] tw:text-[13px]"
+          onClick={() => {
+            download(`${kind}.token`, token + "\n");
+            onSaved();
+          }}
+        >
+          <Download size={15} />
+          {kind}.token
+        </button>
+        {navigator.clipboard && (
+          <button
+            type="button"
+            className="action tw:p-[7px] tw:text-[13px]"
+            onClick={() =>
+              void navigator.clipboard.writeText(token).then(
+                () => {
+                  setCopy("copied");
+                  onSaved();
+                },
+                () => setCopy("blocked"),
+              )
+            }
+          >
+            {copy === "copied" ? <Check size={15} /> : <Copy size={15} />}
+            {copy === "copied" ? "Copied" : "Copy token"}
+          </button>
+        )}
+        <button
+          type="button"
+          className="action tw:p-[7px] tw:text-[13px]"
+          onClick={() => download(`${kind}.json`, config + "\n")}
+        >
+          <Download size={15} />
+          {kind}.json
+        </button>
+        <a className="action tw:p-[7px] tw:text-[13px]" href="/rig-hub.cjs" download>
+          <Download size={15} />
+          rig-hub.cjs
+        </a>
+      </div>
+      <small role="status" className={`tw:mt-2 tw:mb-4 tw:block ${saved ? "" : "tw:text-amber"}`}>
+        {saved
+          ? "Token saved."
+          : copy === "blocked"
+            ? `The browser blocked the copy. Download ${kind}.token instead.`
+            : "Token not saved yet."}
+      </small>
+      {worker ? (
+        <ol className="tw:m-0 tw:list-none tw:p-0">
+          <Step
+            title="Start the collector"
+            done={!!host?.seen}
+            state={host?.seen ? `Last heartbeat ${age((now - host.seen) / 1000)}` : "Waiting for first heartbeat"}
+          >
+            <pre className="tw:mt-0">node rig-hub.cjs -c worker.json worker</pre>
+            <p>
+              Needs Node 26. For a remote machine, set the URL in worker.json to the private HTTPS address it can
+              reach.
+            </p>
+          </Step>
+          <Step
+            optional
+            title="Rig reports"
+            done={!!report}
+            state={report ? `${report.event} report ${age((now - report.at) / 1000)}` : "No report yet"}
+          >
+            <p>On a configured machine, pass these flags to the next rig initialization. The ID must stay {id}.</p>
+            <pre>
+              aqt-rig init --id {id} --report-url {location.origin}/api/report --report-token-file worker.token
+            </pre>
+          </Step>
+          <Step
+            optional
+            title="Forge jobs"
+            done={offers > 0}
+            state={offers ? `${offers} named ${offers === 1 ? "job" : "jobs"} offered` : "Telemetry only"}
+          >
+            <p className="tw:mb-0">
+              The collector starts with telemetry only. Add projects and jobs to worker.json when this machine
+              should accept work.
+            </p>
+          </Step>
+        </ol>
+      ) : (
+        <>
+          <h3>Run with Node 26</h3>
+          <pre>node rig-hub.cjs -c submitter.json offers --json</pre>
+        </>
+      )}
+      {leaving ? (
+        <KeepOrDiscard
+          id={id}
+          stay={() => {
+            stay();
+            // The button returns with the next paint. Without this, focus would fall out of the dialog's content.
+            requestAnimationFrame(() => done.current?.focus());
+          }}
+          discard={discard}
+        />
+      ) : (
+        <div className="actions">
+          <button type="button" className="action" ref={done} onClick={requestClose}>
+            Done
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Enroll({
+  busy,
+  error,
+  create,
+  amend,
+}: {
+  busy: boolean;
+  error: string;
+  create: (request: Registration) => void;
+  /** The form changed, so the last refusal no longer describes it. */
+  amend: () => void;
+}) {
+  const [mode, setMode] = useState<Role>("Worker");
+  const [id, setId] = useState("");
+  const [badge, setBadge] = useState<BadgeChoice | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const hint = useId();
+  const chooser = useId();
+  const worker = mode === "Worker";
+  const kind = worker ? "worker" : "submitter";
+  const valid = rigId.test(id);
+  const rule = "Use 1 to 64 letters, digits, dots, underscores or hyphens.";
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && valid) {
+          create({ id, kind, ...(worker && badge && { badge }) });
+        }
+      }}
+    >
+      <Tabs
+        choices={roles}
+        value={mode}
+        onChange={(next) => {
+          setMode(next);
+          amend();
+        }}
+        label="Client role"
+        disabled={busy}
+      />
+      <p className="explain">
+        {worker
+          ? "Workers send telemetry and rig reports. Each one can opt into named jobs."
+          : "A submitter can view, queue and cancel jobs on your fleet. Give each trusted CLI a separate token."}
+      </p>
+      <label className="field tw:mb-2">
+        {worker ? "Machine ID" : "Submitter ID"}
+        <span className="tw:flex tw:items-center tw:gap-2.5">
+          {worker &&
+            (valid ? <Glyph choice={badge ?? autoBadge(id)} /> : <span aria-hidden="true" className="badge muted" />)}
+          <input
+            data-autofocus
+            className="tw:flex-1"
+            required
+            readOnly={busy}
+            placeholder={worker ? "macbook-pro" : "local-cli"}
+            value={id}
+            onChange={(event) => {
+              setId(event.target.value);
+              amend();
+            }}
+            pattern={rigId.source}
+            title={rule}
+            maxLength={64}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby={hint}
+          />
+        </span>
+      </label>
+      <small id={hint} className={`tw:mb-3 tw:block ${id && !valid ? "tw:text-amber" : ""}`}>
+        {id && !valid
+          ? rule
+          : worker
+            ? "Must match the machine's Rig ID: machine.id in aqt-rig status --json."
+            : "Names this token under Maintenance."}
+      </small>
+      {worker && (
+        <>
+          <button
+            type="button"
+            className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:border-line tw:py-2.5 tw:text-sm"
+            aria-expanded={choosing}
+            aria-controls={chooser}
+            onClick={() => setChoosing(!choosing)}
+          >
+            Icon and color
+            <small>{badge ? "Chosen" : "Auto"}</small>
+            <ChevronDown size={15} className={`tw:ml-auto tw:text-muted ${choosing ? "tw:rotate-180" : ""}`} />
+          </button>
+          {choosing && (
+            <div id={chooser}>
+              <BadgeChooser auto={autoBadge(id)} value={badge} onChange={setBadge} disabled={busy} />
+            </div>
+          )}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {/* Never disabled, so focus is still on it when the hub refuses the request. */}
+      <div className="actions tw:sticky tw:bottom-0 tw:-mx-4 tw:-mb-4 tw:mt-0 tw:border-t tw:border-line tw:bg-surface tw:p-4 tw:md:-mx-6 tw:md:-mb-6 tw:md:px-6 tw:md:pb-6">
+        <button type="submit" aria-disabled={busy} className={`action primary ${busy ? "tw:opacity-60" : ""}`}>
+          {busy ? "Creating token" : `Create ${kind} token`}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function ConnectModal({ close }: { close: () => void }) {
+  const { refresh } = useHub();
+  const issue = useMutation({ mutationFn: requests.issueClient, onSuccess: refresh });
+  const [saved, setSaved] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const unsaved = issue.isSuccess && !saved;
+  // The dialog stays open from the moment a request leaves until its token is saved or knowingly discarded.
+  const held = issue.isPending || unsaved;
+  const requestClose = () => {
+    if (issue.isPending) {
+      return;
+    }
+    if (unsaved) {
+      setLeaving(true);
+    } else {
+      close();
+    }
+  };
+  useEffect(() => {
+    if (!held) {
+      return;
+    }
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [held]);
+  return (
+    <Modal title="Connect a client" close={requestClose}>
+      {issue.isSuccess ? (
+        <Issued
+          client={{ ...issue.data, kind: issue.variables.kind }}
+          saved={saved}
+          onSaved={() => setSaved(true)}
+          leaving={leaving && unsaved}
+          stay={() => setLeaving(false)}
+          requestClose={requestClose}
+          discard={close}
+        />
+      ) : (
+        <Enroll
+          busy={issue.isPending}
+          error={issue.isError ? message(issue.error) : ""}
+          create={issue.mutate}
+          amend={issue.reset}
+        />
+      )}
+    </Modal>
+  );
+}

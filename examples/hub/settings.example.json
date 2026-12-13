@@ -1,0 +1,17 @@
+{
+  "github": {
+    "repo": "owner/config",
+    "branch": "main",
+    "tokenFile": "/run/hub/github.token"
+  },
+  "router": {
+    "url": "https://router.example.org",
+    "keyFile": "/run/hub/router.token",
+    "panel": "https://router.example.org/management.html"
+  },
+  "turnstash": {
+    "url": "https://turnstash.example.org",
+    "tokenFile": "/run/hub/turnstash.token",
+    "timeZone": "UTC"
+  }
+}

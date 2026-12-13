@@ -1,0 +1,18 @@
+services:
+  hub:
+    build:
+      context: ../..
+      dockerfile: examples/hub/Dockerfile
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      HUB_PROXY_SECRET_FILE: /run/hub/proxy.secret
+      HUB_SETTINGS: /run/hub/settings.json
+    volumes:
+      - hub-data:/app/data
+      - ./settings:/run/hub:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  hub-data:

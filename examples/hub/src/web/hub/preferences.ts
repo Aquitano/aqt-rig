@@ -1,0 +1,88 @@
+import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+
+type Area = "sessionStorage" | "localStorage";
+type Accepts<T> = (value: unknown) => value is T;
+
+const prefix = "rig-hub:";
+const values = new Map<string, unknown>();
+const listeners = new Map<string, Set<() => void>>();
+
+// A page opened from a file or in a locked-down browser may refuse storage. The value then lasts until the tab closes.
+function load<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): T {
+  try {
+    const text = window[area].getItem(prefix + key);
+    const saved: unknown = text === null ? undefined : JSON.parse(text);
+    return accepts(saved) ? saved : initial;
+  } catch {
+    return initial;
+  }
+}
+
+function save(area: Area, key: string, value: unknown) {
+  try {
+    window[area].setItem(prefix + key, JSON.stringify(value));
+  } catch {
+    return;
+  }
+}
+
+function sameKind<T>(value: unknown, initial: T): value is T {
+  if (initial === null || typeof initial !== "object") {
+    return typeof value === typeof initial;
+  }
+  return typeof value === "object" && value !== null && Array.isArray(value) === Array.isArray(initial);
+}
+
+// The first initial value for a key stands for its lifetime, as with useState.
+function useStored<T>(area: Area, key: string, initial: T, accepts: Accepts<T>): [T, Dispatch<SetStateAction<T>>] {
+  const id = `${area}/${key}`;
+  const read = () => {
+    if (!values.has(id)) {
+      values.set(id, load(area, key, initial, accepts));
+    }
+    const value = values.get(id);
+    return accepts(value) ? value : initial;
+  };
+  const value = useSyncExternalStore(
+    useCallback(
+      (listener) => {
+        const set = listeners.get(id) ?? new Set();
+        listeners.set(id, set.add(listener));
+        return () => void set.delete(listener);
+      },
+      [id],
+    ),
+    read,
+  );
+  return [
+    value,
+    (next) => {
+      const previous = read();
+      const value = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
+      if (Object.is(value, previous)) {
+        return;
+      }
+      values.set(id, value);
+      save(area, key, value);
+      listeners.get(id)?.forEach((listener) => listener());
+    },
+  ];
+}
+
+/**
+ * useState for a filter, a sort order or a tab choice. The value belongs to this browser tab: it survives a move
+ * to another view and back, and a reload, and it never leaves the browser. Not for tokens or anything the hub sent.
+ */
+export function usePreference<T>(
+  key: string,
+  initial: T,
+  accepts: Accepts<T> = (value): value is T => sameKind(value, initial),
+) {
+  return useStored("sessionStorage", key, initial, accepts);
+}
+
+export type Theme = "dark" | "light";
+const isTheme = (value: unknown): value is Theme => value === "dark" || value === "light";
+
+/** The one choice that outlives the tab. */
+export const useTheme = () => useStored<Theme>("localStorage", "theme", "dark", isTheme);
