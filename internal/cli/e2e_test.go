@@ -5,9 +5,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
 // copyTree copies the files under from into to.
@@ -32,30 +35,20 @@ func copyTree(t *testing.T, from, to string) {
 	}
 }
 
-type statusJSON struct {
-	Repo struct {
-		Head     string `json:"head"`
-		Unpushed int    `json:"unpushed"`
-	} `json:"repo"`
-	Sync struct {
-		State     string `json:"state"`
-		Pushed    int    `json:"pushed"`
-		Committed []struct {
-			Skill string `json:"skill"`
-		} `json:"committed"`
-	} `json:"sync"`
-	Timer struct {
-		State string `json:"state"`
-	} `json:"timer"`
+// decoded is what status --json printed, or the body of a report, which a hub reads the same way.
+func decoded[T status.Status | status.Uncollected](t *testing.T, data []byte) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("not a status: %v\n%s", err, data)
+	}
+	return v
 }
 
-func (f *fixture) status() statusJSON {
+// status is what status --json prints after args.
+func (f *fixture) status(args ...string) status.Status {
 	f.t.Helper()
-	var s statusJSON
-	if err := json.Unmarshal([]byte(f.expect(0, "status", "--json")), &s); err != nil {
-		f.t.Fatal(err)
-	}
-	return s
+	return decoded[status.Status](f.t, []byte(f.expect(0, slices.Concat(args, []string{"status", "--json"})...)))
 }
 
 // Two machines set up from the example config repo with init, as a person would: an edit to

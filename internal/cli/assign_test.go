@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -64,43 +63,19 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	if got, err := config.LoadMachine(f.home); err != nil || got.Profile != "main" {
 		t.Errorf("machine.yaml: %+v, %v", got, err)
 	}
-	var assigned struct {
-		Machine struct {
-			ID            string `json:"id"`
-			Profile       string `json:"profile"`
-			ProfileSource string `json:"profile_source"`
-			Version       string `json:"aqt_rig_version"`
-		} `json:"machine"`
-		Apply struct {
-			InTheWay []string `json:"in_the_way"`
-		} `json:"apply"`
-	}
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &assigned); err != nil {
-		t.Fatal(err)
-	}
+	assigned := f.status("--repo", f.repo)
 	m := assigned.Machine
-	if m.ID != "m-7f3a" || m.Profile != "lab" || m.ProfileSource != "assigned" || m.Version != "1.2.3" ||
+	if m.ID != "m-7f3a" || m.Profile != "lab" || m.ProfileSource != "assigned" || m.AqtRigVersion != "1.2.3" ||
 		!reflect.DeepEqual(assigned.Apply.InTheWay, []string{filepath.Join(f.home, ".toolrc")}) {
-		t.Errorf("status --json after the assignment: %+v", assigned)
+		t.Errorf("status --json after the assignment: %+v, in the way %v", m, assigned.Apply.InTheWay)
 	}
 
 	f.write(hub, "machines.yaml", "m-7f3a: lba\n")
 	f.git(hub, "commit", "-qam", "assign a typo")
 	f.git(hub, "push", "-q", "origin", "main")
 	f.expect(1, "--repo", f.repo, "sync")
-	var s struct {
-		Sync struct {
-			Reason struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"reason"`
-		} `json:"sync"`
-	}
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
-		t.Fatal(err)
-	}
-	if s.Sync.Reason.Code != "profile-unknown" || !strings.Contains(s.Sync.Reason.Message, "m-7f3a: no profile is called lba; did you mean lab?") {
-		t.Errorf("an unknown assigned profile: %+v", s.Sync.Reason)
+	if reason := f.status("--repo", f.repo).Sync.Reason; reason == nil || reason.Code != "profile-unknown" || !strings.Contains(reason.Message, "m-7f3a: no profile is called lba; did you mean lab?") {
+		t.Errorf("an unknown assigned profile: %+v", reason)
 	}
 }
 

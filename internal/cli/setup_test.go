@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
@@ -685,17 +684,8 @@ func TestSyncRunsRigTSOrRecordsWhyItDoesNotBuild(t *testing.T) {
 	f.writeIn(dir, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(dir, "rig.ts")))
 	commit("feat: a rig.ts that fails")
 	f.expect(1, "--repo", dir, "sync")
-	var s struct {
-		Apply struct {
-			State string `json:"state"`
-			Error string `json:"error"`
-		} `json:"apply"`
-	}
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", dir, "status", "--json")), &s); err != nil {
-		t.Fatal(err)
-	}
-	if s.Apply.State != "error" || !strings.Contains(s.Apply.Error, "Error: not yet at rig.ts:1:7") {
-		t.Errorf("status --json after a rig.ts that does not build: apply %+v", s.Apply)
+	if a := f.status("--repo", dir).Apply; a.State != "error" || !strings.Contains(a.Error, "Error: not yet at rig.ts:1:7") {
+		t.Errorf("status --json after a rig.ts that does not build: apply %+v", a)
 	}
 }
 

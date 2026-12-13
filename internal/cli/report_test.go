@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,34 +62,13 @@ func (h *hub) last(t *testing.T, want int) received {
 	return h.reports[want-1]
 }
 
-type reportBody struct {
-	Machine struct {
-		ID string `json:"id"`
-	} `json:"machine"`
-	Sync struct {
-		State  string `json:"state"`
-		Reason struct {
-			Code string `json:"code"`
-		} `json:"reason"`
-	} `json:"sync"`
-	Apply struct {
-		Error string `json:"error"`
-	} `json:"apply"`
-	Files struct {
-		Error string `json:"error"`
-	} `json:"files"`
-	Report struct {
-		Error string `json:"error"`
-	} `json:"report"`
-}
-
-func reportOf(t *testing.T, data []byte) reportBody {
+// reportOf is the status a report sent, which must be what status --json prints.
+func reportOf(t *testing.T, data []byte) status.Status {
 	t.Helper()
-	var body reportBody
-	if err := json.Unmarshal(data, &body); err != nil || !strings.HasSuffix(string(data), "}\n") {
-		t.Fatalf("the report is not what status --json prints: %v\n%s", err, data)
+	if !strings.HasSuffix(string(data), "}\n") {
+		t.Fatalf("the report is not what status --json prints:\n%s", data)
 	}
-	return body
+	return decoded[status.Status](t, data)
 }
 
 func (f *fixture) reportingTo(h *hub) {
@@ -129,7 +107,7 @@ func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
 		}
 	}
 	if body := reportOf(t, got.body); body.Sync.State != "blocked" || body.Machine.ID != "m-7f3a" {
-		t.Errorf("report after a blocked sync: %+v", body)
+		t.Errorf("report after a blocked sync: %+v, %+v", body.Machine, body.Sync)
 	}
 
 	f.git(f.repo, "checkout", "-q", "main")
@@ -138,8 +116,8 @@ func TestEverySyncReportsWhateverStateItEndsIn(t *testing.T) {
 	f.expect(1, "--repo", f.repo, "sync")
 	got = h.last(t, 2)
 	body := reportOf(t, got.body)
-	if got.header.Get("X-Aqt-Rig-Source") != "manual" || body.Sync.Reason.Code != "config-invalid" || !strings.Contains(body.Files.Error, "bsd is none of") {
-		t.Errorf("report after a sync whose config does not load: %s %+v", got.header.Get("X-Aqt-Rig-Source"), body)
+	if got.header.Get("X-Aqt-Rig-Source") != "manual" || body.Sync.Reason == nil || body.Sync.Reason.Code != "config-invalid" || !strings.Contains(body.Files.Error, "bsd is none of") {
+		t.Errorf("report after a sync whose config does not load: %s %+v, %+v", got.header.Get("X-Aqt-Rig-Source"), body.Sync, body.Files)
 	}
 
 	f.expect(1, "--repo", f.repo, "apply", "--dry-run")
@@ -158,7 +136,7 @@ func TestASyncThatFindsNoRepoStillReports(t *testing.T) {
 
 	f.expect(1, "sync")
 	if body := reportOf(t, h.last(t, 1).body); !strings.Contains(body.Files.Error, "has no rig.yaml") {
-		t.Errorf("report after a sync that found no repo: %+v", body)
+		t.Errorf("report after a sync that found no repo: %+v", body.Files)
 	}
 }
 
@@ -191,7 +169,7 @@ func TestAnApplyThatCannotChooseAProfileReportsWhy(t *testing.T) {
 	f.write(f.repo, "machines.yaml", "m-7f3a: lba\n")
 	f.expect(1, "--repo", f.repo, "apply")
 	if body := reportOf(t, h.last(t, 2).body); !strings.Contains(body.Apply.Error, "no profile is called lba") {
-		t.Errorf("report after an apply that could not choose a profile: %+v", body)
+		t.Errorf("report after an apply that could not choose a profile: %+v", body.Apply)
 	}
 }
 
@@ -242,7 +220,7 @@ func TestInitReports(t *testing.T) {
 	f.expect(0, "init", "--no-timer")
 	got := h.last(t, 1)
 	if body := reportOf(t, got.body); got.header.Get("X-Aqt-Rig-Event") != "init" || body.Machine.ID != "m-7f3a" || body.Apply.Error != "" {
-		t.Errorf("report after init: %s %+v", got.header.Get("X-Aqt-Rig-Event"), body)
+		t.Errorf("report after init: %s %+v, %+v", got.header.Get("X-Aqt-Rig-Event"), body.Machine, body.Apply)
 	}
 }
 
@@ -257,18 +235,10 @@ func TestAReportWithoutAStatusSaysWhy(t *testing.T) {
 	f.write(state.Open(f.home).Dir(), "state.json", "{")
 
 	f.expect(1, "--repo", f.repo, "apply")
-	var body struct {
-		SchemaVersion int `json:"schema_version"`
-		Machine       struct {
-			ID      string `json:"id"`
-			Version string `json:"aqt_rig_version"`
-		} `json:"machine"`
-		Error string `json:"error"`
-	}
 	data := h.last(t, 1).body
-	if err := json.Unmarshal(data, &body); err != nil || body.SchemaVersion != status.SchemaVersion ||
-		body.Machine.ID != "m-7f3a" || body.Machine.Version != "1.2.3" || !strings.Contains(body.Error, "unexpected end of JSON input") {
-		t.Errorf("report without a status: %v\n%s", err, data)
+	if body := decoded[status.Uncollected](t, data); body.SchemaVersion != status.SchemaVersion ||
+		body.Machine.ID != "m-7f3a" || body.Machine.AqtRigVersion != "1.2.3" || !strings.Contains(body.Error, "unexpected end of JSON input") {
+		t.Errorf("report without a status:\n%s", data)
 	}
 }
 
@@ -285,15 +255,9 @@ func TestInitReportsWhyWhenMachineYAMLCannotBeReadAfterIt(t *testing.T) {
 	f.reportingTo(h)
 
 	f.run("init", "--no-timer")
-	var body struct {
-		Machine struct {
-			ID string `json:"id"`
-		} `json:"machine"`
-		Error string `json:"error"`
-	}
 	data := h.last(t, 1).body
-	if err := json.Unmarshal(data, &body); err != nil || body.Machine.ID != "m-7f3a" || !strings.Contains(body.Error, "machine.yaml") {
-		t.Errorf("init report with an unreadable machine.yaml: %v\n%s", err, data)
+	if body := decoded[status.Uncollected](t, data); body.Machine.ID != "m-7f3a" || !strings.Contains(body.Error, "machine.yaml") {
+		t.Errorf("init report with an unreadable machine.yaml:\n%s", data)
 	}
 }
 

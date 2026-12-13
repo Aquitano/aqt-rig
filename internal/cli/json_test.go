@@ -395,13 +395,7 @@ func TestStatusJSONSaysAFailedApplyIsFailing(t *testing.T) {
 	f := setup(t)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: work\n")
 	f.expect(1, "--repo", f.repo, "apply")
-	var s struct {
-		Health status.Health `json:"health"`
-	}
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
-		t.Fatal(err)
-	}
-	if h := s.Health; h.Verdict != status.VerdictFailing || len(h.Findings) == 0 || h.Findings[0].Code != status.ApplyFailing {
+	if h := f.status("--repo", f.repo).Health; h.Verdict != status.VerdictFailing || len(h.Findings) == 0 || h.Findings[0].Code != status.ApplyFailing {
 		t.Errorf("status --json after a failed apply: %+v", h)
 	}
 }

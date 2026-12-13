@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/extensions"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
 // recorder appends the event, and the sync state and reason it reads, to events.log in the home
@@ -100,34 +100,13 @@ func (f *fixture) events() string {
 	return string(data)
 }
 
-type extensionsJSON struct {
-	Extensions struct {
-		Commit string `json:"commit"`
-		Failed []struct {
-			Name  string `json:"name"`
-			Event string `json:"event"`
-			Error string `json:"error"`
-		} `json:"failed"`
-		Off bool `json:"off"`
-	} `json:"extensions"`
-}
-
 // failures are the failed extensions as lines of name, event and reason.
-func (s extensionsJSON) failures() string {
+func failures(e status.Extensions) string {
 	var lines []string
-	for _, f := range s.Extensions.Failed {
-		lines = append(lines, f.Name+" "+f.Event+": "+f.Error)
+	for _, f := range e.Failed {
+		lines = append(lines, f.Name+" "+string(f.Event)+": "+f.Error)
 	}
 	return strings.Join(lines, "\n")
-}
-
-func (f *fixture) extensionsStatus(repo string) extensionsJSON {
-	f.t.Helper()
-	var s extensionsJSON
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", repo, "status", "--json")), &s); err != nil {
-		f.t.Fatal(err)
-	}
-	return s
 }
 
 // An extension runs after a sync that ends ok, one that stops blocked, and one whose config does
@@ -200,8 +179,8 @@ func TestAFailingExtensionChangesNoExitCodeAndShowsInStatus(t *testing.T) {
 	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension fail failed after apply, just now: exit status 1: Error: boom") {
 		t.Errorf("status after a failing extension:\n%s", out)
 	}
-	if s := f.extensionsStatus(dir); len(s.Extensions.Failed) != 1 || s.Extensions.Failed[0].Name != "fail" || s.Extensions.Failed[0].Event != "apply" {
-		t.Errorf("status --json after a failing extension: %+v", s.Extensions)
+	if e := f.status("--repo", dir).Extensions; len(e.Failed) != 1 || e.Failed[0].Name != "fail" || e.Failed[0].Event != "apply" {
+		t.Errorf("status --json after a failing extension: %+v", e)
 	}
 
 	f.env["AQT_RIG_EVENT"] = "apply"
@@ -254,12 +233,8 @@ func TestTheReportCarriesTheExtensionsOfTheRunItFollows(t *testing.T) {
 	h := newHub(t)
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(dir)+"\nreport: {url: '"+h.endpoint+"'}\n")
 	f.expect(0, "--repo", dir, "apply")
-	var body extensionsJSON
-	if err := json.Unmarshal(h.last(t, 1).body, &body); err != nil {
-		t.Fatal(err)
-	}
-	if len(body.Extensions.Failed) != 1 || body.Extensions.Failed[0].Name != "fail" {
-		t.Errorf("the report after a failing extension: %+v", body.Extensions)
+	if e := reportOf(t, h.last(t, 1).body).Extensions; len(e.Failed) != 1 || e.Failed[0].Name != "fail" {
+		t.Errorf("the report after a failing extension: %+v", e)
 	}
 }
 
@@ -272,8 +247,8 @@ func TestExtensionsOffInMachineYAMLInstallAndRunNone(t *testing.T) {
 	if got := f.events(); got != "" {
 		t.Errorf("an extension ran while machine.yaml turns them off: %q", got)
 	}
-	if s := f.extensionsStatus(dir); !s.Extensions.Off || s.Extensions.Commit != "" {
-		t.Errorf("status --json with extensions off: %+v", s.Extensions)
+	if e := f.status("--repo", dir).Extensions; !e.Off || e.Commit != "" {
+		t.Errorf("status --json with extensions off: %+v", e)
 	}
 	if out := f.expect(0, "--repo", dir, "status"); !strings.Contains(out, "extension off in machine.yaml") {
 		t.Errorf("status with extensions off:\n%s", out)
@@ -296,8 +271,8 @@ func TestARunSkipsTheExtensionsWhileAnotherRunsThem(t *testing.T) {
 	if got := f.events(); got != "" {
 		t.Errorf("an extension ran while another run holds them: %q", got)
 	}
-	if s := f.extensionsStatus(dir); s.Extensions.Commit != "" {
-		t.Errorf("extensions were installed while another run holds them: %+v", s.Extensions)
+	if e := f.status("--repo", dir).Extensions; e.Commit != "" {
+		t.Errorf("extensions were installed while another run holds them: %+v", e)
 	}
 }
 
@@ -316,14 +291,10 @@ func TestAnInterruptAtATerminalStopsTheExtensions(t *testing.T) {
 	f.ctx = nil
 
 	want := "hang sync: stopped by an interrupt\nrecord sync: interrupted before it started"
-	var body extensionsJSON
-	if err := json.Unmarshal(h.last(t, 1).body, &body); err != nil {
-		t.Fatal(err)
-	}
-	if got := body.failures(); got != want {
+	if got := failures(reportOf(t, h.last(t, 1).body).Extensions); got != want {
 		t.Errorf("the report's failed extensions:\n%s\nwant:\n%s", got, want)
 	}
-	if got := f.extensionsStatus(dir).failures(); got != want {
+	if got := failures(f.status("--repo", dir).Extensions); got != want {
 		t.Errorf("status --json's failed extensions:\n%s\nwant:\n%s", got, want)
 	}
 	if got := f.events(); got != "" {
