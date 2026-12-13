@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, ChevronRight, Minus } from "lucide-react";
 import { age } from "../../../domain/fleet";
 import type { Inspection } from "../../../domain/inventory";
-import { live, useHub } from "../../hub";
+import { useHub } from "../../hub";
 import { Badge, Detail, Modal } from "../../ui";
 
 type Profile = Inspection["profiles"][number];
@@ -16,7 +16,7 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
       <Detail name="Applied revision">
         <code>{machine.revision}</code>
       </Detail>
-      {machine.host?.info?.configHead && (
+      {machine.host.info?.configHead && (
         <Detail name="Config checkout">
           <code>{machine.host.info.configHead.slice(0, 10)}</code>
         </Detail>
@@ -73,9 +73,6 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
   const names = [...new Set(rows.flatMap((r) => r.machine.agents))];
   const row = rows.find((r) => r.machine.name === selected);
   const elapsed = (m: Inspection["machine"]) => {
-    if (!m.host) {
-      return m.syncMinutes * 60;
-    }
     const timestamp = m.host.info?.inventory?.length
       ? (m.host.observed ?? -Infinity)
       : (m.host.history[0]?.at ?? -Infinity);
@@ -139,7 +136,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         </div>
       )}
       {row && <Report row={row} close={() => select("")} />}
-      {live && !compared && (
+      {!compared && (
         <p className="explain">
           Rig reports show linked and missing skills. Connect the config repository and report agent directories to
           compare content.

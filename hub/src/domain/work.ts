@@ -1,8 +1,7 @@
 import type { HubData, Job } from "../contract/index.ts";
-import { offline, osName, total, type Device, type OS } from "./fleet.ts";
-import { sampleRecipes } from "./sample.ts";
+import { offline, total, type Device } from "./fleet.ts";
 
-export type Recipe = { project: string; label: string; command?: string; os?: OS; commit: string };
+export type Recipe = { project: string; label: string; commit: string };
 
 type Phase = "running" | "publishing" | "queued";
 
@@ -40,7 +39,7 @@ function workerState(machine: Device, assigned: number) {
 
 function offered(devices: ReadonlyArray<Device>) {
   const recipes = devices
-    .flatMap((machine) => machine.host?.info?.offers ?? [])
+    .flatMap((machine) => machine.host.info?.offers ?? [])
     .map((o): [string, Recipe] => [
       `${o.project}/${o.task}/${o.head}`,
       { project: o.project, label: o.task, commit: o.head },
@@ -65,7 +64,6 @@ export function groupBy<T, K>(rows: ReadonlyArray<T>, key: (row: T) => K) {
 export function work(
   devices: ReadonlyArray<Device>,
   jobs: ReadonlyArray<Job>,
-  live: boolean,
   jobStats?: HubData["jobStats"],
 ) {
   const phases = groupBy(jobs, phaseOf);
@@ -82,7 +80,7 @@ export function work(
     return [{ machine, assigned, state, free: Math.max(0, machine.slots - assigned.length) } as const];
   });
 
-  const recipes = live ? offered(devices) : sampleRecipes;
+  const recipes = offered(devices);
 
   const finished = jobStats && new Map(jobStats.finishedByProject.map((p) => [p.project, p.count]));
   const names = new Set([
@@ -125,17 +123,14 @@ export type ProjectQueue = ReturnType<typeof work>["projects"][number];
 
 export function blocked(worker: Worker, task: Recipe) {
   const { machine, free, state } = worker;
-  if (task.os && task.os !== machine.os) {
-    return `Needs ${osName[task.os]}`;
-  }
-  if (machine.host && !machine.host.info?.offers.some((o) => o.project === task.project && o.task === task.label)) {
+  if (!machine.host.info?.offers.some((o) => o.project === task.project && o.task === task.label)) {
     return "Job unavailable";
   }
   if (state === "Offline") {
     return "Worker offline";
   }
   if (machine.reserved) {
-    return machine.host?.reserved ? "Reserved" : "Reserved on battery";
+    return machine.host.reserved ? "Reserved" : "Reserved on battery";
   }
   if (machine.free < machine.reserve) {
     return "Below disk reserve";
@@ -144,10 +139,4 @@ export function blocked(worker: Worker, task: Recipe) {
     return "All slots in use";
   }
   return null;
-}
-
-export function choose(workers: ReadonlyArray<Worker>, task: Recipe): Device | undefined {
-  return workers
-    .filter((worker) => !blocked(worker, task))
-    .sort((a, b) => b.free - a.free || (a.machine.cpu ?? 100) - (b.machine.cpu ?? 100))[0]?.machine;
 }

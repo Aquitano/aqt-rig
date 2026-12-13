@@ -106,7 +106,7 @@ export function Chart({
 
 /** `memory` names where the chart sits, so each place keeps its own selected machine across navigation. */
 export function Traffic({ choices, memory, initial }: { choices: Array<Device>; memory: string; initial?: string }) {
-  const { revision, now } = useHub();
+  const { now } = useHub();
   const [selection, select] = usePreference(`disk:${memory}`, "");
   const named = (name?: string) => choices.find((m) => m.name === name);
   const machine = named(selection) ?? named(initial) ?? choices[0];
@@ -118,8 +118,8 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
       </section>
     );
   }
-  const samples = io(machine, revision, now);
-  const current = machine.host?.info?.sample;
+  const samples = io(machine, now);
+  const current = machine.host.info?.sample;
   const rates = samples.flatMap(([read, write]) => (read === null || write === null ? [] : [read + write]));
   const missing = samples.length - rates.length;
   let detail = "";
@@ -138,7 +138,7 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
       format={rate}
       summary={current ? [current.read, current.write] : undefined}
       peak={rates.length ? `Peak minute · ${rate(Math.max(...rates))}` : ""}
-      caption={`${machine.name} · ${machine.host ? "Host disk I/O" : machine.volume}`}
+      caption={`${machine.name} · Host disk I/O`}
       detail={detail}
       controls={
         <>

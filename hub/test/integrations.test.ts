@@ -23,7 +23,7 @@ await test("the proxy, workers and submitters have separate access, and a collec
   const token = store.issue("worker", "atlas");
   const submitter = store.issue("submitter", "tester");
   const send = (id: string, key: string) =>
-    app.request("/api/report", {
+    app.request("/api/worker/report", {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "X-Aqt-Rig-Source": "scheduled", "X-Aqt-Rig-Event": "sync" },
       body: JSON.stringify({
@@ -34,10 +34,9 @@ await test("the proxy, workers and submitters have separate access, and a collec
     });
   assert.equal((await app.request("/api/fleet")).status, 403);
   assert.equal((await app.request("/api/fleet", { headers: { "X-Rig-Hub-Proxy": "example" } })).status, 200);
-  assert.equal(
-    (await app.request("/api/jobs", { method: "POST", headers: { authorization: `Bearer ${token}` } })).status,
-    401,
-  );
+  const submit = (headers: Record<string, string>) => app.request("/api/submit/jobs", { method: "POST", headers });
+  assert.equal((await submit({ authorization: `Bearer ${token}` })).status, 401);
+  assert.equal((await submit({ "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator" })).status, 401);
   assert.equal((await send("atlas", submitter)).status, 401);
   assert.equal((await send("haven", token)).status, 403);
   assert.equal((await send("atlas", token)).status, 204);

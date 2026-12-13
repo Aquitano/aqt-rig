@@ -1,12 +1,10 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { Effect, Option, Schedule, Schema } from "effect";
-import { name } from "../contract/index.ts";
+import { Effect, Option, Schema } from "effect";
 
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const maxOffers = 256;
 const folder = Schema.NonEmptyString;
 const origin = Schema.String.check(
   Schema.makeFilter((value: string) => {
@@ -24,70 +22,17 @@ const origin = Schema.String.check(
     );
   }),
 );
-const project = Schema.Struct({
-  repo: folder,
-  fetch: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  jobs: Schema.Record(
-    name,
-    Schema.Struct({
-      command: Schema.NonEmptyArray(Schema.NonEmptyString),
-      timeout: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400 })).pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed(1200)),
-      ),
-    }),
-  ),
-});
-const schema = Schema.Struct({
-  url: origin,
-  tokenFile: folder,
-  slots: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })).pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(1)),
-  ),
-  reserveGiB: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(10)),
-  ),
-  onBattery: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  volume: Schema.optionalKey(folder),
-  configRepo: Schema.optionalKey(folder),
-  turnstashId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
-  agents: Schema.Record(name, Schema.Struct({ instructions: folder, skills: folder })).pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed({})),
-  ),
-  projects: Schema.Record(name, project)
-    .check(
-      Schema.makeFilter(
-        (projects) =>
-          Object.values(projects).reduce((count, { jobs }) => count + Object.keys(jobs).length, 0) <= maxOffers ||
-          `A worker offers at most ${maxOffers} jobs`,
-      ),
-    )
-    .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-});
+const schema = Schema.Struct({ url: origin, tokenFile: folder });
 
-export type WorkerConfig = typeof schema.Type;
-export type Project = typeof project.Type;
-export const workerConfig = { parse: Schema.decodeUnknownSync(schema, { onExcessProperty: "error" }) };
+export type ClientConfig = typeof schema.Type;
+const parse = Schema.decodeUnknownSync(schema, { onExcessProperty: "error" });
 
-export function readConfig(file: string): WorkerConfig {
+export function readConfig(file: string): ClientConfig {
   const root = dirname(resolve(file));
   const path = (value: string) =>
     value.startsWith("~/") ? resolve(homedir(), value.slice(2)) : resolve(root, value);
-  const config = workerConfig.parse(JSON.parse(readFileSync(file, "utf8")));
-  return {
-    ...config,
-    tokenFile: path(config.tokenFile),
-    ...(config.volume && { volume: path(config.volume) }),
-    ...(config.configRepo && { configRepo: path(config.configRepo) }),
-    projects: Object.fromEntries(
-      Object.entries(config.projects).map(([id, project]) => [id, { ...project, repo: path(project.repo) }]),
-    ),
-    agents: Object.fromEntries(
-      Object.entries(config.agents).map(([id, agent]) => [
-        id,
-        { instructions: path(agent.instructions), skills: path(agent.skills) },
-      ]),
-    ),
-  };
+  const config = parse(JSON.parse(readFileSync(file, "utf8")));
+  return { ...config, tokenFile: path(config.tokenFile) };
 }
 
 export class HubError extends Schema.TaggedError<HubError>()("Hub.RequestFailed", {
@@ -98,7 +43,7 @@ export class HubError extends Schema.TaggedError<HubError>()("Hub.RequestFailed"
 /** Makes a GET without `body`, or a POST that sends it as JSON. */
 export type Client = (path: string, body?: unknown) => Promise<Response>;
 
-export function client(config: Pick<WorkerConfig, "url" | "tokenFile">): Client {
+export function client(config: ClientConfig): Client {
   const token = readFileSync(config.tokenFile, "utf8").split("\n")[0].trim();
   if (!token) {
     throw new Error("The client token file is empty");
@@ -136,14 +81,4 @@ export const request = Effect.fnUntraced(function* <A>(
   const value =
     response.status === 204 ? null : yield* Effect.tryPromise({ try: () => response.json(), catch: unreachable });
   return yield* Schema.decodeUnknownEffect(reply)(value);
-});
-
-const transient = (error: unknown) =>
-  error instanceof HubError && (error.status === undefined || error.status === 429 || error.status >= 500);
-
-/** For requests the hub accepts more than once: a lost reply and a lost request look the same to the sender. */
-export const redeliver = (times: number) => ({
-  schedule: Schedule.exponential("250 millis"),
-  times,
-  while: transient,
 });

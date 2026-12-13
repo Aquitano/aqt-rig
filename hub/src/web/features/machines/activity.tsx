@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import {
   Activity as Pulse,
@@ -14,14 +15,10 @@ import {
 } from "lucide-react";
 import { lastHour, total } from "../../../domain/fleet";
 import { occupancy } from "../../../domain/job-history";
-import { waveform } from "../../../domain/sample";
 import { routerHealth } from "../../../domain/traffic";
-import { live, useHub } from "../../hub";
+import { paths, useHub } from "../../hub";
 import { Badge, Detail, Meter, Metric } from "../../ui";
 import { accepting } from "../shared";
-
-const sampleWave = (seed: number) => waveform(seed).map((n, i) => n * 0.19 + 0.52 + Math.sin(i / 7) * 0.17);
-const sampleHistory = { running: sampleWave(93), queued: sampleWave(72) };
 
 function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
   const max = Math.max(...values, 1);
@@ -45,9 +42,6 @@ export function Activity() {
   const window = lastHour(now);
   const stats = real?.jobStats;
   const history = useMemo(() => {
-    if (!live) {
-      return sampleHistory;
-    }
     if (stats?.running.length === 60 && stats.queued.length === 60) {
       return stats;
     }
@@ -134,16 +128,8 @@ export function Activity() {
           </div>
           {!workers.length && <p className="empty">No workers have advertised named jobs.</p>}
           {workers.map(({ machine: m, assigned, state }) => {
-            const points = new Map(m.host?.readings.map((r) => [r.at, r.busy]));
-            const data = live
-              ? window.map((t) => points.get(t))
-              : waveform(m.cores * 253, 60).map((n, i) =>
-                  m.reserved
-                    ? 0
-                    : i === 59
-                      ? assigned.length / m.slots
-                      : Math.round((n * 0.7 + 0.3) * m.slots) / m.slots,
-                );
+            const points = new Map(m.host.readings.map((r) => [r.at, r.busy]));
+            const data = window.map((t) => points.get(t));
             return (
               <button type="button" key={m.name} className="heat" onClick={() => open(m)}>
                 <span className="inline">
@@ -188,9 +174,9 @@ export function Activity() {
         <section>
           <div className="section-title">
             <h2>
-              <a href="#forge">
+              <Link to={paths.Forge}>
                 Forge queue <ChevronRight size={16} />
-              </a>
+              </Link>
             </h2>
             <small className="inline">
               {takers.length ? <Check size={16} className="green" /> : <Clock3 size={15} />}
@@ -205,7 +191,7 @@ export function Activity() {
               ),
             ];
             return (
-              <a className="queue-item" href={`#forge?project=${encodeURIComponent(p.name)}`} key={p.name}>
+              <Link className="queue-item" to={paths.Forge} search={{ project: p.name }} key={p.name}>
                 <strong>{p.name}</strong>
                 <ChevronRight size={16} />
                 <small>
@@ -215,12 +201,12 @@ export function Activity() {
                 </small>
                 <small className="blue">{p.progress}% finished</small>
                 <progress value={p.progress} max={100} aria-label="Jobs finished" />
-              </a>
+              </Link>
             );
           })}
-          <a className="more section-title" href="#forge">
+          <Link className="more section-title" to={paths.Forge}>
             View all {projects.length} projects <ChevronRight size={15} />
-          </a>
+          </Link>
           <details>
             <summary>Coordinator details</summary>
             <Detail name="Available slots">{total(takers, (w) => w.free)}</Detail>

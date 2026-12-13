@@ -55,5 +55,3 @@ export function badgeOf(id: string, choice?: BadgeChoice | null): BadgeChoice {
     ? { icon: choice.icon, color: choice.color }
     : autoBadge(id);
 }
-
-export const sameBadge = (a: BadgeChoice, b: BadgeChoice) => a.icon === b.icon && a.color === b.color;

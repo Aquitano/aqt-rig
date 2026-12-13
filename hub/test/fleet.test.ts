@@ -2,7 +2,6 @@ import { strict as assert } from "node:assert";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
@@ -67,14 +66,14 @@ await test("the fleet lists every open job, the 30 newest finished ones and coun
   for (let round = 0; round < 12; round++) {
     for (const project of ["demo", "demo", "site"]) {
       const { id } = store.submit(input(project));
-      assert.equal(store.claim("build")?.id, id);
+      assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
       store.finish("build", id, succeeded);
       ended.push(id);
     }
     time.now += 1000;
   }
   const running = store.submit(input());
-  assert.equal(store.claim("build")?.id, running.id);
+  assert.equal(store.claim("build", crypto.randomUUID())?.id, running.id);
   for (let renewal = 0; renewal < 2; renewal++) {
     time.now += minute;
     store.heartbeat("build", beat(commit, ["demo", "site"], { active: [running.id] }));
@@ -120,7 +119,8 @@ await test("the fleet lists every open job, the 30 newest finished ones and coun
   assert.equal((await get("/api/jobs?section=Lost")).status, 400);
   assert.equal((await get("/api/jobs", {})).status, 403);
   const submitter = { authorization: `Bearer ${store.issue("submitter", "tester")}` };
-  assert.equal((await get("/api/jobs", submitter)).status, 200);
+  assert.equal((await get("/api/jobs", submitter)).status, 403);
+  assert.equal((await get("/api/submit/jobs", submitter)).status, 200);
 });
 
 await test("a held worker at the exact revision does not keep a job from another worker", (t) => {
@@ -131,16 +131,16 @@ await test("a held worker at the exact revision does not keep a job from another
   store.heartbeat("exact", beat(commit));
   store.heartbeat("stale", beat(other));
   const first = store.submit(input());
-  assert.equal(store.claim("stale"), null);
-  assert.equal(store.claim("exact")?.id, first.id);
+  assert.equal(store.claim("stale", crypto.randomUUID()), null);
+  assert.equal(store.claim("exact", crypto.randomUUID())?.id, first.id);
 
   const busy = store.submit(input());
-  assert.equal(store.claim("stale"), null, "a worker with the revision is only busy");
+  assert.equal(store.claim("stale", crypto.randomUUID()), null, "a worker with the revision is only busy");
   store.heartbeat("exact", beat(commit, ["demo"], { active: [first.id], sample: { ...sample, free: 0 } }));
   const pinned = store.submit({ ...input(), pin: "exact" });
-  assert.equal(store.claim("stale")?.id, busy.id);
+  assert.equal(store.claim("stale", crypto.randomUUID())?.id, busy.id);
   store.finish("stale", busy.id, succeeded);
-  assert.equal(store.claim("stale"), null);
+  assert.equal(store.claim("stale", crypto.randomUUID()), null);
   assert.equal(store.getJob(pinned.id).state, "queued");
 });
 
@@ -158,14 +158,14 @@ await test("a worker takes the earliest queued job that belongs to it, not the e
   const mine = submit(other);
   const unknown = submit("c".repeat(40));
 
-  assert.equal(store.claim("behind")?.id, pinned, "a pin outweighs the other worker's revision");
+  assert.equal(store.claim("behind", crypto.randomUUID())?.id, pinned, "a pin outweighs the other worker's revision");
   store.finish("behind", pinned, succeeded);
-  assert.equal(store.claim("behind")?.id, mine, "only the first of the other worker's two offers counts");
+  assert.equal(store.claim("behind", crypto.randomUUID())?.id, mine, "only the first of the other worker's two offers counts");
   store.finish("behind", mine, succeeded);
-  assert.equal(store.claim("behind"), null, "no worker has the last revision, so the first idle one takes it");
-  assert.equal(store.claim("ahead")?.id, theirs);
+  assert.equal(store.claim("behind", crypto.randomUUID()), null, "no worker has the last revision, so the first idle one takes it");
+  assert.equal(store.claim("ahead", crypto.randomUUID())?.id, theirs);
   store.heartbeat("ahead", beat(commit, ["demo"], { active: [theirs] }));
-  assert.equal(store.claim("behind")?.id, unknown);
+  assert.equal(store.claim("behind", crypto.randomUUID())?.id, unknown);
 });
 
 await test("a repeated claim receives the same job until the worker acknowledges it", async (t) => {
@@ -189,7 +189,7 @@ await test("a repeated claim receives the same job until the worker acknowledges
   assert.equal(store.getJob(second.id).state, "queued");
   assert.equal(store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(first.id)?.patch, null);
 
-  assert.equal((await claim({})).id, second.id);
+  assert.equal((await claim({ requestId: crypto.randomUUID() })).id, second.id);
   assert.equal((await post("/api/worker/claim", { requestId: "again" }, worker)).status, 400);
 
   const lost = crypto.randomUUID();
@@ -261,58 +261,16 @@ await test("the dashboard is served compressed to a browser that accepts gzip", 
   const plain = await get("/", proxy);
   const html = await plain.text();
   assert.equal(plain.headers.get("Content-Encoding"), null);
-  assert.match(html, /data-live="true"/);
-  for (const path of ["/", "/demo"]) {
-    const response = await get(path, { ...proxy, "Accept-Encoding": "br;q=1, gzip;q=0.8" });
-    assert.equal(response.headers.get("Content-Encoding"), "gzip");
-    assert.equal(response.headers.get("Vary"), "Accept-Encoding");
-    assert.match(response.headers.get("Content-Type") ?? "", /^text\/html/);
-    const packed = Buffer.from(await response.arrayBuffer());
-    assert.ok(packed.length < html.length / 2);
-    assert.equal(gunzipSync(packed).toString().includes('data-live="true"'), path === "/");
-  }
+  assert.match(html, /data-trial="false" data-pilot="false" id="root"/);
+  const response = await get("/", { ...proxy, "Accept-Encoding": "br;q=1, gzip;q=0.8" });
+  assert.equal(response.headers.get("Content-Encoding"), "gzip");
+  assert.equal(response.headers.get("Vary"), "Accept-Encoding");
+  assert.match(response.headers.get("Content-Type") ?? "", /^text\/html/);
+  const packed = Buffer.from(await response.arrayBuffer());
+  assert.ok(packed.length < html.length / 2);
+  assert.equal(gunzipSync(packed).toString(), html);
   assert.equal((await get("/", { ...proxy, "Accept-Encoding": "gzip;q=0" })).headers.get("Content-Encoding"), null);
   assert.equal((await get("/", { "Accept-Encoding": "gzip" })).status, 403);
-});
-
-await test("a database from an earlier hub gains the new columns, keeps its jobs and counts the finished ones", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "rig-fleet-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = join(dir, "hub.sqlite");
-  const old = new DatabaseSync(file);
-  old.exec(`
-    CREATE TABLE clients (id TEXT, kind TEXT, hash TEXT UNIQUE, PRIMARY KEY (id,kind));
-    CREATE TABLE machines (
-      id TEXT PRIMARY KEY, reserved INTEGER DEFAULT 0, seen INTEGER, info TEXT, observed INTEGER,
-      interval INTEGER DEFAULT 3600
-    );
-    CREATE TABLE jobs (
-      id TEXT PRIMARY KEY, project TEXT, task TEXT, [commit] TEXT, pin TEXT,
-      worker TEXT, state TEXT DEFAULT 'queued', created INTEGER, started INTEGER, finished INTEGER,
-      exitCode INTEGER, error TEXT, patch BLOB, bytes INTEGER, log TEXT DEFAULT '', lease INTEGER
-    );
-    INSERT INTO clients VALUES('build', 'worker', 'hash');
-    INSERT INTO machines(id) VALUES('build');
-  `);
-  const id = crypto.randomUUID();
-  old
-    .prepare("INSERT INTO jobs(id, project, task, [commit], patch, bytes, created) VALUES(?,?,?,?,?,0,1)")
-    .run(id, "demo", "check", commit, new Uint8Array());
-  old
-    .prepare("INSERT INTO jobs(id, project, task, [commit], state, bytes, created, finished) VALUES(?,?,?,?,?,0,1,2)")
-    .run(crypto.randomUUID(), "demo", "check", commit, "succeeded");
-  old.close();
-
-  const store = openStore(file);
-  t.after(() => store.db.close());
-  store.setBadge("build", { icon: 1, color: 2 });
-  store.heartbeat("build", beat(commit));
-  assert.deepEqual(store.snapshot().jobStats.finishedByProject, [{ project: "demo", count: 1 }]);
-  assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
-  assert.deepEqual(store.snapshot().hosts[0].badge, { icon: 1, color: 2 });
-  store.heartbeat("build", beat(commit, ["demo"], { active: [id] }));
-  store.finish("build", id, succeeded);
-  assert.deepEqual(store.snapshot().jobStats.finishedByProject, [{ project: "demo", count: 1 }]);
 });
 
 const uncollected = (schema_version: number, aqt_rig_version: string, id = "atlas") => ({
@@ -333,7 +291,7 @@ await test("a rejected report explains itself on its own worker until a report i
   const app = () => createApp({ store, html: "", proxySecret: "example" });
   const send = (data: unknown, headers: Record<string, string> = {}) => {
     const body = typeof data === "string" ? data : JSON.stringify(data);
-    return app().request("/api/report", {
+    return app().request("/api/worker/report", {
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,

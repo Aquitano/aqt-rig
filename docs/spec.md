@@ -553,7 +553,7 @@ The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool 
 
 `aqt-rig module add argus` copies the TypeScript module and its release pins into `lib/argus/`. Only profiles that call `argus(m, options)` get a worker. Rig can send its normal HTTP reports with or without the module.
 
-The module writes `~/.config/argus/worker.json`. Its `url` is the Hub origin, without `/api/report`. The worker defaults to the token file `aqt-rig init --report-token-file` saves. The module puts the path in the JSON and keeps the token out of Git and step commands. The [module guide](../hub/rig/README.md) lists the settings.
+The module writes `~/.config/argus/worker.json`. Its `url` is the Hub origin, without `/api/worker/report`. The worker defaults to the token file `aqt-rig init --report-token-file` saves. The module puts the path in the JSON and keeps the token out of Git and step commands. The [module guide](../hub/rig/README.md) lists the settings.
 
 The released module uses `m.match(m.arch, ...)` to download one executable for the profile's OS with the SHA-256 from the copy. A separate step checks that executable and the user service, installs or upgrades it if needed and records the undo. A source build without release pins, or `release: "path"`, uses an installed `argus-worker` on the tool path. An explicit release table can pin an independent worker release. The worker owns registration with the OS, reloads the file and stops claiming jobs if the configuration or token disappears. Normal step undo rules apply. Removing the service leaves the cache and report token in place.
 

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronRight, Coins } from "lucide-react";
 import type { Turnstash } from "../../../contract";
 import { count } from "../../../domain/fleet";
-import { live, useHub } from "../../hub";
+import { useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
 import { Chart } from "../../ui/chart";
 import { Records, type Column } from "../records";
@@ -186,7 +186,7 @@ export function Tokens() {
           cost at API rates. Each amount keeps its original currency.
         </p>
       )}
-      {by === "Machines" && live && (
+      {by === "Machines" && (
         <p className="explain">
           Set the worker’s <code>turnstashId</code> to the ID under its Turnstash name. Last seen reflects contact
           with Turnstash. A shared session can appear on multiple machines.

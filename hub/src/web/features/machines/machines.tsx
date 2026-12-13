@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { age, capacity, io, offline, percent, rate, type Device } from "../../../domain/fleet";
-import { live, useHub } from "../../hub";
+import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Badge, Tabs } from "../../ui";
 import { ago, turnstashId, useChoice } from "../shared";
@@ -24,7 +24,7 @@ const columns = {
 
 const temperature = (n: number | null) => (n === null ? "N/A" : `${Math.round(n)} °C`);
 
-function values(m: Device, mode: Mode, revision: number, now: number) {
+function values(m: Device, mode: Mode, now: number) {
   switch (mode) {
     case "Resources":
       return [
@@ -34,15 +34,15 @@ function values(m: Device, mode: Mode, revision: number, now: number) {
         m.total ? capacity(m.free) : "N/A",
       ];
     case "Transfers": {
-      const current = m.host?.info?.sample;
-      const disk = current ? [current.read, current.write] : io(m, revision, now).at(-1)!;
+      const current = m.host.info?.sample;
+      const disk = current ? [current.read, current.write] : io(m, now).at(-1)!;
       return [...disk.map(rate), rate(m.received), rate(m.sent)];
     }
     case "Thermals":
       return [
         temperature(m.cpuTemp),
         temperature(m.gpuTemp),
-        m.host ? percent(m.fan) : m.fan ? `${m.fan} rpm` : "N/A",
+        percent(m.fan),
         m.power,
       ];
   }
@@ -50,8 +50,8 @@ function values(m: Device, mode: Mode, revision: number, now: number) {
 
 export function Machines() {
   const [mode, setMode] = useChoice("machines:mode", modes);
-  const { devices, revision, now, open, sources } = useHub();
-  const showArchive = !live || devices.some((d) => d.host?.info?.turnstashId);
+  const { devices, now, open, sources } = useHub();
+  const showArchive = devices.some((d) => d.host.info?.turnstashId);
   const archive = new Map(sources.turnstash?.data?.byMachine.map((m) => [m.id, m]));
   function lastSeen(machine: Device) {
     const id = turnstashId(machine);
@@ -151,7 +151,7 @@ export function Machines() {
                       </span>
                     </button>
                   </td>
-                  {values(m, mode, revision, now).map((value, i) => (
+                  {values(m, mode, now).map((value, i) => (
                     <td className={value === "N/A" || offline(m) ? "numeric muted" : "numeric"} key={i}>
                       {value}
                     </td>
@@ -169,12 +169,10 @@ export function Machines() {
           Open a machine for reports, disk traffic and Forge settings. N/A means the machine did not report this
           reading.
         </small>
-        {live && (
-          <button type="button" className="blue inline tw:text-sm tw:whitespace-nowrap" onClick={() => open("Connect")}>
-            <Plus size={16} />
-            Connect machine
-          </button>
-        )}
+        <button type="button" className="blue inline tw:text-sm tw:whitespace-nowrap" onClick={() => open("Connect")}>
+          <Plus size={16} />
+          Connect machine
+        </button>
       </div>
     </section>
   );

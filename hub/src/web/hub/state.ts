@@ -1,32 +1,24 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
-import type { BadgeChoice, JobDetail } from "../../contract";
+import type { BadgeChoice } from "../../contract";
 import { device, type Device } from "../../domain/fleet";
-import { demoJobs, sampleMachines } from "../../domain/sample";
 import { message, requests } from "./client";
-import { live, pilot, trial } from "./mode";
-import { sampleSources } from "./sample-sources";
+import { pilot, trial } from "./mode";
 
 export type Panel = "Guide" | "Connect" | Device;
-export type Connection = "sample" | "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
+export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
 type Session = {
   panel: Panel | null;
   revision: number;
-  sample: Array<JobDetail>;
-  sampleDevices: Array<Device>;
-  demoAt: number;
   /** A badge the operator chose that the hub has not confirmed yet, by machine. It shows at once, in every view. */
   badges: Record<string, { choice: BadgeChoice | null }>;
 };
 
-// What this tab holds besides the hub's answers: the open panel and the sample fleet's local changes.
+// What this tab holds besides the hub's answers.
 export const useSession = create<Session>(() => ({
   panel: null,
   revision: 0,
-  sample: live ? [] : demoJobs(),
-  sampleDevices: live ? [] : sampleMachines,
-  demoAt: Date.now(),
   badges: {},
 }));
 
@@ -37,7 +29,7 @@ export const leaveView = () => useSession.setState((state) => (state.panel === "
 
 export const usePanel = () => [useSession((state) => state.panel), setPanel] as const;
 
-// A hub on localhost answers while the machine is offline, and the sample fleet needs no network at all.
+// A hub on localhost answers while the machine is offline.
 // Logs, job pages and timelines no view shows any more are dropped after five minutes.
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,34 +53,30 @@ export const fleetQuery = queryOptions({
     const real = await requests.fleet(signal);
     return { real, devices: real.hosts.map((host) => device(host, real.at)) };
   },
-  enabled: live,
   refetchInterval: poll,
 });
 
 export const sourcesQuery = queryOptions({
   queryKey: ["sources"],
-  queryFn: ({ signal }) => (live ? requests.sources(signal) : sampleSources()),
-  refetchInterval: live ? poll : 30_000,
-  ...(!live && { initialData: sampleSources }),
+  queryFn: ({ signal }) => requests.sources(signal),
+  refetchInterval: poll,
 });
 
 /** Whether the hub answers, and why not. Only the frame shows it, so the views do not render again when it changes. */
 export function useConnection() {
   const fleet = useQuery(fleetQuery);
   const feeds = useQuery(sourcesQuery);
-  const connection: Connection = !live
-    ? "sample"
-    : fleet.isError
-      ? "offline"
-      : !fleet.data
-        ? "connecting"
-        : fleet.failureCount > 0
-          ? "reconnecting"
-          : pilot
-            ? "pilot"
-            : trial
-              ? "trial"
-              : "live";
+  const connection: Connection = fleet.isError
+    ? "offline"
+    : !fleet.data
+      ? "connecting"
+      : fleet.failureCount > 0
+        ? "reconnecting"
+        : pilot
+          ? "pilot"
+          : trial
+            ? "trial"
+            : "live";
   return {
     connection,
     error: fleet.isError ? message(fleet.error) : "",

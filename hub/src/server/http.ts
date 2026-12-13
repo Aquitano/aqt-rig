@@ -31,7 +31,7 @@ import { explain, rejection, reportSchema, validReport } from "./reports.ts";
 import type { Integrations } from "./sources.ts";
 import type { Store } from "./store.ts";
 
-const claimRequest = Schema.Struct({ requestId: Schema.optional(uuid) });
+const claimRequest = Schema.Struct({ requestId: uuid });
 const outputPart = Schema.Struct({
   log: Schema.String.check(Schema.isMaxLength(65_536)),
   publishing: Schema.Boolean,
@@ -126,16 +126,14 @@ export function createApp({
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     const path = c.req.path;
-    const workerRoute = path === "/api/report" || path.startsWith("/api/worker/");
-    const jobRoute = path === "/api/jobs" || path.startsWith("/api/jobs/") || path === "/api/offers";
-    const bearer = bearerToken(c);
-    const panelRequest = c.req.header("X-Rig-Hub") === "operator" && operator(c, proxySecret);
-    if (path === "/api/router/observe") {
-      if (!measurements?.authorized(bearer)) {
+    if (path.startsWith("/api/worker/")) {
+      c.set("id", clientId(bearerToken(c), "worker"));
+    } else if (path.startsWith("/api/submit/")) {
+      c.set("id", clientId(bearerToken(c), "submitter"));
+    } else if (path === "/api/router/observe") {
+      if (!measurements?.authorized(bearerToken(c))) {
         throw new Unauthorized({ message: "Observer access required" });
       }
-    } else if (workerRoute || (jobRoute && bearer && !panelRequest)) {
-      c.set("id", clientId(bearer, workerRoute ? "worker" : "submitter"));
     } else {
       if (!operator(c, proxySecret)) {
         throw new Forbidden({ message: "Access through the operator proxy is required" });
@@ -149,14 +147,8 @@ export function createApp({
 
   app.get(
     "/",
-    page(
-      html.replace(
-        '<div id="root"',
-        `<div data-live="true" data-trial="${!!trial}" data-pilot="${!!pilot}" id="root"`,
-      ),
-    ),
+    page(html.replace('<div id="root"', `<div data-trial="${!!trial}" data-pilot="${!!pilot}" id="root"`)),
   );
-  app.get("/demo", page(html));
   if (cli) {
     app.get("/rig-hub.cjs", (c) =>
       c.body(cli, 200, {
@@ -210,7 +202,7 @@ export function createApp({
   change("/api/revoke", clientRef, ({ id, kind }) => store.revoke(kind, id));
   change("/api/reserve", reservation, ({ id, reserved }) => store.reserve(id, reserved));
   change("/api/badge", badgeChange, ({ id, badge }) => store.setBadge(id, badge));
-  app.post("/api/report", async (c) => {
+  app.post("/api/worker/report", async (c) => {
     const data: unknown = await c.req.json().catch(() => null);
     // The operator may have revoked the worker while its report was arriving.
     const id = clientId(bearerToken(c), "worker");
@@ -226,11 +218,9 @@ export function createApp({
     throw rejected.reason === "identity" ? new Forbidden({ message }) : new Invalid({ message });
   });
   app.post("/api/worker/heartbeat", async (c) => c.json(store.heartbeat(c.get("id"), await body(c, heartbeat))));
-  app.post("/api/worker/claim", async (c) => {
-    // Workers older than the request id send an empty object or nothing.
-    const { requestId } = (await c.req.text()) ? await body(c, claimRequest) : {};
-    return c.json(store.claim(c.get("id"), requestId));
-  });
+  app.post("/api/worker/claim", async (c) =>
+    c.json(store.claim(c.get("id"), (await body(c, claimRequest)).requestId)),
+  );
   app.post("/api/worker/:job/output", async (c) => {
     const { log, publishing, sequence } = await body(c, outputPart);
     return c.json(store.output(c.get("id"), c.req.param("job"), log, publishing, sequence));
@@ -239,16 +229,19 @@ export function createApp({
     store.finish(c.get("id"), c.req.param("job"), await body(c, completion));
     return c.body(null, 204);
   });
-  app.get("/api/offers", (c) => c.json(store.runners()));
-  app.get("/api/jobs", (c) => c.json(store.jobs(parse(jobQuery, c.req.query()))));
-  app.post("/api/jobs", async (c) => {
-    const input = await body(c, submission);
-    if (Buffer.byteLength(input.patch, "base64") > maxPatch) {
-      throw new TooLarge({ message: "Patch exceeds 4 MiB" });
-    }
-    return c.json(store.submit(input), 201);
-  });
-  app.get("/api/jobs/:job", (c) => c.json(store.getJob(c.req.param("job"))));
-  app.post("/api/jobs/:job/cancel", (c) => c.json(store.cancel(c.req.param("job"))));
+  const jobs = new Hono()
+    .get("/offers", (c) => c.json(store.runners()))
+    .get("/jobs", (c) => c.json(store.jobs(parse(jobQuery, c.req.query()))))
+    .post("/jobs", async (c) => {
+      const input = await body(c, submission);
+      if (Buffer.byteLength(input.patch, "base64") > maxPatch) {
+        throw new TooLarge({ message: "Patch exceeds 4 MiB" });
+      }
+      return c.json(store.submit(input), 201);
+    })
+    .get("/jobs/:job", (c) => c.json(store.getJob(c.req.param("job"))))
+    .post("/jobs/:job/cancel", (c) => c.json(store.cancel(c.req.param("job"))));
+  app.route("/api", jobs);
+  app.route("/api/submit", jobs);
   return app;
 }

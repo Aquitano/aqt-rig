@@ -1,5 +1,3 @@
-import { ArrowUpRight } from "lucide-react";
-
 export function Unavailable({ name, error }: { name: "Turnstash" | "CLIProxyAPI"; error?: string }) {
   const turnstash = name === "Turnstash";
   return (
@@ -25,9 +23,6 @@ export function Unavailable({ name, error }: { name: "Turnstash" | "CLIProxyAPI"
           ? "The hub reads aggregated usage and session metadata, excluding titles and message content."
           : "The hub reads the model list and measures response time. Give it a model API key if required."}
       </p>
-      <a className="blue inline" href="/demo" target="_blank" rel="noreferrer">
-        Open the sample fleet <ArrowUpRight size={15} />
-      </a>
     </section>
   );
 }

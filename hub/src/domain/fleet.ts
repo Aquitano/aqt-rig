@@ -6,8 +6,7 @@ import {
   type ReportRejection,
   type Status,
 } from "../contract/index.ts";
-import { autoBadge, badgeOf, colors, sameBadge } from "./identity.ts";
-import { sampleIo, sampleMachines } from "./sample.ts";
+import { autoBadge, badgeOf, colors } from "./identity.ts";
 
 const skillFolders = {
   "~/.agents/skills": "Codex",
@@ -25,7 +24,7 @@ export const osName = { linux: "Linux", mac: "macOS", windows: "Windows", unknow
   string
 >;
 
-export type Device = Omit<ReturnType<typeof device>, "host"> & { host?: Host };
+export type Device = ReturnType<typeof device>;
 
 export type Finding = {
   id: string;
@@ -64,16 +63,13 @@ export function age(seconds: number) {
 
 export const lastHour = (now: number) =>
   Array.from({ length: 60 }, (_, i) => (Math.floor(now / minute) - 59 + i) * minute);
-export const status = (host?: Host) => (host?.report && "health" in host.report ? host.report : null);
+export const status = (host: Host) => (host.report && "health" in host.report ? host.report : null);
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
-/** A sample machine carries its own profile, sync and apply values. A live one has them only from a full status. */
-export const reported = (machine: Device) => !machine.host || status(machine.host) !== null;
+/** A machine has profile, sync and apply values only from a full status. */
+export const reported = (machine: Device) => status(machine.host) !== null;
 export const agentName = (folder: string) => agentByFolder.get(folder.replaceAll("\\", "/")) ?? folder;
 
-export function io(machine: Device, offset = 0, now = Date.now()) {
-  if (!machine.host) {
-    return sampleIo(machine, offset);
-  }
+export function io(machine: Device, now = Date.now()) {
   const readings = new Map(machine.host.readings.map((reading) => [reading.at, reading]));
   return lastHour(now).map((at) => {
     const reading = readings.get(at);
@@ -129,21 +125,12 @@ export function device(host: Host, now: number) {
   };
 }
 
-/** The look Auto gives: derived from the ID for a live machine, the original look for a sample one. */
-export function defaultBadge(machine: Device): BadgeChoice {
-  const sample = machine.host ? undefined : sampleMachines.find((m) => m.name === machine.name);
-  return sample?.badge ?? autoBadge(machine.name);
-}
-
 export function chosenBadge(machine: Device): BadgeChoice | null {
-  if (machine.host) {
-    return machine.host.badge ? machine.badge : null;
-  }
-  return sameBadge(machine.badge, defaultBadge(machine)) ? null : machine.badge;
+  return machine.host.badge ? machine.badge : null;
 }
 
 export function rebadge(machine: Device, choice: BadgeChoice | null): Device {
-  const badge = choice ? badgeOf(machine.name, choice) : defaultBadge(machine);
+  const badge = choice ? badgeOf(machine.name, choice) : autoBadge(machine.name);
   return { ...machine, badge, accent: colors[badge.color].value };
 }
 
@@ -274,9 +261,6 @@ export function rejectionAdvice(
 
 export function issues(machine: Device, now: number, reportSchema?: number) {
   const host = machine.host;
-  if (!host) {
-    return [];
-  }
   const result: Array<Finding> = [];
   const add = (issue: string, cause: string, kind: Finding["kind"] = "sync", check = "aqt-rig status --json") =>
     result.push({ id: host.id, issue, cause, kind, check });

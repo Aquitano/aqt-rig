@@ -1,5 +1,4 @@
 const root = document.getElementById("root");
-export const live = root?.dataset.live === "true";
 export const trial = root?.dataset.trial === "true";
 export const pilot = root?.dataset.pilot === "true";
 
@@ -31,22 +30,4 @@ function isPage(name: string): name is Page {
 
 export function pageAt(pathname: string): Page {
   return byPath.get(pathname.toLowerCase().replace(/\/+$/, "")) ?? home;
-}
-
-export type Link = { page: Page; project?: string; job?: string; session?: string };
-
-// Reads "#machines", "#/machines" and "#forge?project=x" alike. Anything else is not a view of the hub.
-export function parseHash(hash: string): Link | null {
-  const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
-  const page = byPath.get(`/${path.toLowerCase().replace(/\/+$/, "")}`);
-  if (!page) {
-    return null;
-  }
-  const search = new URLSearchParams(query);
-  return {
-    page,
-    project: search.get("project") ?? undefined,
-    job: search.get("job") ?? undefined,
-    session: search.get("session") ?? undefined,
-  };
 }

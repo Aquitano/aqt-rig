@@ -24,7 +24,6 @@
 .forge-link.available { opacity: .3 }
 .forge-link.available[data-state=lit] { opacity: .8 }
 .forge-link.available[data-state=dim] { opacity: .04 }
-.forge-flow.sample .forge-link.available:not([data-state=lit]) { opacity: 0 }
 .forge-particles { position: absolute; inset: 0; contain: layout style }
 .forge-particle {
   position: absolute; top: -2.5px; left: -2.5px; width: 5px; height: 5px; border-radius: 50%;

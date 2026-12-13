@@ -6,7 +6,7 @@ Use an HTTPS origin, or HTTP on loopback for local testing. Send `Authorization:
 
 ## Rig reports
 
-Rig posts its [status JSON](src/contract/report.schema.json) to the configured report URL. Argus uses `POST /api/report`. The body must have the token's machine ID in `machine.id`. Include `X-Aqt-Rig-Event` with `init`, `apply`, `sync` or `upgrade` and `X-Aqt-Rig-Source` with `manual` or `scheduled`. Success returns 204. A rejected report has no effect on a worker's heartbeat.
+Rig posts its [status JSON](src/contract/report.schema.json) to the configured report URL. Argus uses `POST /api/worker/report`. The body must have the token's machine ID in `machine.id`. Include `X-Aqt-Rig-Event` with `init`, `apply`, `sync` or `upgrade` and `X-Aqt-Rig-Source` with `manual` or `scheduled`. Success returns 204. A rejected report has no effect on a worker's heartbeat.
 
 ## Heartbeats
 
@@ -28,4 +28,4 @@ The [job schemas](src/contract/jobs.ts) define submissions, assignments and outc
 
 The native worker retries a missing claim reply for up to 90 seconds from the first request. During an upgrade it pauses new claims and keeps retrying the pending ID within that window. If every reply is lost, the worker never starts the job. The Hub marks the assignment lost when its lease expires.
 
-The scheduler in [scheduling.ts](src/server/scheduling.ts) implements selection, cancellation and lease expiry. Submitters use a separate credential and the [CLI](README.md#submit-work-from-an-agent). They never need the worker token.
+The scheduler in [scheduling.ts](src/server/scheduling.ts) implements selection, cancellation and lease expiry. Submitters use a separate credential and the [CLI](README.md#submit-work-from-an-agent), which calls the routes under `/api/submit/`. They never need the worker token.

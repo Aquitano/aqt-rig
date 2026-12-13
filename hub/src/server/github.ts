@@ -68,7 +68,6 @@ function allowed(path: string) {
       "modules/agents.ts",
       "modules/argus.ts",
       "modules/fleet.ts",
-      "modules/forge.ts",
       "modules/turnstash.ts",
       "modules/gateway.ts",
       "machines.yaml",

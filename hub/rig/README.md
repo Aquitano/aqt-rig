@@ -32,7 +32,7 @@ To remove the worker, remove the profile call and run `aqt-rig apply` on the mac
 
 ## Other services
 
-[The sample profiles](rig.ts) use [fleet.ts](modules/fleet.ts) to combine the worker with [Turnstash](modules/turnstash.ts) and an optional [gateway](modules/gateway.ts). Copy only the modules you call and their imports. Existing Node users can keep [forge.ts](modules/forge.ts) to manage `~/.config/rig-hub/worker.json` alone. Stop that worker before switching the same ID to the native service.
+[The sample profiles](rig.ts) use [fleet.ts](modules/fleet.ts) to combine the worker with [Turnstash](modules/turnstash.ts) and an optional [gateway](modules/gateway.ts). Copy only the modules you call and their imports.
 
 ### Connect Turnstash
 

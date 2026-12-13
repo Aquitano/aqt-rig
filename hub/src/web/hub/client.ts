@@ -17,7 +17,6 @@ import {
   type Submission,
   type timelineQuery,
 } from "../../contract";
-import { live } from "./mode";
 
 export class HubError extends Schema.TaggedError<HubError>()("HubClient.HubError", {
   operation: Schema.String,
@@ -38,10 +37,6 @@ function query(values: Record<string, string | undefined>) {
 }
 
 const send = Effect.fnUntraced(function* (operation: string, path: string, body?: unknown) {
-  // The sample fleet is a file on disk. It has no hub to ask.
-  if (!live) {
-    return yield* new HubError({ operation, message: "The sample fleet is disconnected" });
-  }
   const response = yield* Effect.tryPromise({
     try: (signal) =>
       fetch(`/api/${path}`, {

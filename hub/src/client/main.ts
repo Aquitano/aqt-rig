@@ -5,7 +5,6 @@ import { Effect, Schedule, Schema } from "effect";
 import { jobDetail, submission, uuid, type JobDetail } from "../contract/index.ts";
 import { client, errorText, readConfig, request, type Client } from "./config.ts";
 import { capture } from "./git.ts";
-import { startWorker } from "./worker.ts";
 
 const decodeSubmission = Schema.decodeUnknownSync(submission);
 const jobId = Schema.decodeUnknownSync(uuid);
@@ -15,7 +14,7 @@ const program = new Command()
   .description("Run named project jobs on your Argus fleet")
   .option(
     "-c, --config <file>",
-    "client or worker JSON",
+    "client JSON",
     process.env.RIG_HUB_CONFIG ?? join(homedir(), ".config", "rig-hub", "client.json"),
   )
   .option("--json", "print one JSON result");
@@ -64,7 +63,7 @@ const action =
 
 function follow(api: Client, id: string) {
   let log = "";
-  return request(api, `/api/jobs/${id}`, jobDetail).pipe(
+  return request(api, `/api/submit/jobs/${id}`, jobDetail).pipe(
     Effect.tap((job) =>
       Effect.sync(() => {
         if (!json()) {
@@ -79,20 +78,11 @@ function follow(api: Client, id: string) {
 }
 
 program
-  .command("worker")
-  .description("Collect telemetry and accept jobs until stopped")
-  .action(() => {
-    const config = readConfig(program.opts().config);
-    const stop = startWorker(config, client(config));
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
-  });
-program
   .command("offers")
   .description("List the jobs advertised by each worker")
   .action(
     action(() =>
-      request(hub(), "/api/offers", Schema.Json).pipe(
+      request(hub(), "/api/submit/offers", Schema.Json).pipe(
         Effect.map((data) => line(JSON.stringify(data, null, json() ? undefined : 2))),
       ),
     ),
@@ -120,7 +110,7 @@ program
             return print({ project, task, pin: opts.pin, commit: input.commit, patchBytes });
           }
           const api = hub();
-          const job = yield* request(api, "/api/jobs", jobDetail, input);
+          const job = yield* request(api, "/api/submit/jobs", jobDetail, input);
           if (!opts.wait) {
             return display(job);
           }
@@ -133,12 +123,16 @@ program
   );
 program
   .command("status <id>")
-  .action(action((id: string) => request(hub(), `/api/jobs/${jobId(id)}`, jobDetail).pipe(Effect.map(display))));
+  .action(
+    action((id: string) => request(hub(), `/api/submit/jobs/${jobId(id)}`, jobDetail).pipe(Effect.map(display))),
+  );
 program.command("watch <id>").action(action((id: string) => follow(hub(), jobId(id))));
 program
   .command("cancel <id>")
   .action(
-    action((id: string) => request(hub(), `/api/jobs/${jobId(id)}/cancel`, jobDetail, {}).pipe(Effect.map(display))),
+    action((id: string) =>
+      request(hub(), `/api/submit/jobs/${jobId(id)}/cancel`, jobDetail, {}).pipe(Effect.map(display)),
+    ),
   );
 
 // The CommonJS bundle cannot use top-level await.

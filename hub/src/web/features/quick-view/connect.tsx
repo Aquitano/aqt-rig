@@ -176,10 +176,12 @@ function Issued({
               <Download size={15} />
               {kind}.json
             </button>
-            <a className="action tw:p-[7px] tw:text-[13px]" href="/rig-hub.cjs" download>
-              <Download size={15} />
-              rig-hub.cjs
-            </a>
+            {!worker && (
+              <a className="action tw:p-[7px] tw:text-[13px]" href="/rig-hub.cjs" download>
+                <Download size={15} />
+                rig-hub.cjs
+              </a>
+            )}
           </>
         )}
       </div>
@@ -220,8 +222,6 @@ function Issued({
                 </p>
                 <p>Run it from the folder containing worker.json and worker.token.</p>
                 <pre>argus-worker --config worker.json run</pre>
-                <p>Or use the bundled client with Node 26.</p>
-                <pre>node rig-hub.cjs -c worker.json worker</pre>
               </>
             )}
             {location.protocol !== "https:" && (
@@ -241,7 +241,7 @@ function Issued({
                 : "To send reports too, add these flags to your usual init command."}
             </p>
             <pre>
-              aqt-rig init --id {id} --report-url {location.origin}/api/report --report-token-file worker.token
+              aqt-rig init --id {id} --report-url {location.origin}/api/worker/report --report-token-file worker.token
             </pre>
           </Step>
           <Step

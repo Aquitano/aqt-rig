@@ -1,46 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Schema } from "effect";
-import { report, type Host } from "../src/contract/index.ts";
+import { report, type Host, type Job } from "../src/contract/index.ts";
 import { device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
-import { sampleJob, sampleMachines } from "../src/domain/sample.ts";
-import { work, type Recipe } from "../src/domain/work.ts";
-
-const recipe: Recipe = { project: "aqt-rig", label: "Go tests", command: "mise run test", commit: "fe345cb0" };
-const finished = (created: number) => ({ ...sampleJob(recipe, "Atlas", created, "succeeded"), finished: created + 1 });
-
-await test("project progress counts every finished job the hub reports, not only the ones in the snapshot", () => {
-  const jobs = [
-    sampleJob(recipe, "Atlas", 4, "running"),
-    sampleJob(recipe, "Atlas", 3, "queued"),
-    finished(2),
-    finished(1),
-  ];
-  const project = (stats?: Parameters<typeof work>[3]) =>
-    work(sampleMachines, jobs, false, stats).projects.find((p) => p.name === "aqt-rig");
-
-  assert.equal(project()?.progress, 50);
-  const counted = project({ finishedByProject: [{ project: "aqt-rig", count: 18 }], running: [], queued: [] });
-  assert.deepEqual(
-    { progress: counted?.progress, active: counted?.active, waiting: counted?.waiting, pins: counted?.pins },
-    { progress: 90, active: 1, waiting: 1, pins: ["Atlas"] },
-  );
-});
-
-await test("a worker is busy with the running and publishing jobs assigned to it", () => {
-  const jobs = [
-    sampleJob(recipe, "Atlas", 3, "running"),
-    sampleJob(recipe, "Atlas", 2, "publishing"),
-    sampleJob(recipe, "Haven", 1, "queued"),
-  ];
-  const { workers, running, publishing, queued, used } = work(sampleMachines, jobs, false);
-  const atlas = workers.find((w) => w.machine.name === "Atlas");
-  const haven = workers.find((w) => w.machine.name === "Haven");
-
-  assert.deepEqual([running, publishing, queued, used], [1, 1, 1, 2]);
-  assert.deepEqual([atlas?.state, atlas?.assigned.length], ["Busy", 2]);
-  assert.equal(haven?.assigned.length, 0);
-});
+import { work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
 const event = { event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" } as const;
@@ -55,6 +18,60 @@ const liveHost = (overrides: Partial<Host>): Host => ({
   interval: 3600,
   readings: [],
   ...overrides,
+});
+
+const machines = ["Atlas", "Haven"].map((id) => ({ ...device(liveHost({ id }), now), slots: 3 }));
+const job = (worker: string, created: number, state: Job["state"]): Job => {
+  const queued = state === "queued";
+  return {
+    id: `job-${created}`,
+    project: "aqt-rig",
+    task: "Go tests",
+    commit: "fe345cb0",
+    state,
+    created,
+    started: queued ? null : created,
+    finished: null,
+    pin: queued ? worker : null,
+    worker: queued ? null : worker,
+    exitCode: null,
+    error: null,
+    bytes: 0,
+  };
+};
+const finished = (created: number) => ({ ...job("Atlas", created, "succeeded"), finished: created + 1 });
+
+await test("project progress counts every finished job the hub reports, not only the ones in the snapshot", () => {
+  const jobs = [
+    job("Atlas", 4, "running"),
+    job("Atlas", 3, "queued"),
+    finished(2),
+    finished(1),
+  ];
+  const project = (stats?: Parameters<typeof work>[2]) =>
+    work(machines, jobs, stats).projects.find((p) => p.name === "aqt-rig");
+
+  assert.equal(project()?.progress, 50);
+  const counted = project({ finishedByProject: [{ project: "aqt-rig", count: 18 }], running: [], queued: [] });
+  assert.deepEqual(
+    { progress: counted?.progress, active: counted?.active, waiting: counted?.waiting, pins: counted?.pins },
+    { progress: 90, active: 1, waiting: 1, pins: ["Atlas"] },
+  );
+});
+
+await test("a worker is busy with the running and publishing jobs assigned to it", () => {
+  const jobs = [
+    job("Atlas", 3, "running"),
+    job("Atlas", 2, "publishing"),
+    job("Haven", 1, "queued"),
+  ];
+  const { workers, running, publishing, queued, used } = work(machines, jobs);
+  const atlas = workers.find((w) => w.machine.name === "Atlas");
+  const haven = workers.find((w) => w.machine.name === "Haven");
+
+  assert.deepEqual([running, publishing, queued, used], [1, 1, 1, 2]);
+  assert.deepEqual([atlas?.state, atlas?.assigned.length], ["Busy", 2]);
+  assert.equal(haven?.assigned.length, 0);
 });
 
 await test("only a scheduled machine is overdue after three sync intervals", () => {
