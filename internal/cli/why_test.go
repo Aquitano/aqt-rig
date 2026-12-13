@@ -17,17 +17,16 @@ func whyRepo(t *testing.T) *fixture {
 	t.Helper()
 	f := setup(t)
 	f.write(f.repo, "base/toolrc", "tool\n")
-	f.write(f.repo, "base/rig.ts", `import { env, exists, shell, type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.link("~/.toolrc", "base/toolrc");
-  m.step("tool", { check: exists("~/.toolrc"), run: shell`+"`true`"+` });
-  m.when(env.MODE.is("x"), () => {
+	f.writeBase(`m.link("~/.toolrc", "base/toolrc");`, "m.step(\"tool\", { check: exists(\"~/.toolrc\"), run: shell`true` });", `m.when(env.MODE.is("x"), () => {
     m.text("~/.other", "x");
-  });
-}
-`)
+  });`)
 	return f
+}
+
+// writeBase makes base/rig.ts the module base with calls, one per line from line 4.
+func (f *fixture) writeBase(calls ...string) {
+	f.t.Helper()
+	f.write(f.repo, "base/rig.ts", "import { env, exists, shell, type Machine } from \"aqt-rig\";\n\nexport function base(m: Machine) {\n  "+strings.Join(calls, "\n  ")+"\n}\n")
 }
 
 func TestWhyNamesTheLineOfEachCallForAPath(t *testing.T) {
@@ -61,12 +60,7 @@ func TestWhyJSONSaysWhereEachLeafComesFrom(t *testing.T) {
 	needVarlock(t)
 	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nGIT_EMAIL=\nNPM_AUTH_TOKEN=\n")
 	f.write(f.repo, ".env.local", "GIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=s3cr3t-value\n")
-	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.json("~/.npm.json", { model: "opus", email: env.GIT_EMAIL, token: env.NPM_AUTH_TOKEN, user: m.user });
-}
-`)
+	f.writeBase(`m.json("~/.npm.json", { model: "opus", email: env.GIT_EMAIL, token: env.NPM_AUTH_TOKEN, user: m.user });`)
 	out := f.expect(0, "--repo", f.repo, "why", "--json", "~/.npm.json")
 	if strings.Contains(out, "s3cr3t-value") {
 		t.Fatalf("why showed a secret:\n%s", out)
@@ -124,12 +118,7 @@ func boolText(b bool) string {
 func TestWhySaysWhichLeavesAqtRigHolds(t *testing.T) {
 	t.Parallel()
 	f := whyRepo(t)
-	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.json("~/.app.json", { model: "opus", theme: "dark", font: "mono" });
-}
-`)
+	f.writeBase(`m.json("~/.app.json", { model: "opus", theme: "dark", font: "mono" });`)
 	f.write(f.home, ".app.json", `{"model": "opus", "font": "serif-before"}`)
 	if out := f.expect(0, "--repo", f.repo, "why", "~/.app.json"); !strings.Contains(out, "sets    theme: \"dark\"; aqt-rig does not hold it yet") {
 		t.Errorf("before apply:\n%s", out)
@@ -146,110 +135,85 @@ export function base(m: Machine) {
 	}
 }
 
-// A key that holds a dot is one key: why finds its record by the key, not by its printed name.
-func TestWhyFindsTheRecordOfAKeyThatHoldsADot(t *testing.T) {
+// why holds a leaf only while the records of its file show that aqt-rig wrote it as it is now.
+func TestWhySaysWhichLeavesTheRecordsHold(t *testing.T) {
 	t.Parallel()
-	f := whyRepo(t)
-	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.json("~/.app.json", { "literal.dot": "x" });
-}
-`)
-	f.expect(0, "--repo", f.repo, "apply")
-	out := f.expect(0, "--repo", f.repo, "why", "~/.app.json")
-	if !strings.Contains(out, `literal.dot: "x"; aqt-rig wrote it`) {
-		t.Errorf("why:\n%s", out)
-	}
-}
-
-// A file written whole holds only the leaves of the parts that hold here, so why does not say
-// aqt-rig wrote a leaf whose m.when does not hold.
-func TestWhySaysAqtRigHoldsOnlyTheLeavesAWholeFileWasWrittenWith(t *testing.T) {
-	t.Parallel()
-	f := whyRepo(t)
-	needVarlock(t)
-	f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nMODE=\n")
-	f.write(f.repo, ".env.local", "MODE=gpg\n")
-	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.gitconfig("~/.gitconfig", { user: { name: "me" } });
+	for _, c := range []struct {
+		name string
+		// Each of applied is base/rig.ts for one apply in turn. then, when set, is written after the
+		// last apply, so why reads calls no apply has seen.
+		applied []string
+		then    string
+		// mode is the value of MODE, which needs Varlock, or empty for none.
+		mode string
+		path string
+		want []string
+	}{
+		{
+			name:    "a key that holds a dot is one key, found by the key and not its printed name",
+			applied: []string{`m.json("~/.app.json", { "literal.dot": "x" });`},
+			path:    "~/.app.json",
+			want:    []string{`literal.dot: "x"; aqt-rig wrote it`},
+		},
+		{
+			name: "a file written whole holds only the leaves of the parts that hold here",
+			applied: []string{`m.gitconfig("~/.gitconfig", { user: { name: "me" } });
   m.when(env.MODE.is("ssh"), () => {
     m.gitconfig("~/.gitconfig", { gpg: { format: "ssh" } });
-  });
-}
-`)
-	f.expect(0, "--repo", f.repo, "apply")
-	out := f.expect(0, "--repo", f.repo, "why", "~/.gitconfig")
-	for _, want := range []string{"user.name: \"me\"; aqt-rig wrote it", "gpg.format: \"ssh\"; aqt-rig does not hold it yet"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("why does not say %q:\n%s", want, out)
-		}
-	}
-}
-
-// A file written whole is held only while it renders as aqt-rig wrote it, so a leaf added to
-// rig.ts since the last apply is not said to be written.
-func TestWhyHoldsNoLeafOfAWholeFileThatRendersOtherwiseNow(t *testing.T) {
-	t.Parallel()
-	f := whyRepo(t)
-	write := func(leaves string) {
-		f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.ini("~/.npmrc", { `+leaves+` });
-}
-`)
-	}
-	write(`fund: false`)
-	f.expect(0, "--repo", f.repo, "apply")
-	write(`fund: false, "save-exact": true`)
-	out := f.expect(0, "--repo", f.repo, "why", "~/.npmrc")
-	if !strings.Contains(out, "sets    save-exact: true; aqt-rig does not hold it yet") {
-		t.Errorf("why of a leaf added since the last apply:\n%s", out)
-	}
-	f.expect(0, "--repo", f.repo, "apply")
-	if out := f.expect(0, "--repo", f.repo, "why", "~/.npmrc"); !strings.Contains(out, "sets    save-exact: true; aqt-rig wrote it") {
-		t.Errorf("why after apply:\n%s", out)
-	}
-}
-
-// The plan accepts a .. right after ~, which names a file outside the home folder, so why finds
-// the record of such a file by the plan's own target.
-func TestWhyHoldsTheLeavesOfAFileWhoseTargetLeavesTheHomeFolder(t *testing.T) {
-	t.Parallel()
-	f := whyRepo(t)
-	f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.ini("~/../outside.ini", { fund: false });
-}
-`)
-	f.expect(0, "--repo", f.repo, "apply")
-	if out := f.expect(0, "--repo", f.repo, "why", "~/../outside.ini"); !strings.Contains(out, "sets    fund: false; aqt-rig wrote it") {
-		t.Errorf("why after apply:\n%s", out)
-	}
-}
-
-// Records saved for another format belong to another file, so a file that changed format since
-// the last apply is not held yet, even when it renders to the same text.
-func TestWhyHoldsNoLeafOfAWholeFileWhoseRecordIsOfAnotherFormat(t *testing.T) {
-	t.Parallel()
-	f := whyRepo(t)
-	write := func(call string) {
-		f.write(f.repo, "base/rig.ts", `import { type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  `+call+`;
-}
-`)
-	}
-	write(`m.text("~/.npmrc", "fund=false\n")`)
-	f.expect(0, "--repo", f.repo, "apply")
-	write(`m.ini("~/.npmrc", { fund: false })`)
-	if out := f.expect(0, "--repo", f.repo, "why", "~/.npmrc"); !strings.Contains(out, "sets    fund: false; aqt-rig does not hold it yet") {
-		t.Errorf("why of a file whose format changed:\n%s", out)
+  });`},
+			mode: "gpg",
+			path: "~/.gitconfig",
+			want: []string{`user.name: "me"; aqt-rig wrote it`, `gpg.format: "ssh"; aqt-rig does not hold it yet`},
+		},
+		{
+			name:    "a file written whole holds no leaf added since the last apply",
+			applied: []string{`m.ini("~/.npmrc", { fund: false });`},
+			then:    `m.ini("~/.npmrc", { fund: false, "save-exact": true });`,
+			path:    "~/.npmrc",
+			want:    []string{"sets    save-exact: true; aqt-rig does not hold it yet"},
+		},
+		{
+			name:    "a file written whole holds the leaf once an apply wrote it",
+			applied: []string{`m.ini("~/.npmrc", { fund: false });`, `m.ini("~/.npmrc", { fund: false, "save-exact": true });`},
+			path:    "~/.npmrc",
+			want:    []string{"sets    save-exact: true; aqt-rig wrote it"},
+		},
+		{
+			name:    "a target that leaves the home folder is found by the plan's own target",
+			applied: []string{`m.ini("~/../outside.ini", { fund: false });`},
+			path:    "~/../outside.ini",
+			want:    []string{"sets    fund: false; aqt-rig wrote it"},
+		},
+		{
+			name:    "records of another format belong to another file, even when it renders the same",
+			applied: []string{`m.text("~/.npmrc", "fund=false\n");`},
+			then:    `m.ini("~/.npmrc", { fund: false });`,
+			path:    "~/.npmrc",
+			want:    []string{"sets    fund: false; aqt-rig does not hold it yet"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := whyRepo(t)
+			if c.mode != "" {
+				needVarlock(t)
+				f.write(f.repo, ".env.schema", "# ---\n# @sensitive=false\nMODE=\n")
+				f.write(f.repo, ".env.local", "MODE="+c.mode+"\n")
+			}
+			for _, calls := range c.applied {
+				f.writeBase(calls)
+				f.expect(0, "--repo", f.repo, "apply")
+			}
+			if c.then != "" {
+				f.writeBase(c.then)
+			}
+			out := f.expect(0, "--repo", f.repo, "why", c.path)
+			for _, want := range c.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("why does not say %q:\n%s", want, out)
+				}
+			}
+		})
 	}
 }
 
@@ -277,15 +241,10 @@ func TestWhyShowsTheOrFallbackWhenAnOptionalValueIsUnset(t *testing.T) {
 	fakeVarlock(t, bin, 0, `{"config":{"GIT_SIGNING_FORMAT":{"isSensitive":false},"GIT_EDITOR":{"value":"nvim","isSensitive":false}}}`)
 	f.env["PATH"] = bin
 	f.write(f.repo, ".env.schema", "# ---\n# @optional @sensitive=false\nGIT_SIGNING_FORMAT=\n# @optional @sensitive=false\nGIT_EDITOR=\n")
-	f.write(f.repo, "base/rig.ts", `import { env, type Machine } from "aqt-rig";
-
-export function base(m: Machine) {
-  m.gitconfig("~/.gitconfig", {
+	f.writeBase(`m.gitconfig("~/.gitconfig", {
     gpg: { format: env.GIT_SIGNING_FORMAT.or("openpgp") },
     core: { editor: env.GIT_EDITOR.or("vi") },
-  });
-}
-`)
+  });`)
 	f.expect(0, "--repo", f.repo, "apply")
 	out := f.expect(0, "--repo", f.repo, "why", "~/.gitconfig")
 	for _, want := range []string{

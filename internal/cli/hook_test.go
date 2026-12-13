@@ -168,31 +168,59 @@ func TestThePrePushHookRefusesACommitWhoseRigTSThrows(t *testing.T) {
 	}
 }
 
-// A config that builds but that every machine's sync would refuse is refused too.
-func TestThePrePushHookRefusesAConfigWithProblems(t *testing.T) {
+// Each push the hook refuses, from a clone of its own: change commits it and returns what the
+// refusal says.
+func TestThePrePushHookRefuses(t *testing.T) {
 	t.Parallel()
-	w := newPushWorld(t)
-	w.apply(w.pc)
-	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.cnf");`, `m.text("~/a.conf", "a\\n");`))
-	w.commit(w.pc, "feat: a module with typos")
-	commit := w.f.git(w.pc, "rev-parse", "--short=7", "HEAD")
-	want := "aqt-rig: refused the push of refs/heads/main: the config at " + commit + " has problems:\n" +
-		"mods/a.ts:4: link ~/a.conf: mods/a.cnf does not exist; did you mean mods/a.conf?\n" +
-		"mods/a.ts:5: file ~/a.conf: is also a link at mods/a.ts:4; make it a link or a file\n"
-	if w.push(w.pc) || !strings.Contains(w.lastPush, want) {
-		t.Errorf("a config with problems is refused:\n%s", w.lastPush)
-	}
-}
-
-// A push that deletes a source changes no file the build reads, but breaks the config all the same.
-func TestThePrePushHookChecksAPushThatDeletesASource(t *testing.T) {
-	t.Parallel()
-	w := newPushWorld(t)
-	w.apply(w.pc)
-	w.f.git(w.pc, "rm", "-q", "mods/a.conf")
-	w.f.git(w.pc, "commit", "-qm", "chore: drop a.conf")
-	if w.push(w.pc) || !strings.Contains(w.lastPush, "link ~/a.conf: mods/a.conf does not exist") {
-		t.Errorf("a push that deletes a source is refused:\n%s", w.lastPush)
+	for _, c := range []struct {
+		name   string
+		change func(w *pushWorld) (says []string)
+	}{
+		{"a config that builds but that every machine's sync would refuse", func(w *pushWorld) []string {
+			w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.cnf");`, `m.text("~/a.conf", "a\\n");`))
+			w.commit(w.pc, "feat: a module with typos")
+			return []string{"aqt-rig: refused the push of refs/heads/main: the config at " + w.f.git(w.pc, "rev-parse", "--short=7", "HEAD") + " has problems:\n" +
+				"mods/a.ts:4: link ~/a.conf: mods/a.cnf does not exist; did you mean mods/a.conf?\n" +
+				"mods/a.ts:5: file ~/a.conf: is also a link at mods/a.ts:4; make it a link or a file\n"}
+		}},
+		{"a deleted source, which changes no file the build reads but breaks the config", func(w *pushWorld) []string {
+			w.f.git(w.pc, "rm", "-q", "mods/a.conf")
+			w.f.git(w.pc, "commit", "-qm", "chore: drop a.conf")
+			return []string{"link ~/a.conf: mods/a.conf does not exist"}
+		}},
+		{"a rig.yaml that is a link, which no machine reads, whatever it points at", func(w *pushWorld) []string {
+			w.f.write(w.pc, "bad-rig.yaml", "hooks: {pre-push: true}\nbogus: 1\n")
+			w.f.git(w.pc, "add", "bad-rig.yaml")
+			w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("bad-rig.yaml")+",rig.yaml")
+			w.f.git(w.pc, "commit", "-qm", "chore: rig.yaml as a link")
+			return []string{"refused the push of refs/heads/main: rig.yaml at " + w.f.git(w.pc, "rev-parse", "--short=7", "HEAD") + " is a link, where aqt-rig reads a file"}
+		}},
+		{"a pushed commit that does not build, though a fix nobody committed does", func(w *pushWorld) []string {
+			w.f.write(w.pc, "mods/a.ts", throwing)
+			w.commit(w.pc, "feat: a module that throws")
+			w.f.write(w.pc, "mods/a.ts", moduleA)
+			return []string{"does not build"}
+		}},
+		{"a rig.yaml that does not parse, which stops every machine that pulls it", func(w *pushWorld) []string {
+			w.f.write(w.pc, "rig.yaml", "sync: [\n")
+			w.commit(w.pc, "chore: a rig.yaml that does not parse")
+			return []string{"rig.yaml at", "does not parse"}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newPushWorld(t)
+			w.apply(w.pc)
+			says := c.change(w)
+			if w.push(w.pc) {
+				t.Errorf("the push went through:\n%s", w.lastPush)
+			}
+			for _, want := range says {
+				if !strings.Contains(w.lastPush, want) {
+					t.Errorf("the refusal does not say %q:\n%s", want, w.lastPush)
+				}
+			}
+		})
 	}
 }
 
@@ -230,21 +258,6 @@ func TestThePrePushHookFollowsLinksAndSubmodulesAsAClone(t *testing.T) {
 	w.f.git(w.pc, "commit", "-qm", "feat: a submodule as a link source")
 	if !w.push(w.pc) {
 		t.Errorf("a submodule as a link source passes:\n%s", w.lastPush)
-	}
-}
-
-// A rig.yaml that is a link is one no machine reads, so the hook refuses it whatever it points at.
-func TestThePrePushHookRefusesARigYAMLThatIsNotAFile(t *testing.T) {
-	t.Parallel()
-	w := newPushWorld(t)
-	w.apply(w.pc)
-	w.f.write(w.pc, "bad-rig.yaml", "hooks: {pre-push: true}\nbogus: 1\n")
-	w.f.git(w.pc, "add", "bad-rig.yaml")
-	w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("bad-rig.yaml")+",rig.yaml")
-	w.f.git(w.pc, "commit", "-qm", "chore: rig.yaml as a link")
-	commit := w.f.git(w.pc, "rev-parse", "--short=7", "HEAD")
-	if w.push(w.pc) || !strings.Contains(w.lastPush, "refused the push of refs/heads/main: rig.yaml at "+commit+" is a link, where aqt-rig reads a file") {
-		t.Errorf("a rig.yaml that is a link is refused:\n%s", w.lastPush)
 	}
 }
 
@@ -289,31 +302,6 @@ func (w *pushWorld) linkBlob(target string) string {
 	dir := w.t.TempDir()
 	w.f.write(dir, "target", target)
 	return w.f.git(w.pc, "hash-object", "-w", filepath.Join(dir, "target"))
-}
-
-// The hook builds the commit that is pushed, so a fix nobody committed does not let it through.
-func TestThePrePushHookBuildsThePushedCommitNotTheWorkingTree(t *testing.T) {
-	t.Parallel()
-	w := newPushWorld(t)
-	w.apply(w.pc)
-	w.f.write(w.pc, "mods/a.ts", throwing)
-	w.commit(w.pc, "feat: a module that throws")
-	w.f.write(w.pc, "mods/a.ts", moduleA)
-	if w.push(w.pc) || !strings.Contains(w.lastPush, "does not build") {
-		t.Errorf("a push of a commit that does not build, from a working tree that does:\n%s", w.lastPush)
-	}
-}
-
-// A rig.yaml that does not parse stops every machine that pulls it, so the hook refuses the push.
-func TestThePrePushHookRefusesARigYAMLThatDoesNotParse(t *testing.T) {
-	t.Parallel()
-	w := newPushWorld(t)
-	w.apply(w.pc)
-	w.f.write(w.pc, "rig.yaml", "sync: [\n")
-	w.commit(w.pc, "chore: a rig.yaml that does not parse")
-	if w.push(w.pc) || !strings.Contains(w.lastPush, "rig.yaml at") || !strings.Contains(w.lastPush, "does not parse") {
-		t.Errorf("a push of a rig.yaml that does not parse:\n%s", w.lastPush)
-	}
 }
 
 // Links in the pushed commit are not written for the build: one rig.ts never imports passes, and
