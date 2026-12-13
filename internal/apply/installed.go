@@ -267,8 +267,13 @@ func (r *run) keepInstalled(c config.Call, step steps.Step, outcome steps.Outcom
 		return true
 	case c.Undo == nil || i < 0 && outcome != steps.Installed:
 		return false
+	case c.StrictUndo && outcome == steps.Failed:
+		return false
 	}
-	now := state.InstalledStep{Name: c.Name, Profile: r.plan.Profile, Run: asRecorded(c.Run), Undo: asRecorded(*c.Undo), Check: recordedCheck(c.Check), Env: step.Run.Env}
+	now := state.InstalledStep{Name: c.Name, Profile: r.plan.Profile, Run: asRecorded(c.Run), Undo: asRecorded(*c.Undo), Env: step.Run.Env}
+	if !c.StrictUndo {
+		now.Check = recordedCheck(c.Check)
+	}
 	if i < 0 {
 		r.installed = append(r.installed, now)
 		return true

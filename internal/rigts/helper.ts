@@ -78,6 +78,8 @@ export interface Step<O extends OS> {
   readonly run: Command<ShellOf<O>>;
   /** Removes what `run` installed, once the step is no longer declared for the machine. It runs only when aqt-rig ran `run` here. */
   readonly undo?: Inline<ShellOf<O>>;
+  /** Keep the last successful install's undo on failure. Only a successful undo confirms removal. */
+  readonly strictUndo?: boolean;
 }
 
 type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
@@ -557,14 +559,15 @@ function machine(recorder: Recorder): Machine {
     ini: file("ini"),
     gitconfig: file("gitconfig"),
     text: file("text"),
-    step(name: unknown, step: { env?: unknown; check?: unknown; run?: unknown; undo?: unknown }) {
+    step(name: unknown, step: { env?: unknown; check?: unknown; run?: unknown; undo?: unknown; strictUndo?: unknown }) {
       const where = `m.step(${JSON.stringify(name)})`;
       for (const key of typeof step === "object" && step !== null ? Object.keys(step) : []) {
-        if (key !== "env" && key !== "check" && key !== "run" && key !== "undo") fail(`${where} takes env, check, run and undo, not ${key}`);
+        if (!["env", "check", "run", "undo", "strictUndo"].includes(key)) fail(`${where} takes env, check, run, undo and strictUndo, not ${key}`);
       }
       const run = checkOf(step?.run, `${where}: run`, os);
       if (predicates.some((kind) => kind in run)) fail(`${where}: run takes a command, not a check`);
       const undo = step.undo === undefined ? undefined : checkOf(step.undo, `${where}: undo`, os);
+      if (step.strictUndo !== undefined && (typeof step.strictUndo !== "boolean" || !undo)) fail(`${where}: strictUndo needs a boolean and an undo command`);
       if (undo && !("shell" in undo) && !("pwsh" in undo)) fail(`${where}: undo takes shell\`...\` or pwsh\`...\`, whose text aqt-rig keeps on the machine, not ${Object.keys(undo)[0]}()`);
       const key = text(name, "m.step()");
       record(recorder, `step:${key}`, {
@@ -574,6 +577,7 @@ function machine(recorder: Recorder): Machine {
         check: checkOf(step.check, `${where}: check`, os),
         run,
         ...(undo && { undo }),
+        ...(step.strictUndo && { strictUndo: true }),
       });
     },
     when(condition: unknown, body: unknown) {

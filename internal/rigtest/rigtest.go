@@ -62,13 +62,14 @@ type Paths [][2]string
 // runs, unless Unchanged names the repo file its check is unchanged() of. Undo, when set, is the
 // step's undo. Env holds literals and Refs.
 type Step struct {
-	Name      string
-	Run       string
-	Check     string
-	Unchanged string
-	Undo      string
-	Env       map[string]any
-	When      *Cond
+	Name       string
+	Run        string
+	Check      string
+	Unchanged  string
+	Undo       string
+	StrictUndo bool
+	Env        map[string]any
+	When       *Cond
 }
 
 // File is m.json when JSON is set, or the call Format names with JSON as its data, else m.text
@@ -362,6 +363,10 @@ func (b *builder) module(m Module) {
 		if s.Undo != "" {
 			undo = fmt.Sprintf(", undo: shell`%s`", commandText(s.Undo))
 			plan = append(plan, pair{"undo", command(s.Undo)})
+			if s.StrictUndo {
+				undo += ", strictUndo: true"
+				plan = append(plan, pair{"strictUndo", true})
+			}
 		}
 		args := fmt.Sprintf("%s, { %scheck: %s, run: shell`%s`%s }", js(s.Name), env, checkSource, commandText(s.Run), undo)
 		add(s.When, "m.step", args, plan)
