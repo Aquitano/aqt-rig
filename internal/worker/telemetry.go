@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"math"
 	"runtime"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ func (c *counters) rates(now time.Time, in, out uint64) (*float64, *float64) {
 		return nil, nil
 	}
 	scale := 1024 * now.Sub(last.at).Seconds()
-	return new(float64(in-last.in) / scale), new(float64(out-last.out) / scale)
+	return new(tenths(float64(in-last.in) / scale)), new(tenths(float64(out-last.out) / scale))
 }
 
 type collector struct {
@@ -83,11 +84,14 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 	if err != nil {
 		return sample{}, fmt.Errorf("read memory: %w", err)
 	}
-	c.Volume, c.Total, c.Free = volume, float64(space.Total)/gib, float64(space.Free)/gib
-	c.Memory, c.RAM = float64(ram.Total)/gib, ram.UsedPercent
+	// Free space rounds down and capacity up, so the hub never sees more room than the disk reserve allows,
+	// nor a capacity of zero.
+	c.Volume = volume
+	c.Total, c.Free = math.Ceil(float64(space.Total)/gib*100)/100, math.Floor(float64(space.Free)/gib*100)/100
+	c.Memory, c.RAM = hundredths(float64(ram.Total)/gib), tenths(ram.UsedPercent)
 	c.CPU = nil
 	if load, err := cpu.PercentWithContext(ctx, 0, false); err == nil && len(load) > 0 {
-		c.CPU = &load[0]
+		c.CPU = new(tenths(load[0]))
 	}
 	now := time.Now()
 	if now.After(c.nextIO) {
@@ -125,9 +129,9 @@ func (c *collector) readSensors(ctx context.Context) {
 			key := strings.ToLower(sensor.SensorKey)
 			switch {
 			case strings.Contains(key, "cpu"), strings.Contains(key, "coretemp"), strings.Contains(key, "k10temp"):
-				c.CPUTemp = &sensor.Temperature
+				c.CPUTemp = new(tenths(sensor.Temperature))
 			case strings.Contains(key, "gpu"):
-				c.GPUTemp = &sensor.Temperature
+				c.GPUTemp = new(tenths(sensor.Temperature))
 			}
 		}
 	}
@@ -140,6 +144,11 @@ func (c *collector) readSensors(ctx context.Context) {
 		c.GPU, c.GPUTemp, c.GPUFan = reading(fields[0]), reading(fields[1]), reading(fields[2])
 	}
 }
+
+// The hub shows a tenth at most, and each extra digit is sent every five seconds.
+func tenths(x float64) float64 { return math.Round(x*10) / 10 }
+
+func hundredths(x float64) float64 { return math.Round(x*100) / 100 }
 
 func reading(text string) *float64 {
 	if n, err := strconv.Atoi(strings.TrimSpace(text)); err == nil && n >= 0 && n <= 100 {
