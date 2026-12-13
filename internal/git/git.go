@@ -541,18 +541,16 @@ func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) 
 	if rev == "" || len(dirs) == 0 {
 		return nil, nil
 	}
-	out, err := r.run(ctx, append([]string{"ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev, "--"}, dirs...)...)
+	entries, err := r.lsTree(ctx, rev, dirs, "-r", "--full-tree")
 	if err != nil {
 		return nil, err
 	}
 	var folders []string
-	for _, entry := range splitZ(out) {
-		info, file, ok := strings.Cut(entry, "\t")
-		mode, _, _ := strings.Cut(info, " ")
-		if !ok || (mode != "100644" && mode != "100755") || path.Base(file) != name {
+	for _, e := range entries {
+		if !e.Regular() || path.Base(e.Path) != name {
 			continue
 		}
-		folder := path.Dir(file)
+		folder := path.Dir(e.Path)
 		if slices.Contains(dirs, path.Dir(folder)) {
 			folders = append(folders, folder)
 		}
@@ -568,10 +566,7 @@ func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) 
 func (r Repo) Commit(ctx context.Context, message string, paths ...string) (string, error) {
 	ctx = context.WithoutCancel(ctx)
 	// Literal pathspecs keep a skill name from acting as a pattern.
-	specs := make([]string, 0, len(paths))
-	for _, p := range paths {
-		specs = append(specs, ":(literal)"+p)
-	}
+	specs := literal(paths...)
 	if _, err := r.run(ctx, append([]string{"add", "-A", "--"}, specs...)...); err != nil {
 		return "", err
 	}
@@ -763,6 +758,15 @@ func splitZ(out []byte) []string {
 	return fields
 }
 
+// literal makes each path a pathspec that matches that path alone, never as a pattern.
+func literal(paths ...string) []string {
+	specs := make([]string, len(paths))
+	for i, p := range paths {
+		specs[i] = ":(literal)" + p
+	}
+	return specs
+}
+
 // ReadAt reads files as the commit rev has them, by slash path, in one git cat-file --batch. A
 // file the commit does not have is missing from the result.
 func (r Repo) ReadAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
@@ -837,7 +841,12 @@ func (e TreeEntry) Regular() bool {
 // Tree lists everything but folders under dir at rev. A dir the commit does not have lists
 // nothing.
 func (r Repo) Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error) {
-	out, err := r.run(ctx, "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev, "--", ":(literal)"+dir)
+	return r.lsTree(ctx, rev, literal(dir), "-r", "--full-tree")
+}
+
+// lsTree lists the entries of rev that specs match, as git ls-tree with flags lists them.
+func (r Repo) lsTree(ctx context.Context, rev string, specs []string, flags ...string) ([]TreeEntry, error) {
+	out, err := r.run(ctx, slices.Concat([]string{"ls-tree", "-z"}, flags, []string{"--end-of-options", rev, "--"}, specs)...)
 	if err != nil {
 		return nil, err
 	}
@@ -934,19 +943,14 @@ func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[
 	if len(paths) == 0 {
 		return map[string][]byte{}, nil
 	}
-	args := []string{"ls-tree", "-z", "--full-tree", "--end-of-options", rev, "--"}
-	for _, p := range paths {
-		args = append(args, ":(literal)"+p)
-	}
-	out, err := r.run(ctx, args...)
+	entries, err := r.lsTree(ctx, rev, literal(paths...), "--full-tree")
 	if err != nil {
 		return nil, err
 	}
 	var regular []string
-	for _, entry := range splitZ(out) {
-		info, path, ok := strings.Cut(entry, "\t")
-		if mode, _, _ := strings.Cut(info, " "); ok && (mode == "100644" || mode == "100755") {
-			regular = append(regular, path)
+	for _, e := range entries {
+		if e.Regular() {
+			regular = append(regular, e.Path)
 		}
 	}
 	return r.ReadAt(ctx, rev, regular)
@@ -1117,11 +1121,7 @@ func (r Repo) nameIgnoreRules(ctx context.Context, files []string, departed []De
 	if !slices.ContainsFunc(departed, func(d Departed) bool { return d.How == NotInHead }) {
 		return
 	}
-	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}
-	for _, file := range files {
-		args = append(args, ":(literal)"+file)
-	}
-	out, err := r.run(ctx, args...)
+	out, err := r.run(ctx, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}, literal(files...)...)...)
 	if err != nil {
 		return
 	}
@@ -1167,22 +1167,17 @@ func (r Repo) headBlobs(ctx context.Context, files []string) (map[string]string,
 	if len(files) == 0 {
 		return head, nil
 	}
-	args := []string{"ls-tree", "-r", "-z", "--end-of-options", "HEAD", "--"}
-	for _, file := range files {
-		args = append(args, ":(literal)"+file)
-	}
-	out, err := r.run(ctx, args...)
+	entries, err := r.lsTree(ctx, "HEAD", literal(files...), "-r")
 	if err != nil {
 		if _, unborn := r.Resolve(ctx, "HEAD"); unborn != nil {
 			return head, nil //nolint:nilerr // A HEAD without a commit holds nothing.
 		}
 		return nil, err
 	}
-	for _, entry := range splitZ(out) {
-		info, file, _ := strings.Cut(entry, "\t")
-		head[file] = ""
-		if fields := strings.Fields(info); len(fields) == 3 && (fields[0] == "100644" || fields[0] == "100755") {
-			head[file] = fields[2]
+	for _, e := range entries {
+		head[e.Path] = ""
+		if e.Regular() {
+			head[e.Path] = e.Object
 		}
 	}
 	return head, nil
