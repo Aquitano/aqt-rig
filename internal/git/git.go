@@ -662,18 +662,8 @@ func withoutRepoLocation(env []string) []string {
 // Init makes dir a new repository whose first branch is branch, whatever repository the
 // environment points at.
 func Init(ctx context.Context, dir, branch string) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	args := []string{"init", "-q", "--initial-branch=" + branch, "--end-of-options", dir}
-	cmd := exec.CommandContext(ctx, "git", append(scoped(ctx), args...)...)
-	cmd.Env = withoutRepoLocation(append(os.Environ(), quietEnv...))
-	cmd.WaitDelay = command.OutputWait
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return command.NewError("git", args, stderr.String(), err)
-	}
-	return nil
+	_, err := Repo{Dir: ".", own: true}.run(ctx, "init", "-q", "--initial-branch="+branch, "--end-of-options", dir)
+	return err
 }
 
 // Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
