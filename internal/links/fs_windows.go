@@ -93,8 +93,9 @@ func setMountPoint(path, target string) error {
 
 var errTooLong = errors.New("the path is too long for a junction")
 
-// Resolve follows every symbolic link and junction in a path that exists. filepath.EvalSymlinks
-// leaves junctions as they are.
+// Resolve follows every symbolic link and junction in a path that exists. It asks Windows for the
+// final path of an open handle: filepath.EvalSymlinks leaves junctions as they are, and fails on a
+// folder above the path that it may not read.
 func Resolve(path string) (string, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

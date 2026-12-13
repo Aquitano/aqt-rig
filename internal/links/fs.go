@@ -216,7 +216,7 @@ func Real(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return realPath(abs)
+	return Resolve(abs)
 }
 
 // Absolute is path made absolute against the current folder without resolving links, and empty
