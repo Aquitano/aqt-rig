@@ -33,7 +33,7 @@ func TestARelativeRepoNamesEachFileOnce(t *testing.T) {
 		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "a"}}}},
 	})
 	t.Chdir(parent)
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: "base"})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: "base"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestAnUndeclaredValueIsAProblemOnTheLineOfTheCall(t *testing.T) {
 			{Target: "~/.npmrc", Text: []any{rigtest.Env("GIT_EMAIL")}},
 		}}},
 	})
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestASensitiveValueOutsideAFilesContentIsAProblemOnTheLineOfTheCall(t *test
 			Install: []rigtest.Step{{Name: "login", Run: `npm login --token "$TOKEN"`, Env: map[string]any{"TOKEN": rigtest.Env("NPM_TOKEN")}}},
 		}},
 	})
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
 			Install: []rigtest.Step{{Name: "login", Run: `echo "$PORT"`, Env: map[string]any{"PORT": rigtest.Env("PORT")}}},
 		}},
 	})
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}, "mac": {OS: config.Mac, Use: []string{"base"}}},
 		Modules:  []rigtest.Module{{Dir: "base", Files: []rigtest.File{{Target: "~/.editor", Text: []any{rigtest.Env("EDITOR")}}}}},
 	})
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: os.Getenv, Environ: os.Environ()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
 	}
 	write(".env.schema", "EDITOR=vi\n")
 	write("common/imgup/imgup", "built\n")
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func committedRepo(t *testing.T, files map[string]string, profiles map[string]ri
 
 func validateWithoutVarlock(t *testing.T, repo string) []validate.Problem {
 	t.Helper()
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestAnIgnoredInputThatHEADHoldsOrThatIsAnEmptyFolderIsNoProblem(t *testing.
 	if err := os.MkdirAll(filepath.Join(repo, "common", "imgup", "build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }})
+	report, err := validate.Run(t.Context(), secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

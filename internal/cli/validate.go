@@ -28,16 +28,11 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			}
 			// A rig.ts that does not build is a problem Run reports.
 			tools := secretTools(sys, repo)
-			report, err := validate.Run(cmd.Context(), tools)
+			report, err := validate.Run(cmd.Context(), tools, built.Untyped)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			report.Untyped(built.Untyped)
-			rig, rigErr := config.LoadRig(repo)
-			// Without a rig.yaml that loads, nothing wrote the helper tsc reads.
-			if rigErr == nil {
-				report.CheckTypes(cmd.Context(), tools)
-			}
+			rig, _ := config.LoadRig(repo)
 			if report.Unchecked != "" {
 				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
 			}

@@ -43,13 +43,12 @@ type Report struct {
 	Problems       []Problem
 	Unchecked      string
 	TypesUnchecked string
-	// untyped says the value types fell back to text, which tsc would hold against valid values.
-	untyped bool
 }
 
-// Run checks the repo tools names. Its error is a file it could not read for a reason that is
-// not the config's.
-func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
+// Run checks the repo tools names, then its types. untyped is why .rig/aqt-rig.ts types every
+// value as text, or nil. Its error is a file it could not read for a reason that is not the
+// config's.
+func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error) {
 	plans, list := config.Check(tools.Repo)
 	var report Report
 	declared, err := report.checkValues(ctx, tools, plans)
@@ -60,11 +59,16 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 		list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 		list = append(list, exposed(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 	}
-	rig, _ := config.LoadRig(tools.Repo)
+	rig, rigErr := config.LoadRig(tools.Repo)
 	list = append(list, rigts.CheckModules(tools.Repo, rig.Pin).InRepo(tools.Repo)...)
 	report.add(list)
 	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
 		return Report{}, err
+	}
+	report.noteUntyped(untyped)
+	// Without a rig.yaml that loads, nothing wrote the helper tsc reads.
+	if rigErr == nil {
+		report.checkTypes(ctx, tools, untyped)
 	}
 	return report, nil
 }
@@ -213,13 +217,12 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	return true
 }
 
-// Untyped notes that .rig/aqt-rig.ts types every value as public text, and why, after anything
+// noteUntyped notes that .rig/aqt-rig.ts types every value as public text, and why, after anything
 // else that went unchecked.
-func (r *Report) Untyped(why error) {
+func (r *Report) noteUntyped(why error) {
 	if why == nil {
 		return
 	}
-	r.untyped = true
 	note := "the value types in .rig/aqt-rig.ts fell back to text"
 	switch {
 	case r.Unchecked == "":
