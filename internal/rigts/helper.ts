@@ -78,7 +78,7 @@ export interface Step<O extends OS> {
   readonly run: Command<ShellOf<O>>;
   /** Removes what `run` installed, once the step is no longer declared for the machine. It runs only when aqt-rig ran `run` here. */
   readonly undo?: Inline<ShellOf<O>>;
-  /** Keep the last successful install's undo on failure. Only a successful undo confirms removal. */
+  /** Keep the last successful install's undo and environment until another install succeeds. Only a successful undo confirms removal. */
   readonly strictUndo?: boolean;
 }
 
