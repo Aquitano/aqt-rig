@@ -168,6 +168,23 @@ func TestOutputRetriesKeepTheirSequenceAndOnlyThePendingTail(t *testing.T) {
 	}
 }
 
+func TestFailedPowerProbeKeepsAnExistingBatteryReservation(t *testing.T) {
+	var s sample
+	s.updatePower(nil, nil)
+	if s.Battery != nil {
+		t.Fatal("reported a battery on a machine without a reading")
+	}
+	s.updatePower(powerLabel(true, 57))
+	s.updatePower(nil, nil)
+	if s.Battery == nil || !*s.Battery || s.Power != nil {
+		t.Fatal("a failed probe must keep the reservation and clear the stale percentage")
+	}
+	s.updatePower(powerLabel(false, 58))
+	if s.Battery == nil || *s.Battery {
+		t.Fatal("a confirmed AC reading did not release the reservation")
+	}
+}
+
 func TestBatteryReservationRefreshesPowerBetweenSensorScans(t *testing.T) {
 	w := worker{cfg: settings{Volume: t.TempDir()}, scanAt: time.Now().Add(time.Minute)}
 	w.metrics.nextIO, w.metrics.nextSensors = w.scanAt, w.scanAt
