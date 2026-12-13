@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -233,7 +234,7 @@ func writeFile(t *testing.T, path, data string) {
 	}
 }
 
-func gitRepo(t *testing.T) (string, string) {
+func gitRepo(t *testing.T, files int) (string, string) {
 	t.Helper()
 	repo := t.TempDir()
 	run := func(args ...string) string {
@@ -245,6 +246,10 @@ func gitRepo(t *testing.T) (string, string) {
 		return out
 	}
 	run("init", "-q")
+	for i := range files {
+		writeFile(t, filepath.Join(repo, fmt.Sprintf("file-%d.txt", i)), "content\n")
+	}
+	run("add", "-A")
 	run("-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base")
 	return repo, run("rev-parse", "HEAD")
 }
@@ -300,7 +305,7 @@ func skipWhereAWorkerNeverDrains(t *testing.T) {
 func TestAReplacedWorkerFinishesItsJobClaimsNothingAndExits(t *testing.T) {
 	skipWhereAWorkerNeverDrains(t)
 	t.Parallel()
-	repo, head := gitRepo(t)
+	repo, head := gitRepo(t, 0)
 	var mu sync.Mutex
 	claims := 0
 	finishing, drained, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -363,4 +368,90 @@ func TestAnIdleReplacedWorkerExitsAtItsNextPass(t *testing.T) {
 	waitFor(t, beat, "the worker sent no heartbeat")
 	writeFile(t, binary, "second build")
 	waitForRun(t, done)
+}
+
+func TestAJobHandedOutTwiceStartsOnce(t *testing.T) {
+	var finished atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch path.Base(r.URL.Path) {
+		case "claim":
+			_, _ = io.WriteString(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"test","commit":"`+strings.Repeat("a", 40)+`"}`)
+		case "output":
+			_, _ = io.WriteString(rw, `{"cancel":false}`)
+		case "finish":
+			finished.Add(1)
+			rw.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 2)}
+	if err := w.claim(t.Context(), false); err == nil || !strings.Contains(err.Error(), "already started") {
+		t.Fatalf("second assignment of a running job: %v", err)
+	}
+	w.completed(<-w.done)
+	if err := w.claim(t.Context(), false); err == nil || !strings.Contains(err.Error(), "already started") {
+		t.Fatalf("second assignment of a finished job: %v", err)
+	}
+	server.Close()
+	if n := finished.Load(); n != 1 {
+		t.Fatalf("the hub got %d finish requests, want 1", n)
+	}
+}
+
+func TestAJobWhoseLastOutputIsLostStillFinishes(t *testing.T) {
+	var result completion
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch path.Base(r.URL.Path) {
+		case "output":
+			rw.WriteHeader(http.StatusBadRequest)
+		case "finish":
+			if err := json.NewDecoder(r.Body).Decode(&result); err != nil {
+				t.Error(err)
+			}
+			rw.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	job := &assignment{ID: "00000000-0000-4000-8000-000000000001", Project: "demo", Task: "test"}
+	if err := (client{url: server.URL}).perform(t.Context(), settings{}, job); err != nil {
+		t.Fatal(err)
+	}
+	if result.State != failed || result.Error == nil || !strings.HasPrefix(*result.Error, "Output is incomplete") {
+		t.Fatalf("finished with %+v", result)
+	}
+}
+
+func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T) {
+	repo, head := gitRepo(t, 2000)
+	scratch := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, scratch)
+	}
+	cfg := settings{Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: []string{"git", "--version"}}}}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan completion, 1)
+	go func() {
+		result <- execute(ctx, cfg, &assignment{Project: "demo", Task: "test", Commit: head}, &output{})
+	}()
+	for {
+		if checkout, err := filepath.Glob(filepath.Join(scratch, "*", "work", ".git")); err != nil || len(checkout) != 0 {
+			break
+		}
+		select {
+		case got := <-result:
+			t.Fatalf("job ended before its worktree appeared: %+v", got)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	cancel()
+	if got := <-result; got.State != cancelled {
+		t.Fatalf("job ended with %+v", got)
+	}
+	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
+		t.Fatalf("scratch folder left behind: %v %v", entries, err)
+	}
+	if list, err := git(t.Context(), repo, "worktree", "list", "--porcelain", "-z"); err != nil || strings.Count(list, "worktree ") != 1 {
+		t.Fatalf("worktrees after the cancelled job: %q %v", list, err)
+	}
 }
