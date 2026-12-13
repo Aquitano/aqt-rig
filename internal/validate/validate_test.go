@@ -227,6 +227,42 @@ func TestAnInputThatGitIgnoresIsAProblemThatNamesTheRule(t *testing.T) {
 	}
 }
 
+// tsc finds "aqt-rig" through the paths of tsconfig.json, but Node, which runs an extension, does
+// not, so an extension that imports or re-exports it fails on every run. Node erases an import of
+// types alone before it resolves anything, and never loads a declaration file.
+func TestAnExtensionThatImportsTheBareHelperNameIsAProblem(t *testing.T) {
+	repo := t.TempDir()
+	for name, text := range map[string]string{
+		"rig.yaml":                          "",
+		"extensions/changelog/index.ts":     "import type { Status } from \"aqt-rig\";\nimport { readEvent } from \"aqt-rig\";\n",
+		"extensions/changelog/lib/fmt.ts":   "export * from \"aqt-rig\";\n",
+		"extensions/changelog/augment.d.ts": "import \"aqt-rig\";\n",
+		"extensions/notify/index.ts":        "import { readEvent } from \"../../.rig/aqt-rig.ts\";\n",
+		"extensions/notify/README.md":       "import { readEvent } from \"aqt-rig\";\n",
+		"modules/aqt-rig-is-fine-here.ts":   "import { env } from \"aqt-rig\";\n",
+	} {
+		path := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base"}},
+	})
+	const fails = `imports "aqt-rig", which tsc finds through the paths of tsconfig.json and Node does not, so the extension fails on every run; import `
+	want := []validate.Problem{
+		{File: "extensions/changelog/index.ts", Line: 2, Message: fails + `"../../.rig/aqt-rig.ts" instead`},
+		{File: "extensions/changelog/lib/fmt.ts", Line: 1, Message: fails + `"../../../.rig/aqt-rig.ts" instead`},
+	}
+	if got := validateWithoutVarlock(t, repo); !reflect.DeepEqual(got, want) {
+		t.Errorf("problems = %+v, want %+v", got, want)
+	}
+}
+
 // committedRepo writes files and a rig.ts with profiles into a new git repo, commits them all and
 // then writes after, which stay untracked.
 func committedRepo(t *testing.T, files map[string]string, profiles map[string]rigtest.Profile, after ...string) string {

@@ -61,6 +61,11 @@ func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error
 	}
 	rig, rigErr := config.LoadRig(tools.Repo)
 	list = append(list, rigts.CheckModules(tools.Repo, rig.Pin).InRepo(tools.Repo)...)
+	extensions, err := rigts.CheckExtensions(tools.Repo)
+	if err != nil {
+		return Report{}, err
+	}
+	list = append(list, extensions.InRepo(tools.Repo)...)
 	report.add(list)
 	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
 		return Report{}, err
