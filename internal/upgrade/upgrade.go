@@ -20,7 +20,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/state"
-	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
 // Outdated is a tool a manager would upgrade. Pinned tools are held where they are.
@@ -367,20 +366,19 @@ func readBrewOutdated(data []byte) ([]Outdated, error) {
 	return found, nil
 }
 
-// History is the upgrade results in a state store, as status reads them.
+// History is the upgrade results in a state store.
 type History struct {
 	Store state.Store
 }
 
-func (h History) Last() (state.UpgradeResult, bool, error) {
+// Last is the last upgrade run; ok is false when none ran.
+func (h History) Last() (run state.UpgradeResult, ok bool, err error) {
 	st, err := h.Store.Load()
 	if err != nil || st.Upgrade == nil {
 		return state.UpgradeResult{}, false, err
 	}
 	return *st.Upgrade, true, nil
 }
-
-var _ status.Upgrades = History{}
 
 // Due says whether an upgrade is owed: none ran here, or the last one is at least a period old.
 // After a run in which a manager failed, for example offline, the next one is owed a day later.

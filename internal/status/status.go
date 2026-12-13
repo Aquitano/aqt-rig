@@ -270,12 +270,6 @@ type Logs struct {
 	Sync string `json:"sync"`
 }
 
-// Upgrades is what status needs from `aqt-rig upgrade`.
-type Upgrades interface {
-	// Last is the last upgrade run; ok is false when none ran.
-	Last() (run state.UpgradeResult, ok bool, err error)
-}
-
 // UpgradeState is how the last upgrade ended.
 type UpgradeState string
 
@@ -303,8 +297,7 @@ const (
 	TimerUnknown  TimerState = "unknown"
 )
 
-// Env is the machine status describes. Upgrades and Scheduler are nil until something
-// provides them.
+// Env is the machine status describes. Scheduler is nil until something provides it.
 type Env struct {
 	Home    string
 	Repo    string
@@ -321,7 +314,6 @@ type Env struct {
 	Getenv        func(string) string
 	Environ       []string
 	Now           func() time.Time
-	Upgrades      Upgrades
 	Scheduler     Scheduler
 }
 
@@ -367,7 +359,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		},
 		Sync:       SyncOf(st.Sync, rig, env.Repo),
 		Apply:      ApplyOf(st.Apply, env.Repo, env.Home),
-		Upgrade:    collectUpgrade(env.Upgrades),
+		Upgrade:    collectUpgrade(st.Upgrade),
 		Timer:      TimerOf(ctx, env.Scheduler),
 		Report:     collectReport(st.Report),
 		Extensions: collectExtensions(st.Extensions, env.ExtensionsOff),
@@ -661,18 +653,11 @@ func collectSkills(env Env) Skills {
 	return s
 }
 
-func collectUpgrade(upgrades Upgrades) Upgrade {
-	if upgrades == nil {
+func collectUpgrade(last *state.UpgradeResult) Upgrade {
+	if last == nil {
 		return Upgrade{State: UpgradeNever}
 	}
-	run, ok, err := upgrades.Last()
-	switch {
-	case err != nil:
-		return Upgrade{State: UpgradeNever, Error: err.Error()}
-	case !ok:
-		return Upgrade{State: UpgradeNever}
-	}
-	return UpgradeOf(run)
+	return UpgradeOf(*last)
 }
 
 // UpgradeOf is the upgrade part of the status for run.
