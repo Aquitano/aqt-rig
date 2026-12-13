@@ -13,7 +13,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/names"
-	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -83,7 +82,7 @@ func (r *run) generated(file generated.File) (failed bool) {
 			text += "; " + would(r.opts.DryRun, "would replace", "replaced") + " the link to " + o.Found.Target
 		}
 		if o.Moved != "" {
-			text += "; the folder in the way moved to " + skills.Display(o.Moved, r.env.Home)
+			text += "; the folder in the way moved to " + links.Display(o.Moved, r.env.Home)
 		}
 		if o.Restore != "" {
 			text += "; " + r.restored(o.Restore, false, o.Restored, o.CopyGone)

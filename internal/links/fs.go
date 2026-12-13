@@ -402,7 +402,7 @@ func OnTheWay(path, from string) error {
 	}
 	for dir := filepath.Dir(path); !SamePath(dir, from) && filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
 		if info, err := os.Lstat(dir); err == nil && IsLink(info) {
-			return &LinkOnTheWayError{Folder: display(dir, from)}
+			return &LinkOnTheWayError{Folder: Display(dir, from)}
 		}
 	}
 	return nil

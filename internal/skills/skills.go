@@ -85,19 +85,11 @@ func (p Plan) Wants(home string) []links.Want {
 		for _, skill := range agent.Skills {
 			if skill.Status == Link {
 				backup := filepath.Join(agent.Dir+".pre-aqt-rig", skill.Name)
-				wants = append(wants, links.Want{Target: Display(skill.Path, home), Path: skill.Path, Source: path.Join(p.Source, skill.Name), Backup: backup, From: agent.Dir})
+				wants = append(wants, links.Want{Target: links.Display(skill.Path, home), Path: skill.Path, Source: path.Join(p.Source, skill.Name), Backup: backup, From: agent.Dir})
 			}
 		}
 	}
 	return wants
-}
-
-// Display is a path as people read it: ~/.claude/skills/alpha.
-func Display(p, home string) string {
-	if rel, err := filepath.Rel(home, p); err == nil && filepath.IsLocal(rel) {
-		return "~/" + filepath.ToSlash(rel)
-	}
-	return p
 }
 
 // MakePlan decides, for each agent and each skill, whether it is linked and why not. It changes

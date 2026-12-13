@@ -472,7 +472,7 @@ func ApplyOf(last *state.ApplyResult, repo, home string) Apply {
 		for i, change := range a.Changes.Skills {
 			// An apply saved before schema_version 7 named the agent, such as claude, where the folder now stands.
 			if change.Agent != "" && !strings.HasPrefix(change.Agent, "~/") && change.Path != "" {
-				a.Changes.Skills[i].Agent = skills.Display(filepath.Dir(change.Path), home)
+				a.Changes.Skills[i].Agent = links.Display(filepath.Dir(change.Path), home)
 			}
 		}
 	}
