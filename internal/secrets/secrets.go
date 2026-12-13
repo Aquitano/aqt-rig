@@ -18,8 +18,8 @@ import (
 )
 
 // serviceTokens are the names a 1Password service-account token goes by: 1Password's own and the
-// one Varlock's docs use. Such a token never reaches rig.ts or a --version probe, even when the
-// schema does not mark it @internal.
+// one Varlock's docs use. Such a token never reaches rig.ts or a --version probe of this package,
+// even when the schema does not mark it @internal.
 var serviceTokens = []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"}
 
 func isServiceToken(name string) bool {
