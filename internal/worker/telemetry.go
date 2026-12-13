@@ -96,7 +96,7 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 	}
 	if sensorsDue := now.After(c.nextSensors); sensorsDue || checkPower {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		c.Battery, c.Power = power(probe, c.run)
+		c.updatePower(power(probe, c.run))
 		if sensorsDue {
 			c.readSensors(probe)
 			c.nextSensors = now.Add(30 * time.Second)
@@ -151,6 +151,15 @@ func reading(text string) *float64 {
 		return new(float64(n))
 	}
 	return nil
+}
+
+func (s *sample) updatePower(battery *bool, label *string) {
+	s.Power = label
+	// A failed probe cannot confirm that a laptop is back on AC.
+	if battery == nil && s.Battery != nil && *s.Battery {
+		return
+	}
+	s.Battery = battery
 }
 
 func powerLabel(battery bool, percent int) (*bool, *string) {
