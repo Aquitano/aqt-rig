@@ -325,7 +325,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	}
 
 	env := m.env("main")
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	report, err := apply.Run(context.Background(), env, apply.Options{})
 	if err != nil || len(report.Failed) > 0 {
@@ -435,10 +435,11 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := m.env("main")
-	env.Prompter = refuse{t}
+	asked := &transcript{}
+	env.Prompter = asked
 	report, err := apply.Run(context.Background(), env, apply.Options{Unattended: true})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(asked.asked) > 0 {
+		t.Fatalf("%v, asked %q", err, asked.asked)
 	}
 	if !slices.Contains(report.Waiting, "~/.gitconfig") {
 		t.Errorf("a file waiting for a value does not wait: %v", report.Waiting)
@@ -470,7 +471,7 @@ func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 		}
 	}
 	env := m.env("main")
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
@@ -492,18 +493,6 @@ func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 	if !m.printed("~/.tool.conf: a real file was in the way, replaced with a link; it moved to ~/.tool.conf.pre-aqt-rig-2") || !m.printed("~/.claude/skills: 1 in the way moved to ~/.claude/skills.pre-aqt-rig") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
-}
-
-// confirmer answers every question with yes and keeps them.
-type confirmer struct{ asked []string }
-
-func (c *confirmer) ReadLine(context.Context, string) (string, error) { return "", io.EOF }
-
-func (c *confirmer) ReadSecret(context.Context, string) (string, error) { return "", io.EOF }
-
-func (c *confirmer) Confirm(_ context.Context, question string) (bool, error) {
-	c.asked = append(c.asked, question)
-	return true, nil
 }
 
 func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing.T) {
@@ -557,7 +546,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	}
 
 	env := m.env("main")
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
@@ -792,38 +781,6 @@ func TestMissingValuesWithoutATerminalMakeOnlyThatFileWaitAndFailNothing(t *test
 	}
 }
 
-// refuse fails the test when anything asks a question.
-type refuse struct{ t *testing.T }
-
-func (r refuse) ReadLine(context.Context, string) (string, error) {
-	r.t.Error("an unattended run asked a question")
-	return "", io.EOF
-}
-
-func (r refuse) ReadSecret(ctx context.Context, p string) (string, error) { return r.ReadLine(ctx, p) }
-
-func (r refuse) Confirm(ctx context.Context, p string) (bool, error) {
-	_, err := r.ReadLine(ctx, p)
-	return true, err
-}
-
-type prompter struct{ answers []string }
-
-func (p *prompter) ReadLine(context.Context, string) (string, error) {
-	if len(p.answers) == 0 {
-		return "", io.EOF
-	}
-	answer := p.answers[0]
-	p.answers = p.answers[1:]
-	return answer, nil
-}
-
-func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error) {
-	return p.ReadLine(ctx, prompt)
-}
-
-func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
-
 func TestOverwriteNeedsAGeneratedFile(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -940,7 +897,7 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 				t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
 			}
 			env := m.env("main")
-			env.Prompter = &confirmer{}
+			env.Prompter = &transcript{}
 			if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 				t.Fatal(err)
 			}
@@ -975,9 +932,10 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes := m.env("main")
-	yes.Prompter = &confirmer{}
+	yes.Prompter = &transcript{}
 	unattended := m.env("main")
-	unattended.Prompter = refuse{t}
+	asked := &transcript{}
+	unattended.Prompter = asked
 	for _, run := range []struct {
 		name string
 		env  apply.Env
@@ -1001,6 +959,9 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		if _, isLink := links.Target(target); !isLink || m.read(".gitconfig") != "[user]\n  name = old\n" {
 			t.Errorf("%s: the link was replaced", run.name)
 		}
+	}
+	if len(asked.asked) > 0 {
+		t.Errorf("the unattended run asked %q", asked.asked)
 	}
 	s, err := status.Collect(context.Background(), status.Env{Home: m.home, Repo: m.repo, OS: m.os, Profile: "main", Getenv: unattended.Getenv, Now: time.Now})
 	if err != nil {

@@ -61,7 +61,7 @@ func TestMissingValuesAreAskedAtATerminal(t *testing.T) {
 	m.write(values.Local, "")
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n"))
 	env := m.env("main")
-	env.Prompter = &prompter{answers: []string{"asked@example.test", "fake-token"}}
+	env.Prompter = &transcript{answers: []string{"asked@example.test", "fake-token"}}
 	report, err := apply.Run(context.Background(), env, apply.Options{})
 	if err != nil || len(report.Failed) > 0 {
 		t.Fatalf("%v %v %v", err, report.Failed, m.lines)
@@ -87,7 +87,7 @@ func TestNoValueIsAskedWhileGitWouldCommitTheAnswer(t *testing.T) {
 	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n"))
 	m.commitAll()
 	env := m.env("main")
-	env.Prompter = &prompter{answers: []string{"asked@example.test", "fake-token"}}
+	env.Prompter = &transcript{answers: []string{"asked@example.test", "fake-token"}}
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +105,11 @@ func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
 	m.write(values.Local, "")
 	m.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"ssh\n"}, When: &rigtest.Cond{Env: "GIT_SIGNING_FORMAT", Is: "ssh"}})
 	env := m.env("main")
-	env.Prompter = &prompter{}
+	asked := &transcript{}
+	env.Prompter = asked
 	report, err := apply.Run(context.Background(), env, apply.Options{})
-	if err != nil || len(report.Failed) > 0 || len(report.Waiting) > 0 || m.printed("this machine needs") {
-		t.Errorf("%v, failed %v, waiting %v\n%s", err, report.Failed, report.Waiting, strings.Join(m.lines, "\n"))
+	if err != nil || len(report.Failed) > 0 || len(report.Waiting) > 0 || len(asked.asked) > 0 || m.printed("this machine needs") {
+		t.Errorf("%v, failed %v, waiting %v, asked %q\n%s", err, report.Failed, report.Waiting, asked.asked, strings.Join(m.lines, "\n"))
 	}
 	if _, err := os.Lstat(filepath.Join(m.home, ".gitconfig")); err == nil {
 		t.Error("the file under a condition that does not hold was written")

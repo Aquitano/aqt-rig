@@ -28,10 +28,10 @@ func (m *machine) writeHome(path, text string) {
 	}
 }
 
-func (m *machine) applyAtTerminal(profile string) *confirmer {
+func (m *machine) applyAtTerminal(profile string) *transcript {
 	m.t.Helper()
 	env := m.env(profile)
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		m.t.Fatal(err)
@@ -299,7 +299,7 @@ func TestARunCutOffWhileALinkReplacesARealFileConverges(t *testing.T) {
 			m := newMachine(t)
 			m.writeHome(".tool.conf", "mine\n")
 			env := m.env("main")
-			env.Prompter = &confirmer{}
+			env.Prompter = &transcript{}
 			apply.CutAt(t, point)
 			func() {
 				defer func() {
@@ -745,7 +745,7 @@ func TestTheQuestionNamesOnlyWhatAYesDecides(t *testing.T) {
 		t.Skip(err)
 	}
 	env := m.env("main")
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	if _, err := apply.Run(context.Background(), env, apply.Options{Overwrite: []string{"~/notes.txt"}}); err != nil {
 		t.Fatal(err)

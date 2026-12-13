@@ -378,7 +378,7 @@ func TestAStepsRecordIsSavedBeforeTheRunEnds(t *testing.T) {
 	m.setSteps("common", tool)
 	m.writeHome(".tool.conf", "mine\n")
 	env := m.env("main")
-	env.Prompter = &confirmer{}
+	env.Prompter = &transcript{}
 	apply.CutAt(t, engine.Claimed)
 	func() {
 		defer func() {
@@ -445,7 +445,7 @@ func TestARenameIsSavedBeforeTheRunGoesOn(t *testing.T) {
 	hashed.Name = "tool2"
 	m.setSteps("common", hashed)
 	env := m.env("main")
-	env.Prompter = &confirmer{}
+	env.Prompter = &transcript{}
 	apply.CutAt(t, engine.Claimed)
 	func() {
 		defer func() {
