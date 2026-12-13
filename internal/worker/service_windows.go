@@ -11,6 +11,11 @@ import (
 	"github.com/gofrs/flock"
 )
 
+func (s Service) registered(ctx context.Context) (bool, error) {
+	name, err := s.task(ctx, "registered", "")
+	return name != "", err
+}
+
 func (s Service) manage(ctx context.Context, action string) error {
 	arguments := `--headless "` + s.Binary + `" --config "` + s.File + `" service run`
 	if action == "status" {
@@ -91,6 +96,10 @@ $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue -ErrorVariable lookup
 if ($lookup -and $lookup[0].CategoryInfo.Category -ne 'ObjectNotFound') { throw $lookup[0] }
 if ($task -and $task.Description -ne $owner) { throw "Another installation owns task $name" }
+if ($op -eq 'registered') {
+  if ($task) { $task.TaskName }
+  exit 0
+}
 if ($op -eq 'status') {
   if (!$task -or $task.State -ne 'Running' -or $task.Actions.Execute -ne $conhost -or $task.Actions.Arguments -cne $arguments) { exit 1 }
   exit 0

@@ -74,6 +74,10 @@ func (s Service) Manage(ctx context.Context, action string) error {
 			return err
 		}
 	case "uninstall":
+		// A foreground worker shares these locks even when there is no service.
+		if registered, err := s.registered(ctx); err != nil || !registered {
+			return err
+		}
 	default:
 		return errors.New("use service install, status or uninstall")
 	}

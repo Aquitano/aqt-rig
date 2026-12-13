@@ -60,6 +60,15 @@ func (s Service) plist() string {
 `, s.owner(), s.name(), args.String())
 }
 
+func (s Service) registered(context.Context) (bool, error) {
+	path, _ := s.unit()
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s Service) manage(ctx context.Context, action string) error {
 	path, want := s.unit()
 	data, err := os.ReadFile(path)

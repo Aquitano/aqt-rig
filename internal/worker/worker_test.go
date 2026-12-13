@@ -119,6 +119,26 @@ func TestClaimRetriesAreIdempotentAndRespectDraining(t *testing.T) {
 	}
 }
 
+func TestUninstallSkipsForegroundWorkerWhenServiceIsAbsent(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, "worker.json")
+	s := Service{File: file, Home: home, Managed: true}
+	s.Run = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+	for _, suffix := range []string{".lock", ".busy", ".drain"} {
+		held := flock.New(file + suffix)
+		if err := held.Lock(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = held.Unlock() }()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := s.Manage(ctx, "uninstall")
+		cancel()
+		if err != nil {
+			t.Errorf("foreground worker holding %s: %v", suffix, err)
+		}
+	}
+}
+
 func TestServiceUsesTheCurrentBinaryAndWaitsForWork(t *testing.T) {
 	home := t.TempDir()
 	file := filepath.Join(home, "worker.json")
@@ -138,6 +158,9 @@ func TestServiceUsesTheCurrentBinaryAndWaitsForWork(t *testing.T) {
 	s.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		call := fmt.Sprintf("%s %s", name, strings.Join(args, " "))
 		calls = append(calls, call)
+		if strings.Contains(call, "$op='registered'") {
+			return []byte(s.name()), nil
+		}
 		if slices.Contains(args, "restart") || slices.Contains(args, "bootstrap") || strings.Contains(call, "$op='install'") {
 			return nil, start()
 		}
@@ -172,11 +195,15 @@ func TestServiceUsesTheCurrentBinaryAndWaitsForWork(t *testing.T) {
 	if err := s.Manage(t.Context(), "status"); err == nil {
 		t.Fatal("accepted a stale version file after the worker exited")
 	}
+	calls = nil
 	if err := s.Manage(t.Context(), "uninstall"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(calls, func(call string) bool { return strings.Contains(call, s.name()) }) {
-		t.Fatalf("no scheduler calls for this service: %v", calls)
+	if !slices.ContainsFunc(calls, func(call string) bool {
+		remove := strings.Contains(call, " disable ") || strings.Contains(call, " bootout ") || strings.Contains(call, "$op='uninstall'")
+		return remove && strings.Contains(call, s.name())
+	}) {
+		t.Fatalf("did not unregister this service: %v", calls)
 	}
 }
 
