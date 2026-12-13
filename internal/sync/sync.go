@@ -263,45 +263,38 @@ func (r *run) commit() error {
 		return nil
 	}
 	for _, skill := range pending.Ready {
-		if r.opts.DryRun {
-			r.planned = append(r.planned, skill.Folder+"/")
-			r.result.Committed = append(r.result.Committed, state.Commit{Skill: skill.Name})
-			r.print(apply.OK, "commit", skill.Name+": would be committed")
-			continue
-		}
-		// Commit runs on after an interrupt, so the interrupt is checked before each skill.
-		if err := r.ctx.Err(); err != nil {
+		if err := r.commitPath("skills", skill.Name, skill.Folder, skill.Folder+"/", state.Commit{Skill: skill.Name}); err != nil {
 			return err
 		}
-		hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(skills): sync %s from %s", skill.Name, r.env.Machine), skill.Folder)
-		if err != nil {
-			return err
-		}
-		r.result.Committed = append(r.result.Committed, state.Commit{Skill: skill.Name, Hash: hash})
-		r.print(apply.OK, "commit", skill.Name+": committed")
 	}
-	return r.commitFiles(pending.Files)
+	for _, mark := range pending.Files {
+		if err := r.commitPath("files", mark.Path, mark.Path, mark.Path, state.Commit{File: mark.Path}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// commitFiles commits each marked file that is ready, one commit per file or folder.
-func (r *run) commitFiles(marks []config.Mark) error {
-	for _, mark := range marks {
-		if r.opts.DryRun {
-			r.planned = append(r.planned, mark.Path)
-			r.result.Committed = append(r.result.Committed, state.Commit{File: mark.Path})
-			r.print(apply.OK, "commit", mark.Path+": would be committed")
-			continue
-		}
-		if err := r.ctx.Err(); err != nil {
-			return err
-		}
-		hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(files): sync %s from %s", mark.Path, r.env.Machine), mark.Path)
-		if err != nil {
-			return err
-		}
-		r.result.Committed = append(r.result.Committed, state.Commit{File: mark.Path, Hash: hash})
-		r.print(apply.OK, "commit", mark.Path+": committed")
+// commitPath commits path, which holds the skill or file name, in a commit of its own of type
+// chore(kind). A dry run counts planned in its place. done is the commit without its hash.
+func (r *run) commitPath(kind, name, path, planned string, done state.Commit) error {
+	if r.opts.DryRun {
+		r.planned = append(r.planned, planned)
+		r.result.Committed = append(r.result.Committed, done)
+		r.print(apply.OK, "commit", name+": would be committed")
+		return nil
 	}
+	// Commit runs on after an interrupt, so the interrupt is checked before each commit.
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	hash, err := r.repo.Commit(r.ctx, fmt.Sprintf("chore(%s): sync %s from %s", kind, name, r.env.Machine), path)
+	if err != nil {
+		return err
+	}
+	done.Hash = hash
+	r.result.Committed = append(r.result.Committed, done)
+	r.print(apply.OK, "commit", name+": committed")
 	return nil
 }
 
