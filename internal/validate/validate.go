@@ -75,7 +75,9 @@ func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error
 
 // checkIgnored adds each file at or under an input of a plan that is on disk, not in HEAD, and
 // ignored by git, with the rule that ignores it. An unattended run holds back while such a file
-// is there, and no commit takes it to another machine.
+// is there, and no commit takes it to another machine. It adds each file of this machine's values,
+// .env.local and any profile's .env.<profile>.local, that git does not ignore, as
+// values.FindUnguarded finds them, with one git for every profile.
 func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string]config.Plan) error {
 	if !git.InWorkTree(ctx, repo) {
 		return nil
@@ -100,19 +102,19 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		message := fmt.Sprintf("ignored by %s and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed", d.IgnoredBy)
 		list = append(list, &config.Error{Path: d.File, Message: message})
 	}
-	profiles := slices.Sorted(maps.Keys(plans))
-	if len(profiles) == 0 {
-		// The profile "" checks .env.local alone, which needs no profile.
-		profiles = []string{""}
+	files := []string{values.Local}
+	for _, profile := range slices.Sorted(maps.Keys(plans)) {
+		if profile != "" {
+			_, local := secrets.ProfileFiles(profile)
+			files = append(files, local)
+		}
 	}
-	for _, profile := range profiles {
-		unguarded, err := values.FindUnguarded(ctx, repo, profile)
-		if err != nil {
-			return err
-		}
-		for _, u := range unguarded {
-			list = append(list, &config.Error{Path: u.File, Message: u.Problem()})
-		}
+	unguarded, err := git.Repo{Dir: repo}.Unignored(ctx, files)
+	if err != nil {
+		return fmt.Errorf("ask git which values files it ignores: %w", err)
+	}
+	for _, u := range unguarded {
+		list = append(list, &config.Error{Path: u.Path, Message: values.Unguarded{File: u.Path, Tracked: u.Tracked}.Problem()})
 	}
 	r.add(list)
 	return nil
