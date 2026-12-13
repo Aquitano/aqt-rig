@@ -103,15 +103,19 @@ func waits(repo, path string, changes []git.Change, quiet time.Duration, now tim
 // nothing to date, but it changes the folder that held it, so a deleted path is dated by the
 // nearest folder above it that still exists.
 func lastChange(path string) (newest time.Time, nested bool, err error) {
-	err = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Name() == ".git" {
+	err = filepath.WalkDir(path, func(name string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == ".git" {
 			nested = true
 			return fs.SkipAll
 		}
-		info, err := d.Info()
+		var info fs.FileInfo
+		if err == nil {
+			info, err = d.Info()
+		}
+		if errors.Is(err, fs.ErrNotExist) && name != path {
+			// It went while the walk ran, and what is left may still hold a .git.
+			return nil
+		}
 		if err != nil {
 			return err
 		}
