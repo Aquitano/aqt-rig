@@ -449,7 +449,7 @@ func (r *run) readValues() error {
 	for _, problem := range loaded.Problems {
 		r.print(Warn, "values", problem)
 	}
-	r.values, r.known = loaded, loaded.Known()
+	r.values, r.known = loaded, loaded.Known
 	return nil
 }
 

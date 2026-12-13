@@ -586,7 +586,7 @@ func collectFiles(ctx context.Context, env Env, store state.Store, st state.Stat
 		return Files{Error: err.Error()}
 	}
 	genEnv := generated.Env{
-		Repo: env.Repo, Home: env.Home, Store: store, Profile: plan.Profile, Recorded: st.LinkPaths(), Known: machine.Known(),
+		Repo: env.Repo, Home: env.Home, Store: store, Profile: plan.Profile, Recorded: st.LinkPaths(), Known: machine.Known,
 	}
 	declared := generated.Files(plan)
 	released, err := generated.Released(genEnv, declared)

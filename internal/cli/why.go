@@ -87,7 +87,7 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				known = machine.Known()
+				known = machine.Known
 			}
 			report := whyReport{Path: path, Profile: plan.Profile, Declared: make([]whyCall, len(declared))}
 			files := generated.Files(config.Plan{Calls: declared})

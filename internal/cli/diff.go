@@ -67,7 +67,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			p := g.printer(sys)
 			printValueWarnings(cmd.Context(), p, m.repo, plan.Profile, machine.Problems)
 			env := generated.Env{
-				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: before.LinkPaths(), Known: machine.Known(),
+				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: before.LinkPaths(), Known: machine.Known,
 			}
 			if len(args) == 0 {
 				released, err := generated.Released(env, files)
