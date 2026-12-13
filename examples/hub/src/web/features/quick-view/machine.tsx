@@ -1,14 +1,62 @@
 import { useId, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Palette } from "lucide-react";
-import type { BadgeChoice } from "../../../contract";
-import { age, capacity, chosenBadge, defaultBadge, osName, status, type Device } from "../../../domain/fleet";
+import type { BadgeChoice, Host } from "../../../contract";
+import {
+  age,
+  capacity,
+  chosenBadge,
+  defaultBadge,
+  offline,
+  osName,
+  reported,
+  reportState,
+  reportTone,
+  status,
+  type Device,
+} from "../../../domain/fleet";
 import { message, useHub } from "../../hub";
+import { ago, GuideLink, reportLine } from "../shared";
 import { Traffic } from "../../ui/chart";
 import { BadgeChooser, Detail, Glyph } from "../../ui";
 
+/** The heartbeat and the rig reports arrive separately, so a worker can be online while its reports are refused. */
+function Delivery({ host, offline, now }: { host: Host; offline: boolean; now: number }) {
+  const since = (at: number) => ago(now, at);
+  const report = reportState(host, now);
+  return (
+    <>
+      <Detail name="Worker">
+        {!host.seen ? (
+          <span className="muted">No heartbeat yet</span>
+        ) : offline ? (
+          <span className="amber">Offline · last heartbeat {since(host.seen)}</span>
+        ) : (
+          `Online · heartbeat ${since(host.seen)}`
+        )}
+      </Detail>
+      <Detail name="Rig report">
+        <span className={reportTone[report.kind]}>
+          {reportLine(report, now)}
+          {report.kind === "rejected" && ` · last accepted ${report.accepted === null ? "never" : since(report.accepted)}`}
+        </span>
+      </Detail>
+      {report.kind === "none" && (
+        <details>
+          <summary>Expecting a report?</summary>
+          <p>
+            The worker sends telemetry on its own. Rig reports after each normal sync or apply once it has the report
+            URL and the worker token. Status and dry runs send nothing. Check the output of the last sync or apply on{" "}
+            {host.id}.
+          </p>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function Machine({ m }: { m: Device }) {
-  const { findings, workload, reserve, setBadge } = useHub();
+  const { findings, workload, reserve, setBadge, now } = useHub();
   const [choosing, setChoosing] = useState(false);
   const chooser = useId();
   const chosen = chosenBadge(m);
@@ -16,6 +64,7 @@ export function Machine({ m }: { m: Device }) {
   const reserving = useMutation({ mutationFn: () => reserve(m) });
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const s = status(m.host);
+  const full = reported(m);
   const manual = m.host?.reserved ?? m.reserved;
   const notes = s
     ? [
@@ -61,35 +110,49 @@ export function Machine({ m }: { m: Device }) {
           <div key={i}>
             <h3 className="amber">{f.issue}</h3>
             <p>{f.cause}</p>
+            {f.guide && <GuideLink href={f.guide} />}
             {f.check && <pre>{f.check}</pre>}
           </div>
         ))}
-      <Detail name="Profile">
-        {m.profile} · {osName[m.os]} {m.arch}
-      </Detail>
-      <Detail name="Rig version">
-        {m.version}
-        {s?.machine.aqt_rig_pin && ` · ${s.machine.aqt_rig_pin_verdict} ${s.machine.aqt_rig_pin}`}
-      </Detail>
+      {m.host && <Delivery host={m.host} offline={offline(m)} now={now} />}
+      {full && (
+        <Detail name="Profile">
+          {m.profile} · {osName[m.os]} {m.arch}
+        </Detail>
+      )}
+      {(full || m.host?.report) && (
+        <Detail name="Rig version">
+          {m.version}
+          {s?.machine.aqt_rig_pin && ` · ${s.machine.aqt_rig_pin_verdict} ${s.machine.aqt_rig_pin}`}
+        </Detail>
+      )}
       {s && (
         <Detail name="Config">
           {s.repo.branch || "Detached"} · {s.repo.unpushed} ahead · {s.repo.behind} behind
         </Detail>
       )}
-      <Detail name="Last sync">
-        {m.sync} · {age(m.syncMinutes * 60)}
-      </Detail>
-      <Detail name="Apply">
-        {s && `${s.apply.state} · `}
-        {m.revision}
-      </Detail>
+      {full && (
+        <>
+          <Detail name="Last sync">
+            {m.sync} · {age(m.syncMinutes * 60)}
+          </Detail>
+          <Detail name="Apply">
+            {s && `${s.apply.state} · `}
+            {m.revision}
+          </Detail>
+        </>
+      )}
       {m.host?.info?.configHead && (
         <Detail name="Config checkout">
           <code>{m.host.info.configHead.slice(0, 10)}</code>
         </Detail>
       )}
-      <Detail name="Timer">{m.timer}</Detail>
-      <Detail name="Last upgrade">{m.upgrade}</Detail>
+      {full && (
+        <>
+          <Detail name="Timer">{m.timer}</Detail>
+          <Detail name="Last upgrade">{m.upgrade}</Detail>
+        </>
+      )}
       {m.total > 0 && (
         <Detail name={m.volume}>
           {capacity(m.free)} free of {capacity(m.total)}
@@ -137,7 +200,7 @@ export function Machine({ m }: { m: Device }) {
             ))}
           </details>
           <details>
-            <summary>Latest rig report</summary>
+            <summary>{m.host.reportRejection ? "Last accepted rig report" : "Latest rig report"}</summary>
             <pre>{JSON.stringify(m.host.report, null, 2)}</pre>
           </details>
         </>

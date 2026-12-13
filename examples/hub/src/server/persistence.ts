@@ -11,6 +11,7 @@ const added = [
   ["jobs", "logSeq", "INTEGER NOT NULL DEFAULT 0"],
   ["jobs", "claimKey", "TEXT"],
   ["machines", "badge", "TEXT"],
+  ["machines", "rejection", "TEXT"],
 ] as const;
 
 const countFinished = (row: "old" | "new", delta: 1 | -1) =>

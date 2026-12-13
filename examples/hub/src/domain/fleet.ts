@@ -1,4 +1,11 @@
-import { minute, staleAfter, type BadgeChoice, type Host, type Status } from "../contract/index.ts";
+import {
+  minute,
+  staleAfter,
+  type BadgeChoice,
+  type Host,
+  type ReportRejection,
+  type Status,
+} from "../contract/index.ts";
 import { autoBadge, badgeOf, colors, sameBadge } from "./identity.ts";
 import { sampleIo, sampleMachines } from "./sample.ts";
 
@@ -26,6 +33,8 @@ export type Finding = {
   cause: string;
   check: string;
   kind: "sync" | "disk" | "upgrade" | "timer" | "agent";
+  rejected?: boolean;
+  guide?: string;
 };
 
 export const total = <T>(list: ReadonlyArray<T>, get: (item: T) => number) =>
@@ -57,6 +66,8 @@ export const lastHour = (now: number) =>
   Array.from({ length: 60 }, (_, i) => (Math.floor(now / minute) - 59 + i) * minute);
 export const status = (host?: Host) => (host?.report && "health" in host.report ? host.report : null);
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
+/** A sample machine carries its own profile, sync and apply values. A live one has them only from a full status. */
+export const reported = (machine: Device) => !machine.host || status(machine.host) !== null;
 export const agentName = (folder: string) => agentByFolder.get(folder.replaceAll("\\", "/")) ?? folder;
 
 export function io(machine: Device, offset = 0, now = Date.now()) {
@@ -139,7 +150,129 @@ export function rebadge(machine: Device, choice: BadgeChoice | null): Device {
 const findingKind = (code: string): Finding["kind"] =>
   code.startsWith("timer") ? "timer" : code.startsWith("upgrade") ? "upgrade" : "sync";
 
-export function issues(machine: Device, now: number) {
+/** Where the rig reports stand, apart from the worker's heartbeat. `accepted` is when the hub last stored one. */
+export type ReportState =
+  | { kind: "none" }
+  | { kind: "rejected"; rejection: ReportRejection; accepted: number | null }
+  | { kind: "failed" | "stale" | "accepted"; accepted: number };
+
+function scheduled(host: Host) {
+  switch (status(host)?.timer.state ?? "unknown") {
+    case "on":
+    case "outdated":
+      return true;
+    case "off":
+      return false;
+    case "unknown":
+      // Older scheduled events may predate a removed timer.
+      return host.history[0]?.source === "scheduled";
+  }
+}
+
+export function reportState(host: Host, now: number): ReportState {
+  const accepted = host.history[0]?.at ?? null;
+  if (host.reportRejection) {
+    return { kind: "rejected", rejection: host.reportRejection, accepted };
+  }
+  if (accepted === null) {
+    return { kind: "none" };
+  }
+  if (host.report && !("health" in host.report)) {
+    return { kind: "failed", accepted };
+  }
+  const overdue = scheduled(host) && now - accepted >= host.interval * 3000;
+  return { kind: overdue ? "stale" : "accepted", accepted };
+}
+
+/** An absent report is quiet because reporting is optional. Only an accepted one is healthy. */
+export const reportTone = {
+  none: "muted",
+  accepted: "",
+  stale: "amber",
+  failed: "amber",
+  rejected: "amber",
+} as const satisfies Record<ReportState["kind"], string>;
+
+const reportRank = { none: 0, accepted: 1, stale: 2, failed: 3, rejected: 4 } satisfies Record<
+  ReportState["kind"],
+  number
+>;
+
+/** The worst report state across the fleet, so one refused machine is not hidden by the others. */
+export const fleetReport = (hosts: ReadonlyArray<Host>, now: number) =>
+  hosts.reduce<ReportState["kind"]>((worst, host) => {
+    const kind = reportState(host, now).kind;
+    return reportRank[kind] > reportRank[worst] ? kind : worst;
+  }, "none");
+
+/** Why the hub refused the latest report and what to do on the machine, or on the hub when the sender is newer. */
+export function rejectionAdvice(
+  rejection: ReportRejection,
+  id: string,
+  expected?: number,
+): Pick<Finding, "issue" | "cause" | "check" | "guide"> {
+  const sender = rejection.version ? `Rig ${rejection.version}` : "Rig";
+  switch (rejection.reason) {
+    case "schema": {
+      const sent = rejection.schema;
+      if (sent === undefined || expected === undefined) {
+        const wants = expected === undefined ? "" : ` Argus expects schema ${expected}.`;
+        return {
+          issue: "Rig report rejected for its schema",
+          cause: `${sender} sent a schema Argus cannot read.${wants}`,
+          check: "aqt-rig --version",
+        };
+      }
+      if (sent === expected) {
+        return {
+          issue: `Earlier Rig report rejected for schema ${sent}`,
+          cause: `Argus now reads schema ${sent} from ${sender}. Check for a fresh report after the next normal sync or apply on ${id}.`,
+          check: "",
+        };
+      }
+      const issue = `Rig report rejected for schema ${sent}`;
+      const mismatch = `${sender} sent schema ${sent}. Argus expects schema ${expected}.`;
+      if (sent > expected) {
+        return { issue, cause: `${mismatch} Update Argus to a build that supports schema ${sent}.`, check: "" };
+      }
+      if (sent === 7 && expected === 8) {
+        return {
+          issue,
+          cause: `${mismatch} Upgrade Rig on ${id} to 0.6.0. The timer stores the binary path. If sync is scheduled, run aqt-rig timer off before upgrading and aqt-rig timer on with the new binary afterward.`,
+          check: "aqt-rig --version",
+          guide: "https://github.com/Aquitano/aqt-rig/blob/v0.6.0/docs/releases/v0.6.0.md#upgrading-from-050",
+        };
+      }
+      // 0.6.0 is the only release known to send schema 8. Other schemas get advice without a version.
+      const release = expected === 8 ? " to 0.6.0" : "";
+      return {
+        issue,
+        cause: `${mismatch} Upgrade Rig on ${id}${release}, then check the next sync.`,
+        check: "aqt-rig --version",
+      };
+    }
+    case "headers":
+      return {
+        issue: "Rig report rejected for its headers",
+        cause: `${sender} sent a report without valid X-Aqt-Rig-Event or X-Aqt-Rig-Source headers. Check that any proxy in front of Argus forwards them.`,
+        check: "",
+      };
+    case "body":
+      return {
+        issue: "Rig report rejected as invalid",
+        cause: `${sender} sent a report Argus cannot read. Run this on ${id} to see the status it sends.`,
+        check: "aqt-rig status --json",
+      };
+    case "identity":
+      return {
+        issue: "Rig report rejected for another machine ID",
+        cause: `${sender} used the ${id} worker token but sent another machine.id. Set machine.id to ${id} on that machine, or give the other machine its own worker token.`,
+        check: "aqt-rig status --json",
+      };
+  }
+}
+
+export function issues(machine: Device, now: number, reportSchema?: number) {
   const host = machine.host;
   if (!host) {
     return [];
@@ -147,6 +280,17 @@ export function issues(machine: Device, now: number) {
   const result: Array<Finding> = [];
   const add = (issue: string, cause: string, kind: Finding["kind"] = "sync", check = "aqt-rig status --json") =>
     result.push({ id: host.id, issue, cause, kind, check });
+  // The rejection is current, while the findings below come from the last report the hub accepted.
+  if (host.reportRejection) {
+    result.push({
+      id: host.id,
+      kind: "sync",
+      rejected: true,
+      ...rejectionAdvice(host.reportRejection, host.id, reportSchema),
+    });
+  } else if (reportState(host, now).kind === "stale") {
+    add("No recent report", "Three sync intervals have passed since the last rig report.");
+  }
   if (host.info?.inventoryError) {
     add("Agent inventory failed", host.info.inventoryError, "agent", "");
   }
@@ -155,9 +299,6 @@ export function issues(machine: Device, now: number) {
   }
   for (const f of status(host)?.health.findings ?? []) {
     add(f.code.replaceAll("-", " "), f.message, findingKind(f.code));
-  }
-  if (host.history[0] && now - host.history[0].at >= host.interval * 3000) {
-    add("No recent report", "Three sync intervals have passed since the last rig report.");
   }
   if (host.seen && offline(machine)) {
     add(

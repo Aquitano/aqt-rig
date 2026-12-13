@@ -1,5 +1,5 @@
 import { Search as Glass } from "lucide-react";
-import { age, type Device } from "../../domain/fleet";
+import { age, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
 import { live, usePreference } from "../hub";
 import { Badge } from "../ui";
@@ -10,6 +10,31 @@ export function useChoice<const T extends string>(key: string, choices: readonly
 }
 
 export const ago = (now: number, at: number) => age((now - at) / 1000);
+
+export function reportLine(report: ReportState, now: number) {
+  switch (report.kind) {
+    case "none":
+      return "None yet";
+    case "rejected":
+      return `Rejected ${ago(now, report.rejection.at)}`;
+    case "failed":
+      return `Collection failed ${ago(now, report.accepted)}`;
+    case "stale":
+      return `Overdue · accepted ${ago(now, report.accepted)}`;
+    case "accepted":
+      return `Accepted ${ago(now, report.accepted)}`;
+  }
+}
+
+export function GuideLink({ href }: { href: string }) {
+  return (
+    <p>
+      <a className="tw:text-blue tw:underline" href={href} target="_blank" rel="noreferrer">
+        Rig 0.6.0 upgrade steps
+      </a>
+    </p>
+  );
+}
 
 /** A worker the hub would hand a new job to right now. */
 export const accepting = (w: Worker) =>

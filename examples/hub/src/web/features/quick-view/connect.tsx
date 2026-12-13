@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ChevronDown, CircleCheck, CircleDashed, Copy, Download } from "lucide-react";
 import type { BadgeChoice, ClientRef, Registration } from "../../../contract";
-import { age } from "../../../domain/fleet";
+import { rejectionAdvice, reportState, reportTone, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
 import { message, requests, useHub } from "../../hub";
+import { ago, GuideLink, reportLine } from "../shared";
 import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
@@ -13,15 +14,15 @@ type Role = (typeof roles)[number];
 function Step({
   title,
   optional = false,
-  done,
+  tone,
   state,
   children,
 }: {
   title: string;
   optional?: boolean;
-  done: boolean;
+  tone: "green" | "amber" | "muted";
   state: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <li className="tw:border-t tw:border-line tw:pt-3">
@@ -30,14 +31,46 @@ function Step({
           {title}
           {optional && <small className="tw:ml-2 tw:font-normal">Optional</small>}
         </h3>
-        <span role="status" className={`inline tw:text-[13px] ${done ? "green" : "muted"}`}>
-          {done ? <CircleCheck size={15} /> : <CircleDashed size={15} />}
+        <span role="status" className={`inline tw:text-[13px] ${tone}`}>
+          {tone === "green" ? <CircleCheck size={15} /> : <CircleDashed size={15} />}
           {state}
         </span>
       </div>
       {children}
     </li>
   );
+}
+
+function ReportWarning({ report, id, schema }: { report: ReportState; id: string; schema?: number }) {
+  switch (report.kind) {
+    case "none":
+    case "accepted":
+      return null;
+    case "stale":
+    case "failed": {
+      const cause =
+        report.kind === "stale"
+          ? `No report for three sync intervals. Check that the timer still runs on ${id}.`
+          : `Rig could not collect its status on ${id}. Run this there to see why.`;
+      return (
+        <>
+          <p>{cause}</p>
+          <pre>aqt-rig status --json</pre>
+        </>
+      );
+    }
+    case "rejected": {
+      const advice = rejectionAdvice(report.rejection, id, schema);
+      return (
+        <>
+          <p className="amber tw:mb-1">{advice.issue}</p>
+          <p>{advice.cause}</p>
+          {advice.guide && <GuideLink href={advice.guide} />}
+          {advice.check && <pre>{advice.check}</pre>}
+        </>
+      );
+    }
+  }
 }
 
 function KeepOrDiscard({ id, stay, discard }: { id: string; stay: () => void; discard: () => void }) {
@@ -86,7 +119,7 @@ function Issued({
   const worker = kind === "worker";
   const config = JSON.stringify({ url: location.origin, tokenFile: `${kind}.token` }, null, 2);
   const host = real?.hosts.find((h) => h.id === id);
-  const report = host?.history[0];
+  const report: ReportState = host ? reportState(host, now) : { kind: "none" };
   const offers = host?.info?.offers.length ?? 0;
 
   useEffect(() => heading.current?.focus(), []);
@@ -154,8 +187,8 @@ function Issued({
         <ol className="tw:m-0 tw:list-none tw:p-0">
           <Step
             title="Start the collector"
-            done={!!host?.seen}
-            state={host?.seen ? `Last heartbeat ${age((now - host.seen) / 1000)}` : "Waiting for first heartbeat"}
+            tone={host?.seen ? "green" : "muted"}
+            state={host?.seen ? `Last heartbeat ${ago(now, host.seen)}` : "Waiting for first heartbeat"}
           >
             <pre className="tw:mt-0">node rig-hub.cjs -c worker.json worker</pre>
             <p>
@@ -166,10 +199,14 @@ function Issued({
           <Step
             optional
             title="Rig reports"
-            done={!!report}
-            state={report ? `${report.event} report ${age((now - report.at) / 1000)}` : "No report yet"}
+            tone={report.kind === "accepted" ? "green" : reportTone[report.kind] || "muted"}
+            state={reportLine(report, now)}
           >
-            <p>On a configured machine, pass these flags to the next rig initialization. The ID must stay {id}.</p>
+            <ReportWarning report={report} id={id} schema={real?.reportSchema} />
+            <p>
+              Rig keeps its own copy of worker.token. To install or replace it, add these flags to your usual
+              init command. Reports from an earlier token stay visible.
+            </p>
             <pre>
               aqt-rig init --id {id} --report-url {location.origin}/api/report --report-token-file worker.token
             </pre>
@@ -177,7 +214,7 @@ function Issued({
           <Step
             optional
             title="Forge jobs"
-            done={offers > 0}
+            tone={offers > 0 ? "green" : "muted"}
             state={offers ? `${offers} named ${offers === 1 ? "job" : "jobs"} offered` : "Telemetry only"}
           >
             <p className="tw:mb-0">
