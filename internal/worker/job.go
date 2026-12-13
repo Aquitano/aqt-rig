@@ -130,11 +130,7 @@ func execute(parent context.Context, cfg settings, job *assignment, out *output)
 	exit := -1
 	err := inWorktree(ctx, p, job, func(dir string) error {
 		fmt.Fprintf(out, "%s · %s · %.10s\n", job.Project, job.Task, job.Commit)
-		args := r.Command
-		if q, err := exec.LookPath("q"); err == nil && args[0] != "q" {
-			args = append([]string{q}, args...)
-		}
-		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd := exec.CommandContext(ctx, r.Command[0], r.Command[1:]...)
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, jobEnv(), out, out
 		err := command.Exec(ctx, cmd)
 		if cmd.ProcessState != nil {
@@ -161,7 +157,7 @@ func execute(parent context.Context, cfg settings, job *assignment, out *output)
 }
 
 func jobEnv() []string {
-	env := []string{"CI=true", "Q_TIMEOUT=600", "GIT_TERMINAL_PROMPT=0"}
+	env := []string{"CI=true", "GIT_TERMINAL_PROMPT=0"}
 	for _, pair := range os.Environ() {
 		key, _, _ := strings.Cut(pair, "=")
 		switch strings.ToUpper(key) {

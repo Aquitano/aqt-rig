@@ -221,15 +221,15 @@ export function jobQueue(sql: Statements, clock: Clock) {
     return null;
   }
 
-  // The patch stays on a job claimed under a request id until its worker acknowledges it.
-  // A worker that lost the reply repeats the id and receives the same job, never a second one.
+  // The patch stays on a claimed job until its worker acknowledges it.
+  // A worker that lost the reply repeats the request id and receives the same job, never a second one.
   // The id stays with its job for good: a repeat that arrives after the job ended or expired gets nothing,
   // so the worker takes a new id after every reply it reads.
   // A job cancelled before the acknowledgement is not delivered again. The repeat ends it as cancelled,
   // and if its worker did read the first reply, the next heartbeat stops the command.
-  function claim(id: string, requestId?: string): Assignment | null {
+  function claim(id: string, requestId: string): Assignment | null {
     expire();
-    if (requestId && sql("SELECT 1 FROM jobs WHERE worker=? AND claimKey=?").get(id, requestId)) {
+    if (sql("SELECT 1 FROM jobs WHERE worker=? AND claimKey=?").get(id, requestId)) {
       sql(
         `UPDATE jobs SET state='cancelled', finished=?, patch=NULL
         WHERE worker=? AND claimKey=? AND state='cancelling' AND patch IS NOT NULL`,
@@ -246,16 +246,12 @@ export function jobQueue(sql: Statements, clock: Clock) {
       return null;
     }
     const now = clock();
-    const claimed = assignment(
+    return assignment(
       sql(
         `UPDATE jobs SET state='running', worker=?, started=?, lease=?, claimKey=?
         WHERE id=? AND state='queued' AND patch IS NOT NULL RETURNING ${assigned}`,
-      ).get(id, now, now + lease, requestId ?? null, next),
+      ).get(id, now, now + lease, requestId, next),
     );
-    if (claimed && !requestId) {
-      sql("UPDATE jobs SET patch=NULL WHERE id=?").run(claimed.id);
-    }
-    return claimed;
   }
 
   function renew(worker: string, active: ReadonlyArray<string>) {

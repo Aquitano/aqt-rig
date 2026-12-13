@@ -549,6 +549,14 @@ skills:
 
 The manifest of copied skills (`sync.manifest`) stays a JSON file, since a tool writes it.
 
+## Optional Argus worker
+
+`aqt-rig module add argus` copies the TypeScript module and its release pins into `lib/argus/`. Only profiles that call `argus(m, options)` get a worker. Rig can send its normal HTTP reports with or without the module.
+
+The module writes `~/.config/argus/worker.json`. Its `url` is the Hub origin, without `/api/worker/report`. The worker defaults to the token file `aqt-rig init --report-token-file` saves. The module puts the path in the JSON and keeps the token out of Git and step commands. The [module guide](../hub/rig/README.md) lists the settings.
+
+The released module uses `m.match(m.arch, ...)` to download one executable for the profile's OS with the SHA-256 from the copy. A separate step runs that executable's `service status` and, when it fails, `service install`, which copies the executable to `~/.local/share/argus/argus-worker` and registers that copy as the user service. The undo runs the installed copy's `service uninstall`. A source build without release pins, or `release: "path"`, uses an installed `argus-worker` on the tool path. An explicit release table can pin an independent worker release. The worker owns registration with the OS, reloads the file and stops claiming jobs if the configuration or token disappears. An upgrade never waits for jobs. On Linux and macOS it replaces the installed file and leaves a running service alone: the running worker sees the new file, claims no new job, exits after its last job and the service manager starts the new file. Only a release that changes the service definition restarts the service, which cancels running jobs. On Windows, which cannot replace a running executable, it stops the task first, which cancels running jobs. Normal step undo rules apply. Removing the service leaves the installed copy, the cache and report token in place.
+
 ## Coding agents
 
 `agents(m, options)` is the one place a repo declares what its coding agents get: their instructions, subagents, skills, MCP servers, model gateway and settings. It is a small TypeScript module that aqt-rig ships and the repo holds as its own copy in `lib/agents/`, which `aqt-rig new` writes and `aqt-rig module add agents` copies (see `aqt-rig module add <module>`): one file per agent under `adapters/`, which shows the paths and keys each agent gets. The copy is committed, so every machine on one commit runs the same code, and a release of aqt-rig changes no copy: `aqt-rig module outdated` says when one is behind, and `aqt-rig module update` brings it up to date.
@@ -838,7 +846,7 @@ repo: /home/me/.dotfiles
 profile: lin
 id: m-7f3a
 report:
-  url: https://hub.tailnet.example/api/report
+  url: https://hub.tailnet.example/api/worker/report
 ```
 
 - A report describes the checkout `machine.yaml` remembers, else `~/.dotfiles`. A command that works on another repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, sends none, since its result says nothing about this machine's own config. A remembered checkout that lost its `rig.yaml` still reports, with that error. `init` describes the checkout it set up, with the profile `status` would choose there: after `init --profile X` on a machine whose id `machines.yaml` assigns another profile, that is the assigned one, which the next sync applies.
@@ -961,7 +969,7 @@ Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo wit
 
 ## `aqt-rig module add <module>`
 
-Copies a module of the library built into aqt-rig, `agents` or `git`, into the repo at `lib/<module>/`, and records the copy in `lib/modules.json`. A copy is the only way a repo uses a module: the build serves none of them (see Building and keeping it deterministic), and the library stays in aqt-rig only as what `module add` and `module update` copy from. It refuses a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig module update <module>` for the latter when `lib/modules.json` lists the module, and otherwise says to move the folder away and add again.
+Copies a module of the library built into aqt-rig, `agents`, `argus` or `git`, into the repo at `lib/<module>/`, and records the copy in `lib/modules.json`. A copy is the only way a repo uses a module: the build serves none of them (see Building and keeping it deterministic), and the library stays in aqt-rig only as what `module add` and `module update` copy from. It refuses a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig module update <module>` for the latter when `lib/modules.json` lists the module, and otherwise says to move the folder away and add again.
 
 - Each file is copied with the bytes aqt-rig ships, with no header, so two machines that copy one release write the same files. Where the copy came from lives only in `lib/modules.json`.
 - It rewrites only module specifiers of `"aqt-rig/<module>"` and `"aqt-rig/<module>/..."`, which esbuild finds by the syntax of each file as a build reads it: in an `import`, an `export ... from` and an `import()` of a string or a template literal without `${}`. An `import type` or `export type ... from` is rewritten too: esbuild drops it before it resolves anything, so add blanks its `type` keyword in the text esbuild reads. It does so in the `.ts`, `.mts`, `.js` and `.mjs` files a link may name, to relative paths of the copy, such as `"../lib/agents/index.ts"`. The copy keeps importing `"aqt-rig"` for the helper.
@@ -1083,7 +1091,11 @@ For 1Password, Varlock's [1Password plugin](https://varlock.dev/plugins/1passwor
 
 ## Releases
 
-GoReleaser, pinned in `mise.toml`, builds archives for Linux, macOS and Windows on amd64 and arm64, with checksums and the version stamped in, and adds `report.schema.json` (see Report) to the release and to the checksums. A pushed `v*` tag starts `.github/workflows/release.yml`. It publishes only a tag of the form `vMAJOR.MINOR.PATCH`, with decimal numbers without leading zeroes, on a commit reachable from `main`. For a breaking change, `docs/releases/<tag>.md` explains what breaks and how to upgrade. When this file exists it appears above the changelog. Breaking commits, features, fixes and other commits have separate groups. The `release-config` job in `check.yml` runs `goreleaser check` and a snapshot build on every pull request.
+The release workflow accepts `vMAJOR.MINOR.PATCH` for Rig and `argus-vMAJOR.MINOR.PATCH` for Argus alone. Each number is decimal without leading zeroes. The tagged commit must be reachable from `main`. Both releases include the six worker binaries for Linux, macOS and Windows on amd64 and arm64, the Hub source archive, the worker pins in `argus-release.ts` and the checksums in `argus-checksums.txt`.
+
+For Rig, the workflow builds the workers first so it can embed the matching URLs and hashes in the Argus module. GoReleaser, pinned in `mise.toml`, publishes these files with the versioned Rig archives for the same six targets. It includes `report.schema.json` (see Report) in the release and in `checksums.txt`. Only Rig tags set the bounds of the Rig changelog. An independent Argus release leaves the latest Rig release in place.
+
+For a breaking change, `docs/releases/<tag>.md` explains what breaks and how to upgrade. When this file exists it appears above the Rig changelog. Breaking commits, features, fixes and other commits have separate groups. The `release-config` job in `check.yml` builds the Argus assets, checks the pins, runs `goreleaser check` and makes a snapshot build on every pull request.
 
 ## Exit codes
 

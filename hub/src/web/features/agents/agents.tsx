@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowUpRight, Bot, Check, Database, Monitor, RefreshCw } from "lucide-react";
 import { offline } from "../../../domain/fleet";
 import { group, inspect, type Category } from "../../../domain/inventory";
-import { live, message, useHub } from "../../hub";
+import { message, useHub } from "../../hub";
 import { Detail, Metric, Modal } from "../../ui";
 import { useCatalog } from "./catalog";
 import { Editor, type DraftProps } from "./editor";
@@ -22,7 +22,6 @@ export function Agents(props: DraftProps) {
   const profiles = rows.flatMap((r) => r.profiles);
   const reporting = devices.filter(
     (m) =>
-      !m.host ||
       (!offline(m) && m.host.info?.inventory?.length && !m.host.info.inventoryError) ||
       (m.host.history[0] && now - m.host.history[0].at < m.host.interval * 3000),
   ).length;
@@ -72,14 +71,10 @@ export function Agents(props: DraftProps) {
               Inventory <ArrowUpRight size={15} />
             </button>
             <small className="tw:ml-auto tw:max-[760px]:ml-0">
-              {live ? (
-                <button type="button" className="inline" disabled={refreshing} onClick={refresh}>
-                  <RefreshCw size={13} className={refreshing ? "tw:motion-safe:animate-spin" : ""} />
-                  Refresh baseline
-                </button>
-              ) : (
-                "Sample config"
-              )}
+              <button type="button" className="inline" disabled={refreshing} onClick={refresh}>
+                <RefreshCw size={13} className={refreshing ? "tw:motion-safe:animate-spin" : ""} />
+                Refresh baseline
+              </button>
             </small>
           </div>
           {catalog.files.length === 0 && (

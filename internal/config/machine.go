@@ -162,7 +162,7 @@ func CheckID(id string) error {
 func CheckReportURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("%s is not a URL such as https://hub.example/api/report", raw)
+		return fmt.Errorf("%s is not a URL such as https://hub.example/api/worker/report", raw)
 	}
 	switch u.Scheme {
 	case "https":

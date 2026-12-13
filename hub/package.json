@@ -4,7 +4,6 @@
   "packageManager": "bun@1.4.5",
   "type": "module",
   "scripts": {
-    "demo": "vite --host 127.0.0.1",
     "build": "vite build && bun build src/client/main.ts --target=node --format=cjs --outfile=dist/rig-hub.cjs --minify && bun build src/server/main.ts --target=node --format=esm --outfile=dist/server.mjs --minify && bun build src/server/trial.ts --target=node --format=esm --outfile=dist/trial.mjs --minify",
     "trial": "node dist/trial.mjs",
     "start": "node src/server/main.ts",
@@ -27,7 +26,6 @@
     "lucide-react": "1.69.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "systeminformation": "5.33.8",
     "zustand": "5.0.16"
   },
   "devDependencies": {

@@ -1,6 +1,5 @@
 import type { Catalog } from "../contract/index.ts";
 import { agentName, status, type Device } from "./fleet.ts";
-import { sampleAlignment } from "./sample.ts";
 
 export const instructions = "common/agents/AGENTS.md";
 export const skillFolder = "common/agents/skills/";
@@ -17,9 +16,6 @@ export type Alignment = {
 };
 
 function check(m: Device, agent: string, catalog?: Catalog): Alignment {
-  if (!m.host) {
-    return sampleAlignment(m, agent);
-  }
   const a = m.host.info?.inventory?.find((a) => a.agent === agent);
   const rule = status(m.host)?.skills.agents?.find((entry) => agentName(entry.name) === agent);
   const file = catalog?.files.find((f) => f.path === instructions);
@@ -70,7 +66,7 @@ export function inspect(machine: Device, catalog?: Catalog) {
   const differs = profiles.some((p) => p.skills === false);
   const files = profiles.some((p) => p.files === false);
   const unknown = !profiles.length || profiles.some((p) => p.skills === null || p.files === null);
-  const failed = !!machine.host?.info?.inventoryError;
+  const failed = !!machine.host.info?.inventoryError;
   const label = failed
     ? "Scan failed"
     : differs

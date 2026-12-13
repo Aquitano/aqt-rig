@@ -7,7 +7,7 @@ import {
   redirect,
   stringifySearchWith,
 } from "@tanstack/react-router";
-import { home, parseHash, paths, type Page, type Search } from "./hub";
+import { home, paths, type Page, type Search } from "./hub";
 import { pages } from "./routes/pages";
 import { Shell } from "./routes/root";
 
@@ -58,28 +58,6 @@ const routeTree = root.addChildren([
   view("Agents"),
   view("Maintenance"),
 ]);
-
-// Links written before the router say "#machines" and "#forge?project=x". The address is rewritten to the
-// "#/machines" form before the router reads it, on load and whenever the hash changes by hand or by such a link.
-function settle() {
-  const link = parseHash(location.hash);
-  if (!link) {
-    return;
-  }
-  const search = new URLSearchParams();
-  for (const key of ["project", "job", "session"] as const) {
-    const value = link[key];
-    if (value) {
-      search.set(key, value);
-    }
-  }
-  const hash = `#${paths[link.page]}${search.size ? `?${search}` : ""}`;
-  if (location.hash.split("?")[0] !== `#${paths[link.page]}`) {
-    history.replaceState(history.state, "", `${location.pathname}${location.search}${hash}`);
-  }
-}
-settle();
-window.addEventListener("popstate", settle);
 
 export const router = createRouter({
   routeTree,

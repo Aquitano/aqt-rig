@@ -1,13 +1,11 @@
-import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
-import { useEffect, type MouseEvent } from "react";
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { Grid2X2, Moon, RefreshCw, Sun } from "lucide-react";
 import { JobDialog } from "../features/forge/forge";
 import { QuickView } from "../features/quick-view/quick-view";
 import {
   HubProvider,
-  live,
   pageAt,
-  parseHash,
   paths,
   trial,
   useConnection,
@@ -27,7 +25,6 @@ const shell =
 const tool = "icon-btn tw:max-md:size-10 tw:max-sm:row-[1/-1]";
 
 const states: Record<Connection, { label: string; tone: string }> = {
-  sample: { label: "Sample fleet", tone: "tw:text-green" },
   pilot: { label: "Proxy pilot", tone: "tw:text-green" },
   trial: { label: "Local trial", tone: "tw:text-green" },
   live: { label: "Live", tone: "tw:text-green" },
@@ -58,7 +55,6 @@ function Dialogs() {
 }
 
 function Frame() {
-  const router = useRouter();
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const { open, sources, refresh, real, revision } = useHub();
   const { connection, error, sourcesError } = useConnection();
@@ -67,44 +63,19 @@ function Frame() {
   const dirty = useDrafts((state) => unsaved(state.drafts));
   const state = states[connection];
   useEffect(() => {
-    document.title = `${page} · Argus${live ? "" : " · Sample fleet"}`;
+    document.title = `${page} · Argus`;
   }, [page]);
   useEffect(() => {
-    if (!live || !dirty) {
+    if (!dirty) {
       return;
     }
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  // Views link to each other with plain "#forge" anchors. They go through the router like every other move.
-  function follow(event: MouseEvent<HTMLDivElement>) {
-    if (event.defaultPrevented || event.button !== 0) {
-      return;
-    }
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    const anchor = event.nativeEvent.composedPath().find(
-      (node): node is HTMLAnchorElement => "tagName" in node && node.tagName === "A",
-    );
-    const href = anchor?.getAttribute("href");
-    if (!anchor || anchor.target || !href?.startsWith("#")) {
-      return;
-    }
-    const link = parseHash(href);
-    if (!link) {
-      return;
-    }
-    event.preventDefault();
-    void router.navigate({
-      to: paths[link.page],
-      search: { project: link.project, job: link.job, session: link.session },
-    });
-  }
   const hasFeeds = !!(sources.router || sources.turnstash || sources.traces);
   return (
-    <div className={light ? "app light" : "app"} onClick={follow}>
+    <div className={light ? "app light" : "app"}>
       <a
         href="#content"
         className="tw:sr-only tw:focus-visible:not-sr-only tw:focus-visible:fixed tw:focus-visible:top-2 tw:focus-visible:left-2 tw:focus-visible:z-10 tw:focus-visible:rounded-[5px] tw:focus-visible:bg-surface tw:focus-visible:px-3 tw:focus-visible:py-2"
@@ -194,7 +165,7 @@ function Frame() {
             patch.
           </div>
         )}
-        {live && !real ? (
+        {!real ? (
           !error && (
             <p className="empty" role="status">
               Connecting to the hub…
@@ -205,15 +176,8 @@ function Frame() {
         )}
         <footer className="tw:mt-8 tw:flex tw:justify-between tw:gap-2 tw:border-t tw:border-line tw:pt-[18px] tw:pb-7 tw:text-[12px] tw:text-muted tw:max-md:text-[11px]">
           <button type="button" onClick={() => open("Guide")}>
-            Argus · {live ? "Connections" : "Sample fleet"}
+            Argus · Connections
           </button>
-          {live ? (
-            <a href="/demo" target="_blank" rel="noreferrer">
-              Open sample fleet
-            </a>
-          ) : (
-            <span>Changes stay in this tab</span>
-          )}
         </footer>
       </main>
       <Dialogs />

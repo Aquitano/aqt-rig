@@ -1,9 +1,9 @@
 import { Plus } from "lucide-react";
-import { age, reported, reportState, reportTone, status, type Device } from "../../../domain/fleet";
-import { live, useHub } from "../../hub";
+import { reported, reportState, reportTone, status, type Device } from "../../../domain/fleet";
+import { useHub } from "../../hub";
 import { Attention } from "../overview/overview";
 import { Credentials } from "../quick-view/credentials";
-import { Badge, Detail } from "../../ui";
+import { Badge } from "../../ui";
 import { Records } from "../records";
 import { ago, MachineName, reportLine } from "../shared";
 
@@ -12,18 +12,16 @@ const known = (m: Device, value: string) => (reported(m) ? value : "Unknown");
 export function Maintenance() {
   const { devices, real, open, now } = useHub();
   const reports = devices
-    .flatMap((m) => m.host?.history.map((r) => ({ ...r, machine: m })) ?? [])
+    .flatMap((m) => m.host.history.map((r) => ({ ...r, machine: m })))
     .sort((a, b) => b.at - a.at);
   return (
     <>
       <section>
         <div className="section-title">
           <h2>Rig maintenance</h2>
-          {live && (
-            <button type="button" className="action" onClick={() => open("Connect")}>
-              <Plus size={15} /> Connect client
-            </button>
-          )}
+          <button type="button" className="action" onClick={() => open("Connect")}>
+            <Plus size={15} /> Connect client
+          </button>
         </div>
         <Records
           rows={devices}
@@ -47,46 +45,32 @@ export function Maintenance() {
             { label: "Upgrade", cell: (m) => known(m, m.upgrade) },
             {
               label: "Last report",
-              className: (m) => (m.host ? `aside ${reportTone[reportState(m.host, now).kind]}` : "aside"),
-              cell: (m) => (m.host ? reportLine(reportState(m.host, now), now) : age(m.syncMinutes * 60)),
+              className: (m) => `aside ${reportTone[reportState(m.host, now).kind]}`,
+              cell: (m) => reportLine(reportState(m.host, now), now),
             },
           ]}
         />
       </section>
       <div className="overview-columns maintenance">
         <Attention all />
-        {live ? (
-          <section>
-            <div className="section-title">
-              <h2>Client access</h2>
-              <small>{devices.length + (real?.submitters.length ?? 0)} tokens</small>
-            </div>
-            <p className="explain">
-              Revoking a worker removes it from the fleet and marks its active jobs as lost. Its report history
-              stays in the hub.
-            </p>
-            <h3>Workers</h3>
-            {devices.map((m) => (
-              <Credentials key={m.name} id={m.name} kind="worker" />
-            ))}
-            <h3>Submitters</h3>
-            {real?.submitters.map((id) => (
-              <Credentials key={id} id={id} kind="submitter" />
-            ))}
-          </section>
-        ) : (
-          <section>
-            <h2>Sample access</h2>
-            <p className="explain">
-              In the live hub you can create individual tokens for collectors and agents, and revoke them here.
-            </p>
-            {devices.map((m) => (
-              <Detail key={m.name} name={m.name}>
-                {m.profile} · {m.system}
-              </Detail>
-            ))}
-          </section>
-        )}
+        <section>
+          <div className="section-title">
+            <h2>Client access</h2>
+            <small>{devices.length + (real?.submitters.length ?? 0)} tokens</small>
+          </div>
+          <p className="explain">
+            Revoking a worker removes it from the fleet and marks its active jobs as lost. Its report history stays
+            in the hub.
+          </p>
+          <h3>Workers</h3>
+          {devices.map((m) => (
+            <Credentials key={m.name} id={m.name} kind="worker" />
+          ))}
+          <h3>Submitters</h3>
+          {real?.submitters.map((id) => (
+            <Credentials key={id} id={id} kind="submitter" />
+          ))}
+        </section>
       </div>
       {reports.length > 0 && (
         <section>

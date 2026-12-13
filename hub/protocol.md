@@ -6,7 +6,7 @@ Use an HTTPS origin, or HTTP on loopback for local testing. Send `Authorization:
 
 ## Rig reports
 
-Rig posts its [status JSON](src/contract/report.schema.json) to the configured report URL. Argus uses `POST /api/report`. The body must have the token's machine ID in `machine.id`. Include `X-Aqt-Rig-Event` with `init`, `apply`, `sync` or `upgrade` and `X-Aqt-Rig-Source` with `manual` or `scheduled`. Success returns 204. A rejected report has no effect on a worker's heartbeat.
+Rig posts its [status JSON](src/contract/report.schema.json) to the configured report URL. Argus uses `POST /api/worker/report`. The body must have the token's machine ID in `machine.id`. Include `X-Aqt-Rig-Event` with `init`, `apply`, `sync` or `upgrade` and `X-Aqt-Rig-Source` with `manual` or `scheduled`. Success returns 204. A rejected report has no effect on a worker's heartbeat.
 
 ## Heartbeats
 
@@ -26,6 +26,6 @@ The [job schemas](src/contract/jobs.ts) define submissions, assignments and outc
 2. Post `{ "sequence": 1, "log": "...", "publishing": false }` to `/api/worker/<id>/output`. Sequence numbers start at one. Use the same sequence and content on retry. The Hub appends each part once and replies with `{ "cancel": false }` or `{ "cancel": true }`. Each part holds at most 65,536 UTF-16 code units. Set `publishing` for final output.
 3. Post `{ "state": "succeeded", "exitCode": 0, "error": null }` to `/api/worker/<id>/finish`. Other states are `failed`, `cancelled` and `timed-out`, each with a nonzero exit code. The optional explanation in `error` can hold up to 4,096 UTF-16 code units. A matching repeat returns the same 204. A conflicting or expired assignment returns 409.
 
-The native worker retries a missing claim reply for up to 90 seconds from the first request. During an upgrade it pauses new claims and keeps retrying the pending ID within that window. If every reply is lost, the worker never starts the job. The Hub marks the assignment lost when its lease expires.
+The native worker retries a missing claim reply for up to 90 seconds from the first request. Once an upgrade replaces its executable file, it keeps retrying a pending ID within that window but starts no new claim. Its heartbeats then send the number of active jobs, at least one, as `slots`, so the Hub sees a worker with jobs as full. It exits when its last job finishes. If every reply is lost, the worker never starts the job. The Hub marks the assignment lost when its lease expires.
 
-The scheduler in [scheduling.ts](src/server/scheduling.ts) implements selection, cancellation and lease expiry. Submitters use a separate credential and the [CLI](README.md#submit-work-from-an-agent). They never need the worker token.
+The scheduler in [scheduling.ts](src/server/scheduling.ts) implements selection, cancellation and lease expiry. Submitters use a separate credential and the [CLI](README.md#submit-work-from-an-agent), which calls the routes under `/api/submit/`. They never need the worker token.

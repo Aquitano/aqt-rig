@@ -51,3 +51,4 @@ release:
     name: aqt-rig
   extra_files:
     - glob: ./docs/report.schema.json
+    - glob: ./bin/argus-release/argus-*

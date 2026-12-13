@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, Download, GitPullRequest, PenLine } from "lucide-r
 import { createTwoFilesPatch } from "diff";
 import type { Catalog, Change } from "../../../contract";
 import { group, type Category } from "../../../domain/inventory";
-import { live, message, requests } from "../../hub";
+import { message, requests } from "../../hub";
 import { download, Modal } from "../../ui";
 import { useFile } from "./catalog";
 
@@ -121,7 +121,7 @@ export function Editor({
           <div className="editor-baseline tw:flex tw:flex-wrap tw:items-center tw:gap-2.5 tw:pb-4 tw:text-[13px] tw:text-muted">
             <strong>{catalog.repo}</strong>
             <code>{(draft?.base ?? catalog.base).slice(0, 10)}</code>
-            <span className="tw:ml-auto tw:max-[760px]:ml-0">{live ? "Review branch" : "Sample · Local only"}</span>
+            <span className="tw:ml-auto tw:max-[760px]:ml-0">Review branch</span>
           </div>
           {!review && paths.length > 1 ? (
             <label className="field">
@@ -171,11 +171,7 @@ export function Editor({
             </p>
           )}
           {review && (
-            <p>
-              {live
-                ? "This creates one review branch and pull request. Machines can pick up the file after the merge."
-                : "You can apply this patch to the example config repo. Sample edits stay in this tab."}
-            </p>
+            <p>This creates one review branch and pull request. Machines can pick up the file after the merge.</p>
           )}
           <div className="actions">
             {review ? (
@@ -186,28 +182,26 @@ export function Editor({
                 </button>
                 <button
                   type="button"
-                  className={live ? "action" : "action primary"}
+                  className="action"
                   disabled={!patch}
                   onClick={() => download(path.replaceAll("/", "-") + ".patch", patch)}
                 >
                   <Download size={15} />
                   Download patch
                 </button>
-                {live && (
-                  <button
-                    type="button"
-                    className="action primary"
-                    disabled={!patch || saving || outdated}
-                    onClick={() => {
-                      if (draft && changed && !outdated && !saving) {
-                        propose.mutate({ base: draft.base, path, text });
-                      }
-                    }}
-                  >
-                    <GitPullRequest size={16} />
-                    {saving ? "Creating…" : "Approve and open PR"}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="action primary"
+                  disabled={!patch || saving || outdated}
+                  onClick={() => {
+                    if (draft && changed && !outdated && !saving) {
+                      propose.mutate({ base: draft.base, path, text });
+                    }
+                  }}
+                >
+                  <GitPullRequest size={16} />
+                  {saving ? "Creating…" : "Approve and open PR"}
+                </button>
               </>
             ) : (
               <>

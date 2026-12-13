@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { jobSections, type Job, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
-import { live, message, requests, useHub, useNow } from "../../hub";
+import { message, requests, useHub } from "../../hub";
 import { Detail, Modal, Tabs } from "../../ui";
 
 export const sections = jobSections;
@@ -16,7 +16,6 @@ export const jobKeys = {
   job: (id: string) => ["forge", "job", id] as const,
 };
 
-const pageSize = 30;
 const tones = {
   green: "tw:text-green",
   blue: "tw:text-blue",
@@ -61,15 +60,10 @@ function inSection(job: Job, section: Section) {
 
 const since = (at: number, now: number) => age(Math.max(0, now - at) / 1000);
 
-// The hub stamps a live snapshot with its own clock, so a live row changes only with a snapshot. The sample fleet
-// has no snapshots, so its ages follow this tab's clock.
-const Ago = live
-  ? function Ago({ at }: { at: number }) {
-      return since(at, useHub().now);
-    }
-  : function Ago({ at }: { at: number }) {
-      return since(at, useNow());
-    };
+// The hub stamps a snapshot with its own clock, so a row changes only with a snapshot.
+function Ago({ at }: { at: number }) {
+  return since(at, useHub().now);
+}
 
 const none = <p className="empty">No jobs in this view.</p>;
 
@@ -133,28 +127,12 @@ export function Jobs({
   );
 }
 
-function SampleQueue({ list }: { list: ReadonlyArray<Job> }) {
-  const [size, setSize] = useState(pageSize);
-  return (
-    <Jobs
-      list={list.slice(0, size)}
-      footer={
-        list.length > size && (
-          <button type="button" className="more blue tw:w-full" onClick={() => setSize((n) => n + pageSize)}>
-            Show more jobs
-          </button>
-        )
-      }
-    />
-  );
-}
-
 function merged(pages: ReadonlyArray<JobPage>) {
   const seen = new Set<string>();
   return pages.flatMap((page) => page.jobs).filter((job) => !seen.has(job.id) && seen.add(job.id));
 }
 
-function LiveQueue({
+function Queue({
   section,
   project,
   snapshot,
@@ -250,11 +228,7 @@ export function QueueDialog({
     <Modal title={project ?? "Job queue"} close={close} wide>
       <Tabs choices={sections} value={section} label="Job state" onChange={setSection} />
       <div className="forge-queue">
-        {live ? (
-          <LiveQueue section={section} project={project} snapshot={snapshot} />
-        ) : (
-          <SampleQueue key={section} list={snapshot} />
-        )}
+        <Queue section={section} project={project} snapshot={snapshot} />
       </div>
       <div className="actions">
         <button
@@ -271,11 +245,10 @@ export function QueueDialog({
 }
 
 export function JobDialog({ id }: { id: string }) {
-  const { demo, setJobId, cancel, refresh } = useHub();
+  const { setJobId, cancel, refresh } = useHub();
   const detail = useQuery({
     queryKey: jobKeys.job(id),
     queryFn: ({ signal }) => requests.job(id, signal),
-    enabled: live,
     // Output only moves while the job does. A job that cannot be read at all stops until someone asks again.
     refetchInterval: ({ state }) =>
       state.data ? (state.data.finished === null ? 1000 : false) : state.status === "error" ? false : 1000,
@@ -283,7 +256,7 @@ export function JobDialog({ id }: { id: string }) {
   const stopping = useMutation({ mutationFn: () => cancel(id) });
   const log = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
-  const job = live ? detail.data : demo.find((d) => d.id === id);
+  const job = detail.data;
   const close = () => setJobId(null);
 
   const state = job?.state;
@@ -291,7 +264,7 @@ export function JobDialog({ id }: { id: string }) {
   useEffect(() => {
     const previous = shown.current;
     shown.current = state;
-    if (live && previous && state && previous !== state) {
+    if (previous && state && previous !== state) {
       refresh();
     }
   }, [state, refresh]);
@@ -314,11 +287,11 @@ export function JobDialog({ id }: { id: string }) {
           )}
         </p>
       )}
-      {!job && !problem && <p role="status">{live ? "Loading output…" : "This sample job is gone."}</p>}
+      {!job && !problem && <p role="status">Loading output…</p>}
       {job && (
         <>
           <p>
-            {live ? job.id : "Simulated job"} · Submitted <Ago at={job.created} />
+            {job.id} · Submitted <Ago at={job.created} />
           </p>
           <Detail name="Worker">{job.worker ?? (job.pin ? "Waiting for " + job.pin : "Automatic")}</Detail>
           <Detail name="Source">

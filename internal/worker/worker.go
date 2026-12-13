@@ -9,15 +9,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/lock"
-	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
 type activeJob struct {
@@ -38,35 +37,37 @@ type worker struct {
 	active      map[string]activeJob
 	started     []string
 	done        chan string
-	busy, drain *flock.Flock
+	binary      string
+	identity    os.FileInfo
+	draining    bool
 }
 
 // Run keeps a single worker per config. Missing credentials and a released config
 // leave an enrolled service idle until a subsequent apply or explicit uninstall.
-func Run(ctx context.Context, file, home, version string, run command.Runner) error {
+// Once binary, the worker's own executable, is replaced on Linux or macOS, Run claims nothing
+// new and returns nil when its jobs have finished.
+func Run(ctx context.Context, file, home, version, binary string, run command.Runner) error {
 	held, err := lock.Take(file + ".lock")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = held.Release() }()
-	binary, err := os.Executable()
+	identity, err := os.Stat(binary)
 	if err != nil {
-		return fmt.Errorf("locate running worker: %w", err)
+		return fmt.Errorf("inspect the running worker: %w", err)
 	}
-	if err := state.WriteFile(file+".running", []byte(version+"\n"+binary)); err != nil {
-		return fmt.Errorf("record running worker: %w", err)
-	}
-	defer func() { _ = os.Remove(file + ".running") }()
 	w := &worker{
 		file: file, home: home, info: heartbeat{Version: version, Active: []string{}},
 		metrics: collector{run: run}, active: make(map[string]activeJob), done: make(chan string, 64),
-		busy: flock.New(file + ".busy"), drain: flock.New(file + ".drain"),
+		binary: binary, identity: identity,
 	}
-	defer func() { _ = w.busy.Unlock() }()
 	next := time.NewTimer(0)
 	defer next.Stop()
 	lastError := ""
 	for {
+		if w.draining && len(w.active) == 0 && w.requestID == "" {
+			return nil
+		}
 		select {
 		case <-ctx.Done():
 			for len(w.active) != 0 {
@@ -94,19 +95,23 @@ func (w *worker) completed(id string) {
 	job.watchdog.Stop()
 	job.cancel()
 	delete(w.active, id)
-	w.releaseIfIdle()
 }
 
-func (w *worker) releaseIfIdle() {
-	if len(w.active) == 0 && w.requestID == "" {
-		_ = w.busy.Unlock()
+func (w *worker) checkReplaced() {
+	// Task Scheduler does not start a task again after exit 0, and install on Windows stops the
+	// worker before it replaces the file.
+	if runtime.GOOS == "windows" || w.draining {
+		return
+	}
+	if info, err := os.Stat(w.binary); err == nil && !os.SameFile(info, w.identity) {
+		log.Printf("%s was replaced: finishing current jobs, then exiting", w.binary)
+		w.draining = true
 	}
 }
 
 func (w *worker) reload() error {
 	if w.requestID != "" && time.Now().After(w.replayUntil) {
 		w.requestID = ""
-		w.releaseIfIdle()
 	}
 	raw, err := os.ReadFile(w.file)
 	if err != nil {
@@ -164,6 +169,7 @@ func (w *worker) refresh(ctx context.Context) error {
 }
 
 func (w *worker) pass(ctx context.Context) error {
+	w.checkReplaced()
 	issue := w.reload()
 	if issue == nil {
 		issue = w.refresh(ctx)
@@ -175,6 +181,10 @@ func (w *worker) pass(ctx context.Context) error {
 	info.Active = slices.AppendSeq(info.Active[:0], maps.Keys(w.active))
 	slices.Sort(info.Active)
 	update := *info
+	if w.draining {
+		// With every slot in use the hub's scheduler stops counting on this worker, without a new protocol field.
+		update.Slots = max(1, len(w.active))
+	}
 	if issue != nil {
 		// Renew existing leases with the last sample, but offer no new work.
 		update.Offers = []offer{}
@@ -199,12 +209,6 @@ func (w *worker) pass(ctx context.Context) error {
 }
 
 func (w *worker) claim(ctx context.Context, reserved bool) error {
-	if !w.busy.Locked() {
-		if ok, err := w.busy.TryLock(); err != nil || !ok {
-			return err
-		}
-	}
-	defer w.releaseIfIdle()
 	until := time.Now().Add(4 * time.Second)
 	for len(w.active) < w.cfg.Slots && time.Now().Before(until) {
 		started, err := w.start(ctx)
@@ -217,12 +221,9 @@ func (w *worker) claim(ctx context.Context, reserved bool) error {
 
 func (w *worker) start(ctx context.Context) (bool, error) {
 	if w.requestID == "" {
-		// A drain blocks fresh requests. A missing reply may already have assigned work.
-		if ok, err := w.drain.TryLock(); err != nil || !ok {
-			return false, err
-		}
-		if err := w.drain.Unlock(); err != nil {
-			return false, err
+		// A pending request still settles: its lost reply may already have assigned work.
+		if w.draining {
+			return false, nil
 		}
 		id, err := uuid.NewRandom()
 		if err != nil {

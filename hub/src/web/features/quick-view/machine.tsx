@@ -6,7 +6,6 @@ import {
   age,
   capacity,
   chosenBadge,
-  defaultBadge,
   offline,
   osName,
   reported,
@@ -15,6 +14,7 @@ import {
   status,
   type Device,
 } from "../../../domain/fleet";
+import { autoBadge } from "../../../domain/identity";
 import { message, useHub } from "../../hub";
 import { ago, GuideLink, reportLine } from "../shared";
 import { Traffic } from "../../ui/chart";
@@ -66,7 +66,7 @@ export function Machine({ m }: { m: Device }) {
   const worker = workload.workers.find((w) => w.machine.name === m.name);
   const s = status(m.host);
   const full = reported(m);
-  const manual = m.host?.reserved ?? m.reserved;
+  const manual = m.host.reserved;
   const notes = s
     ? [
         ...(s.files.differ?.map((f) => [f.path, f.difference]) ?? []),
@@ -78,7 +78,7 @@ export function Machine({ m }: { m: Device }) {
   return (
     <>
       <div className="tw:mb-4 tw:flex tw:items-center tw:gap-3">
-        <Glyph choice={chosen ?? defaultBadge(m)} />
+        <Glyph choice={chosen ?? autoBadge(m.name)} />
         <div className="tw:min-w-0 tw:flex-1">
           <strong>{m.system}</strong>
           <br />
@@ -101,7 +101,7 @@ export function Machine({ m }: { m: Device }) {
       </div>
       {choosing && (
         <div id={chooser} className="tw:mb-4">
-          <BadgeChooser auto={defaultBadge(m)} value={chosen} onChange={badge.mutate} />
+          <BadgeChooser auto={autoBadge(m.name)} value={chosen} onChange={badge.mutate} />
           {badge.isError && <p role="alert">{message(badge.error)}</p>}
         </div>
       )}
@@ -115,13 +115,13 @@ export function Machine({ m }: { m: Device }) {
             {f.check && <pre>{f.check}</pre>}
           </div>
         ))}
-      {m.host && <Delivery host={m.host} offline={offline(m)} now={now} />}
+      <Delivery host={m.host} offline={offline(m)} now={now} />
       {full && (
         <Detail name="Profile">
           {m.profile} · {osName[m.os]} {m.arch}
         </Detail>
       )}
-      {(full || m.host?.report) && (
+      {(full || m.host.report) && (
         <Detail name="Rig version">
           {m.version}
           {s?.machine.aqt_rig_pin && ` · ${s.machine.aqt_rig_pin_verdict} ${s.machine.aqt_rig_pin}`}
@@ -143,7 +143,7 @@ export function Machine({ m }: { m: Device }) {
           </Detail>
         </>
       )}
-      {m.host?.info?.configHead && (
+      {m.host.info?.configHead && (
         <Detail name="Config checkout">
           <code>{m.host.info.configHead.slice(0, 10)}</code>
         </Detail>
@@ -164,7 +164,7 @@ export function Machine({ m }: { m: Device }) {
           <Detail name="Forge">
             {worker.state} · {worker.assigned.length} / {m.slots} slots
           </Detail>
-          {m.host?.info?.offers.map((o) => (
+          {m.host.info?.offers.map((o) => (
             <Detail key={o.project + "/" + o.task} name={o.project}>
               {o.task} · {o.head.slice(0, 8)} · {o.timeout}s limit
             </Detail>
@@ -188,7 +188,7 @@ export function Machine({ m }: { m: Device }) {
         </Detail>
       ))}
       {m.total > 0 && <Traffic memory="machine" choices={[m]} />}
-      {m.host?.report && (
+      {m.host.report && (
         <>
           <details>
             <summary>Rig history ({m.host.history.length})</summary>

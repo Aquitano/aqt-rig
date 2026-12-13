@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Send } from "lucide-react";
 import { osName, percent } from "../../../domain/fleet";
-import { blocked, choose } from "../../../domain/work";
-import { live, message, useHub } from "../../hub";
+import { blocked } from "../../../domain/work";
+import { message, useHub } from "../../hub";
 import { Badge, Modal } from "../../ui";
 
 export function SendTask({ project, close }: { project?: string; close: () => void }) {
@@ -16,23 +16,17 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
   const task = recipes.find(
     (r) => r.project === picked?.project && r.label === picked.label && r.commit === picked.commit,
   );
-  const auto = task && choose(workers, task);
-  const destination = target || auto?.name;
   const sending = useMutation({
     mutationFn: async () => {
       if (task) {
-        await submit(task, destination ?? "", target || undefined);
+        await submit(task, target || undefined);
       }
     },
     onSuccess: close,
   });
   return (
-    <Modal title={live ? "Send a job" : "Send a sample job"} close={close}>
-      <p>
-        {live
-          ? "This submits an advertised Git commit. Use the CLI to include changes from a local checkout."
-          : "Simulate an agent offloading a job. No command will run on your machines."}
-      </p>
+    <Modal title="Send a job" close={close}>
+      <p>This submits an advertised Git commit. Use the CLI to include changes from a local checkout.</p>
       <label className="field">
         Named job
         <select
@@ -57,24 +51,18 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
       </label>
       {task && (
         <>
-          <pre>{task.command ?? `Commit ${task.commit}`}</pre>
+          <pre>Commit {task.commit}</pre>
           <fieldset className="forge-targets tw:m-0 tw:mt-5 tw:min-w-0 tw:border-0 tw:p-0">
             <legend className="tw:mb-2 tw:p-0 tw:font-[550]">Worker</legend>
             <label>
               <input type="radio" name="worker" checked={!target} onChange={() => setTarget("")} />
               Automatic
-              <small>
-                {live
-                  ? "Matching revision, spare slots and CPU load"
-                  : auto
-                    ? `${auto.name} · Most free slots`
-                    : "No available workers"}
-              </small>
+              <small>Matching revision, spare slots and CPU load</small>
             </label>
             {workers.map((w) => {
               const reason = blocked(w, task);
               const m = w.machine;
-              const offered = m.host?.info?.offers.some(
+              const offered = m.host.info?.offers.some(
                 (o) => o.project === task.project && o.task === task.label && o.head === task.commit,
               );
               return (
@@ -82,14 +70,14 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
                   <input
                     type="radio"
                     name="worker"
-                    disabled={live ? !offered : !!reason}
+                    disabled={!offered}
                     checked={target === m.name}
                     onChange={() => setTarget(m.name)}
                   />
                   <Badge small machine={m} />
                   {m.name}
                   <small>
-                    {live && !offered
+                    {!offered
                       ? "Commit or job unavailable"
                       : (reason ?? `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`)}
                   </small>
@@ -107,19 +95,11 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
         <button
           type="button"
           className="action primary"
-          disabled={!task || sending.isPending || (!live && !destination)}
+          disabled={!task || sending.isPending}
           onClick={() => sending.mutate()}
         >
           <Send size={15} />
-          {sending.isPending
-            ? "Submitting…"
-            : live
-              ? target
-                ? `Queue on ${target}`
-                : "Queue job"
-              : destination
-                ? `Send to ${destination}`
-                : "No capacity"}
+          {sending.isPending ? "Submitting…" : target ? `Queue on ${target}` : "Queue job"}
         </button>
       </div>
     </Modal>

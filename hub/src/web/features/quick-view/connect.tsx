@@ -10,6 +10,7 @@ import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
 type Role = (typeof roles)[number];
+const setups = ["Rig module", "Manual"] as const;
 
 function Step({
   title,
@@ -113,10 +114,12 @@ function Issued({
 }) {
   const { real, now } = useHub();
   const [copy, setCopy] = useState<"ready" | "copied" | "blocked">("ready");
+  const [setup, setSetup] = useState<(typeof setups)[number]>("Rig module");
   const heading = useRef<HTMLHeadingElement>(null);
   const done = useRef<HTMLButtonElement>(null);
   const { id, kind, token } = client;
   const worker = kind === "worker";
+  const managed = worker && setup === "Rig module";
   const config = JSON.stringify({ url: location.origin, tokenFile: `${kind}.token` }, null, 2);
   const host = real?.hosts.find((h) => h.id === id);
   const report: ReportState = host ? reportState(host, now) : { kind: "none" };
@@ -130,9 +133,9 @@ function Issued({
         {id} · {worker ? "Worker" : "Submitter"} token created
       </h3>
       <p>
-        Save the token now. The hub keeps only its hash and cannot show it again. Keep these files together in a
-        private folder outside your repositories.
+        Save the token in a private folder outside your repositories. The hub keeps only its hash and cannot show it again.
       </p>
+      {worker && <Tabs choices={setups} value={setup} onChange={setSetup} label="Worker setup" />}
       <div className="tw:flex tw:flex-wrap tw:gap-1.5">
         <button
           type="button"
@@ -163,18 +166,24 @@ function Issued({
             {copy === "copied" ? "Copied" : "Copy token"}
           </button>
         )}
-        <button
-          type="button"
-          className="action tw:p-[7px] tw:text-[13px]"
-          onClick={() => download(`${kind}.json`, config + "\n")}
-        >
-          <Download size={15} />
-          {kind}.json
-        </button>
-        <a className="action tw:p-[7px] tw:text-[13px]" href="/rig-hub.cjs" download>
-          <Download size={15} />
-          rig-hub.cjs
-        </a>
+        {!managed && (
+          <>
+            <button
+              type="button"
+              className="action tw:p-[7px] tw:text-[13px]"
+              onClick={() => download(`${kind}.json`, config + "\n")}
+            >
+              <Download size={15} />
+              {kind}.json
+            </button>
+            {!worker && (
+              <a className="action tw:p-[7px] tw:text-[13px]" href="/rig-hub.cjs" download>
+                <Download size={15} />
+                rig-hub.cjs
+              </a>
+            )}
+          </>
+        )}
       </div>
       <small role="status" className={`tw:mt-2 tw:mb-4 tw:block ${saved ? "" : "tw:text-amber"}`}>
         {saved
@@ -186,29 +195,53 @@ function Issued({
       {worker ? (
         <ol className="tw:m-0 tw:list-none tw:p-0">
           <Step
-            title="Start the collector"
+            title={managed ? "Enable the worker in your config repo" : "Start the worker"}
             tone={host?.seen ? "green" : "muted"}
             state={host?.seen ? `Last heartbeat ${ago(now, host.seen)}` : "Waiting for first heartbeat"}
           >
-            <pre className="tw:mt-0">node rig-hub.cjs -c worker.json worker</pre>
-            <p>
-              Needs Node 26. For a remote machine, set the URL in worker.json to the private HTTPS address it can
-              reach.
-            </p>
+            {managed ? (
+              <>
+                <pre className="tw:mt-0">aqt-rig module add argus</pre>
+                <p>Run once per repo. Import the module in rig.ts.</p>
+                <pre>{'import { argus } from "./lib/argus/index.ts";'}</pre>
+                <p>Call it inside the chosen profile and commit the changes.</p>
+                <pre>{`argus(m, { url: "${location.origin}" });`}</pre>
+              </>
+            ) : (
+              <>
+                <p>
+                  Download the worker for your OS and architecture from{" "}
+                  <a className="blue" href="https://github.com/Aquitano/aqt-rig/releases/latest" target="_blank" rel="noreferrer">
+                    Rig releases
+                  </a>
+                  . Check its SHA-256 against{" "}
+                  <a className="blue" href="https://github.com/Aquitano/aqt-rig/releases/latest/download/argus-checksums.txt" target="_blank" rel="noreferrer">
+                    argus-checksums.txt
+                  </a>
+                  . Put it on your PATH as <code>argus-worker.exe</code> on Windows. On Linux and macOS, name it <code>argus-worker</code> and give it execute permission.
+                </p>
+                <p>Run it from the folder containing worker.json and worker.token.</p>
+                <pre>argus-worker --config worker.json run</pre>
+              </>
+            )}
+            {location.protocol !== "https:" && (
+              <p>For a remote machine, use the private HTTPS address it can reach in place of {location.origin}.</p>
+            )}
           </Step>
           <Step
-            optional
-            title="Rig reports"
+            optional={!managed}
+            title={managed ? "Enroll this machine" : "Rig reports"}
             tone={report.kind === "accepted" ? "green" : reportTone[report.kind] || "muted"}
             state={reportLine(report, now)}
           >
             <ReportWarning report={report} id={id} schema={real?.reportSchema} />
             <p>
-              Rig keeps its own copy of worker.token. To install or replace it, add these flags to your usual
-              init command. Reports from an earlier token stay visible.
+              {managed
+                ? "Add these flags to your usual init command. Rig installs the worker and both use the same local token file."
+                : "To send reports too, add these flags to your usual init command."}
             </p>
             <pre>
-              aqt-rig init --id {id} --report-url {location.origin}/api/report --report-token-file worker.token
+              aqt-rig init --id {id} --report-url {location.origin}/api/worker/report --report-token-file worker.token
             </pre>
           </Step>
           <Step
@@ -218,8 +251,7 @@ function Issued({
             state={offers ? `${offers} named ${offers === 1 ? "job" : "jobs"} offered` : "Telemetry only"}
           >
             <p className="tw:mb-0">
-              The collector starts with telemetry only. Add projects and jobs to worker.json when this machine
-              should accept work.
+              The worker starts with telemetry only. Add projects and named jobs to {managed ? "the argus() call" : "worker.json"} to accept work.
             </p>
           </Step>
         </ol>
@@ -293,7 +325,7 @@ function Enroll({
       />
       <p className="explain">
         {worker
-          ? "Workers send telemetry and rig reports. Each one can opt into named jobs."
+          ? "The worker sends telemetry. Rig can send reports using the same token. Named jobs are optional."
           : "A submitter can view, queue and cancel jobs on your fleet. Give each trusted CLI a separate token."}
       </p>
       <label className="field tw:mb-2">

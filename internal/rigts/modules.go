@@ -123,6 +123,10 @@ func shippedFiles(module string) map[string][]byte {
 		return nil
 	}
 	files, _ := moduleFiles(source.root, path.Join(source.dir, module))
+	// Release builds include the pins generated from the six worker binaries.
+	if module == "argus" && files["release.ts"] == nil {
+		files["release.ts"] = []byte("export const release = \"path\";\n")
+	}
 	return files
 }
 

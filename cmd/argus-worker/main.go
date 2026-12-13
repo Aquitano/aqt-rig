@@ -1,4 +1,4 @@
-// Command argus-worker reports machine readings and runs named Argus jobs.
+// Command argus-worker runs the optional Argus machine service.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -33,7 +34,7 @@ func cli(args []string, out, stderr io.Writer) int {
 	file := flags.String("config", filepath.Join(home, ".config", "argus", "worker.json"), "path to worker.json")
 	showVersion := flags.Bool("version", false, "show the worker version")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: argus-worker [flags] run|check")
+		fmt.Fprintln(stderr, "Usage: argus-worker [flags] run|check|service install|status|uninstall")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -62,12 +63,18 @@ func dispatch(flags *flag.FlagSet, home, config string, out, stderr io.Writer) i
 		return 1
 	}
 	run := command.Real(home, os.Getenv, os.Environ())
-	var err error
+	binary, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(stderr, "locate worker: %v\n", err)
+		return 1
+	}
 	switch {
 	case flags.NArg() == 1 && flags.Arg(0) == "run":
-		err = worker.Run(ctx, config, home, version, run)
+		err = worker.Run(ctx, config, home, version, binary, run)
 	case flags.NArg() == 1 && flags.Arg(0) == "check":
 		err = worker.Check(config, home)
+	case flags.NArg() == 2 && flags.Arg(0) == "service":
+		err = service(ctx, worker.Service{File: config, Home: home, Binary: binary, Run: run}, flags.Arg(1))
 	default:
 		flags.Usage()
 		return 2
@@ -76,8 +83,26 @@ func dispatch(flags *flag.FlagSet, home, config string, out, stderr io.Writer) i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if flags.Arg(0) == "check" {
-		fmt.Fprintf(out, "argus-worker %s: check OK (%s)\n", version, config)
+	if flags.Arg(flags.NArg()-1) != "run" {
+		fmt.Fprintf(out, "argus-worker %s: %s OK (%s)\n", version, flags.Arg(flags.NArg()-1), config)
 	}
 	return 0
+}
+
+func service(ctx context.Context, svc worker.Service, action string) error {
+	if runtime.GOOS == "windows" && action == "run" {
+		// Task Scheduler can stop conhost without stopping its child.
+		host, err := os.FindProcess(os.Getppid())
+		if err != nil {
+			return fmt.Errorf("open task host: %w", err)
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			_, _ = host.Wait()
+			cancel()
+		}()
+		return worker.Run(ctx, svc.File, svc.Home, version, svc.Binary, svc.Run)
+	}
+	return svc.Manage(ctx, worker.Action(action))
 }

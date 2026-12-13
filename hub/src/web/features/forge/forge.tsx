@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowUpRight, ChevronRight, CircleDashed } from "lucide-react";
-import { live, useHub } from "../../hub";
+import { useHub } from "../../hub";
 import { Metric } from "../../ui";
 import { accepting, useChoice } from "../shared";
 import { arrange, Filters, filters, Legend, orders } from "./filters";
@@ -14,7 +14,7 @@ const recent = 8;
 
 export function Forge() {
   const { open, devices, workload, jobs, project, setProject } = useHub();
-  const { workers, projects, running, publishing, queued, slots, used, recipes } = workload;
+  const { workers, running, publishing, queued, slots, used, recipes } = workload;
   const [filter, setFilter] = useChoice("forge.filter", filters);
   const [order, setOrder] = useChoice("forge.order", orders);
   const [section, setSection] = useChoice("forge.section", sections);
@@ -26,7 +26,7 @@ export function Forge() {
   const low = devices.filter((m) => m.slots && m.free < m.reserve);
   const takers = workers.filter(accepting).length;
   // The address names the project, so a link from another view and the Back button both land here.
-  const linked = project !== null && (live || projects.some((p) => p.name === project)) ? project : undefined;
+  const linked = project ?? undefined;
 
   const queue = (next: Section, name?: string) => {
     setSection(next);
@@ -57,7 +57,7 @@ export function Forge() {
         >
           Send job <ArrowUpRight size={16} />
           <small className="tw:mt-1.5 tw:block tw:text-xs tw:max-[760px]:mt-0 tw:max-[760px]:ml-auto">
-            {live ? `${recipes.length} ${recipes.length === 1 ? "offer" : "offers"}` : "Simulation"}
+            {`${recipes.length} ${recipes.length === 1 ? "offer" : "offers"}`}
           </small>
         </button>
       </div>

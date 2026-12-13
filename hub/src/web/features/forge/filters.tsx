@@ -1,6 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
 import type { Worker } from "../../../domain/work";
-import { live } from "../../hub";
 import { Tabs } from "../../ui";
 
 export const filters = ["All", "Busy", "Ready", "Reserved", "Offline"] as const;
@@ -69,12 +68,10 @@ export function Legend({ low, inspectLow }: { low: number; inspectLow: () => voi
         <i className="dots" />
         Pinned wait
       </span>
-      {live && (
-        <span>
-          <i className="available" />
-          Available
-        </span>
-      )}
+      <span>
+        <i className="available" />
+        Available
+      </span>
       {low > 0 && (
         <button type="button" className="tw:ml-auto tw:text-amber tw:hover:text-blue tw:max-[760px]:ml-0" onClick={inspectLow}>
           {low} below disk reserve <ChevronRight size={14} />

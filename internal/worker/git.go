@@ -71,10 +71,16 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 	defer func() {
 		err = errors.Join(err, removeWorktree(context.WithoutCancel(ctx), p.Repo, work, added))
 	}()
-	if _, err := git(ctx, p.Repo, "-c", "core.hooksPath="+filepath.ToSlash(hooks), "worktree", "add", "--detach", work, job.Commit); err != nil {
+	noHooks := "core.hooksPath=" + filepath.ToSlash(hooks)
+	// Git killed while it registers a worktree can leave an entry that fails every later
+	// worktree command in the repo, so a cancel interrupts only the checkout.
+	if _, err := git(context.WithoutCancel(ctx), p.Repo, "-c", noHooks, "worktree", "add", "--detach", "--no-checkout", work, job.Commit); err != nil {
 		return fmt.Errorf("add worktree: %w", err)
 	}
 	added = true
+	if _, err := git(ctx, work, "-c", noHooks, "reset", "--hard", "--quiet", "--no-recurse-submodules"); err != nil {
+		return fmt.Errorf("check out commit: %w", err)
+	}
 	if len(job.Patch) > 0 {
 		patch := filepath.Join(root, "changes.patch")
 		if err := os.WriteFile(patch, job.Patch, 0o600); err != nil {
@@ -89,15 +95,8 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 }
 
 func removeWorktree(ctx context.Context, repo, path string, added bool) error {
-	// Git can register a worktree before an interrupted checkout creates its .git file.
-	if err := os.RemoveAll(path); err != nil {
+	if err := os.RemoveAll(path); err != nil || !added {
 		return err
-	}
-	if !added {
-		list, err := git(ctx, repo, "worktree", "list", "--porcelain", "-z")
-		if err != nil || !strings.Contains("\x00"+list, "\x00worktree "+filepath.ToSlash(path)+"\x00") {
-			return err
-		}
 	}
 	_, err := git(ctx, repo, "worktree", "remove", "--force", "--force", path)
 	return err

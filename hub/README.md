@@ -2,24 +2,25 @@
 
 Argus is the optional dashboard for aqt-rig. It shows rig reports, machine readings and jobs. The hub runs as one Node process with a SQLite database. Each Linux, macOS or Windows worker makes outbound requests to that process. The hub never needs a login on a worker.
 
-The CLI and agent skill use the name `rig-hub`. Existing workers and submitters keep their credentials, configuration and machine IDs.
+The worker is a separate Go executable called `argus-worker`. It speaks the [HTTP protocol](protocol.md). The Node CLI, `rig-hub.cjs`, is for submitters: it queues, follows and cancels jobs.
 
 ## Try it locally
 
-Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. You can copy the entire `hub/` directory into your own repository. It includes the report schema, TypeScript definitions, sample data and Docker build context. Rig checks the two generated files in `src/contract/` against its Go types in CI.
+Use Node 26, Git and Bun 1.4.5. Run these commands from the folder containing this README. Copy the entire `hub/` directory into your own repository or unpack `argus-source.tar.gz` from a release. It includes the report schema, TypeScript definitions and Docker build context. Rig checks the two generated files in `src/contract/` against its Go types in CI.
+
+The trial runs the Go worker. Build it from the repository root with `go build -o <path> ./cmd/argus-worker`, or download the release asset for your machine as described in [Without Rig](#without-rig). Set `ARGUS_WORKER` to its path, or put it on your PATH as `argus-worker`.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
 bun run build
-node dist/trial.mjs
+ARGUS_WORKER=<path> node dist/trial.mjs
 ```
 
 If the bundles already exist, only the last command is needed. The trial binds a random loopback port and prints its URL. It uses a temporary repository, an in-memory database and one real local worker. Keep the terminal open.
 
 1. Open the printed Forge URL. Once `local-trial` appears, choose **Send job** and **Queue job**. The clean commit prints `From the commit`.
 2. Run the exact CLI command printed by the trial in a second terminal. The test should print `From the uncommitted patch`. Open the new job in Forge to compare the revision, patch size, log and exit code.
-3. Choose **Sample fleet** in the hub menu for two Linux servers, two MacBooks and a Windows desktop. Try a simulated job or edit **Agents**, **Instructions** and download the reviewed patch. The sample never calls the API. You can also open `dist/index.html` directly.
-4. Stop the trial with Ctrl+C. This removes its temporary files. Use the persistent service below for real client tokens.
+3. Stop the trial with Ctrl+C. This removes its temporary files. Use the persistent service below for real client tokens.
 
 In this folder, `bun run lint` runs Oxlint with the `@nkzw/oxlint-config` preset. `bun run check` runs the type check, lint, build, size report and tests.
 
@@ -31,34 +32,17 @@ From `hub` in the checkout, run the following command with Docker Compose.
 docker compose -f compose.pilot.yaml up --build
 ```
 
-Open [Router on the local pilot](http://127.0.0.1:8788/#router). The first build downloads the pinned CLIProxyAPI 8.1.23 release and checks its SHA-256. The Linux image supports amd64 and arm64. The pilot runs a real proxy with the Argus observer and a simulated provider inside one container. Only the dashboard port is published to the host, on loopback. It uses no existing login or provider key.
+Open [Router on the local pilot](http://127.0.0.1:8788/#/router). The first build downloads the pinned CLIProxyAPI 8.1.23 release and checks its SHA-256. The Linux image supports amd64 and arm64. The pilot runs a real proxy with the Argus observer and a simulated provider inside one container. Only the dashboard port is published to the host, on loopback. It uses no existing login or provider key.
 
 Expect three calls. A Responses request and a streamed Chat Completions request succeed. A third request deliberately returns HTTP 400. Choose **Failed** to inspect it. Choose **Run pilot again** to repeat the sequence. The chart fills as calls arrive. The times measure this local test provider. Stop with Ctrl+C. The pilot keeps its data in memory and its temporary config in a RAM-backed folder.
 
 For a real account, follow [the observer guide](observer/README.md) and [the opt-in Rig modules](rig/README.md). The regular hub image contains neither the proxy nor a model provider.
 
-## Upgrade from `examples/hub/`
-
-Git moves the tracked files to `hub/` and leaves your local files in `examples/hub/`. Stop the old Hub and any gateway before the first start from the new folder. Back up the data and settings. If a destination already exists, compare the two copies before moving anything.
-
-### Docker Compose
-
-1. Move `examples/hub/settings/` to `hub/settings/`. If you use the gateway, move `examples/hub/gateway/` to `hub/gateway/` too. Preserve ownership and permissions so the containers can still read `proxy.secret`, `settings.json`, `observer.token` and `gateway/config.yaml`.
-2. Restart from `hub/` using the same Compose files and project name. Both folders default to project `hub`, which reuses the `hub_hub-data` volume. Keep any custom project name and leave the volume in place.
-
-### Node
-
-1. In `hub/`, run the [install and build commands](#try-it-locally), `bun install --frozen-lockfile --ignore-scripts` and `bun run build`. Set the service working directory to `hub/` and its command to `node dist/server.mjs`.
-2. Keep `HUB_DATA` pointing at the same absolute directory. If you used the default, move the entire `examples/hub/data/` directory to `hub/data/` while the Hub is stopped, or set `HUB_DATA` to the old directory's absolute path.
-3. Check `HUB_SETTINGS`, `HUB_PROXY_SECRET_FILE` and file paths inside the settings JSON, including `router.observerTokenFile`. Node resolves relative paths from the service working directory. Update them to reach the existing files before restarting.
-
-For either setup, check that your existing machines and job history appear before enrolling another worker.
-
 ## Start a persistent hub
 
 Run `node dist/server.mjs` from this folder. Open [the local hub](http://127.0.0.1:8787). The default operator interface trusts local access and binds to IPv4 loopback. Use it on a machine where you trust the other local users. Set `HUB_DATA` to choose the database directory (default `./data`), `PORT` to change the port and `HUB_SETTINGS` to point to a JSON settings file.
 
-The live view starts empty. The sample at `/demo` uses the same frontend with separate in-memory data. The header shows which mode is active.
+The view starts empty.
 
 ### Docker behind your existing access proxy
 
@@ -69,22 +53,39 @@ The live view starts empty. The sample at `/demo` uses the same frontend with se
 | Request | Proxy policy |
 | --- | --- |
 | Browser pages, downloads and operator API calls | Authenticate the operator and inject `X-Rig-Hub-Proxy` with the shared secret. Preserve the browser's `X-Rig-Hub` header. |
-| `POST /api/report` and `POST /api/worker/*` | Forward the worker's `Authorization: Bearer …` unchanged. No interactive sign-in or redirects. |
+| `POST /api/worker/*` | Forward the worker's `Authorization: Bearer …` unchanged. No interactive sign-in or redirects. |
+| `/api/submit/*` | Forward the submitter's `Authorization: Bearer …` unchanged. No interactive sign-in or redirects. |
 | `POST /api/router/observe` | Only when the observer is enabled, forward its dedicated bearer token unchanged. Keep all other Router endpoints behind operator access. |
-| `/api/offers` and `/api/jobs` including job subpaths | Forward submitter bearer requests without an interactive sign-in. Send browser requests through the operator policy. |
 | `GET /healthz` | Returns only `ok`. |
 
 Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interfaces and require the proxy header on operator routes. Keep the database on one service instance. It stores reports, file paths, job output and queued patches. Protect the volume and its backups accordingly.
 
 ## Enroll a worker
 
-Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Download `worker.token`, `worker.json` and `rig-hub.cjs` together to a private folder on that machine. The hub shows the download once and stores a hash. Restrict token files to the account running the client.
+Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
+
+### With Rig
+
+In your private config repo, run `aqt-rig module add argus`. Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
+
+On the machine, add the following flags to your normal setup command. Keep your usual Git URL, profile and timer options. Replace the ID and address with the ones from Connect.
 
 ```sh
-node rig-hub.cjs --config worker.json worker
+aqt-rig init --id macbook-pro --report-url https://hub.example.org/api/worker/report --report-token-file worker.token
 ```
 
-The Go worker can use the same `worker.json` and token. Build it from the Rig repository root with `go build ./cmd/argus-worker`. Stop the Node worker first, then run `argus-worker --config worker.json check` and `argus-worker --config worker.json run` with the binary on your PATH. Run only one worker per machine ID. The [machine protocol](protocol.md) describes the requests a custom Hub needs to handle.
+Rig stores the token before it applies the profile. The worker uses that same file. Node and Bun are unnecessary on a worker unless a named job needs them.
+
+### Without Rig
+
+Choose **Manual** and download `worker.json` beside `worker.token`. For a remote machine, set `url` to a reachable HTTPS origin. Download the matching `argus-worker-<os>_<arch>` release asset, check it against `argus-checksums.txt`, and put it on your PATH as `argus-worker` (with `.exe` on Windows). On Linux and macOS give the file execute permission.
+
+```sh
+argus-worker --config worker.json check
+argus-worker --config worker.json run
+```
+
+To run at login, stop the foreground process and use `argus-worker --config worker.json service install`. It copies the executable to `~/.local/share/argus/argus-worker`, with `.exe` on Windows, and registers that copy as the user service `argus-worker`: a systemd user unit on Linux, a LaunchAgent on macOS and a scheduled task on Windows. Keep the config at a stable path. To upgrade, run `service install` from the new executable. Use `service status` or `service uninstall` with the same config path. Uninstall leaves the installed copy in place. A user account runs one worker service, and a machine ID belongs to one worker.
 
 ### Icon and color
 
@@ -98,19 +99,20 @@ A worker token authorizes three kinds of data. They arrive separately, and a mac
 
 | Data | Sender | Timing |
 | --- | --- | --- |
-| Heartbeat | `rig-hub.cjs worker` | Every five seconds. It carries the readings, the slot count, the IDs of running jobs and the advertised jobs. The hub shows a worker as offline 45 seconds after the last one. |
-| Advertised jobs | `rig-hub.cjs worker` | The worker reads `projects` from its JSON and each checkout's HEAD once a minute. It sends the list inside the heartbeat. It skips a project whose HEAD it cannot read and logs the reason. |
+| Heartbeat | Worker | Every five seconds. It carries the readings, the slot count, the IDs of running jobs and the advertised jobs. The hub shows a worker as offline 45 seconds after the last one. |
+| Advertised jobs | Worker | The worker scans each checkout's HEAD once a minute. It sends the list inside the heartbeat. It skips a project whose HEAD it cannot read and logs the reason. |
 | Rig report | `aqt-rig` | After init, sync, apply and upgrade, once the machine has the report flags below. The worker process plays no part in it. |
 
-A submitter token belongs to a CLI or an agent and not to a machine. It can list advertised jobs and queue, read and cancel jobs. It cannot send heartbeats or reports, and a worker token cannot queue jobs.
+A submitter token belongs to a CLI or an agent and not to a machine. It can list advertised jobs and queue, read and cancel jobs. It cannot send heartbeats or reports, and a worker token cannot queue jobs. The hub accepts a worker token only under `/api/worker/` and a submitter token only under `/api/submit/`.
 
 ### Worker settings
 
-A fresh worker sends telemetry only. Edit its JSON and restart the process to add named jobs and file inventory. [The worker example](worker.example.json) shows Go tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. Use native executables on Windows or put the interpreter first. Relative paths resolve from the client JSON. `~/` means the current user's home. The client rejects a key it does not know, at any depth, prints the key's path and exits with code 1. One worker advertises at most 256 jobs across all projects.
+A fresh worker sends telemetry only. The worker reloads its JSON. For a managed worker, edit the module call and apply it. [The worker example](worker.example.json) shows Go tests, a compilation check, a build and three agent profiles. Remove unused entries. Each command is an argument array. To queue a job behind other work on the machine, put the queue program first, for example `["q", "go", "test", "./..."]`. Use native executables on Windows or put the interpreter first. Relative paths resolve from the worker JSON. `~/` means the current user's home. Use `argus-worker --config worker.json check` to catch an unknown setting or a missing token before starting. One worker advertises at most 256 jobs across all projects.
 
 | Setting | Meaning |
 | --- | --- |
 | `url` | The root origin the machine can reach. Use HTTPS beyond localhost. |
+| `tokenFile` | The private worker token file. A relative path starts beside the JSON. |
 | `slots`, `reserveGiB` | Maximum parallel jobs and minimum free space. Defaults are one job and 10 GiB. |
 | `volume` | A path on the filesystem to measure. Defaults to the home folder. Pick the volume holding the worker's temporary worktrees for disk protection. |
 | `onBattery` | Set to `true` to accept jobs while on battery. The default pauses new work when battery use is detected. |
@@ -121,13 +123,7 @@ A fresh worker sends telemetry only. Edit its JSON and restart the process to ad
 
 Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show N/A. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in Maintenance before issuing a replacement.
 
-For rig reports, use these flags on the machine's next normal `aqt-rig init`. The command also applies the config and normally enables its timer. Keep your usual profile, repo and timer flags.
-
-```sh
-aqt-rig init --id macbook-pro --report-url https://hub.example.org/api/report --report-token-file worker.token
-```
-
-If you re-enroll the same worker ID, Argus keeps its report history. Rig stores its own copy of the token. Include `--report-token-file worker.token` with the new file on your next `aqt-rig init`, even if the collector is already online. Check that the last accepted report advances.
+To send reports alone, use the same [init flags](#with-rig) and omit the module. Re-enrolling the same worker ID preserves its report history. Pass the new token file to `init` again. Update the file used by any manually configured worker too.
 
 ### When a worker is online but its Rig report is missing
 
@@ -157,11 +153,11 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 **Only grant submitter access to trusted agents.** A named job can execute code in its input, including a submitted patch. A detached worktree isolates checkout changes. The command still runs with the worker account's OS permissions. Use a dedicated low-privilege account or disposable machine for builds. Exclude secrets from the checkout, tracked changes and command output.
 
 - The web form submits a clean advertised commit. The CLI includes the working tree's net tracked changes against HEAD, including staged and binary edits. Use `--include path/to/new-file` for specific non-ignored untracked files. Resolve conflicts first. The patch limit is 4 MiB.
-- Each worker needs the exact commit locally or fetchable from its origin. An unpushed commit available only on the submitter cannot run elsewhere. Install the project toolchain on the worker. The worktree starts without ignored directories such as `node_modules`. The worker creates it with `core.hooksPath` set to an empty folder for that one `git worktree add`, so no Git hook runs for it, `post-checkout` included, and no Git configuration changes. Hooks keep running for every other Git command in the worker checkout, and a hook that the job's own command triggers runs as usual. Git still applies the checkout's configured filters, such as Git LFS. Make any dependency preparation, and anything a `post-checkout` hook would have done, part of the named job, for example `["sh", "-c", "npm ci && npm test"]`. If `q` is available the worker uses it to queue the command.
+- Each worker needs the exact commit locally or fetchable from its origin. An unpushed commit available only on the submitter cannot run elsewhere. Install the project toolchain on the worker. The worktree starts without ignored directories such as `node_modules`. The worker creates it with `core.hooksPath` set to an empty folder for that one `git worktree add`, so no Git hook runs for it, `post-checkout` included, and no Git configuration changes. Hooks keep running for every other Git command in the worker checkout, and a hook that the job's own command triggers runs as usual. Git still applies the checkout's configured filters, such as Git LFS. Make any dependency preparation, and anything a `post-checkout` hook would have done, part of the named job, for example `["sh", "-c", "npm ci && npm test"]`.
 - Forge matches project and job name. It prefers the requested revision, then spreads jobs by occupied slot fraction and CPU load. Use `--pin ID` to wait for a particular worker. Full, reserved, low-disk or offline workers stop receiving jobs. A worker is offline after 45 seconds. A job whose worker stops renewing its 90-second lease becomes **lost**. Check it before resubmitting.
 - Omit `--wait` to get the job ID immediately. Without `--json`, `watch` and `--wait` stream output. With `--json` they print a single result and return the job's exit code on completion. Cancellations, lost jobs and timeouts return a nonzero code.
 - Every client request times out after 10 seconds. The CLI sends a submission once. If `run` fails with a network error, the hub may still have queued the job, so check Forge before running it again. The hub rejects a submission that contains an unknown key.
-- A worker repeats a claim that got no reply, or a 429 or 5xx, twice with the same request ID. If both fail, it keeps the ID and sends it again after its next heartbeat. The hub answers a repeated ID with the same job, or with nothing if that job was cancelled or ended in the meantime. A worker never starts one job ID twice. It sends output in numbered parts every 400 milliseconds, and the hub ignores a part it already has. It repeats the last part and the result up to four times, waiting 250 milliseconds and then twice as long each time. If the end of the log still does not arrive, the job's error says the output is incomplete.
+- A worker repeats a claim that got no reply, or a 429 or 5xx, twice with the same request ID. If both fail, it keeps the ID and sends it again after each heartbeat, for up to 90 seconds from the first request. The hub answers a repeated ID with the same job, or with nothing if that job was cancelled or ended in the meantime. A worker never starts one job ID twice. It sends output in numbered parts every 400 milliseconds, and the hub ignores a part it already has. It repeats the last part and the result up to four times, waiting 250 milliseconds and then twice as long each time. If the end of the log still does not arrive, the job's error says the output is incomplete.
 - A worker that gets no heartbeat through for 70 seconds stops its jobs.
 - The worker removes the worktree and any build products on completion. The hub retains up to 524,288 characters of output per job. It removes finished jobs older than 14 days when a worker finishes a job.
 - The fleet reply the dashboard polls carries every unfinished job and the 30 most recently finished. Forge loads older jobs from `GET /api/jobs` in pages of 30 when you choose **Show more jobs**. The request takes `section`, `project` and the `cursor` of the previous page.
@@ -201,8 +197,8 @@ Merge through GitHub. While Agents is open, it refreshes the baseline and the la
 | Path | Contents |
 | --- | --- |
 | `src/contract` | The Effect schemas for everything that crosses the network: heartbeats, jobs, fleet data, config changes, Router and Turnstash data. Client, server and web import their types from here. |
-| `src/domain` | Functions without I/O: machine rows, badges, job and slot counts, inventory comparison, call matching. The sample fleet is here too. |
-| `src/client` | The `rig-hub.cjs` CLI: worker loop, job runner, Git snapshot, readings. |
+| `src/domain` | Functions without I/O: machine rows, badges, job and slot counts, inventory comparison, call matching. |
+| `src/client` | The `rig-hub.cjs` CLI for submitters and the Git snapshot it sends. |
 | `src/server` | The Hono service, the SQLite store, job scheduling and the GitHub, Turnstash and CLIProxyAPI adapters. `trial.ts` and `pilot.ts` are the two local demos. |
 | `src/web` | The dashboard. `features/` has one folder per page group, `hub/` has the API client and shared state, `routes/` has the page shell, and `ui/` has shared components. |
 | `scripts/size.ts` | The size report for the four bundles. |
@@ -210,8 +206,8 @@ Merge through GitHub. While Agents is open, it refreshes the baseline and the la
 
 Client, server and web validate input with the Effect schemas in `src/contract`. Use Effect for new code that waits, retries, times out or holds something that must be released, such as a request, a child process or a timer. Keep calculations as plain functions in `src/domain`. The store uses the synchronous `node:sqlite` API, so its queries stay plain calls. In the dashboard, `hub/client.ts` runs each request as an Effect and pages read the results through TanStack Query.
 
-The dashboard uses TanStack Router with hash history. A page address looks like `/#/forge?project=aqt-rig`, and the older `#forge?project=aqt-rig` form still opens the same page. Hash links work when `dist/index.html` is opened from disk. TanStack Query polls the hub and caches the replies.
+The dashboard uses TanStack Router with hash history. A page address looks like `/#/forge?project=aqt-rig`. TanStack Query polls the hub and caches the replies.
 
 Tailwind utilities carry the `tw:` prefix, as in `tw:flex`. Rules in the feature CSS files sit in a lower cascade layer, so a `tw:` utility on the same element wins.
 
-Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file, and the sample works offline. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 260 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.
+Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 260 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.

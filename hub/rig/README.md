@@ -1,35 +1,48 @@
-# Add a service to your private Rig config
+# Add Argus to a private Rig config
 
-A Rig module is a TypeScript function that takes a `Machine`. The private config repository owns the function and chooses which profiles call it. Adding one needs no change to the `aqt-rig` executable or the default config that other people receive.
+Run `aqt-rig module add argus` once in the config repo. Rig copies the TypeScript module and its worker pins into `lib/argus/`. Put the choices for your machines in `modules/argus.ts`.
 
-## Select the profiles
+```ts
+import type { Machine } from "aqt-rig";
+import { argus } from "../lib/argus/index.ts";
 
-1. Copy the files you want from [modules](modules/) into the `modules` folder of your config repo. [fleet.ts](modules/fleet.ts) combines all three services, so copy its imports too if you use it.
-2. Adapt the addresses, local checkouts, slots and job names. Start with one machine. Import the function in the existing `rig.ts` and call it in the chosen profile. [rig.ts](rig.ts) here shows possible profiles for Linux, macOS and Windows. Keep your normal defaults and existing agent setup.
-3. Run `aqt-rig validate` and `aqt-rig apply --dry-run` in the config checkout. Inspect the proposed files and commands. Run `aqt-rig apply` when the preview matches what you intend to change.
-4. Once these files exist on your config repo's default branch, open **Agents**, **Configs** and select `modules/fleet.ts`. A proposed change goes through a Git diff and an explicit PR approval. Merge in GitHub and check the rollout on each machine. Restart an already running worker after its JSON changes.
-
-## Choose only what you need
-
-| Function | What it manages | What stays local |
-| --- | --- | --- |
-| [forge](modules/forge.ts) | Worker JSON with slots, disk reserve, agent paths and named tasks. Omitting `projects` gives a new machine collection only. | The worker credential, local Git checkouts and the worker process. |
-| [turnstash](modules/turnstash.ts) | A recurring sync through Turnstash's own scheduler on an enrolled machine. | The Turnstash CLI, identity, token, provider choices and archive state. |
-| [gateway](modules/gateway.ts) | A dedicated `~/.codex/rig-hub.config.toml` for the proxy. | Your usual config, existing logins and the client key supplied to that session. |
-
-### Connect Forge and Turnstash
-
-Save the [worker token](../README.md#enroll-a-worker) as `~/.config/rig-hub/worker.token` and keep it out of Git. Rig writes `~/.config/rig-hub/worker.json`. Run the downloaded CLI with that config.
-
-```sh
-node rig-hub.cjs --config ~/.config/rig-hub/worker.json worker
+export function worker(m: Machine) {
+  argus(m, { url: "https://hub.example.org" });
+}
 ```
+
+Import `worker` in `rig.ts` and call `worker(m)` only in the profiles you want to monitor. Run `aqt-rig validate` and `aqt-rig apply --dry-run`. Commit `lib/argus/`, `lib/modules.json` and your profile changes. Follow [enrollment](../README.md#with-rig) on each participating machine. If Rig already reports to this Hub, use `aqt-rig apply`. Check the first heartbeat in Machines.
+
+The worker starts with telemetry only. [The example](modules/argus.ts) adds the config repo, agent file hashes and local job definitions. Review the [permissions of a job](../README.md#submit-work-from-an-agent) before enabling any. The Hub can propose a PR for `modules/argus.ts`. Keep `lib/argus/` unchanged so `aqt-rig module update argus` can refresh it.
+
+## What runs on a machine
+
+- Rig writes `~/.config/argus/worker.json`. The worker resolves `../aqt-rig/report.token` beside that file, so it uses the home selected by Rig even with `--home`. Override `tokenFile` to run without Rig reports. Keep the token itself out of Git.
+- A release build downloads the pinned worker for the current OS and architecture under `~/.local/share/argus/workers/<sha256>/`. The service step checks the digest again before running it. Its `service install` copies itself to `~/.local/share/argus/argus-worker`, with `.exe` on Windows, and the service runs that copy. Source builds without release pins expect `argus-worker` on PATH. Set `release: "path"` to choose this explicitly.
+- The worker runs as your account. Linux uses systemd user services. A headless host needs a running user manager, with lingering enabled if it should run while logged out. macOS uses a LaunchAgent. Windows runs a scheduled task at sign-in. These are separate from Rig's sync timer.
+- The worker rereads the config and token between heartbeats. Jobs already running keep their original commands. A missing file leaves the worker waiting. Run `~/.local/share/argus/argus-worker service status` to check registration, or `check` to check the config and token.
+
+## Updates and removal
+
+Run `aqt-rig module update argus` with a newer Rig release. Review and commit the changed pins. Each release embeds its version in the worker, so updating the bundled pins replaces the worker even if its source is unchanged.
+
+To update the worker independently, save the release's `argus-release.ts` in `modules/`. Inspect the URLs and hashes before committing the file. Import `{ release }` from `"./argus-release.ts"` in your wrapper and pass `release` to `argus(m, { url, release })`. The next apply downloads a separate file.
+
+An upgrade does not wait for jobs. The apply copies the new worker over the installed one and leaves a running service alone. On Linux and macOS the running worker sees that its file changed. It stops claiming jobs, finishes the ones it has and exits, and systemd or launchd starts the new file a few seconds later. A release that changes the unit or the LaunchAgent itself restarts the service instead, which cancels running jobs. Windows cannot replace a running executable, so there an upgrade stops the scheduled task, which cancels running jobs, and starts it again with the new file. A failed install fails the step, and the next apply tries again. A failed first install removes the registration it created. On Windows the task can stay stopped until then.
+
+To remove the worker, remove the profile call and run `aqt-rig apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply runs the installed worker to unregister the service, so removal works even after a failed upgrade or a deleted download. A failed uninstall stays pending for the next manual apply. The installed worker, the cached downloads and the report token stay in place. Revoke the machine in Maintenance only when you also want its reports to stop.
+
+## Other services
+
+[The sample profiles](rig.ts) use [fleet.ts](modules/fleet.ts) to combine the worker with [Turnstash](modules/turnstash.ts) and an optional [gateway](modules/gateway.ts). Copy only the modules you call and their imports.
+
+### Connect Turnstash
 
 Install Turnstash on each machine whose coding sessions you want to collect. Review which providers and transcript directories the collector will read before scheduling sync. For a new enrollment, create a machine in Turnstash Settings and use its generated `turnstash connect` command locally. Existing installations keep their current connection. Check `turnstash status` before enabling `turnstash(m, { everyMinutes: 15 })`.
 
 The module checks the runner, timer and interval. If the check fails, it requires a connected CLI before calling `turnstash schedule install`. Opting in lets the module replace a different schedule. Removing the step lets Rig undo a schedule it installed. The connection and archive stay in place. If you move Bun or change provider paths, reinstall the schedule with Turnstash to refresh its saved environment.
 
-On the server, supply a separate Turnstash API token with **read** scope in `turnstash.tokenFile`. Copy the machine UUID from **Tokens**, **Machines** into that worker's `turnstashId`. A public per-machine variable declared in your config schema can supply the ID to `forge`. The worker never reads the Turnstash credential file. The hub uses the explicit ID to show last contact and match the machine to its collector version.
+On the server, supply a separate Turnstash API token with **read** scope in `turnstash.tokenFile`. Copy the machine UUID from **Tokens**, **Machines** into that worker's `turnstashId`. A public per-machine variable declared in your config schema can supply the ID to `argus`. The worker never reads the Turnstash credential file. The hub uses the explicit ID to show last contact and match the machine to its collector version.
 
 ### Try one Codex session
 

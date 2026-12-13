@@ -1,7 +1,7 @@
 import { Search as Glass } from "lucide-react";
 import { age, type Device, type ReportState } from "../../domain/fleet";
 import type { Worker } from "../../domain/work";
-import { live, usePreference } from "../hub";
+import { usePreference } from "../hub";
 import { Badge } from "../ui";
 
 /** A tab choice this browser tab remembers. The first choice is the one a new tab starts with. */
@@ -40,8 +40,8 @@ export function GuideLink({ href }: { href: string }) {
 export const accepting = (w: Worker) =>
   w.state !== "Offline" && w.free > 0 && !w.machine.reserved && w.machine.free >= w.machine.reserve;
 
-/** The ID Turnstash knows a machine by. The sample fleet uses the machine's name. */
-export const turnstashId = (machine: Device) => (live ? machine.host?.info?.turnstashId : machine.name);
+/** The ID Turnstash knows a machine by. */
+export const turnstashId = (machine: Device) => machine.host.info?.turnstashId;
 
 export function MachineName({ machine }: { machine: Device }) {
   return (

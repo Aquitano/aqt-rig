@@ -14,7 +14,7 @@ import {
 } from "react";
 import { percent } from "../../../domain/fleet";
 import { blocked, groupBy, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
-import { live, useHub } from "../../hub";
+import { useHub } from "../../hub";
 import { Badge } from "../../ui";
 
 const colors = ["#d9d087", "#7ed5c4", "#91c5fb", "#c79eea"];
@@ -357,7 +357,7 @@ export function Flow({
   }
   return (
     <div
-      className={live ? "forge-flow" : "forge-flow sample"}
+      className="forge-flow"
       style={{ gridTemplateRows: `auto ${Math.max(140, projects.length * 101, workers.length * 76)}px` }}
     >
       <h2>

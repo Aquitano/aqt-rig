@@ -2,34 +2,11 @@ import { useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Wrench } from "lucide-react";
 import type { Timeline as Page, Traffic } from "../../../contract";
-import { live, message, requests } from "../../hub";
+import { message, requests } from "../../hub";
 import { Detail } from "../../ui";
 import type { Session } from "./format";
 
 type Step = { cursor: string; expectedVersion: string };
-
-function example(session: Session): Page {
-  const start = Date.parse(session.startedAt);
-  const end = Date.parse(session.endedAt);
-  const modelId =
-    { codex: "gpt-6-codex", claude: "opus", opencode: "gemini-pro", pi: "qwen" }[session.provider] ?? "Local";
-  const tools = ["read", "search", "edit", "test", "build"];
-  const events = session.requestCount * 2 - 1;
-  const items = Array.from({ length: events }, (_, i): Page["items"][number] => {
-    const tool = i % 2 === 1;
-    return {
-      kind: tool ? "tool" : "request",
-      timestamp: new Date(start + ((end - start) * i) / Math.max(1, events - 1)).toISOString(),
-      modelId: tool ? null : modelId,
-      previousModelId: null,
-      toolName: tool ? tools[((i - 1) / 2) % tools.length] : null,
-      toolStatus: tool ? (i === 7 ? "error" : "ok") : null,
-      costUsd: tool ? null : session.costUsd / session.requestCount,
-      cumulativeCostUsd: (session.costUsd * (Math.floor(i / 2) + 1)) / session.requestCount,
-    };
-  });
-  return { version: "sample", nextCursor: null, totalEvents: items.length, items };
-}
 
 /** The status of a request the hub refused for good. Asking again gets the same answer, so nothing retries it. */
 function refusal(error: unknown) {
@@ -100,9 +77,6 @@ export function Timeline({ session }: { session: Session }) {
     // A cursor only works with the version that issued it, so a later page never changes and the first one does.
     queryKey: step ? [...scope, step.expectedVersion, step.cursor] : [...scope, "first", session.endedAt],
     queryFn: async ({ signal }) => {
-      if (!live) {
-        return example(session);
-      }
       try {
         return await requests.timeline(session.id, step ?? {}, signal);
       } catch (error_) {

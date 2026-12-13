@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import {
   ArrowUpRight,
   Bot,
@@ -22,7 +23,7 @@ import {
   total,
   type ReportState,
 } from "../../../domain/fleet";
-import { live, useHub } from "../../hub";
+import { paths, useHub } from "../../hub";
 import { Traffic } from "../../ui/chart";
 import { routerHealth } from "../../../domain/traffic";
 import { Gauge, LinkRow, Meter, Metric } from "../../ui";
@@ -78,9 +79,9 @@ export function Attention({ all = false }: { all?: boolean }) {
         </LinkRow>
       ))}
       {!all && links.length > 6 && (
-        <a className="more blue" href="#maintenance">
+        <Link className="more blue" to={paths.Maintenance}>
           See all {links.length} findings
-        </a>
+        </Link>
       )}
     </section>
   );
@@ -98,9 +99,6 @@ export function Onboarding() {
         </p>
       </div>
       <div className="tw:flex tw:flex-wrap tw:gap-1.5">
-        <a className="action" href="/demo" target="_blank" rel="noreferrer">
-          Sample fleet <ArrowUpRight size={15} />
-        </a>
         <button type="button" className="action primary" onClick={() => open("Connect")}>
           <Plus size={16} />
           Connect machine
@@ -115,7 +113,7 @@ export function Overview() {
   const { workers, running, queued, used, slots } = workload;
   const reporting = devices.filter((m) => !offline(m)).length;
   const hosts = real?.hosts ?? [];
-  const rig = live ? fleetReport(hosts, now) : "accepted";
+  const rig = fleetReport(hosts, now);
   const reportProblem = rig !== "accepted" && rig !== "none";
   const online = workers.filter((w) => w.state !== "Offline").length;
   const disks = devices.filter((m) => m.total > 0);
@@ -168,7 +166,7 @@ export function Overview() {
       value: profiles,
       unit: "agent profiles",
       info: reportProblem ? "Report details" : "Agent inventory",
-      time: !live ? "1m ago" : reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.history[0]?.at ?? 0))),
+      time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.history[0]?.at ?? 0))),
       page: reportProblem ? "Maintenance" : "Agents",
       state: rigStates[rig],
       tone: rig === "accepted" ? "green" : reportTone[rig],
@@ -182,7 +180,7 @@ export function Overview() {
           label="Machines"
           value={reporting}
           unit={`/ ${devices.length}`}
-          sub={live ? "Workers online" : "Reporting now"}
+          sub="Workers online"
           chart={<Meter value={reporting} max={devices.length} />}
           onClick={() => open("Machines")}
         />
@@ -238,7 +236,7 @@ export function Overview() {
           <Attention />
         </div>
       )}
-      <a className="forge-strip" href="#forge">
+      <Link className="forge-strip" to={paths.Forge}>
         <Layers size={17} />
         <b>Forge</b>
         <span>Capacity</span>
@@ -247,7 +245,7 @@ export function Overview() {
           {used} / {slots} slots in use
         </span>
         <ChevronRight size={17} />
-      </a>
+      </Link>
       <section className="services">
         <h2>Services</h2>
         {services.map(({ name, icon: Icon, value, unit, info, time, page, state, tone }) => (
