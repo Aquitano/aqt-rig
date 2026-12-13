@@ -256,9 +256,6 @@ func (p problems) texts(node *yaml.Node) []string {
 	return texts
 }
 
-// siblings lists what is in the folder that holds the slash path written relative to base,
-// written the same way, so a misspelt name can be matched against them.
-
 func lookupOrNil(node *yaml.Node, key string) *yaml.Node {
 	if absent(node) {
 		return nil
