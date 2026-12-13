@@ -38,7 +38,7 @@ func commentsAbove(data []byte, at int) int {
 	for at > 0 {
 		start := lineStart(data, at-1)
 		line := strings.TrimSpace(string(data[start:at]))
-		if line == "" || (line[0] != '#' && line[0] != ';') {
+		if line == "" || line[0] != '#' {
 			return at
 		}
 		at = start

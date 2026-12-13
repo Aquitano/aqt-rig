@@ -204,22 +204,11 @@ func equalMembers(a, b []Member) bool {
 		return false
 	}
 	for _, m := range a {
-		if !Equal(m.Value, counterpart(b, m)) {
+		if !Equal(m.Value, get(b, m.Key)) {
 			return false
 		}
 	}
 	return true
-}
-
-// counterpart finds the member of the same key, and an object for an object, since a gitconfig
-// section may hold a variable and a subsection of one name.
-func counterpart(members []Member, m Member) *Value {
-	for _, n := range members {
-		if n.Key == m.Key && (n.Value.Kind == Object) == (m.Value.Kind == Object) {
-			return n.Value
-		}
-	}
-	return nil
 }
 
 // integer reads an integer as JSON or TOML writes it.
@@ -284,19 +273,12 @@ func lookup(format Format, v *Value, path Path) (*Value, lookupState) {
 	return v, found
 }
 
-// step finds the member one key of a path names. A gitconfig section may hold a variable and a
-// subsection of one name: the key names the subsection when the path goes on, and the variable
-// when the path ends there.
+// step finds the member one key of a path names.
 func step(format Format, members []Member, path Path, depth int) int {
-	last := depth == len(path)-1
 	for i, m := range members {
-		if !sameKey(format, len(path), depth, m.Key, path[depth]) {
-			continue
+		if sameKey(format, len(path), depth, m.Key, path[depth]) {
+			return i
 		}
-		if format == Gitconfig && (m.Value.Kind == Object) == last {
-			continue
-		}
-		return i
 	}
 	return -1
 }
