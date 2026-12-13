@@ -20,7 +20,7 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 		return nil, nil
 	}
 	var acPercent *int
-	var unknown bool
+	var unknown, mainsOnline bool
 	for _, entry := range entries {
 		read := func(key string) string {
 			data, _ := fs.ReadFile(supplies, entry.Name()+"/"+key)
@@ -32,6 +32,9 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 		kind := read("type")
 		if kind == "" {
 			unknown = true
+		}
+		if kind == "Mains" && read("online") == "1" {
+			mainsOnline = true
 		}
 		if kind != "Battery" {
 			continue
@@ -50,8 +53,11 @@ func linuxPower(supplies fs.FS) (*bool, *string) {
 		}
 	}
 	// A second, idle battery cannot rule out discharge on an unreadable one.
-	if unknown || acPercent == nil {
-		return nil, nil
+	if !unknown && acPercent != nil {
+		return powerLabel(false, *acPercent)
 	}
-	return powerLabel(false, *acPercent)
+	if mainsOnline {
+		return powerLabel(false, -1)
+	}
+	return nil, nil
 }
