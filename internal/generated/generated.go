@@ -1082,11 +1082,7 @@ func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, res
 			out.SecretLeaves = append(out.SecretLeaves, leaf.Path)
 		}
 	}
-	parsed, err := doc.FromJSON([]byte(resolved.JSON()))
-	if err != nil {
-		return
-	}
-	for _, leaf := range doc.Leaves(parsed) {
+	for _, leaf := range doc.Leaves(resolved.Shape()) {
 		out.Leaves = fold(format, out.Leaves, leaf)
 	}
 }

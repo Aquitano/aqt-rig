@@ -306,8 +306,9 @@ func (v Value) write(out *strings.Builder) {
 	}
 }
 
-// Shape is the value as internal/doc reads it, with a value of the machine as text, which every
-// value of the machine becomes in a file. It is for checking what a format can hold.
+// Shape is the value as internal/doc reads it. A reference reads as text, which most values of the
+// machine become in a file, so the shape of a part checks what a format can hold. Once Resolve
+// has filled in every reference, the shape is what the file gets.
 func (v Value) Shape() *doc.Value {
 	switch v.Kind {
 	case Reference:
