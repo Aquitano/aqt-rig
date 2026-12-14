@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -20,6 +21,14 @@ import (
 var version = "dev"
 
 func main() {
+	// The worker's live heap stays under 1 MiB and its jobs run as separate processes. By default Go lets the
+	// heap reach 4 MiB between collections and gives each processor its own partly used memory.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(25)
+	}
+	if os.Getenv("GOMAXPROCS") == "" && runtime.GOMAXPROCS(0) > 2 {
+		runtime.GOMAXPROCS(2)
+	}
 	os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr))
 }
 
