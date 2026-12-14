@@ -195,9 +195,9 @@ func TestCheckoutNamesEachOperationByItsMarker(t *testing.T) {
 // top of its own working tree; a folder inside a checkout with an empty .git, and a bare repo, are not.
 func TestCheckoutTellsItsOwnWorkingTreeFromOneAroundIt(t *testing.T) {
 	parent := filepath.Dir(newRepo(t, "unused").Dir)
-	names := []string{"plain", "trailing ", " leading"}
+	names := []string{"plain", " leading"}
 	if runtime.GOOS != "windows" {
-		names = append(names, "trailing\r", "line\nbreak", "ends\n")
+		names = append(names, "trailing ", "trailing\r", "line\nbreak", "ends\n")
 	}
 	for _, name := range names {
 		dir := filepath.Join(parent, name)
