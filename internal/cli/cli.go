@@ -363,15 +363,15 @@ func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 
 // chosenRepo is the repo a command that changes the machine, or rewrites the repo's files beyond
 // the ones it names, works on, with machine.yaml as rememberedFor reads it for that repo. It refuses a repo the user did not choose.
-func (g *globals) chosenRepo(sys *System, command string) (string, config.Machine, error) {
+func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.Machine, error) {
 	found, remembered, err := g.foundRepo(sys)
 	if err != nil {
-		return "", config.Machine{}, err
+		return config.Repo{}, config.Machine{}, err
 	}
 	if !found.Chosen() {
-		return "", config.Machine{}, refuseNotChosen(command, found, remembered, sys.Home)
+		return config.Repo{}, config.Machine{}, refuseNotChosen(command, found, remembered, sys.Home)
 	}
-	return found.Path, rememberedFor(remembered, found.Path, sys.Home), nil
+	return found, rememberedFor(remembered, found.Path, sys.Home), nil
 }
 
 func refuseNotChosen(command string, found config.Repo, remembered config.Machine, home string) error {
@@ -422,7 +422,7 @@ func (g *globals) repoAndOS(sys *System, command string) (machine, config.Machin
 		return machine{}, config.Machine{}, err
 	}
 	system, err := config.CurrentOS()
-	return machine{repo: repo, os: system}, remembered, err
+	return machine{repo: repo.Path, os: system}, remembered, err
 }
 
 func machineAt(repo string, remembered config.Machine) (machine, error) {
@@ -464,7 +464,14 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
-			if !opts.DryRun {
+			var found config.Repo
+			var remembered config.Machine
+			if opts.DryRun {
+				var err error
+				if found, remembered, err = g.readRepo(sys); err != nil {
+					return fail(ExitFailed, err)
+				}
+			} else {
 				if _, _, err := g.chosenRepo(sys, "apply"); err != nil {
 					return fail(ExitFailed, err)
 				}
@@ -472,10 +479,15 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
+				// Chosen again under the lock, as machine.yaml may have changed while it waited. A
+				// refusal is no apply, so it saves no result and sends no report.
+				if found, remembered, err = g.chosenRepo(sys, "apply"); err != nil {
+					return fail(ExitFailed, err)
+				}
+				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
 			}
-			m, err := g.builtMachine(cmd.Context(), sys, "apply", !opts.DryRun, true)
+			m, err := g.builtMachine(cmd.Context(), sys, found, remembered, !opts.DryRun, true)
 			if errors.Is(err, errQuiet) {
 				return err
 			}

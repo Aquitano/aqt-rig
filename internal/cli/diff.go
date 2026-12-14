@@ -36,7 +36,11 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			return cobra.MaximumNArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys, "diff", false, true)
+			found, remembered, err := g.readRepo(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			m, err := g.builtMachine(cmd.Context(), sys, found, remembered, false, true)
 			switch {
 			case errors.Is(err, errQuiet):
 				return err

@@ -50,7 +50,7 @@ func toolsCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			defer func() { _ = held.Release() }()
-			tools := secretTools(sys, repo)
+			tools := secretTools(sys, repo.Path)
 			needed, err := neededTools(cmd.Context(), sys, tools, remembered.ExtensionsOff)
 			if err != nil {
 				return fail(ExitFailed, err)

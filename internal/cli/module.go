@@ -63,7 +63,7 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			done, err := rigts.Add(cmd.Context(), repo, args[0], release(sys.Version))
+			done, err := rigts.Add(cmd.Context(), repo.Path, args[0], release(sys.Version))
 			p := g.printer(sys)
 			for _, file := range done.Files {
 				p.line(apply.OK, "add", file)
