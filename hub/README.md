@@ -55,24 +55,27 @@ Before announcing the first release, the maintainer must [make the `argus` packa
 For a fresh Linux installation, create the settings in that directory.
 
 ```sh
-sha256sum --check --ignore-missing argus-checksums.txt
-mv argus-compose.yaml compose.yaml
+sha256sum --check --ignore-missing argus-checksums.txt && mv argus-compose.yaml compose.yaml
 umask 077
 mkdir settings
 openssl rand -hex 32 > settings/proxy.secret
 printf '{}\n' > settings/settings.json
 ```
 
-The container runs as UID 1000. If your account has another UID, grant UID 1000 read access to both files and search access to the settings directory before starting the Hub.
+The container runs as UID 1000. If your account has another UID, grant UID 1000 read access to both files and search access to the settings directory before starting the Hub. On a fresh install as root with standard Docker UID mapping, run `chown 1000:1000 settings settings/proxy.secret settings/settings.json`.
 
 ```sh
-docker compose up -d --wait
+docker compose -f compose.yaml up -d --wait
 curl -fsS http://127.0.0.1:8787/healthz
 ```
 
 Expect `ok`. Compose binds only to `127.0.0.1:8787`, mounts settings read-only and stores SQLite in the `hub-data` volume. Add integrations from [the settings example](settings.example.json) as needed. To build locally instead, use the source checkout's `hub/compose.yaml` with the same settings and run `docker compose up -d --build --wait` there.
 
-To upgrade, back up SQLite and keep your settings, proxy secret and Compose project name. Check the new release file in a separate directory, then update the image tag in your existing Compose file and run `docker compose up -d --wait`. Changing the project name selects a different volume.
+Before upgrading, back up SQLite. Download the new Compose file and its checksums into an empty directory and verify them as above. Stop if verification fails. Keep the existing project directory, project name, settings and proxy secret. Changing the project name selects a different database volume.
+
+For an unmodified setup, replace the existing `compose.yaml` with the verified file. If you have local changes, compare both files and keep your overrides. When switching from a source build, replace the service's `build:` section with the release's `image:` line.
+
+Run `docker compose up -d --wait` in the original project directory, then check `/healthz`.
 
 Route a dedicated HTTPS origin to the hub. Configure your access proxy with the value from `settings/proxy.secret`. Strip any incoming `X-Rig-Hub-Proxy` before adding your own header. Keep the backend port private.
 
@@ -92,7 +95,7 @@ Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pic
 
 ### With Rig
 
-With Rig 0.7.0 or later, run `aqt-rig --repo . module add argus` in your private config repo. Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
+With Rig 0.7.0 or later, run `aqt-rig --repo . module add argus` from the root of your private config repo (the directory with `rig.yaml`). Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
 
 On the machine, add the following flags to your normal setup command. Keep your usual Git URL, profile and timer options. Replace the ID and address with the ones from Connect.
 
