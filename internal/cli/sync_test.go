@@ -284,7 +284,7 @@ func TestSignersInMachineYAMLHoldASyncThatCannotCheckSignatures(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Sync.State != state.SyncBlocked || s.Sync.Reason.Code != state.ReasonUnverified || !strings.Contains(s.Sync.Reason.Message, signers) ||
+	if s.Sync.State != state.SyncBlocked || s.Sync.Reason.Code != state.ReasonRefused || !strings.Contains(s.Sync.Reason.Message, signers) ||
 		f.git(f.repo, "rev-parse", "HEAD") != head {
 		t.Errorf("a sync whose signers file is missing: %+v", s.Sync)
 	}

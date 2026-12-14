@@ -1,8 +1,11 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
@@ -13,11 +16,11 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// verify stops the update from head to target, when machine.yaml names signers, unless every
-// file outside skill folders that it changes is as a trusted key signed it. That holds when
-// target has the same files outside skill folders as head, or when upstream has the same ones as
-// each newest incoming commit a trusted key signed. Only the newest count, so an unsigned commit
-// cannot bring back the config of a signed commit that a later signed commit replaced.
+// verify stops the update from head to target, the upstream or the tested merge's tree, when
+// machine.yaml names signers, unless every file outside skill folders that it changes is in
+// target as it is in each newest incoming commit a trusted key signed. Only the newest count, so
+// an unsigned commit cannot bring back the config of a signed commit that a later signed commit
+// replaced.
 func (r *run) verify(head, upstream, target string) error {
 	signers := r.env.Apply.Machine.Signers
 	if signers == "" {
@@ -32,7 +35,7 @@ func (r *run) verify(head, upstream, target string) error {
 		return err
 	}
 	newest := newestSigned(incoming)
-	scope, err := ScopeAt(r.ctx, r.repo, r.rig, append([]string{head, upstream}, newest...)...)
+	scope, err := r.trustedScope(head, upstream, newest)
 	if err != nil {
 		return err
 	}
@@ -40,18 +43,55 @@ func (r *run) verify(head, upstream, target string) error {
 	if err != nil || len(changed) == 0 {
 		return err
 	}
-	trusted := len(newest) > 0
+	if len(newest) == 0 {
+		return r.unverified(scope, incoming, upstream, changed)
+	}
+	var unsigned []string
 	for _, signed := range newest {
-		differ, err := r.configChanges(scope, signed, upstream)
+		differ, err := r.repo.ChangedPaths(r.ctx, signed, target)
 		if err != nil {
 			return err
 		}
-		trusted = trusted && len(differ) == 0
+		for _, path := range changed {
+			if slices.Contains(differ, path) && !slices.Contains(unsigned, path) {
+				unsigned = append(unsigned, path)
+			}
+		}
 	}
-	if trusted {
+	if len(unsigned) == 0 {
 		return nil
 	}
-	return r.unverified(scope, incoming, upstream, changed)
+	return r.unverified(scope, incoming, upstream, unsigned)
+}
+
+// trustedScope is the scope that decides which incoming files are skills. A folder is a skill
+// when it holds SKILL.md in the working tree, in head or in a newest signed commit, or when it
+// holds SKILL.md in upstream and is in none of them, so an unsigned commit can add a skill but
+// cannot turn a folder that holds config into one.
+func (r *run) trustedScope(head, upstream string, newest []string) (config.Scope, error) {
+	trusted := append([]string{head}, newest...)
+	scope, err := ScopeAt(r.ctx, r.repo, r.rig, trusted...)
+	if err != nil {
+		return config.Scope{}, err
+	}
+	var existing []string
+	for _, rev := range trusted {
+		folders, err := r.repo.Folders(r.ctx, rev, scope.Dirs)
+		if err != nil {
+			return config.Scope{}, err
+		}
+		existing = append(existing, folders...)
+	}
+	added, err := r.repo.FoldersWith(r.ctx, upstream, config.SkillFile, scope.Dirs)
+	if err != nil {
+		return config.Scope{}, err
+	}
+	for _, folder := range added {
+		if _, err := os.Lstat(filepath.Join(r.repo.Dir, filepath.FromSlash(folder))); errors.Is(err, fs.ErrNotExist) && !slices.Contains(existing, folder) {
+			scope.AddSkills([]string{folder})
+		}
+	}
+	return scope, nil
 }
 
 // canVerify fails closed: without a readable signers file, a git that checks SSH signatures and
@@ -103,9 +143,9 @@ func (r *run) configChanges(scope config.Scope, from, to string) ([]string, erro
 	}), err
 }
 
-// unverified stops the run, naming the oldest incoming commit that is not signed and changes
-// config that none of its parents has, or else upstream.
-func (r *run) unverified(scope config.Scope, incoming []git.Incoming, upstream string, changed []string) error {
+// unverified stops the run, naming the oldest incoming commit that is not signed and changes one
+// of the unsigned files in a way none of its parents has, or else the files alone.
+func (r *run) unverified(scope config.Scope, incoming []git.Incoming, upstream string, unsigned []string) error {
 	signers := r.env.Apply.Machine.Signers
 	for _, c := range slices.Backward(incoming) {
 		if c.Signed {
@@ -115,11 +155,12 @@ func (r *run) unverified(scope config.Scope, incoming []git.Incoming, upstream s
 		if err != nil {
 			return err
 		}
+		files = slices.DeleteFunc(files, func(path string) bool { return !slices.Contains(unsigned, path) })
 		if len(files) > 0 {
 			return r.blockUnverified(fmt.Sprintf("%s %q changes %s, and no key in %s signed it; %s", short(c.Hash), c.Subject, names.List(files), signers, remedy), files...)
 		}
 	}
-	return r.blockUnverified(fmt.Sprintf("%s holds config that the newest commits a key in %s signed do not hold; %s", short(upstream), signers, remedy), changed...)
+	return r.blockUnverified(fmt.Sprintf("taking in %s would change %s to what the newest commits a key in %s signed do not hold; %s", short(upstream), names.List(unsigned), signers, remedy), unsigned...)
 }
 
 const remedy = "sync takes it in once a commit a trusted key signed holds the same config, such as an empty one signed on top, or take it in yourself with git pull"
@@ -142,7 +183,7 @@ func (r *run) introduced(scope config.Scope, c git.Incoming) ([]string, error) {
 
 func (r *run) blockUnverified(message string, files ...string) error {
 	r.print(apply.Fail, "blocked", message)
-	return stop(state.SyncBlocked, state.ReasonUnverified, message, files...)
+	return stop(state.SyncBlocked, state.ReasonRefused, message, files...)
 }
 
 func short(hash string) string {

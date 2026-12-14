@@ -32,7 +32,7 @@ export interface Status {
     readonly held_since: string | null;
     readonly interval_seconds: number;
     readonly reason: {
-      readonly code: "not-on-branch" | "detached-head" | "no-upstream" | "operation-in-progress" | "fetch-failed" | "conflict" | "update-refused" | "rig-version" | "unverified" | "push-failed" | "unfinished" | "config-invalid" | "profile-unknown" | "unexpected";
+      readonly code: "not-on-branch" | "detached-head" | "no-upstream" | "operation-in-progress" | "fetch-failed" | "conflict" | "update-refused" | "rig-version" | "push-failed" | "unfinished" | "config-invalid" | "profile-unknown" | "unexpected";
       readonly message: string;
       readonly files?: readonly string[];
     } | null;

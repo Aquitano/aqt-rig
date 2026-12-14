@@ -15,7 +15,7 @@ Only the timer's sync runs `aqt-rig upgrade`, when the last upgrade is older tha
 
 ## Signed config
 
-When `signers` in `machine.yaml` names an SSH allowed signers file, sync takes in a change to a file outside skill folders, such as `rig.ts`, a module, `rig.yaml`, `.env.schema` or an extension, only in the tree of a commit a key in that file signed. Skill commits and sync's own merges pass unsigned. Otherwise sync stops as `blocked` with `sync.reason.code` `unverified`, takes in nothing, applies nothing and pushes nothing. It also stops so when the file cannot be read, git is older than 2.34, or `ssh-keygen` is not on the tool path.
+When `signers` in `machine.yaml` names an SSH allowed signers file, sync takes in a change to a file outside skill folders, such as `rig.ts`, a module, `rig.yaml`, `.env.schema` or an extension, only in the tree of a commit a key in that file signed. Skill commits and sync's own merges pass unsigned, but a `SKILL.md` added unsigned to a folder that already holds files is config, like the rest of that folder. Otherwise sync stops as `blocked` with `sync.reason.code` `update-refused`, takes in nothing, applies nothing and pushes nothing. It also stops so when the file cannot be read, git is older than 2.34, or `ssh-keygen` is not on the tool path.
 
 1. Read `sync.reason.message`. It names the unsigned commit and the files it changes, or the cause.
 2. When it names a cause, tell the owner what to fix.

@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion changes whenever a key of the JSON output changes meaning or goes away.
-const SchemaVersion = 9
+const SchemaVersion = 8
 
 // Status is the JSON output of `aqt-rig status --json`. Paths are absolute, commit hashes
 // full, and a hint is for people only.
@@ -417,9 +417,6 @@ func syncHint(last state.SyncResult) string {
 		if last.Reason != nil && last.Reason.Code == state.ReasonRigVersion {
 			return "sync took in nothing and applied nothing, and its commits stay local; install the release the repo pins and turn the timer on again, then the next sync continues"
 		}
-		if last.Reason != nil && last.Reason.Code == state.ReasonUnverified {
-			return "sync took in nothing and applied nothing, and its commits stay local; it continues once the incoming config is signed by a key machine.yaml trusts, or once you take the commits in with git yourself"
-		}
 		return "sync changed nothing; fix what the reason names, then the next sync continues"
 	case state.SyncOffline:
 		return "the remote could not be reached; the next sync tries again"
@@ -445,7 +442,7 @@ func errorHint(reason *state.Reason) string {
 	case state.ReasonProfileUnknown:
 		return "the profile this machine should use does not exist; fix machines.yaml or machine.yaml, or add the profile"
 	case state.ReasonUnfinished, state.ReasonNotOnBranch, state.ReasonDetached, state.ReasonNoUpstream, state.ReasonInProgress, state.ReasonFetchFailed,
-		state.ReasonConflict, state.ReasonRefused, state.ReasonRigVersion, state.ReasonUnverified, state.ReasonPushFailed, state.ReasonUnexpected:
+		state.ReasonConflict, state.ReasonRefused, state.ReasonRigVersion, state.ReasonPushFailed, state.ReasonUnexpected:
 	}
 	return "sync stopped on something it did not expect; the next sync tries again"
 }

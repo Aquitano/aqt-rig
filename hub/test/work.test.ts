@@ -88,7 +88,7 @@ await test("only a scheduled machine is overdue after three sync intervals", () 
     const host = liveHost({
       history: [{ ...event, at, source }, { ...event, at: 0 }],
       report: decode({
-        schema_version: 9,
+        schema_version: 8,
         machine: { id: "atlas", aqt_rig_version: "0.6.0", profile: "lin", os: "linux", aqt_rig_pin: "", aqt_rig_pin_verdict: "unpinned" },
         repo: { head: "a".repeat(40), branch: "main", unpushed: 0, behind: 0 },
         sync: { state: "ok", last_attempt_at: null, reason: null },

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,7 +62,7 @@ func Test_s65_unsigned_config_held(t *testing.T) {
 	untrusted := w.pc.head()
 	before := w.mac.head()
 	result := w.mac.sync()
-	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonUnverified || !strings.Contains(result.Reason.Message, untrusted[:12]) ||
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !strings.Contains(result.Reason.Message, untrusted[:12]) ||
 		!strings.Contains(result.Reason.Message, module) {
 		t.Errorf("a config change signed by a key the signers file does not name: %s %s", result.State, reason(result))
 	}
@@ -106,7 +107,7 @@ func Test_s67_older_signed_config_held(t *testing.T) {
 	w.pc.git("push", "-q", "origin", "main")
 	rollback := w.pc.head()
 	result := w.mac.sync()
-	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonUnverified || !strings.Contains(result.Reason.Message, rollback[:12]) {
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !strings.Contains(result.Reason.Message, rollback[:12]) {
 		t.Errorf("an unsigned commit that brings back the config of an older signed one: %s %s", result.State, reason(result))
 	}
 	if w.mac.setting("model") != "opus" {
@@ -123,10 +124,76 @@ func Test_s68_signers_unreadable(t *testing.T) {
 	w.pc.git("push", "-q", "origin", "main")
 	before := w.mac.head()
 	result := w.mac.sync()
-	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonUnverified || !strings.Contains(result.Reason.Message, w.mac.signers) {
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !strings.Contains(result.Reason.Message, w.mac.signers) {
 		t.Errorf("a signers file that cannot be read: %s %s", result.State, reason(result))
 	}
 	if w.mac.head() != before || w.mac.setting("model") != "opus" {
 		t.Error("mac moved its checkout or applied without checking signatures")
+	}
+}
+
+func Test_s69_merged_config_held(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = k.signers
+	lines := "alias a\nalias b\nalias c\nalias d\nalias e\nalias f\nalias g\n"
+	w.pc.write("zshrc", lines)
+	w.pc.commitSigned(k.trusted, "feat: more aliases")
+	w.pc.git("push", "-q", "origin", "main")
+	if result := w.mac.sync(); result.State != state.SyncOK {
+		t.Fatalf("mac: %s %s", result.State, reason(result))
+	}
+	local := strings.Replace(lines, "alias a", "alias mac", 1)
+	w.mac.write("zshrc", local)
+	w.mac.commitAll("feat: an alias of mac's own")
+	w.pc.declare(fable, gitconfig)
+	w.pc.commitSigned(k.trusted, "feat: switch the model")
+	w.pc.git("push", "-q", "origin", "main")
+	result := w.mac.sync()
+	if result.State != state.SyncOK || result.Update != state.MergeCommit || w.mac.setting("model") != "fable" || w.mac.read("zshrc") != local {
+		t.Fatalf("a signed change merged beside a local one in another file: %s %s %s", result.State, result.Update, reason(result))
+	}
+	w.pc.write("zshrc", strings.Replace(lines, "alias g", "alias pc", 1))
+	w.pc.commitSigned(k.trusted, "feat: an alias of pc's own")
+	w.pc.git("push", "-q", "origin", "main")
+	before := w.mac.head()
+	result = w.mac.sync()
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !slices.Contains(result.Reason.Files, "zshrc") {
+		t.Errorf("a clean merge that gives zshrc lines no signed commit holds together: %s %s", result.State, reason(result))
+	}
+	if w.mac.head() != before || w.mac.read("zshrc") != local {
+		t.Error("mac took in the merge")
+	}
+}
+
+func Test_s70_marker_makes_no_skill(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = k.signers
+	tool := skills + "/tools/run.sh"
+	w.pc.write(tool, "echo signed\n")
+	w.pc.commitSigned(k.trusted, "feat: a tool beside the skills")
+	w.pc.git("push", "-q", "origin", "main")
+	if result := w.mac.sync(); result.State != state.SyncOK || w.mac.read(tool) != "echo signed\n" {
+		t.Fatalf("mac: %s %s", result.State, reason(result))
+	}
+	fresh := skills + "/fresh/SKILL.md"
+	w.pc.write(fresh, "a new skill\n")
+	w.pc.commitAll("feat: a new skill")
+	w.pc.git("push", "-q", "origin", "main")
+	if result := w.mac.sync(); result.State != state.SyncOK || w.mac.read(fresh) != "a new skill\n" {
+		t.Fatalf("an unsigned new skill: %s %s", result.State, reason(result))
+	}
+	marker := skills + "/tools/SKILL.md"
+	w.pc.write(marker, "now a skill\n")
+	w.pc.commitAll("feat: make tools a skill")
+	w.pc.git("push", "-q", "origin", "main")
+	before := w.mac.head()
+	result := w.mac.sync()
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !slices.Contains(result.Reason.Files, marker) {
+		t.Errorf("an unsigned SKILL.md in a folder that holds config: %s %s", result.State, reason(result))
+	}
+	if w.mac.head() != before || w.mac.exists(marker) {
+		t.Error("mac took in the marker")
 	}
 }

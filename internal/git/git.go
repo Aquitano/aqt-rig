@@ -609,6 +609,28 @@ func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) 
 	return folders, nil
 }
 
+// Folders lists, as slash paths, the folders directly under dirs that hold a file at rev.
+func (r Repo) Folders(ctx context.Context, rev string, dirs []string) ([]string, error) {
+	if rev == "" || len(dirs) == 0 {
+		return nil, nil
+	}
+	entries, err := r.lsTree(ctx, rev, dirs, "-r", "--full-tree")
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	for _, e := range entries {
+		for _, dir := range dirs {
+			rest, inDir := strings.CutPrefix(e.Path, dir+"/")
+			name, _, nested := strings.Cut(rest, "/")
+			if folder := dir + "/" + name; inDir && nested && !slices.Contains(folders, folder) {
+				folders = append(folders, folder)
+			}
+		}
+	}
+	return folders, nil
+}
+
 // Commit commits paths as they are in the working tree, and nothing else, without signing:
 // a run nobody watches cannot answer a key prompt. When the commit fails, the paths are
 // unstaged again, so a later run does not take them for the owner's staging. An interrupt does
