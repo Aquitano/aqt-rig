@@ -83,7 +83,7 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 		return Repo{Path: dotfiles, Source: FromDotfiles, Skipped: skipped}, nil
 	}
 	if skipped != "" {
-		return Repo{}, fmt.Errorf("found no config repository: skipped %s because ownership could not be confirmed. To choose it, pass --repo <dir>", skipped)
+		return Repo{Skipped: skipped}, fmt.Errorf("found no config repository: skipped %s because ownership could not be confirmed", skipped)
 	}
 	looked := "no " + rigFile + " in " + dotfiles
 	if dir != "" {

@@ -401,8 +401,14 @@ func (g *globals) foundRepo(sys *System) (config.Repo, config.Machine, error) {
 		return config.Repo{}, config.Machine{}, err
 	}
 	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
-	if err == nil && found.Skipped != "" && !config.SameFolder(found.Skipped, found.Path) {
-		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", "skipped "+found.Skipped+" because ownership could not be confirmed, using "+found.Path+" instead. To choose the skipped repo, pass --repo "+repoArg(found.Skipped))
+	if found.Skipped != "" {
+		hint := "To choose " + found.Skipped + ", pass --repo " + repoArg(found.Skipped)
+		if err != nil {
+			return config.Repo{}, config.Machine{}, fmt.Errorf("%w\n%s", err, hint)
+		}
+		if !config.SameFolder(found.Skipped, found.Path) {
+			newPrinter(sys.Stderr, false).line(apply.Warn, "repo", "skipped "+found.Skipped+" because ownership could not be confirmed, using "+found.Path+" instead. "+hint)
+		}
 	}
 	return found, remembered, err
 }
