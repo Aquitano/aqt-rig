@@ -105,7 +105,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     }
     transaction(() => {
       sql("DELETE FROM approvals WHERE id=? AND project=?").run(id, project);
-      queue.withdraw(id, project);
+      queue.withdraw(id);
     });
   }
   const reserve = (id: string, value: boolean) => update(id, "reserved", Number(value));

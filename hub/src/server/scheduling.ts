@@ -101,13 +101,13 @@ export function jobQueue(sql: Statements, clock: Clock) {
   const expire = () => end("Worker stopped renewing its job", "lease<?", clock());
   const lose = (worker: string) => end("Worker revoked", "worker=?", worker);
   // A job whose patch is still stored may have reached the worker or not, so it is neither sent again nor queued
-  // again. Its worker stops it at the next heartbeat. A job the worker acknowledged keeps running.
-  const withdraw = (worker: string, project: string) =>
+  // again. Its worker stops it at the next heartbeat. A job the worker acknowledged keeps running. A hub from before
+  // approvals has no withdrawal to call this, so a repeated claim calls it too.
+  const withdraw = (worker: string) =>
     end(
-      "Project approval withdrawn before the worker acknowledged the job",
-      "worker=? AND project=? AND patch IS NOT NULL",
+      "Project not approved for the worker before it acknowledged the job",
+      "worker=? AND patch IS NOT NULL AND project NOT IN (SELECT project FROM approvals WHERE id=jobs.worker)",
       worker,
-      project,
     );
 
   function approvals() {
@@ -255,6 +255,7 @@ export function jobQueue(sql: Statements, clock: Clock) {
         `UPDATE jobs SET state='cancelled', finished=?, patch=NULL
         WHERE worker=? AND claimKey=? AND state='cancelling' AND patch IS NOT NULL`,
       ).run(clock(), id, requestId);
+      withdraw(id);
       return assignment(
         sql(
           `UPDATE jobs SET lease=? WHERE worker=? AND claimKey=? AND state IN ${busy} AND patch IS NOT NULL
