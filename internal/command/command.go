@@ -8,11 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -133,7 +136,79 @@ func Exec(ctx context.Context, cmd *exec.Cmd) error {
 		return cmd.Run()
 	}
 	cmd.WaitDelay = OutputWait
-	return runTree(ctx, cmd)
+	return runTree(ctx, cmd, false)
+}
+
+// ExecContained runs cmd like Exec with a deadline, and once cmd exits, however it exits, it ends
+// every process cmd started, so none outlives it. Its result is cmd's own, even when a child held
+// the output. The wait for output a process holds after that, such as one that left the tree with
+// setsid, stops after OutputWait.
+func ExecContained(ctx context.Context, cmd *exec.Cmd) error {
+	out, err := relay(cmd)
+	if err != nil {
+		return err
+	}
+	return errors.Join(runTree(ctx, cmd, true), out.finish())
+}
+
+// relayed is output that cmd writes to a pipe of this process, so cmd.Wait returns once cmd
+// exits, rather than once the last process that holds the output lets go of it.
+type relayed struct {
+	writes, reads []*os.File
+	copied        sync.WaitGroup
+}
+
+func relay(cmd *exec.Cmd) (*relayed, error) {
+	r := &relayed{}
+	pipe := func(w io.Writer) (io.Writer, error) {
+		if _, ok := w.(*os.File); ok || w == nil {
+			return w, nil
+		}
+		read, write, err := os.Pipe()
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("create an output pipe: %w", err), r.finish())
+		}
+		r.writes, r.reads = append(r.writes, write), append(r.reads, read)
+		r.copied.Go(func() { _, _ = io.Copy(w, read) })
+		return write, nil
+	}
+	shared := cmd.Stderr != nil && reflect.TypeOf(cmd.Stderr).Comparable() && cmd.Stderr == cmd.Stdout
+	stdout, err := pipe(cmd.Stdout)
+	if err != nil {
+		return nil, err
+	}
+	stderr := stdout
+	if !shared {
+		if stderr, err = pipe(cmd.Stderr); err != nil {
+			return nil, err
+		}
+	}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return r, nil
+}
+
+func (r *relayed) finish() error {
+	var err error
+	for _, write := range r.writes {
+		err = errors.Join(err, write.Close())
+	}
+	copied := make(chan struct{})
+	go func() {
+		r.copied.Wait()
+		close(copied)
+	}()
+	select {
+	case <-copied:
+	case <-time.After(OutputWait):
+		for _, read := range r.reads {
+			_ = read.Close()
+		}
+		<-copied
+	}
+	for _, read := range r.reads {
+		_ = read.Close()
+	}
+	return err
 }
 
 // waitTree waits for a started cmd whose Cancel ends its whole tree. exec stops watching ctx

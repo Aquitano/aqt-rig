@@ -132,7 +132,7 @@ func execute(parent context.Context, cfg settings, job *assignment, out *output)
 		fmt.Fprintf(out, "%s · %s · %.10s\n", job.Project, job.Task, job.Commit)
 		cmd := exec.CommandContext(ctx, r.Command[0], r.Command[1:]...)
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, jobEnv(), out, out
-		err := command.Exec(ctx, cmd)
+		err := command.ExecContained(ctx, cmd)
 		if cmd.ProcessState != nil {
 			exit = cmd.ProcessState.ExitCode()
 		}
