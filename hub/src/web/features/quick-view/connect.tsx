@@ -201,8 +201,8 @@ function Issued({
           >
             {managed ? (
               <>
-                <pre className="tw:mt-0">aqt-rig module add argus</pre>
-                <p>Run once per repo. Import the module in rig.ts.</p>
+                <pre className="tw:mt-0">aqt-rig --repo . module add argus</pre>
+                <p>Run once from the folder containing rig.yaml. Import the module in rig.ts.</p>
                 <pre>{'import { argus } from "./lib/argus/index.ts";'}</pre>
                 <p>Call it inside the chosen profile and commit the changes.</p>
                 <pre>{`argus(m, { url: "${location.origin}" });`}</pre>

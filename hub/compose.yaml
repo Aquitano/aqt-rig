@@ -1,8 +1,6 @@
 services:
   hub:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: .
     ports:
       - "127.0.0.1:8787:8787"
     environment:

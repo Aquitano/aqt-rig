@@ -48,9 +48,36 @@ The view starts empty.
 
 ### Docker behind your existing access proxy
 
-1. Create a private `settings` directory here. Put a new random shared secret in `settings/proxy.secret`. Use the same value in the authenticated proxy's header configuration. Create `settings/settings.json` containing `{}` to start without integrations. Add sections from [the settings example](settings.example.json) as needed. Ensure the container's `node` user (UID 1000) can read these files.
-2. Run `docker compose up --build` from `hub`. Compose publishes only `127.0.0.1:8787` on the Docker host. It mounts the settings read-only and stores the database in the `hub-data` volume. The health endpoint is `/healthz`.
-3. Route a dedicated HTTPS origin to the hub. Set the following policies in your SSO or private access proxy. Strip any incoming `X-Rig-Hub-Proxy` before adding your own header. Keep the backend port private.
+One server runs the Hub. Download `argus-compose.yaml` and `argus-checksums.txt` from the same [release](https://github.com/Aquitano/aqt-rig/releases) into a new directory. You need Docker Compose on that server. The Compose file pulls `ghcr.io/aquitano/argus` for Linux on amd64 or arm64, tagged with the exact release tag, for example `v0.7.0` or `argus-v0.7.1`.
+
+Before announcing the first release, the maintainer must [make the `argus` package public](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility). GitHub creates new packages as private. On a clean host without registry credentials, run `docker compose -f argus-compose.yaml pull` against the published file and confirm the pull succeeds.
+
+For a fresh Linux installation, create the settings in that directory.
+
+```sh
+sha256sum --check --ignore-missing argus-checksums.txt && mv argus-compose.yaml compose.yaml
+umask 077
+mkdir settings
+openssl rand -hex 32 > settings/proxy.secret
+printf '{}\n' > settings/settings.json
+```
+
+The container runs as UID 1000. If your account has another UID, grant UID 1000 read access to both files and search access to the settings directory before starting the Hub. On a fresh install as root with standard Docker UID mapping, run `chown 1000:1000 settings settings/proxy.secret settings/settings.json`.
+
+```sh
+docker compose -f compose.yaml up -d --wait
+curl -fsS http://127.0.0.1:8787/healthz
+```
+
+Expect `ok`. Compose binds only to `127.0.0.1:8787`, mounts settings read-only and stores SQLite in the `hub-data` volume. Add integrations from [the settings example](settings.example.json) as needed. To build locally instead, use the source checkout's `hub/compose.yaml` with the same settings and run `docker compose up -d --build --wait` there.
+
+Before upgrading, back up SQLite. Download the new Compose file and its checksums into an empty directory and verify them as above. Stop if verification fails. Keep the existing project directory, project name, settings and proxy secret. Changing the project name selects a different database volume.
+
+For an unmodified setup, replace the existing `compose.yaml` with the verified file. If you have local changes, compare both files and keep your overrides. When switching from a source build, replace the service's `build:` section with the release's `image:` line.
+
+Run `docker compose up -d --wait` in the original project directory, then check `/healthz`.
+
+Route a dedicated HTTPS origin to the hub. Configure your access proxy with the value from `settings/proxy.secret`. Strip any incoming `X-Rig-Hub-Proxy` before adding your own header. Keep the backend port private.
 
 | Request | Proxy policy |
 | --- | --- |
@@ -68,7 +95,7 @@ Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pic
 
 ### With Rig
 
-In your private config repo, run `aqt-rig module add argus`. Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
+With Rig 0.7.0 or later, run `aqt-rig --repo . module add argus` from the root of your private config repo (the directory with `rig.yaml`). Import `argus` from `"./lib/argus/index.ts"` in `rig.ts` and call `argus(m, { url: "https://hub.example.org" })` inside the profiles that should send telemetry. Commit the module and profile. [The module guide](rig/README.md) covers jobs, updates and removal.
 
 On the machine, add the following flags to your normal setup command. Keep your usual Git URL, profile and timer options. Replace the ID and address with the ones from Connect.
 

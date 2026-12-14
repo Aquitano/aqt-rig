@@ -7,6 +7,11 @@ repository=${GITHUB_REPOSITORY:-Aquitano/aqt-rig}
 mkdir -p "$out"
 git archive --prefix=argus/ --format=tar.gz -o "$out/argus-source.tar.gz" HEAD:hub
 
+owner=$(printf '%s' "${repository%%/*}" | tr '[:upper:]' '[:lower:]')
+image="ghcr.io/$owner/argus:$tag"
+sed "s|^    build: [.]$|    image: $image|" hub/compose.yaml > "$out/argus-compose.yaml"
+grep -Fxq "    image: $image" "$out/argus-compose.yaml"
+
 pins="$out/argus-release.ts"
 echo 'export const release = {' > "$pins"
 for os in linux darwin windows; do
@@ -22,6 +27,6 @@ for os in linux darwin windows; do
   done
 done
 echo '} as const;' >> "$pins"
-(cd "$out" && sha256sum argus-worker-* argus-release.ts argus-source.tar.gz > argus-checksums.txt)
+(cd "$out" && sha256sum argus-worker-* argus-release.ts argus-source.tar.gz argus-compose.yaml > argus-checksums.txt)
 # Rig embeds only the pins. The binaries remain separate release assets.
 cp "$pins" internal/rigts/lib/argus/release.ts

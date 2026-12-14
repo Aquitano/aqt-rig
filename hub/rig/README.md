@@ -1,6 +1,6 @@
 # Add Argus to a private Rig config
 
-Run `aqt-rig module add argus` once in the config repo. Rig copies the TypeScript module and its worker pins into `lib/argus/`. Put the choices for your machines in `modules/argus.ts`.
+Run the Rig commands below from the root of your private config repo, where `rig.yaml` lives. Run `aqt-rig --repo . module add argus` once. Rig copies the TypeScript module and its worker pins into `lib/argus/`. Put the choices for your machines in `modules/argus.ts`.
 
 ```ts
 import type { Machine } from "aqt-rig";
@@ -11,9 +11,9 @@ export function worker(m: Machine) {
 }
 ```
 
-Import `worker` in `rig.ts` and call `worker(m)` only in the profiles you want to monitor. Run `aqt-rig validate` and `aqt-rig apply --dry-run`. Commit `lib/argus/`, `lib/modules.json` and your profile changes. Follow [enrollment](../README.md#with-rig) on each participating machine. If Rig already reports to this Hub, use `aqt-rig apply`. Check the first heartbeat in Machines.
+Import `worker` in `rig.ts` and call `worker(m)` only in the profiles you want to monitor. Run `aqt-rig --repo . validate` and `aqt-rig --repo . apply --dry-run`. Commit `lib/argus/`, `lib/modules.json` and your profile changes. Follow [enrollment](../README.md#with-rig) on each participating machine. If Rig already reports to this Hub, use `aqt-rig --repo . apply`. Check the first heartbeat in Machines.
 
-The worker starts with telemetry only. [The example](modules/argus.ts) adds the config repo, agent file hashes and local job definitions. Review the [permissions of a job](../README.md#submit-work-from-an-agent) before enabling any. The Hub can propose a PR for `modules/argus.ts`. Keep `lib/argus/` unchanged so `aqt-rig module update argus` can refresh it.
+The worker starts with telemetry only. [The example](modules/argus.ts) adds the config repo, agent file hashes and local job definitions. Review the [permissions of a job](../README.md#submit-work-from-an-agent) before enabling any. The Hub can propose a PR for `modules/argus.ts`. Keep `lib/argus/` unchanged so `aqt-rig --repo . module update argus` can refresh it.
 
 ## What runs on a machine
 
@@ -24,13 +24,13 @@ The worker starts with telemetry only. [The example](modules/argus.ts) adds the 
 
 ## Updates and removal
 
-Run `aqt-rig module update argus` with a newer Rig release. Review and commit the changed pins. Each release embeds its version in the worker, so updating the bundled pins replaces the worker even if its source is unchanged.
+Run `aqt-rig --repo . module update argus` with a newer Rig release. Review and commit the changed pins. Each release embeds its version in the worker, so updating the bundled pins replaces the worker even if its source is unchanged.
 
 To update the worker independently, save the release's `argus-release.ts` in `modules/`. Inspect the URLs and hashes before committing the file. Import `{ release }` from `"./argus-release.ts"` in your wrapper and pass `release` to `argus(m, { url, release })`. The next apply downloads a separate file.
 
 An upgrade does not wait for jobs. The apply copies the new worker over the installed one and leaves a running service alone. On Linux and macOS the running worker sees that its file changed. It stops claiming jobs, finishes the ones it has and exits, and systemd or launchd starts the new file a few seconds later. A release that changes the unit or the LaunchAgent itself restarts the service instead, which cancels running jobs. Windows cannot replace a running executable, so there an upgrade stops the scheduled task, which cancels running jobs, and starts it again with the new file. A failed install fails the step, and the next apply tries again. A failed first install removes the registration it created. On Windows the task can stay stopped until then.
 
-To remove the worker, remove the profile call and run `aqt-rig apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply runs the installed worker to unregister the service, so removal works even after a failed upgrade or a deleted download. A failed uninstall stays pending for the next manual apply. The installed worker, the cached downloads and the report token stay in place. Revoke the machine in Maintenance only when you also want its reports to stop.
+To remove the worker, remove the profile call and run `aqt-rig --repo . apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply runs the installed worker to unregister the service, so removal works even after a failed upgrade or a deleted download. A failed uninstall stays pending for the next manual apply. The installed worker, the cached downloads and the report token stay in place. Revoke the machine in Maintenance only when you also want its reports to stop.
 
 ## Other services
 
