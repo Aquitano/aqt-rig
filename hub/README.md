@@ -40,7 +40,7 @@ For a real account, follow [the observer guide](observer/README.md) and [the opt
 
 ## Start a persistent hub
 
-Run `node dist/server.mjs` from this folder. Open [the local hub](http://127.0.0.1:8787). The default operator interface trusts local access and binds to IPv4 loopback. Use it on a machine where you trust the other local users. Set `HUB_DATA` to choose the database directory (default `./data`), `PORT` to change the port and `HUB_SETTINGS` to point to a JSON settings file.
+Run `node dist/server.mjs` from this folder. Open [the local hub](http://127.0.0.1:8787). The default operator interface trusts local access and binds to IPv4 loopback. Use it on a machine where you trust the other local users. The dashboard sends `X-Rig-Hub: operator` with every API request, and the hub refuses an operator API request without it, so another web page open in the same browser cannot call the API. Set `HUB_DATA` to choose the database directory (default `./data`), `PORT` to change the port and `HUB_SETTINGS` to point to a JSON settings file.
 
 The view starts empty.
 

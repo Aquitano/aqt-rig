@@ -158,7 +158,7 @@ export function createApp({
       if (!operator(c, proxySecret)) {
         throw new Forbidden({ message: "Access through the operator proxy is required" });
       }
-      if (c.req.method !== "GET" && c.req.header("X-Rig-Hub") !== "operator") {
+      if (path.startsWith("/api/") && c.req.header("X-Rig-Hub") !== "operator") {
         throw new Forbidden({ message: "Missing operator header" });
       }
     }

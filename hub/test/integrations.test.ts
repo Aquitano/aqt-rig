@@ -33,7 +33,14 @@ await test("the proxy, workers and submitters have separate access, and a collec
       }),
     });
   assert.equal((await app.request("/api/fleet")).status, 403);
-  assert.equal((await app.request("/api/fleet", { headers: { "X-Rig-Hub-Proxy": "example" } })).status, 200);
+  const proxy = { "X-Rig-Hub-Proxy": "example" };
+  assert.equal((await app.request("/api/fleet", { headers: proxy })).status, 403);
+  assert.equal((await app.request("/api/fleet", { headers: { ...proxy, "X-Rig-Hub": "operator" } })).status, 200);
+  assert.equal((await app.request("/", { headers: proxy })).status, 200);
+  const local = (headers: Record<string, string>) =>
+    createApp({ store, html: "" }).request("/api/fleet", { headers: { host: "127.0.0.1:8787", ...headers } });
+  assert.deepEqual(await (await local({})).json(), { error: "Missing operator header" });
+  assert.equal((await local({ "X-Rig-Hub": "operator" })).status, 200);
   const submit = (headers: Record<string, string>) => app.request("/api/submit/jobs", { method: "POST", headers });
   assert.equal((await submit({ authorization: `Bearer ${token}` })).status, 401);
   assert.equal((await submit({ "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator" })).status, 401);
@@ -236,7 +243,7 @@ await test("the dashboard reads catalog latency and Turnstash totals without for
   });
   await Effect.runPromise(integration.refresh);
   const app = createApp({ store, html: "", ...integration, proxySecret: "operator" });
-  const headers = { "X-Rig-Hub-Proxy": "operator" };
+  const headers = { "X-Rig-Hub-Proxy": "operator", "X-Rig-Hub": "operator" };
   const trace = `/api/traces/${id}/timeline`;
   assert.equal((await app.request(trace)).status, 403);
   const page = await app.request(trace, { headers });

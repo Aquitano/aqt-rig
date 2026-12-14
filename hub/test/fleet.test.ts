@@ -343,7 +343,7 @@ await test("a rejected report explains itself on its own worker until a report i
     });
   };
   const fleet = async () => {
-    const text = await (await app().request("/api/fleet", { headers: { "X-Rig-Hub-Proxy": "example" } })).text();
+    const text = await (await app().request("/api/fleet", { headers: { "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator" } })).text();
     return { text, data: Schema.decodeUnknownSync(hubData)(JSON.parse(text)) };
   };
   const host = async (id: string) => (await fleet()).data.hosts.find((entry) => entry.id === id);
