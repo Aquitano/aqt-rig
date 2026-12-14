@@ -10,11 +10,11 @@ description: Operate aqt-rig, which makes this machine match a config repository
 Take stock of what aqt-rig ships first: run `aqt-rig module list`, and read the table of hand-rolled patterns in `config.md`. Use those modules and `m.*` calls, and write a shell step only for what they cannot express. To migrate a setup from Dotbot, chezmoi, stow or shell scripts, do not port it file by file:
 
 1. List each piece of the old setup: every link, template, script and install command.
-2. Beside each piece, write the row of the table in `config.md`, the module or the `m.*` call that replaces it. Several pieces often become one call, as every link into an agent's folder becomes one `agents()` call.
+2. Beside each piece, write the row of the table in `config.md`, the module or the `m.*` call that replaces it. Several pieces often become one call, as the links of every agent's skills and shared instructions become one `agents()` call. One call links one instructions file into each agent of its `for`, so agents whose instructions differ, such as a `CLAUDE.md` and an `AGENTS.md` with different text, get one `agents()` call each.
 3. Mark a piece as a shell step only when no row, module or `m.*` call covers it, and write the reason beside it.
 4. Write the config from that list, and put the list in your report to the owner.
 
-The migration is done when the repo holds no pattern from the left column of the table, and each shell step has its reason in the list.
+The migration is done when the repo holds no pattern from the left column of the table, except an `m.link()` of a file in an agent's folder that `agents()` does not write, and the list gives the reason for each such link and each shell step.
 
 ## How it works
 
