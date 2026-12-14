@@ -19,7 +19,7 @@ When `signers` in `machine.yaml` names an SSH allowed signers file, sync takes i
 
 1. Read `sync.reason.message`. It names the unsigned commit and the files it changes, or the cause.
 2. When it names a cause, tell the owner what to fix.
-3. When it names a commit, tell the owner. Only a person who reviewed the commit and holds a trusted key continues sync, by pushing a signed commit on top, such as `git commit --allow-empty -S`. Never sign, pull or merge it yourself: the check exists because anyone who can push could have made it.
+3. When it names a commit, tell the owner. Only a person who reviewed the commit and holds a trusted key continues sync, by signing a commit that holds the config the update would give, merged with the machine's own commits if it has any. When the machine has none, an empty signed commit on top does it: `git commit --allow-empty -S`. Never sign, pull or merge it yourself: the check exists because anyone who can push could have made it.
 
 ## Files sync leaves alone
 

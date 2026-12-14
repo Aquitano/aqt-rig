@@ -187,7 +187,7 @@ func (r *run) unverified(scope config.Scope, incoming []git.Incoming, upstream s
 	return r.blockUnverified(fmt.Sprintf("taking in %s would change %s to what the newest commits a key in %s signed do not hold; %s", short(upstream), names.List(unsigned), signers, remedy), unsigned...)
 }
 
-const remedy = "sync takes it in once a commit a trusted key signed holds the same config, such as an empty one signed on top, or take it in yourself with git pull"
+const remedy = "sync takes it in once a trusted key signs a commit that holds the config the update would give, merged with this checkout's own commits if it has any, or take it in yourself with git pull"
 
 // introduced lists the files outside skill folders in which c differs from each of its
 // parents, so a merge that keeps one side's config introduces nothing.
