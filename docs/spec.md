@@ -30,6 +30,7 @@ aqt-rig profiles
 aqt-rig plan <profile> [--from <profile> [--exit-code]]
 aqt-rig why <path>
 aqt-rig pin [--min] [<version>] [--dry-run]
+aqt-rig module list
 aqt-rig module add <module>
 aqt-rig module update [<module>...]
 aqt-rig module outdated
@@ -73,6 +74,7 @@ With `--json`, standard output holds exactly one JSON document, indented by two 
   - `profiles`: see `aqt-rig profiles`.
   - `plan` gives the calls of one profile or the changes between two. See `aqt-rig plan <profile>`.
   - `pin`: `pin`, the release it wrote into `rig.yaml` or would write in a dry run, and `changed`, whether that changes the file.
+  - `module list`, `module add`, `module update` and `module outdated`: see the section of each command.
   - `skill install`: `scope` (`global` or `local`), `version`, `repo` when `local`, and `targets`, each with `path` and `outcome` (`installed`, `updated`, `unchanged` or `foreign`).
   - `skill print`: `text`, the embedded `SKILL.md`, or the file it names, as one string.
   - `--version` and `--help`: `text`, what was printed, as one string.
@@ -1006,6 +1008,12 @@ Writes `rig: "<version>"` into `rig.yaml`, so every machine applies the repo wit
 - `--dry-run` says what it would change and writes nothing.
 - It commits nothing.
 
+## `aqt-rig module list`
+
+Prints each module of the library built into aqt-rig, sorted by name: its name and its `purpose`, which names the function a profile calls and says what it does, from `internal/rigts/libmeta/<module>.json` (see `aqt-rig module add <module>`). Inside a config repo, a second line per module says how the repo's copy stands, as `module outdated` says it, or `not copied; aqt-rig module add <module> copies it`. A module `lib/modules.json` lists that this aqt-rig does not ship follows, with its `unknown` copy alone. Without a config repo (see Which repo a command works on), it lists the modules and no copy. A repo that `--repo`, `$AQT_RIG_REPO` or `machine.yaml` names and that has no `rig.yaml` is an error, as for every other command, and so is a config folder skipped because its ownership could not be confirmed, whose error says how to choose it. It reads `lib/modules.json` and the copies and starts no program, so a repo that was not chosen gets no warning line.
+
+With `--json` the result is `{"repo": "/home/me/.dotfiles", "modules": [{"name": "agents", "purpose": "agents() sets up ...", "requires": "0.5.0", "copy": {"name": "agents", "path": "lib/agents", "copied": "0.6.0", "shipped": "0.7.0", "state": "behind"}}, {"name": "git", "purpose": "...", "requires": "0.5.0", "copy": null}]}`. `repo` is the absolute path of the repo whose copies it read, left out without one, and `copy` is what `module outdated` gives for the module, or `null`. `purpose` and `requires` are empty for a module only the repo has. It exits 0 whatever the states, and 1 when `lib/modules.json` cannot be read or finding the repo failed as above.
+
 ## `aqt-rig module add <module>`
 
 Copies a module of the library built into aqt-rig, `agents`, `argus` or `git`, into the repo at `lib/<module>/`, and records the copy in `lib/modules.json`. A copy is the only way a repo uses a module: the build serves none of them (see Building and keeping it deterministic), and the library stays in aqt-rig only as what `module add` and `module update` copy from. It refuses a repo that was not chosen (see Which repo a command works on), a module the library does not have and a `lib/<module>` that is already there, and names `aqt-rig module update <module>` for the latter when `lib/modules.json` lists the module, and otherwise says to move the folder away and add again.
@@ -1021,7 +1029,7 @@ Copies a module of the library built into aqt-rig, `agents`, `argus` or `git`, i
 
 - `name`, the module, and `path`, the copy's folder as a slash path in the repo, such as `lib/agents`;
 - `version`, the release that copied it, as the first word of `--version`, so `dev` for a dev build;
-- `requires`, the lowest release whose core the module needs. Each module of the library declares it in a file of its own beside the library, `internal/rigts/libmeta/<module>.json`, raised by hand only when the module starts to use a newer core feature;
+- `requires`, the lowest release whose core the module needs. Each module of the library declares it in a file of its own beside the library, `internal/rigts/libmeta/<module>.json`, raised by hand only when the module starts to use a newer core feature. The same file holds the module's `purpose`, which `module list` prints;
 - `hash`, the SHA-256, in hex, of the files as copied: for each file below `path`, in the byte order of its slash path relative to `path`, that path, a zero byte, the length of its content in decimal, a zero byte and the content, with every CRLF read as LF, so a checkout that converts line endings does not change it.
 
 Whether the repo edited a copy is computed each time, never stored: it is edited when the same hash over every file below `path` on disk, a file added there included, differs from `hash`. A part below `path` that is no folder and no regular file, such as a link, makes it edited.

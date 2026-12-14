@@ -34,7 +34,8 @@ const ModulesFolder = "lib"
 // ModulesManifest is the file, as a slash path in the repo, that lists each module add copied.
 const ModulesManifest = ModulesFolder + "/modules.json"
 
-// libMeta holds, for each module of the library, the lowest release whose core the module needs.
+// libMeta holds, for each module of the library, the lowest release whose core the module needs
+// and what the module does.
 //
 //go:embed libmeta
 var libMeta embed.FS
@@ -116,17 +117,30 @@ func (m Manifest) bytes() []byte {
 	return append(data, '\n')
 }
 
-// moduleRequires is the lowest release whose core module needs, from its file in libmeta.
-func moduleRequires(module string) string {
-	data, err := libMeta.ReadFile("libmeta/" + module + ".json")
-	if err != nil {
-		return ""
+// ShippedModule is a module of the library, as its file in libmeta describes it.
+type ShippedModule struct {
+	Name string `json:"name"`
+	// Purpose is one line that names the function a profile calls and what it does.
+	Purpose string `json:"purpose"`
+	// Requires is the lowest release whose core the module needs.
+	Requires string `json:"requires"`
+}
+
+// Library is every module this aqt-rig ships, sorted by name.
+func Library() []ShippedModule {
+	shipped := make([]ShippedModule, 0, len(library))
+	for _, name := range slices.Sorted(maps.Keys(library)) {
+		shipped = append(shipped, shippedModule(name))
 	}
-	var meta struct {
-		Requires string `json:"requires"`
+	return shipped
+}
+
+func shippedModule(name string) ShippedModule {
+	m := ShippedModule{Name: name}
+	if data, err := libMeta.ReadFile("libmeta/" + name + ".json"); err == nil {
+		_ = json.Unmarshal(data, &m)
 	}
-	_ = json.Unmarshal(data, &meta)
-	return meta.Requires
+	return m
 }
 
 // shippedFiles are the files of a module of the library, by slash path below its folder.
@@ -230,7 +244,7 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 		}
 		done.Files = append(done.Files, file)
 	}
-	copied := CopiedModule{Name: module, Path: into, Version: version, Requires: moduleRequires(module), Hash: hashFiles(files)}
+	copied := CopiedModule{Name: module, Path: into, Version: version, Requires: shippedModule(module).Requires, Hash: hashFiles(files)}
 	if err := writeInRoot(root, ModulesManifest, manifest.with(copied).bytes(), 0o600); err != nil {
 		return done, err
 	}
@@ -573,6 +587,39 @@ func Outdated(repo, version string) ([]ModuleStatus, error) {
 	return statuses, nil
 }
 
+// ListedModule is a module this aqt-rig ships, or one the repo copied that it does not ship, with
+// how the repo's copy stands, or nil when the repo holds none.
+type ListedModule struct {
+	ShippedModule
+	Copy *ModuleStatus `json:"copy"`
+}
+
+// List is every module this aqt-rig ships, whose release is version, then each module
+// lib/modules.json lists that it does not ship, each with its copy as Outdated gives it. With repo
+// "" no module has a copy.
+func List(repo, version string) ([]ListedModule, error) {
+	listed := make([]ListedModule, 0, len(library))
+	for _, m := range Library() {
+		listed = append(listed, ListedModule{ShippedModule: m})
+	}
+	if repo == "" {
+		return listed, nil
+	}
+	copies, err := Outdated(repo, version)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range copies {
+		i := slices.IndexFunc(listed, func(m ListedModule) bool { return m.Name == c.Name })
+		if i < 0 {
+			i = len(listed)
+			listed = append(listed, ListedModule{ShippedModule: ShippedModule{Name: c.Name}})
+		}
+		listed[i].Copy = &c
+	}
+	return listed, nil
+}
+
 func stateOf(edited, behind bool) ModuleState {
 	switch {
 	case edited && behind:
@@ -653,7 +700,7 @@ func Update(repo string, names []string, version string) (done []Updated, err er
 			}
 			updated.Files = append(updated.Files, path.Join(c.Path, file))
 		}
-		c.Version, c.Requires, c.Hash = version, moduleRequires(name), hashFiles(files)
+		c.Version, c.Requires, c.Hash = version, shippedModule(name).Requires, hashFiles(files)
 		manifest = manifest.with(c)
 		if err := writeInRoot(root, ModulesManifest, manifest.bytes(), 0o600); err != nil {
 			return done, err

@@ -1,3 +1,4 @@
 {
-  "requires": "0.5.0"
+  "requires": "0.5.0",
+  "purpose": "gitIdentities() chooses a Git identity by repository folder, in the ~/.gitconfig that m.gitconfig writes"
 }

@@ -105,6 +105,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig profiles` | Lists the profiles `rig.ts` declares and the default for each OS. |
 | `aqt-rig plan <profile> [--from <profile>]` | Lists the calls and their source lines or compares two profiles. Add `--exit-code` to a comparison to exit with 3 when the calls differ. |
 | `aqt-rig pin [--min] [<version>] [--dry-run]` | Writes the aqt-rig release every machine applies the repo with into `rig.yaml`, or with `--min` the lowest one, after checking that GitHub has that release. A machine on a release the pin does not allow holds its sync and apply until it has one that it allows. |
+| `aqt-rig module list` | Says what each module of aqt-rig's library does and, in a config repo, how the repo's copy of it stands. |
 | `aqt-rig module add <module>` | Copies a module of aqt-rig's library, such as `agents`, `argus` or `git`, into `lib/` of the repo, points the repo's imports at the copy, and records it in `lib/modules.json`. A repo uses a module only through such a copy. |
 | `aqt-rig module update [<module>...]` | Updates a copy the repo has not edited to the module this release ships and prints how each profile's plan changes, running no step. An edited copy gets a diff and stays as it is. |
 | `aqt-rig module outdated` | Says for each copied module whether it is current, behind, edited, edited and behind, or unknown to this release. |
