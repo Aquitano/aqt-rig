@@ -41,8 +41,8 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
 				Doc                          json.RawMessage
 			}
 			Skills []struct {
-				Dir, At string
-				Options json.RawMessage
+				Dir, From, At string
+				Options       json.RawMessage
 			}
 		}
 	}
@@ -58,7 +58,7 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
 		}
 	}
 	for _, s := range plan.Profiles["p"].Skills {
-		lines = append(lines, fmt.Sprintf("skills %s %s", s.Dir, s.Options))
+		lines = append(lines, fmt.Sprintf("skills %s from %s %s", s.Dir, s.From, s.Options))
 	}
 	return lines, nil
 }
@@ -69,45 +69,45 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 		want              []string
 	}{
 		{
-			"instructions and skills", "linux", `{ instructions: "AGENTS.md", for: { claude: {}, codex: { skills: { only: ["review"] } } }, skills: { exclude: ["old"], requires: { pdf: "pdftotext" } } }`,
+			"instructions and skills", "linux", `{ instructions: "AGENTS.md", for: { claude: {}, codex: { skills: { only: ["review"] } } }, skills: { from: "skills", exclude: ["old"], requires: { pdf: "pdftotext" } } }`,
 			[]string{
 				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9", "link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9",
-				`skills ~/.claude/skills {"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
-				`skills ~/.agents/skills {"only":["review"],"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
+				`skills ~/.claude/skills from skills {"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
+				`skills ~/.agents/skills from skills {"only":["review"],"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
 			},
 		},
 		{
-			"an option replaces a field of the adapter", "linux", `{ instructions: "AGENTS.md", for: { claude: { instructionsFile: "~/work/CLAUDE.md", skillsDir: undefined } } }`,
+			"an option replaces a field of the adapter", "linux", `{ instructions: "AGENTS.md", for: { claude: { instructionsFile: "~/work/CLAUDE.md", skillsDir: undefined } }, skills: { from: "skills" } }`,
 			[]string{"link ~/work/CLAUDE.md AGENTS.md via rig.ts:6:9"},
 		},
 		{
-			"false turns a part off", "linux", `{ instructions: "AGENTS.md", for: { opencode: { skills: false, mcp: false } }, mcp: { docs: { url: "https://mcp.example.com" } } }`,
+			"false turns a part off", "linux", `{ instructions: "AGENTS.md", for: { opencode: { skills: false, mcp: false } }, skills: { from: "skills" }, mcp: { docs: { url: "https://mcp.example.com" } } }`,
 			[]string{"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9"},
 		},
 		{
-			"an agent aqt-rig does not know", "linux", `{ instructions: "AGENTS.md", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", skillsDir: "~/.cursor/skills" } } }`,
-			[]string{"link ~/.cursor/AGENTS.md AGENTS.md via rig.ts:6:9", `skills ~/.cursor/skills {"exclude":[]}`},
+			"an agent aqt-rig does not know", "linux", `{ instructions: "AGENTS.md", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", skillsDir: "~/.cursor/skills" } }, skills: { from: "skills" } }`,
+			[]string{"link ~/.cursor/AGENTS.md AGENTS.md via rig.ts:6:9", `skills ~/.cursor/skills from skills {"exclude":[]}`},
 		},
 		{
-			"a shipped adapter spread into an entry", "linux", `{ instructions: "AGENTS.md", for: { opencode: { ...opencode, skills: false, instructionsFile: "~/oc/AGENTS.md" } } }`,
+			"a shipped adapter spread into an entry", "linux", `{ instructions: "AGENTS.md", for: { opencode: { ...opencode, skills: false, instructionsFile: "~/oc/AGENTS.md" } }, skills: false }`,
 			[]string{"link ~/oc/AGENTS.md AGENTS.md via rig.ts:6:9"},
 		},
 		{
-			"settings in the agent's own file and format", "linux", `{ instructions: "AGENTS.md", for: { claude: { skills: false, settings: { model: "opus" } }, codex: { skills: false, settings: { model: "gpt" } } } }`,
+			"settings in the agent's own file and format", "linux", `{ instructions: "AGENTS.md", for: { claude: { settings: { model: "opus" } }, codex: { settings: { model: "gpt" } } }, skills: false }`,
 			[]string{
 				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9", `json ~/.claude/settings.json {"model":"opus"}`,
 				"link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9", `toml ~/.codex/config.toml {"model":"gpt"}`,
 			},
 		},
 		{
-			"subagents into each agent that has a folder", "linux", `{ instructions: "AGENTS.md", subagents: "agents", for: { claude: { skills: false }, codex: { skills: false } } }`,
+			"subagents into each agent that has a folder", "linux", `{ instructions: "AGENTS.md", subagents: "agents", for: { claude: {}, codex: {} }, skills: false }`,
 			[]string{
 				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9", "link ~/.claude/agents agents via rig.ts:6:9",
 				"link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9",
 			},
 		},
 		{
-			"MCP servers and a gateway", "linux", `{ instructions: "AGENTS.md", for: { claude: { skills: false }, codex: { skills: false }, opencode: { skills: false } },
+			"MCP servers and a gateway", "linux", `{ instructions: "AGENTS.md", for: { claude: {}, codex: {}, opencode: {} }, skills: false,
   mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } }, gateway: { anthropic: "https://gw.example.com", openai: "https://gw.example.com/v1" } }`,
 			[]string{
 				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9",
@@ -123,7 +123,7 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 			},
 		},
 		{
-			"OpenCode's v1 format", "linux", `{ instructions: "AGENTS.md", for: { opencode: { skills: false, format: "v1" } }, mcp: { docs: { url: "https://mcp.example.com" } } }`,
+			"OpenCode's v1 format", "linux", `{ instructions: "AGENTS.md", for: { opencode: { format: "v1" } }, skills: false, mcp: { docs: { url: "https://mcp.example.com" } } }`,
 			[]string{
 				"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9",
 				`json ~/.config/opencode/opencode.json {"mcp":{"docs":{"type":"remote","url":"https://mcp.example.com"}}}`,
@@ -141,9 +141,10 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 
 func TestAgentsRefusesWhatAnAgentCannotDo(t *testing.T) {
 	for _, c := range []struct{ name, os, options, want string }{
-		{"an unknown agent without instructions", "linux", `{ instructions: "AGENTS.md", for: { cursor: {} } }`, "agents(): aqt-rig knows no agent cursor; give it instructionsFile"},
-		{"skills for an agent without a skills folder", "linux", `{ instructions: "AGENTS.md", for: { claude: { skillsDir: undefined, skills: { only: ["review"] } } } }`, "agents(): claude has no skills folder"},
-		{"a token Codex cannot read on Windows", "windows", `{ instructions: "AGENTS.md", for: { codex: {} }, mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } } }`, "agents(): Codex on Windows cannot read the token of the MCP server docs"},
+		{"an unknown agent without instructions", "linux", `{ instructions: "AGENTS.md", for: { cursor: {} }, skills: false }`, "agents(): aqt-rig knows no agent cursor; give it instructionsFile"},
+		{"skills for an agent without a skills folder", "linux", `{ instructions: "AGENTS.md", for: { claude: { skillsDir: undefined, skills: { only: ["review"] } } }, skills: { from: "skills" } }`, "agents(): claude has no skills folder"},
+		{"a token Codex cannot read on Windows", "windows", `{ instructions: "AGENTS.md", for: { codex: {} }, skills: false, mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } } }`, "agents(): Codex on Windows cannot read the token of the MCP server docs"},
+		{"no word on the shared skills", "linux", `{ instructions: "AGENTS.md", for: { claude: {} } } as never`, `agents(): skills names the folder of the repo that holds the shared skills, as in skills: { from: "common/agents/skills" }, or is false for none`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := agentsPlan(t, c.os, c.options); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "lib/agents/") {

@@ -113,7 +113,10 @@ func (c Cond) ref() Ref {
 	return c.On
 }
 
+// Skills are the m.skills calls of every profile, each taking the skills from From, by default
+// common/agents/skills.
 type Skills struct {
+	From     string            `json:"from,omitempty"`
 	Agents   map[string]Agent  `json:"agents,omitempty"`
 	Requires map[string]string `json:"requires,omitempty"`
 }
@@ -302,9 +305,10 @@ func (b *builder) skills(s Skills) []any {
 		if len(s.Requires) > 0 {
 			options = append(options, pair{"requires", s.Requires})
 		}
-		source := fmt.Sprintf("      m.skills(%s, %s);", js(dir), js(options))
+		from := cmp.Or(s.From, "common/agents/skills")
+		source := fmt.Sprintf("      m.skills(%s, %s, %s);", js(dir), js(from), js(options))
 		b.entry.add("%s", source)
-		calls = append(calls, ordered{{"at", b.entry.site(source, "m.skills")}, {"dir", dir}, {"options", options}})
+		calls = append(calls, ordered{{"at", b.entry.site(source, "m.skills")}, {"dir", dir}, {"from", from}, {"options", options}})
 	}
 	return calls
 }

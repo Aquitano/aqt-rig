@@ -214,11 +214,13 @@ func insideHome(home, dir string) bool {
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
-// Layout is where the plan links skills from and into.
 // Layout is where the plan links skills from and into. An agent whose folder is blocked gets no
-// link, so it is not part of it.
+// link, so it is not part of it. A plan without agents has no source.
 func (p Plan) Layout(repo string) state.SkillLayout {
-	layout := state.SkillLayout{Source: links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source))), Selected: map[string][]string{}}
+	layout := state.SkillLayout{Selected: map[string][]string{}}
+	if p.Source != "" {
+		layout.Source = links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source)))
+	}
 	for _, agent := range p.Agents {
 		if agent.Blocked {
 			continue
@@ -243,16 +245,19 @@ func Retire(before *state.SkillLayout, plan Plan, home, repo string) (removed []
 		return nil, nil
 	}
 	now := plan.Layout(repo)
-	// An older version may have recorded the source spelled through a junction.
-	oldSource := links.Canonical(before.Source)
+	var oldSource string
+	if before.Source != "" {
+		// An older version may have recorded the source spelled through a junction.
+		oldSource = links.Canonical(before.Source)
+	}
 	var sources []string
-	if !links.SamePath(oldSource, now.Source) {
+	if oldSource != "" && !links.SamePath(oldSource, now.Source) {
 		sources = append(sources, oldSource)
 	}
 	for _, dir := range before.Dirs {
 		from := sources
 		if !slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
-			from = []string{oldSource, now.Source}
+			from = slices.DeleteFunc([]string{oldSource, now.Source}, func(s string) bool { return s == "" })
 		}
 		if len(from) == 0 {
 			continue

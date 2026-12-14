@@ -160,8 +160,8 @@ interface Common<O extends OS> {
   link(target: HomePath, source: RepoPath, options?: LinkOptions): void;
   /** Removes dead links into the repo from these folders. */
   clean(...folders: ("~" | HomePath)[]): void;
-  /** Links each shared skill into `dir`, one link per skill, and leaves every other entry of `dir` alone. */
-  skills(dir: HomePath, options?: SkillsOptions): void;
+  /** Links each skill in `from`, a folder of the repo, into `dir`, one link per skill, and leaves every other entry of `dir` alone. */
+  skills<F extends SkillSource>(dir: HomePath, from: F, options?: SkillsOptions<NoInfer<F>>): void;
   /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
   json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
@@ -215,17 +215,20 @@ export interface Profile<O extends OS> {
   readonly [profileBrand]: O;
 }
 
-/** A skill, or a glob pattern of skill names. */
-export type SkillPattern = SkillName | `${string}*${string}` | `${string}?${string}` | `${string}[${string}`;
+/** A folder of the repo that holds skills: folders with a SKILL.md, directly in it. */
+export type SkillSource = keyof SkillFolders & string;
 
-/** Which of the shared skills a folder gets, and the command a skill needs. Where the skills are is skills.source in rig.yaml. */
-export interface SkillsOptions {
+/** A skill of the folder F, or a glob pattern of skill names. */
+export type SkillPattern<F extends SkillSource = SkillSource> = SkillFolders[F] | `${string}*${string}` | `${string}?${string}` | `${string}[${string}`;
+
+/** Which of the skills in the folder F a skills folder gets, and the command a skill needs. */
+export interface SkillsOptions<F extends SkillSource = SkillSource> {
   /** The skills it gets; every skill when left out or empty. */
-  readonly only?: readonly SkillPattern[];
+  readonly only?: readonly SkillPattern<F>[];
   /** The skills it leaves out, also when only names them. */
-  readonly exclude?: readonly SkillPattern[];
+  readonly exclude?: readonly SkillPattern<F>[];
   /** A skill, and the command that must be on the tool path before the folder gets it. */
-  readonly requires?: { readonly [skill in SkillName]?: string };
+  readonly requires?: { readonly [skill in SkillFolders[F]]?: string };
 }
 
 declare const rigBrand: unique symbol;
@@ -540,13 +543,17 @@ function machine(recorder: Recorder): Machine {
       const sync = options === undefined ? undefined : syncOf(options);
       record(recorder, `link:${path}`, { kind: "link", target: path, source: from, ...(sync !== undefined && { sync }) });
     },
-    skills(dir: unknown, options?: unknown) {
+    skills(dir: unknown, from: unknown, options?: unknown) {
       const path = homePath(dir, "m.skills()");
+      if (typeof from !== "string") {
+        fail(`m.skills() takes the folder of the repo that holds the skills second, as in m.skills("${path}", "common/agents/skills", { exclude }), since rig.yaml no longer names it; when the call is in a copy of agents(), aqt-rig module update agents brings the copy up to date`);
+      }
+      const source = text(from, "m.skills()");
       if (recorder.conditions.length > 0) {
         fail("m.skills() cannot be inside m.when(), since which skills a folder gets is decided when rig.ts runs; agents() calls it for each agent with a skills folder, so call agents() outside m.when, or set skills: false on each agent there");
       }
       const [at = ""] = sites();
-      recorder.skills.push({ at, dir: path, ...(options !== undefined && { options: encode(options, "m.skills()") }) });
+      recorder.skills.push({ at, dir: path, from: source, ...(options !== undefined && { options: encode(options, "m.skills()") }) });
     },
     clean(...folders: unknown[]) {
       record(recorder, `clean:${recorder.calls.length}`, {

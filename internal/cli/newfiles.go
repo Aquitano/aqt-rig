@@ -68,6 +68,8 @@ func writeExample(ctx context.Context, dir string, o newOptions, rt rigts.Runtim
 const (
 	defaultCoding = "for: { claude: {}, codex: {} }"
 	codingModule  = "modules/agents.ts"
+	// scaffoldSkills is the folder the example's agents() takes the shared skills from.
+	scaffoldSkills = "common/agents/skills"
 	// The example holds values; without them, the one module that reads one reads none.
 	baseModule   = "modules/base.ts"
 	valuesImport = `import { env, onPath, shell, type Machine } from "aqt-rig";`
@@ -104,7 +106,7 @@ func (o newOptions) adjust(build string) error {
 		}
 	}
 	if o.skill == skillLocal {
-		if _, err := skills.InstallLocal(build, config.DefaultSkillSource, o.release); err != nil {
+		if _, err := skills.InstallLocal(build, scaffoldSkills, o.release); err != nil {
 			return err
 		}
 	}

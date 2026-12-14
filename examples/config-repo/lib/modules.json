@@ -4,8 +4,8 @@
       "name": "agents",
       "path": "lib/agents",
       "version": "dev",
-      "requires": "0.5.0",
-      "hash": "be19a8d112e879515a00dd192e716b715dadd45cd5e084e407def72ccb3fa126"
+      "requires": "0.8.0",
+      "hash": "9c83a9c1344e14acfaf7fd12b05861e738cc9c03f18cf070d7ab9996e41d1533"
     }
   ]
 }

@@ -204,7 +204,13 @@ export const profiles = rig({
 
 export function skills() {
   // @ts-expect-error a skill that does not exist
-  any.skills("~/.claude/skills", { requires: { reveiw: "git" } });
+  any.skills("~/.claude/skills", "common/agents/skills", { requires: { reveiw: "git" } });
+  // @ts-expect-error a skill of another folder
+  any.skills("~/.claude/skills", "common/agents/skills", { exclude: ["xcode"] });
+  // @ts-expect-error a folder that holds no skills
+  any.skills("~/.claude/skills", "common/agents");
+  // @ts-expect-error the folder of the skills comes second, since rig.yaml no longer names it
+  any.skills("~/.claude/skills", { exclude: ["review"] });
   // @ts-expect-error rig() takes no skills
   rig({ profiles: {}, skills: {} });
 }
@@ -234,7 +240,8 @@ export function fine() {
   any.json("~/.x.json", { retries: env.NPM_RETRIES, strict: env.NPM_STRICT });
   any.toml("~/.x.toml", { retries: env.NPM_RETRIES, strict: [env.NPM_STRICT] });
   any.ini("~/.npmrc", { retries: env.NPM_RETRIES, sec: { strict: env.NPM_STRICT } });
-  any.skills("~/.agents/skills", { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] });
+  any.skills("~/.agents/skills", "common/agents/skills", { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] });
+  any.skills("~/.cursor/skills", "mac/skills", { only: ["xcode"] });
   // A key whose value is undefined is left out, as JSON.stringify leaves it out.
   const signing = any.os === "mac" ? { user: { email: env.GIT_EMAIL }, gpg: { format: "ssh" } } : { user: { email: env.GIT_EMAIL } };
   any.gitconfig("~/.gitconfig", signing);
@@ -264,24 +271,31 @@ export function identities() {
 
 export function agentOptions() {
   // @ts-expect-error instructions is a file of the repo
-  agents(any, { instructions: "AGENTS.md", for: { claude: {} } });
+  agents(any, { instructions: "AGENTS.md", for: { claude: {} }, skills: false });
   // @ts-expect-error OpenCode's format is v1 or v2
-  agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v3" } } });
+  agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v3" } }, skills: false });
   // @ts-expect-error skills is false or what an agent gets
-  agents(any, { instructions: "base/editorconfig", for: { codex: { skills: true } } });
-  agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } } });
-  agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } } });
-  agents(any, { instructions: "base/editorconfig", for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } } });
-  agents(any, { instructions: "base/editorconfig", for: {}, mcp: { a: { url: "https://docs.example.com/mcp" }, b: { url: "http://localhost:8080/mcp" }, c: { url: "http://127.0.0.1" }, d: { url: "http://[::1]:3000/mcp" } } });
+  agents(any, { instructions: "base/editorconfig", for: { codex: { skills: true } }, skills: false });
+  // @ts-expect-error skills names the folder of the shared skills, or is false
+  agents(any, { instructions: "base/editorconfig", for: { claude: {} } });
+  // @ts-expect-error a skill that is not in the folder from names
+  agents(any, { instructions: "base/editorconfig", for: { claude: {} }, skills: { from: "common/agents/skills", exclude: ["xcode"] } });
+  // @ts-expect-error a skill that is not in the folder from names, on one agent
+  agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["reveiw"] } } }, skills: { from: "common/agents/skills" } });
+  agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } }, skills: { from: "common/agents/skills", requires: { review: "gh" } } });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["xcode"] } }, codex: { skills: { exclude: ["x*"] } } }, skills: { from: "mac/skills" } });
+  agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } }, skills: { from: "common/agents/skills" } });
+  agents(any, { instructions: "base/editorconfig", for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } }, skills: false });
+  agents(any, { instructions: "base/editorconfig", for: {}, skills: false, mcp: { a: { url: "https://docs.example.com/mcp" }, b: { url: "http://localhost:8080/mcp" }, c: { url: "http://127.0.0.1" }, d: { url: "http://[::1]:3000/mcp" } } });
   // @ts-expect-error a token goes over HTTP only to this machine, and localhost.example.com is another
-  agents(any, { instructions: "base/editorconfig", for: {}, mcp: { docs: { url: "http://localhost.example.com/mcp" } } });
-  const annotated: AgentsOptions = { instructions: "base/editorconfig", for: { opencode: { format: "v1" }, claude: { settings: { model: "opus" } } } };
+  agents(any, { instructions: "base/editorconfig", for: {}, skills: false, mcp: { docs: { url: "http://localhost.example.com/mcp" } } });
+  const annotated: AgentsOptions = { instructions: "base/editorconfig", for: { opencode: { format: "v1" }, claude: { settings: { model: "opus" } } }, skills: { from: "common/agents/skills" } };
   agents(any, annotated);
   // @ts-expect-error an annotation names an agent aqt-rig does not ship in its type argument
-  const unnamed: AgentsOptions = { instructions: "base/editorconfig", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md" } } };
-  const named: AgentsOptions<"cursor"> = { instructions: "base/editorconfig", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md" } } };
+  const unnamed: AgentsOptions = { instructions: "base/editorconfig", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md" } }, skills: false };
+  const named: AgentsOptions<"cursor"> = { instructions: "base/editorconfig", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md" } }, skills: false };
   agents(any, named);
   // An agent's settings suggest the keys of its app's schema and refuse none: a key the schema does not list, or another value, passes.
-  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { model: "opus", advisorModel: undefined, includeGitInstructions: lin.wsl, cleanupPeriodDays: env.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: env.NPM_AUTH_TOKEN, env: { TOKEN: env.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } } } } });
-  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" } }, codex: { settings: { model: 5, sandbox_mode: "an option the app added" } } } });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { model: "opus", advisorModel: undefined, includeGitInstructions: lin.wsl, cleanupPeriodDays: env.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: env.NPM_AUTH_TOKEN, env: { TOKEN: env.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } } } }, skills: false });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" } }, codex: { settings: { model: 5, sandbox_mode: "an option the app added" } } }, skills: false });
 }

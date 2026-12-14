@@ -13,14 +13,10 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-const (
-	// DefaultSkillSource is where the shared skills live when rig.yaml names no source.
-	DefaultSkillSource = "common/agents/skills"
-)
-
 // Skills are the folders a profile links the shared skills into, and where those skills are.
 type Skills struct {
-	// Source is a slash path from the repo root.
+	// Source is the folder of the repo the m.skills calls of the profile take the skills from, as
+	// a clean slash path, or empty when the profile makes no such call.
 	Source string
 	// Agents are in the order the profile declared them.
 	Agents []SkillAgent
@@ -31,6 +27,8 @@ type Skills struct {
 type SkillAgent struct {
 	// Dir is the folder as written, under ~/.
 	Dir string
+	// From is the folder of the repo the skills come from, as a clean slash path.
+	From string
 	// Only and Exclude are glob patterns of skill names.
 	Only, Exclude []string
 	// Requires maps a skill to the command that must be on the tool path before the folder gets it.
@@ -86,16 +84,21 @@ func LoadSkills(repo, profile string) (Skills, error) {
 	case !ok:
 		return Skills{}, fmt.Errorf("profile %s does not exist, so no skills are linked", profile)
 	}
-	return Skills{Source: profiles.skillSource, Agents: named.Skills}, nil
+	settings := Skills{Agents: named.Skills}
+	if len(named.Skills) > 0 {
+		settings.Source = named.Skills[0].From
+	}
+	return settings, nil
 }
 
-// readSkills reads the m.skills calls of a profile from its node in the plan.
-func readSkills(files tree, node *yaml.Node, rig Rig) ([]SkillAgent, Errors) {
+// readSkills reads the m.skills calls of a profile from its node in the plan, and checks each
+// call's source and the skill names it gives against the skills in that source.
+func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Errors) {
 	var list Errors
 	if node == nil || node.Kind != yaml.SequenceNode {
 		return nil, nil
 	}
-	known := files.skillNames(filepath.Join(files.repo, filepath.FromSlash(rig.SkillSource)))
+	sources := map[string]skillSource{}
 	var agents []SkillAgent
 	for _, call := range node.Content {
 		var at Site
@@ -105,41 +108,86 @@ func readSkills(files tree, node *yaml.Node, rig Rig) ([]SkillAgent, Errors) {
 		setLine(call, at.Line())
 		file := problems{path: filepath.Join(files.repo, filepath.FromSlash(at.File())), list: &list}
 		cp := file
-		fields := cp.mapping(call, "at", "dir", "options")
+		fields := cp.mapping(call, "at", "dir", "from", "options")
 		dir, _ := cp.text(fields["dir"])
+		from, hasFrom := cp.text(fields["from"])
+		if hasFrom {
+			from = path.Clean(from)
+		}
 		cp = cp.in("skills " + dir)
-		agent := SkillAgent{Dir: dir, Requires: map[string]string{}, At: at}
+		agent := SkillAgent{Dir: dir, From: from, Requires: map[string]string{}, At: at}
 		if cleaned := path.Clean(dir); !strings.HasPrefix(cleaned, "~/") || strings.Contains(cleaned, "..") {
 			cp.add(fields["dir"], "is not in the home folder; write it as ~/...")
 		}
+		source, seen := sources[from]
+		if !seen && hasFrom {
+			source = readSkillSource(files, from, commit)
+			sources[from] = source
+		}
+		named := file.in("skills")
+		if source.problem != "" {
+			named.in("from").add(fields["from"], "%s %s", from, source.problem)
+		}
 		options := cp.mapping(fields["options"], "only", "exclude", "requires")
-		agent.Only = patterns(cp.in("only"), options["only"])
-		agent.Exclude = patterns(cp.in("exclude"), options["exclude"])
+		agent.Only = source.names(named.in("only"), patterns(cp.in("only"), options["only"]))
+		agent.Exclude = source.names(named.in("exclude"), patterns(cp.in("exclude"), options["exclude"]))
 		for _, e := range cp.in("requires").pairs(options["requires"]) {
 			command, ok := cp.in("requires").in(e.key).text(e.value)
 			if !ok {
 				continue
 			}
-			if !slices.Contains(known, e.key) {
-				file.in("skills").in("requires").add(e.keyNode, "%s is not a skill in %s%s", e.key, rig.SkillSource, Suggest(e.key, known))
-			}
+			source.names(named.in("requires"), []item{{e.key, e.keyNode}})
 			agent.Requires[e.key] = command
 		}
 		agents = append(agents, agent)
 	}
 	overlappingAgents(files.repo, agents, &list)
+	oneSource(files.repo, agents, &list)
 	return agents, list
 }
 
+// skillSource is the folder an m.skills call takes the skills from: the skills in it, or why it
+// cannot be one.
+type skillSource struct {
+	from    string
+	skills  []string
+	problem string
+}
+
+// readSkillSource reads the skills in from, a folder of the repo, when it is inside the repo and
+// one of the sync.commit folders, where sync looks for skills.
+func readSkillSource(files tree, from string, commit []string) skillSource {
+	switch {
+	case !filepath.IsLocal(filepath.FromSlash(from)) || !inRepo(files.repo, from):
+		return skillSource{from: from, problem: "is outside the repo"}
+	case !slices.ContainsFunc(commit, func(c string) bool { return commitFolder(c) == from }):
+		return skillSource{from: from, problem: fmt.Sprintf("is not one of the sync.commit folders (%s), where sync looks for skills", strings.Join(commit, ", "))}
+	}
+	return skillSource{from: from, skills: files.skillNames(filepath.Join(files.repo, filepath.FromSlash(from)))}
+}
+
+// names reports each name among items that is no skill of the source, leaving glob patterns
+// alone, and returns the texts of items.
+func (s skillSource) names(p problems, items []item) []string {
+	var texts []string
+	for _, it := range items {
+		if s.from != "" && s.problem == "" && !strings.ContainsAny(it.text, "*?[") && !slices.Contains(s.skills, it.text) {
+			p.add(it.node, "%s is not a skill in %s%s", it.text, s.from, Suggest(it.text, s.skills))
+		}
+		texts = append(texts, it.text)
+	}
+	return texts
+}
+
 // patterns reads a list of glob patterns of skill names, and reports a malformed one.
-func patterns(p problems, node *yaml.Node) []string {
-	var list []string
+func patterns(p problems, node *yaml.Node) []item {
+	var list []item
 	for _, item := range p.items(node) {
 		if _, err := path.Match(item.text, ""); err != nil {
 			p.add(item.node, "%s is not a glob pattern: %v", item.text, err)
 			continue
 		}
-		list = append(list, item.text)
+		list = append(list, item)
 	}
 	return list
 }
@@ -188,22 +236,14 @@ func agentFolderProblem(agent SkillAgent, plan Plan) string {
 	return ""
 }
 
-// checkSource reports a source that is not one of the sync.commit folders, where sync looks for
-// skills, when a profile links from it or rig.yaml sets it.
-func checkSource(repo string, rig Rig, linked bool, list *Errors) {
-	if !linked && rig.skillSourceLine == 0 {
-		return
+// oneSource reports an m.skills call of a profile that takes its skills from another folder than
+// the first call, since a machine records one source of skills, which the next apply cleans up.
+func oneSource(repo string, agents []SkillAgent, list *Errors) {
+	for _, b := range agents {
+		if a := agents[0]; a.From != "" && b.From != "" && a.From != b.From {
+			at(repo, list, b.At, "skills %s takes its skills from %s, and skills %s of the m.skills call at %s from %s; every m.skills call of a profile takes them from one folder", b.Dir, b.From, a.Dir, a.At.Short(), a.From)
+		}
 	}
-	if !rig.SkillSourceIsCommitFolder() {
-		at := problems{path: filepath.Join(repo, rigFile), prefix: "skills: ", list: list}
-		at.at(rig.skillSourceLine, "source: %s is not one of the sync.commit folders (%s), where sync looks for skills", rig.SkillSource, strings.Join(rig.Sync.Commit, ", "))
-	}
-}
-
-// SkillSourceIsCommitFolder says whether skills.source is one of the sync.commit folders, where
-// sync looks for skills.
-func (r Rig) SkillSourceIsCommitFolder() bool {
-	return slices.ContainsFunc(r.Sync.Commit, func(c string) bool { return r.SkillSource == strings.TrimSuffix(path.Clean(c), "/") })
 }
 
 // overlappingAgents reports two skills folders of a profile that are the same or one inside the

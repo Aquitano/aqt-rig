@@ -114,7 +114,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 func finishNewSkill(sys *System, p printer, choice skillInstall) error {
 	switch choice {
 	case skillLocal:
-		p.line(apply.OK, "skill", fmt.Sprintf("%s/%s: installed (%s)", config.DefaultSkillSource, rigskill.Name, skills.VersionTag(sys.Version)))
+		p.line(apply.OK, "skill", fmt.Sprintf("%s/%s: installed (%s)", scaffoldSkills, rigskill.Name, skills.VersionTag(sys.Version)))
 	case skillGlobal:
 		results, err := skills.InstallGlobal(sys.Home, sys.Version)
 		printSkillResults(p, results)

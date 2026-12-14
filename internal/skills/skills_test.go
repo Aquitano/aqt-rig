@@ -23,10 +23,11 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{home: t.TempDir(), repo: links.Canonical(t.TempDir())}
-	f.source = filepath.Join(f.repo, filepath.FromSlash(config.DefaultSkillSource))
-	f.profiles = config.Skills{Source: config.DefaultSkillSource, Agents: []config.SkillAgent{
-		{Dir: "~/.agents/skills", Exclude: []string{"synced"}, Requires: map[string]string{}},
-		{Dir: "~/.claude/skills", Exclude: []string{"synced"}, Requires: map[string]string{}},
+	const source = "common/agents/skills"
+	f.source = filepath.Join(f.repo, filepath.FromSlash(source))
+	f.profiles = config.Skills{Source: source, Agents: []config.SkillAgent{
+		{Dir: "~/.agents/skills", From: source, Exclude: []string{"synced"}, Requires: map[string]string{}},
+		{Dir: "~/.claude/skills", From: source, Exclude: []string{"synced"}, Requires: map[string]string{}},
 	}}
 	for _, name := range []string{"alpha", "beta"} {
 		f.skill(t, name)
@@ -436,5 +437,27 @@ func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
 	layout := f.plan(t).Layout(f.repo)
 	if slices.ContainsFunc(layout.Dirs, func(d string) bool { return links.SamePath(d, blocked) }) {
 		t.Errorf("layout %v holds the blocked agent's folder", layout.Dirs)
+	}
+}
+
+// A profile that links no skill names no source, so the links into the recorded source go and a
+// link named like its target in another folder of the repo stays.
+func TestAProfileWithoutSkillsRetiresOnlyLinksIntoTheRecordedSource(t *testing.T) {
+	f := setup(t)
+	before := f.apply(t).Layout(f.repo)
+	own := filepath.Join(f.home, ".claude", "skills", "common")
+	if err := os.Symlink(filepath.Join(f.repo, "common"), own); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	none := skills.Plan{}
+	removed, errs := skills.Retire(&before, none, f.home, f.repo)
+	if len(errs) > 0 || len(removed) != 4 {
+		t.Errorf("Retire removed %v, %v", removed, errs)
+	}
+	if !linksTo(own, filepath.Join(f.repo, "common")) {
+		t.Error("a link into the repo outside the recorded source was removed")
+	}
+	if layout := none.Layout(f.repo); layout.Source != "" {
+		t.Errorf("the layout of a profile without skills records the source %s", layout.Source)
 	}
 }

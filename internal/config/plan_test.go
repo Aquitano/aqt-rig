@@ -70,7 +70,7 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		"profiles: {lin: {os: linux}}\n":   "profiles: belongs in rig.ts now: write it in rig({ profiles })",
 		"default: {linux: lin}\n":          "default: belongs in rig.ts now: write it in rig({ default })",
 		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: call each module from a profile in rig({ profiles })",
-		"skills: {agents: {claude: {}}}\n": "skills: agents: belongs in rig.ts now: call m.skills(dir, { only, exclude, requires }) in each profile that links them; rig.yaml holds only skills.source",
+		"skills: {source: shared}\n":       `skills: belongs in rig.ts now: pass skills: { from: "shared" } to agents(), or call m.skills(dir, "shared", options)`,
 		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
 		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",
 		"sync: {}\n---\nprofiles: {}\n":    "a second YAML document, which rig.yaml does not take",
@@ -89,7 +89,7 @@ func TestTheSkillFoldersOfAProfileAreItsMSkillsCalls(t *testing.T) {
 	root := repo(t)
 	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
 	settings, err := config.LoadSkills(root, "lin")
-	if err != nil || len(settings.Agents) != 0 || settings.Source != config.DefaultSkillSource {
+	if err != nil || len(settings.Agents) != 0 || settings.Source != "" {
 		t.Errorf("without m.skills: %+v %v", settings, err)
 	}
 	withSkills(t, root, rigtest.Skills{
@@ -100,8 +100,8 @@ func TestTheSkillFoldersOfAProfileAreItsMSkillsCalls(t *testing.T) {
 		Requires: map[string]string{"review": "gh"},
 	})
 	settings, err = config.LoadSkills(root, "lin")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || settings.Source != "common/agents/skills" {
+		t.Fatal(settings.Source, err)
 	}
 	var got []string
 	for _, a := range settings.Agents {
@@ -129,7 +129,7 @@ const lin = profile("linux", (m) => {
     skills: 1,
     default: 2,
   });
-  m.skills("~/.claude/skills", { requires: { reviwe: "gh" } } as never);
+  m.skills("~/.claude/skills", "common/agents/skills", { requires: { reviwe: "gh" } } as never);
 });
 export default rig({
   profiles: { lin },
@@ -141,7 +141,7 @@ export default rig({
 	want := []string{
 		"rig.ts:9: default: linux: no profile is called lni; did you mean lin?",
 		"rig.ts:7: skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
-		"rig.ts:9: skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig module add agents makes, or call m.skills(dir, { only, exclude, requires }) in each profile that links them",
+		"rig.ts:9: skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig module add agents makes, or call m.skills(dir, from, { only, exclude, requires }) in each profile that links them",
 	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -178,13 +178,53 @@ func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
 func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
 	root := repo(t)
 	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
-	write(t, root, "rig.yaml", "sync: {commit: [shared]}\nskills:\n  source: shared/skills\n")
-	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}})
+	write(t, root, "rig.yaml", "sync: {commit: [shared]}\n")
+	withSkills(t, root, rigtest.Skills{From: "shared/skills/", Agents: map[string]rigtest.Agent{"claude": {}}})
 	_, list := config.Check(root)
 	if !slices.ContainsFunc(list, func(e *config.Error) bool {
-		return strings.HasSuffix(e.Error(), "skills: source: shared/skills is not one of the sync.commit folders (shared), where sync looks for skills")
+		return strings.HasSuffix(e.Error(), "rig.ts:10: skills: from: shared/skills is not one of the sync.commit folders (shared), where sync looks for skills")
 	}) {
 		t.Errorf("problems: %v", []*config.Error(list))
+	}
+}
+
+// One misspelt name in the exclude of agents() is one problem, though every agent's call holds it.
+func TestANameInOnlyOrExcludeMustBeASkillOfTheSource(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
+const agent = (m: Parameters<Parameters<typeof profile>[1]>[0], dir: string) =>
+  m.skills(dir as never, "common/agents/skills", { only: ["review", "rev*"], exclude: ["reviwe", "[x]"] } as never);
+export default rig({ profiles: { lin: profile("linux", (m) => {
+  agent(m, "~/.claude/skills");
+  agent(m, "~/.agents/skills");
+}) } });
+`)
+	build(t, root)
+	want := []string{"rig.ts:3: skills: exclude: reviwe is not a skill in common/agents/skills; did you mean review?"}
+	if got := problemsOf(root); !slices.Equal(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A machine records one source of skills, so the calls of a profile name one; another profile may
+// name another.
+func TestTheSkillsCallsOfAProfileTakeOneSource(t *testing.T) {
+	root := repo(t)
+	write(t, root, "rig.yaml", "sync: {commit: [common/agents/skills, mac/skills]}\n")
+	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
+export default rig({ profiles: {
+  lin: profile("linux", (m) => {
+    m.skills("~/.claude/skills", "common/agents/skills");
+    m.skills("~/.agents/skills", "mac/skills");
+  }),
+  mac: profile("mac", (m) => m.skills("~/.claude/skills", "mac/skills")),
+} });
+`)
+	build(t, root)
+	want := []string{"rig.ts:5: skills ~/.agents/skills takes its skills from mac/skills, and skills ~/.claude/skills of the m.skills call at rig.ts:4 from common/agents/skills; every m.skills call of a profile takes them from one folder"}
+	if got := problemsOf(root); !slices.Equal(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -231,13 +271,11 @@ func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
 	root := repo(t)
 	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
-	write(t, root, "rig.yaml", "skills:\n  source: shared/skills\n")
-	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "source: shared/skills is not one of the sync.commit folders") {
-		t.Errorf("LoadSkills without agents = %v", err)
-	}
-	withSkills(t, root, rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}})
-	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "is not one of the sync.commit folders") {
-		t.Errorf("LoadSkills with an agent = %v", err)
+	for from, problem := range map[string]string{"shared/skills": "from: shared/skills is not one of the sync.commit folders", "../skills": "from: ../skills is outside the repo"} {
+		withSkills(t, root, rigtest.Skills{From: from, Agents: map[string]rigtest.Agent{"claude": {}}})
+		if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("%s: LoadSkills = %v", from, err)
+		}
 	}
 }
 

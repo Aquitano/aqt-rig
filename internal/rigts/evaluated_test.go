@@ -59,16 +59,20 @@ func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 	}
 }
 
-// The skill names the types allow are those of skills.source in rig.yaml, where the linker
-// looks, and no other folder's.
-func TestSkillNameComesFromTheSkillSource(t *testing.T) {
+// The skill names the types allow come from every folder of the repo that holds skills, as the
+// linker finds them, and from no dot folder.
+func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	for name, text := range map[string]string{
-		"rig.yaml":                          "sync: {commit: [shared, other]}\nskills: {source: shared}\n",
-		"shared/review/SKILL.md":            "# review\n",
-		"other/elsewhere/SKILL.md":          "# elsewhere\n",
-		"common/agents/skills/old/SKILL.md": "# old\n",
+		"rig.yaml":                      "",
+		"shared/review/SKILL.md":        "# review\n",
+		"shared/pdf/SKILL.md":           "# pdf\n",
+		"shared/notes/README.md":        "# notes\n",
+		"mac/skills/xcode/SKILL.md":     "# xcode\n",
+		".claude/skills/local/SKILL.md": "# local\n",
+		"node_modules/x/skill/SKILL.md": "# x\n",
+		"loose/SKILL.md":                "# loose\n",
 	} {
 		path := filepath.Join(repo, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -79,7 +83,12 @@ func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 		}
 	}
 	text, err := Helper(t.Context(), repo, ValueTypes{})
-	if err != nil || !strings.Contains(text, `export type SkillName = "review";`) {
-		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillName"):])
+	want := "export type SkillFolders = {\n  readonly \"mac/skills\": \"xcode\";\n  readonly \"shared\": \"pdf\" | \"review\";\n};\n"
+	if err != nil || !strings.Contains(text, want) {
+		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillFolders"):])
+	}
+	empty, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
+	if err != nil || !strings.Contains(empty, "export type SkillFolders = { readonly [folder: string]: string };") {
+		t.Errorf("Helper of a repo without skills: %v\n%s", err, empty[strings.LastIndex(empty, "export type SkillFolders"):])
 	}
 }
