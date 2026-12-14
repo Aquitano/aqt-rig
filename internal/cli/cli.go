@@ -479,13 +479,15 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				defer func() { _ = held.Release() }()
 				// Chosen again under the lock, as machine.yaml may have changed while it waited. A
 				// refusal is no apply, so it saves no result and sends no report.
 				if found, remembered, err = g.chosenRepo(sys, "apply"); err != nil {
+					_ = held.Release()
 					return fail(ExitFailed, err)
 				}
+				// Deferred in this order so the lock is released before the extensions and the report run.
 				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
+				defer func() { _ = held.Release() }()
 			}
 			m, err := g.builtMachine(cmd.Context(), sys, found, remembered, !opts.DryRun, true)
 			if errors.Is(err, errQuiet) {
