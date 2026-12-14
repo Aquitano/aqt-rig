@@ -349,9 +349,9 @@ const (
 
 // Checkout is what sync reads about a checkout before it touches it.
 type Checkout struct {
-	// Root is the top folder of the working tree git found, which is a checkout around the folder
-	// asked when that folder has no usable .git of its own.
-	Root string
+	// Own says the folder asked is the top folder of a working tree. It is false in a bare repo and
+	// in a folder whose .git is missing or broken, where git finds a checkout around it.
+	Own bool
 	// Operation is the merge, rebase, cherry-pick or revert in progress, or NoOperation.
 	Operation Operation
 	// Branch is the branch HEAD is on, or "" for a detached HEAD.
@@ -371,10 +371,11 @@ var markers = []struct {
 	{"REVERT_HEAD", Revert},
 }
 
-// Checkout reads the working tree's root, the operation in progress, HEAD and the branch in two
-// calls: one rev-parse, and symbolic-ref, which names the branch before its first commit too.
+// Checkout reads whether the folder is a working tree's top, the operation in progress, HEAD and
+// the branch in two calls: one rev-parse, and symbolic-ref, which names the branch before its first
+// commit too.
 func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
-	queries := [][]string{{"--show-toplevel"}}
+	queries := [][]string{{"--is-inside-work-tree"}, {"--show-prefix"}}
 	for _, m := range markers {
 		queries = append(queries, []string{"--git-path", m.file})
 	}
@@ -386,9 +387,9 @@ func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
 	if err != nil {
 		return Checkout{}, err
 	}
-	c := Checkout{Root: paths[0], Branch: branch, Head: head}
+	c := Checkout{Own: paths[0] == "true" && paths[1] == "", Branch: branch, Head: head}
 	for i, m := range markers {
-		if _, err := os.Lstat(paths[i+1]); err == nil {
+		if _, err := os.Lstat(paths[i+2]); err == nil {
 			c.Operation = m.op
 			break
 		}
@@ -396,8 +397,8 @@ func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
 	return c, nil
 }
 
-// gitPaths is the absolute path rev-parse gives for each query, such as --git-path hooks or
-// --git-common-dir, and with head the commit HEAD points at, "" before the first commit, asked in
+// gitPaths is the line rev-parse gives for each query, an absolute path for one such as --git-path
+// hooks or --git-common-dir, and with head the commit HEAD points at, "" before the first commit, asked in
 // one call. A checkout path with a line break splits that call's output, and then each is asked on
 // its own.
 func (r Repo) gitPaths(ctx context.Context, head bool, queries ...[]string) (paths []string, commit string, err error) {

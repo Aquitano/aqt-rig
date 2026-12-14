@@ -191,6 +191,34 @@ func TestCheckoutNamesEachOperationByItsMarker(t *testing.T) {
 	}
 }
 
+// A checkout whose folder ends in a space or a carriage return, or holds a line break, is still the
+// top of its own working tree; a folder inside a checkout with an empty .git, and a bare repo, are not.
+func TestCheckoutTellsItsOwnWorkingTreeFromOneAroundIt(t *testing.T) {
+	parent := filepath.Dir(newRepo(t, "unused").Dir)
+	names := []string{"plain", "trailing ", " leading"}
+	if runtime.GOOS != "windows" {
+		names = append(names, "trailing\r", "line\nbreak", "ends\n")
+	}
+	for _, name := range names {
+		dir := filepath.Join(parent, name)
+		gitIn(t, parent, "init", "-q", dir)
+		if c, err := (git.Repo{Dir: dir}).Checkout(context.Background()); err != nil || !c.Own {
+			t.Errorf("checkout %q: %+v, %v", name, c, err)
+		}
+	}
+	nested := filepath.Join(parent, "repo", "nested")
+	if err := os.MkdirAll(filepath.Join(nested, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(parent, "bare.git")
+	gitIn(t, parent, "init", "-q", "--bare", bare)
+	for _, dir := range []string{nested, bare} {
+		if c, err := (git.Repo{Dir: dir}).Checkout(context.Background()); err != nil || c.Own {
+			t.Errorf("%s: %+v, %v", dir, c, err)
+		}
+	}
+}
+
 func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
 	repo := newRepo(t, "unused")
 	if err := os.WriteFile(filepath.Join(repo.Dir, "rig.ts"), []byte("export {}\n"), 0o644); err != nil {

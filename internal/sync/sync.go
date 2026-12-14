@@ -191,8 +191,8 @@ func (r *run) ready() error {
 	if r.checkout, err = r.repo.Checkout(r.ctx); err != nil {
 		return err
 	}
-	if !config.SameFolder(r.checkout.Root, r.repo.Dir) {
-		return fmt.Errorf("%s has no .git of its own: git found the checkout %s around it; sync works only on a checkout of the config repo", r.repo.Dir, r.checkout.Root)
+	if !r.checkout.Own {
+		return fmt.Errorf("%s has no .git of its own; sync works only on a checkout of the config repo", r.repo.Dir)
 	}
 	if op := r.checkout.Operation; op != git.NoOperation {
 		return stop(state.SyncBlocked, state.ReasonInProgress, fmt.Sprintf("a %s is in progress; finish or abort it", op))
