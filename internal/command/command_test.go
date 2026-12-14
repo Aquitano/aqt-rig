@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +102,38 @@ func TestADeadlineThatEndsAChildIsTheErrorEvenWhenItsProgramFailed(t *testing.T)
 	defer cancel()
 	if _, err := run(ctx, bash(t), "-c", "sleep 3 & exit 7"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a failed program whose child held its output past the deadline: %v", err)
+	}
+}
+
+func TestAContainedProgramTakesItsChildrenWithItWhenItExits(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bash(t), "-c", "(sleep 1; echo late > late) </dev/null >/dev/null 2>&1 & exit 0")
+	cmd.Dir = dir
+	if err := command.ExecContained(ctx, cmd); err != nil {
+		t.Fatalf("a program that exited 0: %v", err)
+	}
+	time.Sleep(2 * time.Second)
+	if _, err := os.Stat(filepath.Join(dir, "late")); err == nil {
+		t.Error("a child of the program kept running after it exited and wrote its file")
+	}
+}
+
+func TestAContainedProgramWhoseChildHoldsItsOutputEndsWithItsOwnExitCode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var out strings.Builder
+	cmd := exec.CommandContext(ctx, bash(t), "-c", "sleep 30 & echo done; exit 3")
+	cmd.Stdout, cmd.Stderr = &out, &out
+	began := time.Now()
+	err := command.ExecContained(ctx, cmd)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 || out.String() != "done\n" {
+		t.Errorf("got %v and output %q; want exit code 3 and done", err, out.String())
+	}
+	if took := time.Since(began); took >= command.OutputWait {
+		t.Errorf("waited %v for the child that held the output", took)
 	}
 }
 

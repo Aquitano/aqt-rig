@@ -421,13 +421,10 @@ func TestAJobWhoseLastOutputIsLostStillFinishes(t *testing.T) {
 	}
 }
 
-func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T) {
+func TestAJobCancelledWhileItsCheckoutIsPreparedLeavesNothingBehind(t *testing.T) {
 	repo, head := gitRepo(t, 2000)
-	scratch := t.TempDir()
-	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-		t.Setenv(key, scratch)
-	}
-	cfg := settings{Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: []string{"git", "--version"}}}}}}
+	jobs := filepath.Join(t.TempDir(), "jobs")
+	cfg := settings{jobs: jobs, Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: []string{"git", "--version"}}}}}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan completion, 1)
@@ -435,12 +432,12 @@ func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T
 		result <- execute(ctx, cfg, &assignment{Project: "demo", Task: "test", Commit: head}, &output{})
 	}()
 	for {
-		if checkout, err := filepath.Glob(filepath.Join(scratch, "*", "work", ".git")); err != nil || len(checkout) != 0 {
+		if checkout, err := filepath.Glob(filepath.Join(jobs, "*", "work", ".git")); err != nil || len(checkout) != 0 {
 			break
 		}
 		select {
 		case got := <-result:
-			t.Fatalf("job ended before its worktree appeared: %+v", got)
+			t.Fatalf("job ended before its checkout appeared: %+v", got)
 		case <-time.After(time.Millisecond):
 		}
 	}
@@ -448,11 +445,87 @@ func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T
 	if got := <-result; got.State != cancelled {
 		t.Fatalf("job ended with %+v", got)
 	}
-	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
-		t.Fatalf("scratch folder left behind: %v %v", entries, err)
+	if entries, err := os.ReadDir(jobs); err != nil || len(entries) != 0 {
+		t.Fatalf("job folder left behind: %v %v", entries, err)
 	}
-	if list, err := git(t.Context(), repo, "worktree", "list", "--porcelain", "-z"); err != nil || strings.Count(list, "worktree ") != 1 {
-		t.Fatalf("worktrees after the cancelled job: %q %v", list, err)
+	if info, err := os.Stat(jobs); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("the folder of job folders: %v %v", info.Mode(), err)
+	}
+}
+
+func runJob(t *testing.T, repo, commit string, command ...string) (completion, string) {
+	t.Helper()
+	cfg := settings{jobs: t.TempDir(), Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: command}}}}}
+	out := &output{}
+	result := execute(t.Context(), cfg, &assignment{Project: "demo", Task: "test", Commit: commit}, out)
+	return result, out.take(true)
+}
+
+func TestTheConfigAndRefsAJobWritesStayOutOfTheRepository(t *testing.T) {
+	repo, head := gitRepo(t, 1)
+	for _, command := range [][]string{{"git", "config", "core.fsmonitor", "planted"}, {"git", "update-ref", "refs/tags/planted", "HEAD"}} {
+		if result, log := runJob(t, repo, head, command...); result.State != succeeded {
+			t.Fatalf("%v: %+v\n%s", command, result, log)
+		}
+	}
+	if _, err := git(t.Context(), repo, "config", "--local", "--get", "core.fsmonitor"); err == nil {
+		t.Error("the job's config reached the repository")
+	}
+	if _, err := git(t.Context(), repo, "rev-parse", "--verify", "--quiet", "refs/tags/planted"); err == nil {
+		t.Error("the job's tag reached the repository")
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git", "worktrees")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the job registered a worktree: %v", err)
+	}
+}
+
+func TestAJobChecksOutACommitThatNoRefOfTheRepositoryNames(t *testing.T) {
+	repo, _ := gitRepo(t, 1)
+	if _, err := git(t.Context(), repo, "-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "loose"); err != nil {
+		t.Fatal(err)
+	}
+	loose, err := git(t.Context(), repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(t.Context(), repo, "reset", "-q", "--soft", "HEAD~1"); err != nil {
+		t.Fatal(err)
+	}
+	result, log := runJob(t, repo, loose, "git", "rev-parse", "HEAD")
+	if result.State != succeeded || !strings.Contains(log, loose) {
+		t.Fatalf("%+v\n%s", result, log)
+	}
+}
+
+func TestAWorkerRemovesTheJobFoldersALastRunLeftOnItsVolume(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, "worker.json")
+	writeFile(t, filepath.Join(home, "token"), "machine")
+	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"token","volume":"disk"}`)
+	jobs := filepath.Join(home, "disk", ".argus-jobs")
+	other := filepath.Join(jobs, "another-config", "job-1")
+	left := filepath.Join(jobFolders(filepath.Join(home, "disk"), file), "job-1")
+	cache := filepath.Join(left, "work", "pkg", "mod")
+	for _, dir := range []string{cache, other} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cache, "go.mod"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	w := worker{file: file, home: home, active: map[string]activeJob{}}
+	if err := w.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the job folder the last run left: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("the job folder of a worker with another config: %v", err)
 	}
 }
 
@@ -550,5 +623,127 @@ func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
 	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 3, func(int) {})
 	if want := []string{"heartbeat", "heartbeat", "claim", "heartbeat", "claim"}; !slices.Equal(requests, want) {
 		t.Fatalf("requests %q, want %q", requests, want)
+	}
+}
+
+func TestAJobFetchesFromTheOriginOfTheRepositoryAndSeesNoneOfItsOtherConfig(t *testing.T) {
+	repo, head := gitRepo(t, 1)
+	absolute := t.TempDir()
+	origins := map[string]string{
+		"https://git.example/demo.git": "https://git.example/demo.git",
+		"git@git.example:demo.git":     "git@git.example:demo.git",
+		absolute:                       absolute,
+		"../upstream.git":              filepath.Join(filepath.Dir(repo), "upstream.git"),
+		"sibling.git":                  filepath.Join(repo, "sibling.git"),
+	}
+	if _, err := git(t.Context(), repo, "config", "argus.private", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	for origin, want := range origins {
+		if _, err := git(t.Context(), repo, "config", "remote.origin.url", origin); err != nil {
+			t.Fatal(err)
+		}
+		if result, log := runJob(t, repo, head, "git", "remote", "get-url", "origin"); result.State != succeeded || !strings.Contains(log, want+"\n") {
+			t.Fatalf("the origin of the clone for %s: %+v\n%s", origin, result, log)
+		}
+	}
+	if result, log := runJob(t, repo, head, "git", "config", "--get", "argus.private"); result.State == succeeded {
+		t.Fatalf("the clone read the repository's config: %s", log)
+	}
+}
+
+func TestAJobOfARepositoryWithoutOriginHasNoRemote(t *testing.T) {
+	repo, head := gitRepo(t, 1)
+	result, log := runJob(t, repo, head, "git", "remote", "-v")
+	if result.State != succeeded || strings.Contains(log, "origin") {
+		t.Fatalf("%+v\n%s", result, log)
+	}
+}
+
+func TestAJobComparesAgainstTheOriginTheRepositoryLastFetched(t *testing.T) {
+	repo, fetched := gitRepo(t, 1)
+	commit := []string{"-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "local"}
+	for _, args := range [][]string{
+		{"remote", "add", "origin", "https://git.example/demo.git"},
+		{"update-ref", "refs/remotes/origin/Fix\u00a0", fetched},
+		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/Fix\u00a0"},
+		{"branch", "local-only"},
+		commit,
+	} {
+		if _, err := git(t.Context(), repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, err := git(t.Context(), repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, log := runJob(t, repo, head, "git", "for-each-ref", "--format=%(refname) %(objectname) %(symref)", "refs/remotes/")
+	want := fmt.Sprintf("refs/remotes/origin/Fix\u00a0 %s \nrefs/remotes/origin/HEAD %s refs/remotes/origin/Fix\u00a0\n", fetched, fetched)
+	if result.State != succeeded || !strings.Contains(log, want) || strings.Count(log, "refs/remotes/") != 3 {
+		t.Fatalf("the tracking refs of the clone: %+v\n%s", result, log)
+	}
+}
+
+func TestAnIdleWorkerWithdrawsItsOffersWhileItsVolumeCannotHoldJobFolders(t *testing.T) {
+	repo, _ := gitRepo(t, 0)
+	home := t.TempDir()
+	var requests []string
+	var offered string
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if path.Base(r.URL.Path) == "claim" {
+			requests = append(requests, "claim")
+			_, _ = io.WriteString(rw, "null")
+			return
+		}
+		var h heartbeat
+		if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
+			t.Error(err)
+		}
+		requests = append(requests, fmt.Sprintf("%d offers", len(h.Offers)))
+		if len(h.Offers) > 0 {
+			offered = h.Offers[0].Head
+		}
+		_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false,"queued":true}`)
+	}))
+	defer server.Close()
+	writeFile(t, filepath.Join(home, "token"), "machine")
+	for _, volume := range []string{"good", "bad"} {
+		if err := os.Mkdir(filepath.Join(home, volume), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocker := filepath.Join(home, "bad", ".argus-jobs")
+	writeFile(t, blocker, "a file where the folder belongs")
+	w := worker{
+		file: filepath.Join(home, "worker.json"), home: home, active: map[string]activeJob{},
+		metrics: collector{run: func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no sensors") }},
+	}
+	configure := func(volume string) {
+		writeFile(t, w.file, fmt.Sprintf(`{"url":%q,"tokenFile":"token","onBattery":true,"volume":%q,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}}`, server.URL, volume, repo))
+	}
+	configure("good")
+	if err := w.pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	configure("bad")
+	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") {
+		t.Fatalf("a pass on a volume without room for job folders: %v", err)
+	}
+	if _, err := git(t.Context(), repo, "-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "while the volume was down"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := git(t.Context(), repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.pass(t.Context()); err != nil {
+		t.Fatalf("a pass once the volume holds job folders again: %v", err)
+	}
+	if want := []string{"1 offers", "claim", "0 offers", "1 offers", "claim"}; !slices.Equal(requests, want) || offered != head {
+		t.Fatalf("requests %q offering %s, want %q offering %s", requests, offered, want, head)
 	}
 }
