@@ -93,7 +93,6 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, errQuiet)
 			}
 			p.line(apply.OK, "done", "this machine is set up")
-			printAgentPrompt(p)
 			return nil
 		},
 	}

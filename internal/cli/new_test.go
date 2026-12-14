@@ -331,9 +331,9 @@ func TestNewRepeatsAnOwnHomeFlagWhileAQTRIGHOMEIsSet(t *testing.T) {
 	f.env["AQT_RIG_HOME"] = t.TempDir()
 	dir := filepath.Join(f.home, "config")
 	out := f.expect(0, "--home", f.home, "new", dir)
-	flags := " --repo " + printed(dir) + " --home " + printed(f.home) + "  "
-	if !strings.Contains(out, "aqt-rig apply --dry-run"+flags) || !strings.Contains(out, "aqt-rig init"+flags) {
-		t.Errorf("the next steps leave out --home %s:\n%s", f.home, out)
+	flags := " --repo " + printed(dir) + " --home " + printed(f.home)
+	if !strings.Contains(out, "aqt-rig apply --dry-run"+flags+"  ") || !strings.Contains(out, "aqt-rig init"+flags+"  ") || !strings.Contains(out, "`aqt-rig"+flags+" module list`") {
+		t.Errorf("the next steps or the agent's prompt leave out --home %s:\n%s", f.home, out)
 	}
 }
 

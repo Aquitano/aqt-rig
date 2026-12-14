@@ -478,13 +478,6 @@ func TestInitWithoutATerminalMovesARealFileAsideAndLinks(t *testing.T) {
 	}
 }
 
-// agentLines end new and init: where a coding agent learns aqt-rig, and a prompt to paste into one.
-const agentLines = "agent    aqt-rig skill print SKILL.md prints the skill that teaches a coding agent aqt-rig, and aqt-rig skill install installs it\n" +
-	"         to have an agent set up or migrate this config, paste:\n" +
-	"         Set up or migrate my config with aqt-rig. First read the aqt-rig skill\n" +
-	"         (`aqt-rig skill print SKILL.md`) and run `aqt-rig module list`. Use the\n" +
-	"         modules and m.* calls aqt-rig ships before you write shell steps.\n"
-
 func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
@@ -508,9 +501,15 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	if runtime.GOOS == "windows" {
 		next += "         these commands are for PowerShell\n"
 	}
-	next += "         the first commit is yours to make, and a remote is optional\n" + agentLines
-	if !strings.HasSuffix(out, next) {
+	next += "         the first commit is yours to make, and a remote is optional\n"
+	if !strings.Contains(out, next) {
 		t.Errorf("new does not say what comes next:\n%s", out)
+	}
+	_, agent, _ := strings.Cut(out, "\nagent ")
+	for _, command := range []string{"aqt-rig skill print", "aqt-rig skill install --global", "`aqt-rig --repo " + printed(dir) + " module list`"} {
+		if !strings.Contains(agent, command) {
+			t.Errorf("new does not end with %s for a coding agent:\n%s", command, out)
+		}
 	}
 	written := snapshot(t, dir)
 	if _, ok := written[filepath.Join(".rig", "aqt-rig.ts")]; !ok {
@@ -644,7 +643,7 @@ func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 
 	f.writeIn(dir, "modules/base.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "modules", "base.ts")))
 	out := f.expect(0, "--repo", dir, "init", "--no-timer")
-	if !strings.Contains(out, "done     this machine is set up\n"+agentLines) {
+	if !strings.Contains(out, "this machine is set up") || strings.Contains(out, "module list") {
 		t.Errorf("init:\n%s", out)
 	}
 	if _, err := os.Lstat(filepath.Join(f.home, ".editorconfig")); err != nil {

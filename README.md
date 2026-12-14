@@ -32,12 +32,14 @@ aqt-rig init
 
 Inside the repo's folder, or any folder below it, every command reads that repo. Until `init` or `--repo` chooses it, aqt-rig runs none of its programs there, such as Varlock or a step check, and `apply`, `sync`, `timer on`, `tools`, `module add` and `upgrade` refuse it, so a `rig.yaml` in a folder you did not mean cannot take over. `--repo` or `AQT_RIG_REPO` names another. On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and registers an hourly timer.
 
-To let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts, paste this prompt, which `new` and `init` also print:
+To let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts, paste this prompt, which `new` also prints:
 
 ```text
-Set up or migrate my config with aqt-rig. First read the aqt-rig skill
-(`aqt-rig skill print SKILL.md`) and run `aqt-rig module list`. Use the
-modules and m.* calls aqt-rig ships before you write shell steps.
+Set up my config with aqt-rig in ~/.dotfiles.
+If I have dotfiles already, migrate them. First read the aqt-rig skill
+(`aqt-rig skill print`) and run `aqt-rig --repo ~/.dotfiles module list`.
+Build the config from the modules and m.* calls aqt-rig ships instead of
+porting my old setup file by file, and give me a reason for each shell step.
 ```
 
 <p align="center">
@@ -128,7 +130,7 @@ aqt-rig reads every value through [Varlock](https://varlock.dev). Secrets come f
 
 Install the embedded agent skill globally with `aqt-rig skill install --global`, or into your config repository with `aqt-rig skill install --local` (`aqt-rig new` does the local install by default). An agent can also read the skill without installing by running `aqt-rig skill print`.
 
-To set up or migrate a config, give the agent the prompt at the top of this page. When a sync stopped, ask it to run `aqt-rig status --json` and follow the skill, which resolves a conflict without rebasing or force-pushing.
+To set up or migrate a config, give the agent the prompt above. When a sync stopped, ask it to run `aqt-rig status --json` and follow the skill, which resolves a conflict without rebasing or force-pushing.
 
 ## Learn more
 
