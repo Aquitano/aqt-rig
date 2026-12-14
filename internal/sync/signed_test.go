@@ -203,7 +203,8 @@ func Test_s71_skill_renamed_in_case(t *testing.T) {
 	k := newKeys(t)
 	w.mac.signers = k.signers
 	renamed := skills + "/Own-A/SKILL.md"
-	w.pc.git("mv", skills+"/own-a", skills+"/Own-A")
+	w.pc.git("mv", skills+"/own-a", skills+"/own-a-case")
+	w.pc.git("mv", skills+"/own-a-case", skills+"/Own-A")
 	w.pc.commitAll("refactor: rename own-a in case")
 	w.pc.git("push", "-q", "origin", "main")
 	if result := w.mac.sync(); result.State != state.SyncOK || !strings.Contains(w.mac.git("ls-files"), renamed) {
