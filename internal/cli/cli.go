@@ -15,7 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -377,7 +376,7 @@ func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.M
 }
 
 func copyableRepoPath(path string) bool {
-	return utf8.ValidString(path) && strings.IndexFunc(path, unicode.IsControl) < 0
+	return utf8.ValidString(path) && strings.IndexFunc(path, func(r rune) bool { return !strconv.IsPrint(r) }) < 0
 }
 
 func repoDisplay(path string) string {

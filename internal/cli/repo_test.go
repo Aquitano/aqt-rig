@@ -183,17 +183,14 @@ func TestRepoHintsQuotePathsWithSpaces(t *testing.T) {
 	}
 }
 
-func TestRepoHintEscapesControlCharacters(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows paths cannot contain control characters")
-	}
+func TestRepoHintEscapesDirectionalFormatting(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.dir = filepath.Join(t.TempDir(), "my\tconfig")
+	f.dir = filepath.Join(t.TempDir(), "my\u202econfig")
 	f.write(f.dir, "rig.yaml", "{}\n")
 	f.expect(3, "apply")
 	got := f.err.String()
-	if strings.Contains(got, "my\tconfig") || !strings.Contains(got, `my\tconfig`) || !strings.Contains(got, "--repo <path>") {
+	if strings.Contains(got, "my\u202econfig") || !strings.Contains(got, `my\u202econfig`) || !strings.Contains(got, "--repo <path>") {
 		t.Errorf("apply hint: %q", got)
 	}
 }
