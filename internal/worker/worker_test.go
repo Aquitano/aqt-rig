@@ -208,8 +208,8 @@ func TestMissingVolumeStillRenewsAndCancelsActiveWork(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "token"), []byte("machine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.reload(); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a missing volume: %v", err)
+	if err := w.reload(); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -685,26 +685,54 @@ func TestAJobComparesAgainstTheOriginTheRepositoryLastFetched(t *testing.T) {
 	}
 }
 
-func TestAWorkerOffersNoJobWhileItsVolumeCannotHoldJobFolders(t *testing.T) {
+func TestAnIdleWorkerWithdrawsItsOffersWhileItsVolumeCannotHoldJobFolders(t *testing.T) {
+	repo, _ := gitRepo(t, 0)
 	home := t.TempDir()
-	file := filepath.Join(home, "worker.json")
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if path.Base(r.URL.Path) == "claim" {
+			requests = append(requests, "claim")
+			_, _ = io.WriteString(rw, "null")
+			return
+		}
+		var h heartbeat
+		if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
+			t.Error(err)
+		}
+		requests = append(requests, fmt.Sprintf("%d offers", len(h.Offers)))
+		_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false,"queued":true}`)
+	}))
+	defer server.Close()
 	writeFile(t, filepath.Join(home, "token"), "machine")
-	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"token","volume":"good"}`)
 	for _, volume := range []string{"good", "bad"} {
 		if err := os.Mkdir(filepath.Join(home, volume), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeFile(t, filepath.Join(home, "bad", ".argus-jobs"), "a file where the folder belongs")
-	w := worker{file: file, home: home, active: map[string]activeJob{}}
-	if err := w.reload(); err != nil {
+	blocker := filepath.Join(home, "bad", ".argus-jobs")
+	writeFile(t, blocker, "a file where the folder belongs")
+	w := worker{
+		file: filepath.Join(home, "worker.json"), home: home, active: map[string]activeJob{},
+		metrics: collector{run: func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no sensors") }},
+	}
+	configure := func(volume string) {
+		writeFile(t, w.file, fmt.Sprintf(`{"url":%q,"tokenFile":"token","onBattery":true,"volume":%q,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}}`, server.URL, volume, repo))
+	}
+	configure("good")
+	if err := w.pass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"token","volume":"bad"}`)
-	if err := w.reload(); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") {
-		t.Fatalf("a volume without room for job folders: %v", err)
-	}
+	configure("bad")
 	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") {
-		t.Fatalf("a pass on that volume: %v", err)
+		t.Fatalf("a pass on a volume without room for job folders: %v", err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.pass(t.Context()); err != nil {
+		t.Fatalf("a pass once the volume holds job folders again: %v", err)
+	}
+	if want := []string{"1 offers", "claim", "0 offers", "1 offers", "claim"}; !slices.Equal(requests, want) {
+		t.Fatalf("requests %q, want %q", requests, want)
 	}
 }

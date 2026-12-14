@@ -46,6 +46,7 @@ type worker struct {
 	identity    os.FileInfo
 	draining    bool
 	swept       []string
+	unusable    error
 }
 
 // Run keeps a single worker per config. Missing credentials and a released config
@@ -147,12 +148,16 @@ func (w *worker) reload() error {
 		w.cfg, w.raw, w.scanAt = cfg, raw, time.Time{}
 		w.sweep(cfg.jobs)
 	}
-	// refresh moves scanAt on only in a pass that got past this probe, so a failed probe runs again
-	// on the next pass.
-	if time.Now().After(w.scanAt) {
-		return w.cfg.checkJobFolders()
-	}
 	return nil
+}
+
+// probe checks the job folders when the scan is due, and on every pass after a failed check until
+// one works. It runs before refresh, which moves the scan on.
+func (w *worker) probe() error {
+	if w.unusable != nil || time.Now().After(w.scanAt) {
+		w.unusable = w.cfg.checkJobFolders()
+	}
+	return w.unusable
 }
 
 // sweep removes the job folders a previous run left in jobs, the first time this run uses it. The
@@ -201,14 +206,24 @@ func (w *worker) refresh(ctx context.Context) error {
 	return nil
 }
 
+// prepare readies the next heartbeat. A volume that cannot hold job folders still lets the
+// heartbeat go out, without offers.
+func (w *worker) prepare(ctx context.Context) (unusable, err error) {
+	if err := w.reload(); err != nil {
+		return nil, err
+	}
+	unusable = w.probe()
+	return unusable, w.refresh(ctx)
+}
+
 func (w *worker) pass(ctx context.Context) error {
 	w.checkReplaced()
-	issue := w.reload()
-	if issue == nil {
-		issue = w.refresh(ctx)
-	}
+	unusable, issue := w.prepare(ctx)
 	if issue != nil && len(w.active) == 0 {
 		return issue
+	}
+	if issue == nil {
+		issue = unusable
 	}
 	info := &w.info
 	info.Active = slices.AppendSeq(info.Active[:0], maps.Keys(w.active))
@@ -219,7 +234,7 @@ func (w *worker) pass(ctx context.Context) error {
 		update.Slots = max(1, len(w.active))
 	}
 	if issue != nil {
-		// Renew existing leases with the last sample, but offer no new work.
+		// Renew existing leases, but offer no new work.
 		update.Offers = []offer{}
 	}
 	w.digestInventory(&update)
