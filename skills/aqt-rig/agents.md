@@ -5,7 +5,7 @@
 A repo made by `aqt-rig new` sets up the coding agents in `modules/agents.ts` with `agents(m, { instructions, for, skills, mcp, gateway, subagents })` from `lib/agents/`, the repo's own copy of a module aqt-rig ships. Read `lib/agents/` for every option and for the files and keys each agent gets; `adapters/` there holds one file per agent.
 
 - `for` names the agents, as `{ claude: {}, codex: { skills: { exclude: ["claude-*"] } } }`. Nothing is set up for an agent left out.
-- The shared skills are the folders with a `SKILL.md` under `skills.source` in `rig.yaml`, `common/agents/skills` by default, and `skills: { exclude, requires }`, like an agent's own `skills`, only filters them.
+- The shared skills are the folders with a `SKILL.md` under `skills.source` of `rig.yaml`, by default `common/agents/skills`. Some are the repo's own, and some are copies from another repository (see `sync.md`). `skills: { exclude, requires }` here and `skills` on one agent choose among them and add none.
 - On an agent, `skills: false` links no skills, `mcp: false` writes no MCP server, and `settings` sets keys of its own settings file. An editor suggests Claude's and Codex's keys from their apps' schemas.
 - To add an MCP server with a token, declare the token with `aqt-rig env add NAME` and ask the owner to set its value (see `values.md`). Codex on Windows cannot read a token, so a Windows profile that gives Codex a server with one fails the build: set `codex: { mcp: false }` there, or leave out the token.
 
