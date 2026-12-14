@@ -50,7 +50,7 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 	if rt.Getenv != nil {
 		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
 	}
-	if _, err := WriteHelper(ctx, repo, types); err != nil {
+	if err := WriteHelper(ctx, repo, types); err != nil {
 		return config.Built{}, err
 	}
 	built, err := rt.Evaluate(ctx, repo)
@@ -88,29 +88,6 @@ func (rt Runtime) Evaluate(ctx context.Context, repo string) (config.Built, erro
 	files := slices.AppendSeq(result.Missing, maps.Keys(result.Files))
 	slices.Sort(files)
 	return config.Built{Plan: result.Config, Files: slices.Compact(files)}, nil
-}
-
-func writeIfChanged(path string, data []byte) (bool, error) {
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return false, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return false, err
-	}
-	// A sync that reads the file while a build writes it sees the old file or the new one.
-	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return false, err
-	}
-	_, err = temp.Write(data)
-	err = errors.Join(err, temp.Close())
-	if err == nil {
-		err = os.Rename(temp.Name(), path)
-	}
-	if err != nil {
-		return false, errors.Join(fmt.Errorf("write %s: %w", path, err), os.Remove(temp.Name()))
-	}
-	return true, nil
 }
 
 // relative shortens the paths and file URLs of the repo in text to slash paths relative to it,

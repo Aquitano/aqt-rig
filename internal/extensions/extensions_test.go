@@ -133,6 +133,23 @@ func TestAFolderInsideAnotherCheckoutInstallsNoExtensions(t *testing.T) {
 	}
 }
 
+// The checkout's own git dir wins over GIT_COMMON_DIR in the environment, as it does for tools,
+// so the install reads the files from the checkout's objects, not from another checkout's.
+func TestInstallIgnoresAGitCommonDirFromTheEnvironment(t *testing.T) {
+	repo, _ := installedExtension(t)
+	other := t.TempDir()
+	git(t, other, "init", "-q", "-b", "main")
+	git(t, other, "commit", "-q", "--allow-empty", "-m", "no extension")
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
+	store := state.Open(t.TempDir())
+	if err := extensions.Install(context.Background(), store, repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(installedFolder(t, store), "extensions", "changelog", "index.ts")); got != "// committed\n" {
+		t.Errorf("installed index.ts = %q, want the checkout's committed one", got)
+	}
+}
+
 // A branch whose commit is not in the repo fails the install, whether that commit is installed
 // already or not, and the previous install stays.
 func TestABranchWhoseCommitIsMissingFailsTheInstall(t *testing.T) {
@@ -191,15 +208,7 @@ func TestAnInstalledFileKeepsTheExecutableBitGitRecords(t *testing.T) {
 // Installing the same commit again, as a new aqt-rig does for its own helper, puts the new install
 // in place before the state names it and only then removes the old one.
 func TestAReinstallReplacesTheInstallOnlyOnceTheNewOneIsInPlace(t *testing.T) {
-	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "")
-	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
-	git(t, repo, "init", "-q", "-b", "main")
-	git(t, repo, "add", "-A")
-	git(t, repo, "commit", "-qm", "extensions")
-	if err := extensions.Install(context.Background(), store, repo); err != nil {
-		t.Fatal(err)
-	}
+	repo, store := installedExtension(t)
 	old := installedFolder(t, store)
 	write(t, old, ".rig/aqt-rig.ts", "// another aqt-rig's helper\n")
 
@@ -219,15 +228,7 @@ func TestAFileNameWithALineBreakFailsTheInstall(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows file names cannot hold a line break")
 	}
-	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "")
-	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
-	git(t, repo, "init", "-q", "-b", "main")
-	git(t, repo, "add", "-A")
-	git(t, repo, "commit", "-qm", "extensions")
-	if err := extensions.Install(context.Background(), store, repo); err != nil {
-		t.Fatal(err)
-	}
+	repo, store := installedExtension(t)
 	before := installedFolder(t, store)
 	write(t, repo, "extensions/changelog/odd\nname.ts", "export {};\n")
 	git(t, repo, "add", "-A")
@@ -261,15 +262,7 @@ func TestACommitWhoseRigYAMLIsMissingOrDoesNotLoadKeepsThePreviousInstall(t *tes
 		}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			repo, store := t.TempDir(), state.Open(t.TempDir())
-			write(t, repo, "rig.yaml", "")
-			write(t, repo, "extensions/changelog/index.ts", "// committed\n")
-			git(t, repo, "init", "-q", "-b", "main")
-			git(t, repo, "add", "-A")
-			git(t, repo, "commit", "-qm", "extensions")
-			if err := extensions.Install(context.Background(), store, repo); err != nil {
-				t.Fatal(err)
-			}
+			repo, store := installedExtension(t)
 			before := installedFolder(t, store)
 			write(t, repo, "extensions/changelog/index.ts", "// changed\n")
 			tt.commit(t, repo)
@@ -307,15 +300,7 @@ func nodeScript(t *testing.T, dir, sh, cmd string) string {
 // Every extension fails, naming the minimum and what was found, when the tool path has no node or
 // only one that does not run .ts files without a flag.
 func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
-	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "")
-	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
-	git(t, repo, "init", "-q", "-b", "main")
-	git(t, repo, "add", "-A")
-	git(t, repo, "commit", "-qm", "extensions")
-	if err := extensions.Install(context.Background(), store, repo); err != nil {
-		t.Fatal(err)
-	}
+	repo, store := installedExtension(t)
 	for found, want := range map[string]string{
 		"":         "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found none",
 		"v22.17.1": "extensions need node 22.18 or later (23.6 or later on node 23) on the tool path; found v22.17.1 at ",
@@ -327,13 +312,7 @@ func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
 		if found != "" {
 			fakeNode(t, bin, found)
 		}
-		failed, err := extensions.Run(context.Background(), extensions.Env{
-			Store: store, Home: t.TempDir(), Repo: repo, Path: bin, Getenv: os.Getenv, Environ: os.Environ(),
-			Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		failed := runAfterApply(t, repo, store, bin, "")
 		var got string
 		if len(failed) > 0 {
 			got = failed[0].Error
@@ -346,15 +325,7 @@ func TestExtensionsNeedANodeOnTheToolPathThatRunsTypeScript(t *testing.T) {
 
 // A node on the tool path that does not run .ts files leaves the extensions to aqt-rig's own Node.
 func TestAnOldNodeOnTheToolPathFallsBackToAqtRigsOwnNode(t *testing.T) {
-	repo, store := t.TempDir(), state.Open(t.TempDir())
-	write(t, repo, "rig.yaml", "")
-	write(t, repo, "extensions/changelog/index.ts", "// committed\n")
-	git(t, repo, "init", "-q", "-b", "main")
-	git(t, repo, "add", "-A")
-	git(t, repo, "commit", "-qm", "extensions")
-	if err := extensions.Install(context.Background(), store, repo); err != nil {
-		t.Fatal(err)
-	}
+	repo, store := installedExtension(t)
 	bin, own := t.TempDir(), t.TempDir()
 	fakeNode(t, bin, "v20.11.0")
 	fakeNode(t, own, "v26.14.0")
@@ -362,13 +333,7 @@ func TestAnOldNodeOnTheToolPathFallsBackToAqtRigsOwnNode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		ownNode += ".cmd"
 	}
-	failed, err := extensions.Run(context.Background(), extensions.Env{
-		Store: store, Home: t.TempDir(), Repo: repo, Path: bin, OwnNode: ownNode, Getenv: os.Getenv, Environ: os.Environ(),
-		Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	failed := runAfterApply(t, repo, store, bin, ownNode)
 	if len(failed) != 0 {
 		t.Errorf("failed %+v, want the extension run with aqt-rig's own Node", failed)
 	}
@@ -388,6 +353,20 @@ func installedExtension(t *testing.T) (string, state.Store) {
 	return repo, store
 }
 
+// runAfterApply runs the extensions installed in store after an apply, with the first node on path
+// and own as aqt-rig's own Node, and returns those that failed.
+func runAfterApply(t *testing.T, repo string, store state.Store, path, own string) []state.ExtensionFailure {
+	t.Helper()
+	failed, err := extensions.Run(context.Background(), extensions.Env{
+		Store: store, Home: t.TempDir(), Repo: repo, Path: path, OwnNode: own, Getenv: os.Getenv, Environ: os.Environ(),
+		Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return failed
+}
+
 // aqt-rig's own Node counts only when it answers --version, and the reason offers a download only
 // where aqt-rig has a Node to download, which an empty OwnNode says it has not.
 func TestTheReasonOffersADownloadOnlyWhereThereIsOne(t *testing.T) {
@@ -398,13 +377,7 @@ func TestTheReasonOffersADownloadOnlyWhereThereIsOne(t *testing.T) {
 		"":     none,
 		broken: none + "; aqt-rig tools downloads one for this checkout",
 	} {
-		failed, err := extensions.Run(context.Background(), extensions.Env{
-			Store: store, Home: t.TempDir(), Repo: repo, Path: t.TempDir(), OwnNode: own, Getenv: os.Getenv, Environ: os.Environ(),
-			Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		failed := runAfterApply(t, repo, store, t.TempDir(), own)
 		if len(failed) != 1 || failed[0].Error != want {
 			t.Errorf("own node %q: failed %+v, want %q", own, failed, want)
 		}
@@ -419,13 +392,7 @@ func TestTheNodeCheckTurnsOffMiseAutoInstall(t *testing.T) {
 	nodeScript(t, bin,
 		"#!/bin/sh\n[ \"$1\" = --version ] || exit 0\n[ \"$MISE_AUTO_INSTALL\" = false ] && [ \"$MISE_NOT_FOUND_AUTO_INSTALL\" = false ] || exit 1\necho v26.14.0\n",
 		"@if not \"%1\"==\"--version\" exit /b 0\r\n@if not \"%MISE_AUTO_INSTALL%\"==\"false\" exit /b 1\r\n@if not \"%MISE_NOT_FOUND_AUTO_INSTALL%\"==\"false\" exit /b 1\r\n@echo v26.14.0\r\n")
-	failed, err := extensions.Run(context.Background(), extensions.Env{
-		Store: store, Home: t.TempDir(), Repo: repo, Path: bin, Getenv: os.Getenv, Environ: os.Environ(),
-		Stdout: io.Discard, Stderr: io.Discard, Events: []report.Event{report.Apply}, Now: time.Now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	failed := runAfterApply(t, repo, store, bin, "")
 	if len(failed) != 0 {
 		t.Errorf("failed %+v, want node asked with mise's auto-install off", failed)
 	}

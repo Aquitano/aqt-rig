@@ -21,16 +21,16 @@ var (
 	elaboration = regexp.MustCompile(`^\s+\S`)
 )
 
-// CheckTypes runs tsc on the repo tools names, once its helper is written, and adds each error it
+// checkTypes runs tsc on the repo tools names, once its helper is written, and adds each error it
 // reports. A repo without tsconfig.json, a machine without tsc, or value types that fell back to
-// text go unchecked, and TypesUnchecked says why. A tsc that ran and failed without an error of
-// the config is a problem, so CI never passes a check that did not happen.
-func (r *Report) CheckTypes(ctx context.Context, tools secrets.Tools) {
+// text for the reason untyped go unchecked, and TypesUnchecked says why. A tsc that ran and failed
+// without an error of the config is a problem, so CI never passes a check that did not happen.
+func (r *Report) checkTypes(ctx context.Context, tools secrets.Tools, untyped error) {
 	if !tools.HasTSConfig() {
 		r.TypesUnchecked = "the types went unchecked, since the repo has no " + secrets.TSConfig
 		return
 	}
-	if r.untyped {
+	if untyped != nil {
 		r.TypesUnchecked = "the types went unchecked, since the value types fell back to text, against which a valid value can fail"
 		return
 	}

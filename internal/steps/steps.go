@@ -22,6 +22,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/links"
 )
 
 // Outcome is what happened to one step.
@@ -134,7 +135,7 @@ func (r Runner) Check(ctx context.Context, check Action) (bool, error) {
 		case err != nil:
 			return false, err
 		}
-		return check.Kind == config.Exists || info.Mode()&fs.ModeSymlink != 0, nil
+		return check.Kind == config.Exists || links.IsLink(info), nil
 	case config.OnPath:
 		check = Action{Kind: config.Shell, Arg: "command -v " + quote(check.Arg)}
 	case config.Shell, config.Pwsh:
@@ -159,7 +160,7 @@ func (r Runner) check(ctx context.Context, step Step) (passed bool, why, hash st
 	switch c.Kind {
 	case config.IsLink:
 		info, err := os.Lstat(config.ExpandHome(c.Arg, r.Home))
-		return err == nil && info.Mode()&fs.ModeSymlink != 0, c.Arg + " is not a link", "", nil
+		return err == nil && links.IsLink(info), c.Arg + " is not a link", "", nil
 	case config.Exists:
 		_, err := os.Lstat(config.ExpandHome(c.Arg, r.Home))
 		return err == nil, c.Arg + " does not exist", "", nil

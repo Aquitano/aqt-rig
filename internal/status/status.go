@@ -270,12 +270,6 @@ type Logs struct {
 	Sync string `json:"sync"`
 }
 
-// Upgrades is what status needs from `aqt-rig upgrade`.
-type Upgrades interface {
-	// Last is the last upgrade run; ok is false when none ran.
-	Last() (run state.UpgradeResult, ok bool, err error)
-}
-
 // UpgradeState is how the last upgrade ended.
 type UpgradeState string
 
@@ -303,8 +297,7 @@ const (
 	TimerUnknown  TimerState = "unknown"
 )
 
-// Env is the machine status describes. Upgrades and Scheduler are nil until something
-// provides them.
+// Env is the machine status describes. Scheduler is nil until something provides it.
 type Env struct {
 	Home    string
 	Repo    string
@@ -321,7 +314,6 @@ type Env struct {
 	Getenv        func(string) string
 	Environ       []string
 	Now           func() time.Time
-	Upgrades      Upgrades
 	Scheduler     Scheduler
 }
 
@@ -367,7 +359,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		},
 		Sync:       SyncOf(st.Sync, rig, env.Repo),
 		Apply:      ApplyOf(st.Apply, env.Repo, env.Home),
-		Upgrade:    collectUpgrade(env.Upgrades),
+		Upgrade:    collectUpgrade(st.Upgrade),
 		Timer:      TimerOf(ctx, env.Scheduler),
 		Report:     collectReport(st.Report),
 		Extensions: collectExtensions(st.Extensions, env.ExtensionsOff),
@@ -472,7 +464,7 @@ func ApplyOf(last *state.ApplyResult, repo, home string) Apply {
 		for i, change := range a.Changes.Skills {
 			// An apply saved before schema_version 7 named the agent, such as claude, where the folder now stands.
 			if change.Agent != "" && !strings.HasPrefix(change.Agent, "~/") && change.Path != "" {
-				a.Changes.Skills[i].Agent = skills.Display(filepath.Dir(change.Path), home)
+				a.Changes.Skills[i].Agent = links.Display(filepath.Dir(change.Path), home)
 			}
 		}
 	}
@@ -594,7 +586,7 @@ func collectFiles(ctx context.Context, env Env, store state.Store, st state.Stat
 		return Files{Error: err.Error()}
 	}
 	genEnv := generated.Env{
-		Repo: env.Repo, Home: env.Home, Store: store, Profile: plan.Profile, Recorded: st.LinkPaths(), Known: machine.Known(),
+		Repo: env.Repo, Home: env.Home, Store: store, Profile: plan.Profile, Recorded: st.LinkPaths(), Known: machine.Known,
 	}
 	declared := generated.Files(plan)
 	released, err := generated.Released(genEnv, declared)
@@ -661,18 +653,11 @@ func collectSkills(env Env) Skills {
 	return s
 }
 
-func collectUpgrade(upgrades Upgrades) Upgrade {
-	if upgrades == nil {
+func collectUpgrade(last *state.UpgradeResult) Upgrade {
+	if last == nil {
 		return Upgrade{State: UpgradeNever}
 	}
-	run, ok, err := upgrades.Last()
-	switch {
-	case err != nil:
-		return Upgrade{State: UpgradeNever, Error: err.Error()}
-	case !ok:
-		return Upgrade{State: UpgradeNever}
-	}
-	return UpgradeOf(run)
+	return UpgradeOf(*last)
 }
 
 // UpgradeOf is the upgrade part of the status for run.

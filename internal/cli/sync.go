@@ -247,7 +247,7 @@ func statusEnv(ctx context.Context, sys *System, repo string, remembered config.
 	m := machine{repo: repo, os: system, profile: remembered.Profile}
 	env := status.Env{
 		Home: sys.Home, Repo: repo, OS: system, Machine: sys.Hostname, ID: remembered.ID, ExtensionsOff: remembered.ExtensionsOff, Version: sys.Version,
-		Getenv: sys.Getenv, Environ: sys.Environ, Now: sys.Now, Upgrades: upgrade.History{Store: state.Open(sys.Home)},
+		Getenv: sys.Getenv, Environ: sys.Environ, Now: sys.Now,
 	}
 	if choice, err := config.ChooseProfile(remembered, repo, system); err != nil {
 		env.ProfileError = err.Error()

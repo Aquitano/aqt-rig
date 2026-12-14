@@ -266,7 +266,7 @@ func (r *run) reportLink(result links.Result) {
 		r.report.InTheWay = append(r.report.InTheWay, result.Path)
 	}
 	if result.Moved != "" {
-		text += "; it moved to " + skills.Display(result.Moved, r.env.Home)
+		text += "; it moved to " + links.Display(result.Moved, r.env.Home)
 	}
 	if result.Err != nil {
 		level, text = Fail, failText(text, result.Err)
@@ -302,7 +302,7 @@ func failText(text string, err error) string {
 // says its target holds the owner's, so a dry run does not say it would move back, nor of a copy
 // outside the home folder, which never moves back.
 func (r *run) restored(restore string, stays, restored, gone bool) string {
-	copyOf := skills.Display(restore, r.env.Home)
+	copyOf := links.Display(restore, r.env.Home)
 	switch {
 	case r.opts.DryRun && !stays && links.InHome(restore, r.env.Home):
 		return "what it replaced would move back from " + copyOf
@@ -370,7 +370,7 @@ func (r *run) reportUnlinked(plan skills.Plan) {
 	var order []string
 	counts := map[string]int{}
 	for _, path := range r.retired {
-		who := cmp.Or(agentOf(plan, path), skills.Display(filepath.Dir(path), r.env.Home))
+		who := cmp.Or(agentOf(plan, path), links.Display(filepath.Dir(path), r.env.Home))
 		if counts[who] == 0 {
 			order = append(order, who)
 		}
@@ -458,7 +458,7 @@ func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result) {
 		r.print(Warn, "skills", agent.Name+": in the way, kept: "+names.List(c.inTheWay)+"; apply in a terminal asks to replace them")
 	}
 	if c.moved > 0 {
-		r.print(Info, "skills", fmt.Sprintf("%s: %d in the way moved to %s", agent.Name, c.moved, skills.Display(agent.Dir+".pre-aqt-rig", r.env.Home)))
+		r.print(Info, "skills", fmt.Sprintf("%s: %d in the way moved to %s", agent.Name, c.moved, links.Display(agent.Dir+".pre-aqt-rig", r.env.Home)))
 	}
 	if len(c.notLinked) > 0 {
 		r.print(Info, "skills", agent.Name+": not linked: "+names.List(c.notLinked))

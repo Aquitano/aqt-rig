@@ -584,6 +584,16 @@ func TestUsageErrorsPrintUsageWithExampleAndSuggestClosestCommand(t *testing.T) 
 			nil,
 		},
 		{
+			[]string{"skill", "instal", "--json"},
+			[]string{`error    unknown command "instal" for "aqt-rig skill"; did you mean install?`},
+			nil,
+		},
+		{
+			[]string{"hook", "pre-psh"},
+			[]string{`error    unknown command "pre-psh" for "aqt-rig hook"; did you mean pre-push?`},
+			nil,
+		},
+		{
 			[]string{"why"},
 			[]string{"error    accepts 1 arg(s), received 0", "usage    aqt-rig why <path> [flags], for example: aqt-rig why ~/.gitconfig"},
 			nil,

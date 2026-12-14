@@ -40,12 +40,18 @@ func (f *fixture) withRemote() string {
 	return remote
 }
 
-// git runs git in dir for the test, whose own commits are not signed.
-func (f *fixture) git(dir string, args ...string) {
+// git runs git in dir for the test, whose own commits are not signed, and returns what git printed
+// on standard output, so a warning on standard error never ends up in a hash.
+func (f *fixture) git(dir string, args ...string) string {
 	f.t.Helper()
-	if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
-		f.t.Fatalf("git %v: %v %s", args, err, out)
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		f.t.Fatalf("git %v: %v\n%s%s", args, err, out, stderr.String())
 	}
+	return strings.TrimSpace(string(out))
 }
 
 func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
@@ -72,21 +78,9 @@ func TestSyncAndStatusFromTheCommandLine(t *testing.T) {
 	if out := run(0, "status"); !strings.Contains(out, "sync      ok, just now") {
 		t.Errorf("status after a sync:\n%s", out)
 	}
-	var s struct {
-		SchemaVersion int `json:"schema_version"`
-		Repo          struct {
-			Path string `json:"path"`
-			Head string `json:"head"`
-		} `json:"repo"`
-		Sync struct {
-			State string `json:"state"`
-		} `json:"sync"`
-	}
-	if err := json.Unmarshal([]byte(run(0, "status", "--json")), &s); err != nil {
-		t.Fatal(err)
-	}
+	s := f.status(repo...)
 	if s.SchemaVersion != status.SchemaVersion || s.Sync.State != "ok" || s.Repo.Path != f.repo || len(s.Repo.Head) != 40 {
-		t.Errorf("status --json: %+v", s)
+		t.Errorf("status --json: schema %d, repo %+v, sync %s", s.SchemaVersion, s.Repo, s.Sync.State)
 	}
 
 	held, err := lock.Take(sync.LockFile(state.Open(f.home)))

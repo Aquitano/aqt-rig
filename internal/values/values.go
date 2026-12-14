@@ -26,18 +26,10 @@ import (
 
 const Local = secrets.Local
 
-// Machine is what this machine knows of the values a plan names.
+// Machine is what this machine knows of the values a plan names. Its Known is what the plan's
+// references resolve with.
 type Machine struct {
-	Variables map[string]string
-	Raw       map[string]jsontext.Value
-	Facts     map[config.Fact]string
-	// Sensitive are the names whose values output must never show.
-	Sensitive []string
-	// Unavailable are names whose value cannot be used here. A template that uses one waits,
-	// even where it gives a default.
-	Unavailable []string
-	// Unset are the optional names the schema declares that have no value here.
-	Unset []string
+	config.Known
 	// Problems say, one line each, why values the templates use wait.
 	Problems []string
 	loaded   secrets.Values
@@ -61,7 +53,7 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	if err != nil {
 		return Machine{}, err
 	}
-	m := Machine{Variables: map[string]string{}, Raw: map[string]jsontext.Value{}, Facts: facts, loaded: loaded, tools: tools, local: local}
+	m := Machine{Known: config.Known{Values: map[string]string{}, Raw: map[string]jsontext.Value{}, Facts: facts}, loaded: loaded, tools: tools, local: local}
 	m.publicOnly = namesIn(plan, config.Call.OutsideContent)
 	if loaded.Unread != nil {
 		m.Problems = append(m.Problems, loaded.Unread.Error())
@@ -70,7 +62,7 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 		m.take(name, loaded.Items[name], used)
 	}
 	for _, name := range used {
-		_, set := m.Variables[name]
+		_, set := m.Values[name]
 		if !set && !slices.Contains(m.Unavailable, name) && loaded.Unread != nil {
 			m.Unavailable = append(m.Unavailable, name)
 		}
@@ -152,11 +144,6 @@ func namesIn(plan config.Plan, refs func(config.Call) []config.Ref) []string {
 	return names
 }
 
-// Known is what the plan's references resolve with.
-func (m Machine) Known() config.Known {
-	return config.Known{Values: m.Variables, Raw: m.Raw, Facts: m.Facts, Sensitive: m.Sensitive, Unavailable: m.Unavailable, Unset: m.Unset}
-}
-
 // Facts are the facts of this machine rig.ts reads as m.home, m.user and so on.
 func Facts(home, user string, os config.OS) map[config.Fact]string {
 	facts := map[config.Fact]string{config.FactHome: home, config.FactUser: user, config.FactArch: runtime.GOARCH}
@@ -185,7 +172,7 @@ func (m *Machine) take(name string, item secrets.Value, used []string) {
 			m.Problems = append(m.Problems, problem(name, item))
 		}
 	case item.Set:
-		m.Variables[name] = item.Value
+		m.Values[name] = item.Value
 		if len(item.Raw) > 0 && item.Raw[0] != '"' {
 			m.Raw[name] = item.Raw
 		}
@@ -290,7 +277,7 @@ func (m Machine) Missing(plan config.Plan) []string {
 // machine lacks, which no answer gives. A call whose condition does not hold waits for nothing:
 // a condition on an optional value left unset does not hold, so that value is never asked for.
 func (m Machine) waitedFor(plan config.Plan) []string {
-	known := m.Known()
+	known := m.Known
 	var names []string
 	for _, c := range plan.Calls {
 		if decision, _, _ := known.Decide(c.When); decision == config.DoesNotHold {

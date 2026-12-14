@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -64,43 +63,19 @@ func TestSyncAppliesAnAssignedProfileUnattended(t *testing.T) {
 	if got, err := config.LoadMachine(f.home); err != nil || got.Profile != "main" {
 		t.Errorf("machine.yaml: %+v, %v", got, err)
 	}
-	var assigned struct {
-		Machine struct {
-			ID            string `json:"id"`
-			Profile       string `json:"profile"`
-			ProfileSource string `json:"profile_source"`
-			Version       string `json:"aqt_rig_version"`
-		} `json:"machine"`
-		Apply struct {
-			InTheWay []string `json:"in_the_way"`
-		} `json:"apply"`
-	}
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &assigned); err != nil {
-		t.Fatal(err)
-	}
+	assigned := f.status("--repo", f.repo)
 	m := assigned.Machine
-	if m.ID != "m-7f3a" || m.Profile != "lab" || m.ProfileSource != "assigned" || m.Version != "1.2.3" ||
+	if m.ID != "m-7f3a" || m.Profile != "lab" || m.ProfileSource != "assigned" || m.AqtRigVersion != "1.2.3" ||
 		!reflect.DeepEqual(assigned.Apply.InTheWay, []string{filepath.Join(f.home, ".toolrc")}) {
-		t.Errorf("status --json after the assignment: %+v", assigned)
+		t.Errorf("status --json after the assignment: %+v, in the way %v", m, assigned.Apply.InTheWay)
 	}
 
 	f.write(hub, "machines.yaml", "m-7f3a: lba\n")
 	f.git(hub, "commit", "-qam", "assign a typo")
 	f.git(hub, "push", "-q", "origin", "main")
 	f.expect(1, "--repo", f.repo, "sync")
-	var s struct {
-		Sync struct {
-			Reason struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"reason"`
-		} `json:"sync"`
-	}
-	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
-		t.Fatal(err)
-	}
-	if s.Sync.Reason.Code != "profile-unknown" || !strings.Contains(s.Sync.Reason.Message, "m-7f3a: no profile is called lba; did you mean lab?") {
-		t.Errorf("an unknown assigned profile: %+v", s.Sync.Reason)
+	if reason := f.status("--repo", f.repo).Sync.Reason; reason == nil || reason.Code != "profile-unknown" || !strings.Contains(reason.Message, "m-7f3a: no profile is called lba; did you mean lab?") {
+		t.Errorf("an unknown assigned profile: %+v", reason)
 	}
 }
 
@@ -182,88 +157,79 @@ func TestInitEnrollsAMachineAndKeepsItsCheckout(t *testing.T) {
 	f.expect(2, "init", "--id", "my laptop", "--no-timer")
 }
 
-// An entry of machines.yaml that is not valid stops only the machine it names: another machine
-// still applies its own assignment, and validate lists every bad entry, a repeated id and a merge
-// key included.
-func TestABadEntryInMachinesYAMLStopsOnlyItsMachine(t *testing.T) {
+// An entry of machines.yaml that is not valid stops only the machine it names, rather than letting
+// it fall back to the profile it remembers, and validate lists it. Each row applies on one machine
+// after another, and validates after the first.
+func TestAnEntryOfMachinesYAMLThatIsNotValidStopsOnlyItsMachine(t *testing.T) {
 	t.Parallel()
-	f := setup(t)
-	withLabProfile(f)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
-	f.write(f.repo, "machines.yaml", "m-7f3a: lab\nother laptop: main\nm-91bc: main\nm-91bc: lab\nbad: {<<: nope}\n")
-
-	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.Contains(out, "profile  lab on") {
-		t.Errorf("apply beside bad entries for other machines:\n%s", out)
+	type run struct {
+		id   string
+		code int
+		// says is in what apply prints, on standard error when it fails.
+		says string
 	}
-	out := f.expect(1, "--repo", f.repo, "validate")
-	for _, want := range []string{
-		"machines.yaml:2: other laptop is not a machine id",
-		"machines.yaml:4: m-91bc is assigned again; line 3 assigns it too",
-		"machines.yaml:5: bad: expected a single value",
+	for _, c := range []struct {
+		name, machines string
+		runs           []run
+		validate       []string
+	}{
+		{
+			name:     "a bad entry, a repeated id and a merge key; another machine applies its own",
+			machines: "m-7f3a: lab\nother laptop: main\nm-91bc: main\nm-91bc: lab\nbad: {<<: nope}\n",
+			runs:     []run{{"m-7f3a", 0, "profile  lab on"}, {"m-91bc", 1, "m-91bc is assigned again"}},
+			validate: []string{
+				"machines.yaml:2: other laptop is not a machine id",
+				"machines.yaml:4: m-91bc is assigned again; line 3 assigns it too",
+				"machines.yaml:5: bad: expected a single value",
+			},
+		},
+		{
+			name:     "an alias used as a key names no machine",
+			machines: "other: &m-7f3a main\n*m-7f3a: lab\n",
+			runs:     []run{{"m-7f3a", 0, "profile  main on"}},
+			validate: []string{
+				"machines.yaml:1: other: an entry is a machine id and a profile, with no anchor or alias",
+				"machines.yaml:2: m-7f3a: an entry is a machine id and a profile, with no anchor or alias",
+			},
+		},
+		{
+			name:     "an anchor on a profile",
+			machines: "m-7f3a: &p lab\n",
+			runs:     []run{{"m-7f3a", 1, "machines.yaml:1: m-7f3a: an entry is a machine id and a profile, with no anchor or alias"}},
+		},
+		{
+			name:     "an entry without a profile",
+			machines: "m-7f3a:\nm-91bc: main\n",
+			runs:     []run{{"m-7f3a", 1, "machines.yaml:1: m-7f3a: names no profile"}, {"m-91bc", 0, ""}},
+			validate: []string{"machines.yaml:1: m-7f3a: names no profile"},
+		},
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("validate lacks %q:\n%s", want, out)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			withLabProfile(f)
+			f.write(f.repo, "machines.yaml", c.machines)
+			for i, r := range c.runs {
+				f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: "+r.id+"\n")
+				out := f.expect(r.code, "--repo", f.repo, "apply")
+				if r.code != 0 {
+					out = f.err.String()
+				}
+				if !strings.Contains(out, r.says) {
+					t.Errorf("apply on %s does not say %q:\n%s", r.id, r.says, out)
+				}
+				if i > 0 || c.validate == nil {
+					continue
+				}
+				out = f.expect(1, "--repo", f.repo, "validate")
+				for _, want := range c.validate {
+					if !strings.Contains(out, want) {
+						t.Errorf("validate lacks %q:\n%s", want, out)
+					}
+				}
+			}
+		})
 	}
-
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-91bc\n")
-	f.expect(1, "--repo", f.repo, "apply")
-	if !strings.Contains(f.err.String(), "m-91bc is assigned again") {
-		t.Errorf("apply on the machine whose id is repeated:\n%s", f.err.String())
-	}
-}
-
-// An alias used as a key names no machine, so it neither assigns that machine a profile nor
-// repeats its id; validate lists it.
-func TestAnAliasInMachinesYAMLAssignsNoMachine(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	withLabProfile(f)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
-	f.write(f.repo, "machines.yaml", "other: &m-7f3a main\n*m-7f3a: lab\n")
-
-	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.Contains(out, "profile  main on") {
-		t.Errorf("apply took the alias for an assignment:\n%s", out)
-	}
-	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "machines.yaml:1: other: an entry is a machine id and a profile, with no anchor or alias") ||
-		!strings.Contains(out, "machines.yaml:2: m-7f3a: an entry is a machine id and a profile, with no anchor or alias") {
-		t.Errorf("validate does not list the anchor and the alias:\n%s", out)
-	}
-}
-
-// An anchor on a profile stops the machine the entry names, rather than letting it fall back to
-// the profile it remembers.
-func TestAnAnchoredProfileStopsItsMachine(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	withLabProfile(f)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
-	f.write(f.repo, "machines.yaml", "m-7f3a: &p lab\n")
-
-	f.expect(1, "--repo", f.repo, "apply")
-	if !strings.Contains(f.err.String(), "machines.yaml:1: m-7f3a: an entry is a machine id and a profile, with no anchor or alias") {
-		t.Errorf("apply with an anchored profile:\n%s", f.err.String())
-	}
-}
-
-// An entry of machines.yaml without a profile stops the machine it names, rather than letting it
-// fall back to the profile it remembers, and validate lists it.
-func TestAnEntryWithoutAProfileStopsItsMachine(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-7f3a\n")
-	f.write(f.repo, "machines.yaml", "m-7f3a:\nm-91bc: main\n")
-
-	f.expect(1, "--repo", f.repo, "apply")
-	if !strings.Contains(f.err.String(), "machines.yaml:1: m-7f3a: names no profile") {
-		t.Errorf("apply with an empty entry:\n%s", f.err.String())
-	}
-	if out := f.expect(1, "--repo", f.repo, "validate"); !strings.Contains(out, "machines.yaml:1: m-7f3a: names no profile") {
-		t.Errorf("validate with an empty entry:\n%s", out)
-	}
-
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: main\nid: m-91bc\n")
-	f.expect(0, "--repo", f.repo, "apply")
 }
 
 // A machine.yaml that does not parse stops sync before it chooses a profile, so a machine that

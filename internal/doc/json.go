@@ -55,8 +55,8 @@ func (c jsonCodec) apply(data []byte, change Change) ([]byte, error) {
 		return nil, err
 	}
 	if change.Value == nil {
-		remove(JSON, tree, change.Path)
-	} else if err := set(JSON, tree, change.Path, change.Value); err != nil {
+		remove(tree, change.Path)
+	} else if err := set(tree, change.Path, change.Value); err != nil {
 		return nil, err
 	}
 	compact, err := tree.MarshalJSON()

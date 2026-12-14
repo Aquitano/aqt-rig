@@ -351,16 +351,16 @@ func TestASyncWithNothingToApplySaysWhenRigTsDoesNotBuild(t *testing.T) {
 	}
 }
 
-func (w *world) pin(more string) {
+func (w *world) pin(rule string) {
 	w.t.Helper()
-	w.pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: \"0.7.0\"\n"+more)
-	w.pc.commitAll("chore: pin aqt-rig 0.7.0")
+	w.pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: "+rule+"\n")
+	w.pc.commitAll("chore: pin aqt-rig " + rule)
 	w.pc.git("push", "-q", "origin", "main")
 }
 
 func TestAnIncomingPinThisReleaseDoesNotMatchHoldsTheCheckoutThePushAndTheApply(t *testing.T) {
 	w := setup(t)
-	w.pin("")
+	w.pin(`"0.7.0"`)
 	pinned := w.pc.head()
 	w.mac.write(ownA, "own-a mac\n")
 	for _, m := range []*machine{w.mac, w.devbox} {
@@ -388,9 +388,7 @@ func TestAnIncomingPinThisReleaseDoesNotMatchHoldsTheCheckoutThePushAndTheApply(
 
 func TestAMinimumPinHoldsAnOlderReleaseAndLetsALaterOneThrough(t *testing.T) {
 	w := setup(t)
-	w.pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: \">=0.7.0\"\n")
-	w.pc.commitAll("chore: need aqt-rig 0.7.0 or later")
-	w.pc.git("push", "-q", "origin", "main")
+	w.pin(`">=0.7.0"`)
 	w.mac.version = "0.6.9"
 	result := w.mac.sync()
 	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRigVersion || result.WantedRelease != ">=0.7.0" || !w.mac.printed("needs release 0.7.0 or later") {
@@ -402,20 +400,40 @@ func TestAMinimumPinHoldsAnOlderReleaseAndLetsALaterOneThrough(t *testing.T) {
 	}
 }
 
-func TestACheckoutAlreadyOnAPinThisReleaseDoesNotMatchHoldsTheApply(t *testing.T) {
-	w := setup(t)
-	w.pin("")
-	w.mac.git("pull", "-q", "--ff-only")
-	w.mac.version = "0.6.0"
-	applied := w.mac.state().Apply.At
-	if result := w.mac.sync(); result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRigVersion || w.mac.state().Apply.At != applied {
-		t.Errorf("a checkout already on the pin: %s %s", result.State, reason(result))
+func TestAPinThisReleaseDoesNotMatchHoldsTheCheckoutAndTheApply(t *testing.T) {
+	t.Parallel()
+	incoming := func(w *world) *machine { return w.mac }
+	pulled := func(w *world) *machine { w.mac.git("pull", "-q", "--ff-only"); return w.mac }
+	for _, c := range []struct {
+		name, rule, shows string
+		// on readies the machine that syncs.
+		on     func(w *world) *machine
+		dryRun bool
+	}{
+		{"a checkout already on the pin", `"0.7.0"`, "pins release 0.7.0", pulled, false},
+		{"an incoming pin with a key this release does not know", `"0.7.0"` + "\nunknown: true", "pins release 0.7.0", incoming, false},
+		{"a checkout on that pin after a sync held for it", `"0.7.0"` + "\nunknown: true", "pins release 0.7.0", func(w *world) *machine { w.mac.sync(); return pulled(w) }, false},
+		{"a dry run of an incoming pin", `"0.7.0"`, "pins release 0.7.0", incoming, true},
+		{"a local-only repo", `"0.7.0"`, "pins release 0.7.0", func(w *world) *machine { w.pc.git("remote", "remove", "origin"); return w.pc }, false},
+		{"an incoming rig: this release cannot read", `{release: "0.7.0"}`, "which release 0.6.0 cannot read", incoming, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := setup(t)
+			w.pin(c.rule)
+			w.pc.version, w.mac.version = "0.6.0", "0.6.0"
+			m := c.on(w)
+			before, applied := m.head(), m.state().Apply.At
+			result := m.syncWith(sync.Options{DryRun: c.dryRun})
+			if result.State != state.SyncBlocked || result.Reason == nil || result.Reason.Code != state.ReasonRigVersion || m.head() != before || m.state().Apply.At != applied || !m.printed(c.shows) {
+				t.Errorf("%s %s, head moved %v\n%s", result.State, reason(result), m.head() != before, strings.Join(m.lines, "\n"))
+			}
+		})
 	}
 }
 
 func TestADevBuildFollowsAPinWithAWarning(t *testing.T) {
 	w := setup(t)
-	w.pin("")
+	w.pin(`"0.7.0"`)
 	w.mac.version = "dev (commit abc)"
 	if result := w.mac.sync(); result.State != state.SyncOK || w.mac.head() != w.pc.head() {
 		t.Errorf("a dev build: %s %s", result.State, reason(result))
@@ -425,45 +443,9 @@ func TestADevBuildFollowsAPinWithAWarning(t *testing.T) {
 	}
 }
 
-func TestAPinHoldsBeforeTheOtherProblemsOfItsRigYAML(t *testing.T) {
-	w := setup(t)
-	w.pin("unknown: true\n")
-	w.mac.version = "0.6.0"
-	if result := w.mac.sync(); result.Reason == nil || result.Reason.Code != state.ReasonRigVersion {
-		t.Errorf("an incoming pin with a key this release does not know: %s", reason(result))
-	}
-	w.mac.git("pull", "-q", "--ff-only")
-	if result := w.mac.sync(); result.Reason == nil || result.Reason.Code != state.ReasonRigVersion {
-		t.Errorf("a checkout already on it: %s", reason(result))
-	}
-}
-
-func TestADryRunHoldsForAnIncomingPin(t *testing.T) {
-	w := setup(t)
-	w.pin("")
-	w.mac.version = "0.6.0"
-	before := w.mac.head()
-	result := w.mac.syncWith(sync.Options{DryRun: true})
-	if result.Reason == nil || result.Reason.Code != state.ReasonRigVersion || w.mac.head() != before || !w.mac.printed("pins release 0.7.0") {
-		t.Errorf("a dry run: %s, head moved %v\n%s", reason(result), w.mac.head() != before, strings.Join(w.mac.lines, "\n"))
-	}
-}
-
-func TestALocalOnlyRepoHoldsForItsPin(t *testing.T) {
-	pc := setup(t).pc
-	pc.git("remote", "remove", "origin")
-	pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: \"0.7.0\"\n")
-	pc.commitAll("chore: pin aqt-rig 0.7.0")
-	pc.version = "0.6.0"
-	applied := pc.state().Apply.At
-	if result := pc.sync(); result.Reason == nil || result.Reason.Code != state.ReasonRigVersion || pc.state().Apply.At != applied {
-		t.Errorf("a local-only repo: %s", reason(result))
-	}
-}
-
 func TestARunThatStopsBeforeThePinKeepsTheReleaseTheLastOneHeldFor(t *testing.T) {
 	w := setup(t)
-	w.pin("")
+	w.pin(`"0.7.0"`)
 	w.mac.version = "0.6.0"
 	w.mac.sync()
 	w.mac.git("remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
@@ -472,21 +454,9 @@ func TestARunThatStopsBeforeThePinKeepsTheReleaseTheLastOneHeldFor(t *testing.T)
 	}
 }
 
-func TestAPinThisReleaseCannotReadHoldsBeforeTheCheckoutMoves(t *testing.T) {
-	w := setup(t)
-	w.pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: {release: \"0.7.0\"}\n")
-	w.pc.commitAll("chore: pin aqt-rig 0.7.0 in a later form")
-	w.pc.git("push", "-q", "origin", "main")
-	w.mac.version = "0.6.0"
-	before := w.mac.head()
-	if result := w.mac.sync(); result.Reason == nil || result.Reason.Code != state.ReasonRigVersion || w.mac.head() != before {
-		t.Errorf("an incoming rig: this release cannot read: %s, head moved %v", reason(result), w.mac.head() != before)
-	}
-}
-
 func TestARunCutOffBeforeThePinKeepsTheReleaseTheLastOneHeldFor(t *testing.T) {
 	w := setup(t)
-	w.pin("")
+	w.pin(`"0.7.0"`)
 	w.mac.version = "0.6.0"
 	w.mac.sync()
 	var during *state.SyncRecord

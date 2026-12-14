@@ -87,7 +87,7 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
-				known = machine.Known()
+				known = machine.Known
 			}
 			report := whyReport{Path: path, Profile: plan.Profile, Declared: make([]whyCall, len(declared))}
 			files := generated.Files(config.Plan{Calls: declared})
@@ -100,7 +100,10 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 				}
 			}
 			if g.json {
-				return g.document(report)
+				if err := g.document(report); err != nil {
+					return fail(ExitFailed, err)
+				}
+				return nil
 			}
 			printWhy(sys.Stdout, report)
 			return nil
@@ -317,8 +320,10 @@ func rendersAsWritten(store state.Store, known config.Known, file generated.File
 }
 
 func sameText(a, b string) bool {
-	return strings.ReplaceAll(a, "\r\n", "\n") == strings.ReplaceAll(b, "\r\n", "\n")
+	return newlines.Replace(a) == newlines.Replace(b)
 }
+
+var newlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 func heldText(h heldState) string {
 	switch h {

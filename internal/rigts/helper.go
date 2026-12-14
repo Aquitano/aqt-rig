@@ -29,22 +29,42 @@ var statusType string
 //go:embed plan.ts
 var planTypes string
 
-// HelperFile is the module rig.ts and its modules import rig() and module() from.
+// HelperFile is the module rig.ts and its modules import rig(), profile() and the rest of the helper from.
 const HelperFile = ".rig/aqt-rig.ts"
 
 const helperHeader = "// Written by aqt-rig for an editor and tsc from aqt-rig's own helpers and .env.schema. Do not\n" +
 	"// edit or commit it: rig.ts runs with the helpers built into aqt-rig.\n\n"
 
-// WriteHelper writes .rig/aqt-rig.ts with the value types given, and says whether it changed.
-func WriteHelper(ctx context.Context, repo string, types ValueTypes) (bool, error) {
+// WriteHelper writes .rig/aqt-rig.ts with the value types given.
+func WriteHelper(ctx context.Context, repo string, types ValueTypes) error {
 	text, err := Helper(ctx, repo, types)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if err := insideRepo(repo, filepath.Dir(filepath.FromSlash(HelperFile))); err != nil {
-		return false, err
+		return err
 	}
-	return writeIfChanged(filepath.Join(repo, filepath.FromSlash(HelperFile)), []byte(text))
+	return writeInFolder(repo, HelperFile, []byte(text))
+}
+
+// writeInFolder writes data to the slash path name of the repo as writeInRoot does, in its folder,
+// which insideRepo has allowed.
+func writeInFolder(repo, name string, data []byte) (err error) {
+	dir := filepath.Join(repo, filepath.FromSlash(path.Dir(name)))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	// Opened at the folder, since a root refuses an absolute link on its way, even one that stays
+	// inside the repo.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	if err := writeInRoot(root, path.Base(name), data, 0o600); err != nil {
+		return fmt.Errorf("in %s: %w", path.Dir(name), err)
+	}
+	return nil
 }
 
 // insideRepo fails when dir, a folder of the repo, is a link that leads out of it.
@@ -127,7 +147,7 @@ func GenerateTypes(ctx context.Context, tools secrets.Tools) ValueTypes {
 	if err := os.Remove(generated); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return ValueTypes{Loose: err}
 	}
-	if _, err := writeIfChanged(filepath.Join(tools.Repo, filepath.FromSlash(typesSchema)), []byte(typesSchemaText)); err != nil {
+	if err := writeInFolder(tools.Repo, typesSchema, []byte(typesSchemaText)); err != nil {
 		return ValueTypes{Loose: err}
 	}
 	if err := tools.Codegen(ctx, path.Dir(typesSchema)+"/"); err != nil {

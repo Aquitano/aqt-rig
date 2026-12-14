@@ -46,9 +46,13 @@ type skillPrintResult struct {
 
 func skillCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "skill",
-		Short: "Install or print the embedded aqt-rig agent skill",
-		Args:  cobra.NoArgs,
+		Use:                        "skill",
+		Short:                      "Install or print the embedded aqt-rig agent skill",
+		Args:                       unknownCommand,
+		SuggestionsMinimumDistance: 2,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
 	cmd.AddCommand(skillInstallCommand(sys, g), skillPrintCommand(sys, g))
 	return cmd

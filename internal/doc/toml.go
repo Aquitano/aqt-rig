@@ -272,7 +272,7 @@ func tomlInlineTable(n *unstable.Node) (*Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := set(TOML, v, keys, child); err != nil {
+		if err := set(v, keys, child); err != nil {
 			return nil, err
 		}
 	}
@@ -294,7 +294,7 @@ func (tomlCodec) apply(data []byte, change Change) ([]byte, error) {
 		}
 		return splice(data, entry.valueStart, entry.valueEnd, text), nil
 	}
-	_, state := lookup(TOML, f.root, change.Path)
+	_, state := lookup(f.root, change.Path)
 	if state == blocked {
 		return nil, errThroughLeaf
 	}
@@ -332,7 +332,7 @@ func (f *tomlFile) replaceTable(s *tomlSection, path Path, value *Value) ([]byte
 // replaceArrayTables removes an array of [[tables]] whole, with every table under it, and writes
 // a new value as one key = value line, which is simplest to get right.
 func (f *tomlFile) replaceArrayTables(path Path, value *Value) ([]byte, error) {
-	if v, _ := lookup(TOML, f.root, path); v.Kind != Array {
+	if v, _ := lookup(f.root, path); v.Kind != Array {
 		return nil, errTOMLNoPlace
 	}
 	under := func(s *tomlSection) bool { return len(s.path) >= len(path) && slices.Equal(s.path[:len(path)], path) }
@@ -373,14 +373,14 @@ func firstComment(data []byte, start, end int) int {
 // editInline writes an inline table again with the change made in it. An inline table the
 // change leaves empty goes with its line.
 func (f *tomlFile) editInline(entry *tomlEntry, rest Path, value *Value) ([]byte, error) {
-	table, _ := lookup(TOML, f.root, entry.path)
+	table, _ := lookup(f.root, entry.path)
 	table = clone(table)
 	if value == nil {
-		remove(TOML, table, rest)
+		remove(table, rest)
 		if len(table.Members) == 0 {
 			return f.removeEntry(entry), nil
 		}
-	} else if err := set(TOML, table, rest, value); err != nil {
+	} else if err := set(table, rest, value); err != nil {
 		return nil, err
 	}
 	text, err := tomlText(table)
@@ -425,7 +425,7 @@ func (f *tomlFile) insert(path Path, value *Value, comment string) ([]byte, erro
 	parent := path[:len(path)-1]
 	key := tomlKeyText(path[len(path)-1:])
 	if s := f.owners[pathKey(parent)]; s != nil {
-		if _, state := lookup(TOML, f.root, parent); state == found {
+		if _, state := lookup(f.root, parent); state == found {
 			line := s.indent + tomlKeyText(path[len(s.path):]) + " = " + text + "\n"
 			if comment != "" {
 				line = s.indent + comment + line

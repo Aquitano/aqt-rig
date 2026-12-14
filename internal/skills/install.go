@@ -88,7 +88,7 @@ func InstallGlobal(home, versionLine string) ([]InstallResult, error) {
 		if target, ok := links.Target(parent); ok {
 			return results, fmt.Errorf("%s is a link to %s, so aqt-rig writes no skill there", folder, target)
 		}
-		res, err := installInto(parent, Display(filepath.Join(parent, rigskill.Name), home), versionTag)
+		res, err := installInto(parent, links.Display(filepath.Join(parent, rigskill.Name), home), versionTag)
 		if err != nil {
 			return results, err
 		}

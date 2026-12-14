@@ -200,7 +200,7 @@ func Plan(in Input) []Entry {
 	for _, dir := range in.Clean {
 		for _, path := range deadLinksInto(dir, repo) {
 			if !wanted[path] {
-				add(Entry{Action: RemoveDead, Target: display(path, in.Home), Path: path})
+				add(Entry{Action: RemoveDead, Target: Display(path, in.Home), Path: path})
 			}
 		}
 	}
@@ -209,7 +209,7 @@ func Plan(in Input) []Entry {
 		if wanted[path] {
 			continue
 		}
-		add(Entry{Action: released(path, link), Target: display(path, in.Home), Path: path, Restore: link.MovedTo})
+		add(Entry{Action: released(path, link), Target: Display(path, in.Home), Path: path, Restore: link.MovedTo})
 	}
 	recorded := recordedPaths(in.Recorded)
 	for _, want := range in.Want {
@@ -296,7 +296,8 @@ func deadLinksInto(dir, repo string) []string {
 	return dead
 }
 
-func display(path, home string) string {
+// Display is a path as people read it: ~/.claude/skills/alpha.
+func Display(path, home string) string {
 	if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) {
 		return "~/" + filepath.ToSlash(rel)
 	}

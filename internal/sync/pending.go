@@ -41,119 +41,81 @@ func Sort(repo string, changes []git.Change, scope config.Scope, quiet time.Dura
 		}
 		pending.Waiting = append(pending.Waiting, state.Waiting{Path: c.Path, Why: state.WaitOutside})
 	}
-	for _, mark := range slices.SortedFunc(maps.Keys(byMark), func(a, b config.Mark) int { return strings.Compare(a.Path, b.Path) }) {
-		why, err := markWaits(repo, mark, byMark[mark], quiet, now)
-		if err != nil {
-			return Pending{}, err
-		}
-		if why == "" {
-			pending.Files = append(pending.Files, mark)
-			continue
-		}
-		for _, c := range byMark[mark] {
-			pending.Waiting = append(pending.Waiting, state.Waiting{Path: c.Path, Why: why})
-		}
+	var err error
+	pending.Files, err = ready(byMark, func(m config.Mark) string { return m.Path }, &pending.Waiting, func(mark config.Mark, changes []git.Change) (state.WaitReason, error) {
+		return waits(repo, mark.Path, changes, quiet, now)
+	})
+	if err != nil {
+		return Pending{}, err
 	}
-	skills := make([]config.Skill, 0, len(bySkill))
-	for skill := range bySkill {
-		skills = append(skills, skill)
-	}
-	slices.SortFunc(skills, func(a, b config.Skill) int { return strings.Compare(a.Folder, b.Folder) })
-	for _, skill := range skills {
-		why, err := waits(repo, skill, bySkill[skill], scope, quiet, now)
-		if err != nil {
-			return Pending{}, err
+	pending.Ready, err = ready(bySkill, func(s config.Skill) string { return s.Folder }, &pending.Waiting, func(skill config.Skill, changes []git.Change) (state.WaitReason, error) {
+		if scope.Copied[skill.Name] {
+			return state.WaitCopied, nil
 		}
-		if why == "" {
-			pending.Ready = append(pending.Ready, skill)
-			continue
-		}
-		for _, c := range bySkill[skill] {
-			pending.Waiting = append(pending.Waiting, state.Waiting{Path: c.Path, Why: why})
-		}
+		return waits(repo, skill.Folder, changes, quiet, now)
+	})
+	if err != nil {
+		return Pending{}, err
 	}
 	return pending, nil
 }
 
-// markWaits says why a marked file waits, as a skill does.
-func markWaits(repo string, mark config.Mark, changes []git.Change, quiet time.Duration, now time.Time) (state.WaitReason, error) {
-	if slices.ContainsFunc(changes, func(c git.Change) bool { return c.Staged }) {
-		return state.WaitStaged, nil
+// ready are the keys of groups whose changes why finds nothing to wait for, sorted by key. It adds
+// the changes of the other keys to waiting, with the reason why gives.
+func ready[K comparable](groups map[K][]git.Change, key func(K) string, waiting *[]state.Waiting, why func(K, []git.Change) (state.WaitReason, error)) ([]K, error) {
+	var found []K
+	for _, k := range slices.SortedFunc(maps.Keys(groups), func(a, b K) int { return strings.Compare(key(a), key(b)) }) {
+		reason, err := why(k, groups[k])
+		if err != nil {
+			return nil, err
+		}
+		if reason == "" {
+			found = append(found, k)
+			continue
+		}
+		for _, c := range groups[k] {
+			*waiting = append(*waiting, state.Waiting{Path: c.Path, Why: reason})
+		}
 	}
-	path := filepath.Join(repo, filepath.FromSlash(mark.Path))
-	nested, err := holdsRepo(path)
-	if err != nil {
-		return "", err
-	}
-	if nested {
-		return state.WaitNestedRepo, nil
-	}
-	changed, err := lastChange(path)
-	if err != nil {
-		return "", err
-	}
-	if now.Sub(changed) < quiet {
-		return state.WaitQuiet, nil
-	}
-	return "", nil
+	return found, nil
 }
 
-func waits(repo string, skill config.Skill, changes []git.Change, scope config.Scope, quiet time.Duration, now time.Time) (state.WaitReason, error) {
-	if scope.Copied[skill.Name] {
-		return state.WaitCopied, nil
-	}
+// waits says why the changes of path, the folder of a skill or a marked file in repo, wait.
+func waits(repo, path string, changes []git.Change, quiet time.Duration, now time.Time) (state.WaitReason, error) {
 	if slices.ContainsFunc(changes, func(c git.Change) bool { return c.Staged }) {
 		// Committing would replace the staged version with the working tree's.
 		return state.WaitStaged, nil
 	}
-	folder := filepath.Join(repo, filepath.FromSlash(skill.Folder))
-	nested, err := holdsRepo(folder)
-	if err != nil {
+	changed, nested, err := lastChange(filepath.Join(repo, filepath.FromSlash(path)))
+	switch {
+	case err != nil:
 		return "", err
-	}
-	if nested {
+	case nested:
 		return state.WaitNestedRepo, nil
-	}
-	changed, err := lastChange(folder)
-	if err != nil {
-		return "", err
-	}
-	if now.Sub(changed) < quiet {
+	case now.Sub(changed) < quiet:
 		return state.WaitQuiet, nil
 	}
 	return "", nil
 }
 
-// holdsRepo says whether a .git is anywhere in folder: a cloned skill, or a repository cloned
-// into one.
-func holdsRepo(folder string) (bool, error) {
-	found := false
-	err := filepath.WalkDir(folder, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Name() == ".git" {
-			found = true
+// lastChange is the newest modification time of path and everything in it, unless nested says a
+// .git is somewhere in it: a cloned skill, or a repository cloned into one. A deleted file leaves
+// nothing to date, but it changes the folder that held it, so a deleted path is dated by the
+// nearest folder above it that still exists.
+func lastChange(path string) (newest time.Time, nested bool, err error) {
+	err = filepath.WalkDir(path, func(name string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == ".git" {
+			nested = true
 			return fs.SkipAll
 		}
-		return nil
-	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return found, err
-}
-
-// lastChange is the newest modification time of a folder and everything in it. A deleted file
-// leaves nothing to date, but it changes the folder that held it, so a deleted folder is dated
-// by the nearest folder above it that still exists.
-func lastChange(folder string) (time.Time, error) {
-	var newest time.Time
-	err := filepath.WalkDir(folder, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+		var info fs.FileInfo
+		if err == nil {
+			info, err = d.Info()
 		}
-		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) && name != path {
+			// It went while the walk ran, and what is left may still hold a .git.
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -163,14 +125,15 @@ func lastChange(folder string) (time.Time, error) {
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) {
-		parent := filepath.Dir(folder)
-		if parent == folder {
-			return time.Time{}, err
+		parent := filepath.Dir(path)
+		if parent == path {
+			return time.Time{}, false, err
 		}
 		if info, statErr := os.Lstat(parent); statErr == nil {
-			return info.ModTime(), nil
+			return info.ModTime(), false, nil
 		}
-		return lastChange(parent)
+		newest, _, err = lastChange(parent)
+		return newest, false, err
 	}
-	return newest, err
+	return newest, nested, err
 }

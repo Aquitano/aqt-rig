@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 )
 
+// ExtensionsDir holds a repo's extensions, one folder each, at the repo root.
+const ExtensionsDir = "extensions"
+
 // RepoSource is what named the repo a command works on.
 type RepoSource int
 

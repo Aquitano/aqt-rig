@@ -106,7 +106,7 @@ type Report struct {
 	Saved *state.ApplyResult
 }
 
-// ErrUnknownFile is an --overwrite name that matches no generated file.
+// ErrUnknownFile is a file named to --overwrite or to diff that matches no generated file.
 var ErrUnknownFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
 
 type run struct {

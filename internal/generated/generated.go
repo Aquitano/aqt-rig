@@ -251,10 +251,15 @@ func Released(env Env, files []File) ([]File, error) {
 	if err != nil {
 		err = fmt.Errorf("read the records: %w", err)
 	}
+	type declaration struct{ format, target string }
+	declared := map[declaration]bool{}
+	for _, f := range files {
+		declared[declaration{string(f.Format), f.Target}] = true
+	}
 	var released []File
 	for _, records := range all {
-		if len(records.Records) == 0 && records.MovedTo == "" && !gone(env, records.Target) || slices.ContainsFunc(files, func(f File) bool {
-			return string(f.Format) == records.Format && (f.Target == records.Target || sameFile(env, f.Target, records.Target))
+		if len(records.Records) == 0 && records.MovedTo == "" && !gone(env, records.Target) || declared[declaration{records.Format, records.Target}] || slices.ContainsFunc(files, func(f File) bool {
+			return string(f.Format) == records.Format && sameFile(env, f.Target, records.Target)
 		}) {
 			continue
 		}
@@ -737,7 +742,7 @@ func addressesOf(env Env, file File, format doc.Format, keyWise bool, rendering 
 		if !keyWise {
 			return ""
 		}
-		return doc.Key(format, path)
+		return doc.Key(path)
 	}
 	held := map[string]*engine.Record[*doc.Value]{}
 	for _, r := range stored.Records {
@@ -832,7 +837,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 	stored, _ := records(env, file)
 	profiles := map[string]string{}
 	for _, r := range stored.Records {
-		profiles[doc.Key(doc.Format(file.Format), r.Address)] = r.Profile
+		profiles[doc.Key(r.Address)] = r.Profile
 	}
 	return func(records engine.Records[*doc.Value]) error {
 		movedTo := stored.MovedTo
@@ -861,7 +866,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 			}
 			profile := env.Profile
 			if a.Want.Released() {
-				profile = profiles[doc.Key(doc.Format(file.Format), metas[a.Key].path)]
+				profile = profiles[doc.Key(metas[a.Key].path)]
 			}
 			out.Records = append(out.Records, state.Record{Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
 		}
@@ -916,7 +921,7 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 	for _, r := range stored.Records {
 		key := ""
 		if keyWise {
-			key = doc.Key(format, r.Address)
+			key = doc.Key(r.Address)
 		}
 		if record, err := recordOf(r); err == nil {
 			held[key] = record
@@ -935,8 +940,8 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 	}
 	var questions []Question
 	for _, leaf := range rendering.Leaves {
-		key := doc.Key(format, leaf.Path)
-		seen, blocked := doc.Look(format, tree, leaf.Path)
+		key := doc.Key(leaf.Path)
+		seen, blocked := doc.Look(tree, leaf.Path)
 		if seen == nil || blocked || !yesTakes(&keyStore{}, held[key], seen, doc.InFormat(format, leaf.Value)) {
 			continue
 		}
@@ -1126,11 +1131,7 @@ func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, res
 			out.SecretLeaves = append(out.SecretLeaves, leaf.Path)
 		}
 	}
-	parsed, err := doc.FromJSON([]byte(resolved.JSON()))
-	if err != nil {
-		return
-	}
-	for _, leaf := range doc.Leaves(parsed) {
+	for _, leaf := range doc.Leaves(resolved.Shape()) {
 		out.Leaves = fold(format, out.Leaves, leaf)
 	}
 }

@@ -2,60 +2,30 @@ package cli_test
 
 import (
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Aquitano/aqt-rig/internal/status"
 )
 
-// copyTree copies the files under from into to.
-func copyTree(t *testing.T, from, to string) {
+// decoded is what status --json printed, or the body of a report, which a hub reads the same way.
+func decoded[T status.Status | status.Uncollected](t *testing.T, data []byte) T {
 	t.Helper()
-	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel(from, path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(to, filepath.Dir(rel)), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), data, 0o644)
-	})
-	if err != nil {
-		t.Fatal(err)
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("not a status: %v\n%s", err, data)
 	}
+	return v
 }
 
-type statusJSON struct {
-	Repo struct {
-		Head     string `json:"head"`
-		Unpushed int    `json:"unpushed"`
-	} `json:"repo"`
-	Sync struct {
-		State     string `json:"state"`
-		Pushed    int    `json:"pushed"`
-		Committed []struct {
-			Skill string `json:"skill"`
-		} `json:"committed"`
-	} `json:"sync"`
-	Timer struct {
-		State string `json:"state"`
-	} `json:"timer"`
-}
-
-func (f *fixture) status() statusJSON {
+// status is what status --json prints after args.
+func (f *fixture) status(args ...string) status.Status {
 	f.t.Helper()
-	var s statusJSON
-	if err := json.Unmarshal([]byte(f.expect(0, "status", "--json")), &s); err != nil {
-		f.t.Fatal(err)
-	}
-	return s
+	return decoded[status.Status](f.t, []byte(f.expect(0, slices.Concat(args, []string{"status", "--json"})...)))
 }
 
 // Two machines set up from the example config repo with init, as a person would: an edit to
@@ -64,7 +34,9 @@ func TestAnEditedSkillTravelsBetweenTwoMachines(t *testing.T) {
 	t.Parallel()
 	needVarlock(t)
 	seed := &fixture{t: t, repo: t.TempDir()}
-	copyTree(t, filepath.Join("..", "..", "examples", "config-repo"), seed.repo)
+	if err := os.CopyFS(seed.repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
+		t.Fatal(err)
+	}
 	remote := seed.withRemote()
 	machine := func() *fixture {
 		return &fixture{t: t, home: t.TempDir(), env: map[string]string{"PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT"), "USER": "tester"}, machine: newFakeMachine(), executable: binary}

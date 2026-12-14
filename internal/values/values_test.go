@@ -92,13 +92,13 @@ func TestValuesComeFromTheFilesAndNotFromTheShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"GIT_SIGNING_FORMAT": "ssh", "GIT_EMAIL": "me@example.test", "NPM_AUTH_TOKEN": "npm_fake"}
-	if !reflect.DeepEqual(m.Variables, want) || len(m.Unavailable)+len(m.Problems) > 0 {
-		t.Errorf("variables %v, unavailable %v, problems %v", m.Variables, m.Unavailable, m.Problems)
+	if !reflect.DeepEqual(m.Values, want) || len(m.Unavailable)+len(m.Problems) > 0 {
+		t.Errorf("variables %v, unavailable %v, problems %v", m.Values, m.Unavailable, m.Problems)
 	}
 	if !slices.Equal(m.Sensitive, []string{"NPM_AUTH_TOKEN"}) || !slices.Equal(m.Hidden(), []string{"npm_fake"}) {
 		t.Errorf("sensitive %v, hidden %v", m.Sensitive, m.Hidden())
 	}
-	if known := m.Known(); known.Facts[config.FactUser] != "me" {
+	if known := m.Known; known.Facts[config.FactUser] != "me" {
 		t.Errorf("facts %v", known.Facts)
 	}
 }
@@ -136,8 +136,8 @@ func TestAnswersReachVarlockAsTypedAndSensitiveOnesAreNotEchoed(t *testing.T) {
 	if m, err = values.Load(context.Background(), tools, plan, facts); err != nil {
 		t.Fatal(err)
 	}
-	if m.Variables["NPM_AUTH_TOKEN"] != typed || m.Variables["GIT_EMAIL"] != "me@example.test" || m.Variables["GIT_SIGNING_FORMAT"] != "ssh" {
-		t.Errorf("variables %v", m.Variables)
+	if m.Values["NPM_AUTH_TOKEN"] != typed || m.Values["GIT_EMAIL"] != "me@example.test" || m.Values["GIT_SIGNING_FORMAT"] != "ssh" {
+		t.Errorf("variables %v", m.Values)
 	}
 	if runtime.GOOS != "windows" {
 		if info, _ := os.Stat(filepath.Join(tools.Repo, values.Local)); info.Mode().Perm() != 0o600 {
@@ -165,8 +165,8 @@ func TestWithoutASchemaVarlockDoesNotRun(t *testing.T) {
 	repo := t.TempDir()
 	tools := secrets.Tools{Home: t.TempDir(), Repo: repo, Getenv: func(string) string { return "" }}
 	m, err := values.Load(context.Background(), tools, fileUsing("EDITOR"), facts)
-	if err != nil || len(m.Variables) > 0 || len(m.Problems) > 0 {
-		t.Errorf("variables %v, problems %v: %v", m.Variables, m.Problems, err)
+	if err != nil || len(m.Values) > 0 || len(m.Problems) > 0 {
+		t.Errorf("variables %v, problems %v: %v", m.Values, m.Problems, err)
 	}
 }
 
@@ -248,14 +248,14 @@ func TestThePlansProfileChoosesWhichFilesVarlockLayers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := m.Variables; got["GIT_SIGNING_FORMAT"] != want || got["RIG_PROFILE"] != profile || len(m.Hidden()) > 0 {
+		if got := m.Values; got["GIT_SIGNING_FORMAT"] != want || got["RIG_PROFILE"] != profile || len(m.Hidden()) > 0 {
 			t.Errorf("profile %s: variables %v, hidden %v", profile, got, m.Hidden())
 		}
 	}
 	write(t, tools.Repo, ".env.lin.local", "GIT_SIGNING_FORMAT=none\n")
 	plan.Profile = "lin"
-	if m, err := values.Load(context.Background(), tools, plan, facts); err != nil || m.Variables["GIT_SIGNING_FORMAT"] != "none" {
-		t.Errorf("with .env.lin.local: variables %v, %v", m.Variables, err)
+	if m, err := values.Load(context.Background(), tools, plan, facts); err != nil || m.Values["GIT_SIGNING_FORMAT"] != "none" {
+		t.Errorf("with .env.lin.local: variables %v, %v", m.Values, err)
 	}
 }
 

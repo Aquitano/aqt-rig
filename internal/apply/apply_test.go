@@ -126,6 +126,36 @@ func (m *machine) setModule(module rigtest.Module) {
 	rigtest.Write(m.t, m.repo, m.config)
 }
 
+// addFiles declares files in the module common, and release takes them out again.
+func (m *machine) addFiles(files ...rigtest.File) (release func()) {
+	m.t.Helper()
+	common := m.config.Modules[0]
+	common.Files = append(slices.Clone(common.Files), files...)
+	m.setModule(common)
+	return func() {
+		m.t.Helper()
+		common := m.config.Modules[0]
+		common.Files = slices.DeleteFunc(slices.Clone(common.Files), func(f rigtest.File) bool {
+			return slices.ContainsFunc(files, func(added rigtest.File) bool { return added.Target == f.Target })
+		})
+		m.setModule(common)
+	}
+}
+
+// addLink declares the link target to source in the module common, and release takes it out again.
+func (m *machine) addLink(target, source string) (release func()) {
+	m.t.Helper()
+	common := m.config.Modules[0]
+	common.Link = append(slices.Clone(common.Link), [2]string{target, source})
+	m.setModule(common)
+	return func() {
+		m.t.Helper()
+		common := m.config.Modules[0]
+		common.Link = slices.DeleteFunc(slices.Clone(common.Link), func(link [2]string) bool { return link[0] == target })
+		m.setModule(common)
+	}
+}
+
 func (m *machine) write(path, text string) {
 	m.t.Helper()
 	file := filepath.Join(m.repo, filepath.FromSlash(path))
@@ -166,6 +196,14 @@ func (m *machine) apply(opts apply.Options) apply.Report {
 		m.t.Fatalf("apply: %v", err)
 	}
 	return report
+}
+
+// applyOther applies the profile other, which adds the module extra.
+func (m *machine) applyOther() {
+	m.t.Helper()
+	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 func (m *machine) git(args ...string) {
@@ -242,9 +280,7 @@ func TestASkillGetsTheCommandAStepInstallsOnTheSameRun(t *testing.T) {
 func TestADryRunWritesNothing(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t).withSteps()
-	if err := os.Symlink(filepath.Join(m.repo, "gone"), filepath.Join(m.home, "dead")); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, filepath.Join(m.repo, "gone"), filepath.Join(m.home, "dead"), t.Fatal)
 	before := snapshot(t, m.home, m.repo)
 	report := m.apply(apply.Options{DryRun: true})
 	if after := snapshot(t, m.home, m.repo); !reflect.DeepEqual(before, after) {
@@ -304,13 +340,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 		".config/app/settings.json": filepath.Join(m.repo, "out", "config-app-settings.json"),
 	}
 	for path, target := range paths {
-		path = filepath.Join(m.home, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(target, path); err != nil {
-			t.Fatal(err)
-		}
+		symlink(t, target, filepath.Join(m.home, filepath.FromSlash(path)), t.Fatal)
 	}
 	settingsPath := filepath.Join(m.home, ".config", "app", "settings.json")
 	store := state.Open(m.home)
@@ -325,7 +355,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	}
 
 	env := m.env("main")
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	report, err := apply.Run(context.Background(), env, apply.Options{})
 	if err != nil || len(report.Failed) > 0 {
@@ -357,9 +387,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	if m.read(".extra.conf") != "extra\n" {
 		t.Fatal("the first profile's link is missing")
 	}
@@ -375,9 +403,7 @@ func TestChangingTheProfileRemovesOnlyItsOwnLinks(t *testing.T) {
 func TestAHomeCopiedElsewhereForgetsTheRecordsOfTheOldHome(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	old := m.home
 	stateFile := filepath.Join(".local", "state", "aqt-rig", "state.json")
 	data, err := os.ReadFile(filepath.Join(old, stateFile))
@@ -418,9 +444,7 @@ func TestAMissingLinkSourceIsNamedAsWrittenWithTheNameValidateSuggests(t *testin
 	m := newMachine(t)
 	m.write("extra/nested/ab", "ab\n")
 	m.setModule(rigtest.Module{Dir: "extra", Link: rigtest.Paths{{"~/.extra.conf", "nested/xb"}}})
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	if want := "link ~/.extra.conf: extra/nested/xb does not exist; did you mean extra/nested/ab?"; !slices.Contains(m.lines, want) {
 		t.Errorf("printed:\n%s\nwant %s", strings.Join(m.lines, "\n"), want)
 	}
@@ -435,10 +459,11 @@ func TestARealFileIsNeverReplacedUnattended(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := m.env("main")
-	env.Prompter = refuse{t}
+	asked := &transcript{}
+	env.Prompter = asked
 	report, err := apply.Run(context.Background(), env, apply.Options{Unattended: true})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(asked.asked) > 0 {
+		t.Fatalf("%v, asked %q", err, asked.asked)
 	}
 	if !slices.Contains(report.Waiting, "~/.gitconfig") {
 		t.Errorf("a file waiting for a value does not wait: %v", report.Waiting)
@@ -470,7 +495,7 @@ func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 		}
 	}
 	env := m.env("main")
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
@@ -492,18 +517,6 @@ func TestAYesMovesRealFilesAndFoldersAsideAndDeletesNothing(t *testing.T) {
 	if !m.printed("~/.tool.conf: a real file was in the way, replaced with a link; it moved to ~/.tool.conf.pre-aqt-rig-2") || !m.printed("~/.claude/skills: 1 in the way moved to ~/.claude/skills.pre-aqt-rig") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
-}
-
-// confirmer answers every question with yes and keeps them.
-type confirmer struct{ asked []string }
-
-func (c *confirmer) ReadLine(context.Context, string) (string, error) { return "", io.EOF }
-
-func (c *confirmer) ReadSecret(context.Context, string) (string, error) { return "", io.EOF }
-
-func (c *confirmer) Confirm(_ context.Context, question string) (bool, error) {
-	c.asked = append(c.asked, question)
-	return true, nil
 }
 
 func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing.T) {
@@ -534,13 +547,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 		}
 	}
 	for path, target := range paths {
-		path = filepath.Join(m.home, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join(old, filepath.FromSlash(target)), path); err != nil {
-			t.Fatal(err)
-		}
+		symlink(t, filepath.Join(old, filepath.FromSlash(target)), filepath.Join(m.home, filepath.FromSlash(path)), t.Fatal)
 	}
 	if err := os.MkdirAll(filepath.Join(m.home, ".agents", "skills", "delta"), 0o755); err != nil {
 		t.Fatal(err)
@@ -557,7 +564,7 @@ func TestLinksIntoAnotherFolderAreInTheWayAndReplacedAfterOneQuestion(t *testing
 	}
 
 	env := m.env("main")
-	yes := &confirmer{}
+	yes := &transcript{}
 	env.Prompter = yes
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
@@ -590,22 +597,6 @@ func TestTheLinkCountIncludesTheLinksTheRunMade(t *testing.T) {
 	}
 }
 
-func TestAHeldBackRunKeepsTheFileLinksAndTheirRecords(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.setFile(settingsOf("draft"))
-	report := m.apply(apply.Options{Unattended: true})
-	if len(report.HeldBack) == 0 {
-		t.Fatal("the run did not hold back")
-	}
-	st, _ := state.Open(m.home).Load()
-	if m.read(".tool.conf") != "tool\n" || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
-		t.Errorf("tool.conf %q, records %v", m.read(".tool.conf"), st.Links)
-	}
-}
-
 func TestDraftTemplate(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t).withSteps()
@@ -632,28 +623,12 @@ func TestDraftTemplate(t *testing.T) {
 	if st.Apply == nil || len(st.Apply.HeldBack) == 0 {
 		t.Errorf("the hold-back is not recorded: %+v", st.Apply)
 	}
+	if m.read(".tool.conf") != "tool\n" || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
+		t.Errorf("a held run lost a link or its record: tool.conf %q, records %v", m.read(".tool.conf"), st.Links)
+	}
 	m.apply(apply.Options{})
 	if !strings.Contains(m.read(".config/app/settings.json"), `"draft"`) {
 		t.Error("a run from the terminal did not render the draft")
-	}
-}
-
-func TestDraftConfig(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.commitAll()
-	m.apply(apply.Options{})
-	m.setFile(settingsOf("updated"))
-	m.git("commit", "-q", "-am", "feat: model")
-	m.write("common/rig.ts", "export const common = module(import.meta, { install: [half written")
-	report := m.apply(apply.Options{Unattended: true})
-	if !reflect.DeepEqual(report.HeldBack, []string{"common/rig.ts"}) || !strings.Contains(m.read(".config/app/settings.json"), `"opus"`) {
-		t.Errorf("held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
-	}
-	m.git("checkout", "--", "common/rig.ts")
-	report = m.apply(apply.Options{Unattended: true})
-	if len(report.HeldBack) > 0 || !strings.Contains(m.read(".config/app/settings.json"), `"updated"`) {
-		t.Errorf("once the edit is gone: held back %v, settings %s", report.HeldBack, m.read(".config/app/settings.json"))
 	}
 }
 
@@ -792,38 +767,6 @@ func TestMissingValuesWithoutATerminalMakeOnlyThatFileWaitAndFailNothing(t *test
 	}
 }
 
-// refuse fails the test when anything asks a question.
-type refuse struct{ t *testing.T }
-
-func (r refuse) ReadLine(context.Context, string) (string, error) {
-	r.t.Error("an unattended run asked a question")
-	return "", io.EOF
-}
-
-func (r refuse) ReadSecret(ctx context.Context, p string) (string, error) { return r.ReadLine(ctx, p) }
-
-func (r refuse) Confirm(ctx context.Context, p string) (bool, error) {
-	_, err := r.ReadLine(ctx, p)
-	return true, err
-}
-
-type prompter struct{ answers []string }
-
-func (p *prompter) ReadLine(context.Context, string) (string, error) {
-	if len(p.answers) == 0 {
-		return "", io.EOF
-	}
-	answer := p.answers[0]
-	p.answers = p.answers[1:]
-	return answer, nil
-}
-
-func (p *prompter) ReadSecret(ctx context.Context, prompt string) (string, error) {
-	return p.ReadLine(ctx, prompt)
-}
-
-func (p *prompter) Confirm(context.Context, string) (bool, error) { return false, nil }
-
 func TestOverwriteNeedsAGeneratedFile(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -863,6 +806,19 @@ func TestRemindsOfOwnSkillsNotCommitted(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// symlink makes a link at path to target, and the folders above it. Where the link cannot be
+// made, it calls fail: t.Fatal, or t.Skip in a test that needs a link only where the system can
+// make one.
+func symlink(t *testing.T, target, path string, fail func(...any)) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		fail(err)
+	}
 }
 
 func snapshot(t *testing.T, roots ...string) map[string]string {
@@ -923,12 +879,7 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 				t.Fatal(err)
 			}
 			target := filepath.Join(m.home, ".config", "app", "settings.json")
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(foreign, target); err != nil {
-				t.Fatal(err)
-			}
+			symlink(t, foreign, target, t.Fatal)
 			if test.base != "" {
 				if err := state.Open(m.home).SaveRecords(settingsRecords(t, test.base)); err != nil {
 					t.Fatal(err)
@@ -940,7 +891,7 @@ func TestALinkIntoAnotherCheckoutKeepsTheAppsKeys(t *testing.T) {
 				t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
 			}
 			env := m.env("main")
-			env.Prompter = &confirmer{}
+			env.Prompter = &transcript{}
 			if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 				t.Fatal(err)
 			}
@@ -971,13 +922,12 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(m.home, ".gitconfig")
-	if err := os.Symlink(foreign, target); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, foreign, target, t.Fatal)
 	yes := m.env("main")
-	yes.Prompter = &confirmer{}
+	yes.Prompter = &transcript{}
 	unattended := m.env("main")
-	unattended.Prompter = refuse{t}
+	asked := &transcript{}
+	unattended.Prompter = asked
 	for _, run := range []struct {
 		name string
 		env  apply.Env
@@ -1002,6 +952,9 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 			t.Errorf("%s: the link was replaced", run.name)
 		}
 	}
+	if len(asked.asked) > 0 {
+		t.Errorf("the unattended run asked %q", asked.asked)
+	}
 	s, err := status.Collect(context.Background(), status.Env{Home: m.home, Repo: m.repo, OS: m.os, Profile: "main", Getenv: unattended.Getenv, Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
@@ -1010,18 +963,6 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 		return d.Name == "~/.gitconfig" && d.Difference == status.Obstructed
 	}) {
 		t.Errorf("status files %+v", s.Files)
-	}
-}
-
-func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheTypeScript(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.commitAll()
-
-	m.write("common/rig.ts", "// an edit in progress\n")
-	report := m.apply(apply.Options{Unattended: true})
-	if !reflect.DeepEqual(report.HeldBack, []string{"common/rig.ts"}) || m.read(".tool.conf") != "" {
-		t.Errorf("uncommitted edit: held back %v, link %q", report.HeldBack, m.read(".tool.conf"))
 	}
 }
 
@@ -1062,9 +1003,7 @@ func TestAnUnattendedRunHoldsBackOnAnInputThatIsALink(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.write("schema", "# @defaultRequired=false\n")
-	if err := os.Symlink("schema", filepath.Join(m.repo, ".env.schema")); err != nil {
-		t.Skip(err)
-	}
+	symlink(t, "schema", filepath.Join(m.repo, ".env.schema"), t.Skip)
 	m.commitAll()
 	report := m.apply(apply.Options{Unattended: true})
 	if !reflect.DeepEqual(report.HeldBack, []string{".env.schema"}) || !m.printed(".env.schema is not a regular file") || m.read(".tool.conf") != "" {
@@ -1424,9 +1363,7 @@ func TestTheStatusOfACheckoutLeavesOutTheChangesOfAnApplyOfAnotherEvenThroughAnA
 	other.config.Modules = []rigtest.Module{{Dir: "common", Install: []rigtest.Step{{Name: "elsewhere", Check: "false", Run: "true"}}}}
 	rigtest.Write(t, other.repo, other.config)
 	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(other.repo, alias); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, other.repo, alias, t.Fatal)
 	env := other.env("main")
 	env.Repo = alias
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
@@ -1438,9 +1375,7 @@ func TestTheStatusOfACheckoutLeavesOutTheChangesOfAnApplyOfAnotherEvenThroughAnA
 	if err := os.Remove(alias); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(m.repo, alias); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, m.repo, alias, t.Fatal)
 	for _, repo := range []string{m.repo, alias} {
 		if got := m.appliedIn(repo); !reflect.DeepEqual(got.Changes, state.Changes{}) {
 			t.Errorf("the status of %s shows what an apply of %s changed: %v", repo, other.repo, m.describe(got.Changes))
@@ -1453,9 +1388,7 @@ func TestChangesSavedUnderAPathThatDoesNotResolveAreNeverShown(t *testing.T) {
 	m := newMachine(t)
 	m.apply(apply.Options{})
 	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), alias); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, filepath.Join(t.TempDir(), "gone"), alias, t.Fatal)
 	if err := state.Open(m.home).Update(func(st *state.State) { st.Apply.Repo = alias }); err != nil {
 		t.Fatal(err)
 	}
@@ -1509,9 +1442,7 @@ func TestApplyReportsUnlinkedSkillsPerDroppedAgent(t *testing.T) {
 func TestALaterApplyRecordsWhatItRemovedMergedAndRanInVain(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	if _, err := apply.Run(context.Background(), m.env("other"), apply.Options{}); err != nil {
-		t.Fatal(err)
-	}
+	m.applyOther()
 	if err := os.WriteFile(filepath.Join(m.home, ".config", "app", "settings.json"), []byte(`{"model": "opus", "theme": "light"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}

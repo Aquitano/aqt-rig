@@ -69,7 +69,7 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		"config: ts\n":                     "config: is not read any more, since every repo writes its config in rig.ts; remove this key",
 		"profiles: {lin: {os: linux}}\n":   "profiles: belongs in rig.ts now: write it in rig({ profiles })",
 		"default: {linux: lin}\n":          "default: belongs in rig.ts now: write it in rig({ default })",
-		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: declare each with module() in a file rig.ts imports",
+		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: call each module from a profile in rig({ profiles })",
 		"skills: {agents: {claude: {}}}\n": "skills: agents: belongs in rig.ts now: call m.skills(dir, { only, exclude, requires }) in each profile that links them; rig.yaml holds only skills.source",
 		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
 		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",

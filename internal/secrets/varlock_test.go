@@ -2,12 +2,14 @@ package secrets_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -76,5 +78,45 @@ func TestVarlockWritesNoTelemetryIdIntoTheHomeFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".config", "varlock", "config.json")); err == nil {
 		t.Error("a run of varlock wrote its telemetry id into the home folder")
+	}
+}
+
+// aqt-rig asks the varlock it found for its version once, and looks again after finding none,
+// since a step may install one during the run.
+func TestACommandAsksTheVarlockItFoundForItsVersionOnce(t *testing.T) {
+	repo, bin := t.TempDir(), t.TempDir()
+	probes, out := filepath.Join(bin, "probes"), filepath.Join(bin, "out.json")
+	program := filepath.Join(bin, "varlock")
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo probe >> '" + probes + "'; echo 1.25.0; exit 0; fi\n/bin/cat '" + out + "'\n"
+	if runtime.GOOS == "windows" {
+		program += ".cmd"
+		script = "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo probe>>\"" + probes + "\"\r\n  echo 1.25.0\r\n  exit /b 0\r\n)\r\ntype \"" + out + "\"\r\n"
+	}
+	for file, text := range map[string]string{filepath.Join(repo, secrets.Schema): "EDITOR=vi\n", out: `{"config": {"EDITOR": {"value": "vi"}}}`} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools := secrets.Tools{
+		Home: t.TempDir(), Repo: repo,
+		Getenv:  func(name string) string { return map[string]string{"PATH": bin}[name] },
+		Environ: os.Environ(),
+	}
+	if tools.HasVarlock(context.Background()) {
+		t.Skip("a varlock outside the test's folder answers --version")
+	}
+	if values, err := tools.Values(context.Background(), nil); err != nil || !errors.Is(values.Unread, command.ErrNotFound) {
+		t.Fatalf("Values without a varlock: %+v, %v", values, err)
+	}
+	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if values, err := tools.Values(context.Background(), nil); err != nil || values.Items["EDITOR"].Value != "vi" {
+			t.Fatalf("Values: %+v, %v", values, err)
+		}
+	}
+	if asked, err := os.ReadFile(probes); err != nil || strings.Count(string(asked), "probe") != 1 {
+		t.Errorf("varlock was asked for its version %d times, want once (%v)", strings.Count(string(asked), "probe"), err)
 	}
 }

@@ -126,7 +126,7 @@ func (d *decided) leaves(hidden []string) []Leaf {
 		if want, ok := x.Want.Declared(); ok {
 			l.Want = want
 			if d.tree != nil {
-				l.Holds = doc.Lookup(d.format, d.tree, m.path)
+				l.Holds = doc.Lookup(d.tree, m.path)
 			}
 			l.Hidden = l.Hidden || d.fromSecret(m.path) || holdsAny(hidden, append(texts(l.Want), texts(l.Holds)...)...)
 		}

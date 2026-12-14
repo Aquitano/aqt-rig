@@ -66,7 +66,7 @@ func (g *globals) runExtensions(ctx context.Context, sys *System, events []repor
 
 // installAndRun installs the extensions of the commit repo is on, when they are not installed
 // yet, and runs what is installed with the status as status collects it, so they run whatever
-// state the config and the working tree are in.
+// state the config and the working tree are in. With none installed it collects no status.
 func (g *globals) installAndRun(ctx context.Context, sys *System, store state.Store, repo string, remembered config.Machine, events []report.Event, say apply.Printer) {
 	failed := func(err error) { say(apply.Fail, "extension", err.Error()) }
 	st, err := store.Load()
@@ -83,6 +83,13 @@ func (g *globals) installAndRun(ctx context.Context, sys *System, store state.St
 		if err := extensions.Install(ctx, store, repo); err != nil {
 			failed(err)
 		}
+	}
+	switch st, err = store.Load(); {
+	case err != nil:
+		failed(err)
+		return
+	case st.Extensions == nil:
+		return
 	}
 	env, err := statusEnv(ctx, sys, repo, remembered)
 	if err != nil {

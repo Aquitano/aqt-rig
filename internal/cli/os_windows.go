@@ -3,10 +3,21 @@ package cli
 import (
 	"errors"
 	"os"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+var getConsoleWindow = syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleWindow")
+
+// hasConsoleWindow says whether the console has a window, which a person could type into. The
+// console `conhost.exe --headless` gives a scheduled task has none, although its handles look
+// like a terminal.
+func hasConsoleWindow() bool {
+	window, _, _ := getConsoleWindow.Call()
+	return window != 0
+}
 
 // rename moves from to to and never replaces what is at to, even when it appeared after new
 // looked. It retries for about a second while a virus scanner or indexer holds a file new just

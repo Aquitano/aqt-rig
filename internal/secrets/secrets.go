@@ -12,14 +12,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
 // serviceTokens are the names a 1Password service-account token goes by: 1Password's own and the
-// one Varlock's docs use. Such a token never reaches rig.ts or a --version probe, even when the
-// schema does not mark it @internal.
+// one Varlock's docs use. Such a token never reaches rig.ts or a --version probe of this package,
+// even when the schema does not mark it @internal.
 var serviceTokens = []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"}
 
 func isServiceToken(name string) bool {
@@ -71,6 +72,16 @@ type Tools struct {
 	hide []string
 }
 
+type lookup struct{ repo, name, path string }
+
+// found keeps the program a lookup found for the rest of the process, so a command asks it for its
+// version once. A lookup that found none is not kept, since a step may install the program during
+// the run.
+var found struct {
+	sync.Mutex
+	programs map[lookup]string
+}
+
 // toolPath ends with aqt-rig's own copy of Varlock.
 func (t Tools) toolPath() string {
 	dirs := append([]string{t.Getenv("PATH")}, command.ToolDirs(t.Home, t.Getenv)...)
@@ -83,6 +94,26 @@ func (t Tools) toolPath() string {
 // else aqt-rig's own copy. With neither, the first that failed is still returned, since what it
 // prints says why.
 func (t Tools) find(ctx context.Context, name, path string) (string, bool) {
+	key := lookup{t.Repo, name, path}
+	found.Lock()
+	program, ok := found.programs[key]
+	found.Unlock()
+	if _, err := os.Stat(program); ok && err == nil {
+		return program, true
+	}
+	program, ok = t.search(ctx, name, path)
+	if ok {
+		found.Lock()
+		if found.programs == nil {
+			found.programs = map[lookup]string{}
+		}
+		found.programs[key] = program
+		found.Unlock()
+	}
+	return program, ok
+}
+
+func (t Tools) search(ctx context.Context, name, path string) (string, bool) {
 	var failed string
 	for _, dir := range filepath.SplitList(path) {
 		tool, ok := command.Find(name, dir, t.Getenv)

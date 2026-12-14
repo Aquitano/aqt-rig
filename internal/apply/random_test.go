@@ -601,12 +601,6 @@ func (z *fz) contents(path string) string {
 	return all.String()
 }
 
-type yesPrompter struct{}
-
-func (yesPrompter) ReadLine(context.Context, string) (string, error)   { return "", io.EOF }
-func (yesPrompter) ReadSecret(context.Context, string) (string, error) { return "", io.EOF }
-func (yesPrompter) Confirm(context.Context, string) (bool, error)      { return true, nil }
-
 func (z *fz) apply(yes bool) string {
 	z.lines = nil
 	env := apply.Env{
@@ -619,7 +613,7 @@ func (z *fz) apply(yes bool) string {
 		Now:   func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
 	}
 	if yes {
-		env.Prompter = yesPrompter{}
+		env.Prompter = &transcript{}
 	}
 	before := z.snapshot(true)
 	present := z.presentDeclared()

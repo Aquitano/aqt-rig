@@ -32,13 +32,18 @@ func TestThePlanIsWhatTheBuildGives(t *testing.T) {
 			},
 			Default: map[config.OS]string{config.Linux: "main", config.Mac: "mac"},
 			Modules: []rigtest.Module{
-				{Dir: "base", Files: []rigtest.File{
+				{Dir: "base", Link: rigtest.Paths{{"~/.l", "l"}}, LinkSync: true, LinkWhen: &rigtest.Cond{On: rigtest.Fact("user"), Is: "tester"}, Files: []rigtest.File{
 					{Target: "~/.npmrc", Text: []any{"registry=", rigtest.Env("REGISTRY").Or("https://registry.example.test"), "\n//x/:_authToken=", rigtest.Env("TOKEN")}},
 					{Target: "~/.config/app.json", JSON: map[string]any{"n": 600000, "on": true, "none": nil, "home": rigtest.Fact("home"), "list": []any{"a", rigtest.Env("FLAG")}}, When: &rigtest.Cond{Env: "MODE", Is: "work"}},
+					{Target: "~/.tool.toml", Format: "toml", JSON: map[string]any{"name": rigtest.Env("NAME"), "port": 8080}, When: &rigtest.Cond{On: rigtest.Env("SIDE").Or("left"), Is: "right"}},
 					{Target: "~/.plain", Text: []any{"just text\n"}},
 					{Target: "~/.one", Text: []any{rigtest.Env("ONE")}},
 				}},
-				{Dir: "work", Install: []rigtest.Step{{Name: "broken", Check: "false", Run: "exit 1", When: &rigtest.Cond{Env: "ON", Is: true}}, {Name: "tool", Run: "touch tool", Undo: "rm tool"}}},
+				{Dir: "work", Install: []rigtest.Step{
+					{Name: "broken", Check: "false", Run: "exit 1", When: &rigtest.Cond{Env: "ON", Is: true}},
+					{Name: "tool", Run: "touch tool", Undo: "rm tool"},
+					{Name: "build", Run: "make", Unchanged: "work/src", Env: map[string]any{"MODE": "fast", "TOKEN": rigtest.Env("TOKEN").Or("none")}},
+				}},
 			},
 		},
 		"modules that use others, nested and unused": {

@@ -180,9 +180,7 @@ func hooksDir(ctx context.Context, repo string) (dir string, inside bool, err er
 	if err != nil {
 		return "", false, err
 	}
-	rel, err := filepath.Rel(links.Canonical(gitDir), links.Canonical(dir))
-	inside = err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	return dir, inside, nil
+	return dir, links.Within(links.Canonical(dir), links.Canonical(gitDir)), nil
 }
 
 // zero is the object name git gives a ref that does not exist on one side of a push, in either
@@ -238,11 +236,15 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if err := notAFile("rig.yaml"); err != nil {
 		return err
 	}
-	top, err := r.ReadFilesAt(ctx, local, []string{"rig.yaml"})
+	rig := slices.IndexFunc(entries, func(e git.TreeEntry) bool { return e.Path == "rig.yaml" })
+	if rig < 0 {
+		return nil
+	}
+	read, err := r.ReadObjects(ctx, []string{entries[rig].Object})
 	if err != nil {
 		return err
 	}
-	data, ok := top["rig.yaml"]
+	data, ok := read[entries[rig].Object]
 	if !ok {
 		return nil
 	}

@@ -43,13 +43,12 @@ type Report struct {
 	Problems       []Problem
 	Unchecked      string
 	TypesUnchecked string
-	// untyped says the value types fell back to text, which tsc would hold against valid values.
-	untyped bool
 }
 
-// Run checks the repo tools names. Its error is a file it could not read for a reason that is
-// not the config's.
-func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
+// Run checks the repo tools names, then its types. untyped is why .rig/aqt-rig.ts types every
+// value as text, or nil. Its error is a file it could not read for a reason that is not the
+// config's.
+func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error) {
 	plans, list := config.Check(tools.Repo)
 	var report Report
 	declared, err := report.checkValues(ctx, tools, plans)
@@ -60,18 +59,30 @@ func Run(ctx context.Context, tools secrets.Tools) (Report, error) {
 		list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 		list = append(list, exposed(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 	}
-	rig, _ := config.LoadRig(tools.Repo)
+	rig, rigErr := config.LoadRig(tools.Repo)
 	list = append(list, rigts.CheckModules(tools.Repo, rig.Pin).InRepo(tools.Repo)...)
+	extensions, err := rigts.CheckExtensions(tools.Repo)
+	if err != nil {
+		return Report{}, err
+	}
+	list = append(list, extensions.InRepo(tools.Repo)...)
 	report.add(list)
 	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
 		return Report{}, err
+	}
+	report.noteUntyped(untyped)
+	// Without a rig.yaml that loads, nothing wrote the helper tsc reads.
+	if rigErr == nil {
+		report.checkTypes(ctx, tools, untyped)
 	}
 	return report, nil
 }
 
 // checkIgnored adds each file at or under an input of a plan that is on disk, not in HEAD, and
 // ignored by git, with the rule that ignores it. An unattended run holds back while such a file
-// is there, and no commit takes it to another machine.
+// is there, and no commit takes it to another machine. It adds each file of this machine's values,
+// .env.local and any profile's .env.<profile>.local, that git does not ignore, as
+// values.FindUnguarded finds them, with one git for every profile.
 func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string]config.Plan) error {
 	if !git.InWorkTree(ctx, repo) {
 		return nil
@@ -96,19 +107,19 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		message := fmt.Sprintf("ignored by %s and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed", d.IgnoredBy)
 		list = append(list, &config.Error{Path: d.File, Message: message})
 	}
-	profiles := slices.Sorted(maps.Keys(plans))
-	if len(profiles) == 0 {
-		// The profile "" checks .env.local alone, which needs no profile.
-		profiles = []string{""}
+	files := []string{values.Local}
+	for _, profile := range slices.Sorted(maps.Keys(plans)) {
+		if profile != "" {
+			_, local := secrets.ProfileFiles(profile)
+			files = append(files, local)
+		}
 	}
-	for _, profile := range profiles {
-		unguarded, err := values.FindUnguarded(ctx, repo, profile)
-		if err != nil {
-			return err
-		}
-		for _, u := range unguarded {
-			list = append(list, &config.Error{Path: u.File, Message: u.Problem()})
-		}
+	unguarded, err := git.Repo{Dir: repo}.Unignored(ctx, files)
+	if err != nil {
+		return fmt.Errorf("ask git which values files it ignores: %w", err)
+	}
+	for _, u := range unguarded {
+		list = append(list, &config.Error{Path: u.Path, Message: values.Unguarded{File: u.Path, Tracked: u.Tracked}.Problem()})
 	}
 	r.add(list)
 	return nil
@@ -213,13 +224,12 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	return true
 }
 
-// Untyped notes that .rig/aqt-rig.ts types every value as public text, and why, after anything
+// noteUntyped notes that .rig/aqt-rig.ts types every value as public text, and why, after anything
 // else that went unchecked.
-func (r *Report) Untyped(why error) {
+func (r *Report) noteUntyped(why error) {
 	if why == nil {
 		return
 	}
-	r.untyped = true
 	note := "the value types in .rig/aqt-rig.ts fell back to text"
 	switch {
 	case r.Unchecked == "":

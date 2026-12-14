@@ -56,7 +56,7 @@ func TestAYesLeavesASkillFolderAStepPutInPlaceOfTheOneItNamed(t *testing.T) {
 		Name: "swap", Run: `rm -rf "$HOME/.agents/skills/alpha" && mkdir "$HOME/.agents/skills/alpha" && echo mine > "$HOME/.agents/skills/alpha/SKILL.md"`,
 	}}})
 	env := m.env("main")
-	p := &confirmer{}
+	p := &transcript{}
 	env.Prompter = p
 	if _, err := apply.Run(context.Background(), env, apply.Options{}); err != nil {
 		t.Fatal(err)
