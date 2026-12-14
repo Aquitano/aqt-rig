@@ -11,7 +11,7 @@ export function worker(m: Machine) {
 }
 ```
 
-Import `worker` in `rig.ts` and call `worker(m)` only in the profiles you want to monitor. Run `aqt-rig validate` and `aqt-rig apply --dry-run`. Commit `lib/argus/`, `lib/modules.json` and your profile changes. Follow [enrollment](../README.md#with-rig) on each participating machine. If Rig already reports to this Hub, use `aqt-rig apply`. Check the first heartbeat in Machines.
+Import `worker` in `rig.ts` and call `worker(m)` only in the profiles you want to monitor. In that repo, run `aqt-rig --repo . validate` and `aqt-rig --repo . apply --dry-run`. Commit `lib/argus/`, `lib/modules.json` and your profile changes. Follow [enrollment](../README.md#with-rig) on each participating machine. If Rig already reports to this Hub, use `aqt-rig apply`. Check the first heartbeat in Machines.
 
 The worker starts with telemetry only. [The example](modules/argus.ts) adds the config repo, agent file hashes and local job definitions. Review the [permissions of a job](../README.md#submit-work-from-an-agent) before enabling any. The Hub can propose a PR for `modules/argus.ts`. Keep `lib/argus/` unchanged so `aqt-rig module update argus` can refresh it.
 
