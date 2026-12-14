@@ -128,7 +128,7 @@ func execute(parent context.Context, cfg settings, job *assignment, out *output)
 	ctx, cancel := context.WithTimeout(parent, time.Duration(r.seconds())*time.Second)
 	defer cancel()
 	exit := -1
-	err := inWorktree(ctx, p, job, func(dir string) error {
+	err := inCheckout(ctx, p, job, func(dir string) error {
 		fmt.Fprintf(out, "%s · %s · %.10s\n", job.Project, job.Task, job.Commit)
 		cmd := exec.CommandContext(ctx, r.Command[0], r.Command[1:]...)
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, jobEnv(), out, out

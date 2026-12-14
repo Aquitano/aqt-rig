@@ -20,7 +20,7 @@ The reply is `{ "cancel": [], "reserved": false, "queued": false }`. Cancel the 
 
 ## Jobs
 
-The [job schemas](src/contract/jobs.ts) define submissions, assignments and outcomes. Only a trusted submitter or operator can queue a job. A named command can execute code in the submitted revision or patch. A temporary Git worktree protects local edits but grants the command the worker account's privileges.
+The [job schemas](src/contract/jobs.ts) define submissions, assignments and outcomes. Only a trusted submitter or operator can queue a job. A named command can execute code in the submitted revision or patch. A temporary clone that borrows the repository's objects protects local edits and keeps the Git config and refs the job writes out of the repository, but grants the command the worker account's privileges.
 
 1. With an available slot and a heartbeat reply that does not say `"queued": false`, post `{ "requestId": "<uuid>" }` to `/api/worker/claim`. The reply is null or an assignment with `id`, `project`, `task`, `commit` and a base64 `patch` of at most 4 MiB decoded. Resolve the names against the local config. A lost reply must be retried with the same request ID. Retain the assignment for replay until a heartbeat names the job or output arrives. Generate a fresh request ID after a reply, including a null reply.
 2. Post `{ "sequence": 1, "log": "...", "publishing": false }` to `/api/worker/<id>/output`. Sequence numbers start at one. Use the same sequence and content on retry. The Hub appends each part once and replies with `{ "cancel": false }` or `{ "cancel": true }`. Each part holds at most 65,536 UTF-16 code units. Set `publishing` for final output.

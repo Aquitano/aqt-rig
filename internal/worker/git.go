@@ -34,7 +34,7 @@ func git(ctx context.Context, repo string, args ...string) (string, error) {
 	cmd.Dir = repo
 	cmd.Env = command.WithEnv(os.Environ(), map[string]string{"GIT_TERMINAL_PROMPT": "0"})
 	var out bytes.Buffer
-	if len(args) >= 2 && (args[0] == "rev-parse" || args[0] == "worktree" && args[1] == "list") {
+	if len(args) > 0 && args[0] == "rev-parse" {
 		cmd.Stdout = &out
 	}
 	var stderr gitDiagnostic
@@ -45,7 +45,9 @@ func git(ctx context.Context, repo string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func inWorktree(ctx context.Context, p project, job *assignment, run func(string) error) (err error) {
+// inCheckout runs run in a clone that borrows the project's objects, so the config, refs, index and
+// hooks the job writes stay in the job folder.
+func inCheckout(ctx context.Context, p project, job *assignment, run func(string) error) (err error) {
 	if _, err := git(ctx, p.Repo, "cat-file", "-e", job.Commit+"^{commit}"); err != nil {
 		if !p.Fetch {
 			return fmt.Errorf("commit %s unavailable and fetch disabled: %w", job.Commit, err)
@@ -63,22 +65,15 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 	if err != nil {
 		return err
 	}
-	work, hooks := filepath.Join(root, "work"), filepath.Join(root, "hooks")
-	if err := os.Mkdir(hooks, 0o700); err != nil {
+	work, empty := filepath.Join(root, "work"), filepath.Join(root, "empty")
+	if err := os.Mkdir(empty, 0o700); err != nil {
 		return err
 	}
-	added := false
-	defer func() {
-		err = errors.Join(err, removeWorktree(context.WithoutCancel(ctx), p.Repo, work, added))
-	}()
-	noHooks := "core.hooksPath=" + filepath.ToSlash(hooks)
-	// Git killed while it registers a worktree can leave an entry that fails every later
-	// worktree command in the repo, so a cancel interrupts only the checkout.
-	if _, err := git(context.WithoutCancel(ctx), p.Repo, "-c", noHooks, "worktree", "add", "--detach", "--no-checkout", work, job.Commit); err != nil {
-		return fmt.Errorf("add worktree: %w", err)
+	noHooks := "core.hooksPath=" + filepath.ToSlash(empty)
+	if _, err := git(ctx, root, "-c", noHooks, "clone", "--quiet", "--shared", "--no-checkout", "--template="+filepath.ToSlash(empty), p.Repo, work); err != nil {
+		return fmt.Errorf("clone the repository: %w", err)
 	}
-	added = true
-	if _, err := git(ctx, work, "-c", noHooks, "reset", "--hard", "--quiet", "--no-recurse-submodules"); err != nil {
+	if _, err := git(ctx, work, "-c", noHooks, "checkout", "--quiet", "--force", "--detach", "--no-recurse-submodules", job.Commit); err != nil {
 		return fmt.Errorf("check out commit: %w", err)
 	}
 	if len(job.Patch) > 0 {
@@ -87,17 +82,9 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 			return fmt.Errorf("save patch: %w", err)
 		}
 		job.Patch = nil
-		if _, err := git(ctx, work, "apply", "--binary", "--whitespace=nowarn", patch); err != nil {
+		if _, err := git(ctx, work, "-c", noHooks, "apply", "--binary", "--whitespace=nowarn", patch); err != nil {
 			return fmt.Errorf("apply patch: %w", err)
 		}
 	}
 	return run(work)
-}
-
-func removeWorktree(ctx context.Context, repo, path string, added bool) error {
-	if err := os.RemoveAll(path); err != nil || !added {
-		return err
-	}
-	_, err := git(ctx, repo, "worktree", "remove", "--force", "--force", path)
-	return err
 }

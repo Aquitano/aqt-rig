@@ -67,7 +67,7 @@ await test("the native worker reloads its offers and runs a patch in a disposabl
     assert.match(result.log, /sent as a patch/);
     assert.equal(await readFile(source, "utf8"), "local edits\n");
     assert.equal(git("worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1);
-    assert.ok(!existsSync(hooked), "the job's worktree ran the post-checkout hook");
+    assert.ok(!existsSync(hooked), "the job's clone ran the post-checkout hook");
     assert.equal(git("config", "core.hooksPath").trim(), hooks);
     git("checkout", "-q", "-b", "other");
     assert.ok(existsSync(hooked), "an ordinary checkout did not run the post-checkout hook");

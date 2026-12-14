@@ -421,7 +421,7 @@ func TestAJobWhoseLastOutputIsLostStillFinishes(t *testing.T) {
 	}
 }
 
-func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T) {
+func TestAJobCancelledWhileItsCheckoutIsPreparedLeavesNothingBehind(t *testing.T) {
 	repo, head := gitRepo(t, 2000)
 	scratch := t.TempDir()
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
@@ -440,7 +440,7 @@ func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T
 		}
 		select {
 		case got := <-result:
-			t.Fatalf("job ended before its worktree appeared: %+v", got)
+			t.Fatalf("job ended before its checkout appeared: %+v", got)
 		case <-time.After(time.Millisecond):
 		}
 	}
@@ -451,8 +451,49 @@ func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T
 	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
 		t.Fatalf("scratch folder left behind: %v %v", entries, err)
 	}
-	if list, err := git(t.Context(), repo, "worktree", "list", "--porcelain", "-z"); err != nil || strings.Count(list, "worktree ") != 1 {
-		t.Fatalf("worktrees after the cancelled job: %q %v", list, err)
+}
+
+func runJob(t *testing.T, repo, commit string, command ...string) (completion, string) {
+	t.Helper()
+	cfg := settings{Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: command}}}}}
+	out := &output{}
+	result := execute(t.Context(), cfg, &assignment{Project: "demo", Task: "test", Commit: commit}, out)
+	return result, out.take(true)
+}
+
+func TestTheConfigAndRefsAJobWritesStayOutOfTheRepository(t *testing.T) {
+	repo, head := gitRepo(t, 1)
+	for _, command := range [][]string{{"git", "config", "core.fsmonitor", "planted"}, {"git", "update-ref", "refs/tags/planted", "HEAD"}} {
+		if result, log := runJob(t, repo, head, command...); result.State != succeeded {
+			t.Fatalf("%v: %+v\n%s", command, result, log)
+		}
+	}
+	if _, err := git(t.Context(), repo, "config", "--local", "--get", "core.fsmonitor"); err == nil {
+		t.Error("the job's config reached the repository")
+	}
+	if _, err := git(t.Context(), repo, "rev-parse", "--verify", "--quiet", "refs/tags/planted"); err == nil {
+		t.Error("the job's tag reached the repository")
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git", "worktrees")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the job registered a worktree: %v", err)
+	}
+}
+
+func TestAJobChecksOutACommitThatNoRefOfTheRepositoryNames(t *testing.T) {
+	repo, _ := gitRepo(t, 1)
+	if _, err := git(t.Context(), repo, "-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "loose"); err != nil {
+		t.Fatal(err)
+	}
+	loose, err := git(t.Context(), repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(t.Context(), repo, "reset", "-q", "--soft", "HEAD~1"); err != nil {
+		t.Fatal(err)
+	}
+	result, log := runJob(t, repo, loose, "git", "rev-parse", "HEAD")
+	if result.State != succeeded || !strings.Contains(log, loose) {
+		t.Fatalf("%+v\n%s", result, log)
 	}
 }
 
