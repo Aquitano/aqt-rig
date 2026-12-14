@@ -197,3 +197,16 @@ func Test_s70_marker_makes_no_skill(t *testing.T) {
 		t.Error("mac took in the marker")
 	}
 }
+
+func Test_s71_skill_renamed_in_case(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = k.signers
+	renamed := skills + "/Own-A/SKILL.md"
+	w.pc.git("mv", skills+"/own-a", skills+"/Own-A")
+	w.pc.commitAll("refactor: rename own-a in case")
+	w.pc.git("push", "-q", "origin", "main")
+	if result := w.mac.sync(); result.State != state.SyncOK || !strings.Contains(w.mac.git("ls-files"), renamed) {
+		t.Errorf("an unsigned rename of a skill that changes only case: %s %s", result.State, reason(result))
+	}
+}

@@ -87,11 +87,35 @@ func (r *run) trustedScope(head, upstream string, newest []string) (config.Scope
 		return config.Scope{}, err
 	}
 	for _, folder := range added {
-		if _, err := os.Lstat(filepath.Join(r.repo.Dir, filepath.FromSlash(folder))); errors.Is(err, fs.ErrNotExist) && !slices.Contains(existing, folder) {
+		if slices.Contains(existing, folder) {
+			continue
+		}
+		info, err := os.Lstat(r.localPath(folder))
+		if errors.Is(err, fs.ErrNotExist) || err == nil && r.isTrustedSkill(scope, existing, info) {
 			scope.AddSkills([]string{folder})
 		}
 	}
 	return scope, nil
+}
+
+// isTrustedSkill says whether info, a folder the working tree holds under another spelling, is
+// the very directory of a skill folder a trusted revision holds. On a file system that ignores
+// case, a skill renamed only in case is found under its old name.
+func (r *run) isTrustedSkill(scope config.Scope, existing []string, info fs.FileInfo) bool {
+	if !info.IsDir() {
+		return false
+	}
+	return slices.ContainsFunc(existing, func(folder string) bool {
+		if !scope.Skills[folder] {
+			return false
+		}
+		old, err := os.Lstat(r.localPath(folder))
+		return err == nil && old.IsDir() && os.SameFile(info, old)
+	})
+}
+
+func (r *run) localPath(folder string) string {
+	return filepath.Join(r.repo.Dir, filepath.FromSlash(folder))
 }
 
 // canVerify fails closed: without a readable signers file, a git that checks SSH signatures and
