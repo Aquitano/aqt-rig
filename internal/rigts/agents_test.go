@@ -26,7 +26,7 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
   agents(m, `+options+`);
 }) } });
 `)
-	if _, err := rigts.Add(t.Context(), root, "agents", "dev", true); err != nil {
+	if _, err := rigts.Add(t.Context(), root, "agents", "dev"); err != nil {
 		t.Fatal(err)
 	}
 	built, err := rigts.Runtime{Home: t.TempDir()}.Evaluate(t.Context(), root)

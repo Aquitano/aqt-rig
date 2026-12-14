@@ -361,8 +361,8 @@ func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 	return found, rememberedFor(remembered, found.Path, sys.Home), nil
 }
 
-// chosenRepo is the repo a command that changes the machine works on, with machine.yaml as
-// rememberedFor reads it for that repo. It refuses a repo the user did not choose.
+// chosenRepo is the repo a command that changes the machine, or rewrites the repo's files beyond
+// the ones it names, works on, with machine.yaml as rememberedFor reads it for that repo. It refuses a repo the user did not choose.
 func (g *globals) chosenRepo(sys *System, command string) (string, config.Machine, error) {
 	found, remembered, err := g.foundRepo(sys)
 	if err != nil {
@@ -375,11 +375,15 @@ func (g *globals) chosenRepo(sys *System, command string) (string, config.Machin
 }
 
 func refuseNotChosen(command string, found config.Repo, remembered config.Machine, home string) error {
+	what := command + " changes this machine only from a repo you chose"
 	fix := "pass --repo " + found.Path + ", or run aqt-rig init --repo " + found.Path + " to make machine.yaml remember it"
-	if command == "init" {
+	switch command {
+	case "init":
 		fix = "pass --repo " + found.Path + " to set this machine up from it instead"
+	case "module add":
+		what = "module add rewrites imports only in a repo you chose"
 	}
-	return fail(ExitAttention, fmt.Errorf("%s changes this machine only from a repo you chose, and found %s\n%s", command, notChosen(found, remembered, home), fix))
+	return fail(ExitAttention, fmt.Errorf("%s, and found %s\n%s", what, notChosen(found, remembered, home), fix))
 }
 
 // foundRepo is the repo config.FindRepo picks, and machine.yaml as it is.

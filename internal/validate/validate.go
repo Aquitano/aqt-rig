@@ -1,5 +1,5 @@
 // Package validate reads the whole config repo and reports every problem it finds. Of other
-// programs it starts only tsc, and Varlock and git in a repo the user chose.
+// programs it starts only Varlock, git and tsc, and those only in a repo the user chose.
 package validate
 
 import (
@@ -38,27 +38,29 @@ func (p Problem) String() string {
 }
 
 // Report is every problem, sorted by file and line, and what went unchecked and why: the values,
-// the types, and the files git ignores.
+// and the types.
 type Report struct {
-	Problems         []Problem
-	Unchecked        string
-	TypesUnchecked   string
-	IgnoresUnchecked string
+	Problems       []Problem
+	Unchecked      string
+	TypesUnchecked string
 }
 
 // Run checks the repo tools names, then its types. untyped is why .rig/aqt-rig.ts types every
 // value as text, or nil. Its error is a file it could not read for a reason that is not the
-// config's.
+// config's. In a repo the user did not choose it checks only what needs no program: neither
+// Varlock, git nor tsc runs, since the repo's config can make each start other programs.
 func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error) {
 	plans, list := config.Check(tools.Repo)
 	var report Report
-	declared, err := report.checkValues(ctx, tools, plans)
-	if err != nil {
-		return Report{}, err
-	}
-	if declared != nil {
-		list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
-		list = append(list, exposed(tools.Repo, plans, declared).InRepo(tools.Repo)...)
+	if !tools.NotChosen {
+		declared, err := report.checkValues(ctx, tools, plans)
+		if err != nil {
+			return Report{}, err
+		}
+		if declared != nil {
+			list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
+			list = append(list, exposed(tools.Repo, plans, declared).InRepo(tools.Repo)...)
+		}
 	}
 	rig, rigErr := config.LoadRig(tools.Repo)
 	list = append(list, rigts.CheckModules(tools.Repo, rig.Pin).InRepo(tools.Repo)...)
@@ -68,13 +70,11 @@ func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error
 	}
 	list = append(list, extensions.InRepo(tools.Repo)...)
 	report.add(list)
-	switch {
-	case !tools.NotChosen:
-		if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
-			return Report{}, err
-		}
-	case inCheckout(tools.Repo):
-		report.IgnoresUnchecked = "git did not run, since aqt-rig only found this repo in the current folder, and its git config can start programs, so the files git ignores and the values files it does not went unchecked"
+	if tools.NotChosen {
+		return report, nil
+	}
+	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
+		return Report{}, err
 	}
 	report.noteUntyped(untyped)
 	// Without a rig.yaml that loads, nothing wrote the helper tsc reads.
@@ -129,23 +129,6 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 	}
 	r.add(list)
 	return nil
-}
-
-// inCheckout says, without starting git, whether repo or a folder above it holds a .git that git
-// would read: a file, as a linked worktree has, or a folder with a HEAD.
-func inCheckout(repo string) bool {
-	for dir := repo; ; dir = filepath.Dir(dir) {
-		dot := filepath.Join(dir, ".git")
-		if info, err := os.Lstat(dot); err == nil && info.Mode().IsRegular() {
-			return true
-		}
-		if _, err := os.Lstat(filepath.Join(dot, "HEAD")); err == nil {
-			return true
-		}
-		if filepath.Dir(dir) == dir {
-			return false
-		}
-	}
 }
 
 // Check is what Run reports without Varlock, so it needs no tool: every problem config.Check
@@ -235,8 +218,6 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 		if hint := tools.MissingHint(secrets.Varlock); hint != "" {
 			r.Unchecked += "; " + hint
 		}
-	case errors.Is(why, secrets.ErrNotChosen):
-		r.Unchecked = why.Error() + ", so the values and the names rig.ts reads went unchecked"
 	case errors.Is(why, secrets.ErrNoMiseVersion):
 		r.Unchecked = "mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; " + secrets.OrPin(tools.InstallHint(secrets.Varlock), "with mise use, globally with -g or in a mise file in the repo")
 	default:
@@ -259,7 +240,7 @@ func (r *Report) noteUntyped(why error) {
 	switch {
 	case r.Unchecked == "":
 		r.Unchecked = note + ", since " + why.Error()
-	case errors.Is(why, command.ErrNotFound), errors.Is(why, secrets.ErrNoMiseVersion), errors.Is(why, secrets.ErrNotChosen):
+	case errors.Is(why, command.ErrNotFound), errors.Is(why, secrets.ErrNoMiseVersion):
 		r.Unchecked += ", and " + note
 	default:
 		r.Unchecked += "; " + note + ", since " + why.Error()

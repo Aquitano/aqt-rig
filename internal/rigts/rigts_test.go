@@ -465,7 +465,7 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 		t.Fatal(err)
 	}
 	for _, module := range []string{"agents", "argus", "git"} {
-		if _, err := rigts.Add(t.Context(), dir, module, "dev", true); err != nil {
+		if _, err := rigts.Add(t.Context(), dir, module, "dev"); err != nil {
 			t.Fatal(err)
 		}
 	}

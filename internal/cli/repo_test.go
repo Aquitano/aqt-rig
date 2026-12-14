@@ -45,7 +45,7 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 		{[]string{"status", "--json"}, 0, `"files"`},
 		{[]string{"diff"}, 0, "~/.npmrc"},
 		{[]string{"why", "~/.npmrc"}, 0, "env.WHO"},
-		{[]string{"validate"}, 3, "partial  no problems found in what ran, but Varlock did not run"},
+		{[]string{"validate"}, 3, "partial  no problems found in what ran, but aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + f.repo + " runs them"},
 	} {
 		if out := f.expect(c.code, c.args...); !strings.Contains(out, c.want) || !strings.HasPrefix(f.err.String(), note) {
 			t.Errorf("%q printed:\n%s\nstderr:\n%s", c.args, out, f.err.String())
@@ -66,16 +66,19 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 }
 
 // git status, git ls-files and git check-ignore start the program core.fsmonitor names, and asking
-// a varlock for its version starts what a shim's config picks, so in a repo only found from the
-// current folder no command runs git: status and validate leave its checks unchecked, and env add
-// and module add only edit files.
-func TestCommandsRunNoGitOrVarlockOfARepoOnlyFound(t *testing.T) {
+// a varlock or a tsc for its version starts what a shim's config picks, so in a repo only found
+// from the current folder no command runs git or tsc: status and validate leave their checks
+// unchecked, env add only edits the schema, and module add, which would rewrite files git ignores,
+// refuses.
+func TestCommandsRunNoGitVarlockOrTscOfARepoOnlyFound(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	marker := filepath.Join(t.TempDir(), "ran")
 	bin := t.TempDir()
 	markingVarlock(t, bin, marker)
+	markingTsc(t, bin, marker)
 	f.env["PATH"] = bin + string(os.PathListSeparator) + f.env["PATH"]
+	f.write(f.repo, "tsconfig.json", "{}\n")
 	f.git(f.repo, "init", "-q")
 	f.git(f.repo, "add", "-A")
 	f.git(f.repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "config")
@@ -91,6 +94,17 @@ func TestCommandsRunNoGitOrVarlockOfARepoOnlyFound(t *testing.T) {
 	if !strings.HasPrefix(s.Repo.Error, "unchecked") || !strings.HasPrefix(s.Waiting.Error, "unchecked") || s.Repo.Path == "" {
 		t.Errorf("status of a repo only found: repo %+v, waiting %+v", s.Repo, s.Waiting)
 	}
+	// Without .env.schema the value types are whole, so only the repo being found keeps tsc from
+	// running.
+	if out := f.expect(3, "validate"); !strings.Contains(out, "so Varlock, git and tsc did not run") {
+		t.Errorf("validate in a repo only found:\n%s\nstderr:\n%s", out, f.err.String())
+	}
+	rig := mustRead(t, filepath.Join(f.repo, "rig.yaml"))
+	f.write(f.repo, "rig.yaml", rig+"colour: blue\n")
+	if out := f.expect(1, "validate"); !strings.Contains(out, "rig.yaml") {
+		t.Errorf("validate with a problem in a repo only found:\n%s", out)
+	}
+	f.write(f.repo, "rig.yaml", rig)
 	if out := f.expect(0, "env", "add", "NPM_TOKEN"); !strings.Contains(out, "make sure .gitignore holds .env.local") {
 		t.Errorf("env add in a repo only found:\n%s", out)
 	}
@@ -99,16 +113,20 @@ func TestCommandsRunNoGitOrVarlockOfARepoOnlyFound(t *testing.T) {
 	}
 	f.expect(0, "apply", "--dry-run")
 	f.expect(0, "diff")
-	if out := f.expect(3, "validate"); !strings.Contains(out, "git did not run") || !strings.Contains(f.err.String(), "so the files git ignores and the values files it does not went unchecked") {
-		t.Errorf("validate in a repo only found:\n%s\nstderr:\n%s", out, f.err.String())
+	f.expect(3, "module", "add", "agents")
+	if !strings.Contains(f.err.String(), "module add rewrites imports only in a repo you chose") || !strings.Contains(f.err.String(), "--repo "+f.repo) {
+		t.Errorf("module add in a repo only found printed:\n%s", f.err.String())
 	}
-	f.expect(0, "module", "add", "agents")
+	if _, err := os.Stat(filepath.Join(f.repo, "lib", "agents")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("module add in a repo only found wrote lib/agents: %v", err)
+	}
 	if data, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a program of the repo ran: %q", data)
 	}
 
 	f.expect(0, "--repo", f.repo, "status")
 	f.expect(0, "--repo", f.repo, "env", "add", "GIT_EMAIL")
+	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	if data, _ := os.ReadFile(marker); !strings.Contains(string(data), "fsmonitor") || !strings.Contains(string(data), "version") {
 		t.Errorf("with --repo, git and Varlock did not both run: %q", data)
 	}
@@ -121,6 +139,18 @@ func markingVarlock(t *testing.T, dir, marker string) {
 	path, text := filepath.Join(dir, "varlock"), fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then echo version >> '%[1]s'; echo 1.25.0; exit 0; fi\necho varlock >> '%[1]s'\necho '{\"config\":{}}'\n", marker)
 	if runtime.GOOS == "windows" {
 		path, text = path+".cmd", fmt.Sprintf("@echo off\r\nif \"%%~1\"==\"--version\" (\r\n  echo version>>\"%[1]s\"\r\n  echo 1.25.0\r\n  exit /b 0\r\n)\r\necho varlock>>\"%[1]s\"\r\necho {\"config\":{}}\r\n", marker)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// markingTsc writes a tsc into dir that adds a line to marker each time it runs and fails.
+func markingTsc(t *testing.T, dir, marker string) {
+	t.Helper()
+	path, text := filepath.Join(dir, "tsc"), fmt.Sprintf("#!/bin/sh\necho tsc >> '%s'\nexit 1\n", marker)
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", fmt.Sprintf("@echo off\r\necho tsc>>\"%s\"\r\nexit /b 1\r\n", marker)
 	}
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
