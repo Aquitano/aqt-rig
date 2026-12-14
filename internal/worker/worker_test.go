@@ -625,3 +625,27 @@ func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
 		t.Fatalf("requests %q, want %q", requests, want)
 	}
 }
+
+func TestAJobFetchesFromTheOriginOfTheRepositoryAndSeesNoneOfItsOtherConfig(t *testing.T) {
+	repo, head := gitRepo(t, 1)
+	upstream := "https://git.example/demo.git"
+	for _, args := range [][]string{{"remote", "add", "origin", upstream}, {"config", "argus.private", "secret"}} {
+		if _, err := git(t.Context(), repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result, log := runJob(t, repo, head, "git", "remote", "get-url", "origin"); result.State != succeeded || !strings.Contains(log, upstream) {
+		t.Fatalf("the origin of the clone: %+v\n%s", result, log)
+	}
+	if result, log := runJob(t, repo, head, "git", "config", "--get", "argus.private"); result.State == succeeded {
+		t.Fatalf("the clone read the repository's config: %s", log)
+	}
+}
+
+func TestAJobOfARepositoryWithoutOriginHasNoRemote(t *testing.T) {
+	repo, head := gitRepo(t, 1)
+	result, log := runJob(t, repo, head, "git", "remote", "-v")
+	if result.State != succeeded || strings.Contains(log, "origin") {
+		t.Fatalf("%+v\n%s", result, log)
+	}
+}

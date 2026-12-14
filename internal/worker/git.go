@@ -36,9 +36,7 @@ func git(ctx context.Context, repo string, args ...string) (string, error) {
 	cmd.Dir = repo
 	cmd.Env = command.WithEnv(os.Environ(), map[string]string{"GIT_TERMINAL_PROMPT": "0"})
 	var out bytes.Buffer
-	if len(args) > 0 && args[0] == "rev-parse" {
-		cmd.Stdout = &out
-	}
+	cmd.Stdout = &out
 	var stderr gitDiagnostic
 	cmd.Stderr = &stderr
 	if err := command.Exec(ctx, cmd); err != nil {
@@ -83,6 +81,9 @@ func inCheckout(ctx context.Context, jobs string, p project, job *assignment, ru
 	if _, err := git(ctx, root, "-c", noHooks, "clone", "--quiet", "--shared", "--no-checkout", "--template="+filepath.ToSlash(empty), p.Repo, work); err != nil {
 		return fmt.Errorf("clone the repository: %w", err)
 	}
+	if err := pointOriginUpstream(ctx, p.Repo, work); err != nil {
+		return err
+	}
 	if _, err := git(ctx, work, "-c", noHooks, "checkout", "--quiet", "--force", "--detach", "--no-recurse-submodules", job.Commit); err != nil {
 		return fmt.Errorf("check out commit: %w", err)
 	}
@@ -97,6 +98,24 @@ func inCheckout(ctx context.Context, jobs string, p project, job *assignment, ru
 		}
 	}
 	return run(work)
+}
+
+// pointOriginUpstream gives the clone the origin of the repository instead of the repository
+// itself, so a fetch or a relative submodule URL reaches the project, and a push cannot reach the
+// worker's checkout. A repository without origin leaves the clone without one.
+func pointOriginUpstream(ctx context.Context, repo, work string) error {
+	upstream, err := git(ctx, repo, "remote", "get-url", "origin")
+	var failed *command.Error
+	switch {
+	case errors.As(err, &failed) && failed.Code == 2:
+		_, err = git(ctx, work, "remote", "remove", "origin")
+	case err == nil:
+		_, err = git(ctx, work, "remote", "set-url", "origin", upstream)
+	}
+	if err != nil {
+		return fmt.Errorf("set the origin of the clone: %w", err)
+	}
+	return nil
 }
 
 // removeJobFolder removes dir, also when the job left read-only files or folders in it, as a Go
