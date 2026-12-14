@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,15 +30,18 @@ func (d *gitDiagnostic) Write(p []byte) (int, error) {
 }
 
 func git(ctx context.Context, repo string, args ...string) (string, error) {
+	return gitInput(ctx, repo, "", args...)
+}
+
+func gitInput(ctx context.Context, repo, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repo
 	cmd.Env = command.WithEnv(os.Environ(), map[string]string{"GIT_TERMINAL_PROMPT": "0"})
+	cmd.Stdin = strings.NewReader(input)
 	var out bytes.Buffer
-	if len(args) >= 2 && (args[0] == "rev-parse" || args[0] == "worktree" && args[1] == "list") {
-		cmd.Stdout = &out
-	}
+	cmd.Stdout = &out
 	var stderr gitDiagnostic
 	cmd.Stderr = &stderr
 	if err := command.Exec(ctx, cmd); err != nil {
@@ -45,7 +50,9 @@ func git(ctx context.Context, repo string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func inWorktree(ctx context.Context, p project, job *assignment, run func(string) error) (err error) {
+// inCheckout runs run in a clone that borrows the project's objects, so the config, refs, index and
+// hooks the job writes stay in the job folder.
+func inCheckout(ctx context.Context, jobs string, p project, job *assignment, run func(string) error) (err error) {
 	if _, err := git(ctx, p.Repo, "cat-file", "-e", job.Commit+"^{commit}"); err != nil {
 		if !p.Fetch {
 			return fmt.Errorf("commit %s unavailable and fetch disabled: %w", job.Commit, err)
@@ -54,31 +61,35 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 			return fmt.Errorf("fetch commit: %w", err)
 		}
 	}
-	temp, err := os.MkdirTemp("", "argus-job-")
-	if err != nil {
-		return err
+	if err := os.MkdirAll(jobs, 0o700); err != nil {
+		return fmt.Errorf("create the folder of job folders: %w", err)
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(temp)) }()
+	temp, err := os.MkdirTemp(jobs, "job-")
+	if err != nil {
+		return fmt.Errorf("create the job folder: %w", err)
+	}
+	defer func() {
+		if cleanup := removeJobFolder(temp); cleanup != nil {
+			log.Print(cleanup)
+			err = errors.Join(err, cleanup)
+		}
+	}()
 	root, err := filepath.EvalSymlinks(temp)
 	if err != nil {
 		return err
 	}
-	work, hooks := filepath.Join(root, "work"), filepath.Join(root, "hooks")
-	if err := os.Mkdir(hooks, 0o700); err != nil {
+	work, empty := filepath.Join(root, "work"), filepath.Join(root, "empty")
+	if err := os.Mkdir(empty, 0o700); err != nil {
 		return err
 	}
-	added := false
-	defer func() {
-		err = errors.Join(err, removeWorktree(context.WithoutCancel(ctx), p.Repo, work, added))
-	}()
-	noHooks := "core.hooksPath=" + filepath.ToSlash(hooks)
-	// Git killed while it registers a worktree can leave an entry that fails every later
-	// worktree command in the repo, so a cancel interrupts only the checkout.
-	if _, err := git(context.WithoutCancel(ctx), p.Repo, "-c", noHooks, "worktree", "add", "--detach", "--no-checkout", work, job.Commit); err != nil {
-		return fmt.Errorf("add worktree: %w", err)
+	noHooks := "core.hooksPath=" + filepath.ToSlash(empty)
+	if _, err := git(ctx, root, "-c", noHooks, "clone", "--quiet", "--shared", "--no-checkout", "--template="+filepath.ToSlash(empty), p.Repo, work); err != nil {
+		return fmt.Errorf("clone the repository: %w", err)
 	}
-	added = true
-	if _, err := git(ctx, work, "-c", noHooks, "reset", "--hard", "--quiet", "--no-recurse-submodules"); err != nil {
+	if err := pointOriginUpstream(ctx, p.Repo, work, noHooks); err != nil {
+		return err
+	}
+	if _, err := git(ctx, work, "-c", noHooks, "checkout", "--quiet", "--force", "--detach", "--no-recurse-submodules", job.Commit); err != nil {
 		return fmt.Errorf("check out commit: %w", err)
 	}
 	if len(job.Patch) > 0 {
@@ -87,17 +98,100 @@ func inWorktree(ctx context.Context, p project, job *assignment, run func(string
 			return fmt.Errorf("save patch: %w", err)
 		}
 		job.Patch = nil
-		if _, err := git(ctx, work, "apply", "--binary", "--whitespace=nowarn", patch); err != nil {
+		if _, err := git(ctx, work, "-c", noHooks, "apply", "--binary", "--whitespace=nowarn", patch); err != nil {
 			return fmt.Errorf("apply patch: %w", err)
 		}
 	}
 	return run(work)
 }
 
-func removeWorktree(ctx context.Context, repo, path string, added bool) error {
-	if err := os.RemoveAll(path); err != nil || !added {
+// pointOriginUpstream gives the clone the origin of the repository instead of the repository
+// itself, so a fetch or a relative submodule URL reaches the project, and a push cannot reach the
+// worker's checkout. The clone's origin/* refs are the repository's own, as its last fetch left
+// them, rather than the repository's local branches, which clone records there. A repository
+// without origin leaves the clone without one.
+func pointOriginUpstream(ctx context.Context, repo, work, noHooks string) error {
+	upstream, err := git(ctx, repo, "remote", "get-url", "origin")
+	var failed *command.Error
+	switch {
+	case errors.As(err, &failed) && failed.Code == 2:
+		_, err = git(ctx, work, "-c", noHooks, "remote", "remove", "origin")
+	case err == nil:
+		err = trackUpstream(ctx, repo, work, noHooks, fromRepo(repo, upstream))
+	}
+	if err != nil {
+		return fmt.Errorf("set the origin of the clone: %w", err)
+	}
+	return nil
+}
+
+func trackUpstream(ctx context.Context, repo, work, noHooks, upstream string) error {
+	// A refname may hold Unicode spaces, and git trims the output, so each field ends in a NUL.
+	refs, err := git(ctx, repo, "for-each-ref", "--format=%(objectname)%00%(refname)%00%(symref)%00", "refs/remotes/origin/")
+	if err != nil {
 		return err
 	}
-	_, err := git(ctx, repo, "worktree", "remove", "--force", "--force", path)
-	return err
+	var create strings.Builder
+	var links [][]string
+	for line := range strings.Lines(refs) {
+		fields := strings.Split(line, "\x00")
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[2] == "" {
+			fmt.Fprintf(&create, "create %s %s\n", fields[1], fields[0])
+		} else {
+			links = append(links, fields[1:3])
+		}
+	}
+	if _, err := git(ctx, work, "-c", noHooks, "remote", "remove", "origin"); err != nil {
+		return err
+	}
+	if _, err := git(ctx, work, "remote", "add", "origin", upstream); err != nil {
+		return err
+	}
+	if _, err := gitInput(ctx, work, create.String(), "-c", noHooks, "update-ref", "--stdin"); err != nil {
+		return err
+	}
+	for _, link := range links {
+		if _, err := git(ctx, work, "-c", noHooks, "symbolic-ref", link[0], link[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fromRepo makes a relative local path, which Git reads against repo, absolute. Git takes a URL
+// whose first colon comes before its first slash for a URL or scp-style host:path.
+func fromRepo(repo, url string) string {
+	colon, slash := strings.IndexByte(url, ':'), strings.IndexByte(url, '/')
+	if (colon >= 0 && (slash < 0 || colon < slash)) || filepath.IsAbs(url) {
+		return url
+	}
+	return filepath.Join(repo, url)
+}
+
+// removeJobFolder removes dir, also when the job left read-only files or folders in it, as a Go
+// module cache is.
+func removeJobFolder(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, _ error) error {
+			switch {
+			case entry == nil:
+			case entry.IsDir():
+				_ = root.Chmod(path, 0o700)
+			case entry.Type().IsRegular():
+				_ = root.Chmod(path, 0o600)
+			}
+			return nil
+		})
+		_ = root.Close()
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove the job folder: %w", err)
+	}
+	return nil
 }

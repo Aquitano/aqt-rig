@@ -8,11 +8,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -133,7 +137,79 @@ func Exec(ctx context.Context, cmd *exec.Cmd) error {
 		return cmd.Run()
 	}
 	cmd.WaitDelay = OutputWait
-	return runTree(ctx, cmd)
+	return runTree(ctx, cmd, false)
+}
+
+// ExecContained runs cmd like Exec with a deadline, and once cmd exits, however it exits, it ends
+// every process cmd started, so none outlives it. Its result is cmd's own, even when a child held
+// the output. The wait for output a process holds after that, such as one that left the tree with
+// setsid, stops after OutputWait.
+func ExecContained(ctx context.Context, cmd *exec.Cmd) error {
+	out, err := relay(cmd)
+	if err != nil {
+		return err
+	}
+	return errors.Join(runTree(ctx, cmd, true), out.finish())
+}
+
+// relayed is output that cmd writes to a pipe of this process, so cmd.Wait returns once cmd
+// exits, rather than once the last process that holds the output lets go of it.
+type relayed struct {
+	writes, reads []*os.File
+	copied        sync.WaitGroup
+}
+
+func relay(cmd *exec.Cmd) (*relayed, error) {
+	r := &relayed{}
+	pipe := func(w io.Writer) (io.Writer, error) {
+		if _, ok := w.(*os.File); ok || w == nil {
+			return w, nil
+		}
+		read, write, err := os.Pipe()
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("create an output pipe: %w", err), r.finish())
+		}
+		r.writes, r.reads = append(r.writes, write), append(r.reads, read)
+		r.copied.Go(func() { _, _ = io.Copy(w, read) })
+		return write, nil
+	}
+	shared := cmd.Stderr != nil && reflect.TypeOf(cmd.Stderr).Comparable() && cmd.Stderr == cmd.Stdout
+	stdout, err := pipe(cmd.Stdout)
+	if err != nil {
+		return nil, err
+	}
+	stderr := stdout
+	if !shared {
+		if stderr, err = pipe(cmd.Stderr); err != nil {
+			return nil, err
+		}
+	}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return r, nil
+}
+
+func (r *relayed) finish() error {
+	var err error
+	for _, write := range r.writes {
+		err = errors.Join(err, write.Close())
+	}
+	copied := make(chan struct{})
+	go func() {
+		r.copied.Wait()
+		close(copied)
+	}()
+	select {
+	case <-copied:
+	case <-time.After(OutputWait):
+		for _, read := range r.reads {
+			_ = read.Close()
+		}
+		<-copied
+	}
+	for _, read := range r.reads {
+		_ = read.Close()
+	}
+	return err
 }
 
 // waitTree waits for a started cmd whose Cancel ends its whole tree. exec stops watching ctx
@@ -156,24 +232,39 @@ func ToolPath(home string, getenv func(string) string) string {
 
 // ToolDirs are the bin folders installers add to shell profiles that exist on this machine.
 func ToolDirs(home string, getenv func(string) string) []string {
-	local := getenv("LOCALAPPDATA")
-	if local == "" {
-		local = home
-	}
-	candidates := []string{
-		"/opt/homebrew/bin",
-		filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".local", "share", "mise", "shims"),
-		filepath.Join(local, "mise", "shims"),
-		filepath.Join(local, "Microsoft", "WinGet", "Links"),
-		"C:/Program Files/PowerShell/7",
-		"/usr/local/bin",
-		"/home/linuxbrew/.linuxbrew/bin",
+	return toolDirsOn(runtime.GOOS, home, getenv)
+}
+
+// toolDirsOn offers each folder only on the system goos it belongs to, and keeps it only when it
+// is absolute here. On Windows /opt/homebrew/bin names a folder on the current drive, which any
+// account may create, and on Linux C:/Program Files/PowerShell/7 a folder under the working
+// directory: a program planted there would run before the real one in every step.
+func toolDirsOn(goos, home string, getenv func(string) string) []string {
+	candidates := []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".local", "share", "mise", "shims")}
+	switch goos {
+	case "windows":
+		local := getenv("LOCALAPPDATA")
+		if local == "" {
+			local = home
+		}
+		candidates = append(candidates,
+			filepath.Join(local, "mise", "shims"),
+			filepath.Join(local, "Microsoft", "WinGet", "Links"),
+			"C:/Program Files/PowerShell/7",
+		)
+	case "darwin":
+		candidates = append([]string{"/opt/homebrew/bin"}, append(candidates, "/usr/local/bin")...)
+	default:
+		candidates = append(candidates, "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
 	}
 	var found []string
-	for _, dir := range candidates {
+	for _, candidate := range candidates {
+		dir := filepath.FromSlash(candidate)
+		if !filepath.IsAbs(dir) {
+			continue
+		}
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			found = append(found, filepath.FromSlash(dir))
+			found = append(found, dir)
 		}
 	}
 	return found
@@ -210,7 +301,18 @@ func Find(command, path string, getenv func(string) string) (string, bool) {
 	return "", false
 }
 
-// WithEnv replaces or adds variables; names compare without case on Windows.
+// serviceTokens are the names a 1Password service-account token goes by: 1Password's own and the
+// one Varlock's docs use. The scheduled job's environment is where an owner puts one for Varlock.
+var serviceTokens = []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"}
+
+// ServiceToken says whether name is a 1Password service-account token, in any case.
+func ServiceToken(name string) bool {
+	return slices.ContainsFunc(serviceTokens, func(token string) bool { return strings.EqualFold(name, token) })
+}
+
+// WithEnv is the environment of a program aqt-rig starts: environ without the service tokens,
+// with set replacing or adding variables. Names compare without case on Windows. Only set brings a
+// token back, which the Varlock run that reads the values does.
 func WithEnv(environ []string, set map[string]string) []string {
 	same := func(a, b string) bool {
 		if runtime.GOOS == "windows" {
@@ -221,6 +323,9 @@ func WithEnv(environ []string, set map[string]string) []string {
 	out := make([]string, 0, len(environ)+len(set))
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
+		if ServiceToken(name) {
+			continue
+		}
 		replaced := false
 		for key := range set {
 			replaced = replaced || same(name, key)
