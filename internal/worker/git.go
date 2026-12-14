@@ -30,11 +30,16 @@ func (d *gitDiagnostic) Write(p []byte) (int, error) {
 }
 
 func git(ctx context.Context, repo string, args ...string) (string, error) {
+	return gitInput(ctx, repo, "", args...)
+}
+
+func gitInput(ctx context.Context, repo, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repo
 	cmd.Env = command.WithEnv(os.Environ(), map[string]string{"GIT_TERMINAL_PROMPT": "0"})
+	cmd.Stdin = strings.NewReader(input)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	var stderr gitDiagnostic
@@ -81,7 +86,7 @@ func inCheckout(ctx context.Context, jobs string, p project, job *assignment, ru
 	if _, err := git(ctx, root, "-c", noHooks, "clone", "--quiet", "--shared", "--no-checkout", "--template="+filepath.ToSlash(empty), p.Repo, work); err != nil {
 		return fmt.Errorf("clone the repository: %w", err)
 	}
-	if err := pointOriginUpstream(ctx, p.Repo, work); err != nil {
+	if err := pointOriginUpstream(ctx, p.Repo, work, noHooks); err != nil {
 		return err
 	}
 	if _, err := git(ctx, work, "-c", noHooks, "checkout", "--quiet", "--force", "--detach", "--no-recurse-submodules", job.Commit); err != nil {
@@ -102,18 +107,52 @@ func inCheckout(ctx context.Context, jobs string, p project, job *assignment, ru
 
 // pointOriginUpstream gives the clone the origin of the repository instead of the repository
 // itself, so a fetch or a relative submodule URL reaches the project, and a push cannot reach the
-// worker's checkout. A repository without origin leaves the clone without one.
-func pointOriginUpstream(ctx context.Context, repo, work string) error {
+// worker's checkout. The clone's origin/* refs are the repository's own, as its last fetch left
+// them, rather than the repository's local branches, which clone records there. A repository
+// without origin leaves the clone without one.
+func pointOriginUpstream(ctx context.Context, repo, work, noHooks string) error {
 	upstream, err := git(ctx, repo, "remote", "get-url", "origin")
 	var failed *command.Error
 	switch {
 	case errors.As(err, &failed) && failed.Code == 2:
-		_, err = git(ctx, work, "remote", "remove", "origin")
+		_, err = git(ctx, work, "-c", noHooks, "remote", "remove", "origin")
 	case err == nil:
-		_, err = git(ctx, work, "remote", "set-url", "origin", fromRepo(repo, upstream))
+		err = trackUpstream(ctx, repo, work, noHooks, fromRepo(repo, upstream))
 	}
 	if err != nil {
 		return fmt.Errorf("set the origin of the clone: %w", err)
+	}
+	return nil
+}
+
+func trackUpstream(ctx context.Context, repo, work, noHooks, upstream string) error {
+	refs, err := git(ctx, repo, "for-each-ref", "--format=%(objectname) %(refname) %(symref)", "refs/remotes/origin/")
+	if err != nil {
+		return err
+	}
+	var create strings.Builder
+	var links [][]string
+	for line := range strings.Lines(refs) {
+		switch fields := strings.Fields(line); len(fields) {
+		case 2:
+			fmt.Fprintf(&create, "create %s %s\n", fields[1], fields[0])
+		case 3:
+			links = append(links, fields[1:])
+		}
+	}
+	if _, err := git(ctx, work, "-c", noHooks, "remote", "remove", "origin"); err != nil {
+		return err
+	}
+	if _, err := git(ctx, work, "remote", "add", "origin", upstream); err != nil {
+		return err
+	}
+	if _, err := gitInput(ctx, work, create.String(), "-c", noHooks, "update-ref", "--stdin"); err != nil {
+		return err
+	}
+	for _, link := range links {
+		if _, err := git(ctx, work, "-c", noHooks, "symbolic-ref", link[0], link[1]); err != nil {
+			return err
+		}
 	}
 	return nil
 }
