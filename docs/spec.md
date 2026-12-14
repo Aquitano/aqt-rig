@@ -98,6 +98,8 @@ When a folder that `--repo`, `$AQT_RIG_REPO` or `machine.yaml` names has no `rig
 
 Two commands write a repo that need not exist yet and ignore the current folder: `new` without `<dir>` and `init <git-url>`. They use `--repo`, then `$AQT_RIG_REPO`, then the repo `machine.yaml` remembers, then `~/.dotfiles`. `aqt-rig hook pre-push` works on the current folder alone (see The pre-push hook), and the scheduled job passes `--repo`.
 
+The folder a command works on is also the repository every git command aqt-rig starts works on, `git clone` included. Each one runs without the variables `git rev-parse --local-env-vars` lists, such as `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, whatever the case of their names. A hook of another repository, `git rebase --exec` or a shell inside a linked worktree sets them, and with them a sync would commit and push the config repo's files into that other repository.
+
 ### Profile assignment
 
 `machine.yaml` may name the machine with an `id`: 1 to 64 letters, digits, dots, dashes or underscores. Anything else is a problem in `machine.yaml`. Any problem there stops every command that reads the file, so a machine never takes another profile because aqt-rig could not read its id. `machines.yaml` at the repo root maps ids to profiles. It is committed; a hub writes it, and a person may too. aqt-rig reads it as written, and it is no part of `rig.ts` or what it builds.

@@ -68,9 +68,8 @@ var magicPathspecs = []string{
 type scaffold struct{}
 
 // Scaffold marks the git commands that run with the context it returns as commands in a folder
-// new builds in and then renames. They read only the repository in that folder, never one the
-// environment points at, and start no core.fsmonitor daemon, which after the rename could no
-// longer be stopped through git and would live on until logoff.
+// new builds in and then renames. They start no core.fsmonitor daemon, which after the rename
+// could no longer be stopped through git and would live on until logoff.
 func Scaffold(ctx context.Context) context.Context {
 	return context.WithValue(ctx, scaffold{}, true)
 }
@@ -89,8 +88,6 @@ type Repo struct {
 	Dir string
 	// env is added to every command's environment.
 	env []string
-	// own drops the variables of the environment that point git at another repository.
-	own bool
 }
 
 // Scratch is a copy of r whose commands write new objects into dir and read the checkout's
@@ -112,11 +109,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
-	inherited := os.Environ()
-	if r.own || ctx.Value(scaffold{}) != nil {
-		inherited = withoutRepoLocation(inherited)
-	}
-	cmd.Env = slices.Concat(inherited, quietEnv, magicPathspecs, r.env, extra)
+	cmd.Env = slices.Concat(inherited(), quietEnv, magicPathspecs, r.env, extra)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr
@@ -210,7 +203,7 @@ func Own(repo string) (Repo, bool, error) {
 		return Repo{}, false, err
 	}
 	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
-	return Repo{Dir: repo, env: env, own: true}, true, nil
+	return Repo{Dir: repo, env: env}, true, nil
 }
 
 // HeadCommit is the commit HEAD names, looked up by the exact name of its branch, or "" on a
@@ -629,8 +622,9 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 }
 
 // repoLocation are the variables `git rev-parse --local-env-vars` lists. Each one can point a
-// command at another repository, so Init, Own and the commands in a Scaffold remove them, in any
-// case since Windows ignores it.
+// command at another repository, such as the one whose hook or `git rebase --exec` started
+// aqt-rig, so every git command aqt-rig starts runs without them, in any case since Windows
+// ignores it.
 var repoLocation = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
 	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
@@ -638,8 +632,10 @@ var repoLocation = []string{
 	"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
 }
 
-func withoutRepoLocation(env []string) []string {
-	return slices.DeleteFunc(env, func(entry string) bool {
+// inherited is aqt-rig's environment without repoLocation, so the folder a command names is the
+// repository git works on.
+func inherited() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 		return slices.Contains(repoLocation, strings.ToUpper(name))
 	})
@@ -648,14 +644,14 @@ func withoutRepoLocation(env []string) []string {
 // Init makes dir a new repository whose first branch is branch, whatever repository the
 // environment points at.
 func Init(ctx context.Context, dir, branch string) error {
-	_, err := Repo{Dir: ".", own: true}.run(ctx, "init", "-q", "--initial-branch="+branch, "--end-of-options", dir)
+	_, err := Repo{Dir: "."}.run(ctx, "init", "-q", "--initial-branch="+branch, "--end-of-options", dir)
 	return err
 }
 
 // Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
 // or a login, and has no timeout. Without one, git never waits for anyone.
 func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io.Writer) error {
-	env := os.Environ()
+	env := inherited()
 	if terminal == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, networkTimeout)

@@ -2,6 +2,7 @@ package git_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -357,6 +358,34 @@ func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) 
 }
 
 // git reads :(literal,icase).env.local as a file of that name while GIT_LITERAL_PATHSPECS is set.
+func TestARepositoryTheEnvironmentNamesIsLeftAlone(t *testing.T) {
+	repo := newRepo(t, "unused")
+	other := newRepo(t, "unused")
+	if err := os.WriteFile(filepath.Join(repo.Dir, "SKILL.md"), []byte("own\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other.Dir, ".git"))
+	t.Setenv("GIT_WORK_TREE", other.Dir)
+	ctx := context.Background()
+	_, commitErr := repo.Commit(ctx, "sync", "SKILL.md")
+	clone := filepath.Join(t.TempDir(), "clone")
+	cloneErr := git.Clone(ctx, repo.Dir, clone, nil, io.Discard)
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if commitErr != nil || cloneErr != nil {
+		t.Fatalf("commit: %v, clone: %v", commitErr, cloneErr)
+	}
+	if got := gitIn(t, clone, "log", "--format=%s", "--", "SKILL.md"); got != "sync\n" {
+		t.Errorf("the clone of the named repo holds %q, want its commit sync", got)
+	}
+	if refs, files := gitIn(t, other.Dir, "rev-list", "--all"), gitIn(t, other.Dir, "ls-files"); refs != "" || files != "" {
+		t.Errorf("git wrote into the repository GIT_DIR named: commits %q, index %q", refs, files)
+	}
+}
+
 func TestUnignoredFindsAFileWhileTheEnvironmentMakesPathspecsLiteral(t *testing.T) {
 	repo := newRepo(t, "")
 	if err := os.WriteFile(filepath.Join(repo.Dir, ".ENV.local"), []byte("A=1\n"), 0o644); err != nil {
