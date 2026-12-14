@@ -1,11 +1,11 @@
-FROM oven/bun:1.4.5 AS bun
-FROM node:26.14.0-bookworm-slim AS build
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5 AS bun
+FROM --platform=$BUILDPLATFORM node:26.14.0-bookworm-slim AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src/hub
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY . ./
-RUN bun run build
+RUN bun run build && mkdir /src/data
 
 FROM build AS pilot-build
 RUN bun build src/server/pilot.ts --target=node --format=esm --outfile=dist/pilot.mjs --minify
@@ -36,7 +36,7 @@ ENTRYPOINT ["/opt/gateway/cli-proxy-api", "-config", "/etc/gateway/config.yaml",
 
 FROM node:26.14.0-bookworm-slim AS runtime
 WORKDIR /app
-RUN mkdir data && chown node:node data
+COPY --from=build --chown=node:node /src/data ./data
 COPY --from=build /src/hub/dist/index.html /src/hub/dist/server.mjs /src/hub/dist/rig-hub.cjs dist/
 ENV NODE_ENV=production HUB_DATA=/app/data PORT=8787
 USER node

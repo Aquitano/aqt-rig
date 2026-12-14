@@ -1,6 +1,6 @@
 # Add Argus to a private Rig config
 
-Run `aqt-rig module add argus` once in the config repo. Rig copies the TypeScript module and its worker pins into `lib/argus/`. Put the choices for your machines in `modules/argus.ts`.
+Run `aqt-rig --repo . module add argus` once in the config repo. Rig copies the TypeScript module and its worker pins into `lib/argus/`. Put the choices for your machines in `modules/argus.ts`.
 
 ```ts
 import type { Machine } from "aqt-rig";

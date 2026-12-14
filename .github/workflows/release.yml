@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   release:
@@ -40,6 +41,18 @@ jobs:
           cache: false
       - name: Build Argus and pin the worker files before building Rig
         run: bash scripts/argus-release.sh "$GITHUB_REF_NAME" bin/argus-release
+      - name: Publish the Argus Hub image named in the release Compose file
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image=$(docker compose -f bin/argus-release/argus-compose.yaml config --images)
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --driver docker-container --use
+          docker buildx build --target hub --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+            --tag "$image" --push hub
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         if: startsWith(github.ref_name, 'v')
         with:

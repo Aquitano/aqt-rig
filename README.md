@@ -135,7 +135,7 @@ Upgrading from 0.5.0? Follow the [0.6.0 migration steps](docs/releases/v0.6.0.md
 
 - [Spec](docs/spec.md) holds every rule: `rig.ts` and `rig.yaml`, generated files, the scheduler, sync states, and exit codes.
 - [Example config](examples/config-repo) is a starter repository in TypeScript with Linux, macOS, and Windows profiles, generated files, a step, and two skills.
-- [Argus](hub) is an optional TypeScript dashboard you can copy and host yourself. The [Rig module](hub/rig) installs a separate Go worker on the profiles you choose. It sends readings and can run named jobs. Rig can also send reports on its own.
+- [Argus](hub) is an optional dashboard. [Run the Hub with Docker Compose](hub/README.md#docker-behind-your-existing-access-proxy) on one server using the image from a release. The [Rig module](hub/rig) installs a separate Go worker on the profiles you choose. It sends readings and can run named jobs. Rig can also send reports on its own.
 - [Agent skill](skills/aqt-rig/SKILL.md) teaches a coding agent to read `aqt-rig status --json` and act on each code, with a reference file per topic beside it.
 
 ## License
