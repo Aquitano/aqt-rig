@@ -632,13 +632,13 @@ var repoLocation = []string{
 	"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
 }
 
-// inherited is aqt-rig's environment without repoLocation, so the folder a command names is the
-// repository git works on.
+// inherited is the environment of a program aqt-rig starts without repoLocation, so the folder a
+// command names is the repository git works on.
 func inherited() []string {
-	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+	return command.WithEnv(slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 		return slices.Contains(repoLocation, strings.ToUpper(name))
-	})
+	}), nil)
 }
 
 // Init makes dir a new repository whose first branch is branch, whatever repository the

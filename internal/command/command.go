@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -225,7 +226,18 @@ func Find(command, path string, getenv func(string) string) (string, bool) {
 	return "", false
 }
 
-// WithEnv replaces or adds variables; names compare without case on Windows.
+// serviceTokens are the names a 1Password service-account token goes by: 1Password's own and the
+// one Varlock's docs use. The scheduled job's environment is where an owner puts one for Varlock.
+var serviceTokens = []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"}
+
+// ServiceToken says whether name is a 1Password service-account token, in any case.
+func ServiceToken(name string) bool {
+	return slices.ContainsFunc(serviceTokens, func(token string) bool { return strings.EqualFold(name, token) })
+}
+
+// WithEnv is the environment of a program aqt-rig starts: environ without the service tokens,
+// with set replacing or adding variables. Names compare without case on Windows. Only set brings a
+// token back, which the Varlock run that reads the values does.
 func WithEnv(environ []string, set map[string]string) []string {
 	same := func(a, b string) bool {
 		if runtime.GOOS == "windows" {
@@ -236,6 +248,9 @@ func WithEnv(environ []string, set map[string]string) []string {
 	out := make([]string, 0, len(environ)+len(set))
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
+		if ServiceToken(name) {
+			continue
+		}
 		replaced := false
 		for key := range set {
 			replaced = replaced || same(name, key)
