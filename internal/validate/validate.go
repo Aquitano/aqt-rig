@@ -68,13 +68,13 @@ func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error
 	}
 	list = append(list, extensions.InRepo(tools.Repo)...)
 	report.add(list)
+	report.noteUntyped(untyped)
 	if tools.NotChosen {
 		return report, nil
 	}
 	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
 		return Report{}, err
 	}
-	report.noteUntyped(untyped)
 	// Without a rig.yaml that loads, nothing wrote the helper tsc reads.
 	if rigErr == nil {
 		report.checkTypes(ctx, tools, untyped)
@@ -230,9 +230,10 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 }
 
 // noteUntyped notes that .rig/aqt-rig.ts types every value as public text, and why, after anything
-// else that went unchecked.
+// else that went unchecked. In a repo the user did not choose Varlock writes no types, which the
+// warning on every command already says.
 func (r *Report) noteUntyped(why error) {
-	if why == nil {
+	if why == nil || errors.Is(why, secrets.ErrNotChosen) {
 		return
 	}
 	note := "the value types in .rig/aqt-rig.ts fell back to text"

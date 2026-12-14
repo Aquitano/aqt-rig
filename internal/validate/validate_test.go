@@ -1,6 +1,7 @@
 package validate_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,35 @@ func TestARelativeRepoNamesEachFileOnce(t *testing.T) {
 	}
 	if len(report.Problems) != 1 || report.Problems[0].File != "base/rig.ts" {
 		t.Errorf("problems = %+v, want one on base/rig.ts", report.Problems)
+	}
+}
+
+// In a repo only found, Varlock writing no types is expected and goes unsaid, but the helper
+// falling back to text for any other reason is noted.
+func TestARepoOnlyFoundNotesOnlyAnUnexpectedFallbackToText(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "rig.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rigtest.Write(t, repo, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Link: rigtest.Paths{{"~/.a", "a"}}}},
+	})
+	tools := secrets.Tools{Home: t.TempDir(), Repo: repo, NotChosen: true}
+	for _, tc := range []struct {
+		untyped error
+		want    string
+	}{
+		{secrets.ErrNotChosen, ""},
+		{errors.New(".rig leads outside the repo"), "the value types in .rig/aqt-rig.ts fell back to text, since .rig leads outside the repo"},
+	} {
+		report, err := validate.Run(t.Context(), tools, tc.untyped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.Unchecked != tc.want {
+			t.Errorf("with %v, Unchecked = %q, want %q", tc.untyped, report.Unchecked, tc.want)
+		}
 	}
 }
 
