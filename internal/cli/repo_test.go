@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -129,6 +130,23 @@ func TestCommandsRunNoGitVarlockOrTscOfARepoOnlyFound(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "module", "add", "agents")
 	if data, _ := os.ReadFile(marker); !strings.Contains(string(data), "fsmonitor") || !strings.Contains(string(data), "version") {
 		t.Errorf("with --repo, git and Varlock did not both run: %q", data)
+	}
+}
+
+// Without .env.schema no name is declared, which needs no program to know, so validate reports a
+// name rig.ts reads in a repo only found too.
+func TestValidateReportsAnUndeclaredValueOfARepoOnlyFound(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.setFile(rigtest.File{Target: "~/.gitconfig", Text: []any{"email = ", rigtest.Env("GIT_EMAIL"), "\n"}})
+	f.dir = f.repo
+
+	var problems []struct{ Message string }
+	if err := json.Unmarshal([]byte(f.expect(1, "validate", "--json")), &problems); err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.HasPrefix(problems[0].Message, "GIT_EMAIL is not in .env.schema") {
+		t.Errorf("validate --json in a repo only found gave %+v", problems)
 	}
 }
 

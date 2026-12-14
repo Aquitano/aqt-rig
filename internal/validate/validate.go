@@ -52,15 +52,13 @@ type Report struct {
 func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error) {
 	plans, list := config.Check(tools.Repo)
 	var report Report
-	if !tools.NotChosen {
-		declared, err := report.checkValues(ctx, tools, plans)
-		if err != nil {
-			return Report{}, err
-		}
-		if declared != nil {
-			list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
-			list = append(list, exposed(tools.Repo, plans, declared).InRepo(tools.Repo)...)
-		}
+	declared, err := report.checkValues(ctx, tools, plans)
+	if err != nil {
+		return Report{}, err
+	}
+	if declared != nil {
+		list = append(list, undefined(tools.Repo, plans, declared).InRepo(tools.Repo)...)
+		list = append(list, exposed(tools.Repo, plans, declared).InRepo(tools.Repo)...)
 	}
 	rig, rigErr := config.LoadRig(tools.Repo)
 	list = append(list, rigts.CheckModules(tools.Repo, rig.Pin).InRepo(tools.Repo)...)
@@ -213,6 +211,7 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	switch {
 	case why == nil:
 		return false
+	case errors.Is(why, secrets.ErrNotChosen):
 	case errors.Is(why, command.ErrNotFound):
 		r.Unchecked = "varlock is not on the tool path, so the values and the names rig.ts reads went unchecked"
 		if hint := tools.MissingHint(secrets.Varlock); hint != "" {
