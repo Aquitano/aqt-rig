@@ -45,6 +45,7 @@ await test("the native worker reloads its offers and runs a patch in a disposabl
   const file = join(repo, "worker.json");
   const config = { url: `http://127.0.0.1:${address.port}`, reserveGiB: 0, onBattery: true, tokenFile: "worker.token" };
   await writeFile(join(repo, config.tokenFile), store.issue("worker", "build"));
+  store.approve("build", "demo", true);
   await writeFile(file, JSON.stringify(config));
   const child = spawn(binary, ["--config", file, "run"], { cwd: repo });
   const closed = once(child, "close");
@@ -106,6 +107,7 @@ await test("a native worker whose executable is replaced finishes its job, claim
   const command = [process.execPath, "-e", "setTimeout(() => {}, 2000)"];
   const config = { url: `http://127.0.0.1:${address.port}`, reserveGiB: 0, onBattery: true, tokenFile: "worker.token", slots: 1 };
   await writeFile(join(repo, config.tokenFile), store.issue("worker", "build"));
+  store.approve("build", "demo", true);
   await writeFile(file, JSON.stringify({ ...config, projects: { demo: { repo, jobs: { wait: { command } } } } }));
   const child = spawn(worker, ["--config", file, "run"], { cwd: repo });
   const closed = once(child, "close");

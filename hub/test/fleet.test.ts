@@ -57,12 +57,19 @@ function hub(t: TestContext, start = 100 * minute + 30_000) {
   const get = (path: string, headers: Record<string, string> = operator) => app.request(path, { headers });
   const post = (path: string, data: unknown, headers: Record<string, string> = operator) =>
     app.request(path, { method: "POST", headers, body: JSON.stringify(data) });
-  return { time, store, app, get, post };
+  const enroll = (id: string, projects = ["demo"]) => {
+    const token = store.issue("worker", id);
+    for (const project of projects) {
+      store.approve(id, project, true);
+    }
+    return token;
+  };
+  return { time, store, app, get, post, enroll };
 }
 
 await test("the fleet lists every open job, the 30 newest finished ones and counts for the rest", async (t) => {
-  const { time, store, get } = hub(t);
-  store.issue("worker", "build");
+  const { time, store, get, enroll } = hub(t);
+  enroll("build", ["demo", "site"]);
   store.heartbeat("build", beat(commit, ["demo", "site"]));
   const ended: Array<string> = [];
   // Every job of a round is submitted in the same millisecond.
@@ -127,9 +134,9 @@ await test("the fleet lists every open job, the 30 newest finished ones and coun
 });
 
 await test("a held worker at the exact revision does not keep a job from another worker", (t) => {
-  const { store } = hub(t);
+  const { store, enroll } = hub(t);
   for (const id of ["exact", "stale"]) {
-    store.issue("worker", id);
+    enroll(id);
   }
   store.heartbeat("exact", beat(commit));
   store.heartbeat("stale", beat(other));
@@ -148,9 +155,9 @@ await test("a held worker at the exact revision does not keep a job from another
 });
 
 await test("a worker takes the earliest queued job that belongs to it, not the earliest in the queue", (t) => {
-  const { store } = hub(t);
+  const { store, enroll } = hub(t);
   for (const id of ["ahead", "behind"]) {
-    store.issue("worker", id);
+    enroll(id);
   }
   const twice = [...beat(commit).offers, ...beat(other).offers];
   store.heartbeat("ahead", beat(commit, ["demo"], { offers: twice }));
@@ -172,8 +179,8 @@ await test("a worker takes the earliest queued job that belongs to it, not the e
 });
 
 await test("a repeated claim receives the same job until the worker acknowledges it", async (t) => {
-  const { time, store, post } = hub(t);
-  const worker = { authorization: `Bearer ${store.issue("worker", "build")}` };
+  const { time, store, post, enroll } = hub(t);
+  const worker = { authorization: `Bearer ${enroll("build")}` };
   store.heartbeat("build", beat(commit, ["demo"], { slots: 4 }));
   const patch = Buffer.from("diff").toString("base64");
   const first = store.submit({ ...input(), patch });
@@ -207,7 +214,7 @@ await test("a repeated claim receives the same job until the worker acknowledges
 });
 
 await test("a request whose body arrives after its token was revoked is refused, though the ID was enrolled again", async (t) => {
-  const { store, app } = hub(t);
+  const { store, app, enroll } = hub(t);
   const hold = async (path: string, token: string, data: unknown) => {
     const text = new TextEncoder().encode(JSON.stringify(data));
     const body = new TransformStream<Uint8Array, Uint8Array>();
@@ -225,7 +232,7 @@ await test("a request whose body arrives after its token was revoked is refused,
       return (await reply).status;
     };
   };
-  const worker = store.issue("worker", "build");
+  const worker = enroll("build");
   store.heartbeat("build", beat(commit));
   const job = store.submit({ ...input(), patch: Buffer.from("diff").toString("base64") });
   const claim = await hold("/api/worker/claim", worker, { requestId: crypto.randomUUID() });
@@ -233,7 +240,7 @@ await test("a request whose body arrives after its token was revoked is refused,
   const submit = await hold("/api/submit/jobs", submitter, input());
 
   store.revoke("worker", "build");
-  store.issue("worker", "build");
+  enroll("build");
   store.heartbeat("build", beat(commit));
   store.revoke("submitter", "agent");
   store.issue("submitter", "agent");
@@ -243,8 +250,8 @@ await test("a request whose body arrives after its token was revoked is refused,
 });
 
 await test("a claim repeated after its job was cancelled delivers nothing and takes no other job", (t) => {
-  const { store } = hub(t);
-  store.issue("worker", "build");
+  const { store, enroll } = hub(t);
+  enroll("build");
   const alive = (active: Array<string> = []) => store.heartbeat("build", beat(commit, ["demo"], { slots: 4, active }));
   alive();
   const unread = store.submit(input());
@@ -499,9 +506,9 @@ await test("an existing hub keeps each worker's inventory when it moves it out o
 });
 
 await test("a heartbeat says whether a claim could return a job for one of the worker's offers", (t) => {
-  const { store } = hub(t);
+  const { store, enroll } = hub(t);
   for (const id of ["atlas", "haven"]) {
-    store.issue("worker", id);
+    enroll(id, ["demo", "site"]);
   }
   const queued = (id: string, projects: Array<string>) => store.heartbeat(id, beat(commit, projects)).queued;
   assert.equal(queued("atlas", ["demo"]), false);
@@ -513,4 +520,70 @@ await test("a heartbeat says whether a claim could return a job for one of the w
   store.submit(input("site"));
   assert.equal(queued("atlas", ["demo"]), false, "the worker does not offer the job");
   assert.equal(queued("atlas", ["demo", "site"]), true);
+});
+
+await test("a worker gets jobs only for the projects the operator approved for it", async (t) => {
+  const { store, post, enroll } = hub(t);
+  enroll("trusted");
+  const token = enroll("guesser", []);
+  const guess = beat(commit, ["demo"], {
+    slots: 8,
+    offers: [{ project: "demo", task: "check", head: other, timeout: 10, fetch: true }],
+  });
+  const queued = () => store.heartbeat("guesser", guess).queued;
+  store.heartbeat("trusted", beat(other));
+  assert.equal(queued(), false);
+  const submitter = { authorization: `Bearer ${store.issue("submitter", "agent")}` };
+  assert.equal((await post("/api/submit/jobs", { ...input(), pin: "guesser" }, submitter)).status, 422);
+  const job = store.submit({ ...input(), patch: Buffer.from("diff").toString("base64") });
+  assert.equal(queued(), false, "the reply does not confirm a guessed project");
+  assert.equal(store.claim("guesser", crypto.randomUUID()), null);
+  assert.deepEqual(store.runners().find((r) => r.worker === "guesser")?.offers, []);
+  assert.deepEqual(store.hosts().find((h) => h.id === "guesser")?.awaiting, guess.offers);
+  assert.equal(store.claim("trusted", crypto.randomUUID())?.id, job.id);
+
+  const approve = (approved: boolean) => post("/api/approve", { id: "guesser", project: "demo", approved });
+  assert.equal((await approve(true)).status, 204);
+  const next = store.submit(input());
+  assert.equal(queued(), true);
+  assert.equal(store.claim("guesser", crypto.randomUUID())?.id, next.id);
+  assert.deepEqual(store.hosts().find((h) => h.id === "guesser")?.approved, ["demo"]);
+  assert.equal((await approve(false)).status, 204);
+  store.submit(input());
+  assert.equal(queued(), false);
+
+  await approve(true);
+  store.revoke("worker", "guesser");
+  assert.notEqual(store.issue("worker", "guesser"), token);
+  assert.equal(queued(), false, "a new enrolment starts without approvals");
+  assert.equal((await post("/api/approve", { id: "nobody", project: "demo", approved: true })).status, 404);
+});
+
+await test("a hub from before approvals approves the projects each enrolled worker offered last", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "rig-approvals-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "hub.sqlite");
+  const old = openStore(file);
+  old.issue("worker", "atlas");
+  old.issue("worker", "haven");
+  old.heartbeat("atlas", beat(commit, ["demo", "site"]));
+  old.heartbeat("haven", beat(commit, ["demo"]));
+  old.revoke("worker", "haven");
+  old.issue("worker", "haven");
+  old.db.exec("DROP TABLE approvals");
+  old.db.close();
+  let store = openStore(file);
+  t.after(() => store.db.close());
+  const approved = () => store.hosts().map((h) => [h.id, h.approved]);
+  assert.deepEqual(approved(), [
+    ["atlas", ["demo", "site"]],
+    ["haven", undefined],
+  ]);
+  store.approve("atlas", "site", false);
+  store.db.close();
+  store = openStore(file);
+  assert.deepEqual(approved(), [
+    ["atlas", ["demo"]],
+    ["haven", undefined],
+  ]);
 });

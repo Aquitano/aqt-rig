@@ -97,6 +97,7 @@ const trial = Effect.gen(function* () {
   const configFile = join(root, "client.json");
   yield* attemptPromise("Write the trial tokens", async () => {
     await writeFile(tokenFile, store.issue("worker", "local-trial"), { mode: 0o600 });
+    store.approve("local-trial", "example", true);
     await writeFile(join(root, "client.token"), store.issue("submitter", "trial-cli"), { mode: 0o600 });
   });
   const app = createApp({ store, html, cli, trial: true });

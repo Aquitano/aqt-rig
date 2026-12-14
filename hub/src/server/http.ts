@@ -6,6 +6,7 @@ import { accepts } from "hono/accepts";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import {
+  approval,
   badgeChange,
   clientRef,
   completion,
@@ -240,6 +241,7 @@ export function createApp({
     });
   change("/api/revoke", clientRef, ({ id, kind }) => store.revoke(kind, id));
   change("/api/reserve", reservation, ({ id, reserved }) => store.reserve(id, reserved));
+  change("/api/approve", approval, ({ id, project, approved }) => store.approve(id, project, approved));
   change("/api/badge", badgeChange, ({ id, badge }) => store.setBadge(id, badge));
   app.post("/api/worker/report", async (c) => {
     const data = await json(c);
