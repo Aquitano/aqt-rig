@@ -36,7 +36,11 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 			return cobra.MaximumNArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys, false, true)
+			found, remembered, err := g.readRepo(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			m, err := g.builtMachine(cmd.Context(), sys, found, remembered, false, true)
 			switch {
 			case errors.Is(err, errQuiet):
 				return err
@@ -55,7 +59,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				}
 				files = []generated.File{file}
 			}
-			tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ}
+			tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ, NotChosen: m.notChosen}
 			machine, err := values.Load(cmd.Context(), tools, plan, values.Facts(sys.Home, values.User(sys.Getenv), plan.OS))
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -65,7 +69,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			printValueWarnings(cmd.Context(), p, m.repo, plan.Profile, machine.Problems)
+			printValueWarnings(cmd.Context(), p, m, plan.Profile, machine.Problems)
 			env := generated.Env{
 				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: before.LinkPaths(), Known: machine.Known,
 			}
@@ -91,13 +95,17 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 	return cmd
 }
 
-func printValueWarnings(ctx context.Context, p printer, repo, profile string, problems []string) {
-	unguarded, err := values.FindUnguarded(ctx, repo, profile)
-	if err != nil {
-		p.line(apply.Warn, "values", err.Error())
-	}
-	for _, u := range unguarded {
-		p.line(apply.Warn, "values", u.Problem())
+// printValueWarnings warns of the values problems, and of a values file git does not ignore in a
+// repo the user chose, since only there does git run.
+func printValueWarnings(ctx context.Context, p printer, m machine, profile string, problems []string) {
+	if !m.notChosen {
+		unguarded, err := values.FindUnguarded(ctx, m.repo, profile)
+		if err != nil {
+			p.line(apply.Warn, "values", err.Error())
+		}
+		for _, u := range unguarded {
+			p.line(apply.Warn, "values", u.Problem())
+		}
 	}
 	for _, problem := range problems {
 		p.line(apply.Warn, "values", problem)

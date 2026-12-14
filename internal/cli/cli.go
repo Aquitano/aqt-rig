@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -98,7 +99,14 @@ func (e *exitError) Error() string { return e.err.Error() }
 
 func (e *exitError) Unwrap() error { return e.err }
 
-func fail(code int, err error) error { return &exitError{code, err} }
+// fail gives err the exit code, unless an error it wraps already carries one from closer to the
+// cause.
+func fail(code int, err error) error {
+	if _, ok := errors.AsType[*exitError](err); ok {
+		return err
+	}
+	return &exitError{code, err}
+}
 
 // argError is a wrong command name or positional argument count, which gets a usage line.
 type argError struct {
@@ -292,6 +300,8 @@ type machine struct {
 	profile string
 	source  config.ProfileSource
 	os      config.OS
+	// notChosen is set for a repo the user did not choose, whose programs do not run.
+	notChosen bool
 }
 
 // folderFlag is the value of --home or --repo. pflag takes the argument after a flag as its value
@@ -331,31 +341,96 @@ func (g *globals) applyHome(sys *System) error {
 	return nil
 }
 
-// repoPath is the repo foundRepo picks, with machine.yaml as rememberedFor reads it for that repo.
-func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
-	repo, remembered, err := g.foundRepo(sys)
-	if err != nil {
-		return "", config.Machine{}, err
-	}
-	return repo, rememberedFor(remembered, repo, sys.Home), nil
+// repoPath is the path of the repo readRepo picks.
+func (g *globals) repoPath(sys *System) (string, error) {
+	repo, _, err := g.readRepo(sys)
+	return repo.Path, err
 }
 
-// foundRepo is the repo config.FindRepo picks, and machine.yaml as it is. When the current folder
-// wins over another repo machine.yaml remembers, it says so on standard error, which keeps
-// one-line and JSON output as they are.
-func (g *globals) foundRepo(sys *System) (string, config.Machine, error) {
+// readRepo is the repo a command that only reads works on, with machine.yaml as rememberedFor
+// reads it for that repo. A repo the user did not choose is read without the programs it names,
+// and a line on standard error says so, which keeps one-line and JSON output as they are.
+func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
+	found, remembered, err := g.foundRepo(sys)
+	if err != nil {
+		return config.Repo{}, config.Machine{}, err
+	}
+	if !found.Chosen() {
+		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", notChosen(found, remembered, sys.Home)+
+			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+repoArg(found.Path)+" runs them")
+	}
+	return found, rememberedFor(remembered, found.Path, sys.Home), nil
+}
+
+// chosenRepo is the repo a command that changes the machine, or rewrites the repo's files beyond
+// the ones it names, works on, with machine.yaml as rememberedFor reads it for that repo. It refuses a repo the user did not choose.
+func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.Machine, error) {
+	found, remembered, err := g.foundRepo(sys)
+	if err != nil {
+		return config.Repo{}, config.Machine{}, err
+	}
+	if !found.Chosen() {
+		return config.Repo{}, config.Machine{}, refuseNotChosen(command, found, remembered, sys.Home)
+	}
+	return found, rememberedFor(remembered, found.Path, sys.Home), nil
+}
+
+func copyableRepoPath(path string) bool {
+	return utf8.ValidString(path) && strings.IndexFunc(path, func(r rune) bool { return !strconv.IsPrint(r) }) < 0
+}
+
+func repoDisplay(path string) string {
+	if !copyableRepoPath(path) {
+		return strconv.Quote(path)
+	}
+	return path
+}
+
+func repoArg(path string) string {
+	if !copyableRepoPath(path) {
+		return "<path>"
+	}
+	return command.ShellArg(path)
+}
+
+func refuseNotChosen(name string, found config.Repo, remembered config.Machine, home string) error {
+	what := name + " changes this machine only from a repo you chose"
+	repo := repoArg(found.Path)
+	fix := "pass --repo " + repo + " to this command"
+	switch name {
+	case "init":
+		fix = "pass --repo " + repo + " to set this machine up from it instead"
+	case "module add":
+		what = "module add rewrites imports only in a repo you chose"
+	}
+	return fail(ExitAttention, fmt.Errorf("%s, and found %s\n%s", what, notChosen(found, remembered, home), fix))
+}
+
+// foundRepo is the repo config.FindRepo picks, and machine.yaml as it is.
+func (g *globals) foundRepo(sys *System) (config.Repo, config.Machine, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
-		return "", config.Machine{}, err
+		return config.Repo{}, config.Machine{}, err
 	}
 	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
-	if err != nil {
-		return "", config.Machine{}, err
+	if found.Skipped != "" {
+		hint := "To choose " + repoDisplay(found.Skipped) + ", pass --repo " + repoArg(found.Skipped)
+		if err != nil {
+			return config.Repo{}, config.Machine{}, fmt.Errorf("%w\n%s", err, hint)
+		}
+		if !config.SameFolder(found.Skipped, found.Path) {
+			newPrinter(sys.Stderr, false).line(apply.Warn, "repo", "skipped "+repoDisplay(found.Skipped)+" because ownership could not be confirmed, using "+repoDisplay(found.Path)+" instead. "+hint)
+		}
 	}
-	if found.Source == config.FromFolder && remembered.Repo != "" && !config.SameFolder(found.Path, remembered.Repo) {
-		newPrinter(sys.Stderr, false).line(apply.Info, "repo", found.Path+" from the current folder, not "+filepath.Clean(remembered.Repo)+" that machine.yaml remembers")
+	return found, remembered, err
+}
+
+// notChosen says where a repo the user did not choose came from.
+func notChosen(found config.Repo, remembered config.Machine, home string) string {
+	if remembered.Repo == "" {
+		return repoDisplay(found.Path) + " from the current folder, which machine.yaml does not name"
 	}
-	return found.Path, remembered, nil
+	return repoDisplay(found.Path) + " from the current folder, not " + repoDisplay(filepath.Clean(config.ExpandHome(remembered.Repo, home))) + " that machine.yaml remembers"
 }
 
 // rememberedFor is machine.yaml without its profile unless repo is the remembered checkout:
@@ -367,15 +442,16 @@ func rememberedFor(remembered config.Machine, repo, home string) config.Machine 
 	return remembered
 }
 
-// repoAndOS is the machine without its profile, which init and sync choose later and upgrade and
-// timer on never read, and machine.yaml as repoPath read it.
-func (g *globals) repoAndOS(sys *System) (machine, config.Machine, error) {
-	repo, remembered, err := g.repoPath(sys)
+// repoAndOS is the machine without its profile, which sync chooses later and upgrade and timer on
+// never read, and machine.yaml as chosenRepo read it. command, which changes the machine, refuses a
+// repo the user did not choose.
+func (g *globals) repoAndOS(sys *System, command string) (machine, config.Machine, error) {
+	repo, remembered, err := g.chosenRepo(sys, command)
 	if err != nil {
 		return machine{}, config.Machine{}, err
 	}
 	system, err := config.CurrentOS()
-	return machine{repo: repo, os: system}, remembered, err
+	return machine{repo: repo.Path, os: system}, remembered, err
 }
 
 func machineAt(repo string, remembered config.Machine) (machine, error) {
@@ -394,7 +470,7 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 	return apply.Env{
 		Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
 		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
-		Print: say, Now: sys.Now,
+		Print: say, Now: sys.Now, NotChosen: m.notChosen,
 		Build: func(ctx context.Context) {
 			_, _ = runRig(ctx, sys, m.repo, false)
 		},
@@ -417,15 +493,32 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
-			if !opts.DryRun {
+			var found config.Repo
+			var remembered config.Machine
+			if opts.DryRun {
+				var err error
+				if found, remembered, err = g.readRepo(sys); err != nil {
+					return fail(ExitFailed, err)
+				}
+			} else {
+				if _, _, err := g.chosenRepo(sys, "apply"); err != nil {
+					return fail(ExitFailed, err)
+				}
 				held, err := takeRunLock(sys)
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
+				// Chosen again under the lock, as machine.yaml may have changed while it waited. A
+				// refusal is no apply, so it saves no result and sends no report.
+				if found, remembered, err = g.chosenRepo(sys, "apply"); err != nil {
+					_ = held.Release()
+					return fail(ExitFailed, err)
+				}
+				// Deferred in this order so the lock is released before the extensions and the report run.
 				defer g.afterRun(cmd.Context(), sys, []report.Event{report.Apply}, report.Manual, p.line)
 				defer func() { _ = held.Release() }()
 			}
-			m, err := g.builtMachine(cmd.Context(), sys, !opts.DryRun, true)
+			m, err := g.builtMachine(cmd.Context(), sys, found, remembered, !opts.DryRun, true)
 			if errors.Is(err, errQuiet) {
 				return err
 			}
@@ -452,19 +545,28 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			case len(report.Failed) > 0:
 				p.line(apply.Fail, "failed", joinNames(report.Failed))
 				return fail(ExitFailed, errQuiet)
-			case opts.DryRun:
-				p.line(apply.OK, "done", "dry run, nothing changed")
-			case exceptions(sys, report) != "":
-				p.line(apply.Warn, "done", "this machine matches the checkout, except "+exceptions(sys, report))
-			default:
-				p.line(apply.OK, "done", "this machine matches the checkout")
 			}
+			applyDone(sys, p, m, report, opts.DryRun)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
 	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with what the profile wants, even if an app changed it")
 	return cmd
+}
+
+// applyDone says how an apply that did not fail ended.
+func applyDone(sys *System, p printer, m machine, done apply.Report, dryRun bool) {
+	switch {
+	case dryRun && m.notChosen:
+		p.line(apply.Warn, "done", "dry run, nothing changed, and without Varlock or a step check, which a repo you chose gets")
+	case dryRun:
+		p.line(apply.OK, "done", "dry run, nothing changed")
+	case exceptions(sys, done) != "":
+		p.line(apply.Warn, "done", "this machine matches the checkout, except "+exceptions(sys, done))
+	default:
+		p.line(apply.OK, "done", "this machine matches the checkout")
+	}
 }
 
 // applyResult is what an apply changed, failed, held back, waits for and left in the way, as

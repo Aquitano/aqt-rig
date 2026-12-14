@@ -33,7 +33,7 @@ func toolsCommand(sys *System, g *globals) *cobra.Command {
 	var installFlag string
 	cmd := &cobra.Command{
 		Use:     "tools",
-		Short:   "Download the Varlock, TypeScript or Node the repo needs, and apply nothing",
+		Short:   "Download the Varlock, TypeScript or Node a repo you chose needs, and apply nothing",
 		Example: "aqt-rig tools",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -41,7 +41,7 @@ func toolsCommand(sys *System, g *globals) *cobra.Command {
 			if err := choose(&install, installFlag, installAsk, installAuto, installNever); err != nil {
 				return fail(ExitUsage, fmt.Errorf("--install-tools: %w", err))
 			}
-			repo, remembered, err := g.repoPath(sys)
+			repo, remembered, err := g.chosenRepo(sys, "tools")
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -50,7 +50,7 @@ func toolsCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			defer func() { _ = held.Release() }()
-			tools := secretTools(sys, repo)
+			tools := secretTools(sys, repo.Path)
 			needed, err := neededTools(cmd.Context(), sys, tools, remembered.ExtensionsOff)
 			if err != nil {
 				return fail(ExitFailed, err)

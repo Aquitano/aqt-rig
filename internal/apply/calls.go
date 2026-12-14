@@ -409,11 +409,12 @@ func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
 	return step, missing, exposed
 }
 
-// readValues loads the values once, before the first call, when a call of the profile reads one,
-// and at a terminal asks for the missing ones and loads again. A value a step writes, or a
-// Varlock it installs, is read by the next run.
-func (r *run) readValues() error {
-	r.known = config.Known{Facts: r.facts}
+// warnUnguarded warns of each file of this machine's values that git does not ignore, in a repo
+// the user chose, since only there does git run.
+func (r *run) warnUnguarded() {
+	if r.env.NotChosen {
+		return
+	}
 	unguarded, err := values.FindUnguarded(r.ctx, r.env.Repo, r.plan.Profile)
 	if err != nil {
 		r.print(Warn, "values", err.Error())
@@ -421,10 +422,18 @@ func (r *run) readValues() error {
 	for _, u := range unguarded {
 		r.print(Warn, "values", u.Problem())
 	}
+}
+
+// readValues loads the values once, before the first call, when a call of the profile reads one,
+// and at a terminal asks for the missing ones and loads again. A value a step writes, or a
+// Varlock it installs, is read by the next run.
+func (r *run) readValues() error {
+	r.known = config.Known{Facts: r.facts}
+	r.warnUnguarded()
 	if len(values.Names(r.plan)) == 0 {
 		return nil
 	}
-	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ}
+	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, NotChosen: r.env.NotChosen}
 	loaded, err := values.Load(r.ctx, tools, r.plan, r.facts)
 	if err != nil {
 		return err

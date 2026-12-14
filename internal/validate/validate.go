@@ -1,5 +1,5 @@
 // Package validate reads the whole config repo and reports every problem it finds. Of other
-// programs it starts only Varlock, tsc and git.
+// programs it starts only Varlock, git and tsc, and those only in a repo the user chose.
 package validate
 
 import (
@@ -47,7 +47,8 @@ type Report struct {
 
 // Run checks the repo tools names, then its types. untyped is why .rig/aqt-rig.ts types every
 // value as text, or nil. Its error is a file it could not read for a reason that is not the
-// config's.
+// config's. In a repo the user did not choose it checks only what needs no program: neither
+// Varlock, git nor tsc runs, since the repo's config can make each start other programs.
 func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error) {
 	plans, list := config.Check(tools.Repo)
 	var report Report
@@ -67,6 +68,9 @@ func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error
 	}
 	list = append(list, extensions.InRepo(tools.Repo)...)
 	report.add(list)
+	if tools.NotChosen {
+		return report, nil
+	}
 	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
 		return Report{}, err
 	}
@@ -207,6 +211,7 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 	switch {
 	case why == nil:
 		return false
+	case errors.Is(why, secrets.ErrNotChosen):
 	case errors.Is(why, command.ErrNotFound):
 		r.Unchecked = "varlock is not on the tool path, so the values and the names rig.ts reads went unchecked"
 		if hint := tools.MissingHint(secrets.Varlock); hint != "" {

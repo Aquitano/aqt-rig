@@ -67,7 +67,11 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig why ~/.gitconfig",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys, false, false)
+			found, remembered, err := g.readRepo(sys)
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			m, err := g.builtMachine(cmd.Context(), sys, found, remembered, false, false)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -82,7 +86,7 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 			}
 			known := config.Known{Facts: values.Facts(sys.Home, values.User(sys.Getenv), plan.OS)}
 			if len(values.Names(config.Plan{Calls: declared})) > 0 {
-				tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ}
+				tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ, NotChosen: m.notChosen}
 				machine, err := values.Load(cmd.Context(), tools, config.Plan{Profile: plan.Profile, OS: plan.OS, Calls: declared}, known.Facts)
 				if err != nil {
 					return fail(ExitFailed, err)

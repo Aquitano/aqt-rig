@@ -16,14 +16,12 @@ func runtimeFor(sys *System) rigts.Runtime {
 	return rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 }
 
-// builtMachine is g.machine after running rig.ts, and with write also making the hook match
-// rig.yaml and writing .rig/aqt-rig.ts. With pinned it first refuses, as holdForPin does, before
-// it builds or writes anything.
-func (g *globals) builtMachine(ctx context.Context, sys *System, write, pinned bool) (machine, error) {
-	repo, remembered, err := g.repoPath(sys)
-	if err != nil {
-		return machine{}, err
-	}
+// builtMachine is the machine found works on after running rig.ts, and with write also making
+// the hook match rig.yaml and writing .rig/aqt-rig.ts. Write only a repo chosenRepo gave; one the
+// user did not choose is read without its programs. With pinned it first refuses, as
+// holdForPin does, before it builds or writes anything.
+func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Repo, remembered config.Machine, write, pinned bool) (machine, error) {
+	repo := found.Path
 	p := g.printer(sys)
 	if pinned {
 		if err := holdForPin(p, repo, sys.Version); err != nil {
@@ -36,7 +34,9 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, write, pinned b
 	if _, err := runRig(ctx, sys, repo, write); err != nil {
 		return machine{}, err
 	}
-	return machineAt(repo, remembered)
+	m, err := machineAt(repo, remembered)
+	m.notChosen = !found.Chosen()
+	return m, err
 }
 
 func holdForPin(p printer, repo, version string) error {

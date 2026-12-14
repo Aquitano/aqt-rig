@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/examples"
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -35,7 +37,7 @@ func envAddCommand(sys *System, g *globals) *cobra.Command {
 	var public bool
 	cmd := &cobra.Command{
 		Use:     "add <NAME>",
-		Short:   "Declare one name in .env.schema, sensitive unless --public, and download Varlock if missing",
+		Short:   "Declare one name in .env.schema, sensitive unless --public, and download Varlock if a repo you chose lacks it",
 		Example: "aqt-rig env add GIT_EMAIL --public\naqt-rig env add NPM_TOKEN",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 1 || strings.Contains(args[0], "=") {
@@ -48,7 +50,7 @@ func envAddCommand(sys *System, g *globals) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
-			repo, _, err := g.repoPath(sys)
+			found, _, err := g.readRepo(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -57,7 +59,7 @@ func envAddCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			defer func() { _ = held.Release() }()
-			declared, err := declare(repo, name, public)
+			declared, err := declare(found.Path, name, public)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -70,18 +72,8 @@ func envAddCommand(sys *System, g *globals) *cobra.Command {
 			} else {
 				p.line(apply.Info, "env", name+": already in "+secrets.Schema+". To change its sensitivity, edit the declaration there")
 			}
-			tools := secretTools(sys, repo)
-			if !tools.HasVarlock(cmd.Context()) {
-				if _, err := installTools(cmd.Context(), sys, p, tools, installAuto, []secrets.Tool{secrets.Varlock}, "run aqt-rig tools to download it"); err != nil {
-					return fail(ExitFailed, err)
-				}
-			}
-			if declared.added {
-				where := "which git ignores"
-				if ignored, err := values.LocalIgnored(cmd.Context(), repo); err != nil || !ignored {
-					where = "which git does not ignore here yet; add " + secrets.Local + " and .env.*.local to .gitignore first"
-				}
-				p.line(apply.Info, "env", "aqt-rig apply asks for a value it needs at a terminal and keeps it in "+secrets.Local+", "+where)
+			if err := afterDeclare(cmd.Context(), sys, p, found, declared.added); err != nil {
+				return fail(ExitFailed, err)
 			}
 			return nil
 		},
@@ -92,6 +84,33 @@ func envAddCommand(sys *System, g *globals) *cobra.Command {
 	})
 	cmd.Flags().BoolVar(&public, "public", false, "a value output may show, such as an email; without it the value is sensitive and output never shows it")
 	return cmd
+}
+
+// afterDeclare downloads a missing Varlock and says whether git ignores the values, in a repo the
+// user chose. Asking Varlock for its version or git for its ignore rules can start a program the
+// repo's config names, such as a version manager's shim or core.fsmonitor.
+func afterDeclare(ctx context.Context, sys *System, p printer, found config.Repo, added bool) error {
+	keeps := "aqt-rig apply asks for a value it needs at a terminal and keeps it in " + secrets.Local
+	if !found.Chosen() {
+		if added {
+			p.line(apply.Info, "env", keeps+"; make sure .gitignore holds "+secrets.Local+" and .env.*.local")
+		}
+		return nil
+	}
+	tools := secretTools(sys, found.Path)
+	if !tools.HasVarlock(ctx) {
+		if _, err := installTools(ctx, sys, p, tools, installAuto, []secrets.Tool{secrets.Varlock}, "run aqt-rig tools to download it"); err != nil {
+			return err
+		}
+	}
+	if added {
+		where := "which git ignores"
+		if ignored, err := values.LocalIgnored(ctx, found.Path); err != nil || !ignored {
+			where = "which git does not ignore here yet; add " + secrets.Local + " and .env.*.local to .gitignore first"
+		}
+		p.line(apply.Info, "env", keeps+", "+where)
+	}
+	return nil
 }
 
 type declaration struct{ created, added bool }

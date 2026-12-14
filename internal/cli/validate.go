@@ -13,53 +13,43 @@ import (
 
 func validateCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "validate",
-		Short:   "Report every problem in the config and its types, write .rig/aqt-rig.ts, and run nothing",
+		Use:   "validate",
+		Short: "Check the config and refresh editor types in a repo you chose",
+		Long: "Run rig.ts in aqt-rig's sandbox and check the config. In a repo you chose, validate also writes .rig/aqt-rig.ts " +
+			"and runs Varlock, git and tsc. In a repo it only found in the current folder, it skips these steps " +
+			"and a check without a problem ends partial with exit code 3.",
 		Example: "aqt-rig validate",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			repo, _, err := g.repoPath(sys)
+			found, _, err := g.readRepo(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			built, err := runRig(cmd.Context(), sys, repo, true)
+			repo := found.Path
+			built, err := runRig(cmd.Context(), sys, repo, found.Chosen())
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
 			// A rig.ts that does not build is a problem Run reports.
 			tools := secretTools(sys, repo)
+			tools.NotChosen = !found.Chosen()
 			report, err := validate.Run(cmd.Context(), tools, built.Untyped)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			rig, _ := config.LoadRig(repo)
-			if report.Unchecked != "" {
-				newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
+			printNotes(sys, repo, report)
+			partial := ""
+			if tools.NotChosen {
+				partial = "aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + repoArg(repo) + " runs them"
 			}
-			if report.TypesUnchecked != "" {
-				newPrinter(sys.Stderr, false).line(apply.Warn, "types", report.TypesUnchecked)
-			}
-			check := config.CheckPin(rig.Pin, sys.Version)
-			switch check.Verdict {
-			case config.PinMismatch, config.PinTooOld:
-				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", "this machine differs from the pin: "+check.Held())
-			case config.PinDev:
-				newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
-			case config.Unpinned, config.PinMatches, config.PinSatisfied:
-			}
-			modules, _ := rigts.Outdated(repo, release(sys.Version))
-			for _, s := range modules {
-				switch s.State {
-				case rigts.ModuleBehind, rigts.ModuleEdited, rigts.ModuleEditedBehind:
-					newPrinter(sys.Stderr, false).line(apply.Warn, "modules", moduleLine(s))
-				case rigts.ModuleCurrent, rigts.ModuleUnknown:
-				}
-			}
-			if err := printProblems(sys, g, report.Problems); err != nil {
+			if err := printProblems(sys, g, report.Problems, partial); err != nil {
 				return fail(ExitFailed, err)
 			}
-			if len(report.Problems) > 0 {
+			switch {
+			case len(report.Problems) > 0:
 				return fail(ExitFailed, errQuiet)
+			case partial != "":
+				return fail(ExitAttention, errQuiet)
 			}
 			return nil
 		},
@@ -67,10 +57,42 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 	return cmd
 }
 
-func printProblems(sys *System, g *globals, problems []validate.Problem) error {
+// printNotes says on standard error what validate left unchecked, how this machine stands to the
+// pin, and which module copies are edited or behind. None of them is a problem of the config.
+func printNotes(sys *System, repo string, report validate.Report) {
+	rig, _ := config.LoadRig(repo)
+	if report.Unchecked != "" {
+		newPrinter(sys.Stderr, false).line(apply.Warn, "values", report.Unchecked)
+	}
+	if report.TypesUnchecked != "" {
+		newPrinter(sys.Stderr, false).line(apply.Warn, "types", report.TypesUnchecked)
+	}
+	check := config.CheckPin(rig.Pin, sys.Version)
+	switch check.Verdict {
+	case config.PinMismatch, config.PinTooOld:
+		newPrinter(sys.Stderr, false).line(apply.Warn, "pin", "this machine differs from the pin: "+check.Held())
+	case config.PinDev:
+		newPrinter(sys.Stderr, false).line(apply.Warn, "pin", check.DevWarning())
+	case config.Unpinned, config.PinMatches, config.PinSatisfied:
+	}
+	modules, _ := rigts.Outdated(repo, release(sys.Version))
+	for _, s := range modules {
+		switch s.State {
+		case rigts.ModuleBehind, rigts.ModuleEdited, rigts.ModuleEditedBehind:
+			newPrinter(sys.Stderr, false).line(apply.Warn, "modules", moduleLine(s))
+		case rigts.ModuleCurrent, rigts.ModuleUnknown:
+		}
+	}
+}
+
+// printProblems prints the problems, and when there are none says so, unless partial says what
+// was left out of the check.
+func printProblems(sys *System, g *globals, problems []validate.Problem, partial string) error {
 	switch {
 	case g.json:
 		return g.document(append([]validate.Problem{}, problems...))
+	case len(problems) == 0 && partial != "":
+		g.printer(sys).line(apply.Warn, "partial", "no problems found in what ran, but "+partial)
 	case len(problems) == 0:
 		g.printer(sys).line(apply.OK, "valid", "no problems found")
 	default:

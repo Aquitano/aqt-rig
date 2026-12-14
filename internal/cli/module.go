@@ -55,15 +55,15 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:     "add <module>",
 		Short:   "Copy a TypeScript module into the repo and update any imports from aqt-rig/<module>",
-		Long:    "The agents module sets up coding agents with agents(). The argus module installs the optional machine worker with argus(). The git module chooses a Git identity by repository folder with gitIdentities(). Each copy belongs to the repo and can be edited there.",
+		Long:    "The agents module sets up coding agents with agents(). The argus module installs the optional machine worker with argus(). The git module chooses a Git identity by repository folder with gitIdentities(). Each copy belongs to the repo and can be edited there. It works only in a repo you chose with --repo or machine.yaml.",
 		Example: "aqt-rig module add agents\naqt-rig module add argus\naqt-rig module add git",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, _, err := g.chosenRepo(sys, "module add")
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			done, err := rigts.Add(cmd.Context(), repo, args[0], release(sys.Version))
+			done, err := rigts.Add(cmd.Context(), repo.Path, args[0], release(sys.Version))
 			p := g.printer(sys)
 			for _, file := range done.Files {
 				p.line(apply.OK, "add", file)
@@ -90,7 +90,7 @@ func moduleUpdateCommand(sys *System, g *globals) *cobra.Command {
 		Short:   "Update the named copies, or every copy lib/modules.json lists, to the modules this aqt-rig ships",
 		Example: "aqt-rig module update\naqt-rig module update agents",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -262,7 +262,7 @@ func moduleOutdatedCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig module outdated",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

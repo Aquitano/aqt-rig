@@ -16,6 +16,7 @@ type RepoSource int
 const (
 	FromFlag RepoSource = iota
 	FromEnv
+	// FromFolder is a repo found from the current folder that is not the remembered checkout.
 	FromFolder
 	FromMachine
 	FromDotfiles
@@ -25,11 +26,26 @@ const (
 type Repo struct {
 	Path   string
 	Source RepoSource
+	// Skipped names the nearest config folder passed over during the ownership check.
+	Skipped string
+}
+
+// Chosen says whether the user chose the repo: --repo or $AQT_RIG_REPO named it, or it is the
+// checkout machine.yaml remembers, else ~/.dotfiles. A repo only found from the current folder
+// was not chosen, so aqt-rig starts none of the programs it names.
+func (r Repo) Chosen() bool {
+	switch r.Source {
+	case FromFlag, FromEnv, FromMachine, FromDotfiles:
+		return true
+	case FromFolder:
+	}
+	return false
 }
 
 // FindRepo picks the repo a command reads: the flag, then the environment, then dir or the
-// nearest folder above it that holds a rig.yaml, then machine.yaml, then ~/.dotfiles when it
-// holds one. A folder the flag, the environment or machine.yaml names must hold a rig.yaml.
+// nearest folder above it that holds a rig.yaml and that the user owns, then machine.yaml, then
+// ~/.dotfiles when it holds one. A folder the flag, the environment or machine.yaml names must
+// hold a rig.yaml. A folder found from dir that is the remembered checkout counts as remembered.
 func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error) {
 	named := []struct {
 		path   string
@@ -41,10 +57,16 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 			return explicitRepo(n.path, n.source, n.by, home)
 		}
 	}
+	var skipped string
 	if dir != "" {
 		for d := dir; ; d = filepath.Dir(d) {
 			if HasRig(d) {
-				return Repo{Path: d, Source: FromFolder}, nil
+				if ownedByUser(d) {
+					return Repo{Path: d, Source: folderSource(d, machine, home), Skipped: skipped}, nil
+				}
+				if skipped == "" {
+					skipped = d
+				}
 			}
 			if filepath.Dir(d) == d {
 				break
@@ -52,17 +74,34 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 		}
 	}
 	if machine.Repo != "" {
-		return explicitRepo(machine.Repo, FromMachine, MachineFile(home), home)
+		found, err := explicitRepo(machine.Repo, FromMachine, MachineFile(home), home)
+		found.Skipped = skipped
+		return found, err
 	}
 	dotfiles := filepath.Join(home, ".dotfiles")
 	if HasRig(dotfiles) {
-		return Repo{Path: dotfiles, Source: FromDotfiles}, nil
+		return Repo{Path: dotfiles, Source: FromDotfiles, Skipped: skipped}, nil
+	}
+	if skipped != "" {
+		return Repo{Skipped: skipped}, errors.New("found no config repository: skipped a folder because ownership could not be confirmed")
 	}
 	looked := "no " + rigFile + " in " + dotfiles
 	if dir != "" {
 		looked = fmt.Sprintf("no %s in %s or a folder above it, and none in %s", rigFile, dir, dotfiles)
 	}
 	return Repo{}, errors.New("found no config repository: " + looked + "\ncreate one with aqt-rig new <dir>, or name one with --repo <dir>")
+}
+
+// folderSource is what named dir, a repo found from the current folder: machine.yaml or
+// ~/.dotfiles when dir is the remembered checkout, else the folder alone.
+func folderSource(dir string, machine Machine, home string) RepoSource {
+	switch {
+	case machine.Repo != "" && SameFolder(dir, ExpandHome(machine.Repo, home)):
+		return FromMachine
+	case machine.Repo == "" && SameFolder(dir, filepath.Join(home, ".dotfiles")):
+		return FromDotfiles
+	}
+	return FromFolder
 }
 
 func explicitRepo(path string, source RepoSource, by, home string) (Repo, error) {

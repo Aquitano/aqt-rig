@@ -67,7 +67,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitUsage, err)
 			}
-			dir, _, err := g.destination(sys)
+			dir, err := g.destination(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
