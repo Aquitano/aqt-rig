@@ -126,18 +126,22 @@ func pointOriginUpstream(ctx context.Context, repo, work, noHooks string) error 
 }
 
 func trackUpstream(ctx context.Context, repo, work, noHooks, upstream string) error {
-	refs, err := git(ctx, repo, "for-each-ref", "--format=%(objectname) %(refname) %(symref)", "refs/remotes/origin/")
+	// A refname may hold Unicode spaces, and git trims the output, so each field ends in a NUL.
+	refs, err := git(ctx, repo, "for-each-ref", "--format=%(objectname)%00%(refname)%00%(symref)%00", "refs/remotes/origin/")
 	if err != nil {
 		return err
 	}
 	var create strings.Builder
 	var links [][]string
 	for line := range strings.Lines(refs) {
-		switch fields := strings.Fields(line); len(fields) {
-		case 2:
+		fields := strings.Split(line, "\x00")
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[2] == "" {
 			fmt.Fprintf(&create, "create %s %s\n", fields[1], fields[0])
-		case 3:
-			links = append(links, fields[1:])
+		} else {
+			links = append(links, fields[1:3])
 		}
 	}
 	if _, err := git(ctx, work, "-c", noHooks, "remote", "remove", "origin"); err != nil {

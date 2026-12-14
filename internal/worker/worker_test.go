@@ -665,8 +665,8 @@ func TestAJobComparesAgainstTheOriginTheRepositoryLastFetched(t *testing.T) {
 	commit := []string{"-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "local"}
 	for _, args := range [][]string{
 		{"remote", "add", "origin", "https://git.example/demo.git"},
-		{"update-ref", "refs/remotes/origin/main", fetched},
-		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"},
+		{"update-ref", "refs/remotes/origin/Fix\u00a0", fetched},
+		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/Fix\u00a0"},
 		{"branch", "local-only"},
 		commit,
 	} {
@@ -679,7 +679,7 @@ func TestAJobComparesAgainstTheOriginTheRepositoryLastFetched(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, log := runJob(t, repo, head, "git", "for-each-ref", "--format=%(refname) %(objectname) %(symref)", "refs/remotes/")
-	want := fmt.Sprintf("refs/remotes/origin/HEAD %s refs/remotes/origin/main\nrefs/remotes/origin/main %s \n", fetched, fetched)
+	want := fmt.Sprintf("refs/remotes/origin/Fix\u00a0 %s \nrefs/remotes/origin/HEAD %s refs/remotes/origin/Fix\u00a0\n", fetched, fetched)
 	if result.State != succeeded || !strings.Contains(log, want) || strings.Count(log, "refs/remotes/") != 3 {
 		t.Fatalf("the tracking refs of the clone: %+v\n%s", result, log)
 	}
