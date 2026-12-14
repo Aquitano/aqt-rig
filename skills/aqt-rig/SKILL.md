@@ -7,7 +7,14 @@ description: Operate aqt-rig, which makes this machine match a config repository
 
 ## Before you write config
 
-Take stock of what aqt-rig ships first: run `aqt-rig module list`, and read the table of hand-rolled patterns in `config.md`. Use those modules and `m.*` calls, and write a shell step only for what they cannot express. To migrate a setup from Dotbot, chezmoi, stow or shell scripts, redesign it around these features instead of porting it file by file. The migration is done when each piece of the old setup is a module, an `m.*` call, or a step for something none of them covers. A setup or migration the owner asked for includes `aqt-rig module add` for the modules it uses.
+Take stock of what aqt-rig ships first: run `aqt-rig module list`, and read the table of hand-rolled patterns in `config.md`. Use those modules and `m.*` calls, and write a shell step only for what they cannot express. To migrate a setup from Dotbot, chezmoi, stow or shell scripts, do not port it file by file:
+
+1. List each piece of the old setup: every link, template, script and install command.
+2. Beside each piece, write the row of the table in `config.md`, the module or the `m.*` call that replaces it. Several pieces often become one call, as every link into an agent's folder becomes one `agents()` call.
+3. Mark a piece as a shell step only when no row, module or `m.*` call covers it, and write the reason beside it.
+4. Write the config from that list, and put the list in your report to the owner.
+
+The migration is done when the repo holds no pattern from the left column of the table, and each shell step has its reason in the list.
 
 ## How it works
 
@@ -26,7 +33,7 @@ A command works on the repo `--repo` or `$AQT_RIG_REPO` names, else the current 
 4. `aqt-rig apply` applies. Without a terminal it asks nothing and leaves what needs a person.
 5. `aqt-rig sync` commits, takes in, pushes and applies. `aqt-rig sync --dry-run` says what it would do.
 
-Run these only when the owner asks: `aqt-rig init`, `aqt-rig timer on|off`, `aqt-rig upgrade` (its `--dry-run` is always safe), `aqt-rig pin`, `aqt-rig apply --overwrite <file>`, `aqt-rig module add` and `aqt-rig module update`.
+Run these only when the owner asks: `aqt-rig init`, `aqt-rig timer on|off`, `aqt-rig upgrade` (its `--dry-run` is always safe), `aqt-rig pin`, `aqt-rig apply --overwrite <file>` and `aqt-rig module update`. `aqt-rig module add <module>` copies files into `lib/` and commits nothing. Run it when a new config repository or a migration the owner asked for needs a shipped module the repo has no copy of yet (`aqt-rig module list` shows which), and ask first in every other case. In a repo that `init` has not chosen yet, pass `--repo <path>`.
 
 A machine without a config repository starts one with `aqt-rig new <dir> --yes` and the flags the owner asked for (`aqt-rig new --help`); without `--yes`, a terminal opens a form. It writes the example, installs this skill into the repo's shared skills (`--skill local|global|none`) and runs `git init`. The first commit and a private remote are the owner's. Then, in `<dir>`, `aqt-rig apply --dry-run` previews and `aqt-rig init` sets the machine up, remembers the repo and turns the timer on.
 
