@@ -99,9 +99,14 @@ export function openStore(file: string, clock: Clock = Date.now) {
     if (!sql("SELECT 1 FROM clients WHERE kind='worker' AND id=?").get(id)) {
       throw new NotFound({ message: "Unknown worker" });
     }
-    sql(
-      approved ? "INSERT OR IGNORE INTO approvals VALUES(?,?)" : "DELETE FROM approvals WHERE id=? AND project=?",
-    ).run(id, project);
+    if (approved) {
+      sql("INSERT OR IGNORE INTO approvals VALUES(?,?)").run(id, project);
+      return;
+    }
+    transaction(() => {
+      sql("DELETE FROM approvals WHERE id=? AND project=?").run(id, project);
+      queue.withdraw(id, project);
+    });
   }
   const reserve = (id: string, value: boolean) => update(id, "reserved", Number(value));
   const setBadge = (id: string, badge: BadgeChoice | null) => update(id, "badge", badge && JSON.stringify(badge));

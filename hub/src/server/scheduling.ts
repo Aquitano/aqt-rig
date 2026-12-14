@@ -100,6 +100,15 @@ export function jobQueue(sql: Statements, clock: Clock) {
   }
   const expire = () => end("Worker stopped renewing its job", "lease<?", clock());
   const lose = (worker: string) => end("Worker revoked", "worker=?", worker);
+  // A job whose patch is still stored may have reached the worker or not, so it is neither sent again nor queued
+  // again. Its worker stops it at the next heartbeat. A job the worker acknowledged keeps running.
+  const withdraw = (worker: string, project: string) =>
+    end(
+      "Project approval withdrawn before the worker acknowledged the job",
+      "worker=? AND project=? AND patch IS NOT NULL",
+      worker,
+      project,
+    );
 
   function approvals() {
     const projects = new Map<string, Set<string>>();
@@ -324,5 +333,5 @@ export function jobQueue(sql: Statements, clock: Clock) {
     sql("DELETE FROM jobs WHERE finished IS NOT NULL AND finished<?").run(now - retention);
   }
 
-  return { approvals, expire, lose, runners, getJob, submit, claim, waiting, renew, cancel, output, finish };
+  return { approvals, expire, lose, withdraw, runners, getJob, submit, claim, waiting, renew, cancel, output, finish };
 }

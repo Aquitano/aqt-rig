@@ -560,6 +560,26 @@ await test("a worker gets jobs only for the projects the operator approved for i
   assert.equal((await post("/api/approve", { id: "nobody", project: "demo", approved: true })).status, 404);
 });
 
+await test("withdrawing a project ends its unacknowledged jobs and lets acknowledged ones finish", (t) => {
+  const { store, enroll } = hub(t);
+  enroll("build");
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 2 }));
+  const patch = Buffer.from("diff").toString("base64");
+  const running = store.submit({ ...input(), patch });
+  assert.equal(store.claim("build", "first")?.id, running.id);
+  assert.deepEqual(store.heartbeat("build", beat(commit, ["demo"], { slots: 2, active: [running.id] })).cancel, []);
+  const unread = store.submit({ ...input(), patch });
+  assert.equal(store.claim("build", "second")?.id, unread.id);
+
+  store.approve("build", "demo", false);
+  assert.equal(store.claim("build", "second"), null, "a repeated claim does not deliver the patch again");
+  assert.equal(store.getJob(unread.id).state, "lost");
+  const reply = store.heartbeat("build", beat(commit, ["demo"], { slots: 2, active: [running.id, unread.id] }));
+  assert.deepEqual(reply.cancel, [unread.id], "a worker that did read the reply stops the job");
+  store.finish("build", running.id, succeeded);
+  assert.equal(store.getJob(running.id).state, "succeeded");
+});
+
 await test("a hub from before approvals leaves every offer waiting and keeps stored approvals", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "rig-approvals-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
