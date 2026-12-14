@@ -32,7 +32,7 @@ aqt-rig init
 
 Inside the repo's folder, or any folder below it, every command reads that repo. Until `init` or `--repo` chooses it, aqt-rig runs none of its programs there, such as Varlock or a step check, and `apply`, `sync`, `timer on`, `tools`, `module add` and `upgrade` refuse it, so a `rig.yaml` in a folder you did not mean cannot take over. `--repo` or `AQT_RIG_REPO` names another. On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and registers an hourly timer.
 
-To let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts, paste this prompt, which `new` also prints:
+After `aqt-rig new ~/.dotfiles`, paste this prompt to let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts. For a repo in another folder, paste the prompt `new` prints, which names that folder:
 
 ```text
 Set up my config with aqt-rig in ~/.dotfiles.
