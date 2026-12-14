@@ -56,12 +56,30 @@ function parse<S extends Decoder>(schema: S, input: unknown): S["Type"] {
   throw new Invalid({ message: `Invalid ${field || "request"}: ${message}` });
 }
 
-function operator(c: Context, secret?: string) {
-  if (!secret) {
-    return /^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/i.test(c.req.header("host") ?? "");
+const loopback = /^(localhost|127\.0\.0\.1|\[::1\])$/i;
+const forwarding = /^(forwarded|via|x-real-ip|x-forwarded-.+)$/;
+const fromHere = (url: string | undefined) => url === undefined || loopback.test(URL.parse(url)?.hostname ?? "");
+
+function refusal(c: Context, secret?: string) {
+  const required = "Access through the operator proxy is required";
+  if (secret) {
+    const header = Buffer.from(c.req.header("X-Rig-Hub-Proxy") ?? "");
+    return header.length === Buffer.byteLength(secret) && timingSafeEqual(Buffer.from(secret), header)
+      ? undefined
+      : required;
   }
-  const header = Buffer.from(c.req.header("X-Rig-Hub-Proxy") ?? "");
-  return header.length === Buffer.byteLength(secret) && timingSafeEqual(Buffer.from(secret), header);
+  // The Host check stops DNS rebinding. The rest stops a proxy that forwards to the loopback port.
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/i.test(c.req.header("host") ?? "")) {
+    return required;
+  }
+  if (
+    [...c.req.raw.headers.keys()].some((name) => forwarding.test(name)) ||
+    !fromHere(c.req.header("origin")) ||
+    !fromHere(c.req.header("referer"))
+  ) {
+    return "Without HUB_PROXY_SECRET_FILE the hub answers the operator only on this machine. A hub behind a proxy needs HUB_PROXY_SECRET_FILE.";
+  }
+  return undefined;
 }
 
 function page(html: string) {
@@ -155,8 +173,9 @@ export function createApp({
         throw new Unauthorized({ message: "Observer access required" });
       }
     } else {
-      if (!operator(c, proxySecret)) {
-        throw new Forbidden({ message: "Access through the operator proxy is required" });
+      const refused = refusal(c, proxySecret);
+      if (refused) {
+        throw new Forbidden({ message: refused });
       }
       if (path.startsWith("/api/") && c.req.header("X-Rig-Hub") !== "operator") {
         throw new Forbidden({ message: "Missing operator header" });

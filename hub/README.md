@@ -42,6 +42,8 @@ For a real account, follow [the observer guide](observer/README.md) and [the opt
 
 Run `node dist/server.mjs` from this folder. Open [the local hub](http://127.0.0.1:8787). The default operator interface trusts local access and binds to IPv4 loopback. Use it on a machine where you trust the other local users. The dashboard sends `X-Rig-Hub: operator` with every API request, and the hub refuses an operator API request without it, so another web page open in the same browser cannot call the API. Set `HUB_DATA` to choose the database directory (default `./data`), `PORT` to change the port and `HUB_SETTINGS` to point to a JSON settings file.
 
+Without `HUB_PROXY_SECRET_FILE`, never put the hub behind a reverse proxy. A proxy on the same machine reaches the hub from loopback, so everyone who can reach the proxy would get the operator interface. The hub refuses an operator request that carries `Forwarded`, `Via`, `X-Real-IP` or any `X-Forwarded-` header, or an `Origin` or `Referer` from another host. This catches common proxies but not every one: a proxy that adds none of these headers still gets through. For access from other machines, follow [the access proxy setup](#docker-behind-your-existing-access-proxy).
+
 The view starts empty.
 
 ### Docker behind your existing access proxy

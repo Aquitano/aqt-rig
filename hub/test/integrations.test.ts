@@ -57,6 +57,34 @@ await test("the proxy, workers and submitters have separate access, and a collec
   assert.equal(store.identify(token), undefined);
 });
 
+await test("a hub without the proxy secret refuses an operator request that a proxy forwarded or another site sent", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const app = createApp({ store, html: "" });
+  const request = (path: string, headers: Record<string, string>) =>
+    app.request(path, { headers: { host: "127.0.0.1:8787", "X-Rig-Hub": "operator", ...headers } });
+  assert.equal((await request("/api/fleet", {})).status, 200);
+  const here = { Origin: "http://localhost:8787", Referer: "http://[::1]:8787/#/machines" };
+  assert.equal((await request("/api/fleet", here)).status, 200);
+  for (const [name, value] of [
+    ["X-Forwarded-For", "203.0.113.7"],
+    ["X-Forwarded-Proto", "https"],
+    ["Forwarded", "for=203.0.113.7"],
+    ["X-Real-IP", "203.0.113.7"],
+    ["Via", "1.1 proxy"],
+    ["Origin", "https://hub.example.org"],
+    ["Origin", "null"],
+    ["Referer", "https://hub.example.org/"],
+  ]) {
+    const response = await request("/api/fleet", { [name]: value });
+    assert.equal(response.status, 403);
+    assert.match((await response.json()).error, /A hub behind a proxy needs HUB_PROXY_SECRET_FILE/);
+  }
+  assert.equal((await request("/", { "X-Forwarded-For": "203.0.113.7" })).status, 403);
+  const submitter = `Bearer ${store.issue("submitter", "agent")}`;
+  assert.equal((await request("/api/submit/offers", { authorization: submitter, Via: "1.1 proxy" })).status, 200);
+});
+
 await test("config edits reject stale diffs and create a review branch without updating the default branch", async (t) => {
   const store = openStore(":memory:");
   const tmp = await mkdtemp(join(tmpdir(), "rig-pr-"));
