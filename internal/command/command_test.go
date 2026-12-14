@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -135,5 +136,42 @@ func TestFindPassesOverARelativeFolder(t *testing.T) {
 	path := filepath.Join(dir, "first") + string(os.PathListSeparator) + filepath.Join(dir, "bin")
 	if got, ok := command.Find("aqt-rig-test-tool", path, noPathext); !ok || got != filepath.Join(dir, "bin", name) {
 		t.Errorf("without PATHEXT, Find = %q, %v; want the program in bin", got, ok)
+	}
+}
+
+func TestToolDirsOfferAFolderOnlyOnItsSystemAndOnlyWhenAbsolute(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home)
+	local := filepath.Join(home, "AppData", "Local")
+	winget := filepath.Join(local, "Microsoft", "WinGet", "Links")
+	folders := []string{filepath.Join(home, ".local", "bin"), winget}
+	if runtime.GOOS != "windows" {
+		// Under the working directory, where a relative C:/Program Files/PowerShell/7 would lead.
+		folders = append(folders, filepath.Join(home, "C:", "Program Files", "PowerShell", "7"))
+	}
+	for _, folder := range folders {
+		if err := os.MkdirAll(folder, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getenv := func(name string) string {
+		if name == "LOCALAPPDATA" {
+			return local
+		}
+		return ""
+	}
+	for _, goos := range []string{"windows", "darwin", "linux"} {
+		dirs := command.ToolDirsOn(goos, home, getenv)
+		if !slices.Contains(dirs, filepath.Join(home, ".local", "bin")) {
+			t.Errorf("%s: %q lacks ~/.local/bin", goos, dirs)
+		}
+		if slices.Contains(dirs, winget) != (goos == "windows") {
+			t.Errorf("%s: %q, want WinGet's links on Windows alone", goos, dirs)
+		}
+		for _, dir := range dirs {
+			if !filepath.IsAbs(dir) {
+				t.Errorf("%s: %q holds the relative folder %q", goos, dirs, dir)
+			}
+		}
 	}
 }

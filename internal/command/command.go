@@ -156,24 +156,39 @@ func ToolPath(home string, getenv func(string) string) string {
 
 // ToolDirs are the bin folders installers add to shell profiles that exist on this machine.
 func ToolDirs(home string, getenv func(string) string) []string {
-	local := getenv("LOCALAPPDATA")
-	if local == "" {
-		local = home
-	}
-	candidates := []string{
-		"/opt/homebrew/bin",
-		filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".local", "share", "mise", "shims"),
-		filepath.Join(local, "mise", "shims"),
-		filepath.Join(local, "Microsoft", "WinGet", "Links"),
-		"C:/Program Files/PowerShell/7",
-		"/usr/local/bin",
-		"/home/linuxbrew/.linuxbrew/bin",
+	return toolDirsOn(runtime.GOOS, home, getenv)
+}
+
+// toolDirsOn offers each folder only on the system goos it belongs to, and keeps it only when it
+// is absolute here. On Windows /opt/homebrew/bin names a folder on the current drive, which any
+// account may create, and on Linux C:/Program Files/PowerShell/7 a folder under the working
+// directory: a program planted there would run before the real one in every step.
+func toolDirsOn(goos, home string, getenv func(string) string) []string {
+	candidates := []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".local", "share", "mise", "shims")}
+	switch goos {
+	case "windows":
+		local := getenv("LOCALAPPDATA")
+		if local == "" {
+			local = home
+		}
+		candidates = append(candidates,
+			filepath.Join(local, "mise", "shims"),
+			filepath.Join(local, "Microsoft", "WinGet", "Links"),
+			"C:/Program Files/PowerShell/7",
+		)
+	case "darwin":
+		candidates = append([]string{"/opt/homebrew/bin"}, append(candidates, "/usr/local/bin")...)
+	default:
+		candidates = append(candidates, "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
 	}
 	var found []string
-	for _, dir := range candidates {
+	for _, candidate := range candidates {
+		dir := filepath.FromSlash(candidate)
+		if !filepath.IsAbs(dir) {
+			continue
+		}
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			found = append(found, filepath.FromSlash(dir))
+			found = append(found, dir)
 		}
 	}
 	return found
