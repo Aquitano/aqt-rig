@@ -13,6 +13,7 @@ import {
   HubStore,
   listen,
   runMain,
+  serverOptions,
   StartupError,
 } from "./runtime.ts";
 import { settings, sources } from "./sources.ts";
@@ -42,7 +43,7 @@ const hub = Effect.gen(function* () {
   });
   const proxied = Option.isSome(proxySecret);
   const hostname = proxied ? "0.0.0.0" : "127.0.0.1";
-  const address = yield* listen(createAdaptorServer({ fetch: app.fetch }), { hostname, port });
+  const address = yield* listen(createAdaptorServer({ fetch: app.fetch, serverOptions }), { hostname, port });
   yield* Console.log(
     `Argus listening on ${hostname}:${address.port}${proxied ? " behind the access proxy" : " (local only)"}`,
   );

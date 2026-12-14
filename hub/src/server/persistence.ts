@@ -68,6 +68,9 @@ export function openDatabase(file: string) {
       WHERE info -> '$.inventory' IS NOT NULL OR info -> '$.inventoryError' IS NOT NULL;
     COMMIT;
   `);
+  // A hub before approvals let a worker take a job for any project it offered. Its offers start unapproved,
+  // so a stolen worker token that offered another project does not keep that project's jobs after the upgrade.
+  db.exec("CREATE TABLE IF NOT EXISTS approvals (id TEXT, project TEXT, PRIMARY KEY (id,project))");
   // Every key is SQL text built from constants, so the cache holds a fixed set of statements.
   const prepared = new Map<string, StatementSync>();
   const sql: Statements = (text) => {

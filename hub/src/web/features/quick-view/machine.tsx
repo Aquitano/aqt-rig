@@ -15,7 +15,8 @@ import {
   type Device,
 } from "../../../domain/fleet";
 import { autoBadge } from "../../../domain/identity";
-import { message, useHub } from "../../hub";
+import { groupBy } from "../../../domain/work";
+import { message, requests, useHub } from "../../hub";
 import { ago, GuideLink, reportLine } from "../shared";
 import { Traffic } from "../../ui/chart";
 import { BadgeChooser, Detail, Glyph } from "../../ui";
@@ -52,6 +53,43 @@ function Delivery({ host, offline, now }: { host: Host; offline: boolean; now: n
           </p>
         </details>
       )}
+    </>
+  );
+}
+
+/** A worker gets jobs only for the projects the operator approved for it, whatever else it offers. */
+function Projects({ host }: { host: Host }) {
+  const { refresh } = useHub();
+  const change = useMutation({
+    mutationFn: (input: { project: string; approved: boolean }) => requests.approve({ id: host.id, ...input }),
+    onSuccess: refresh,
+  });
+  const rows = [
+    ...Array.from(groupBy(host.awaiting ?? [], (o) => o.project), ([project, offers]) => ({
+      project,
+      approved: false,
+      note: `Waiting for approval · ${offers.map((o) => o.task).join(", ")}`,
+    })),
+    ...(host.approved ?? []).map((project) => ({ project, approved: true, note: "Approved" })),
+  ];
+  return (
+    <>
+      {rows.map(({ project, approved, note }) => (
+        <div key={project} className="detail">
+          <span>{project}</span>
+          <span className="inline">
+            <span className={approved ? "" : "amber"}>{note}</span>{" "}
+            <button
+              type="button"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ project, approved: !approved })}
+            >
+              {approved ? "Withdraw" : "Approve"}
+            </button>
+          </span>
+        </div>
+      ))}
+      {change.isError && <p role="alert">{message(change.error)}</p>}
     </>
   );
 }
@@ -182,6 +220,7 @@ export function Machine({ m }: { m: Device }) {
           </p>
         </>
       )}
+      <Projects host={m.host} />
       {notes.map(([name, note], i) => (
         <Detail key={i} name={name}>
           {note}
