@@ -624,9 +624,10 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 // repoLocation are the variables `git rev-parse --local-env-vars` lists. Each one can point a
 // command at another repository, such as the one whose hook or `git rebase --exec` started
 // aqt-rig, so every git command aqt-rig starts runs without them, in any case since Windows
-// ignores it.
+// ignores it. GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT are on git's list and not on this one:
+// they carry settings, and on some machines the credential helper that fetch and push need.
 var repoLocation = []string{
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG",
 	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
 	"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
 	"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",

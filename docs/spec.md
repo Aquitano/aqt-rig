@@ -98,7 +98,7 @@ When a folder that `--repo`, `$AQT_RIG_REPO` or `machine.yaml` names has no `rig
 
 Two commands write a repo that need not exist yet and ignore the current folder: `new` without `<dir>` and `init <git-url>`. They use `--repo`, then `$AQT_RIG_REPO`, then the repo `machine.yaml` remembers, then `~/.dotfiles`. `aqt-rig hook pre-push` works on the current folder alone (see The pre-push hook), and the scheduled job passes `--repo`.
 
-The folder a command works on is also the repository every git command aqt-rig starts works on, `git clone` included. Each one runs without the variables `git rev-parse --local-env-vars` lists, such as `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, whatever the case of their names. A hook of another repository, `git rebase --exec` or a shell inside a linked worktree sets them, and with them a sync would commit and push the config repo's files into that other repository.
+The folder a command works on is also the repository every git command aqt-rig starts works on, `git clone` included. Each one runs without the variables `git rev-parse --local-env-vars` lists, such as `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, whatever the case of their names. `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` stay: they carry git settings, such as a credential helper, and name no repository. A hook of another repository, `git rebase --exec` or a shell inside a linked worktree sets them, and with them a sync would commit and push the config repo's files into that other repository.
 
 ### Profile assignment
 
