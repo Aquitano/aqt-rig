@@ -18,6 +18,25 @@ Import the core helpers and types from `"aqt-rig"`. Import modules from the file
 
 `rig.yaml` holds only `rig`, `hooks`, `sync`, `upgrade` and `skills.source`. `validate` names any other key there and where it goes in `rig.ts`.
 
+## What replaces a hand-rolled setup
+
+`aqt-rig module list` names the modules aqt-rig ships, and `aqt-rig module add <module>` copies one into `lib/`. Replace each pattern on the left with what stands on its right. A shell step is for what none of them covers, such as installing a package.
+
+| Hand-rolled | What aqt-rig ships |
+|---|---|
+| A link per coding agent for its instructions, its skills and its settings | `agents()` from `lib/agents/` (see `agents.md`). An agent without a shipped adapter gets an entry with its own `instructionsFile` and `skillsDir` |
+| A template or a copy of a JSON or TOML file an app also writes | `m.json(target, keys)` or `m.toml(target, keys)`, which set only those keys |
+| One copy of a file per OS or kind of machine | One target with an `m.toml()` or `m.json()` call in each module that adds keys. Calls on one target are parts of one file |
+| A git config template, or `git config --global` in a step | `m.gitconfig("~/.gitconfig", { ... })` with hand-written settings in a linked file it includes (see `files.md`); `gitIdentities()` from `aqt-rig module add git` for an identity per folder |
+| An INI file such as `~/.npmrc` written by a script | `m.ini(target, keys)` |
+| `curl ... \| sh` in a step | `run: installer("https://...")` |
+| A binary downloaded and checked by hand | `download({ url, sha256, target, executable: true })` as both `check` and `run` |
+| `test -e`, `test -L` or `command -v` as a step's check | `exists("~/...")`, `isLink("~/...")` or `onPath("tool")` |
+| A marker file, so a step runs again after a repo file changes | `check: unchanged("path/in/repo")` |
+| A constant that differs per profile, in the code or as a module argument | A value in `.env.<profile>`, read as `env.NAME` (see `values.md`) |
+| An `if` on the OS, the machine or a flag around calls | `m.os` in TypeScript, `m.when(env.NAME.is(value), () => { ... })` or `m.match(m.arch, { ... })` |
+| A script that removes dead links | `m.clean(...folders)` |
+
 ## Checking a change
 
 Every command that needs the plan runs `rig.ts` itself, so an edit needs no build before `apply`. After you change `rig.yaml` or a `.ts` file:

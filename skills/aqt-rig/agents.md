@@ -25,6 +25,7 @@ To share a gateway with every machine, declare its addresses in `.env.schema` as
 
 A library module, such as `agents`, is used only as the repo's own copy in `lib/<module>/`, which `lib/modules.json` records. Edit the copy in place; it is the repo's code.
 
+- `aqt-rig module list` names each module this aqt-rig ships with the function a profile calls and what it does, and in a config repo how the repo's copy stands. It changes nothing and works without a repo.
 - `aqt-rig module outdated` prints each copy's state: `current`, `behind`, `edited`, `edited-and-behind` or `unknown` (see `codes.md`). It changes nothing.
 - `aqt-rig module update [<module>...]` updates a copy nobody edited to the module this aqt-rig ships, and prints per profile each call the update added, changed, removed or moved, without running anything. Run it only with the owner's agreement, and show them that plan before you commit it. For an edited copy it changes nothing, prints a diff and exits 3, since only a person can merge the two.
 - `aqt-rig module add <module>` copies a module into `lib/<module>`, points the imports at the copy and records it in `lib/modules.json`. It commits nothing.

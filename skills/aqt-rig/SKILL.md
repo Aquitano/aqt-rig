@@ -1,9 +1,13 @@
 ---
 name: aqt-rig
-description: Operate aqt-rig, which makes this machine match a config repository (rig.ts, usually ~/.dotfiles) and keeps agent skills in step across machines. Use when `aqt-rig status` reports a problem or a sync stopped, when a skill edit did not reach another machine, before changing files, values or modules in the config repository, or when setting up a machine or a new config repository.
+description: Operate aqt-rig, which makes this machine match a config repository (rig.ts, usually ~/.dotfiles) and keeps agent skills in step across machines. Use when `aqt-rig status` reports a problem or a sync stopped, when a skill edit did not reach another machine, before changing files, values or modules in the config repository, when setting up a machine or a new config repository, or when migrating dotfiles into one.
 ---
 
 # aqt-rig
+
+## Before you write config
+
+Take stock of what aqt-rig ships first: run `aqt-rig module list`, and read the table of hand-rolled patterns in `config.md`. Use those modules and `m.*` calls, and write a shell step only for what they cannot express. To migrate a setup from Dotbot, chezmoi, stow or shell scripts, redesign it around these features instead of porting it file by file. The migration is done when each piece of the old setup is a module, an `m.*` call, or a step for something none of them covers. A setup or migration the owner asked for includes `aqt-rig module add` for the modules it uses.
 
 ## How it works
 
@@ -50,7 +54,7 @@ Each file sits beside this one. Without an installed copy, `aqt-rig skill print 
 - `codes.md`: every exit code, health finding, state and reason code, with what to do. Open it when a command exits non-zero or `status` has a finding.
 - `status.md`: the keys of `status --json` and the `--json` document of every other command. Open it before you parse output.
 - `sync.md`: what sync commits and pushes, waiting files, resolving a conflict, and the pinned release. Open it when sync stopped or a change did not reach another machine.
-- `config.md`: `rig.ts`, profiles, modules, the `m.*` calls, `rig.yaml`, and checking the TypeScript. Open it before you edit a `.ts` file or `rig.yaml`.
+- `config.md`: `rig.ts`, profiles, modules, the `m.*` calls, what replaces each hand-rolled pattern, `rig.yaml`, and checking the TypeScript. Open it before you edit a `.ts` file or `rig.yaml`, and before you migrate a setup.
 - `files.md`: files written key by key or whole, what removing a line gives back, `--overwrite`, paths in the way, and steps with `undo`. Open it when apply keeps, gives back or refuses something, or before you add a step.
 - `values.md`: values and secrets, `.env.*` files and profiles. Open it when a file waits for values or you add a value.
-- `agents.md`: the `agents()` module, MCP servers, the model gateway, and `aqt-rig module add`, `outdated` and `update`. Open it before you change how the coding agents are set up.
+- `agents.md`: the `agents()` module, where the shared skills come from, MCP servers, the model gateway, and `aqt-rig module list`, `add`, `outdated` and `update`. Open it before you change how the coding agents are set up.
