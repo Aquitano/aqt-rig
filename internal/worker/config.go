@@ -132,11 +132,11 @@ func (cfg settings) checkJobFolders() error {
 		if err := os.MkdirAll(cfg.jobs, 0o700); err != nil {
 			return err
 		}
-		probe, err := os.CreateTemp(cfg.jobs, "probe-")
+		probe, err := os.MkdirTemp(cfg.jobs, "probe-")
 		if err != nil {
 			return err
 		}
-		return errors.Join(probe.Close(), os.Remove(probe.Name()))
+		return os.Remove(probe)
 	}
 	if err := check(); err != nil {
 		return fmt.Errorf("volume %s cannot hold job folders: %w", cfg.Volume, err)

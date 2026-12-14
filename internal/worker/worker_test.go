@@ -219,7 +219,7 @@ func TestMissingVolumeStillRenewsAndCancelsActiveWork(t *testing.T) {
 	w.scanAt = time.Now().Add(time.Minute)
 	w.info = heartbeat{Sample: sample{Volume: "Home"}, Offers: []offer{{Project: "demo"}}}
 	w.metrics.OS = "windows"
-	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") || ctx.Err() == nil {
+	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "read disk") || ctx.Err() == nil {
 		t.Fatalf("volume error %v, job cancellation %v", err, ctx.Err())
 	}
 }

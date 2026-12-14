@@ -147,7 +147,12 @@ func (w *worker) reload() error {
 		w.cfg, w.raw, w.scanAt = cfg, raw, time.Time{}
 		w.sweep(cfg.jobs)
 	}
-	return w.cfg.checkJobFolders()
+	// refresh moves scanAt on only in a pass that got past this probe, so a failed probe runs again
+	// on the next pass.
+	if time.Now().After(w.scanAt) {
+		return w.cfg.checkJobFolders()
+	}
+	return nil
 }
 
 // sweep removes the job folders a previous run left in jobs, the first time this run uses it. The

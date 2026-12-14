@@ -114,7 +114,7 @@ A fresh worker sends telemetry only. The worker reloads its JSON. For a managed 
 | `url` | The root origin the machine can reach. Use HTTPS beyond localhost. |
 | `tokenFile` | The private worker token file. A relative path starts beside the JSON. |
 | `slots`, `reserveGiB` | Maximum parallel jobs and minimum free space. Defaults are one job and 10 GiB. |
-| `volume` | A folder on the filesystem whose free space `reserveGiB` protects. Defaults to the home folder. The worker keeps its job folders in `.argus-jobs` inside it, so the worker account must be able to write there. While the folder is missing or the worker cannot write there, the worker logs the error, offers no job and claims none. |
+| `volume` | A folder on the filesystem whose free space `reserveGiB` protects. Defaults to the home folder. The worker keeps its job folders in `.argus-jobs` inside it, so the worker account must be able to write there. The worker checks that it can create a folder there when it starts, when its JSON changes and once a minute. While the folder is missing or the worker cannot write there, the worker logs the error, offers no job and claims none. |
 | `onBattery` | Set to `true` to accept jobs while on battery. The default pauses new work when battery use is detected. |
 | `configRepo` | Optional local config checkout. The collector reports its Git HEAD for rollout tracking. |
 | `turnstashId` | Optional Turnstash machine UUID from **Tokens**, **Machines**. The worker reports this ID so Machines can show when Turnstash last heard from it. |
