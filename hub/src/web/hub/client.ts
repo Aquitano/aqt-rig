@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import {
+  type approval,
   catalog,
   change,
   hubData,
@@ -111,6 +112,7 @@ export const requests = {
   submit: (input: Submission) => post("submit", "jobs", input, jobDetail),
   cancel: (job: string) => post("cancel", `jobs/${id(job)}/cancel`, {}),
   reserve: (input: typeof reservation.Type) => post("reserve", "reserve", input),
+  approve: (input: typeof approval.Type) => post("approve", "approve", input),
   proposeEdit: (input: Edit) => post("proposeEdit", "config/pr", input, change),
   runPilot: () => post("runPilot", "pilot", {}),
   issueClient: (input: Registration) => post("issueClient", "clients", input, issued),

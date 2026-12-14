@@ -100,9 +100,28 @@ export function jobQueue(sql: Statements, clock: Clock) {
   }
   const expire = () => end("Worker stopped renewing its job", "lease<?", clock());
   const lose = (worker: string) => end("Worker revoked", "worker=?", worker);
+  // A job whose patch is still stored may have reached the worker or not, so it is neither sent again nor queued
+  // again. Its worker stops it at the next heartbeat. A job the worker acknowledged keeps running. A hub from before
+  // approvals has no withdrawal to call this, so a repeated claim calls it too.
+  const withdraw = (worker: string) =>
+    end(
+      "Project not approved for the worker before it acknowledged the job",
+      "worker=? AND patch IS NOT NULL AND project NOT IN (SELECT project FROM approvals WHERE id=jobs.worker)",
+      worker,
+    );
 
+  function approvals() {
+    const projects = new Map<string, Set<string>>();
+    for (const { id, project } of sql("SELECT id, project FROM approvals ORDER BY project").iterate()) {
+      projects.set(String(id), (projects.get(String(id)) ?? new Set()).add(String(project)));
+    }
+    return projects;
+  }
+
+  // A worker offers what its heartbeat names, but only the projects the operator approved for it count.
   function available(): Array<Runner> {
     const now = clock();
+    const approved = approvals();
     return sql(
       `SELECT id, seen, reserved, info,
       (SELECT count(*) FROM jobs WHERE worker=m.id AND state IN ${busy}) AS used
@@ -119,6 +138,7 @@ export function jobQueue(sql: Statements, clock: Clock) {
             : row.reserved
               ? "Reserved"
               : (held(info) ?? (used >= info.slots ? full : null));
+        const projects = approved.get(String(row.id));
         return {
           worker: String(row.id),
           seen,
@@ -129,7 +149,7 @@ export function jobQueue(sql: Statements, clock: Clock) {
           os: info?.sample.os,
           arch: info?.sample.arch,
           cpu: info?.sample.cpu,
-          offers: info?.offers ?? [],
+          offers: info?.offers.filter((o) => projects?.has(o.project)) ?? [],
         };
       });
   }
@@ -151,7 +171,8 @@ export function jobQueue(sql: Statements, clock: Clock) {
   function submit(input: Submission) {
     const compatible = sql(
       `SELECT 1 FROM machines m, json_each(m.info, '$.offers') offer
-      WHERE offer.value ->> 'project'=? AND offer.value ->> 'task'=? AND (? IS NULL OR m.id=?) LIMIT 1`,
+      WHERE offer.value ->> 'project'=? AND offer.value ->> 'task'=? AND (? IS NULL OR m.id=?)
+      AND (m.id, offer.value ->> 'project') IN (SELECT id, project FROM approvals) LIMIT 1`,
     ).get(input.project, input.task, input.pin ?? null, input.pin ?? null);
     if (!compatible) {
       throw new Unprocessable({ message: "No worker advertises that project and job" });
@@ -234,6 +255,7 @@ export function jobQueue(sql: Statements, clock: Clock) {
         `UPDATE jobs SET state='cancelled', finished=?, patch=NULL
         WHERE worker=? AND claimKey=? AND state='cancelling' AND patch IS NOT NULL`,
       ).run(clock(), id, requestId);
+      withdraw(id);
       return assignment(
         sql(
           `UPDATE jobs SET lease=? WHERE worker=? AND claimKey=? AND state IN ${busy} AND patch IS NOT NULL
@@ -259,8 +281,11 @@ export function jobQueue(sql: Statements, clock: Clock) {
   function waiting(worker: string, offers: Heartbeat["offers"]) {
     return (
       offers.length > 0 &&
-      sql(`SELECT DISTINCT project, task FROM jobs WHERE ${queuedFor}`)
-        .all(worker)
+      sql(
+        `SELECT DISTINCT project, task FROM jobs
+        WHERE ${queuedFor} AND project IN (SELECT project FROM approvals WHERE id=?)`,
+      )
+        .all(worker, worker)
         .some((row) => offers.some((o) => o.project === row.project && o.task === row.task))
     );
   }
@@ -309,5 +334,5 @@ export function jobQueue(sql: Statements, clock: Clock) {
     sql("DELETE FROM jobs WHERE finished IS NOT NULL AND finished<?").run(now - retention);
   }
 
-  return { expire, lose, runners, getJob, submit, claim, waiting, renew, cancel, output, finish };
+  return { approvals, expire, lose, withdraw, runners, getJob, submit, claim, waiting, renew, cancel, output, finish };
 }

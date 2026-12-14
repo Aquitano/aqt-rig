@@ -54,6 +54,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     if (kind === "worker") {
       sql("UPDATE machines SET seen=NULL, info=NULL, observed=NULL, rejection=NULL WHERE id=?").run(id);
       sql("DELETE FROM inventories WHERE id=?").run(id);
+      sql("DELETE FROM approvals WHERE id=?").run(id);
       queue.lose(id);
     }
   }
@@ -93,6 +94,19 @@ export function openStore(file: string, clock: Clock = Date.now) {
     if (!sql(`UPDATE machines SET ${column}=? WHERE id=?`).run(value, id).changes) {
       throw new NotFound({ message: "Unknown worker" });
     }
+  }
+  function approve(id: string, project: string, approved: boolean) {
+    if (!sql("SELECT 1 FROM clients WHERE kind='worker' AND id=?").get(id)) {
+      throw new NotFound({ message: "Unknown worker" });
+    }
+    if (approved) {
+      sql("INSERT OR IGNORE INTO approvals VALUES(?,?)").run(id, project);
+      return;
+    }
+    transaction(() => {
+      sql("DELETE FROM approvals WHERE id=? AND project=?").run(id, project);
+      queue.withdraw(id);
+    });
   }
   const reserve = (id: string, value: boolean) => update(id, "reserved", Number(value));
   const setBadge = (id: string, badge: BadgeChoice | null) => update(id, "badge", badge && JSON.stringify(badge));
@@ -147,6 +161,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
       ).iterate(minute, clock() - 60 * minute),
       (row) => String(row.id),
     );
+    const approvals = queue.approvals();
     return sql(
       `SELECT m.id, reserved, seen, info, i.inventory, i.error, observed, interval, badge, rejection,
       (SELECT body FROM reports WHERE id=m.id ORDER BY seq DESC LIMIT 1) AS report
@@ -158,15 +173,19 @@ export function openStore(file: string, clock: Clock = Date.now) {
         const id = String(row.id);
         const badge = Option.getOrUndefined(storedBadge(row.badge));
         const rejection = Option.getOrUndefined(storedRejection(row.rejection));
+        const approved = approvals.get(id) ?? new Set<string>();
+        const info: Heartbeat | null = row.info ? JSON.parse(String(row.info)) : null;
+        const awaiting = info?.offers.filter((o) => !approved.has(o.project)) ?? [];
         return {
           id,
           interval: Number(row.interval),
           reserved: !!row.reserved,
           seen: row.seen === null ? null : Number(row.seen),
           observed: row.observed === null ? null : Number(row.observed),
-          info: row.info
+          info: info
             ? {
-                ...JSON.parse(String(row.info)),
+                ...info,
+                offers: info.offers.filter((o) => approved.has(o.project)),
                 ...(row.inventory !== null && { inventory: JSON.parse(String(row.inventory)) }),
                 ...(row.error !== null && { inventoryError: String(row.error) }),
               }
@@ -183,6 +202,8 @@ export function openStore(file: string, clock: Clock = Date.now) {
           })),
           ...(badge && { badge }),
           ...(rejection && { reportRejection: rejection }),
+          ...(approved.size > 0 && { approved: [...approved] }),
+          ...(awaiting.length > 0 && { awaiting }),
         };
       });
   }
@@ -211,6 +232,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     identify,
     revoke,
     reserve,
+    approve,
     setBadge,
     report,
     rejectReport,

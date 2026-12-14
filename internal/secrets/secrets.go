@@ -18,15 +18,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
-// serviceTokens are the names a 1Password service-account token goes by: 1Password's own and the
-// one Varlock's docs use. Such a token never reaches rig.ts or a --version probe of this package,
-// even when the schema does not mark it @internal.
-var serviceTokens = []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_TOKEN"}
-
-func isServiceToken(name string) bool {
-	return slices.ContainsFunc(serviceTokens, func(token string) bool { return strings.EqualFold(name, token) })
-}
-
 const (
 	Schema = ".env.schema"
 	// Local is the gitignored file with this machine's own values, which Varlock reads by itself.
@@ -167,6 +158,12 @@ func (t Tools) varlock(ctx context.Context, args ...string) (stdout []byte, stde
 	if t.Profile != "" {
 		settings[ProfileVariable] = t.Profile
 	}
+	// Varlock is the one program a service token reaches: its 1Password plugin signs in with it.
+	for _, entry := range environ {
+		if name, value, _ := strings.Cut(entry, "="); command.ServiceToken(name) {
+			settings[name] = value
+		}
+	}
 	maps.Copy(settings, quiet)
 	cmd.Env = command.WithEnv(environ, settings)
 	var out, errOut bytes.Buffer
@@ -195,11 +192,7 @@ func (t Tools) version(ctx context.Context, tool string) string {
 func (t Tools) answerVersion(ctx context.Context, tool string) (string, error) {
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	withoutToken := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
-		key, _, _ := strings.Cut(entry, "=")
-		return isServiceToken(key)
-	})
-	env := command.WithEnv(withoutToken, quiet)
+	env := command.WithEnv(t.Environ, quiet)
 	out, err := command.Real(t.Repo, t.Getenv, env)(probe, tool, "--version")
 	if err != nil {
 		return "", err

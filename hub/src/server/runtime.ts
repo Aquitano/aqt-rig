@@ -16,6 +16,10 @@ export const attempt = <A>(step: string, run: () => A) =>
 export const attemptPromise = <A>(step: string, run: () => PromiseLike<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new StartupError({ message: `${step}: ${text(cause)}` }) });
 
+// Node waits 300 seconds for a whole request by default. Every Hub request is small, so a slow one is held open
+// on purpose and is cut off.
+export const serverOptions = { requestTimeout: 30_000, headersTimeout: 10_000 };
+
 // Port 0 asks the system for a free port, which Config.Port refuses.
 const port = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }));
 

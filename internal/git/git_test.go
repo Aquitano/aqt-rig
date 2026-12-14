@@ -2,6 +2,7 @@ package git_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -190,6 +191,34 @@ func TestCheckoutNamesEachOperationByItsMarker(t *testing.T) {
 	}
 }
 
+// A checkout whose folder ends in a space or a carriage return, or holds a line break, is still the
+// top of its own working tree; a folder inside a checkout with an empty .git, and a bare repo, are not.
+func TestCheckoutTellsItsOwnWorkingTreeFromOneAroundIt(t *testing.T) {
+	parent := filepath.Dir(newRepo(t, "unused").Dir)
+	names := []string{"plain", " leading"}
+	if runtime.GOOS != "windows" {
+		names = append(names, "trailing ", "trailing\r", "line\nbreak", "ends\n")
+	}
+	for _, name := range names {
+		dir := filepath.Join(parent, name)
+		gitIn(t, parent, "init", "-q", dir)
+		if c, err := (git.Repo{Dir: dir}).Checkout(context.Background()); err != nil || !c.Own {
+			t.Errorf("checkout %q: %+v, %v", name, c, err)
+		}
+	}
+	nested := filepath.Join(parent, "repo", "nested")
+	if err := os.MkdirAll(filepath.Join(nested, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(parent, "bare.git")
+	gitIn(t, parent, "init", "-q", "--bare", bare)
+	for _, dir := range []string{nested, bare} {
+		if c, err := (git.Repo{Dir: dir}).Checkout(context.Background()); err != nil || c.Own {
+			t.Errorf("%s: %+v, %v", dir, c, err)
+		}
+	}
+}
+
 func TestReadAtSkipsAMissingPathWithASpaceAndReadsTheRest(t *testing.T) {
 	repo := newRepo(t, "unused")
 	if err := os.WriteFile(filepath.Join(repo.Dir, "rig.ts"), []byte("export {}\n"), 0o644); err != nil {
@@ -353,6 +382,37 @@ func TestDeparturesNamesAFileInASubmoduleAndTheRuleOfAnIgnoredOne(t *testing.T) 
 	}
 	if tool == nil || tool.How != git.NotInHead || tool.IgnoredBy != nil {
 		t.Errorf("departed = %+v; want vendor/sub/tool not in HEAD, with no rule", departed)
+	}
+}
+
+func TestARepositoryTheEnvironmentNamesIsLeftAlone(t *testing.T) {
+	repo := newRepo(t, "unused")
+	other := newRepo(t, "unused")
+	if err := os.WriteFile(filepath.Join(repo.Dir, "SKILL.md"), []byte("own\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other.Dir, ".git"))
+	t.Setenv("GIT_WORK_TREE", other.Dir)
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
+	t.Setenv("GIT_CONFIG_VALUE_0", "from the environment")
+	ctx := context.Background()
+	_, commitErr := repo.Commit(ctx, "sync", "SKILL.md")
+	clone := filepath.Join(t.TempDir(), "clone")
+	cloneErr := git.Clone(ctx, repo.Dir, clone, nil, io.Discard)
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if commitErr != nil || cloneErr != nil {
+		t.Fatalf("commit: %v, clone: %v", commitErr, cloneErr)
+	}
+	if got := gitIn(t, clone, "log", "--format=%s by %an", "--", "SKILL.md"); got != "sync by from the environment\n" {
+		t.Errorf("the clone of the named repo holds %q, want its commit sync, made with the settings the environment gives", got)
+	}
+	if refs, files := gitIn(t, other.Dir, "rev-list", "--all"), gitIn(t, other.Dir, "ls-files"); refs != "" || files != "" {
+		t.Errorf("git wrote into the repository GIT_DIR named: commits %q, index %q", refs, files)
 	}
 }
 

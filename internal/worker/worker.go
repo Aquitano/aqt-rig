@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -44,6 +45,8 @@ type worker struct {
 	binary      string
 	identity    os.FileInfo
 	draining    bool
+	swept       []string
+	unusable    error
 }
 
 // Run keeps a single worker per config. Missing credentials and a released config
@@ -143,8 +146,43 @@ func (w *worker) reload() error {
 	}
 	if changed {
 		w.cfg, w.raw, w.scanAt = cfg, raw, time.Time{}
+		w.sweep(cfg.jobs)
 	}
 	return nil
+}
+
+// probe checks the job folders when the scan is due, and on every pass after a failed check until
+// one works, which makes the scan due. It runs before refresh, which moves the scan on.
+func (w *worker) probe() error {
+	if w.unusable != nil || time.Now().After(w.scanAt) {
+		failed := w.unusable != nil
+		w.unusable = w.cfg.checkJobFolders()
+		if failed && w.unusable == nil {
+			w.scanAt = time.Time{}
+		}
+	}
+	return w.unusable
+}
+
+// sweep removes the job folders a previous run left in jobs, the first time this run uses it. The
+// lock Run holds keeps every other worker with this config, and so with these job folders, away.
+func (w *worker) sweep(jobs string) {
+	if slices.Contains(w.swept, jobs) {
+		return
+	}
+	w.swept = append(w.swept, jobs)
+	entries, err := os.ReadDir(jobs)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("clean up job folders: %v", err)
+		}
+		return
+	}
+	for _, entry := range entries {
+		if err := removeJobFolder(filepath.Join(jobs, entry.Name())); err != nil {
+			log.Print(err)
+		}
+	}
 }
 
 const leaseLimit = 70 * time.Second
@@ -172,14 +210,24 @@ func (w *worker) refresh(ctx context.Context) error {
 	return nil
 }
 
+// prepare readies the next heartbeat. A volume that cannot hold job folders still lets the
+// heartbeat go out, without offers.
+func (w *worker) prepare(ctx context.Context) (unusable, err error) {
+	if err := w.reload(); err != nil {
+		return nil, err
+	}
+	unusable = w.probe()
+	return unusable, w.refresh(ctx)
+}
+
 func (w *worker) pass(ctx context.Context) error {
 	w.checkReplaced()
-	issue := w.reload()
-	if issue == nil {
-		issue = w.refresh(ctx)
-	}
+	unusable, issue := w.prepare(ctx)
 	if issue != nil && len(w.active) == 0 {
 		return issue
+	}
+	if issue == nil {
+		issue = unusable
 	}
 	info := &w.info
 	info.Active = slices.AppendSeq(info.Active[:0], maps.Keys(w.active))
@@ -190,7 +238,7 @@ func (w *worker) pass(ctx context.Context) error {
 		update.Slots = max(1, len(w.active))
 	}
 	if issue != nil {
-		// Renew existing leases with the last sample, but offer no new work.
+		// Renew existing leases, but offer no new work.
 		update.Offers = []offer{}
 	}
 	w.digestInventory(&update)

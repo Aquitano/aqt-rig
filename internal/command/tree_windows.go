@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -13,14 +14,22 @@ import (
 var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
 
 // runTree runs cmd in a job object, which its context's end terminates whole. cmd starts
-// suspended and runs only once it is in the job, so nothing it starts can miss the job. The job
-// is not killed when its handle closes, so a service a finished command started keeps running.
-func runTree(ctx context.Context, cmd *exec.Cmd) error {
+// suspended and runs only once it is in the job, so nothing it starts can miss the job. Without
+// contain the job is not killed when its handle closes, so a service a finished command started
+// keeps running. With contain cmd's own end terminates the job too, and so does the end of this
+// process, however it ends.
+func runTree(ctx context.Context, cmd *exec.Cmd, contain bool) (err error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return fmt.Errorf("create a job object: %w", err)
 	}
 	defer func() { _ = windows.CloseHandle(job) }()
+	if contain {
+		if err := killOnClose(job); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, windows.TerminateJobObject(job, 1)) }()
+	}
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -47,6 +56,16 @@ func enter(job windows.Handle, process uintptr) error {
 	}
 	if status, _, _ := ntResumeProcess.Call(process); status != 0 {
 		return fmt.Errorf("resume the process: NTSTATUS %#x", status)
+	}
+	return nil
+}
+
+func killOnClose(job windows.Handle) error {
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		return fmt.Errorf("make the job object end with its handle: %w", err)
 	}
 	return nil
 }

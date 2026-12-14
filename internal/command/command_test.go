@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +105,38 @@ func TestADeadlineThatEndsAChildIsTheErrorEvenWhenItsProgramFailed(t *testing.T)
 	}
 }
 
+func TestAContainedProgramTakesItsChildrenWithItWhenItExits(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bash(t), "-c", "(sleep 1; echo late > late) </dev/null >/dev/null 2>&1 & exit 0")
+	cmd.Dir = dir
+	if err := command.ExecContained(ctx, cmd); err != nil {
+		t.Fatalf("a program that exited 0: %v", err)
+	}
+	time.Sleep(2 * time.Second)
+	if _, err := os.Stat(filepath.Join(dir, "late")); err == nil {
+		t.Error("a child of the program kept running after it exited and wrote its file")
+	}
+}
+
+func TestAContainedProgramWhoseChildHoldsItsOutputEndsWithItsOwnExitCode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var out strings.Builder
+	cmd := exec.CommandContext(ctx, bash(t), "-c", "sleep 30 & echo done; exit 3")
+	cmd.Stdout, cmd.Stderr = &out, &out
+	began := time.Now()
+	err := command.ExecContained(ctx, cmd)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 || out.String() != "done\n" {
+		t.Errorf("got %v and output %q; want exit code 3 and done", err, out.String())
+	}
+	if took := time.Since(began); took >= command.OutputWait {
+		t.Errorf("waited %v for the child that held the output", took)
+	}
+}
+
 func TestFindPassesOverARelativeFolder(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -135,5 +170,42 @@ func TestFindPassesOverARelativeFolder(t *testing.T) {
 	path := filepath.Join(dir, "first") + string(os.PathListSeparator) + filepath.Join(dir, "bin")
 	if got, ok := command.Find("aqt-rig-test-tool", path, noPathext); !ok || got != filepath.Join(dir, "bin", name) {
 		t.Errorf("without PATHEXT, Find = %q, %v; want the program in bin", got, ok)
+	}
+}
+
+func TestToolDirsOfferAFolderOnlyOnItsSystemAndOnlyWhenAbsolute(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home)
+	local := filepath.Join(home, "AppData", "Local")
+	winget := filepath.Join(local, "Microsoft", "WinGet", "Links")
+	folders := []string{filepath.Join(home, ".local", "bin"), winget}
+	if runtime.GOOS != "windows" {
+		// Under the working directory, where a relative C:/Program Files/PowerShell/7 would lead.
+		folders = append(folders, filepath.Join(home, "C:", "Program Files", "PowerShell", "7"))
+	}
+	for _, folder := range folders {
+		if err := os.MkdirAll(folder, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getenv := func(name string) string {
+		if name == "LOCALAPPDATA" {
+			return local
+		}
+		return ""
+	}
+	for _, goos := range []string{"windows", "darwin", "linux"} {
+		dirs := command.ToolDirsOn(goos, home, getenv)
+		if !slices.Contains(dirs, filepath.Join(home, ".local", "bin")) {
+			t.Errorf("%s: %q lacks ~/.local/bin", goos, dirs)
+		}
+		if slices.Contains(dirs, winget) != (goos == "windows") {
+			t.Errorf("%s: %q, want WinGet's links on Windows alone", goos, dirs)
+		}
+		for _, dir := range dirs {
+			if !filepath.IsAbs(dir) {
+				t.Errorf("%s: %q holds the relative folder %q", goos, dirs, dir)
+			}
+		}
 	}
 }
