@@ -50,6 +50,8 @@ The view starts empty.
 
 One server runs the Hub. Download `argus-compose.yaml` and `argus-checksums.txt` from the same [release](https://github.com/Aquitano/aqt-rig/releases) into a new directory. You need Docker Compose on that server. The Compose file pulls `ghcr.io/aquitano/argus` for Linux on amd64 or arm64, tagged with the exact release tag, for example `v0.7.0` or `argus-v0.7.1`.
 
+Before announcing the first release, the maintainer must [make the `argus` package public](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility). GitHub creates new packages as private. On a clean host without registry credentials, run `docker compose -f argus-compose.yaml pull` against the published file and confirm the pull succeeds.
+
 For a fresh Linux installation, create the settings in that directory.
 
 ```sh
