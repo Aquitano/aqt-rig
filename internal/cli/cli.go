@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -374,8 +375,15 @@ func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.M
 	return found, rememberedFor(remembered, found.Path, sys.Home), nil
 }
 
+func repoDisplay(path string) string {
+	if strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return strconv.Quote(path)
+	}
+	return path
+}
+
 func repoArg(path string) string {
-	if !copyable(path) {
+	if strings.IndexFunc(path, unicode.IsControl) >= 0 {
 		return "<path>"
 	}
 	return command.ShellArg(path)
@@ -402,12 +410,12 @@ func (g *globals) foundRepo(sys *System) (config.Repo, config.Machine, error) {
 	}
 	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
 	if found.Skipped != "" {
-		hint := "To choose " + found.Skipped + ", pass --repo " + repoArg(found.Skipped)
+		hint := "To choose " + repoDisplay(found.Skipped) + ", pass --repo " + repoArg(found.Skipped)
 		if err != nil {
 			return config.Repo{}, config.Machine{}, fmt.Errorf("%w\n%s", err, hint)
 		}
 		if !config.SameFolder(found.Skipped, found.Path) {
-			newPrinter(sys.Stderr, false).line(apply.Warn, "repo", "skipped "+found.Skipped+" because ownership could not be confirmed, using "+found.Path+" instead. "+hint)
+			newPrinter(sys.Stderr, false).line(apply.Warn, "repo", "skipped "+repoDisplay(found.Skipped)+" because ownership could not be confirmed, using "+repoDisplay(found.Path)+" instead. "+hint)
 		}
 	}
 	return found, remembered, err
@@ -416,9 +424,9 @@ func (g *globals) foundRepo(sys *System) (config.Repo, config.Machine, error) {
 // notChosen says where a repo the user did not choose came from.
 func notChosen(found config.Repo, remembered config.Machine, home string) string {
 	if remembered.Repo == "" {
-		return found.Path + " from the current folder, which machine.yaml does not name"
+		return repoDisplay(found.Path) + " from the current folder, which machine.yaml does not name"
 	}
-	return found.Path + " from the current folder, not " + filepath.Clean(config.ExpandHome(remembered.Repo, home)) + " that machine.yaml remembers"
+	return repoDisplay(found.Path) + " from the current folder, not " + repoDisplay(filepath.Clean(config.ExpandHome(remembered.Repo, home))) + " that machine.yaml remembers"
 }
 
 // rememberedFor is machine.yaml without its profile unless repo is the remembered checkout:

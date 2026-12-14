@@ -183,6 +183,21 @@ func TestRepoHintsQuotePathsWithSpaces(t *testing.T) {
 	}
 }
 
+func TestRepoHintEscapesControlCharacters(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows paths cannot contain control characters")
+	}
+	t.Parallel()
+	f := setup(t)
+	f.dir = filepath.Join(t.TempDir(), "my\tconfig")
+	f.write(f.dir, "rig.yaml", "{}\n")
+	f.expect(3, "apply")
+	got := f.err.String()
+	if strings.Contains(got, "my\tconfig") || !strings.Contains(got, `my\tconfig`) || !strings.Contains(got, "--repo <path>") {
+		t.Errorf("apply hint: %q", got)
+	}
+}
+
 // markingVarlock writes a varlock into dir that adds a line to marker each time it runs, answers
 // --version and otherwise loads no value.
 func markingVarlock(t *testing.T, dir, marker string) {
