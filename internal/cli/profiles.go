@@ -31,7 +31,7 @@ func profilesCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig profiles",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

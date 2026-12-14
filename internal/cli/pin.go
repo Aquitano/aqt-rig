@@ -55,7 +55,7 @@ func pinCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitUsage, err)
 			}
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

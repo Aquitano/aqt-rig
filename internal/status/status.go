@@ -315,7 +315,7 @@ type Env struct {
 	Environ       []string
 	Now           func() time.Time
 	Scheduler     Scheduler
-	// NotChosen is set for a repo the user did not choose, where Varlock does not run.
+	// NotChosen is set for a repo the user did not choose, where neither Varlock nor git runs.
 	NotChosen bool
 }
 
@@ -370,9 +370,13 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	if heldForPin(s.Sync) && pin.Verdict.Met() {
 		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}
-	repo := git.Repo{Dir: env.Repo}
-	s.Repo = collectRepo(ctx, repo, rig)
-	s.Waiting = collectWaiting(ctx, repo, rig, s.Repo.Head, env.Now())
+	if env.NotChosen {
+		s.Repo, s.Waiting = Repo{Path: env.Repo, Error: gitUnchecked}, Waiting{Error: gitUnchecked}
+	} else {
+		repo := git.Repo{Dir: env.Repo}
+		s.Repo = collectRepo(ctx, repo, rig)
+		s.Waiting = collectWaiting(ctx, repo, rig, s.Repo.Head, env.Now())
+	}
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
 	}
@@ -389,6 +393,10 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	s.Health = HealthOf(s, env.Now())
 	return s, nil
 }
+
+// gitUnchecked is why status runs no git in a repo the user did not choose: the repo's git config
+// can start programs, such as core.fsmonitor.
+const gitUnchecked = "unchecked, since aqt-rig runs no git in a repo you did not choose, whose git config can start programs"
 
 // SyncOf is the sync part of the status: the last sync of record, with its paths in repo.
 func SyncOf(record *state.SyncRecord, rig config.Rig, repo string) Sync {

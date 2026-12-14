@@ -9,7 +9,7 @@ Every value below is stable and closed: act on it. A `message`, `hint` or line `
 | 0 | Done. Also a sync that ended `offline`, and `status` whenever it can read the state. | Nothing. |
 | 1 | A step or the command failed. | Read the `fail` lines and `error`, fix what they name, and run the command again. |
 | 2 | Wrong usage, such as a missing flag, or a command that would ask a question without a terminal. | Read `aqt-rig <command> --help` and pass the flags it needs. |
-| 3 | Stopped safely and needs a person: `sync` on `conflict` or `blocked`; `init`, `apply` or `diff` on a checkout whose pin this release does not meet; `apply`, `sync`, `timer on`, `upgrade` or `init` on a repo found from the current folder that was not chosen; `validate` that found no problem but left Varlock out in such a repo; `diff --exit-code` or `plan --from <profile> --exit-code` with differences; `module add` or `module update` with something only a person can merge. | For sync, act on `sync.reason.code`. For a pin, follow the pinned release in `sync.md`. For a repo that was not chosen, pass `--repo <path>` when the owner means that repo. Otherwise read the command's lines. |
+| 3 | Stopped safely and needs a person: `sync` on `conflict` or `blocked`; `init`, `apply` or `diff` on a checkout whose pin this release does not meet; `apply`, `sync`, `timer on`, `tools`, `upgrade` or `init` on a repo found from the current folder that was not chosen; `validate` that found no problem but left Varlock out in such a repo; `diff --exit-code` or `plan --from <profile> --exit-code` with differences; `module add` or `module update` with something only a person can merge. | For sync, act on `sync.reason.code`. For a pin, follow the pinned release in `sync.md`. For a repo that was not chosen, pass `--repo <path>` when the owner means that repo. Otherwise read the command's lines. |
 
 ## `health.verdict`
 
@@ -28,7 +28,7 @@ Findings come worst first. Start with the first one.
 | `sync-stopped` | failing | `sync.state` is `conflict`, `blocked` or `error`, so this machine takes in nothing new. | Act on `sync.reason.code` below. |
 | `rig-version-held` | failing | This aqt-rig does not meet the release `rig:` in `rig.yaml` pins, so sync and apply hold back. | Follow the pinned release in `sync.md`. |
 | `apply-failed` | failing | The last apply failed or stopped. `apply.failed` lists what failed. | Run `aqt-rig apply --dry-run`, fix what its `fail` lines name, then run `aqt-rig apply`. |
-| `repo-unreadable` | failing | `repo.error` or `waiting.error` is set: git could not read the checkout, or `rig.yaml` does not load. | Read the error. Run `aqt-rig validate` for a `rig.yaml` problem. |
+| `repo-unreadable` | failing | `repo.error` or `waiting.error` is set: git could not read the checkout, `rig.yaml` does not load, or the repo was not chosen, so `status` ran no git. | Read the error. Run `aqt-rig validate` for a `rig.yaml` problem, and pass `--repo <path>` for a repo that was not chosen. |
 | `skills-unreadable` | failing | `skills.error` is set. | Read `skills.error`, and fix or report the folder it names. |
 | `file-failing` | failing | A generated file is `unreadable` or `cannot-render` in `files.differ`, so the next apply fails on it. | Act on its `difference` below. |
 | `push-failing` | attention | Pushing own skills has failed for three sync intervals. | Read `sync.reason.message`. A rejected credential is for the owner. |

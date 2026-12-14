@@ -59,7 +59,7 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig module add agents\naqt-rig module add argus\naqt-rig module add git",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -90,7 +90,7 @@ func moduleUpdateCommand(sys *System, g *globals) *cobra.Command {
 		Short:   "Update the named copies, or every copy lib/modules.json lists, to the modules this aqt-rig ships",
 		Example: "aqt-rig module update\naqt-rig module update agents",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -262,7 +262,7 @@ func moduleOutdatedCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig module outdated",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

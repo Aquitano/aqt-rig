@@ -340,11 +340,10 @@ func (g *globals) applyHome(sys *System) error {
 	return nil
 }
 
-// repoPath is the path of the repo readRepo picks, with machine.yaml as rememberedFor reads it
-// for that repo.
-func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
-	repo, remembered, err := g.readRepo(sys)
-	return repo.Path, remembered, err
+// repoPath is the path of the repo readRepo picks.
+func (g *globals) repoPath(sys *System) (string, error) {
+	repo, _, err := g.readRepo(sys)
+	return repo.Path, err
 }
 
 // readRepo is the repo a command that only reads works on, with machine.yaml as rememberedFor

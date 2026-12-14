@@ -157,7 +157,7 @@ func runSkillInstall(sys *System, g *globals, scope skillScope) error {
 		g.result = skillInstallResultOf(scopeGlobal, "", sys.Version, results)
 		return nil
 	case scopeLocal:
-		repo, _, err := g.repoPath(sys)
+		repo, err := g.repoPath(sys)
 		if err != nil {
 			return fail(ExitFailed, err)
 		}

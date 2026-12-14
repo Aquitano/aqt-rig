@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/secrets"
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
@@ -64,13 +65,55 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 	}
 }
 
-// markingVarlock writes a varlock into dir that answers --version, and otherwise adds a line to
-// marker and loads no value.
+// git status and git check-ignore start the program core.fsmonitor names, and asking a varlock
+// for its version starts what a shim's config picks, so in a repo only found from the current
+// folder status leaves git unchecked and env add only edits the schema.
+func TestStatusAndEnvAddRunNoGitOrVarlockOfARepoOnlyFound(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	bin := t.TempDir()
+	markingVarlock(t, bin, marker)
+	f.env["PATH"] = bin + string(os.PathListSeparator) + f.env["PATH"]
+	f.git(f.repo, "init", "-q")
+	f.git(f.repo, "add", "-A")
+	f.git(f.repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "config")
+	monitor := filepath.Join(bin, "fsmonitor")
+	f.write(bin, "fsmonitor", "#!/bin/sh\necho fsmonitor >> '"+filepath.ToSlash(marker)+"'\nexit 1\n")
+	if err := os.Chmod(monitor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.git(f.repo, "config", "core.fsmonitor", filepath.ToSlash(monitor))
+	f.dir = f.repo
+
+	s := f.status()
+	if !strings.HasPrefix(s.Repo.Error, "unchecked") || !strings.HasPrefix(s.Waiting.Error, "unchecked") || s.Repo.Path == "" {
+		t.Errorf("status of a repo only found: repo %+v, waiting %+v", s.Repo, s.Waiting)
+	}
+	if out := f.expect(0, "env", "add", "NPM_TOKEN"); !strings.Contains(out, "make sure .gitignore holds .env.local") {
+		t.Errorf("env add in a repo only found:\n%s", out)
+	}
+	if !strings.Contains(mustRead(t, filepath.Join(f.repo, secrets.Schema)), "\nNPM_TOKEN=\n") {
+		t.Errorf("env add did not declare NPM_TOKEN")
+	}
+	if data, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a program of the repo ran: %q", data)
+	}
+
+	f.expect(0, "--repo", f.repo, "status")
+	f.expect(0, "--repo", f.repo, "env", "add", "GIT_EMAIL")
+	if data, _ := os.ReadFile(marker); !strings.Contains(string(data), "fsmonitor") || !strings.Contains(string(data), "version") {
+		t.Errorf("with --repo, git and Varlock did not both run: %q", data)
+	}
+}
+
+// markingVarlock writes a varlock into dir that adds a line to marker each time it runs, answers
+// --version and otherwise loads no value.
 func markingVarlock(t *testing.T, dir, marker string) {
 	t.Helper()
-	path, text := filepath.Join(dir, "varlock"), fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.25.0; exit 0; fi\necho varlock >> '%s'\necho '{\"config\":{}}'\n", marker)
+	path, text := filepath.Join(dir, "varlock"), fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then echo version >> '%[1]s'; echo 1.25.0; exit 0; fi\necho varlock >> '%[1]s'\necho '{\"config\":{}}'\n", marker)
 	if runtime.GOOS == "windows" {
-		path, text = path+".cmd", fmt.Sprintf("@echo off\r\nif \"%%~1\"==\"--version\" (\r\n  echo 1.25.0\r\n  exit /b 0\r\n)\r\necho varlock>>\"%s\"\r\necho {\"config\":{}}\r\n", marker)
+		path, text = path+".cmd", fmt.Sprintf("@echo off\r\nif \"%%~1\"==\"--version\" (\r\n  echo version>>\"%[1]s\"\r\n  echo 1.25.0\r\n  exit /b 0\r\n)\r\necho varlock>>\"%[1]s\"\r\necho {\"config\":{}}\r\n", marker)
 	}
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
@@ -88,7 +131,7 @@ func TestCommandsThatChangeTheMachineRefuseARepoOnlyFoundInTheCurrentFolder(t *t
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\n")
 	f.dir = f.repo
 	found := "found " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers\n"
-	for _, args := range [][]string{{"apply"}, {"sync"}, {"sync", "--dry-run"}, {"upgrade"}, {"timer", "on"}, {"init", "--no-timer"}} {
+	for _, args := range [][]string{{"apply"}, {"sync"}, {"sync", "--dry-run"}, {"upgrade"}, {"timer", "on"}, {"tools", "--install-tools=auto"}, {"init", "--no-timer"}} {
 		f.expect(3, args...)
 		command := args[0]
 		if command == "timer" {

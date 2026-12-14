@@ -22,7 +22,7 @@ func planCommand(sys *System, g *globals) *cobra.Command {
 			if exitCode && from == "" {
 				return fail(ExitUsage, errors.New("--exit-code needs --from <profile>"))
 			}
-			repo, _, err := g.repoPath(sys)
+			repo, err := g.repoPath(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
