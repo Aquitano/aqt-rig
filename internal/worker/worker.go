@@ -3,6 +3,9 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -30,6 +33,7 @@ type worker struct {
 	raw         []byte
 	api         client
 	info        heartbeat
+	hubDigest   string
 	metrics     collector
 	scanAt      time.Time
 	requestID   string
@@ -189,11 +193,12 @@ func (w *worker) pass(ctx context.Context) error {
 		// Renew existing leases with the last sample, but offer no new work.
 		update.Offers = []offer{}
 	}
+	w.digestInventory(&update)
 	var reply reply
 	if err := w.api.post(ctx, "heartbeat", update, &reply, 0); err != nil {
 		return err
 	}
-	info.Inventory, info.InventoryError = nil, ""
+	w.delivered(update, reply)
 	for _, job := range w.active {
 		job.watchdog.Reset(leaseLimit)
 	}
@@ -202,17 +207,45 @@ func (w *worker) pass(ctx context.Context) error {
 			job.cancel()
 		}
 	}
-	if issue != nil || len(w.active) >= w.cfg.Slots || (w.requestID == "" && (reply.Reserved || len(info.Offers) == 0)) {
+	if issue != nil || len(w.active) >= w.cfg.Slots || (w.requestID == "" && (reply.idle() || len(info.Offers) == 0)) {
 		return issue
 	}
-	return w.claim(ctx, reply.Reserved)
+	return w.claim(ctx, reply.idle())
 }
 
-func (w *worker) claim(ctx context.Context, reserved bool) error {
+// The hub keeps the inventory it last received and answers with that inventory's digest, so a scan that finds
+// the same inventory sends only the digest.
+func (w *worker) digestInventory(update *heartbeat) {
+	if update.Inventory == nil {
+		return
+	}
+	data, err := json.Marshal(update.Inventory)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(data)
+	update.InventoryDigest = hex.EncodeToString(sum[:8])
+	if update.InventoryDigest == w.hubDigest {
+		update.Inventory = nil
+	}
+}
+
+func (w *worker) delivered(update heartbeat, r reply) {
+	if update.InventoryDigest != "" {
+		w.hubDigest = r.InventoryDigest
+		// A hub that holds another inventory, or names none, gets this one in full with the next heartbeat.
+		if update.Inventory == nil && r.InventoryDigest != update.InventoryDigest {
+			return
+		}
+	}
+	w.info.Inventory, w.info.InventoryError = nil, ""
+}
+
+func (w *worker) claim(ctx context.Context, idle bool) error {
 	until := time.Now().Add(4 * time.Second)
 	for len(w.active) < w.cfg.Slots && time.Now().Before(until) {
 		started, err := w.start(ctx)
-		if err != nil || !started || reserved {
+		if err != nil || !started || idle {
 			return err
 		}
 	}

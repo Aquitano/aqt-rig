@@ -12,22 +12,30 @@ import (
 )
 
 type heartbeat struct {
-	Slots          int          `json:"slots"`
-	Reserve        float64      `json:"reserve"`
-	OnBattery      bool         `json:"onBattery"`
-	Sample         sample       `json:"sample"`
-	TurnstashID    string       `json:"turnstashId,omitempty"`
-	Active         []string     `json:"active"`
-	Offers         []offer      `json:"offers"`
-	ConfigHead     *string      `json:"configHead,omitempty"`
-	Inventory      *[]inventory `json:"inventory,omitempty"`
-	InventoryError string       `json:"inventoryError,omitempty"`
-	Version        string       `json:"workerVersion,omitempty"`
+	Slots           int          `json:"slots"`
+	Reserve         float64      `json:"reserve"`
+	OnBattery       bool         `json:"onBattery"`
+	Sample          sample       `json:"sample"`
+	TurnstashID     string       `json:"turnstashId,omitempty"`
+	Active          []string     `json:"active"`
+	Offers          []offer      `json:"offers"`
+	ConfigHead      *string      `json:"configHead,omitempty"`
+	Inventory       *[]inventory `json:"inventory,omitempty"`
+	InventoryError  string       `json:"inventoryError,omitempty"`
+	InventoryDigest string       `json:"inventoryDigest,omitempty"`
+	Version         string       `json:"workerVersion,omitempty"`
 }
 
 type reply struct {
-	Cancel   []string `json:"cancel"`
-	Reserved bool     `json:"reserved"`
+	Cancel          []string `json:"cancel"`
+	Reserved        bool     `json:"reserved"`
+	Queued          *bool    `json:"queued"`
+	InventoryDigest string   `json:"inventoryDigest"`
+}
+
+// A hub that leaves out queued expects a claim after every heartbeat.
+func (r reply) idle() bool {
+	return r.Reserved || r.Queued != nil && !*r.Queued
 }
 
 type offer struct {

@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
@@ -373,4 +374,73 @@ await test("a rejected report explains itself on its own worker until a report i
   assert.deepEqual((await Promise.all(pending)).map((reply) => reply.status), [401, 401]);
   assert.equal((await host("atlas"))?.reportRejection, undefined);
   assert.equal((await host("atlas"))?.history.length, 2);
+});
+
+const inventory = [{ agent: "Claude", instructions: commit, skills: [{ name: "review", hash: other }] }];
+
+await test("a worker's inventory stays until it sends another, and only its digest confirms it", (t) => {
+  const { time, store } = hub(t);
+  store.issue("worker", "atlas");
+  const stored = () => {
+    const { info, observed } = store.hosts()[0];
+    return { inventory: info?.inventory, error: info?.inventoryError, observed };
+  };
+  const send = (extra: Partial<Heartbeat>) => {
+    time.now += minute;
+    return store.heartbeat("atlas", beat(commit, [], extra)).inventoryDigest;
+  };
+  assert.equal(send({ inventory, inventoryDigest: "a1" }), "a1");
+  assert.equal(send({}), undefined);
+  assert.equal(stored().observed, time.now - minute);
+  assert.equal(send({ inventoryDigest: "a1" }), "a1");
+  const confirmed = time.now;
+  assert.deepEqual(stored(), { inventory, error: undefined, observed: confirmed });
+  send({ inventoryError: "Could not read agent files." });
+  assert.equal(send({ inventoryDigest: "b2" }), "a1");
+  assert.deepEqual(stored(), { inventory, error: "Could not read agent files.", observed: confirmed });
+  send({ inventoryDigest: "a1" });
+  assert.deepEqual(stored(), { inventory, error: undefined, observed: time.now });
+  send({ inventory: [] });
+  assert.equal(send({ inventoryDigest: "a1" }), undefined);
+  assert.deepEqual(stored(), { inventory: [], error: undefined, observed: time.now - minute });
+});
+
+await test("an existing hub keeps each worker's inventory when it moves it out of the heartbeat it rewrites", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "rig-inventory-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "hub.sqlite");
+  const old = new DatabaseSync(file);
+  old.exec(`
+    CREATE TABLE clients (id TEXT, kind TEXT, hash TEXT UNIQUE, PRIMARY KEY (id,kind));
+    CREATE TABLE machines (
+      id TEXT PRIMARY KEY, reserved INTEGER DEFAULT 0, seen INTEGER, info TEXT, observed INTEGER, interval INTEGER DEFAULT 3600,
+      badge TEXT, rejection TEXT
+    );
+    INSERT INTO clients VALUES ('atlas', 'worker', 'digest');
+  `);
+  const failed = { ...beat(commit), inventory, inventoryError: "Could not read agent files." };
+  old.prepare("INSERT INTO machines (id, seen, info, observed) VALUES ('atlas', 1, ?, 1)").run(JSON.stringify(failed));
+  old.close();
+  const store = openStore(file, () => 2);
+  t.after(() => store.db.close());
+  assert.deepEqual(store.hosts()[0].info, failed);
+  store.heartbeat("atlas", beat(other));
+  assert.deepEqual(store.hosts()[0].info, { ...failed, offers: beat(other).offers });
+});
+
+await test("a heartbeat says whether a claim could return a job for one of the worker's offers", (t) => {
+  const { store } = hub(t);
+  for (const id of ["atlas", "haven"]) {
+    store.issue("worker", id);
+  }
+  const queued = (id: string, projects: Array<string>) => store.heartbeat(id, beat(commit, projects)).queued;
+  assert.equal(queued("atlas", ["demo"]), false);
+  assert.equal(queued("haven", ["demo", "site"]), false);
+  const pinned = store.submit({ ...input(), pin: "haven" });
+  assert.equal(queued("atlas", ["demo"]), false, "the job is pinned to the other worker");
+  assert.equal(queued("haven", ["demo", "site"]), true);
+  store.cancel(pinned.id);
+  store.submit(input("site"));
+  assert.equal(queued("atlas", ["demo"]), false, "the worker does not offer the job");
+  assert.equal(queued("atlas", ["demo", "site"]), true);
 });
