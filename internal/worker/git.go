@@ -110,12 +110,22 @@ func pointOriginUpstream(ctx context.Context, repo, work string) error {
 	case errors.As(err, &failed) && failed.Code == 2:
 		_, err = git(ctx, work, "remote", "remove", "origin")
 	case err == nil:
-		_, err = git(ctx, work, "remote", "set-url", "origin", upstream)
+		_, err = git(ctx, work, "remote", "set-url", "origin", fromRepo(repo, upstream))
 	}
 	if err != nil {
 		return fmt.Errorf("set the origin of the clone: %w", err)
 	}
 	return nil
+}
+
+// fromRepo makes a relative local path, which Git reads against repo, absolute. Git takes a URL
+// whose first colon comes before its first slash for a URL or scp-style host:path.
+func fromRepo(repo, url string) string {
+	colon, slash := strings.IndexByte(url, ':'), strings.IndexByte(url, '/')
+	if (colon >= 0 && (slash < 0 || colon < slash)) || filepath.IsAbs(url) {
+		return url
+	}
+	return filepath.Join(repo, url)
 }
 
 // removeJobFolder removes dir, also when the job left read-only files or folders in it, as a Go

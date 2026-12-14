@@ -628,14 +628,24 @@ func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
 
 func TestAJobFetchesFromTheOriginOfTheRepositoryAndSeesNoneOfItsOtherConfig(t *testing.T) {
 	repo, head := gitRepo(t, 1)
-	upstream := "https://git.example/demo.git"
-	for _, args := range [][]string{{"remote", "add", "origin", upstream}, {"config", "argus.private", "secret"}} {
-		if _, err := git(t.Context(), repo, args...); err != nil {
+	absolute := t.TempDir()
+	origins := map[string]string{
+		"https://git.example/demo.git": "https://git.example/demo.git",
+		"git@git.example:demo.git":     "git@git.example:demo.git",
+		absolute:                       absolute,
+		"../upstream.git":              filepath.Join(filepath.Dir(repo), "upstream.git"),
+		"sibling.git":                  filepath.Join(repo, "sibling.git"),
+	}
+	if _, err := git(t.Context(), repo, "config", "argus.private", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	for origin, want := range origins {
+		if _, err := git(t.Context(), repo, "config", "remote.origin.url", origin); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if result, log := runJob(t, repo, head, "git", "remote", "get-url", "origin"); result.State != succeeded || !strings.Contains(log, upstream) {
-		t.Fatalf("the origin of the clone: %+v\n%s", result, log)
+		if result, log := runJob(t, repo, head, "git", "remote", "get-url", "origin"); result.State != succeeded || !strings.Contains(log, want+"\n") {
+			t.Fatalf("the origin of the clone for %s: %+v\n%s", origin, result, log)
+		}
 	}
 	if result, log := runJob(t, repo, head, "git", "config", "--get", "argus.private"); result.State == succeeded {
 		t.Fatalf("the clone read the repository's config: %s", log)
