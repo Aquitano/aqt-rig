@@ -68,18 +68,9 @@ export function openDatabase(file: string) {
       WHERE info -> '$.inventory' IS NOT NULL OR info -> '$.inventoryError' IS NOT NULL;
     COMMIT;
   `);
-  // A hub before approvals let a worker take a job for any project it offered. When the table first appears,
-  // each worker keeps the projects of its last heartbeat, so a running fleet keeps its work.
-  db.exec("BEGIN IMMEDIATE");
-  const upgrading = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='approvals'").get();
+  // A hub before approvals let a worker take a job for any project it offered. Its offers start unapproved,
+  // so a stolen worker token that offered another project does not keep that project's jobs after the upgrade.
   db.exec("CREATE TABLE IF NOT EXISTS approvals (id TEXT, project TEXT, PRIMARY KEY (id,project))");
-  if (upgrading) {
-    db.exec(`
-      INSERT OR IGNORE INTO approvals SELECT m.id, offer.value ->> 'project' FROM machines m, json_each(m.info, '$.offers') offer
-      WHERE m.id IN (SELECT id FROM clients WHERE kind='worker')
-    `);
-  }
-  db.exec("COMMIT");
   // Every key is SQL text built from constants, so the cache holds a fixed set of statements.
   const prepared = new Map<string, StatementSync>();
   const sql: Statements = (text) => {

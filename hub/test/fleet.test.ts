@@ -500,6 +500,7 @@ await test("an existing hub keeps each worker's inventory when it moves it out o
   old.close();
   const store = openStore(file, () => 2);
   t.after(() => store.db.close());
+  store.approve("atlas", "demo", true);
   assert.deepEqual(store.hosts()[0].info, failed);
   store.heartbeat("atlas", beat(other));
   assert.deepEqual(store.hosts()[0].info, { ...failed, offers: beat(other).offers });
@@ -559,31 +560,23 @@ await test("a worker gets jobs only for the projects the operator approved for i
   assert.equal((await post("/api/approve", { id: "nobody", project: "demo", approved: true })).status, 404);
 });
 
-await test("a hub from before approvals approves the projects each enrolled worker offered last", async (t) => {
+await test("a hub from before approvals leaves every offer waiting and keeps stored approvals", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "rig-approvals-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "hub.sqlite");
   const old = openStore(file);
   old.issue("worker", "atlas");
-  old.issue("worker", "haven");
   old.heartbeat("atlas", beat(commit, ["demo", "site"]));
-  old.heartbeat("haven", beat(commit, ["demo"]));
-  old.revoke("worker", "haven");
-  old.issue("worker", "haven");
   old.db.exec("DROP TABLE approvals");
   old.db.close();
   let store = openStore(file);
   t.after(() => store.db.close());
-  const approved = () => store.hosts().map((h) => [h.id, h.approved]);
-  assert.deepEqual(approved(), [
-    ["atlas", ["demo", "site"]],
-    ["haven", undefined],
-  ]);
-  store.approve("atlas", "site", false);
+  const atlas = () => store.hosts().find((h) => h.id === "atlas");
+  assert.equal(atlas()?.approved, undefined);
+  assert.deepEqual(atlas()?.awaiting?.map((o) => o.project), ["demo", "site"]);
+  store.approve("atlas", "site", true);
   store.db.close();
   store = openStore(file);
-  assert.deepEqual(approved(), [
-    ["atlas", ["demo"]],
-    ["haven", undefined],
-  ]);
+  assert.deepEqual(atlas()?.approved, ["site"]);
+  assert.deepEqual(atlas()?.awaiting?.map((o) => o.project), ["demo"]);
 });
