@@ -41,6 +41,8 @@ const event = Schema.decodeUnknownOption(events);
 const source = Schema.decodeUnknownOption(reportSource);
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 const maxReport = 512 * 1024;
+const client = (path: string): ClientRef["kind"] | undefined =>
+  path.startsWith("/api/worker/") ? "worker" : path.startsWith("/api/submit/") ? "submitter" : undefined;
 const bearerToken = (c: Context) => c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
 
 type Decoder = Schema.ConstraintDecoder<unknown>;
@@ -52,10 +54,6 @@ function parse<S extends Decoder>(schema: S, input: unknown): S["Type"] {
   const { path = [], message } = issues(result.failure.issue).issues[0];
   const field = path.map((part) => String(typeof part === "object" ? part.key : part)).join(".");
   throw new Invalid({ message: `Invalid ${field || "request"}: ${message}` });
-}
-
-async function body<S extends Decoder>(c: Context, schema: S) {
-  return parse(schema, await c.req.json().catch(() => null));
 }
 
 function operator(c: Context, secret?: string) {
@@ -107,6 +105,20 @@ export function createApp({
     }
     return sender.id;
   };
+  const identify = (c: Context) => {
+    const kind = client(c.req.path);
+    if (kind) {
+      c.set("id", clientId(bearerToken(c), kind));
+    }
+  };
+  // A request can arrive slowly, so the token is checked again once its body is in: the operator may have
+  // revoked it meanwhile and enrolled the same ID again.
+  const json = async (c: Context) => {
+    const data: unknown = await c.req.json().catch(() => null);
+    identify(c);
+    return data;
+  };
+  const body = async <S extends Decoder>(c: Context, schema: S): Promise<S["Type"]> => parse(schema, await json(c));
   app.onError((error, c) => {
     if (isRouteFailure(error)) {
       return c.json({ error: error.message }, status[error._tag]);
@@ -136,10 +148,8 @@ export function createApp({
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     const path = c.req.path;
-    if (path.startsWith("/api/worker/")) {
-      c.set("id", clientId(bearerToken(c), "worker"));
-    } else if (path.startsWith("/api/submit/")) {
-      c.set("id", clientId(bearerToken(c), "submitter"));
+    if (client(path)) {
+      identify(c);
     } else if (path === "/api/router/observe") {
       if (!measurements?.authorized(bearerToken(c))) {
         throw new Unauthorized({ message: "Observer access required" });
@@ -213,9 +223,8 @@ export function createApp({
   change("/api/reserve", reservation, ({ id, reserved }) => store.reserve(id, reserved));
   change("/api/badge", badgeChange, ({ id, badge }) => store.setBadge(id, badge));
   app.post("/api/worker/report", async (c) => {
-    const data: unknown = await c.req.json().catch(() => null);
-    // The operator may have revoked the worker while its report was arriving.
-    const id = clientId(bearerToken(c), "worker");
+    const data = await json(c);
+    const id = c.get("id");
     const reported = Option.all([event(c.req.header("X-Aqt-Rig-Event")), source(c.req.header("X-Aqt-Rig-Source"))]);
     const valid = validReport(data);
     if (Option.isSome(reported) && valid && data.machine.id === id) {
@@ -227,16 +236,21 @@ export function createApp({
     const message = explain(rejected);
     throw rejected.reason === "identity" ? new Forbidden({ message }) : new Invalid({ message });
   });
-  app.post("/api/worker/heartbeat", async (c) => c.json(store.heartbeat(c.get("id"), await body(c, heartbeat))));
-  app.post("/api/worker/claim", async (c) =>
-    c.json(store.claim(c.get("id"), (await body(c, claimRequest)).requestId)),
-  );
+  app.post("/api/worker/heartbeat", async (c) => {
+    const beat = await body(c, heartbeat);
+    return c.json(store.heartbeat(c.get("id"), beat));
+  });
+  app.post("/api/worker/claim", async (c) => {
+    const { requestId } = await body(c, claimRequest);
+    return c.json(store.claim(c.get("id"), requestId));
+  });
   app.post("/api/worker/:job/output", async (c) => {
     const { log, publishing, sequence } = await body(c, outputPart);
     return c.json(store.output(c.get("id"), c.req.param("job"), log, publishing, sequence));
   });
   app.post("/api/worker/:job/finish", async (c) => {
-    store.finish(c.get("id"), c.req.param("job"), await body(c, completion));
+    const result = await body(c, completion);
+    store.finish(c.get("id"), c.req.param("job"), result);
     return c.body(null, 204);
   });
   const jobs = new Hono()

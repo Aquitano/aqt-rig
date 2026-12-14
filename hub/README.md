@@ -121,7 +121,7 @@ A fresh worker sends telemetry only. The worker reloads its JSON. For a managed 
 | `agents` | Instruction files and skill directories to compare by Git blob hash. The collector sends names and hashes only. |
 | `projects` | A local Git checkout and named commands per project. `fetch: true` allows a missing commit to be fetched from that checkout's `origin`. Fetching defaults to off. |
 
-Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show N/A. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in Maintenance before issuing a replacement.
+Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show N/A. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in Maintenance before issuing a replacement. Revoking takes effect at once, also for a request that is still arriving.
 
 To send reports alone, use the same [init flags](#with-rig) and omit the module. Re-enrolling the same worker ID preserves its report history. Pass the new token file to `init` again. Update the file used by any manually configured worker too.
 

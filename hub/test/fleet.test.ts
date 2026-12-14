@@ -45,6 +45,8 @@ const beat = (head: string, projects = ["demo"], rest: Partial<Heartbeat> = {}):
 });
 const input = (project = "demo") => ({ project, task: "check", commit, patch: "" });
 const succeeded = { state: "succeeded", exitCode: 0, error: null } as const;
+// Node streams a request body only in half-duplex mode, which the DOM's RequestInit type does not name.
+const halfDuplex = { duplex: "half" };
 
 function hub(t: TestContext, start = 100 * minute + 30_000) {
   const time = { now: start };
@@ -202,6 +204,42 @@ await test("a repeated claim receives the same job until the worker acknowledges
   assert.equal(store.getJob(third.id).state, "lost");
   assert.equal(store.getJob(next.id).state, "queued");
   assert.equal((await claim({ requestId: crypto.randomUUID() })).id, next.id);
+});
+
+await test("a request whose body arrives after its token was revoked is refused, though the ID was enrolled again", async (t) => {
+  const { store, app } = hub(t);
+  const hold = async (path: string, token: string, data: unknown) => {
+    const text = new TextEncoder().encode(JSON.stringify(data));
+    const body = new TransformStream<Uint8Array, Uint8Array>();
+    const reply = app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "Content-Length": String(text.length) },
+      body: body.readable,
+      ...halfDuplex,
+    });
+    await new Promise(setImmediate);
+    return async () => {
+      const writer = body.writable.getWriter();
+      void writer.write(text);
+      void writer.close();
+      return (await reply).status;
+    };
+  };
+  const worker = store.issue("worker", "build");
+  store.heartbeat("build", beat(commit));
+  const job = store.submit({ ...input(), patch: Buffer.from("diff").toString("base64") });
+  const claim = await hold("/api/worker/claim", worker, { requestId: crypto.randomUUID() });
+  const submitter = store.issue("submitter", "agent");
+  const submit = await hold("/api/submit/jobs", submitter, input());
+
+  store.revoke("worker", "build");
+  store.issue("worker", "build");
+  store.heartbeat("build", beat(commit));
+  store.revoke("submitter", "agent");
+  store.issue("submitter", "agent");
+  assert.deepEqual([await claim(), await submit()], [401, 401]);
+  assert.equal(store.getJob(job.id).state, "queued");
+  assert.equal(store.db.prepare("SELECT count(*) AS jobs FROM jobs").get()?.jobs, 1);
 });
 
 await test("a claim repeated after its job was cancelled delivers nothing and takes no other job", (t) => {
@@ -379,8 +417,6 @@ await test("a rejected report explains itself on its own worker until a report i
 await test("a report is limited to 512 KiB and its event keeps at most 300 characters of its message", async (t) => {
   const { store, app, get } = hub(t);
   const token = store.issue("worker", "atlas");
-  // Node streams a request body only in half-duplex mode, which the DOM's RequestInit type does not name.
-  const halfDuplex = { duplex: "half" };
   const send = (body: string | ReadableStream, length?: number) =>
     app.request("/api/worker/report", {
       method: "POST",

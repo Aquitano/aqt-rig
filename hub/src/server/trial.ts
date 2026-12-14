@@ -8,7 +8,7 @@ import { Config, Console, Effect } from "effect";
 import { git } from "../client/git.ts";
 import { dist } from "./dist.ts";
 import { createApp } from "./http.ts";
-import { assets, attemptPromise, HubStore, listen, memoryStore, runMain, StartupError } from "./runtime.ts";
+import { assets, attemptPromise, HubStore, listen, memoryStore, runMain, serverOptions, StartupError } from "./runtime.ts";
 
 async function checkout(root: string) {
   const repo = join(root, "example");
@@ -100,7 +100,7 @@ const trial = Effect.gen(function* () {
     await writeFile(join(root, "client.token"), store.issue("submitter", "trial-cli"), { mode: 0o600 });
   });
   const app = createApp({ store, html, cli, trial: true });
-  const { port } = yield* listen(createAdaptorServer({ fetch: app.fetch }), { hostname: "127.0.0.1", port: 0 });
+  const { port } = yield* listen(createAdaptorServer({ fetch: app.fetch, serverOptions }), { hostname: "127.0.0.1", port: 0 });
   const url = `http://127.0.0.1:${port}`;
   yield* attemptPromise("Write the trial client config", () =>
     writeFile(configFile, JSON.stringify({ url, tokenFile: "client.token" })),

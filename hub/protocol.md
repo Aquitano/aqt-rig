@@ -2,7 +2,7 @@
 
 A Hub can implement reports, telemetry or job scheduling independently. Rig and the worker each make outbound HTTP requests. Neither needs an inbound port. The TypeScript schemas in [src/contract](src/contract/) describe the JSON shapes. The [native worker test](test/native.test.ts) exercises a real worker against an in-memory Hub. Set `ARGUS_WORKER` to an absolute executable path when running `node --test test/native.test.ts` with Node 26.
 
-Use an HTTPS origin, or HTTP on loopback for local testing. Send `Authorization: Bearer <worker-token>` and `Content-Type: application/json`. The token identifies one machine. Clients reject redirects. The Hub limits a report body to 512 KiB and every other body to 8 MiB. It stops reading a body at its limit and replies 413. A failed request returns a non-success status and a JSON `error` string. Keep additions optional so existing clients and custom Hubs can ignore them.
+Use an HTTPS origin, or HTTP on loopback for local testing. Send `Authorization: Bearer <worker-token>` and `Content-Type: application/json`. The token identifies one machine. The Hub checks the token again once a body has arrived, so a token revoked in the meantime gets 401. Send the headers within 10 seconds and the whole request within 30. Clients reject redirects. The Hub limits a report body to 512 KiB and every other body to 8 MiB. It stops reading a body at its limit and replies 413. A failed request returns a non-success status and a JSON `error` string. Keep additions optional so existing clients and custom Hubs can ignore them.
 
 ## Rig reports
 
