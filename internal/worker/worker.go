@@ -152,10 +152,14 @@ func (w *worker) reload() error {
 }
 
 // probe checks the job folders when the scan is due, and on every pass after a failed check until
-// one works. It runs before refresh, which moves the scan on.
+// one works, which makes the scan due. It runs before refresh, which moves the scan on.
 func (w *worker) probe() error {
 	if w.unusable != nil || time.Now().After(w.scanAt) {
+		failed := w.unusable != nil
 		w.unusable = w.cfg.checkJobFolders()
+		if failed && w.unusable == nil {
+			w.scanAt = time.Time{}
+		}
 	}
 	return w.unusable
 }

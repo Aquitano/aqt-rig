@@ -689,6 +689,7 @@ func TestAnIdleWorkerWithdrawsItsOffersWhileItsVolumeCannotHoldJobFolders(t *tes
 	repo, _ := gitRepo(t, 0)
 	home := t.TempDir()
 	var requests []string
+	var offered string
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if path.Base(r.URL.Path) == "claim" {
 			requests = append(requests, "claim")
@@ -700,6 +701,9 @@ func TestAnIdleWorkerWithdrawsItsOffersWhileItsVolumeCannotHoldJobFolders(t *tes
 			t.Error(err)
 		}
 		requests = append(requests, fmt.Sprintf("%d offers", len(h.Offers)))
+		if len(h.Offers) > 0 {
+			offered = h.Offers[0].Head
+		}
 		_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false,"queued":true}`)
 	}))
 	defer server.Close()
@@ -726,13 +730,20 @@ func TestAnIdleWorkerWithdrawsItsOffersWhileItsVolumeCannotHoldJobFolders(t *tes
 	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") {
 		t.Fatalf("a pass on a volume without room for job folders: %v", err)
 	}
+	if _, err := git(t.Context(), repo, "-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "while the volume was down"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := git(t.Context(), repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.pass(t.Context()); err != nil {
 		t.Fatalf("a pass once the volume holds job folders again: %v", err)
 	}
-	if want := []string{"1 offers", "claim", "0 offers", "1 offers", "claim"}; !slices.Equal(requests, want) {
-		t.Fatalf("requests %q, want %q", requests, want)
+	if want := []string{"1 offers", "claim", "0 offers", "1 offers", "claim"}; !slices.Equal(requests, want) || offered != head {
+		t.Fatalf("requests %q offering %s, want %q offering %s", requests, offered, want, head)
 	}
 }
