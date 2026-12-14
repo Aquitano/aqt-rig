@@ -67,7 +67,7 @@ func whyCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig why ~/.gitconfig",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := g.builtMachine(cmd.Context(), sys, false, false)
+			m, err := g.builtMachine(cmd.Context(), sys, "why", false, false)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

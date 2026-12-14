@@ -40,6 +40,45 @@ func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
 	f.expect(0, "apply", "--dry-run")
 }
 
+// A command that changes the machine refuses a repo it only found from the current folder, and
+// init chooses one while machine.yaml remembers none.
+func TestCommandsThatChangeTheMachineRefuseARepoOnlyFoundInTheCurrentFolder(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.machine = newFakeMachine()
+	other := t.TempDir()
+	f.write(other, "rig.yaml", "")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\n")
+	f.dir = f.repo
+	found := "found " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers\n"
+	for _, args := range [][]string{{"apply"}, {"sync"}, {"sync", "--dry-run"}, {"upgrade"}, {"timer", "on"}, {"init", "--no-timer"}} {
+		f.expect(3, args...)
+		command := args[0]
+		if command == "timer" {
+			command = "timer on"
+		}
+		want := "error    " + command + " changes this machine only from a repo you chose, and " + found
+		if !strings.HasPrefix(f.err.String(), want) || !strings.Contains(f.err.String(), "--repo "+f.repo) {
+			t.Errorf("%q printed:\n%s", args, f.err.String())
+		}
+	}
+	if _, err := os.Stat(state.Open(f.home).Dir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused command kept state: %v", err)
+	}
+	if len(f.machine.ran) > 0 {
+		t.Errorf("a refused command ran %q", f.machine.ran)
+	}
+
+	if err := os.Remove(config.MachineFile(f.home)); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(0, "init", "--no-timer")
+	f.expect(0, "apply")
+	if got, err := config.LoadMachine(f.home); err != nil || !config.SameFolder(got.Repo, f.repo) {
+		t.Errorf("init in the current folder remembered %+v, %v", got, err)
+	}
+}
+
 func TestWithoutARepoACommandSaysWhereItLookedAndHowToGoOn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

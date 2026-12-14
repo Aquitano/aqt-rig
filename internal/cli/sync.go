@@ -44,7 +44,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 					_ = log.Close()
 				}
 			}()
-			m, remembered, err := g.repoAndOS(sys)
+			m, remembered, err := g.repoAndOS(sys, "sync")
 			if err != nil {
 				return fail(ExitFailed, err)
 			}

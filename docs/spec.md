@@ -90,7 +90,15 @@ A command that reads a config repo works on the first of these that applies:
 4. The repo `machine.yaml` remembers.
 5. `~/.dotfiles`, when it holds a `rig.yaml`.
 
-`rig.yaml` marks a config repo, also when it is empty. So after `aqt-rig new test` and `cd test`, every command works on `test`. When the current folder wins over a different repo that `machine.yaml` remembers, the command goes on without asking and first prints one line that names both folders. That line always goes to standard error, so JSON output stays valid.
+`rig.yaml` marks a config repo, also when it is empty. The walk from the current folder upward skips a folder the current user does not own, as git's `safe.directory` check does: on Linux and macOS the folder's owner is the effective user, and on Windows the owner is the user, or the Administrators group while the user is one of them.
+
+A repo is chosen when `--repo` or `$AQT_RIG_REPO` names it, or when it is the remembered checkout: the repo `machine.yaml` names, else `~/.dotfiles` when it names none. A repo that only the current folder named and that is not the remembered checkout was found, not chosen, also on a machine without `machine.yaml`. An empty `rig.yaml` in a shared folder, an unpacked archive or a cloned project is enough to make a repo, so `aqt-rig` changes the machine only from a repo the user chose:
+
+- `apply`, `sync` and `sync --dry-run`, `timer on`, `upgrade` and `upgrade --dry-run` refuse a repo that was not chosen, before they take the run lock or change anything, and exit 3. So does `init` without a URL while `machine.yaml` names another repo. The error names both folders and says to pass `--repo <path>`, or to run `aqt-rig init --repo <path>` so `machine.yaml` remembers it. `sync --dry-run` fetches into the repo and `upgrade --dry-run` asks the package managers, so their dry runs refuse too.
+- `init` without a URL is how a repo found from the current folder becomes chosen: while `machine.yaml` names no repo, `init` there sets the machine up from it and remembers it.
+- Every other command works on a repo that was not chosen, and first prints one warning line on standard error that names both folders, so JSON output stays valid.
+
+So after `aqt-rig new test` and `cd test`, every command reads `test`, and on a machine whose `machine.yaml` names no repo, `aqt-rig init` there makes it the chosen repo.
 
 The profile `machine.yaml` remembers belongs to the remembered checkout: the repo `machine.yaml` names, else `~/.dotfiles` when it names none. A command that works on any other repo, however `--repo`, `$AQT_RIG_REPO` or the current folder named it, does not use that profile and takes the next one Profile assignment lists instead. The scheduled job's `--repo` names the remembered checkout once `init` ran, so it keeps its profile. Two paths name the same checkout when they lead to one existing folder, whatever their spelling, so `init <git-url>` decides this after it cloned.
 
@@ -623,7 +631,7 @@ It ends with the commands to type next, which work from any folder: `aqt-rig app
 
 ## `aqt-rig init`
 
-Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, prepares values, runs `apply`, turns the timer on unless `--no-timer`. Without a URL the repo comes from the rule in Which repo a command works on, so `init` in a new repo's folder sets the machine up from it and remembers it.
+Clones the repo when a URL is given and the folder is missing, otherwise uses the checkout that exists. Writes `machine.yaml`, prepares values, runs `apply`, turns the timer on unless `--no-timer`. Without a URL the repo comes from the rule in Which repo a command works on, so `init` in a new repo's folder sets the machine up from it and remembers it while `machine.yaml` names no repo. When `machine.yaml` names another one, `init` in that folder refuses and exits 3, and `init --repo <path>` makes the switch.
 
 `init` downloads the tools the repo needs and this machine lacks (see Values for how they are found and where they go): Varlock when the repo has an `.env.schema`, TypeScript when it has a `tsconfig.json`, for `validate`'s type check, and Node when the commit the checkout is on has an extension, `extensions/<name>/index.ts`, extensions are not `off` in `machine.yaml`, and neither a `node` on the tool path that runs `.ts` files without a flag nor aqt-rig's own Node is there (see Extensions). `--install-tools ask` (the default) asks once at a terminal, naming the tools and their total download size. A tool with no download for this OS and architecture, such as Varlock on Windows on arm64, is a warning line before that question, which offers only the tools it can download. `auto` downloads without a prompt, even without a terminal, and `never` skips the download. `ask` without a terminal skips it too. A declined or failed download is one warning line, and `init` goes on to apply, where the files that need values wait. Steps in the repo may still install their own tools, such as a `sops` or an `op` that `.env.schema` runs. Declining the prompt does not stop the rest of the machine setup.
 
@@ -1104,4 +1112,4 @@ For a breaking change, `docs/releases/<tag>.md` explains what breaks and how to 
 | 0 | Done. Also `offline`, and `status` whenever it can read |
 | 1 | A step or command failed |
 | 2 | Wrong usage |
-| 3 | `sync` stopped safely and needs the owner. Also `init`, `apply`, `apply --dry-run` and `diff` on a checkout whose pin this release does not meet, `diff --exit-code` with differences, and `plan --from <profile> --exit-code` with different calls |
+| 3 | `sync` stopped safely and needs the owner. Also `init`, `apply`, `apply --dry-run` and `diff` on a checkout whose pin this release does not meet, `apply`, `sync`, `timer on`, `upgrade` and `init` on a repo that was not chosen, `diff --exit-code` with differences, and `plan --from <profile> --exit-code` with different calls |

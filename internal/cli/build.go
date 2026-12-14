@@ -16,14 +16,22 @@ func runtimeFor(sys *System) rigts.Runtime {
 	return rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 }
 
-// builtMachine is g.machine after running rig.ts, and with write also making the hook match
-// rig.yaml and writing .rig/aqt-rig.ts. With pinned it first refuses, as holdForPin does, before
-// it builds or writes anything.
-func (g *globals) builtMachine(ctx context.Context, sys *System, write, pinned bool) (machine, error) {
-	repo, remembered, err := g.repoPath(sys)
+// builtMachine is the machine command works on after running rig.ts, and with write also making
+// the hook match rig.yaml and writing .rig/aqt-rig.ts. Only a repo the user chose is written. With pinned it first refuses, as
+// holdForPin does, before it builds or writes anything.
+func (g *globals) builtMachine(ctx context.Context, sys *System, command string, write, pinned bool) (machine, error) {
+	var found config.Repo
+	var remembered config.Machine
+	var err error
+	if write {
+		found.Path, remembered, err = g.chosenRepo(sys, command)
+	} else {
+		found, remembered, err = g.readRepo(sys)
+	}
 	if err != nil {
 		return machine{}, err
 	}
+	repo := found.Path
 	p := g.printer(sys)
 	if pinned {
 		if err := holdForPin(p, repo, sys.Version); err != nil {

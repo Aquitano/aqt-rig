@@ -32,6 +32,9 @@ func TestFindRepoTakesTheFirstSourceThatApplies(t *testing.T) {
 		{"a folder above the current one", "", "", below, machine, config.Repo{Path: here, Source: config.FromFolder}},
 		{"machine.yaml", "", "", plain, machine, config.Repo{Path: remembered, Source: config.FromMachine}},
 		{"~/.dotfiles", "", "", plain, config.Machine{}, config.Repo{Path: dotfiles, Source: config.FromDotfiles}},
+		{"the current folder that machine.yaml remembers", "", "", remembered, machine, config.Repo{Path: remembered, Source: config.FromMachine}},
+		{"the current folder that is ~/.dotfiles", "", "", dotfiles, config.Machine{}, config.Repo{Path: dotfiles, Source: config.FromDotfiles}},
+		{"the current folder without machine.yaml", "", "", here, config.Machine{}, config.Repo{Path: here, Source: config.FromFolder}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

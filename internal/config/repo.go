@@ -16,6 +16,7 @@ type RepoSource int
 const (
 	FromFlag RepoSource = iota
 	FromEnv
+	// FromFolder is a repo found from the current folder that is not the remembered checkout.
 	FromFolder
 	FromMachine
 	FromDotfiles
@@ -27,9 +28,22 @@ type Repo struct {
 	Source RepoSource
 }
 
+// Chosen says whether the user chose the repo: --repo or $AQT_RIG_REPO named it, or it is the
+// checkout machine.yaml remembers, else ~/.dotfiles. A repo only found from the current folder
+// was not chosen, so aqt-rig starts none of the programs it names.
+func (r Repo) Chosen() bool {
+	switch r.Source {
+	case FromFlag, FromEnv, FromMachine, FromDotfiles:
+		return true
+	case FromFolder:
+	}
+	return false
+}
+
 // FindRepo picks the repo a command reads: the flag, then the environment, then dir or the
-// nearest folder above it that holds a rig.yaml, then machine.yaml, then ~/.dotfiles when it
-// holds one. A folder the flag, the environment or machine.yaml names must hold a rig.yaml.
+// nearest folder above it that holds a rig.yaml and that the user owns, then machine.yaml, then
+// ~/.dotfiles when it holds one. A folder the flag, the environment or machine.yaml names must
+// hold a rig.yaml. A folder found from dir that is the remembered checkout counts as remembered.
 func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error) {
 	named := []struct {
 		path   string
@@ -43,8 +57,8 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 	}
 	if dir != "" {
 		for d := dir; ; d = filepath.Dir(d) {
-			if HasRig(d) {
-				return Repo{Path: d, Source: FromFolder}, nil
+			if HasRig(d) && ownedByUser(d) {
+				return Repo{Path: d, Source: folderSource(d, machine, home)}, nil
 			}
 			if filepath.Dir(d) == d {
 				break
@@ -63,6 +77,18 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 		looked = fmt.Sprintf("no %s in %s or a folder above it, and none in %s", rigFile, dir, dotfiles)
 	}
 	return Repo{}, errors.New("found no config repository: " + looked + "\ncreate one with aqt-rig new <dir>, or name one with --repo <dir>")
+}
+
+// folderSource is what named dir, a repo found from the current folder: machine.yaml or
+// ~/.dotfiles when dir is the remembered checkout, else the folder alone.
+func folderSource(dir string, machine Machine, home string) RepoSource {
+	switch {
+	case machine.Repo != "" && SameFolder(dir, ExpandHome(machine.Repo, home)):
+		return FromMachine
+	case machine.Repo == "" && SameFolder(dir, filepath.Join(home, ".dotfiles")):
+		return FromDotfiles
+	}
+	return FromFolder
 }
 
 func explicitRepo(path string, source RepoSource, by, home string) (Repo, error) {

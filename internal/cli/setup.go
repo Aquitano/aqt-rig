@@ -203,10 +203,11 @@ func (g *globals) profileNeedsName(ctx context.Context, sys *System) error {
 	if err := g.applyHome(sys); err != nil {
 		return fail(ExitFailed, err)
 	}
-	repo, _, err := g.repoPath(sys)
+	found, _, err := g.foundRepo(sys)
 	if err != nil {
 		return fail(ExitFailed, err)
 	}
+	repo := found.Path
 	if _, err := runRig(ctx, sys, repo, false); err != nil {
 		return fail(ExitFailed, err)
 	}
@@ -221,28 +222,34 @@ func (g *globals) profileNeedsName(ctx context.Context, sys *System) error {
 }
 
 // initTarget is the repo init works on. A URL names where to clone, which need not exist yet, so
-// the current folder plays no part then.
+// the current folder plays no part then. init chooses a repo found from the current folder only
+// while machine.yaml remembers none.
 func (g *globals) initTarget(sys *System, args []string) (machine, error) {
-	find := g.foundRepo
-	if len(args) == 1 {
-		find = g.destination
-	}
-	repo, _, err := find(sys)
+	system, err := config.CurrentOS()
 	if err != nil {
 		return machine{}, err
 	}
-	system, err := config.CurrentOS()
-	return machine{repo: repo, os: system}, err
+	if len(args) == 1 {
+		repo, err := g.destination(sys)
+		return machine{repo: repo, os: system}, err
+	}
+	found, remembered, err := g.foundRepo(sys)
+	if err != nil {
+		return machine{}, err
+	}
+	if !found.Chosen() && remembered.Repo != "" {
+		return machine{}, refuseNotChosen("init", found, remembered, sys.Home)
+	}
+	return machine{repo: found.Path, os: system}, nil
 }
 
 // destination is where new and init <git-url> write a repo that need not exist yet.
-func (g *globals) destination(sys *System) (string, config.Machine, error) {
+func (g *globals) destination(sys *System) (string, error) {
 	remembered, err := config.LoadMachine(sys.Home)
 	if err != nil {
-		return "", config.Machine{}, err
+		return "", err
 	}
-	repo, err := filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
-	return repo, remembered, err
+	return filepath.Abs(config.RepoPath(g.repo, sys.Getenv("AQT_RIG_REPO"), remembered, sys.Home))
 }
 
 // checkout clones the repo when it is missing and a URL is given, and otherwise uses the
@@ -451,7 +458,7 @@ func timerCommand(sys *System, g *globals) *cobra.Command {
 				if err := timerUsable(sys, system); err != nil {
 					return err
 				}
-				m, _, err := g.repoAndOS(sys)
+				m, _, err := g.repoAndOS(sys, "timer on")
 				if err != nil {
 					return fail(ExitFailed, err)
 				}
@@ -495,7 +502,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
 				}
 			}()
-			m, _, err := g.repoAndOS(sys)
+			m, _, err := g.repoAndOS(sys, "upgrade")
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
