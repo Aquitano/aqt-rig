@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -375,15 +376,19 @@ func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.M
 	return found, rememberedFor(remembered, found.Path, sys.Home), nil
 }
 
+func copyableRepoPath(path string) bool {
+	return utf8.ValidString(path) && strings.IndexFunc(path, unicode.IsControl) < 0
+}
+
 func repoDisplay(path string) string {
-	if strings.IndexFunc(path, unicode.IsControl) >= 0 {
+	if !copyableRepoPath(path) {
 		return strconv.Quote(path)
 	}
 	return path
 }
 
 func repoArg(path string) string {
-	if strings.IndexFunc(path, unicode.IsControl) >= 0 {
+	if !copyableRepoPath(path) {
 		return "<path>"
 	}
 	return command.ShellArg(path)
