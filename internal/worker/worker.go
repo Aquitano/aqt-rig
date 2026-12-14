@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -44,6 +45,7 @@ type worker struct {
 	binary      string
 	identity    os.FileInfo
 	draining    bool
+	swept       []string
 }
 
 // Run keeps a single worker per config. Missing credentials and a released config
@@ -143,8 +145,30 @@ func (w *worker) reload() error {
 	}
 	if changed {
 		w.cfg, w.raw, w.scanAt = cfg, raw, time.Time{}
+		w.sweep(cfg.jobs)
 	}
 	return nil
+}
+
+// sweep removes the job folders a previous run left in jobs, the first time this run uses it. The
+// lock Run holds keeps every other worker with this config, and so with these job folders, away.
+func (w *worker) sweep(jobs string) {
+	if slices.Contains(w.swept, jobs) {
+		return
+	}
+	w.swept = append(w.swept, jobs)
+	entries, err := os.ReadDir(jobs)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("clean up job folders: %v", err)
+		}
+		return
+	}
+	for _, entry := range entries {
+		if err := removeJobFolder(filepath.Join(jobs, entry.Name())); err != nil {
+			log.Print(err)
+		}
+	}
 }
 
 const leaseLimit = 70 * time.Second

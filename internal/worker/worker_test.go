@@ -423,11 +423,8 @@ func TestAJobWhoseLastOutputIsLostStillFinishes(t *testing.T) {
 
 func TestAJobCancelledWhileItsCheckoutIsPreparedLeavesNothingBehind(t *testing.T) {
 	repo, head := gitRepo(t, 2000)
-	scratch := t.TempDir()
-	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-		t.Setenv(key, scratch)
-	}
-	cfg := settings{Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: []string{"git", "--version"}}}}}}
+	jobs := filepath.Join(t.TempDir(), "jobs")
+	cfg := settings{jobs: jobs, Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: []string{"git", "--version"}}}}}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan completion, 1)
@@ -435,7 +432,7 @@ func TestAJobCancelledWhileItsCheckoutIsPreparedLeavesNothingBehind(t *testing.T
 		result <- execute(ctx, cfg, &assignment{Project: "demo", Task: "test", Commit: head}, &output{})
 	}()
 	for {
-		if checkout, err := filepath.Glob(filepath.Join(scratch, "*", "work", ".git")); err != nil || len(checkout) != 0 {
+		if checkout, err := filepath.Glob(filepath.Join(jobs, "*", "work", ".git")); err != nil || len(checkout) != 0 {
 			break
 		}
 		select {
@@ -448,14 +445,17 @@ func TestAJobCancelledWhileItsCheckoutIsPreparedLeavesNothingBehind(t *testing.T
 	if got := <-result; got.State != cancelled {
 		t.Fatalf("job ended with %+v", got)
 	}
-	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
-		t.Fatalf("scratch folder left behind: %v %v", entries, err)
+	if entries, err := os.ReadDir(jobs); err != nil || len(entries) != 0 {
+		t.Fatalf("job folder left behind: %v %v", entries, err)
+	}
+	if info, err := os.Stat(jobs); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("the folder of job folders: %v %v", info.Mode(), err)
 	}
 }
 
 func runJob(t *testing.T, repo, commit string, command ...string) (completion, string) {
 	t.Helper()
-	cfg := settings{Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: command}}}}}
+	cfg := settings{jobs: t.TempDir(), Projects: map[string]project{"demo": {Repo: repo, Jobs: map[string]recipe{"test": {Command: command}}}}}
 	out := &output{}
 	result := execute(t.Context(), cfg, &assignment{Project: "demo", Task: "test", Commit: commit}, out)
 	return result, out.take(true)
@@ -494,6 +494,38 @@ func TestAJobChecksOutACommitThatNoRefOfTheRepositoryNames(t *testing.T) {
 	result, log := runJob(t, repo, loose, "git", "rev-parse", "HEAD")
 	if result.State != succeeded || !strings.Contains(log, loose) {
 		t.Fatalf("%+v\n%s", result, log)
+	}
+}
+
+func TestAWorkerRemovesTheJobFoldersALastRunLeftOnItsVolume(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, "worker.json")
+	writeFile(t, filepath.Join(home, "token"), "machine")
+	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"token","volume":"disk"}`)
+	jobs := filepath.Join(home, "disk", ".argus-jobs")
+	other := filepath.Join(jobs, "another-config", "job-1")
+	left := filepath.Join(jobFolders(filepath.Join(home, "disk"), file), "job-1")
+	cache := filepath.Join(left, "work", "pkg", "mod")
+	for _, dir := range []string{cache, other} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cache, "go.mod"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	w := worker{file: file, home: home, active: map[string]activeJob{}}
+	if err := w.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the job folder the last run left: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("the job folder of a worker with another config: %v", err)
 	}
 }
 

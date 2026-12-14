@@ -3,6 +3,8 @@ package worker
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,7 @@ type settings struct {
 	TurnstashID string             `json:"turnstashId"`
 	Agents      map[string]agent   `json:"agents"`
 	Projects    map[string]project `json:"projects"`
+	jobs        string
 }
 
 type agent struct {
@@ -94,6 +97,7 @@ func parse(data []byte, file, home string) (settings, error) {
 		return filepath.Join(filepath.Dir(file), path)
 	}
 	cfg.TokenFile, cfg.Volume = resolve(cfg.TokenFile), resolve(cfg.Volume)
+	cfg.jobs = jobFolders(cfg.Volume, file)
 	if cfg.ConfigRepo != "" {
 		cfg.ConfigRepo = resolve(cfg.ConfigRepo)
 	}
@@ -105,6 +109,13 @@ func parse(data []byte, file, home string) (settings, error) {
 	}
 	err = cfg.prepareProjects(resolve)
 	return cfg, err
+}
+
+// jobFolders is the folder of a config's job folders: on the volume the disk reserve measures, and
+// apart from the job folders of a worker with another config, which takes another lock.
+func jobFolders(volume, config string) string {
+	sum := sha256.Sum256([]byte(config))
+	return filepath.Join(volume, ".argus-jobs", hex.EncodeToString(sum[:6]))
 }
 
 func (cfg settings) validate() error {

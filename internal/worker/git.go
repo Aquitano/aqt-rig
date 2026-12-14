@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +49,7 @@ func git(ctx context.Context, repo string, args ...string) (string, error) {
 
 // inCheckout runs run in a clone that borrows the project's objects, so the config, refs, index and
 // hooks the job writes stay in the job folder.
-func inCheckout(ctx context.Context, p project, job *assignment, run func(string) error) (err error) {
+func inCheckout(ctx context.Context, jobs string, p project, job *assignment, run func(string) error) (err error) {
 	if _, err := git(ctx, p.Repo, "cat-file", "-e", job.Commit+"^{commit}"); err != nil {
 		if !p.Fetch {
 			return fmt.Errorf("commit %s unavailable and fetch disabled: %w", job.Commit, err)
@@ -56,11 +58,19 @@ func inCheckout(ctx context.Context, p project, job *assignment, run func(string
 			return fmt.Errorf("fetch commit: %w", err)
 		}
 	}
-	temp, err := os.MkdirTemp("", "argus-job-")
-	if err != nil {
-		return err
+	if err := os.MkdirAll(jobs, 0o700); err != nil {
+		return fmt.Errorf("create the folder of job folders: %w", err)
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(temp)) }()
+	temp, err := os.MkdirTemp(jobs, "job-")
+	if err != nil {
+		return fmt.Errorf("create the job folder: %w", err)
+	}
+	defer func() {
+		if cleanup := removeJobFolder(temp); cleanup != nil {
+			log.Print(cleanup)
+			err = errors.Join(err, cleanup)
+		}
+	}()
 	root, err := filepath.EvalSymlinks(temp)
 	if err != nil {
 		return err
@@ -87,4 +97,29 @@ func inCheckout(ctx context.Context, p project, job *assignment, run func(string
 		}
 	}
 	return run(work)
+}
+
+// removeJobFolder removes dir, also when the job left read-only files or folders in it, as a Go
+// module cache is.
+func removeJobFolder(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, _ error) error {
+			switch {
+			case entry == nil:
+			case entry.IsDir():
+				_ = root.Chmod(path, 0o700)
+			case entry.Type().IsRegular():
+				_ = root.Chmod(path, 0o600)
+			}
+			return nil
+		})
+		_ = root.Close()
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove the job folder: %w", err)
+	}
+	return nil
 }

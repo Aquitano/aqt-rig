@@ -114,7 +114,7 @@ A fresh worker sends telemetry only. The worker reloads its JSON. For a managed 
 | `url` | The root origin the machine can reach. Use HTTPS beyond localhost. |
 | `tokenFile` | The private worker token file. A relative path starts beside the JSON. |
 | `slots`, `reserveGiB` | Maximum parallel jobs and minimum free space. Defaults are one job and 10 GiB. |
-| `volume` | A path on the filesystem to measure. Defaults to the home folder. Pick the volume holding the worker's temporary worktrees for disk protection. |
+| `volume` | A folder on the filesystem whose free space `reserveGiB` protects. Defaults to the home folder. The worker keeps its job folders in `.argus-jobs` inside it, so the worker account must be able to write there. |
 | `onBattery` | Set to `true` to accept jobs while on battery. The default pauses new work when battery use is detected. |
 | `configRepo` | Optional local config checkout. The collector reports its Git HEAD for rollout tracking. |
 | `turnstashId` | Optional Turnstash machine UUID from **Tokens**, **Machines**. The worker reports this ID so Machines can show when Turnstash last heard from it. |
@@ -159,7 +159,7 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 - Every client request times out after 10 seconds. The CLI sends a submission once. If `run` fails with a network error, the hub may still have queued the job, so check Forge before running it again. The hub rejects a submission that contains an unknown key.
 - A worker repeats a claim that got no reply, or a 429 or 5xx, twice with the same request ID. If both fail, it keeps the ID and sends it again after each heartbeat, for up to 90 seconds from the first request. The hub answers a repeated ID with the same job, or with nothing if that job was cancelled or ended in the meantime. A worker never starts one job ID twice. It sends output in numbered parts every 400 milliseconds, and the hub ignores a part it already has. It repeats the last part and the result up to four times, waiting 250 milliseconds and then twice as long each time. If the end of the log still does not arrive, the job's error says the output is incomplete.
 - A worker that gets no heartbeat through for 70 seconds stops its jobs.
-- The worker removes the clone and any build products on completion. The hub retains up to 524,288 characters of output per job. It removes finished jobs older than 14 days when a worker finishes a job.
+- Each job runs in a folder under `.argus-jobs/<id>` in the `volume` folder, so the disk reserve measures the filesystem that holds the checkouts. `<id>` comes from the path of the worker config. The folders have mode 0700. The worker removes the job folder with the clone and any build products on completion, also when the job left read-only files in it, and logs a folder it could not remove. When it starts, and when `volume` changes, it removes the job folders a previous run of the same config left there. The hub retains up to 524,288 characters of output per job. It removes finished jobs older than 14 days when a worker finishes a job.
 - The fleet reply the dashboard polls carries every unfinished job and the 30 most recently finished. Forge loads older jobs from `GET /api/jobs` in pages of 30 when you choose **Show more jobs**. The request takes `section`, `project` and the `cursor` of the previous page.
 
 ## Connect the data sources
