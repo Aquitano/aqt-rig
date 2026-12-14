@@ -53,7 +53,22 @@ export function openStore(file: string, clock: Clock = Date.now) {
     sql("DELETE FROM clients WHERE kind=? AND id=?").run(kind, id);
     if (kind === "worker") {
       sql("UPDATE machines SET seen=NULL, info=NULL, observed=NULL, rejection=NULL WHERE id=?").run(id);
+      sql("DELETE FROM inventories WHERE id=?").run(id);
       queue.lose(id);
+    }
+  }
+
+  function transaction<T>(work: () => T) {
+    db.exec("BEGIN");
+    try {
+      const result = work();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (db.isTransaction) {
+        db.exec("ROLLBACK");
+      }
+      throw error;
     }
   }
 
@@ -61,20 +76,13 @@ export function openStore(file: string, clock: Clock = Date.now) {
     const { id } = data.machine;
     const interval = "health" in data && data.sync.interval_seconds > 0 ? data.sync.interval_seconds : null;
     const meta = describe(data, event, source, clock());
-    db.exec("BEGIN");
-    try {
+    transaction(() => {
       sql("UPDATE machines SET interval=coalesce(?, interval), rejection=NULL WHERE id=?").run(interval, id);
       sql("INSERT INTO reports(id, event, body) VALUES(?,?,?)").run(id, JSON.stringify(meta), JSON.stringify(data));
       sql(
         "DELETE FROM reports WHERE id=? AND seq < (SELECT seq FROM reports WHERE id=? ORDER BY seq DESC LIMIT 1 OFFSET 95)",
       ).run(id, id);
-      db.exec("COMMIT");
-    } catch (error) {
-      if (db.isTransaction) {
-        db.exec("ROLLBACK");
-      }
-      throw error;
-    }
+    });
   }
 
   function rejectReport(id: string, rejection: Omit<ReportRejection, "at">) {
@@ -89,24 +97,35 @@ export function openStore(file: string, clock: Clock = Date.now) {
   const reserve = (id: string, value: boolean) => update(id, "reserved", Number(value));
   const setBadge = (id: string, badge: BadgeChoice | null) => update(id, "badge", badge && JSON.stringify(badge));
 
-  function heartbeat(id: string, value: Heartbeat) {
+  // A worker omits its inventory from most heartbeats, so the inventory has its own table and the machine row
+  // written on every heartbeat stays small. One transaction commits the heartbeat's writes together.
+  const heartbeat = (id: string, value: Heartbeat) => transaction(() => beat(id, value));
+  function beat(id: string, { inventory, inventoryError, ...info }: Heartbeat) {
     const now = clock();
     queue.expire();
-    const old = sql("SELECT info, observed, reserved FROM machines WHERE id=?").get(id);
-    const observed = value.inventory ? now : (old?.observed ?? null);
-    if (!value.inventory && old?.info) {
-      const previous: Heartbeat = JSON.parse(String(old.info));
-      value.inventory = previous.inventory;
-      value.inventoryError ??= previous.inventoryError;
+    const old = sql("SELECT reserved, error FROM machines LEFT JOIN inventories USING (id) WHERE id=?").get(id);
+    const stored = old?.error ?? null;
+    const error = (inventory ? inventoryError : (inventoryError ?? stored)) ?? null;
+    if (inventory || error !== stored) {
+      sql(
+        `INSERT INTO inventories VALUES(?,?,?)
+        ON CONFLICT(id) DO UPDATE SET inventory=coalesce(excluded.inventory, inventory), error=excluded.error`,
+      ).run(id, inventory ? JSON.stringify(inventory) : null, error);
     }
-    sql("UPDATE machines SET seen=?, info=?, observed=? WHERE id=?").run(now, JSON.stringify(value), observed, id);
-    const cancel = queue.renew(id, value.active);
+    sql("UPDATE machines SET seen=?, info=?, observed=CASE WHEN ? THEN observed ELSE ? END WHERE id=?").run(
+      now,
+      JSON.stringify(info),
+      Number(error !== null),
+      now,
+      id,
+    );
+    const cancel = queue.renew(id, info.active);
     sql("INSERT OR REPLACE INTO readings VALUES(?,?,?,?,?)").run(
       id,
       now,
-      value.sample.read,
-      value.sample.write,
-      Math.min(1, value.active.length / value.slots),
+      info.sample.read,
+      info.sample.write,
+      Math.min(1, info.active.length / info.slots),
     );
     sql("DELETE FROM readings WHERE id=? AND at<?").run(id, now - 61 * minute);
     return { reserved: !!old?.reserved, cancel };
@@ -121,9 +140,10 @@ export function openStore(file: string, clock: Clock = Date.now) {
       (row) => String(row.id),
     );
     return sql(
-      `SELECT id, reserved, seen, info, observed, interval, badge, rejection,
+      `SELECT m.id, reserved, seen, info, i.inventory, i.error, observed, interval, badge, rejection,
       (SELECT body FROM reports WHERE id=m.id ORDER BY seq DESC LIMIT 1) AS report
-      FROM machines m WHERE id IN (SELECT id FROM clients WHERE kind='worker') ORDER BY id COLLATE NOCASE`,
+      FROM machines m LEFT JOIN inventories i USING (id)
+      WHERE m.id IN (SELECT id FROM clients WHERE kind='worker') ORDER BY m.id COLLATE NOCASE`,
     )
       .all()
       .map((row) => {
@@ -136,7 +156,13 @@ export function openStore(file: string, clock: Clock = Date.now) {
           reserved: !!row.reserved,
           seen: row.seen === null ? null : Number(row.seen),
           observed: row.observed === null ? null : Number(row.observed),
-          info: row.info ? JSON.parse(String(row.info)) : null,
+          info: row.info
+            ? {
+                ...JSON.parse(String(row.info)),
+                ...(row.inventory !== null && { inventory: JSON.parse(String(row.inventory)) }),
+                ...(row.error !== null && { inventoryError: String(row.error) }),
+              }
+            : null,
           report: row.report ? JSON.parse(String(row.report)) : null,
           history: sql("SELECT event FROM reports WHERE id=? ORDER BY seq DESC")
             .all(id)

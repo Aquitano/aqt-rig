@@ -14,7 +14,7 @@ Every five seconds the worker posts a [heartbeat](src/contract/worker.ts) to `/a
 
 If a native worker last reported `battery: true` and the next power reading fails, it keeps `battery: true` and sends `power: null` until it gets a fresh reading. This keeps the battery reservation in effect without displaying a stale percentage. A machine that has never reported a power source sends null for both fields.
 
-An offer names a project, task, checkout HEAD, timeout in seconds and whether fetching is allowed. Commands stay in the local config. A monitoring-only worker sends empty arrays and skips claims. Inventory contains Git blob hashes of instructions and skills. Omission between scans keeps the previous inventory. An empty array clears it. The optional `configHead` identifies the config checkout.
+An offer names a project, task, checkout HEAD, timeout in seconds and whether fetching is allowed. Commands stay in the local config. A monitoring-only worker sends empty arrays and skips claims. Inventory contains Git blob hashes of instructions and skills. Omission keeps the previous inventory. An empty array clears it. The Hub treats each heartbeat as confirming the stored inventory until an `inventoryError` arrives, and the next inventory clears that error. The optional `configHead` identifies the config checkout.
 
 The reply is `{ "cancel": [], "reserved": false }`. Cancel the jobs named in `cancel`. While reserved, finish current work and pause new claims. The Hub marks a worker offline after 45 seconds. Each heartbeat renews the listed job leases for 90 seconds. A worker stops running jobs after 70 seconds without a successful heartbeat.
 
