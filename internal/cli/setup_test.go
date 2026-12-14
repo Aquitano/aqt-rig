@@ -511,6 +511,9 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 			t.Errorf("new does not end with %s for a coding agent:\n%s", command, out)
 		}
 	}
+	if strings.Contains(agent, "in PowerShell") != (runtime.GOOS == "windows") {
+		t.Errorf("the agent's prompt names PowerShell only on Windows, whose paths it is written for:\n%s", out)
+	}
 	written := snapshot(t, dir)
 	if _, ok := written[filepath.Join(".rig", "aqt-rig.ts")]; !ok {
 		t.Error("new wrote no .rig/aqt-rig.ts for an editor")

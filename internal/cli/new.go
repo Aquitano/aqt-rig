@@ -199,11 +199,13 @@ func repoFlags(sys *System, g *globals, dir string) string {
 }
 
 // agentPrompt is the prompt new prints for a coding agent that sets up or migrates the config in
-// dir. README.md shows the same text for ~/.dotfiles.
+// dir. README.md shows the same text for ~/.dotfiles. On Windows flags are quoted for PowerShell,
+// and Git Bash, which agents also run there, would drop the backslashes of a path.
 func agentPrompt(dir, flags string) string {
 	return "Set up my config with aqt-rig in " + dir + ".\n" +
 		"If I have dotfiles already, migrate them. First read the aqt-rig skill\n" +
 		"(`aqt-rig skill print`) and run `aqt-rig" + flags + " module list`.\n" +
+		pick(runtime.GOOS == "windows", "Run aqt-rig commands in PowerShell, which these paths are written for.\n", "") +
 		"Build the config from the modules and m.* calls aqt-rig ships instead of\n" +
 		"porting my old setup file by file, and give me a reason for each shell step."
 }
