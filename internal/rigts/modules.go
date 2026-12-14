@@ -278,7 +278,7 @@ func undoAdd(root *os.Root, into string, rewrites map[string]rewrite, written []
 // aqt-rig/<module> pointed at lib/<module>, and the places that name the module otherwise. It
 // fails on a file it would rewrite that a link leads to.
 func importRewrites(ctx context.Context, root *os.Root, repo, module string) (map[string]rewrite, []string, error) {
-	files, err := repoFiles(ctx, repo, true)
+	files, err := repoFiles(ctx, repo)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list the files of the repo: %w", err)
 	}

@@ -202,7 +202,7 @@ func text(raw json.RawMessage) string {
 // for with @generateTsTypes. Its output can quote the schema, so the error says only that it failed.
 func (t Tools) Codegen(ctx context.Context, dir string) error {
 	_, stderr, err := t.varlock(ctx, "codegen", "--path", dir)
-	if err == nil || errors.Is(err, command.ErrNotFound) || errors.Is(err, ErrNotChosen) {
+	if err == nil || errors.Is(err, command.ErrNotFound) {
 		return err
 	}
 	if shimRefused(stderr) {

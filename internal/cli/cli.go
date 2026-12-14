@@ -356,7 +356,7 @@ func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 	}
 	if !found.Chosen() {
 		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", notChosen(found, remembered, sys.Home)+
-			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+found.Path+" runs them")
+			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+repoArg(found.Path)+" runs them")
 	}
 	return found, rememberedFor(remembered, found.Path, sys.Home), nil
 }
@@ -374,12 +374,20 @@ func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.M
 	return found, rememberedFor(remembered, found.Path, sys.Home), nil
 }
 
-func refuseNotChosen(command string, found config.Repo, remembered config.Machine, home string) error {
-	what := command + " changes this machine only from a repo you chose"
-	fix := "pass --repo " + found.Path + ", or run aqt-rig init --repo " + found.Path + " to make machine.yaml remember it"
-	switch command {
+func repoArg(path string) string {
+	if !copyable(path) {
+		return "<path>"
+	}
+	return command.ShellArg(path)
+}
+
+func refuseNotChosen(name string, found config.Repo, remembered config.Machine, home string) error {
+	what := name + " changes this machine only from a repo you chose"
+	repo := repoArg(found.Path)
+	fix := "pass --repo " + repo + " to this command"
+	switch name {
 	case "init":
-		fix = "pass --repo " + found.Path + " to set this machine up from it instead"
+		fix = "pass --repo " + repo + " to set this machine up from it instead"
 	case "module add":
 		what = "module add rewrites imports only in a repo you chose"
 	}
@@ -393,6 +401,9 @@ func (g *globals) foundRepo(sys *System) (config.Repo, config.Machine, error) {
 		return config.Repo{}, config.Machine{}, err
 	}
 	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
+	if err == nil && found.Skipped != "" && !config.SameFolder(found.Skipped, found.Path) {
+		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", "skipped "+found.Skipped+" because ownership could not be confirmed, using "+found.Path+" instead. To choose the skipped repo, pass --repo "+repoArg(found.Skipped))
+	}
 	return found, remembered, err
 }
 

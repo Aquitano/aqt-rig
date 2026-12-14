@@ -14,10 +14,10 @@ import (
 func validateCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate",
-		Short: "Report every problem in the config and its types, and write .rig/aqt-rig.ts",
-		Long: "Report every problem in the config and its types, and write .rig/aqt-rig.ts. It runs rig.ts in aqt-rig's sandbox, " +
-			"and, in a repo you chose with --repo or machine.yaml, Varlock, git and tsc, whose config can start other programs. " +
-			"In a repo it only found in the current folder, none of them runs, and a check without a problem ends partial with exit code 3.",
+		Short: "Check the config and refresh editor types in a repo you chose",
+		Long: "Run rig.ts in aqt-rig's sandbox and check the config. In a repo you chose, validate also writes .rig/aqt-rig.ts " +
+			"and runs Varlock, git and tsc. In a repo it only found in the current folder, it skips these steps " +
+			"and a check without a problem ends partial with exit code 3.",
 		Example: "aqt-rig validate",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -26,9 +26,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			repo := found.Path
-			rt := runtimeFor(sys)
-			rt.NotChosen = !found.Chosen()
-			built, err := runRigIn(cmd.Context(), rt, repo, true)
+			built, err := runRig(cmd.Context(), sys, repo, found.Chosen())
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
@@ -42,7 +40,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			printNotes(sys, repo, report)
 			partial := ""
 			if tools.NotChosen {
-				partial = "aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + repo + " runs them"
+				partial = "aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + repoArg(repo) + " runs them"
 			}
 			if err := printProblems(sys, g, report.Problems, partial); err != nil {
 				return fail(ExitFailed, err)

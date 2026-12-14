@@ -35,7 +35,7 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 	f.write(other, "rig.yaml", "")
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\nprofile: elsewhere\n")
 	f.dir = filepath.Join(f.repo, "base")
-	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers, so aqt-rig starts no program it names, such as Varlock or a step check; --repo " + f.repo + " runs them\n"
+	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers, so aqt-rig starts no program it names, such as Varlock or a step check; --repo " + printed(f.repo) + " runs them\n"
 
 	for _, c := range []struct {
 		args []string
@@ -46,7 +46,7 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 		{[]string{"status", "--json"}, 0, `"files"`},
 		{[]string{"diff"}, 0, "~/.npmrc"},
 		{[]string{"why", "~/.npmrc"}, 0, "env.WHO"},
-		{[]string{"validate"}, 3, "partial  no problems found in what ran, but aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + f.repo + " runs them"},
+		{[]string{"validate"}, 3, "partial  no problems found in what ran, but aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + printed(f.repo) + " runs them"},
 	} {
 		if out := f.expect(c.code, c.args...); !strings.Contains(out, c.want) || !strings.HasPrefix(f.err.String(), note) {
 			t.Errorf("%q printed:\n%s\nstderr:\n%s", c.args, out, f.err.String())
@@ -115,7 +115,7 @@ func TestCommandsRunNoGitVarlockOrTscOfARepoOnlyFound(t *testing.T) {
 	f.expect(0, "apply", "--dry-run")
 	f.expect(0, "diff")
 	f.expect(3, "module", "add", "agents")
-	if !strings.Contains(f.err.String(), "module add rewrites imports only in a repo you chose") || !strings.Contains(f.err.String(), "--repo "+f.repo) {
+	if !strings.Contains(f.err.String(), "module add rewrites imports only in a repo you chose") || !strings.Contains(f.err.String(), "--repo "+printed(f.repo)) {
 		t.Errorf("module add in a repo only found printed:\n%s", f.err.String())
 	}
 	if _, err := os.Stat(filepath.Join(f.repo, "lib", "agents")); !errors.Is(err, os.ErrNotExist) {
@@ -147,6 +147,39 @@ func TestValidateReportsAnUndeclaredValueOfARepoOnlyFound(t *testing.T) {
 	}
 	if len(problems) != 1 || !strings.HasPrefix(problems[0].Message, "GIT_EMAIL is not in .env.schema") {
 		t.Errorf("validate --json in a repo only found gave %+v", problems)
+	}
+}
+
+func TestPartialValidationPreservesEditorTypes(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.dir = f.repo
+	f.write(f.repo, ".env.schema", "WHO=\n")
+	files := []string{".rig/aqt-rig.ts", ".rig/varlock-types.d.ts"}
+	for _, file := range files {
+		f.write(f.repo, file, "// previous types\n")
+	}
+	f.expect(3, "validate")
+	for _, file := range files {
+		if got, err := os.ReadFile(filepath.Join(f.repo, file)); err != nil || string(got) != "// previous types\n" {
+			t.Errorf("partial validation changed %s: %v", file, err)
+		}
+	}
+}
+
+func TestRepoHintsQuotePathsWithSpaces(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.dir = filepath.Join(t.TempDir(), "my config")
+	f.write(f.dir, "rig.yaml", "{}\n")
+	rigtest.Write(t, f.dir, f.config)
+	want := "--repo '" + f.dir + "'"
+	if out := f.expect(3, "validate"); !strings.Contains(out, want) || !strings.Contains(f.err.String(), want) {
+		t.Errorf("validate hint: %s %s", out, f.err.String())
+	}
+	f.expect(3, "--home", f.home, "apply")
+	if !strings.Contains(f.err.String(), want) || strings.Contains(f.err.String(), "aqt-rig init") {
+		t.Errorf("apply hint: %s", f.err.String())
 	}
 }
 
@@ -193,7 +226,7 @@ func TestCommandsThatChangeTheMachineRefuseARepoOnlyFoundInTheCurrentFolder(t *t
 			command = "timer on"
 		}
 		want := "error    " + command + " changes this machine only from a repo you chose, and " + found
-		if !strings.HasPrefix(f.err.String(), want) || !strings.Contains(f.err.String(), "--repo "+f.repo) {
+		if !strings.HasPrefix(f.err.String(), want) || !strings.Contains(f.err.String(), "--repo "+printed(f.repo)) {
 			t.Errorf("%q printed:\n%s", args, f.err.String())
 		}
 	}

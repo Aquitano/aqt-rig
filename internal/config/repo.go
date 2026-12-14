@@ -26,6 +26,8 @@ const (
 type Repo struct {
 	Path   string
 	Source RepoSource
+	// Skipped names the nearest config folder passed over during the ownership check.
+	Skipped string
 }
 
 // Chosen says whether the user chose the repo: --repo or $AQT_RIG_REPO named it, or it is the
@@ -55,10 +57,16 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 			return explicitRepo(n.path, n.source, n.by, home)
 		}
 	}
+	var skipped string
 	if dir != "" {
 		for d := dir; ; d = filepath.Dir(d) {
-			if HasRig(d) && ownedByUser(d) {
-				return Repo{Path: d, Source: folderSource(d, machine, home)}, nil
+			if HasRig(d) {
+				if ownedByUser(d) {
+					return Repo{Path: d, Source: folderSource(d, machine, home), Skipped: skipped}, nil
+				}
+				if skipped == "" {
+					skipped = d
+				}
 			}
 			if filepath.Dir(d) == d {
 				break
@@ -66,11 +74,16 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 		}
 	}
 	if machine.Repo != "" {
-		return explicitRepo(machine.Repo, FromMachine, MachineFile(home), home)
+		found, err := explicitRepo(machine.Repo, FromMachine, MachineFile(home), home)
+		found.Skipped = skipped
+		return found, err
 	}
 	dotfiles := filepath.Join(home, ".dotfiles")
 	if HasRig(dotfiles) {
-		return Repo{Path: dotfiles, Source: FromDotfiles}, nil
+		return Repo{Path: dotfiles, Source: FromDotfiles, Skipped: skipped}, nil
+	}
+	if skipped != "" {
+		return Repo{}, fmt.Errorf("found no config repository: skipped %s because ownership could not be confirmed. To choose it, pass --repo <dir>", skipped)
 	}
 	looked := "no " + rigFile + " in " + dotfiles
 	if dir != "" {

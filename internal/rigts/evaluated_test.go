@@ -53,7 +53,7 @@ func TestAHomeFolderAtTheRootIsNoPathOfThisMachine(t *testing.T) {
 
 func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 	t.Parallel()
-	text, err := Helper(t.Context(), t.TempDir(), ValueTypes{}, true)
+	text, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
 	if err != nil || !strings.Contains(text, "export type RepoPath = never;") {
 		t.Errorf("expected the helper to declare RepoPath as never, got error %v", err)
 	}
@@ -78,7 +78,7 @@ func TestSkillNameComesFromTheSkillSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	text, err := Helper(t.Context(), repo, ValueTypes{}, true)
+	text, err := Helper(t.Context(), repo, ValueTypes{})
 	if err != nil || !strings.Contains(text, `export type SkillName = "review";`) {
 		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillName"):])
 	}

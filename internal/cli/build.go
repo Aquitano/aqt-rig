@@ -51,13 +51,10 @@ func holdForPin(p printer, repo, version string) error {
 // process reads, and with write also writes .rig/aqt-rig.ts. A rig.yaml that does not load is
 // left to the command that reads it.
 func runRig(ctx context.Context, sys *System, repo string, write bool) (config.Built, error) {
-	return runRigIn(ctx, runtimeFor(sys), repo, write)
-}
-
-func runRigIn(ctx context.Context, rt rigts.Runtime, repo string, write bool) (config.Built, error) {
 	if _, err := config.LoadRig(repo); err != nil {
 		return config.Built{}, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
 	}
+	rt := runtimeFor(sys)
 	run := rt.Evaluate
 	if write {
 		run = rt.Build
