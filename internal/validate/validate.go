@@ -1,5 +1,5 @@
 // Package validate reads the whole config repo and reports every problem it finds. Of other
-// programs it starts only Varlock, tsc and git.
+// programs it starts only Varlock, in a repo the user chose, tsc and git.
 package validate
 
 import (
@@ -212,6 +212,8 @@ func (r *Report) unread(tools secrets.Tools, why error) bool {
 		if hint := tools.MissingHint(secrets.Varlock); hint != "" {
 			r.Unchecked += "; " + hint
 		}
+	case errors.Is(why, secrets.ErrNotChosen):
+		r.Unchecked = why.Error() + ", so the values and the names rig.ts reads went unchecked"
 	case errors.Is(why, secrets.ErrNoMiseVersion):
 		r.Unchecked = "mise has no version of varlock for this repo, so the values and the names rig.ts reads went unchecked; " + secrets.OrPin(tools.InstallHint(secrets.Varlock), "with mise use, globally with -g or in a mise file in the repo")
 	default:
@@ -234,7 +236,7 @@ func (r *Report) noteUntyped(why error) {
 	switch {
 	case r.Unchecked == "":
 		r.Unchecked = note + ", since " + why.Error()
-	case errors.Is(why, command.ErrNotFound), errors.Is(why, secrets.ErrNoMiseVersion):
+	case errors.Is(why, command.ErrNotFound), errors.Is(why, secrets.ErrNoMiseVersion), errors.Is(why, secrets.ErrNotChosen):
 		r.Unchecked += ", and " + note
 	default:
 		r.Unchecked += "; " + note + ", since " + why.Error()

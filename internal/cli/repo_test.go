@@ -1,11 +1,11 @@
 package cli_test
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,28 +16,65 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-func TestTheCurrentFolderWinsOverTheRememberedRepoAndSaysSo(t *testing.T) {
+// A repo found from the current folder that machine.yaml does not remember is read without the
+// programs it names: Varlock, which runs what .env.schema names, and step checks.
+func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	bin := t.TempDir()
+	markingVarlock(t, bin, marker)
+	f.env["PATH"] = bin + string(os.PathListSeparator) + f.env["PATH"]
+	f.write(f.repo, ".env.schema", "# @defaultSensitive=false\n# ---\nWHO=\n")
+	base := &f.config.Modules[slices.IndexFunc(f.config.Modules, func(m rigtest.Module) bool { return m.Dir == "base" })]
+	base.Install = append(base.Install, rigtest.Step{Name: "probe", Check: "echo check >> '" + filepath.ToSlash(marker) + "'", Run: "true"})
+	f.setFile(rigtest.File{Target: "~/.npmrc", Text: []any{"user=", rigtest.Env("WHO"), "\n"}})
 	other := t.TempDir()
 	f.write(other, "rig.yaml", "")
 	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\nprofile: elsewhere\n")
 	f.dir = filepath.Join(f.repo, "base")
-	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers\n"
+	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers, so aqt-rig starts no program it names, such as Varlock or a step check; --repo " + f.repo + " runs them\n"
 
-	if out := f.expect(0, "apply", "--dry-run"); strings.Contains(out, "machine.yaml remembers") || f.err.String() != note {
-		t.Errorf("apply --dry-run printed:\n%s\nstderr:\n%s", out, f.err.String())
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"apply", "--dry-run"}, 0, "probe: unchecked"},
+		{[]string{"status", "--json"}, 0, `"files"`},
+		{[]string{"diff"}, 0, "~/.npmrc"},
+		{[]string{"why", "~/.npmrc"}, 0, "env.WHO"},
+		{[]string{"validate"}, 3, "partial  no problems found in what ran, but Varlock did not run"},
+	} {
+		if out := f.expect(c.code, c.args...); !strings.Contains(out, c.want) || !strings.HasPrefix(f.err.String(), note) {
+			t.Errorf("%q printed:\n%s\nstderr:\n%s", c.args, out, f.err.String())
+		}
 	}
-	f.expect(0, "status", "--json")
-	if !json.Valid(f.out.Bytes()) || f.err.String() != note {
-		t.Errorf("status --json printed:\n%s\nstderr:\n%s", f.out.String(), f.err.String())
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a program of the repo ran: %v", err)
 	}
 
-	// The remembered profile elsewhere is for the remembered repo, so any other repo takes its default.
-	f.dir = t.TempDir()
+	// The profile machine.yaml remembers is for the remembered repo, so a repo named another way takes its default.
+	f.run("--repo", f.repo, "validate")
 	f.expect(0, "--repo", f.repo, "apply", "--dry-run")
 	f.env["AQT_RIG_REPO"] = f.repo
 	f.expect(0, "apply", "--dry-run")
+	if data, _ := os.ReadFile(marker); !strings.Contains(string(data), "varlock") || !strings.Contains(string(data), "check") {
+		t.Errorf("with --repo, Varlock and the step check did not both run: %q", data)
+	}
+}
+
+// markingVarlock writes a varlock into dir that answers --version, and otherwise adds a line to
+// marker and loads no value.
+func markingVarlock(t *testing.T, dir, marker string) {
+	t.Helper()
+	path, text := filepath.Join(dir, "varlock"), fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.25.0; exit 0; fi\necho varlock >> '%s'\necho '{\"config\":{}}'\n", marker)
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", fmt.Sprintf("@echo off\r\nif \"%%~1\"==\"--version\" (\r\n  echo 1.25.0\r\n  exit /b 0\r\n)\r\necho varlock>>\"%s\"\r\necho {\"config\":{}}\r\n", marker)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A command that changes the machine refuses a repo it only found from the current folder, and

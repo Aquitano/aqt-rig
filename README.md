@@ -30,7 +30,7 @@ git remote add origin <git-url> && git push -u origin main
 aqt-rig init
 ```
 
-Inside the repo's folder, or any folder below it, every command works on that repo. `--repo` or `AQT_RIG_REPO` names another. On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and registers an hourly timer.
+Inside the repo's folder, or any folder below it, every command reads that repo. Until `init` or `--repo` chooses it, aqt-rig runs none of its programs there, such as Varlock or a step check, and `apply`, `sync`, `timer on` and `upgrade` refuse it, so a `rig.yaml` in a folder you did not mean cannot take over. `--repo` or `AQT_RIG_REPO` names another. On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and registers an hourly timer.
 
 <p align="center">
   <img src="docs/assets/commands.svg" alt="The main aqt-rig commands: new starts a config repo from the example, init clones the repo and sets the machine up, apply installs tools, writes generated files and links dotfiles and skills, sync pulls, pushes your skills and applies every hour, status shows what the machine is missing or stuck on, diff compares generated files with what the profile wants, upgrade updates mise and Homebrew tools within their pins, and validate lists every problem in the config with its line." width="100%">

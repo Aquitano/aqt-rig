@@ -35,6 +35,8 @@ const (
 	Failed
 	// WouldRun is a dry run's answer for a step whose check fails.
 	WouldRun
+	// Unchecked is a step whose check would start a program in a repo the user did not choose.
+	Unchecked
 )
 
 // Step is a step of the plan with every value of the machine filled in.
@@ -84,6 +86,8 @@ type Runner struct {
 	// Download fetches an installer; nil downloads it over HTTPS.
 	Download func(ctx context.Context, url string) ([]byte, error)
 	HTTP     *http.Client
+	// NotChosen is set for a repo the user did not choose, whose steps run no command.
+	NotChosen bool
 }
 
 // Limits are how long a check and a step may run; zero is no limit.
@@ -97,6 +101,9 @@ var Unattended = Limits{Check: 2 * time.Minute, Step: 30 * time.Minute}
 
 // Run runs the step when its check fails.
 func (r Runner) Run(ctx context.Context, step Step, dryRun bool) Result {
+	if r.NotChosen && startsCommand(step.Check.Kind) {
+		return Result{Step: step, Outcome: Unchecked}
+	}
 	passed, why, hash, err := r.check(ctx, step)
 	switch {
 	case err != nil:
@@ -112,6 +119,17 @@ func (r Runner) Run(ctx context.Context, step Step, dryRun bool) Result {
 		return Result{Step: step, Outcome: Failed, Why: why, Err: err, Started: started, Took: time.Since(start)}
 	}
 	return Result{Step: step, Outcome: Installed, Why: why, Hash: hash, Started: true, Took: time.Since(start)}
+}
+
+// startsCommand says whether a check of kind runs a command the repo wrote. An on-path check
+// asks the shell for a name and runs nothing of the repo.
+func startsCommand(kind config.ActionKind) bool {
+	switch kind {
+	case config.Shell, config.Pwsh, config.Script, config.Installer:
+		return true
+	case config.IsLink, config.Exists, config.OnPath, config.Unchanged, config.Download:
+	}
+	return false
 }
 
 // Undo runs the undo of a step, and says whether it started and how long it ran.

@@ -88,6 +88,10 @@ func rootError(messages []string, profile string) error {
 // ErrNoMiseVersion is a mise shim for varlock that has no version for the repo's folder.
 var ErrNoMiseVersion = errors.New("mise has no version of varlock for this folder")
 
+// ErrNotChosen is why Varlock does not run in a repo the user did not choose: .env.schema can
+// name programs for it to start, such as exec().
+var ErrNotChosen = errors.New("varlock did not run, since aqt-rig only found this repo in the current folder, and its .env.schema can start programs")
+
 // OrPin is the advice for a mise shim without a version: the download init offers, when there is
 // one, and pinning a version with mise, where says how.
 func OrPin(hint, where string) string {
@@ -160,7 +164,7 @@ func (t Tools) Values(ctx context.Context, hide []string) (Values, error) {
 	// whether it loaded.
 	parsed := json.Unmarshal(out, &doc) == nil && doc.Config != nil
 	switch {
-	case errors.Is(runErr, command.ErrNotFound):
+	case errors.Is(runErr, command.ErrNotFound), errors.Is(runErr, ErrNotChosen):
 		values.Unread = runErr
 		return values, nil
 	case !parsed:
@@ -198,7 +202,7 @@ func text(raw json.RawMessage) string {
 // for with @generateTsTypes. Its output can quote the schema, so the error says only that it failed.
 func (t Tools) Codegen(ctx context.Context, dir string) error {
 	_, stderr, err := t.varlock(ctx, "codegen", "--path", dir)
-	if err == nil || errors.Is(err, command.ErrNotFound) {
+	if err == nil || errors.Is(err, command.ErrNotFound) || errors.Is(err, ErrNotChosen) {
 		return err
 	}
 	if shimRefused(stderr) {

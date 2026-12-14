@@ -208,14 +208,15 @@ func statusCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig status",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			repo, remembered, err := g.repoPath(sys)
+			repo, remembered, err := g.readRepo(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			env, err := statusEnv(cmd.Context(), sys, repo, remembered)
+			env, err := statusEnv(cmd.Context(), sys, repo.Path, remembered)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			env.NotChosen = !repo.Chosen()
 			s, err := status.Collect(cmd.Context(), env)
 			if err != nil {
 				return fail(ExitFailed, err)

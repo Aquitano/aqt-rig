@@ -30,6 +30,9 @@ func (r *run) stepResult(result steps.Result) {
 	case steps.WouldRun:
 		r.print(Warn, "step", name+": would run, since "+result.Why)
 		r.printCommand(result.Step.Run)
+	case steps.Unchecked:
+		r.print(Warn, "step", name+": unchecked, since its check runs a command of a repo aqt-rig only found in the current folder; it runs this when the check fails:")
+		r.printCommand(result.Step.Run)
 	case steps.Failed:
 		r.print(Fail, "step", fmt.Sprintf("%s: failed: %v", name, result.Err))
 		r.fail(name)

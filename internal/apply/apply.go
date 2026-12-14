@@ -87,6 +87,9 @@ type Env struct {
 	// unattended run calls it first, since the checkout may have moved since the process began;
 	// nil leaves the plan as it is.
 	Build func(ctx context.Context)
+	// NotChosen is set for a repo the user did not choose: Varlock does not run, and no step
+	// check that runs a command of the repo.
+	NotChosen bool
 }
 
 // Report is how a run ended.
@@ -281,7 +284,7 @@ func (r *run) prepare() ([]func() error, error) {
 		return nil, err
 	}
 	r.print(Info, "profile", fmt.Sprintf("%s on %s", plan.Profile, plan.OS))
-	r.runner = steps.Runner{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, Stdout: r.env.Stdout, Stderr: r.env.Stderr}
+	r.runner = steps.Runner{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, Stdout: r.env.Stdout, Stderr: r.env.Stderr, NotChosen: r.env.NotChosen}
 	if r.opts.Unattended {
 		r.runner.Limits = steps.Unattended
 	}

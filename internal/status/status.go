@@ -315,6 +315,8 @@ type Env struct {
 	Environ       []string
 	Now           func() time.Time
 	Scheduler     Scheduler
+	// NotChosen is set for a repo the user did not choose, where Varlock does not run.
+	NotChosen bool
 }
 
 // PinCheck is how this aqt-rig, whose --version prints version, stands to the release it has to
@@ -580,7 +582,7 @@ func (w *Waiting) count(why state.WaitReason, marked bool) {
 }
 
 func collectFiles(ctx context.Context, env Env, store state.Store, st state.State, plan config.Plan) Files {
-	tools := secrets.Tools{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ}
+	tools := secrets.Tools{Home: env.Home, Repo: env.Repo, Getenv: env.Getenv, Environ: env.Environ, NotChosen: env.NotChosen}
 	machine, err := values.Load(ctx, tools, plan, values.Facts(env.Home, values.User(env.Getenv), plan.OS))
 	if err != nil {
 		return Files{Error: err.Error()}

@@ -55,7 +55,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				}
 				files = []generated.File{file}
 			}
-			tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ}
+			tools := secrets.Tools{Home: sys.Home, Repo: m.repo, Getenv: sys.Getenv, Environ: sys.Environ, NotChosen: m.notChosen}
 			machine, err := values.Load(cmd.Context(), tools, plan, values.Facts(sys.Home, values.User(sys.Getenv), plan.OS))
 			if err != nil {
 				return fail(ExitFailed, err)

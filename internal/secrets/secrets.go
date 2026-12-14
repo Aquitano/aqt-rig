@@ -68,6 +68,8 @@ type Tools struct {
 	Environ []string
 	// Profile is the profile whose values Varlock loads, given to it as RIG_PROFILE.
 	Profile string
+	// NotChosen is set for a repo the user did not choose, where Varlock does not run.
+	NotChosen bool
 	// hide are variables left out of Varlock's environment.
 	hide []string
 }
@@ -137,6 +139,9 @@ func (t Tools) search(ctx context.Context, name, path string) (string, bool) {
 // It comes from PATH first, so the version a terminal runs wins over mise's shims, which fail in
 // a folder that pins no version; the timer's short PATH still finds the shims.
 func (t Tools) varlock(ctx context.Context, args ...string) (stdout []byte, stderr string, err error) {
+	if t.NotChosen {
+		return nil, "", ErrNotChosen
+	}
 	path := t.toolPath()
 	program, _ := t.find(ctx, string(Varlock), path)
 	if program == "" {

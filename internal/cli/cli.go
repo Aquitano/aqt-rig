@@ -299,6 +299,8 @@ type machine struct {
 	profile string
 	source  config.ProfileSource
 	os      config.OS
+	// notChosen is set for a repo the user did not choose, whose programs do not run.
+	notChosen bool
 }
 
 // folderFlag is the value of --home or --repo. pflag takes the argument after a flag as its value
@@ -346,15 +348,16 @@ func (g *globals) repoPath(sys *System) (string, config.Machine, error) {
 }
 
 // readRepo is the repo a command that only reads works on, with machine.yaml as rememberedFor
-// reads it for that repo. A line on standard error names a repo the user did not choose, which
-// keeps one-line and JSON output as they are.
+// reads it for that repo. A repo the user did not choose is read without the programs it names,
+// and a line on standard error says so, which keeps one-line and JSON output as they are.
 func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 	found, remembered, err := g.foundRepo(sys)
 	if err != nil {
 		return config.Repo{}, config.Machine{}, err
 	}
 	if !found.Chosen() {
-		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", notChosen(found, remembered, sys.Home))
+		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", notChosen(found, remembered, sys.Home)+
+			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+found.Path+" runs them")
 	}
 	return found, rememberedFor(remembered, found.Path, sys.Home), nil
 }
@@ -435,7 +438,7 @@ func (m machine) applyEnv(sys *System, say apply.Printer) apply.Env {
 	return apply.Env{
 		Home: sys.Home, Repo: m.repo, OS: m.os, Profile: m.profile,
 		Getenv: sys.Getenv, Environ: sys.Environ, Stdout: sys.Stdout, Stderr: sys.Stderr,
-		Print: say, Now: sys.Now,
+		Print: say, Now: sys.Now, NotChosen: m.notChosen,
 		Build: func(ctx context.Context) {
 			_, _ = runRig(ctx, sys, m.repo, false)
 		},
@@ -497,7 +500,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				p.line(apply.Fail, "failed", joinNames(report.Failed))
 				return fail(ExitFailed, errQuiet)
 			}
-			applyDone(sys, p, report, opts.DryRun)
+			applyDone(sys, p, m, report, opts.DryRun)
 			return nil
 		},
 	}
@@ -507,8 +510,10 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 }
 
 // applyDone says how an apply that did not fail ended.
-func applyDone(sys *System, p printer, done apply.Report, dryRun bool) {
+func applyDone(sys *System, p printer, m machine, done apply.Report, dryRun bool) {
 	switch {
+	case dryRun && m.notChosen:
+		p.line(apply.Warn, "done", "dry run, nothing changed, and without Varlock or a step check, which a repo you chose gets")
 	case dryRun:
 		p.line(apply.OK, "done", "dry run, nothing changed")
 	case exceptions(sys, done) != "":

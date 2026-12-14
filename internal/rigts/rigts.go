@@ -39,6 +39,8 @@ type Runtime struct {
 	Environ []string
 	// Stderr receives what rig.ts prints.
 	Stderr io.Writer
+	// NotChosen is set for a repo the user did not choose, where Varlock writes no value types.
+	NotChosen bool
 }
 
 // Build writes .rig/aqt-rig.ts for an editor and tsc, and runs rig.ts.
@@ -48,7 +50,7 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 	}
 	types := ValueTypes{Loose: errors.New("aqt-rig ran varlock in no environment")}
 	if rt.Getenv != nil {
-		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
+		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ, NotChosen: rt.NotChosen})
 	}
 	if err := WriteHelper(ctx, repo, types); err != nil {
 		return config.Built{}, err

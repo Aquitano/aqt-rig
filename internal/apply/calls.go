@@ -424,7 +424,7 @@ func (r *run) readValues() error {
 	if len(values.Names(r.plan)) == 0 {
 		return nil
 	}
-	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ}
+	tools := secrets.Tools{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, NotChosen: r.env.NotChosen}
 	loaded, err := values.Load(r.ctx, tools, r.plan, r.facts)
 	if err != nil {
 		return err

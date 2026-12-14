@@ -17,7 +17,8 @@ func runtimeFor(sys *System) rigts.Runtime {
 }
 
 // builtMachine is the machine command works on after running rig.ts, and with write also making
-// the hook match rig.yaml and writing .rig/aqt-rig.ts. Only a repo the user chose is written. With pinned it first refuses, as
+// the hook match rig.yaml and writing .rig/aqt-rig.ts. Only a repo the user chose is written, and
+// one the user did not choose is read without its programs. With pinned it first refuses, as
 // holdForPin does, before it builds or writes anything.
 func (g *globals) builtMachine(ctx context.Context, sys *System, command string, write, pinned bool) (machine, error) {
 	var found config.Repo
@@ -44,7 +45,9 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, command string,
 	if _, err := runRig(ctx, sys, repo, write); err != nil {
 		return machine{}, err
 	}
-	return machineAt(repo, remembered)
+	m, err := machineAt(repo, remembered)
+	m.notChosen = !found.Chosen()
+	return m, err
 }
 
 func holdForPin(p printer, repo, version string) error {
@@ -59,10 +62,13 @@ func holdForPin(p printer, repo, version string) error {
 // process reads, and with write also writes .rig/aqt-rig.ts. A rig.yaml that does not load is
 // left to the command that reads it.
 func runRig(ctx context.Context, sys *System, repo string, write bool) (config.Built, error) {
+	return runRigIn(ctx, runtimeFor(sys), repo, write)
+}
+
+func runRigIn(ctx context.Context, rt rigts.Runtime, repo string, write bool) (config.Built, error) {
 	if _, err := config.LoadRig(repo); err != nil {
 		return config.Built{}, nil //nolint:nilerr // The command that reads rig.yaml reports its problems.
 	}
-	rt := runtimeFor(sys)
 	run := rt.Evaluate
 	if write {
 		run = rt.Build
