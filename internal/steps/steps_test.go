@@ -197,6 +197,19 @@ func TestAValueInEnvReachesTheCommandAsItsText(t *testing.T) {
 	}
 }
 
+func TestAStepNeverSeesTheOnePasswordServiceToken(t *testing.T) {
+	const token = "ops_sentinel_token"
+	r, dir := runner(t)
+	r.Environ = append(r.Environ, "OP_SERVICE_ACCOUNT_TOKEN="+token, "op_token="+token)
+	step := steps.Step{Name: "token", Check: sh("false"), Run: sh("env > seen")}
+	if result := run(r, step, false); result.Outcome != steps.Installed {
+		t.Fatalf("step failed: %v", result.Err)
+	}
+	if seen, err := os.ReadFile(filepath.Join(dir, "seen")); err != nil || strings.Contains(string(seen), token) {
+		t.Errorf("the step saw the service token (%v):\n%s", err, seen)
+	}
+}
+
 func TestDryRunOnlyChecks(t *testing.T) {
 	r, dir := runner(t)
 	result := run(r, steps.Step{Name: "x", Check: sh("false"), Run: sh("touch ran")}, true)

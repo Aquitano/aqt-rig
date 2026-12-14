@@ -8,7 +8,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { Console, Effect } from "effect";
 import { createApp } from "./http.ts";
-import { assets, attempt, every, HubStore, listen, memoryStore, runMain, StartupError } from "./runtime.ts";
+import { assets, attempt, every, HubStore, listen, memoryStore, runMain, serverOptions, StartupError } from "./runtime.ts";
 import { sources } from "./sources.ts";
 
 const root = "/run/pilot";
@@ -172,7 +172,7 @@ const pilot = Effect.gen(function* () {
     await Effect.runPromise(run);
     return c.body(null, 204);
   });
-  yield* listen(createAdaptorServer({ fetch: app.fetch }), { hostname: "0.0.0.0", port: 8787 });
+  yield* listen(createAdaptorServer({ fetch: app.fetch, serverOptions }), { hostname: "0.0.0.0", port: 8787 });
   yield* every(30_000, refresh);
   const serving = Effect.gen(function* () {
     yield* connected;

@@ -184,12 +184,15 @@ func (r *run) steps() error {
 	return nil
 }
 
-// ready is step 0: sync touches nothing unless the checkout is on its branch, with an
-// upstream or without any remote, and no git command is half done.
+// ready is step 0: sync touches nothing unless the repo is a checkout of its own, on its
+// branch, with an upstream or without any remote, and no git command is half done.
 func (r *run) ready() error {
 	var err error
 	if r.checkout, err = r.repo.Checkout(r.ctx); err != nil {
 		return err
+	}
+	if !r.checkout.Own {
+		return fmt.Errorf("%s has no .git of its own; sync works only on a checkout of the config repo", r.repo.Dir)
 	}
 	if op := r.checkout.Operation; op != git.NoOperation {
 		return stop(state.SyncBlocked, state.ReasonInProgress, fmt.Sprintf("a %s is in progress; finish or abort it", op))
@@ -407,6 +410,9 @@ func (r *run) update() error {
 			r.print(apply.Fail, "conflict", strings.Join(conflicts, ", "))
 			return stop(state.SyncConflict, state.ReasonConflict, "this machine and the remote changed the same files", conflicts...)
 		}
+	}
+	if err := r.verify(head, upstream, tree); err != nil {
+		return err
 	}
 	if err := r.holdForPinAt(tree); err != nil {
 		return err

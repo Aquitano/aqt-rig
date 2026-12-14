@@ -68,9 +68,8 @@ var magicPathspecs = []string{
 type scaffold struct{}
 
 // Scaffold marks the git commands that run with the context it returns as commands in a folder
-// new builds in and then renames. They read only the repository in that folder, never one the
-// environment points at, and start no core.fsmonitor daemon, which after the rename could no
-// longer be stopped through git and would live on until logoff.
+// new builds in and then renames. They start no core.fsmonitor daemon, which after the rename
+// could no longer be stopped through git and would live on until logoff.
 func Scaffold(ctx context.Context) context.Context {
 	return context.WithValue(ctx, scaffold{}, true)
 }
@@ -89,8 +88,6 @@ type Repo struct {
 	Dir string
 	// env is added to every command's environment.
 	env []string
-	// own drops the variables of the environment that point git at another repository.
-	own bool
 }
 
 // Scratch is a copy of r whose commands write new objects into dir and read the checkout's
@@ -112,11 +109,7 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
-	inherited := os.Environ()
-	if r.own || ctx.Value(scaffold{}) != nil {
-		inherited = withoutRepoLocation(inherited)
-	}
-	cmd.Env = slices.Concat(inherited, quietEnv, magicPathspecs, r.env, extra)
+	cmd.Env = slices.Concat(inherited(), quietEnv, magicPathspecs, r.env, extra)
 	cmd.WaitDelay = command.OutputWait
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr
@@ -210,7 +203,7 @@ func Own(repo string) (Repo, bool, error) {
 		return Repo{}, false, err
 	}
 	env := []string{"GIT_DIR=" + dot, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(repo), "GIT_NO_LAZY_FETCH=1"}
-	return Repo{Dir: repo, env: env, own: true}, true, nil
+	return Repo{Dir: repo, env: env}, true, nil
 }
 
 // HeadCommit is the commit HEAD names, looked up by the exact name of its branch, or "" on a
@@ -356,6 +349,9 @@ const (
 
 // Checkout is what sync reads about a checkout before it touches it.
 type Checkout struct {
+	// Own says the folder asked is the top folder of a working tree. It is false in a bare repo and
+	// in a folder whose .git is missing or broken, where git finds a checkout around it.
+	Own bool
 	// Operation is the merge, rebase, cherry-pick or revert in progress, or NoOperation.
 	Operation Operation
 	// Branch is the branch HEAD is on, or "" for a detached HEAD.
@@ -375,10 +371,11 @@ var markers = []struct {
 	{"REVERT_HEAD", Revert},
 }
 
-// Checkout reads the operation in progress, HEAD and the branch in two calls: one rev-parse, and
-// symbolic-ref, which names the branch before its first commit too.
+// Checkout reads whether the folder is a working tree's top, the operation in progress, HEAD and
+// the branch in two calls: one rev-parse, and symbolic-ref, which names the branch before its first
+// commit too.
 func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
-	var queries [][]string
+	queries := [][]string{{"--is-inside-work-tree"}, {"--show-prefix"}}
 	for _, m := range markers {
 		queries = append(queries, []string{"--git-path", m.file})
 	}
@@ -390,9 +387,9 @@ func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
 	if err != nil {
 		return Checkout{}, err
 	}
-	c := Checkout{Branch: branch, Head: head}
+	c := Checkout{Own: paths[0] == "true" && paths[1] == "", Branch: branch, Head: head}
 	for i, m := range markers {
-		if _, err := os.Lstat(paths[i]); err == nil {
+		if _, err := os.Lstat(paths[i+2]); err == nil {
 			c.Operation = m.op
 			break
 		}
@@ -400,8 +397,8 @@ func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
 	return c, nil
 }
 
-// gitPaths is the absolute path rev-parse gives for each query, such as --git-path hooks or
-// --git-common-dir, and with head the commit HEAD points at, "" before the first commit, asked in
+// gitPaths is the line rev-parse gives for each query, an absolute path for one such as --git-path
+// hooks or --git-common-dir, and with head the commit HEAD points at, "" before the first commit, asked in
 // one call. A checkout path with a line break splits that call's output, and then each is asked on
 // its own.
 func (r Repo) gitPaths(ctx context.Context, head bool, queries ...[]string) (paths []string, commit string, err error) {
@@ -481,6 +478,74 @@ func (r Repo) ChangedPaths(ctx context.Context, from, to string) ([]string, erro
 	return splitZ(out), nil
 }
 
+// Incoming is a commit that the checkout does not hold yet: its id, its parents, the first line
+// of its message, and whether a trusted key signed it.
+type Incoming struct {
+	Hash    string
+	Parents []string
+	Subject string
+	Signed  bool
+}
+
+// Incoming lists the commits reachable from to and not from from, each before its parents. A
+// commit is signed only when keygen verifies its SSH signature against the allowed signers file
+// signers alone. Both are given on the command line, which wins over every config file, so the
+// user's git config neither adds a key nor revokes one, and a signature git checks with gpg never
+// counts.
+func (r Repo) Incoming(ctx context.Context, from, to, signers, keygen string) ([]Incoming, error) {
+	out, err := r.run(ctx, "-c", "gpg.ssh.allowedSignersFile="+signers, "-c", "gpg.ssh.program="+keygen, "-c", "gpg.ssh.revocationFile=",
+		"rev-list", "--topo-order", "--no-commit-header", "--format=%H%x00%P%x00%G?%x00%s", "--end-of-options", to, "^"+from)
+	if err != nil {
+		return nil, err
+	}
+	var commits []Incoming
+	var good []string
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Split(strings.TrimSuffix(line, "\n"), "\x00")
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("git rev-list printed %q", line)
+		}
+		// G is a good signature by a key the allowed signers file names; U is a good one by another key.
+		commits = append(commits, Incoming{Hash: fields[0], Parents: strings.Fields(fields[1]), Subject: fields[3], Signed: fields[2] == "G"})
+		if fields[2] == "G" {
+			good = append(good, fields[0])
+		}
+	}
+	objects, err := r.ReadObjects(ctx, good)
+	if err != nil {
+		return nil, err
+	}
+	for i, c := range commits {
+		commits[i].Signed = c.Signed && sshSigned(objects[c.Hash])
+	}
+	return commits, nil
+}
+
+// sshSigned says whether a commit object's signature is an SSH signature.
+func sshSigned(commit []byte) bool {
+	headers, _, _ := bytes.Cut(commit, []byte("\n\n"))
+	for line := range strings.Lines(string(headers)) {
+		if name, value, _ := strings.Cut(line, " "); name == "gpgsig" || name == "gpgsig-sha256" {
+			return strings.HasPrefix(value, "-----BEGIN SSH SIGNATURE-----")
+		}
+	}
+	return false
+}
+
+// ChecksSSHSignatures says whether git can check SSH signatures, which it can from 2.34 on, and
+// what git version printed.
+func (r Repo) ChecksSSHSignatures(ctx context.Context) (bool, string, error) {
+	out, err := r.text(ctx, "version")
+	if err != nil {
+		return false, "", err
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(out, "git version %d.%d", &major, &minor); err != nil {
+		return false, out, nil //nolint:nilerr // A version git prints in another form is no version that is known to check them.
+	}
+	return major > 2 || major == 2 && minor >= 34, out, nil
+}
+
 // TreeChange is a path that differs between two commits: git's status letter, such as M, A, D or T
 // for a change of kind, and the mode the second commit gives it.
 type TreeChange struct {
@@ -539,6 +604,28 @@ func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) 
 		folder := path.Dir(e.Path)
 		if slices.Contains(dirs, path.Dir(folder)) {
 			folders = append(folders, folder)
+		}
+	}
+	return folders, nil
+}
+
+// Folders lists, as slash paths, the folders directly under dirs that hold a file at rev.
+func (r Repo) Folders(ctx context.Context, rev string, dirs []string) ([]string, error) {
+	if rev == "" || len(dirs) == 0 {
+		return nil, nil
+	}
+	entries, err := r.lsTree(ctx, rev, dirs, "-r", "--full-tree")
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	for _, e := range entries {
+		for _, dir := range dirs {
+			rest, inDir := strings.CutPrefix(e.Path, dir+"/")
+			name, _, nested := strings.Cut(rest, "/")
+			if folder := dir + "/" + name; inDir && nested && !slices.Contains(folders, folder) {
+				folders = append(folders, folder)
+			}
 		}
 	}
 	return folders, nil
@@ -629,33 +716,37 @@ func (r Repo) Push(ctx context.Context, remote, commit, ref string) error {
 }
 
 // repoLocation are the variables `git rev-parse --local-env-vars` lists. Each one can point a
-// command at another repository, so Init, Own and the commands in a Scaffold remove them, in any
-// case since Windows ignores it.
+// command at another repository, such as the one whose hook or `git rebase --exec` started
+// aqt-rig, so every git command aqt-rig starts runs without them, in any case since Windows
+// ignores it. GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT are on git's list and not on this one:
+// they carry settings, and on some machines the credential helper that fetch and push need.
 var repoLocation = []string{
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG",
 	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
 	"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
 	"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
 }
 
-func withoutRepoLocation(env []string) []string {
-	return slices.DeleteFunc(env, func(entry string) bool {
+// inherited is the environment of a program aqt-rig starts without repoLocation, so the folder a
+// command names is the repository git works on.
+func inherited() []string {
+	return command.WithEnv(slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 		return slices.Contains(repoLocation, strings.ToUpper(name))
-	})
+	}), nil)
 }
 
 // Init makes dir a new repository whose first branch is branch, whatever repository the
 // environment points at.
 func Init(ctx context.Context, dir, branch string) error {
-	_, err := Repo{Dir: ".", own: true}.run(ctx, "init", "-q", "--initial-branch="+branch, "--end-of-options", dir)
+	_, err := Repo{Dir: "."}.run(ctx, "init", "-q", "--initial-branch="+branch, "--end-of-options", dir)
 	return err
 }
 
 // Clone clones url into dir. With a terminal, git may ask there for a passphrase, a host key
 // or a login, and has no timeout. Without one, git never waits for anyone.
 func Clone(ctx context.Context, url, dir string, terminal io.Reader, progress io.Writer) error {
-	env := os.Environ()
+	env := inherited()
 	if terminal == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, networkTimeout)

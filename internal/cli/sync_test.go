@@ -265,3 +265,27 @@ func TestATimersSyncThatStopsBeforeItReadsThePinUpgradesNothing(t *testing.T) {
 		t.Errorf("a sync that stopped before the pin upgraded, or got to the pin:\n%s", f.out.String())
 	}
 }
+
+func TestSignersInMachineYAMLHoldASyncThatCannotCheckSignatures(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	remote := f.withRemote()
+	other := filepath.Join(t.TempDir(), "other")
+	f.git(f.repo, "clone", "-q", remote, other)
+	f.write(other, "zshrc", "alias x\n")
+	f.git(other, "add", "-A")
+	f.git(other, "commit", "-qm", "feat: zshrc")
+	f.git(other, "push", "-q", "origin", "main")
+	signers := filepath.Join(t.TempDir(), "allowed_signers")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "signers: "+signers+"\n")
+	head := f.git(f.repo, "rev-parse", "HEAD")
+	f.expect(3, "--repo", f.repo, "sync")
+	var s status.Status
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "status", "--json")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Sync.State != state.SyncBlocked || s.Sync.Reason.Code != state.ReasonRefused || !strings.Contains(s.Sync.Reason.Message, signers) ||
+		f.git(f.repo, "rev-parse", "HEAD") != head {
+		t.Errorf("a sync whose signers file is missing: %+v", s.Sync)
+	}
+}

@@ -175,7 +175,7 @@ func (t Tools) Values(ctx context.Context, hide []string) (Values, error) {
 		return values, nil
 	}
 	for name, item := range doc.Config {
-		if item.IsInternal || isServiceToken(name) {
+		if item.IsInternal || command.ServiceToken(name) {
 			continue
 		}
 		// aqt-rig gave RIG_PROFILE itself, and the profile shows in output anyway; hidden, a

@@ -325,6 +325,10 @@ func TestLoadMachine(t *testing.T) {
 	if machine, err := config.LoadMachine(home); err != nil || machine != (config.Machine{ExtensionsOff: true}) {
 		t.Errorf("extensions: off: %+v, %v", machine, err)
 	}
+	write(t, home, ".config/aqt-rig/machine.yaml", "signers: ~/.ssh/allowed_signers\n")
+	if machine, err := config.LoadMachine(home); err != nil || machine != (config.Machine{Signers: filepath.Join(home, ".ssh", "allowed_signers")}) {
+		t.Errorf("signers: %+v, %v", machine, err)
+	}
 	// Any problem leaves the whole machine unread, so a good id beside a bad URL is no id either,
 	// and nothing a reader could miss turns extensions back on.
 	for text, problem := range map[string]string{
@@ -334,6 +338,8 @@ func TestLoadMachine(t *testing.T) {
 		"id: m-7f3a\nreport: {url: 'http://hub.example/report'}\n": "is http to another machine",
 		"report: {url: 'ftp://hub.example/report'}\n":              "is neither https nor http",
 		"report: {}\n":                           "report: url is missing",
+		"signers: allowed_signers\n":             `signers: "allowed_signers" is not an absolute path`,
+		"signers:\n":                             `signers: "" is not an absolute path`,
 		"extensions: of\n":                       `extensions: "of" is neither on nor off`,
 		"extensions:\n":                          `extensions: "" is neither on nor off`,
 		"extensions: off\nextensions: on\n":      "extensions is written twice",

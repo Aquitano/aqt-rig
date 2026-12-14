@@ -6,6 +6,7 @@ import { accepts } from "hono/accepts";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import {
+  approval,
   badgeChange,
   clientRef,
   completion,
@@ -40,6 +41,9 @@ const outputPart = Schema.Struct({
 const event = Schema.decodeUnknownOption(events);
 const source = Schema.decodeUnknownOption(reportSource);
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
+const maxReport = 512 * 1024;
+const client = (path: string): ClientRef["kind"] | undefined =>
+  path.startsWith("/api/worker/") ? "worker" : path.startsWith("/api/submit/") ? "submitter" : undefined;
 const bearerToken = (c: Context) => c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
 
 type Decoder = Schema.ConstraintDecoder<unknown>;
@@ -53,16 +57,30 @@ function parse<S extends Decoder>(schema: S, input: unknown): S["Type"] {
   throw new Invalid({ message: `Invalid ${field || "request"}: ${message}` });
 }
 
-async function body<S extends Decoder>(c: Context, schema: S) {
-  return parse(schema, await c.req.json().catch(() => null));
-}
+const loopback = /^(localhost|127\.0\.0\.1|\[::1\])$/i;
+const forwarding = /^(forwarded|via|x-real-ip|x-forwarded-.+)$/;
+const fromHere = (url: string | undefined) => url === undefined || loopback.test(URL.parse(url)?.hostname ?? "");
 
-function operator(c: Context, secret?: string) {
-  if (!secret) {
-    return /^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/i.test(c.req.header("host") ?? "");
+function refusal(c: Context, secret?: string) {
+  const required = "Access through the operator proxy is required";
+  if (secret) {
+    const header = Buffer.from(c.req.header("X-Rig-Hub-Proxy") ?? "");
+    return header.length === Buffer.byteLength(secret) && timingSafeEqual(Buffer.from(secret), header)
+      ? undefined
+      : required;
   }
-  const header = Buffer.from(c.req.header("X-Rig-Hub-Proxy") ?? "");
-  return header.length === Buffer.byteLength(secret) && timingSafeEqual(Buffer.from(secret), header);
+  // The Host check stops DNS rebinding. The rest stops a proxy that forwards to the loopback port.
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/i.test(c.req.header("host") ?? "")) {
+    return required;
+  }
+  if (
+    [...c.req.raw.headers.keys()].some((name) => forwarding.test(name)) ||
+    !fromHere(c.req.header("origin")) ||
+    !fromHere(c.req.header("referer"))
+  ) {
+    return "Without HUB_PROXY_SECRET_FILE the hub answers the operator only on this machine. A hub behind a proxy needs HUB_PROXY_SECRET_FILE.";
+  }
+  return undefined;
 }
 
 function page(html: string) {
@@ -106,6 +124,20 @@ export function createApp({
     }
     return sender.id;
   };
+  const identify = (c: Context) => {
+    const kind = client(c.req.path);
+    if (kind) {
+      c.set("id", clientId(bearerToken(c), kind));
+    }
+  };
+  // A request can arrive slowly, so the token is checked again once its body is in: the operator may have
+  // revoked it meanwhile and enrolled the same ID again.
+  const json = async (c: Context) => {
+    const data: unknown = await c.req.json().catch(() => null);
+    identify(c);
+    return data;
+  };
+  const body = async <S extends Decoder>(c: Context, schema: S): Promise<S["Type"]> => parse(schema, await json(c));
   app.onError((error, c) => {
     if (isRouteFailure(error)) {
       return c.json({ error: error.message }, status[error._tag]);
@@ -120,25 +152,33 @@ export function createApp({
     return c.json({ error: "Hub request failed. Check the service log." }, 500);
   });
   app.get("/healthz", (c) => c.text("ok"));
+  app.use(
+    "/api/worker/report",
+    bodyLimit({
+      maxSize: maxReport,
+      onError: () => {
+        throw new TooLarge({ message: "A report is limited to 512 KiB" });
+      },
+    }),
+  );
   app.use("*", bodyLimit({ maxSize: 8 * 1024 * 1024 }));
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     const path = c.req.path;
-    if (path.startsWith("/api/worker/")) {
-      c.set("id", clientId(bearerToken(c), "worker"));
-    } else if (path.startsWith("/api/submit/")) {
-      c.set("id", clientId(bearerToken(c), "submitter"));
+    if (client(path)) {
+      identify(c);
     } else if (path === "/api/router/observe") {
       if (!measurements?.authorized(bearerToken(c))) {
         throw new Unauthorized({ message: "Observer access required" });
       }
     } else {
-      if (!operator(c, proxySecret)) {
-        throw new Forbidden({ message: "Access through the operator proxy is required" });
+      const refused = refusal(c, proxySecret);
+      if (refused) {
+        throw new Forbidden({ message: refused });
       }
-      if (c.req.method !== "GET" && c.req.header("X-Rig-Hub") !== "operator") {
+      if (path.startsWith("/api/") && c.req.header("X-Rig-Hub") !== "operator") {
         throw new Forbidden({ message: "Missing operator header" });
       }
     }
@@ -201,11 +241,11 @@ export function createApp({
     });
   change("/api/revoke", clientRef, ({ id, kind }) => store.revoke(kind, id));
   change("/api/reserve", reservation, ({ id, reserved }) => store.reserve(id, reserved));
+  change("/api/approve", approval, ({ id, project, approved }) => store.approve(id, project, approved));
   change("/api/badge", badgeChange, ({ id, badge }) => store.setBadge(id, badge));
   app.post("/api/worker/report", async (c) => {
-    const data: unknown = await c.req.json().catch(() => null);
-    // The operator may have revoked the worker while its report was arriving.
-    const id = clientId(bearerToken(c), "worker");
+    const data = await json(c);
+    const id = c.get("id");
     const reported = Option.all([event(c.req.header("X-Aqt-Rig-Event")), source(c.req.header("X-Aqt-Rig-Source"))]);
     const valid = validReport(data);
     if (Option.isSome(reported) && valid && data.machine.id === id) {
@@ -217,16 +257,21 @@ export function createApp({
     const message = explain(rejected);
     throw rejected.reason === "identity" ? new Forbidden({ message }) : new Invalid({ message });
   });
-  app.post("/api/worker/heartbeat", async (c) => c.json(store.heartbeat(c.get("id"), await body(c, heartbeat))));
-  app.post("/api/worker/claim", async (c) =>
-    c.json(store.claim(c.get("id"), (await body(c, claimRequest)).requestId)),
-  );
+  app.post("/api/worker/heartbeat", async (c) => {
+    const beat = await body(c, heartbeat);
+    return c.json(store.heartbeat(c.get("id"), beat));
+  });
+  app.post("/api/worker/claim", async (c) => {
+    const { requestId } = await body(c, claimRequest);
+    return c.json(store.claim(c.get("id"), requestId));
+  });
   app.post("/api/worker/:job/output", async (c) => {
     const { log, publishing, sequence } = await body(c, outputPart);
     return c.json(store.output(c.get("id"), c.req.param("job"), log, publishing, sequence));
   });
   app.post("/api/worker/:job/finish", async (c) => {
-    store.finish(c.get("id"), c.req.param("job"), await body(c, completion));
+    const result = await body(c, completion);
+    store.finish(c.get("id"), c.req.param("job"), result);
     return c.body(null, 204);
   });
   const jobs = new Hono()

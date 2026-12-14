@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import type { Status } from "./status.ts";
-import { count, list, machineId, record } from "./core.ts";
+import { count, list, machineId, name, record } from "./core.ts";
 import { job } from "./jobs.ts";
-import { heartbeat } from "./worker.ts";
+import { heartbeat, offer } from "./worker.ts";
 
 export type { Status };
 export type Report =
@@ -96,6 +96,7 @@ export type ClientRef = typeof clientRef.Type;
 export const registration = record({ ...clientFields, badge: Schema.optional(badge) });
 export type Registration = typeof registration.Type;
 export const reservation = record({ id: machineId, reserved: Schema.Boolean });
+export const approval = record({ id: machineId, project: name, approved: Schema.Boolean });
 export const badgeChange = record({ id: machineId, badge: Schema.NullOr(badge) });
 
 const host = record({
@@ -117,6 +118,9 @@ const host = record({
     }),
   ),
   badge: Schema.optional(badge),
+  // The heartbeat's offers hold only the approved projects. The rest wait here for the operator.
+  approved: Schema.optional(list(name)),
+  awaiting: Schema.optional(list(offer)),
 });
 export type Host = typeof host.Type;
 

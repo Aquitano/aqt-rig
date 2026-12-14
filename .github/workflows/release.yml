@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # A release compiles only what it downloads and checks itself: the check jobs, which run third-party code, write the shared cache.
+          cache: false
       - name: Build Argus and pin the worker files before building Rig
         run: bash scripts/argus-release.sh "$GITHUB_REF_NAME" bin/argus-release
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0

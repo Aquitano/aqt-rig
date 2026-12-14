@@ -85,6 +85,7 @@ await test("the hub keeps one copy of a repeated output part or result and shows
   t.after(() => store.db.close());
   const app = createApp({ store, html: "" });
   const worker = bearer(app, store.issue("worker", "build"));
+  store.approve("build", "demo", true);
   const submitter = bearer(app, store.issue("submitter", "tester"));
   const commit = "a".repeat(40);
   const offers = [{ project: "demo", task: "check", head: commit, timeout: 10 }];
@@ -126,6 +127,7 @@ await test("workers share work by revision, spare slots and load, while pinned j
     ["c", 1, "b".repeat(40)],
   ] as const) {
     store.issue("worker", id);
+    store.approve(id, job.project, true);
     store.heartbeat(id, {
       slots: 2,
       reserve: 0,
@@ -156,6 +158,7 @@ await test("reservations, limited slots, cancellation and expired leases control
   t.after(() => store.db.close());
   const commit = "a".repeat(40);
   store.issue("worker", "runner");
+  store.approve("runner", "demo", true);
   const beat = {
     active: [],
     slots: 1,
@@ -189,6 +192,7 @@ await test("a heartbeat offers at most 256 jobs", async (t) => {
   const store = openStore(":memory:");
   t.after(() => store.db.close());
   const worker = bearer(createApp({ store, html: "" }), store.issue("worker", "build"));
+  store.approve("build", "demo", true);
   const offers = Array.from({ length: 257 }, (_, i) => ({ project: "demo", task: `job-${i}`, head: "a".repeat(40), timeout: 10 }));
   const heartbeat = (count: number) =>
     worker("/api/worker/heartbeat", { slots: 1, reserve: 1, onBattery: false, sample, active: [], offers: offers.slice(0, count) });

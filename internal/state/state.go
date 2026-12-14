@@ -275,7 +275,8 @@ const (
 	ReasonInProgress  ReasonCode = "operation-in-progress"
 	ReasonFetchFailed ReasonCode = "fetch-failed"
 	ReasonConflict    ReasonCode = "conflict"
-	// ReasonRefused is git refusing to update the checkout, such as a local file in the way.
+	// ReasonRefused is git refusing to update the checkout, such as a local file in the way, or
+	// incoming config that no key in the signers file machine.yaml names signed.
 	ReasonRefused ReasonCode = "update-refused"
 	// ReasonRigVersion is a rig.yaml that pins an aqt-rig release other than the one that ran.
 	ReasonRigVersion ReasonCode = "rig-version"

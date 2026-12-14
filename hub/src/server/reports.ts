@@ -19,6 +19,9 @@ export const reportSchema = schema.$defs.Status.properties.schema_version.const;
 
 type Rejection = Omit<ReportRejection, "at">;
 
+const summaryLength = 300;
+const brief = (text: string) => (text.length > summaryLength ? `${text.slice(0, summaryLength - 1)}…` : text);
+
 // A rejected body is untrusted, so only a value its schema proves safe to show survives, and the rest reads as absent.
 const shown = <S extends Schema.Constraint>(field: S) =>
   Schema.optionalKey(Schema.catchDecoding<S>(() => Effect.succeedNone)(field));
@@ -85,7 +88,7 @@ export function describe(
   at: number,
 ): ReportEvent {
   if (!("health" in report)) {
-    return { at, event, source, verdict: "failing", summary: report.error, head: "" };
+    return { at, event, source, verdict: "failing", summary: brief(report.error), head: "" };
   }
   const { sync, health, machine, upgrade, apply } = report;
   const messages = {
@@ -100,6 +103,6 @@ export function describe(
     source,
     verdict: health.verdict,
     head: report.repo.head,
-    summary: health.findings?.[0]?.message || messages[event],
+    summary: brief(health.findings?.[0]?.message || messages[event]),
   };
 }
