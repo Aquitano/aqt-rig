@@ -3,6 +3,9 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -30,8 +33,7 @@ type worker struct {
 	raw         []byte
 	api         client
 	info        heartbeat
-	reported    *[]inventory
-	reportedAt  time.Time
+	hubDigest   string
 	metrics     collector
 	scanAt      time.Time
 	requestID   string
@@ -140,7 +142,7 @@ func (w *worker) reload() error {
 		changed = true
 	}
 	if changed {
-		w.cfg, w.raw, w.scanAt, w.reported = cfg, raw, time.Time{}, nil
+		w.cfg, w.raw, w.scanAt = cfg, raw, time.Time{}
 	}
 	return nil
 }
@@ -191,12 +193,12 @@ func (w *worker) pass(ctx context.Context) error {
 		// Renew existing leases with the last sample, but offer no new work.
 		update.Offers = []offer{}
 	}
-	w.skipKnownInventory(&update)
+	w.digestInventory(&update)
 	var reply reply
 	if err := w.api.post(ctx, "heartbeat", update, &reply, 0); err != nil {
 		return err
 	}
-	w.delivered(update)
+	w.delivered(update, reply)
 	for _, job := range w.active {
 		job.watchdog.Reset(leaseLimit)
 	}
@@ -211,19 +213,30 @@ func (w *worker) pass(ctx context.Context) error {
 	return w.claim(ctx, reply.idle())
 }
 
-// The hub keeps the inventory it last received. An unchanged one goes again only hourly, which repairs a hub
-// restored from a backup.
-func (w *worker) skipKnownInventory(update *heartbeat) {
-	if update.Inventory != nil && w.reported != nil && time.Since(w.reportedAt) < time.Hour &&
-		slices.EqualFunc(*update.Inventory, *w.reported, sameInventory) {
+// The hub keeps the inventory it last received and answers with that inventory's digest, so a scan that finds
+// the same inventory sends only the digest.
+func (w *worker) digestInventory(update *heartbeat) {
+	if update.Inventory == nil {
+		return
+	}
+	data, err := json.Marshal(update.Inventory)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(data)
+	update.InventoryDigest = hex.EncodeToString(sum[:8])
+	if update.InventoryDigest == w.hubDigest {
 		update.Inventory = nil
 	}
 }
 
-func (w *worker) delivered(update heartbeat) {
-	// After an error the next inventory is sent even if unchanged, because only an inventory clears it.
-	if update.Inventory != nil || update.InventoryError != "" {
-		w.reported, w.reportedAt = update.Inventory, time.Now()
+func (w *worker) delivered(update heartbeat, r reply) {
+	if update.InventoryDigest != "" {
+		w.hubDigest = r.InventoryDigest
+		// A hub that holds another inventory, or names none, gets this one in full with the next heartbeat.
+		if update.Inventory == nil && r.InventoryDigest != update.InventoryDigest {
+			return
+		}
 	}
 	w.info.Inventory, w.info.InventoryError = nil, ""
 }

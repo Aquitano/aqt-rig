@@ -477,13 +477,14 @@ func passes(t *testing.T, hub http.HandlerFunc, settings string, count int, befo
 	}
 }
 
-func TestAnUnchangedInventoryIsSentOnceAndAgainAfterAnError(t *testing.T) {
+func TestAnUnchangedInventoryGoesAsItsDigestWhileTheHubHoldsIt(t *testing.T) {
 	agent := t.TempDir()
 	skill := filepath.Join(agent, "skills", "review", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(skill), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var sent []string
+	held, answers := "", true
 	settings := fmt.Sprintf(`,"agents":{"Claude":{"instructions":%q,"skills":%q}}`, filepath.Join(agent, "AGENTS.md"), filepath.Join(agent, "skills"))
 	passes(t, func(rw http.ResponseWriter, r *http.Request) {
 		var h heartbeat
@@ -495,31 +496,41 @@ func TestAnUnchangedInventoryIsSentOnceAndAgainAfterAnError(t *testing.T) {
 			sent = append(sent, "error")
 		case h.Inventory != nil:
 			sent = append(sent, (*h.Inventory)[0].Skills[0].Hash[:7])
+			held = h.InventoryDigest
 		default:
-			sent = append(sent, "")
+			sent = append(sent, "digest")
+		}
+		if answers && h.InventoryDigest != "" {
+			fmt.Fprintf(rw, `{"cancel":[],"reserved":false,"inventoryDigest":%q}`, held)
+			return
 		}
 		_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false}`)
-	}, settings, 6, func(i int) {
+	}, settings, 10, func(i int) {
 		switch i {
 		case 0:
 			writeFile(t, skill, "first")
 		case 2:
-			writeFile(t, skill, "second")
+			held = "restored"
 		case 4:
+			writeFile(t, skill, "second")
+		case 5:
 			if err := os.Remove(skill); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Mkdir(skill, 0o700); err != nil {
 				t.Fatal(err)
 			}
-		case 5:
+		case 6:
 			if err := os.Remove(skill); err != nil {
 				t.Fatal(err)
 			}
 			writeFile(t, skill, "second")
+		case 7:
+			answers = false
 		}
 	})
-	if want := []string{"fe4f02a", "", "2147e41", "", "error", "2147e41"}; !slices.Equal(sent, want) {
+	want := []string{"fe4f02a", "digest", "digest", "fe4f02a", "2147e41", "error", "digest", "digest", "2147e41", "2147e41"}
+	if !slices.Equal(sent, want) {
 		t.Fatalf("inventories sent %q, want %q", sent, want)
 	}
 }

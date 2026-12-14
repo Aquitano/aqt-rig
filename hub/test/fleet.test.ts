@@ -378,26 +378,31 @@ await test("a rejected report explains itself on its own worker until a report i
 
 const inventory = [{ agent: "Claude", instructions: commit, skills: [{ name: "review", hash: other }] }];
 
-await test("a worker's inventory stays until it sends another, and each heartbeat confirms it unless reading it failed", (t) => {
+await test("a worker's inventory stays until it sends another, and only its digest confirms it", (t) => {
   const { time, store } = hub(t);
   store.issue("worker", "atlas");
   const stored = () => {
     const { info, observed } = store.hosts()[0];
     return { inventory: info?.inventory, error: info?.inventoryError, observed };
   };
-  store.heartbeat("atlas", beat(commit, [], { inventory }));
-  time.now += minute;
-  store.heartbeat("atlas", beat(commit, []));
+  const send = (extra: Partial<Heartbeat>) => {
+    time.now += minute;
+    return store.heartbeat("atlas", beat(commit, [], extra)).inventoryDigest;
+  };
+  assert.equal(send({ inventory, inventoryDigest: "a1" }), "a1");
+  assert.equal(send({}), undefined);
+  assert.equal(stored().observed, time.now - minute);
+  assert.equal(send({ inventoryDigest: "a1" }), "a1");
   const confirmed = time.now;
   assert.deepEqual(stored(), { inventory, error: undefined, observed: confirmed });
-  time.now += minute;
-  store.heartbeat("atlas", beat(commit, [], { inventoryError: "Could not read agent files." }));
-  time.now += minute;
-  store.heartbeat("atlas", beat(commit, []));
+  send({ inventoryError: "Could not read agent files." });
+  assert.equal(send({ inventoryDigest: "b2" }), "a1");
   assert.deepEqual(stored(), { inventory, error: "Could not read agent files.", observed: confirmed });
-  time.now += minute;
-  store.heartbeat("atlas", beat(commit, [], { inventory: [] }));
-  assert.deepEqual(stored(), { inventory: [], error: undefined, observed: time.now });
+  send({ inventoryDigest: "a1" });
+  assert.deepEqual(stored(), { inventory, error: undefined, observed: time.now });
+  send({ inventory: [] });
+  assert.equal(send({ inventoryDigest: "a1" }), undefined);
+  assert.deepEqual(stored(), { inventory: [], error: undefined, observed: time.now - minute });
 });
 
 await test("an existing hub keeps each worker's inventory when it moves it out of the heartbeat it rewrites", async (t) => {

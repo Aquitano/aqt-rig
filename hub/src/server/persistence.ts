@@ -24,7 +24,7 @@ export function openDatabase(file: string) {
       id TEXT PRIMARY KEY, reserved INTEGER DEFAULT 0, seen INTEGER, info TEXT, observed INTEGER, interval INTEGER DEFAULT 3600,
       badge TEXT, rejection TEXT
     );
-    CREATE TABLE IF NOT EXISTS inventories (id TEXT PRIMARY KEY, inventory TEXT, error TEXT);
+    CREATE TABLE IF NOT EXISTS inventories (id TEXT PRIMARY KEY, inventory TEXT, digest TEXT, error TEXT);
     CREATE TABLE IF NOT EXISTS reports (
       seq INTEGER PRIMARY KEY, id TEXT, event TEXT, body TEXT
     );
@@ -59,9 +59,11 @@ export function openDatabase(file: string) {
   // A hub before the inventories table kept each inventory inside the machine's info.
   db.exec(`
     BEGIN IMMEDIATE;
-    INSERT INTO inventories SELECT id, info -> '$.inventory', info ->> '$.inventoryError' FROM machines
+    INSERT INTO inventories (id, inventory, error)
+      SELECT id, info -> '$.inventory', info ->> '$.inventoryError' FROM machines
       WHERE info -> '$.inventory' IS NOT NULL OR info -> '$.inventoryError' IS NOT NULL
-      ON CONFLICT(id) DO UPDATE SET inventory=coalesce(excluded.inventory, inventory), error=excluded.error;
+      ON CONFLICT(id) DO UPDATE SET inventory=coalesce(excluded.inventory, inventory),
+        digest=CASE WHEN excluded.inventory IS NULL THEN digest END, error=excluded.error;
     UPDATE machines SET info=json_remove(info, '$.inventory', '$.inventoryError')
       WHERE info -> '$.inventory' IS NOT NULL OR info -> '$.inventoryError' IS NOT NULL;
     COMMIT;

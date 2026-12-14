@@ -100,22 +100,25 @@ export function openStore(file: string, clock: Clock = Date.now) {
   // A worker omits its inventory from most heartbeats, so the inventory has its own table and the machine row
   // written on every heartbeat stays small. One transaction commits the heartbeat's writes together.
   const heartbeat = (id: string, value: Heartbeat) => transaction(() => beat(id, value));
-  function beat(id: string, { inventory, inventoryError, ...info }: Heartbeat) {
+  function beat(id: string, { inventory, inventoryError, inventoryDigest, ...info }: Heartbeat) {
     const now = clock();
     queue.expire();
-    const old = sql("SELECT reserved, error FROM machines LEFT JOIN inventories USING (id) WHERE id=?").get(id);
+    const old = sql("SELECT reserved, digest, error FROM machines LEFT JOIN inventories USING (id) WHERE id=?").get(id);
     const stored = old?.error ?? null;
-    const error = (inventory ? inventoryError : (inventoryError ?? stored)) ?? null;
+    // The Hub cannot reproduce the bytes a worker digests, so an inventory from an older worker is held without one.
+    const held = inventory ? (inventoryDigest ?? null) : (old?.digest ?? null);
+    const confirmed = inventory !== undefined || (inventoryDigest !== undefined && inventoryDigest === held);
+    const error = (confirmed ? inventoryError : (inventoryError ?? stored)) ?? null;
     if (inventory || error !== stored) {
       sql(
-        `INSERT INTO inventories VALUES(?,?,?)
-        ON CONFLICT(id) DO UPDATE SET inventory=coalesce(excluded.inventory, inventory), error=excluded.error`,
-      ).run(id, inventory ? JSON.stringify(inventory) : null, error);
+        `INSERT INTO inventories (id, inventory, digest, error) VALUES(?,?,?,?) ON CONFLICT(id)
+        DO UPDATE SET inventory=coalesce(excluded.inventory, inventory), digest=excluded.digest, error=excluded.error`,
+      ).run(id, inventory ? JSON.stringify(inventory) : null, held, error);
     }
-    sql("UPDATE machines SET seen=?, info=?, observed=CASE WHEN ? THEN observed ELSE ? END WHERE id=?").run(
+    sql("UPDATE machines SET seen=?, info=?, observed=CASE WHEN ? THEN ? ELSE observed END WHERE id=?").run(
       now,
       JSON.stringify(info),
-      Number(error !== null),
+      Number(confirmed),
       now,
       id,
     );
@@ -128,7 +131,12 @@ export function openStore(file: string, clock: Clock = Date.now) {
       Math.min(1, info.active.length / info.slots),
     );
     sql("DELETE FROM readings WHERE id=? AND at<?").run(id, now - 61 * minute);
-    return { reserved: !!old?.reserved, cancel, queued: queue.waiting(id, info.offers) };
+    return {
+      reserved: !!old?.reserved,
+      cancel,
+      queued: queue.waiting(id, info.offers),
+      ...(inventoryDigest !== undefined && held !== null && { inventoryDigest: String(held) }),
+    };
   }
 
   function hosts(): Array<Host> {

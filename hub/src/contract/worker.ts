@@ -35,6 +35,8 @@ export const sample = record({
 }).check(Schema.makeFilter((value) => value.free <= value.total || "Free space exceeds capacity"));
 export type Sample = typeof sample.Type;
 
+const digest = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+
 export const offer = record({
   project: name,
   task: name,
@@ -52,6 +54,7 @@ export const heartbeat = record({
   sample,
   inventory: Schema.optional(inventory),
   inventoryError: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
+  inventoryDigest: Schema.optional(digest),
   configHead: Schema.optional(Schema.NullOr(commit)),
   turnstashId: Schema.optional(uuid),
 });
@@ -60,6 +63,7 @@ export const workerReply = record({
   cancel: list(uuid),
   reserved: Schema.Boolean,
   queued: Schema.optional(Schema.Boolean),
+  inventoryDigest: Schema.optional(digest),
 });
 
 export function held(info: Heartbeat) {
