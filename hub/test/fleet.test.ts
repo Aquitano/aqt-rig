@@ -310,23 +310,23 @@ await test("a rejected report explains itself on its own worker until a report i
   };
   const host = async (id: string) => (await fleet()).data.hosts.find((entry) => entry.id === id);
 
-  assert.equal((await send(uncollected(8, "0.6.1"))).status, 204);
+  assert.equal((await send(uncollected(9, "0.6.1"))).status, 204);
   store.heartbeat("atlas", beat(commit));
   const accepted = await host("atlas");
-  assert.equal((await fleet()).data.reportSchema, 8);
+  assert.equal((await fleet()).data.reportSchema, 9);
 
   time.now += minute;
-  const older = await send(uncollected(7, "0.5.0 (commit 8843ef25)"));
+  const older = await send(uncollected(8, "0.5.0 (commit 8843ef25)"));
   assert.equal(older.status, 400);
   assert.deepEqual(await older.json(), {
-    error: "This hub reads report schema 8, not 7. Run an aqt-rig release that sends schema 8.",
+    error: "This hub reads report schema 9, not 8. Run an aqt-rig release that sends schema 9.",
   });
   time.now += minute;
   store.heartbeat("atlas", beat(commit));
   store.db.close();
   store = openStore(file, () => time.now);
   const rejected = await host("atlas");
-  assert.deepEqual(rejected?.reportRejection, { at: 6 * minute, reason: "schema", schema: 7, version: "0.5.0" });
+  assert.deepEqual(rejected?.reportRejection, { at: 6 * minute, reason: "schema", schema: 8, version: "0.5.0" });
   assert.deepEqual(rejected?.report, accepted?.report);
   assert.deepEqual(rejected?.history, accepted?.history);
   assert.equal(rejected?.interval, accepted?.interval);
@@ -334,13 +334,13 @@ await test("a rejected report explains itself on its own worker until a report i
 
   const secret = "ghp_leaked-credential";
   const cases = [
-    [{ ...uncollected(8, "0.6.1"), token: secret }, {}, 400, { reason: "body", schema: 8, version: "0.6.1" }],
-    [uncollected(9, "v0.7.0 (commit 69b2a147, built 2026-12-01T10:00:00Z)"), {}, 400, { reason: "schema", schema: 9, version: "v0.7.0" }],
-    [uncollected(7, `0.6.0 (commit 69b2a147) ${secret}`), {}, 400, { reason: "schema", schema: 7 }],
+    [{ ...uncollected(9, "0.6.1"), token: secret }, {}, 400, { reason: "body", schema: 9, version: "0.6.1" }],
+    [uncollected(10, "v0.7.0 (commit 69b2a147, built 2026-12-01T10:00:00Z)"), {}, 400, { reason: "schema", schema: 10, version: "v0.7.0" }],
+    [uncollected(8, `0.6.0 (commit 69b2a147) ${secret}`), {}, 400, { reason: "schema", schema: 8 }],
     ["{ not json", {}, 400, { reason: "body" }],
-    [uncollected(8, "0.6.1"), { "X-Aqt-Rig-Event": secret }, 400, { reason: "headers", schema: 8, version: "0.6.1" }],
-    [uncollected(8, "0.6.1", "intruder"), {}, 403, { reason: "identity" }],
-    [uncollected(7, "0.5.0", "haven"), {}, 400, { reason: "schema" }],
+    [uncollected(9, "0.6.1"), { "X-Aqt-Rig-Event": secret }, 400, { reason: "headers", schema: 9, version: "0.6.1" }],
+    [uncollected(9, "0.6.1", "intruder"), {}, 403, { reason: "identity" }],
+    [uncollected(8, "0.5.0", "haven"), {}, 400, { reason: "schema" }],
   ] as const;
   for (const [body, headers, status, expected] of cases) {
     const response = await send(body, headers);
@@ -355,20 +355,20 @@ await test("a rejected report explains itself on its own worker until a report i
     assert.ok(!text.includes(secret) && !text.includes("intruder"));
   }
 
-  assert.deepEqual(await (await send(uncollected(9, "0.7.0"))).json(), {
-    error: "This hub reads report schema 8, not 9. Run an Argus build that reads schema 9.",
+  assert.deepEqual(await (await send(uncollected(10, "0.7.0"))).json(), {
+    error: "This hub reads report schema 9, not 10. Run an Argus build that reads schema 10.",
   });
   store.db.exec("CREATE TRIGGER full BEFORE INSERT ON reports BEGIN SELECT RAISE(FAIL, 'disk full'); END");
-  assert.throws(() => store.report(uncollected(8, "0.6.1"), "sync", "scheduled"), /disk full/);
+  assert.throws(() => store.report(uncollected(9, "0.6.1"), "sync", "scheduled"), /disk full/);
   store.db.exec("DROP TRIGGER full");
-  assert.equal((await host("atlas"))?.reportRejection?.schema, 9);
+  assert.equal((await host("atlas"))?.reportRejection?.schema, 10);
   assert.equal((await host("atlas"))?.history.length, 1);
 
-  assert.equal((await send(uncollected(8, "0.6.1"))).status, 204);
+  assert.equal((await send(uncollected(9, "0.6.1"))).status, 204);
   assert.equal((await host("atlas"))?.reportRejection, undefined);
   assert.equal((await host("atlas"))?.history.length, 2);
-  assert.equal((await send(uncollected(7, "0.5.0"))).status, 400);
-  const pending = [send(uncollected(7, "0.5.0")), send(uncollected(8, "0.6.1"))];
+  assert.equal((await send(uncollected(8, "0.5.0"))).status, 400);
+  const pending = [send(uncollected(8, "0.5.0")), send(uncollected(9, "0.6.1"))];
   store.revoke("worker", "atlas");
   store.issue("worker", "atlas");
   assert.deepEqual((await Promise.all(pending)).map((reply) => reply.status), [401, 401]);

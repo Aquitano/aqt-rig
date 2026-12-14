@@ -27,7 +27,7 @@ await test("the proxy, workers and submitters have separate access, and a collec
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "X-Aqt-Rig-Source": "scheduled", "X-Aqt-Rig-Event": "sync" },
       body: JSON.stringify({
-        schema_version: 8,
+        schema_version: 9,
         machine: { id, aqt_rig_version: "0.6.1" },
         error: "Cannot read saved state",
       }),
