@@ -1,0 +1,132 @@
+package sync_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// keys are SSH signing keys made for one test: trusted, which the allowed signers file names,
+// and other, which it does not.
+type keys struct {
+	trusted string
+	other   string
+	signers string
+}
+
+func newKeys(t *testing.T) keys {
+	t.Helper()
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen is not on PATH, and the signed sync scenarios sign commits with it")
+	}
+	dir := t.TempDir()
+	k := keys{trusted: filepath.Join(dir, "trusted"), other: filepath.Join(dir, "other"), signers: filepath.Join(dir, "allowed_signers")}
+	for _, key := range []string{k.trusted, k.other} {
+		if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-C", filepath.Base(key), "-f", key).CombinedOutput(); err != nil {
+			t.Fatalf("ssh-keygen: %v: %s", err, out)
+		}
+	}
+	public, err := os.ReadFile(k.trusted + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(public))
+	if err := os.WriteFile(k.signers, []byte("owner@example.invalid "+fields[0]+" "+fields[1]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// commitSigned commits every change, an empty commit when there is none, signed with key.
+func (m *machine) commitSigned(key, message string) {
+	m.w.t.Helper()
+	m.git("add", "-A")
+	m.git("-c", "gpg.format=ssh", "-c", "user.signingkey="+key, "-c", "gpg.ssh.program=ssh-keygen", "commit", "-q", "--allow-empty", "-S", "-m", message)
+}
+
+const fable = `{"model": "fable", "env": {"TIMEOUT": "120000"}, "theme": "dark"}`
+
+func Test_s65_unsigned_config_held(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = k.signers
+	w.pc.declare(fable, gitconfig)
+	w.pc.commitSigned(k.other, "feat: switch the model")
+	w.pc.git("push", "-q", "origin", "main")
+	untrusted := w.pc.head()
+	before := w.mac.head()
+	result := w.mac.sync()
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonUnverified || !strings.Contains(result.Reason.Message, untrusted[:12]) ||
+		!strings.Contains(result.Reason.Message, module) {
+		t.Errorf("a config change signed by a key the signers file does not name: %s %s", result.State, reason(result))
+	}
+	if w.mac.head() != before || w.mac.setting("model") != "opus" {
+		t.Error("mac moved its checkout or applied the unsigned config")
+	}
+	w.pc.commitSigned(k.trusted, "chore: sign off the model switch")
+	w.pc.git("push", "-q", "origin", "main")
+	if result := w.mac.sync(); result.State != state.SyncOK || w.mac.setting("model") != "fable" {
+		t.Errorf("after a trusted signed commit on top: %s %s", result.State, reason(result))
+	}
+}
+
+func Test_s66_skills_travel_unsigned(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = k.signers
+	w.pc.declare(fable, gitconfig)
+	w.pc.commitSigned(k.trusted, "feat: switch the model")
+	w.pc.git("push", "-q", "origin", "main")
+	w.devbox.write(ownB, "own-b devbox\n")
+	if result := w.devbox.sync(); result.State != state.SyncOK || result.Pushed == 0 {
+		t.Fatalf("devbox: %s %s", result.State, reason(result))
+	}
+	w.mac.write(ownA, "own-a mac\n")
+	result := w.mac.sync()
+	if result.State != state.SyncOK || result.Update != state.MergeCommit || w.mac.setting("model") != "fable" || w.mac.read(ownB) != "own-b devbox\n" {
+		t.Errorf("unsigned skill commits and merges on top of signed config: %s %s %s", result.State, result.Update, reason(result))
+	}
+}
+
+func Test_s67_older_signed_config_held(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = k.signers
+	w.pc.declare(fable, gitconfig)
+	w.pc.commitSigned(k.trusted, "feat: switch the model")
+	w.pc.declare(settings, gitconfig+"  email = me@example.invalid\n")
+	w.pc.commitSigned(k.trusted, "feat: back to opus, with an email")
+	w.pc.declare(fable, gitconfig)
+	w.pc.commitAll("chore: tidy")
+	w.pc.git("push", "-q", "origin", "main")
+	rollback := w.pc.head()
+	result := w.mac.sync()
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonUnverified || !strings.Contains(result.Reason.Message, rollback[:12]) {
+		t.Errorf("an unsigned commit that brings back the config of an older signed one: %s %s", result.State, reason(result))
+	}
+	if w.mac.setting("model") != "opus" {
+		t.Error("mac applied the config the unsigned commit brought back")
+	}
+}
+
+func Test_s68_signers_unreadable(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = filepath.Join(filepath.Dir(k.signers), "missing")
+	w.pc.declare(fable, gitconfig)
+	w.pc.commitSigned(k.trusted, "feat: switch the model")
+	w.pc.git("push", "-q", "origin", "main")
+	before := w.mac.head()
+	result := w.mac.sync()
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonUnverified || !strings.Contains(result.Reason.Message, w.mac.signers) {
+		t.Errorf("a signers file that cannot be read: %s %s", result.State, reason(result))
+	}
+	if w.mac.head() != before || w.mac.setting("model") != "opus" {
+		t.Error("mac moved its checkout or applied without checking signatures")
+	}
+}

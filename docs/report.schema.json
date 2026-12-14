@@ -586,6 +586,7 @@
         "conflict",
         "update-refused",
         "rig-version",
+        "unverified",
         "push-failed",
         "unfinished",
         "config-invalid",
@@ -756,7 +757,7 @@
           "$ref": "#/$defs/Report"
         },
         "schema_version": {
-          "const": 8
+          "const": 9
         },
         "skills": {
           "$ref": "#/$defs/Skills"
@@ -973,7 +974,7 @@
           "$ref": "#/$defs/Sender"
         },
         "schema_version": {
-          "const": 8
+          "const": 9
         }
       },
       "required": [

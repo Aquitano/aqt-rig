@@ -71,6 +71,7 @@ Findings come worst first. Start with the first one.
 | `conflict` | The tested merge conflicts on `sync.reason.files`. | Resolve the conflict as `sync.md` says. |
 | `update-refused` | Git refused to update the checkout, such as for a local file in the way of an incoming one. `sync.reason.message` holds git's text. | Fix what git names. Ask the owner before you move or delete their file. |
 | `rig-version` | The incoming `rig.yaml` pins a release this aqt-rig does not meet. | Follow the pinned release in `sync.md`. |
+| `unverified` | `machine.yaml` names `signers`, and incoming config is not signed by a key that file trusts, or this machine cannot check signatures. The message names the commit and its files, or the cause. | Never sign, pull or merge the commits yourself, and never edit `signers`. Report the commit to the owner; follow Signed config in `sync.md`. |
 | `push-failed` | The push failed. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
 | `unfinished` | The run was interrupted or cut off. | Run `aqt-rig sync` once more. If it stops the same way, report `reason.message` to the owner. |
 | `config-invalid` | The config, `machines.yaml` included, does not load, so apply could not run. | Run `aqt-rig validate` and fix each problem it lists. |

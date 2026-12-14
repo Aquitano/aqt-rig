@@ -15,7 +15,8 @@ import (
 )
 
 // Machine is this machine's machine.yaml: where its repo is, which profile it uses, the id that
-// names it in machines.yaml and in reports, where it reports to, and whether extensions run.
+// names it in machines.yaml and in reports, where it reports to, whether extensions run, and whose
+// signatures sync requires on incoming config.
 type Machine struct {
 	Repo    string
 	Profile string
@@ -25,6 +26,9 @@ type Machine struct {
 	ReportURL string
 	// ExtensionsOff stops this machine from installing and running the repo's extensions.
 	ExtensionsOff bool
+	// Signers is the absolute path of an SSH allowed signers file. When set, sync takes in a
+	// change outside own skills only when a key in it signed that config. Empty checks nothing.
+	Signers string
 }
 
 // MachineFile is where a home folder keeps its machine.yaml.
@@ -47,7 +51,7 @@ func LoadMachine(home string) (Machine, error) {
 	var list Errors
 	top, p := readOneDocument(path, &list)
 	p.writtenOnce(top)
-	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions"})
+	m, p := topMapping(top, p, []string{"repo", "profile", "id", "report", "extensions", "signers"})
 	repo, _ := p.in("repo").text(m["repo"])
 	profile, _ := p.in("profile").text(m["profile"])
 	machine := Machine{Repo: ExpandHome(repo, home), Profile: profile}
@@ -81,10 +85,26 @@ func LoadMachine(home string) (Machine, error) {
 		}
 		machine.ExtensionsOff = value == "off"
 	}
+	machine.Signers = signersPath(p.in("signers"), m, home)
 	if len(list) > 0 {
 		return Machine{}, list
 	}
 	return machine, nil
+}
+
+// signersPath reads the path of the allowed signers file, "" when it is not written. It has to be
+// absolute or start with ~/, since sync runs in whatever folder the timer starts it in.
+func signersPath(p problems, m mapping, home string) string {
+	node, written := m["signers"]
+	if !written {
+		return ""
+	}
+	value, ok := p.text(node)
+	path := ExpandHome(value, home)
+	if (ok || absent(node)) && !filepath.IsAbs(path) {
+		p.add(node, "%q is not an absolute path or one that starts with ~/", value)
+	}
+	return path
 }
 
 // SaveMachine writes machine.yaml and reports whether it changed. An unchanged file is not
@@ -99,6 +119,9 @@ func SaveMachine(home string, machine Machine) (bool, error) {
 	}
 	if machine.ExtensionsOff {
 		fields["extensions"] = "off"
+	}
+	if machine.Signers != "" {
+		fields["signers"] = machine.Signers
 	}
 	data, err := yaml.Marshal(fields)
 	if err != nil {
