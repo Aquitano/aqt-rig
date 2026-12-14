@@ -14,8 +14,9 @@ import (
 )
 
 // A 1Password service-account token is in Varlock's output when the schema declares it without
-// @internal, under either name it goes by. It reaches neither rig.ts nor a --version probe.
-func TestTheOnePasswordTokenReachesNeitherTheValuesNorAVersionProbe(t *testing.T) {
+// @internal, under either name it goes by. It reaches Varlock's load, and neither rig.ts nor a
+// --version probe.
+func TestTheOnePasswordTokenReachesVarlockButNeitherTheValuesNorAVersionProbe(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake varlock is a shell script")
 	}
@@ -24,9 +25,10 @@ func TestTheOnePasswordTokenReachesNeitherTheValuesNorAVersionProbe(t *testing.T
 	if err := os.WriteFile(filepath.Join(repo, secrets.Schema), []byte("OP_SERVICE_ACCOUNT_TOKEN=\nEDITOR=vi\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	probe := filepath.Join(bin, "probe")
+	probe, load := filepath.Join(bin, "probe"), filepath.Join(bin, "load")
 	script := "#!/bin/sh\n" +
 		"if [ \"$1\" = --version ]; then printf '%s%s' \"$OP_SERVICE_ACCOUNT_TOKEN\" \"$OP_TOKEN\" >> '" + probe + "'; echo 1.25.0; exit 0; fi\n" +
+		"printf '%s' \"$OP_SERVICE_ACCOUNT_TOKEN\" > '" + load + "'\n" +
 		"echo '{\"config\": {\"OP_SERVICE_ACCOUNT_TOKEN\": {\"value\": \"" + token + "\", \"isSensitive\": false}, \"OP_TOKEN\": {\"value\": \"" + token + "\"}, \"EDITOR\": {\"value\": \"vi\"}}}'\n"
 	if err := os.WriteFile(filepath.Join(bin, "varlock"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -47,6 +49,9 @@ func TestTheOnePasswordTokenReachesNeitherTheValuesNorAVersionProbe(t *testing.T
 	}
 	if seen, err := os.ReadFile(probe); err != nil || strings.Contains(string(seen), token) {
 		t.Errorf("the --version probe saw %q (%v)", seen, err)
+	}
+	if seen, err := os.ReadFile(load); err != nil || string(seen) != token {
+		t.Errorf("varlock load saw %q (%v), want the token", seen, err)
 	}
 }
 
