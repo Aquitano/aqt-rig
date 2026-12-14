@@ -15,9 +15,9 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Report every problem in the config and its types, and write .rig/aqt-rig.ts",
-		Long: "Report every problem in the config and its types, and write .rig/aqt-rig.ts. It runs rig.ts in aqt-rig's sandbox, tsc, git, " +
-			"and, in a repo you chose with --repo or machine.yaml, Varlock, which can start the programs .env.schema names. " +
-			"In a repo it only found in the current folder, Varlock does not run, and the check ends with exit code 3 when that left part of it out.",
+		Long: "Report every problem in the config and its types, and write .rig/aqt-rig.ts. It runs rig.ts in aqt-rig's sandbox, tsc, " +
+			"and, in a repo you chose with --repo or machine.yaml, git and Varlock, whose config can start other programs. " +
+			"In a repo it only found in the current folder, neither runs, and the check ends with exit code 3 when that left part of it out.",
 		Example: "aqt-rig validate",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -40,14 +40,14 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			printNotes(sys, repo, report)
-			partial := tools.NotChosen && tools.HasSchema()
+			partial := leftOut(tools.NotChosen && tools.HasSchema(), report.IgnoresUnchecked != "")
 			if err := printProblems(sys, g, report.Problems, partial); err != nil {
 				return fail(ExitFailed, err)
 			}
 			switch {
 			case len(report.Problems) > 0:
 				return fail(ExitFailed, errQuiet)
-			case partial:
+			case partial != "":
 				return fail(ExitAttention, errQuiet)
 			}
 			return nil
@@ -65,6 +65,9 @@ func printNotes(sys *System, repo string, report validate.Report) {
 	}
 	if report.TypesUnchecked != "" {
 		newPrinter(sys.Stderr, false).line(apply.Warn, "types", report.TypesUnchecked)
+	}
+	if report.IgnoresUnchecked != "" {
+		newPrinter(sys.Stderr, false).line(apply.Warn, "git", report.IgnoresUnchecked)
 	}
 	check := config.CheckPin(rig.Pin, sys.Version)
 	switch check.Verdict {
@@ -84,14 +87,28 @@ func printNotes(sys *System, repo string, report validate.Report) {
 	}
 }
 
-// printProblems prints the problems, and when there are none says so, unless partial says Varlock
-// left out part of the check.
-func printProblems(sys *System, g *globals, problems []validate.Problem, partial bool) error {
+// leftOut is what a check of a repo the user did not choose left out, since Varlock or git did not
+// run, or "" when the check is whole.
+func leftOut(varlock, git bool) string {
+	switch {
+	case varlock && git:
+		return "Varlock and git did not run, so the values and the files git ignores went unchecked"
+	case varlock:
+		return "Varlock did not run, so the values went unchecked"
+	case git:
+		return "git did not run, so the files git ignores went unchecked"
+	}
+	return ""
+}
+
+// printProblems prints the problems, and when there are none says so, unless partial says what
+// was left out of the check.
+func printProblems(sys *System, g *globals, problems []validate.Problem, partial string) error {
 	switch {
 	case g.json:
 		return g.document(append([]validate.Problem{}, problems...))
-	case len(problems) == 0 && partial:
-		g.printer(sys).line(apply.Warn, "partial", "no problems found in what ran, but Varlock did not run, so the values went unchecked")
+	case len(problems) == 0 && partial != "":
+		g.printer(sys).line(apply.Warn, "partial", "no problems found in what ran, but "+partial)
 	case len(problems) == 0:
 		g.printer(sys).line(apply.OK, "valid", "no problems found")
 	default:

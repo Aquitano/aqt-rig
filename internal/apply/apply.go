@@ -87,8 +87,8 @@ type Env struct {
 	// unattended run calls it first, since the checkout may have moved since the process began;
 	// nil leaves the plan as it is.
 	Build func(ctx context.Context)
-	// NotChosen is set for a repo the user did not choose: Varlock does not run, and no step
-	// check that runs a command of the repo.
+	// NotChosen is set for a repo the user did not choose: Varlock and git do not run, and no
+	// step check that runs a command of the repo.
 	NotChosen bool
 }
 
@@ -183,8 +183,11 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	// A checkout whose real path is unknown is saved as none, so no status shows the changes.
 	checkout, _ := links.Real(env.Repo)
 	r := &run{
-		ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), head: git.Head(ctx, env.Repo), replace: map[string]links.Entry{},
+		ctx: ctx, env: env, opts: opts, store: state.Open(env.Home), replace: map[string]links.Entry{},
 		unchanged: map[string]string{}, facts: values.Facts(env.Home, values.User(env.Getenv), env.OS),
+	}
+	if !env.NotChosen {
+		r.head = git.Head(ctx, env.Repo)
 	}
 	if opts.DryRun {
 		r.afterRelease = map[string]generated.Restoration{}

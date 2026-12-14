@@ -442,7 +442,7 @@ func TestTheHelperIsNeverWrittenThroughALinkOutOfTheRepo(t *testing.T) {
 	if types.Loose == nil || !strings.Contains(types.Loose.Error(), ".rig leads outside the repo") {
 		t.Errorf("GenerateTypes = %v", types.Loose)
 	}
-	if err := rigts.WriteHelper(t.Context(), repo, types); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
+	if err := rigts.WriteHelper(t.Context(), repo, types, true); err == nil || !strings.Contains(err.Error(), ".rig leads outside the repo") {
 		t.Errorf("WriteHelper = %v", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
@@ -461,11 +461,11 @@ func tsc(t *testing.T, name string, types func(dir string) rigts.ValueTypes) {
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", name))); err != nil {
 		t.Fatal(err)
 	}
-	if err := rigts.WriteHelper(t.Context(), dir, types(dir)); err != nil {
+	if err := rigts.WriteHelper(t.Context(), dir, types(dir), true); err != nil {
 		t.Fatal(err)
 	}
 	for _, module := range []string{"agents", "argus", "git"} {
-		if _, err := rigts.Add(t.Context(), dir, module, "dev"); err != nil {
+		if _, err := rigts.Add(t.Context(), dir, module, "dev", true); err != nil {
 			t.Fatal(err)
 		}
 	}

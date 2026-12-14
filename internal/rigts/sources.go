@@ -19,10 +19,12 @@ const (
 	maxSources = 1000
 )
 
-// repoFiles lists the files a link may name, as slash paths from the root. In a git checkout
-// they are the files git tracks or would track, since a file it ignores is on this machine only.
-func repoFiles(ctx context.Context, repo string) ([]string, error) {
-	if git.InWorkTree(ctx, repo) {
+// repoFiles lists the files a link may name, as slash paths from the root. In a git checkout the
+// user chose they are the files git tracks or would track, since a file it ignores is on this
+// machine only. A repo the user did not choose is walked without git, whose config there can start
+// programs, so its ignored files are listed too.
+func repoFiles(ctx context.Context, repo string, chosen bool) ([]string, error) {
+	if chosen && git.InWorkTree(ctx, repo) {
 		files, err := git.Repo{Dir: repo}.Files(ctx)
 		return slices.DeleteFunc(files, func(file string) bool {
 			return slices.ContainsFunc(strings.Split(file, "/"), func(part string) bool { return slices.Contains(skippedFolders, part) })

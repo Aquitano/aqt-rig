@@ -274,10 +274,10 @@ func ifReplaced(o generated.Outcome, machine values.Machine) string {
 }
 
 // remindOwnSkills reminds the owner of own skills with uncommitted changes, which sync commits.
-// Without git or rig.yaml there is nothing to remind of.
+// Without git or rig.yaml, or in a repo the user did not choose, there is nothing to remind of.
 func (r *run) remindOwnSkills() {
 	rig, err := config.LoadRig(r.env.Repo)
-	if err != nil {
+	if err != nil || r.env.NotChosen {
 		return
 	}
 	scope, err := config.NewScope(r.env.Repo, rig)

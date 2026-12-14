@@ -20,7 +20,7 @@ func TestAddRefusesALinkedFolderBeforeItWritesAnything(t *testing.T) {
 	if err := links.Make(filepath.Join(root, "lib"), outside); err != nil {
 		t.Skipf("this machine cannot make links: %v", err)
 	}
-	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "lib is a link") {
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3", true); err == nil || !strings.Contains(err.Error(), "lib is a link") {
 		t.Errorf("Add = %v, want it to refuse lib", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
@@ -36,7 +36,7 @@ func TestAddReadsAFileWithTopLevelAwait(t *testing.T) {
 	write(t, root, "rig.yaml", "")
 	write(t, root, "modules/agents.ts", "import { agents } from \"aqt-rig/agents\";\n")
 	write(t, root, "bin/render.ts", "const data = await Promise.resolve(1);\nconsole.log(data);\n")
-	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err != nil {
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3", true); err != nil {
 		t.Fatalf("Add on a repo with a top-level await: %v", err)
 	}
 	if module, _ := os.ReadFile(filepath.Join(root, "modules", "agents.ts")); !strings.Contains(string(module), `from "../lib/agents/index.ts"`) {
@@ -72,7 +72,7 @@ import type
 from "aqt-rig/agents/adapters/opencode";
 const joined = import("aqt-rig/agents" + "/adapters/codex");
 `)
-	done, err := rigts.Add(t.Context(), root, "agents", "1.2.3")
+	done, err := rigts.Add(t.Context(), root, "agents", "1.2.3", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestAddCountsAllLineBreaksAndRefusesUnquotedSpecifiers(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, "rig.yaml", "")
 			write(t, root, "modules/agents.ts", c.in)
-			done, err := rigts.Add(t.Context(), root, "agents", "1.2.3")
+			done, err := rigts.Add(t.Context(), root, "agents", "1.2.3", true)
 			if err != nil {
 				t.Fatalf("Add: %v", err)
 			}
@@ -149,7 +149,7 @@ func TestAddCountsAllLineBreaksAndRefusesUnquotedSpecifiers(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	write(t, root, "modules/agents.ts", "import { agents } from \"\\x61qt-rig/agents\";\n")
-	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err == nil || !strings.Contains(err.Error(), "modules/agents.ts") {
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3", true); err == nil || !strings.Contains(err.Error(), "modules/agents.ts") {
 		t.Errorf("Add on escaped specifier = %v, want an error naming modules/agents.ts", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestAddKeepsTheModeOfAFileItRewrites(t *testing.T) {
 	if err := os.Chmod(module, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3"); err != nil {
+	if _, err := rigts.Add(t.Context(), root, "agents", "1.2.3", true); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(module)

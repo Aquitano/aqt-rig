@@ -1,5 +1,5 @@
 // Package validate reads the whole config repo and reports every problem it finds. Of other
-// programs it starts only Varlock, in a repo the user chose, tsc and git.
+// programs it starts only tsc, and Varlock and git in a repo the user chose.
 package validate
 
 import (
@@ -38,11 +38,12 @@ func (p Problem) String() string {
 }
 
 // Report is every problem, sorted by file and line, and what went unchecked and why: the values,
-// and the types.
+// the types, and the files git ignores.
 type Report struct {
-	Problems       []Problem
-	Unchecked      string
-	TypesUnchecked string
+	Problems         []Problem
+	Unchecked        string
+	TypesUnchecked   string
+	IgnoresUnchecked string
 }
 
 // Run checks the repo tools names, then its types. untyped is why .rig/aqt-rig.ts types every
@@ -67,8 +68,13 @@ func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error
 	}
 	list = append(list, extensions.InRepo(tools.Repo)...)
 	report.add(list)
-	if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
-		return Report{}, err
+	switch {
+	case !tools.NotChosen:
+		if err := report.checkIgnored(ctx, tools.Repo, plans); err != nil {
+			return Report{}, err
+		}
+	case inCheckout(tools.Repo):
+		report.IgnoresUnchecked = "git did not run, since aqt-rig only found this repo in the current folder, and its git config can start programs, so the files git ignores and the values files it does not went unchecked"
 	}
 	report.noteUntyped(untyped)
 	// Without a rig.yaml that loads, nothing wrote the helper tsc reads.
@@ -123,6 +129,23 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 	}
 	r.add(list)
 	return nil
+}
+
+// inCheckout says, without starting git, whether repo or a folder above it holds a .git that git
+// would read: a file, as a linked worktree has, or a folder with a HEAD.
+func inCheckout(repo string) bool {
+	for dir := repo; ; dir = filepath.Dir(dir) {
+		dot := filepath.Join(dir, ".git")
+		if info, err := os.Lstat(dot); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+		if _, err := os.Lstat(filepath.Join(dot, "HEAD")); err == nil {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
 }
 
 // Check is what Run reports without Varlock, so it needs no tool: every problem config.Check

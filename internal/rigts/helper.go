@@ -35,9 +35,9 @@ const HelperFile = ".rig/aqt-rig.ts"
 const helperHeader = "// Written by aqt-rig for an editor and tsc from aqt-rig's own helpers and .env.schema. Do not\n" +
 	"// edit or commit it: rig.ts runs with the helpers built into aqt-rig.\n\n"
 
-// WriteHelper writes .rig/aqt-rig.ts with the value types given.
-func WriteHelper(ctx context.Context, repo string, types ValueTypes) error {
-	text, err := Helper(ctx, repo, types)
+// WriteHelper writes .rig/aqt-rig.ts with the value types given. chosen is as for Helper.
+func WriteHelper(ctx context.Context, repo string, types ValueTypes, chosen bool) error {
+	text, err := Helper(ctx, repo, types, chosen)
 	if err != nil {
 		return err
 	}
@@ -91,9 +91,10 @@ func insideRepo(repo, dir string) error {
 var served = helper + statusType + planTypes
 
 // Helper is the text of .rig/aqt-rig.ts for the repo: the helper, and the types written from the
-// repo: those of its values, RepoPath from its files, SkillName from its skills.
-func Helper(ctx context.Context, repo string, types ValueTypes) (string, error) {
-	files, err := repoFiles(ctx, repo)
+// repo: those of its values, RepoPath from its files, SkillName from its skills. Only in a repo the
+// user chose does git list the files.
+func Helper(ctx context.Context, repo string, types ValueTypes, chosen bool) (string, error) {
+	files, err := repoFiles(ctx, repo, chosen)
 	if err != nil {
 		return "", fmt.Errorf("list the files of the repo: %w", err)
 	}

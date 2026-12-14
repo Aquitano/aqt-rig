@@ -65,10 +65,11 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 	}
 }
 
-// git status and git check-ignore start the program core.fsmonitor names, and asking a varlock
-// for its version starts what a shim's config picks, so in a repo only found from the current
-// folder status leaves git unchecked and env add only edits the schema.
-func TestStatusAndEnvAddRunNoGitOrVarlockOfARepoOnlyFound(t *testing.T) {
+// git status, git ls-files and git check-ignore start the program core.fsmonitor names, and asking
+// a varlock for its version starts what a shim's config picks, so in a repo only found from the
+// current folder no command runs git: status and validate leave its checks unchecked, and env add
+// and module add only edit files.
+func TestCommandsRunNoGitOrVarlockOfARepoOnlyFound(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	marker := filepath.Join(t.TempDir(), "ran")
@@ -96,6 +97,12 @@ func TestStatusAndEnvAddRunNoGitOrVarlockOfARepoOnlyFound(t *testing.T) {
 	if !strings.Contains(mustRead(t, filepath.Join(f.repo, secrets.Schema)), "\nNPM_TOKEN=\n") {
 		t.Errorf("env add did not declare NPM_TOKEN")
 	}
+	f.expect(0, "apply", "--dry-run")
+	f.expect(0, "diff")
+	if out := f.expect(3, "validate"); !strings.Contains(out, "git did not run") || !strings.Contains(f.err.String(), "so the files git ignores and the values files it does not went unchecked") {
+		t.Errorf("validate in a repo only found:\n%s\nstderr:\n%s", out, f.err.String())
+	}
+	f.expect(0, "module", "add", "agents")
 	if data, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a program of the repo ran: %q", data)
 	}

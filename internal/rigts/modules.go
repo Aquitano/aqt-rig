@@ -185,8 +185,9 @@ type Added struct {
 // Add copies a module of the library into the repo at lib/<module>, points the repo's imports of
 // aqt-rig/<module> at the copy, and lists it in lib/modules.json with version, the release it
 // came from. It checks every path it would write before it writes any, and refuses one a link
-// leads to.
-func Add(ctx context.Context, repo, module, version string) (done Added, err error) {
+// leads to. In a repo the user did not choose, it reads the imports of every file, also of one git
+// ignores, since git does not run there.
+func Add(ctx context.Context, repo, module, version string, chosen bool) (done Added, err error) {
 	if _, ok := library[module]; !ok {
 		return Added{}, fmt.Errorf("aqt-rig has no module %s; it has %s", module, libNames())
 	}
@@ -204,7 +205,7 @@ func Add(ctx context.Context, repo, module, version string) (done Added, err err
 	if _, err := root.Lstat(into); !errors.Is(err, fs.ErrNotExist) {
 		return Added{}, thereAlready(manifest, into, module)
 	}
-	rewrites, untouched, err := importRewrites(ctx, root, repo, module)
+	rewrites, untouched, err := importRewrites(ctx, root, repo, module, chosen)
 	if err != nil {
 		return Added{}, err
 	}
@@ -277,8 +278,8 @@ func undoAdd(root *os.Root, into string, rewrites map[string]rewrite, written []
 // importRewrites reads the repo's code and gives, by file, the text with each import of
 // aqt-rig/<module> pointed at lib/<module>, and the places that name the module otherwise. It
 // fails on a file it would rewrite that a link leads to.
-func importRewrites(ctx context.Context, root *os.Root, repo, module string) (map[string]rewrite, []string, error) {
-	files, err := repoFiles(ctx, repo)
+func importRewrites(ctx context.Context, root *os.Root, repo, module string, chosen bool) (map[string]rewrite, []string, error) {
+	files, err := repoFiles(ctx, repo, chosen)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list the files of the repo: %w", err)
 	}

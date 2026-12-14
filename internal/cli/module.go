@@ -59,11 +59,11 @@ func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 		Example: "aqt-rig module add agents\naqt-rig module add argus\naqt-rig module add git",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, err := g.repoPath(sys)
+			found, _, err := g.readRepo(sys)
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
-			done, err := rigts.Add(cmd.Context(), repo, args[0], release(sys.Version))
+			done, err := rigts.Add(cmd.Context(), found.Path, args[0], release(sys.Version), found.Chosen())
 			p := g.printer(sys)
 			for _, file := range done.Files {
 				p.line(apply.OK, "add", file)
