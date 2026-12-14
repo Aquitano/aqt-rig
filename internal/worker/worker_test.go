@@ -208,8 +208,8 @@ func TestMissingVolumeStillRenewsAndCancelsActiveWork(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "token"), []byte("machine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.reload(); err != nil {
-		t.Fatal(err)
+	if err := w.reload(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing volume: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -219,7 +219,7 @@ func TestMissingVolumeStillRenewsAndCancelsActiveWork(t *testing.T) {
 	w.scanAt = time.Now().Add(time.Minute)
 	w.info = heartbeat{Sample: sample{Volume: "Home"}, Offers: []offer{{Project: "demo"}}}
 	w.metrics.OS = "windows"
-	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "read disk") || ctx.Err() == nil {
+	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") || ctx.Err() == nil {
 		t.Fatalf("volume error %v, job cancellation %v", err, ctx.Err())
 	}
 }
@@ -647,5 +647,29 @@ func TestAJobOfARepositoryWithoutOriginHasNoRemote(t *testing.T) {
 	result, log := runJob(t, repo, head, "git", "remote", "-v")
 	if result.State != succeeded || strings.Contains(log, "origin") {
 		t.Fatalf("%+v\n%s", result, log)
+	}
+}
+
+func TestAWorkerOffersNoJobWhileItsVolumeCannotHoldJobFolders(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, "worker.json")
+	writeFile(t, filepath.Join(home, "token"), "machine")
+	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"token","volume":"good"}`)
+	for _, volume := range []string{"good", "bad"} {
+		if err := os.Mkdir(filepath.Join(home, volume), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(home, "bad", ".argus-jobs"), "a file where the folder belongs")
+	w := worker{file: file, home: home, active: map[string]activeJob{}}
+	if err := w.reload(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, file, `{"url":"https://hub.example","tokenFile":"token","volume":"bad"}`)
+	if err := w.reload(); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") {
+		t.Fatalf("a volume without room for job folders: %v", err)
+	}
+	if err := w.pass(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot hold job folders") {
+		t.Fatalf("a pass on that volume: %v", err)
 	}
 }

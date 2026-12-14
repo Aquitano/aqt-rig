@@ -147,7 +147,7 @@ func (w *worker) reload() error {
 		w.cfg, w.raw, w.scanAt = cfg, raw, time.Time{}
 		w.sweep(cfg.jobs)
 	}
-	return nil
+	return w.cfg.checkJobFolders()
 }
 
 // sweep removes the job folders a previous run left in jobs, the first time this run uses it. The

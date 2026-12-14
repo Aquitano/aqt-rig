@@ -118,6 +118,32 @@ func jobFolders(volume, config string) string {
 	return filepath.Join(volume, ".argus-jobs", hex.EncodeToString(sum[:6]))
 }
 
+// checkJobFolders makes sure the worker can write a job folder before it offers a job. It creates
+// no volume, so a missing drive is an error rather than a folder on another filesystem.
+func (cfg settings) checkJobFolders() error {
+	check := func() error {
+		info, err := os.Stat(cfg.Volume)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errors.New("not a folder")
+		}
+		if err := os.MkdirAll(cfg.jobs, 0o700); err != nil {
+			return err
+		}
+		probe, err := os.CreateTemp(cfg.jobs, "probe-")
+		if err != nil {
+			return err
+		}
+		return errors.Join(probe.Close(), os.Remove(probe.Name()))
+	}
+	if err := check(); err != nil {
+		return fmt.Errorf("volume %s cannot hold job folders: %w", cfg.Volume, err)
+	}
+	return nil
+}
+
 func (cfg settings) validate() error {
 	if cfg.TokenFile == "" || cfg.Volume == "" || cfg.Slots < 1 || cfg.Slots > 64 || cfg.Reserve < 0 {
 		return errors.New("set tokenFile, 1 to 64 slots, a volume and a nonnegative reserveGiB")
