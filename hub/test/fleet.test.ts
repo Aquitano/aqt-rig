@@ -376,7 +376,41 @@ await test("a rejected report explains itself on its own worker until a report i
   assert.equal((await host("atlas"))?.history.length, 2);
 });
 
-const inventory = [{ agent: "Claude", instructions: commit, skills: [{ name: "review", hash: other }] }];
+await test("a report is limited to 512 KiB and its event keeps at most 300 characters of its message", async (t) => {
+  const { store, app, get } = hub(t);
+  const token = store.issue("worker", "atlas");
+  // Node streams a request body only in half-duplex mode, which the DOM's RequestInit type does not name.
+  const halfDuplex = { duplex: "half" };
+  const send = (body: string | ReadableStream, length?: number) =>
+    app.request("/api/worker/report", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "X-Aqt-Rig-Event": "sync",
+        "X-Aqt-Rig-Source": "scheduled",
+        ...(length !== undefined && { "Content-Length": String(length) }),
+      },
+      body,
+      ...halfDuplex,
+    });
+  const host = async () => Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json()).hosts[0];
+
+  const long = JSON.stringify({ ...uncollected(8, "0.6.1"), error: "x".repeat(400_000) });
+  assert.equal((await send(long, long.length)).status, 204);
+  const { summary } = (await host()).history[0];
+  assert.equal(summary.length, 300);
+  assert.ok(summary.startsWith("xxx") && summary.endsWith("…"));
+
+  const huge = JSON.stringify({ ...uncollected(8, "0.6.1"), error: "x".repeat(512 * 1024) });
+  const refused = await send(huge, huge.length);
+  assert.deepEqual([refused.status, await refused.json()], [413, { error: "A report is limited to 512 KiB" }]);
+  const chunked = new Blob([huge]).stream();
+  assert.equal((await send(chunked)).status, 413);
+  assert.equal((await host()).history.length, 1);
+  assert.equal((await host()).reportRejection, undefined);
+});
+
+const inventory = [{ agent: "Claude",instructions: commit, skills: [{ name: "review", hash: other }] }];
 
 await test("a worker's inventory stays until it sends another, and only its digest confirms it", (t) => {
   const { time, store } = hub(t);

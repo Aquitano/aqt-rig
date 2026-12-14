@@ -40,6 +40,7 @@ const outputPart = Schema.Struct({
 const event = Schema.decodeUnknownOption(events);
 const source = Schema.decodeUnknownOption(reportSource);
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
+const maxReport = 512 * 1024;
 const bearerToken = (c: Context) => c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
 
 type Decoder = Schema.ConstraintDecoder<unknown>;
@@ -120,6 +121,15 @@ export function createApp({
     return c.json({ error: "Hub request failed. Check the service log." }, 500);
   });
   app.get("/healthz", (c) => c.text("ok"));
+  app.use(
+    "/api/worker/report",
+    bodyLimit({
+      maxSize: maxReport,
+      onError: () => {
+        throw new TooLarge({ message: "A report is limited to 512 KiB" });
+      },
+    }),
+  );
   app.use("*", bodyLimit({ maxSize: 8 * 1024 * 1024 }));
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
