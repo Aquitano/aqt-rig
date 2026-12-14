@@ -32,6 +32,14 @@ aqt-rig init
 
 Inside the repo's folder, or any folder below it, every command reads that repo. Until `init` or `--repo` chooses it, aqt-rig runs none of its programs there, such as Varlock or a step check, and `apply`, `sync`, `timer on`, `tools`, `module add` and `upgrade` refuse it, so a `rig.yaml` in a folder you did not mean cannot take over. `--repo` or `AQT_RIG_REPO` names another. On a single machine the remote can wait: without one, the repo is local only, and sync commits own skills and applies without fetching or pushing. Every other machine clones it with `init`. `init` clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and registers an hourly timer.
 
+To let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts, paste this prompt, which `new` and `init` also print:
+
+```text
+Set up or migrate my config with aqt-rig. First read the aqt-rig skill
+(`aqt-rig skill print SKILL.md`) and run `aqt-rig module list`. Use the
+modules and m.* calls aqt-rig ships before you write shell steps.
+```
+
 <p align="center">
   <img src="docs/assets/commands.svg" alt="The main aqt-rig commands: new starts a config repo from the example, init clones the repo and sets the machine up, apply installs tools, writes generated files and links dotfiles and skills, sync pulls, pushes your skills and applies every hour, status shows what the machine is missing or stuck on, diff compares generated files with what the profile wants, upgrade updates mise and Homebrew tools within their pins, and validate lists every problem in the config with its line." width="100%">
 </p>
@@ -120,15 +128,7 @@ aqt-rig reads every value through [Varlock](https://varlock.dev). Secrets come f
 
 Install the embedded agent skill globally with `aqt-rig skill install --global`, or into your config repository with `aqt-rig skill install --local` (`aqt-rig new` does the local install by default). An agent can also read the skill without installing by running `aqt-rig skill print`.
 
-Paste this prompt into Claude Code, Codex, or another coding agent:
-
-```text
-Run `aqt-rig skill print` if the aqt-rig skill is not installed yet, then run
-`aqt-rig status --json`. If this machine is not set up yet, help me build a config
-repository and run `aqt-rig apply --dry-run` before changing anything.
-If a sync stopped, follow the skill to inspect the reason and resolve any
-conflict without rebasing or force-pushing.
-```
+To set up or migrate a config, give the agent the prompt at the top of this page. When a sync stopped, ask it to run `aqt-rig status --json` and follow the skill, which resolves a conflict without rebasing or force-pushing.
 
 ## Learn more
 

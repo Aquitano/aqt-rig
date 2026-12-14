@@ -97,6 +97,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			for i, line := range nextSteps(sys, g, dir) {
 				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
+			printAgentPrompt(p)
 			return nil
 		},
 	}
@@ -189,6 +190,17 @@ func nextSteps(sys *System, g *globals, dir string) []string {
 		lines = append(lines, "these commands are for PowerShell")
 	}
 	return append(lines, last)
+}
+
+// agentPrompt is the prompt for a coding agent that new and init print. README.md shows it too.
+const agentPrompt = "Set up or migrate my config with aqt-rig. First read the aqt-rig skill\n" +
+	"(`aqt-rig skill print SKILL.md`) and run `aqt-rig module list`. Use the\n" +
+	"modules and m.* calls aqt-rig ships before you write shell steps."
+
+// printAgentPrompt says where a coding agent learns aqt-rig, and what to paste into one.
+func printAgentPrompt(p printer) {
+	p.line(apply.Info, "agent", "aqt-rig skill print SKILL.md prints the skill that teaches a coding agent aqt-rig, and aqt-rig skill install installs it")
+	p.line(apply.Info, "", "to have an agent set up or migrate this config, paste:\n"+agentPrompt)
 }
 
 // askForm is askNew; tests replace it, since they never drive the form.

@@ -478,6 +478,13 @@ func TestInitWithoutATerminalMovesARealFileAsideAndLinks(t *testing.T) {
 	}
 }
 
+// agentLines end new and init: where a coding agent learns aqt-rig, and a prompt to paste into one.
+const agentLines = "agent    aqt-rig skill print SKILL.md prints the skill that teaches a coding agent aqt-rig, and aqt-rig skill install installs it\n" +
+	"         to have an agent set up or migrate this config, paste:\n" +
+	"         Set up or migrate my config with aqt-rig. First read the aqt-rig skill\n" +
+	"         (`aqt-rig skill print SKILL.md`) and run `aqt-rig module list`. Use the\n" +
+	"         modules and m.* calls aqt-rig ships before you write shell steps.\n"
+
 func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.home, "config")
@@ -501,7 +508,7 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 	if runtime.GOOS == "windows" {
 		next += "         these commands are for PowerShell\n"
 	}
-	next += "         the first commit is yours to make, and a remote is optional\n"
+	next += "         the first commit is yours to make, and a remote is optional\n" + agentLines
 	if !strings.HasSuffix(out, next) {
 		t.Errorf("new does not say what comes next:\n%s", out)
 	}
@@ -637,7 +644,7 @@ func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 
 	f.writeIn(dir, "modules/base.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "modules", "base.ts")))
 	out := f.expect(0, "--repo", dir, "init", "--no-timer")
-	if !strings.Contains(out, "this machine is set up") {
+	if !strings.Contains(out, "done     this machine is set up\n"+agentLines) {
 		t.Errorf("init:\n%s", out)
 	}
 	if _, err := os.Lstat(filepath.Join(f.home, ".editorconfig")); err != nil {
