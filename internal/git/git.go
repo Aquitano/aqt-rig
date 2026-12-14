@@ -478,6 +478,74 @@ func (r Repo) ChangedPaths(ctx context.Context, from, to string) ([]string, erro
 	return splitZ(out), nil
 }
 
+// Incoming is a commit that the checkout does not hold yet: its id, its parents, the first line
+// of its message, and whether a trusted key signed it.
+type Incoming struct {
+	Hash    string
+	Parents []string
+	Subject string
+	Signed  bool
+}
+
+// Incoming lists the commits reachable from to and not from from, each before its parents. A
+// commit is signed only when keygen verifies its SSH signature against the allowed signers file
+// signers alone. Both are given on the command line, which wins over every config file, so the
+// user's git config neither adds a key nor revokes one, and a signature git checks with gpg never
+// counts.
+func (r Repo) Incoming(ctx context.Context, from, to, signers, keygen string) ([]Incoming, error) {
+	out, err := r.run(ctx, "-c", "gpg.ssh.allowedSignersFile="+signers, "-c", "gpg.ssh.program="+keygen, "-c", "gpg.ssh.revocationFile=",
+		"rev-list", "--topo-order", "--no-commit-header", "--format=%H%x00%P%x00%G?%x00%s", "--end-of-options", to, "^"+from)
+	if err != nil {
+		return nil, err
+	}
+	var commits []Incoming
+	var good []string
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Split(strings.TrimSuffix(line, "\n"), "\x00")
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("git rev-list printed %q", line)
+		}
+		// G is a good signature by a key the allowed signers file names; U is a good one by another key.
+		commits = append(commits, Incoming{Hash: fields[0], Parents: strings.Fields(fields[1]), Subject: fields[3], Signed: fields[2] == "G"})
+		if fields[2] == "G" {
+			good = append(good, fields[0])
+		}
+	}
+	objects, err := r.ReadObjects(ctx, good)
+	if err != nil {
+		return nil, err
+	}
+	for i, c := range commits {
+		commits[i].Signed = c.Signed && sshSigned(objects[c.Hash])
+	}
+	return commits, nil
+}
+
+// sshSigned says whether a commit object's signature is an SSH signature.
+func sshSigned(commit []byte) bool {
+	headers, _, _ := bytes.Cut(commit, []byte("\n\n"))
+	for line := range strings.Lines(string(headers)) {
+		if name, value, _ := strings.Cut(line, " "); name == "gpgsig" || name == "gpgsig-sha256" {
+			return strings.HasPrefix(value, "-----BEGIN SSH SIGNATURE-----")
+		}
+	}
+	return false
+}
+
+// ChecksSSHSignatures says whether git can check SSH signatures, which it can from 2.34 on, and
+// what git version printed.
+func (r Repo) ChecksSSHSignatures(ctx context.Context) (bool, string, error) {
+	out, err := r.text(ctx, "version")
+	if err != nil {
+		return false, "", err
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(out, "git version %d.%d", &major, &minor); err != nil {
+		return false, out, nil //nolint:nilerr // A version git prints in another form is no version that is known to check them.
+	}
+	return major > 2 || major == 2 && minor >= 34, out, nil
+}
+
 // TreeChange is a path that differs between two commits: git's status letter, such as M, A, D or T
 // for a change of kind, and the mode the second commit gives it.
 type TreeChange struct {
@@ -536,6 +604,28 @@ func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) 
 		folder := path.Dir(e.Path)
 		if slices.Contains(dirs, path.Dir(folder)) {
 			folders = append(folders, folder)
+		}
+	}
+	return folders, nil
+}
+
+// Folders lists, as slash paths, the folders directly under dirs that hold a file at rev.
+func (r Repo) Folders(ctx context.Context, rev string, dirs []string) ([]string, error) {
+	if rev == "" || len(dirs) == 0 {
+		return nil, nil
+	}
+	entries, err := r.lsTree(ctx, rev, dirs, "-r", "--full-tree")
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	for _, e := range entries {
+		for _, dir := range dirs {
+			rest, inDir := strings.CutPrefix(e.Path, dir+"/")
+			name, _, nested := strings.Cut(rest, "/")
+			if folder := dir + "/" + name; inDir && nested && !slices.Contains(folders, folder) {
+				folders = append(folders, folder)
+			}
 		}
 	}
 	return folders, nil

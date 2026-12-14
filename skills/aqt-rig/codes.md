@@ -69,7 +69,7 @@ Findings come worst first. Start with the first one.
 | `operation-in-progress` | A merge, rebase, cherry-pick or revert is open in the checkout. | Finish it, or ask the owner before you abort it. Then run `aqt-rig sync`. |
 | `fetch-failed` | The fetch failed, so the state is `offline`. | Nothing. The next run tries again. |
 | `conflict` | The tested merge conflicts on `sync.reason.files`. | Resolve the conflict as `sync.md` says. |
-| `update-refused` | Git refused to update the checkout, such as for a local file in the way of an incoming one. `sync.reason.message` holds git's text. | Fix what git names. Ask the owner before you move or delete their file. |
+| `update-refused` | Git refused to update the checkout, such as for a local file in the way of an incoming one, and `sync.reason.message` holds git's text. Or `machine.yaml` names `signers`, and incoming config is not signed by a key that file trusts, or this machine cannot check signatures; the message names the commit and its files, or the cause. | Fix what git names. Ask the owner before you move or delete their file. For a signature, never sign, pull or merge the commits yourself, and never edit `signers`: report the commit to the owner, as Signed config in `sync.md` says. |
 | `rig-version` | The incoming `rig.yaml` pins a release this aqt-rig does not meet. | Follow the pinned release in `sync.md`. |
 | `push-failed` | The push failed. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
 | `unfinished` | The run was interrupted or cut off. | Run `aqt-rig sync` once more. If it stops the same way, report `reason.message` to the owner. |

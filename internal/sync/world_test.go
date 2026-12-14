@@ -66,6 +66,8 @@ type machine struct {
 	// buildFails makes an unattended run of rig.ts fail, as one that runs out of time.
 	buildFails bool
 	version    string
+	// signers is the allowed signers file machine.yaml names, and "" when it names none.
+	signers string
 }
 
 func (w *world) all() []*machine { return []*machine{w.pc, w.mac, w.devbox} }
@@ -310,7 +312,7 @@ func (m *machine) state() state.State {
 func (m *machine) applyEnv() apply.Env {
 	system, _ := config.CurrentOS()
 	return apply.Env{
-		Home: m.home, Repo: m.repo, OS: system, Profile: "main",
+		Home: m.home, Repo: m.repo, OS: system, Profile: "main", Machine: config.Machine{Signers: m.signers},
 		Getenv: func(name string) string {
 			return map[string]string{"USER": "tester", "PATH": os.Getenv("PATH"), "PATHEXT": os.Getenv("PATHEXT")}[name]
 		},

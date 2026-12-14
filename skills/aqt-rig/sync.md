@@ -5,13 +5,21 @@
 1. Stops as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has a detached HEAD, has a merge, rebase, cherry-pick or revert in progress, or has a remote the branch does not track.
 2. Commits each changed own skill, one commit per skill, once its files have not changed for the quiet period. An own skill is a folder directly under a `sync.commit` folder that holds a `SKILL.md`. It commits a repo file or folder that a link marks with `m.link(target, source, { sync: true })` the same way. Only a link takes `sync`.
 3. Fetches. When the remote cannot be reached, the run ends `offline` and the next one tries again.
-4. Fast-forwards, or builds a merge commit without touching the working tree. Two machines that changed the same files end as `conflict`, and nothing in the working tree changes.
+4. Fast-forwards, or builds a merge commit without touching the working tree. Two machines that changed the same files end as `conflict`, and nothing in the working tree changes. With `signers` in `machine.yaml`, config that no trusted key signed stops it first (see Signed config).
 5. Pushes when the difference to the remote touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.
 6. Applies when the checkout moved, or the last apply failed, held back or waited for values. An unattended apply writes no file and runs no step while an input such as `rig.ts` differs from HEAD: it links skills and waits until each input matches HEAD.
 
 A repo without a remote is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`. Until the first commit it commits nothing.
 
 Only the timer's sync runs `aqt-rig upgrade`, when the last upgrade is older than `upgrade.every`. An `aqt-rig sync` you run never upgrades; `aqt-rig sync --dry-run` says whether an upgrade is due.
+
+## Signed config
+
+When `signers` in `machine.yaml` names an SSH allowed signers file, sync takes in a change to a file outside skill folders, such as `rig.ts`, a module, `rig.yaml`, `.env.schema` or an extension, only in the tree of a commit a key in that file signed. Skill commits and sync's own merges pass unsigned, but a `SKILL.md` added unsigned to a folder that already holds files is config, like the rest of that folder. Otherwise sync stops as `blocked` with `sync.reason.code` `update-refused`, takes in nothing, applies nothing and pushes nothing. It also stops so when the file cannot be read, git is older than 2.34, or `ssh-keygen` is not on the tool path.
+
+1. Read `sync.reason.message`. It names the unsigned commit and the files it changes, or the cause.
+2. When it names a cause, tell the owner what to fix.
+3. When it names a commit, tell the owner. Only a person who reviewed the commit and holds a trusted key continues sync, by signing a commit that holds the config the update would give, merged with the machine's own commits if it has any. When the machine has none, an empty signed commit on top does it: `git commit --allow-empty -S`. Never sign, pull or merge it yourself: the check exists because anyone who can push could have made it.
 
 ## Files sync leaves alone
 

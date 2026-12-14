@@ -411,6 +411,9 @@ func (r *run) update() error {
 			return stop(state.SyncConflict, state.ReasonConflict, "this machine and the remote changed the same files", conflicts...)
 		}
 	}
+	if err := r.verify(head, upstream, tree); err != nil {
+		return err
+	}
 	if err := r.holdForPinAt(tree); err != nil {
 		return err
 	}
