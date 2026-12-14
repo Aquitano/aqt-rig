@@ -128,7 +128,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
       Math.min(1, info.active.length / info.slots),
     );
     sql("DELETE FROM readings WHERE id=? AND at<?").run(id, now - 61 * minute);
-    return { reserved: !!old?.reserved, cancel };
+    return { reserved: !!old?.reserved, cancel, queued: queue.waiting(id, info.offers) };
   }
 
   function hosts(): Array<Host> {

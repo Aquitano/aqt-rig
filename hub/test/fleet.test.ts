@@ -422,3 +422,20 @@ await test("an existing hub keeps each worker's inventory when it moves it out o
   store.heartbeat("atlas", beat(other));
   assert.deepEqual(store.hosts()[0].info, { ...failed, offers: beat(other).offers });
 });
+
+await test("a heartbeat says whether a claim could return a job for one of the worker's offers", (t) => {
+  const { store } = hub(t);
+  for (const id of ["atlas", "haven"]) {
+    store.issue("worker", id);
+  }
+  const queued = (id: string, projects: Array<string>) => store.heartbeat(id, beat(commit, projects)).queued;
+  assert.equal(queued("atlas", ["demo"]), false);
+  assert.equal(queued("haven", ["demo", "site"]), false);
+  const pinned = store.submit({ ...input(), pin: "haven" });
+  assert.equal(queued("atlas", ["demo"]), false, "the job is pinned to the other worker");
+  assert.equal(queued("haven", ["demo", "site"]), true);
+  store.cancel(pinned.id);
+  store.submit(input("site"));
+  assert.equal(queued("atlas", ["demo"]), false, "the worker does not offer the job");
+  assert.equal(queued("atlas", ["demo", "site"]), true);
+});

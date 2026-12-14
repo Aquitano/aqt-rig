@@ -28,6 +28,12 @@ type heartbeat struct {
 type reply struct {
 	Cancel   []string `json:"cancel"`
 	Reserved bool     `json:"reserved"`
+	Queued   *bool    `json:"queued"`
+}
+
+// A hub that leaves out queued expects a claim after every heartbeat.
+func (r reply) idle() bool {
+	return r.Reserved || r.Queued != nil && !*r.Queued
 }
 
 type offer struct {

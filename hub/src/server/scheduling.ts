@@ -36,6 +36,7 @@ type Runner = {
 type Offer = { runner: Runner; head: string; fetch?: boolean };
 type Row = Record<string, SQLOutputValue>;
 
+const queuedFor = "state='queued' AND (pin IS NULL OR pin=?)";
 const load = ({ used, slots }: Runner) => used / slots;
 const recipe = (project: SQLOutputValue, task: SQLOutputValue) => `${project}\0${task}`;
 const group = (row: Row) => `${recipe(row.project, row.task)}\0${row.pin ?? ""}`;
@@ -176,8 +177,7 @@ export function jobQueue(sql: Statements, clock: Clock) {
   // that worker is ahead of it, or if it is blocked the job goes where an unknown commit would, or nowhere.
   // Such a worker can only win its own commit, so SQLite leaves the rest of the queue out.
   function nextJob(worker: string) {
-    const queued = "state='queued' AND (pin IS NULL OR pin=?)";
-    const groups = sql(`SELECT DISTINCT project, task, pin FROM jobs WHERE ${queued}`).all(worker);
+    const groups = sql(`SELECT DISTINCT project, task, pin FROM jobs WHERE ${queuedFor}`).all(worker);
     const index = offersByRecipe(groups.length ? available() : []);
     const wins = new Map<string, (commit: string) => boolean>();
     const own = new Set<string>();
@@ -211,7 +211,7 @@ export function jobQueue(sql: Statements, clock: Clock) {
     }
     const queue = sql(
       `SELECT id, project, task, pin, [commit] FROM jobs
-      WHERE ${queued} AND (? OR [commit] IN (SELECT value FROM json_each(?))) ORDER BY created, rowid`,
+      WHERE ${queuedFor} AND (? OR [commit] IN (SELECT value FROM json_each(?))) ORDER BY created, rowid`,
     );
     for (const row of queue.iterate(worker, Number(anyCommit), JSON.stringify([...own]))) {
       if (wins.get(group(row))?.(String(row.commit))) {
@@ -251,6 +251,17 @@ export function jobQueue(sql: Statements, clock: Clock) {
         `UPDATE jobs SET state='running', worker=?, started=?, lease=?, claimKey=?
         WHERE id=? AND state='queued' AND patch IS NOT NULL RETURNING ${assigned}`,
       ).get(id, now, now + lease, requestId, next),
+    );
+  }
+
+  // A worker claims only when this is true, so an idle fleet does not send a claim with every heartbeat.
+  // It may be true when another worker wins the job; it is never false while a claim could succeed.
+  function waiting(worker: string, offers: Heartbeat["offers"]) {
+    return (
+      offers.length > 0 &&
+      sql(`SELECT DISTINCT project, task FROM jobs WHERE ${queuedFor}`)
+        .all(worker)
+        .some((row) => offers.some((o) => o.project === row.project && o.task === row.task))
     );
   }
 
@@ -298,5 +309,5 @@ export function jobQueue(sql: Statements, clock: Clock) {
     sql("DELETE FROM jobs WHERE finished IS NOT NULL AND finished<?").run(now - retention);
   }
 
-  return { expire, lose, runners, getJob, submit, claim, renew, cancel, output, finish };
+  return { expire, lose, runners, getJob, submit, claim, waiting, renew, cancel, output, finish };
 }

@@ -56,7 +56,11 @@ export const heartbeat = record({
   turnstashId: Schema.optional(uuid),
 });
 export type Heartbeat = typeof heartbeat.Type;
-export const workerReply = record({ cancel: list(uuid), reserved: Schema.Boolean });
+export const workerReply = record({
+  cancel: list(uuid),
+  reserved: Schema.Boolean,
+  queued: Schema.optional(Schema.Boolean),
+});
 
 export function held(info: Heartbeat) {
   if (info.sample.free < info.reserve) {

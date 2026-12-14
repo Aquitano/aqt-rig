@@ -455,3 +455,89 @@ func TestAJobCancelledWhileItsWorktreeIsPreparedLeavesNothingBehind(t *testing.T
 		t.Fatalf("worktrees after the cancelled job: %q %v", list, err)
 	}
 }
+
+// passes runs count passes of a worker against hub, each with a scan, and calls before(i) ahead of pass i.
+func passes(t *testing.T, hub http.HandlerFunc, settings string, count int, before func(int)) {
+	t.Helper()
+	home := t.TempDir()
+	server := httptest.NewServer(hub)
+	t.Cleanup(server.Close)
+	writeFile(t, filepath.Join(home, "token"), "machine")
+	w := worker{
+		file: filepath.Join(home, "worker.json"), home: home, active: map[string]activeJob{},
+		metrics: collector{run: func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no sensors") }},
+	}
+	writeFile(t, w.file, fmt.Sprintf(`{"url":%q,"tokenFile":"token"%s}`, server.URL, settings))
+	for i := range count {
+		before(i)
+		w.scanAt = time.Time{}
+		if err := w.pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAnUnchangedInventoryIsSentOnceAndAgainAfterAnError(t *testing.T) {
+	agent := t.TempDir()
+	skill := filepath.Join(agent, "skills", "review", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	settings := fmt.Sprintf(`,"agents":{"Claude":{"instructions":%q,"skills":%q}}`, filepath.Join(agent, "AGENTS.md"), filepath.Join(agent, "skills"))
+	passes(t, func(rw http.ResponseWriter, r *http.Request) {
+		var h heartbeat
+		if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
+			t.Error(err)
+		}
+		switch {
+		case h.InventoryError != "":
+			sent = append(sent, "error")
+		case h.Inventory != nil:
+			sent = append(sent, (*h.Inventory)[0].Skills[0].Hash[:7])
+		default:
+			sent = append(sent, "")
+		}
+		_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false}`)
+	}, settings, 6, func(i int) {
+		switch i {
+		case 0:
+			writeFile(t, skill, "first")
+		case 2:
+			writeFile(t, skill, "second")
+		case 4:
+			if err := os.Remove(skill); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(skill, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		case 5:
+			if err := os.Remove(skill); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, skill, "second")
+		}
+	})
+	if want := []string{"fe4f02a", "", "2147e41", "", "error", "2147e41"}; !slices.Equal(sent, want) {
+		t.Fatalf("inventories sent %q, want %q", sent, want)
+	}
+}
+
+func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
+	repo, _ := gitRepo(t, 0)
+	replies := []string{`,"queued":false`, `,"queued":true`, ``}
+	var requests []string
+	passes(t, func(rw http.ResponseWriter, r *http.Request) {
+		requests = append(requests, path.Base(r.URL.Path))
+		if path.Base(r.URL.Path) == "claim" {
+			_, _ = io.WriteString(rw, "null")
+			return
+		}
+		fmt.Fprintf(rw, `{"cancel":[],"reserved":false%s}`, replies[0])
+		replies = replies[1:]
+	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 3, func(int) {})
+	if want := []string{"heartbeat", "heartbeat", "claim", "heartbeat", "claim"}; !slices.Equal(requests, want) {
+		t.Fatalf("requests %q, want %q", requests, want)
+	}
+}

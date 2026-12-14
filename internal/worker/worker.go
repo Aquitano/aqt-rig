@@ -30,6 +30,8 @@ type worker struct {
 	raw         []byte
 	api         client
 	info        heartbeat
+	reported    *[]inventory
+	reportedAt  time.Time
 	metrics     collector
 	scanAt      time.Time
 	requestID   string
@@ -138,7 +140,7 @@ func (w *worker) reload() error {
 		changed = true
 	}
 	if changed {
-		w.cfg, w.raw, w.scanAt = cfg, raw, time.Time{}
+		w.cfg, w.raw, w.scanAt, w.reported = cfg, raw, time.Time{}, nil
 	}
 	return nil
 }
@@ -189,11 +191,12 @@ func (w *worker) pass(ctx context.Context) error {
 		// Renew existing leases with the last sample, but offer no new work.
 		update.Offers = []offer{}
 	}
+	w.skipKnownInventory(&update)
 	var reply reply
 	if err := w.api.post(ctx, "heartbeat", update, &reply, 0); err != nil {
 		return err
 	}
-	info.Inventory, info.InventoryError = nil, ""
+	w.delivered(update)
 	for _, job := range w.active {
 		job.watchdog.Reset(leaseLimit)
 	}
@@ -202,17 +205,34 @@ func (w *worker) pass(ctx context.Context) error {
 			job.cancel()
 		}
 	}
-	if issue != nil || len(w.active) >= w.cfg.Slots || (w.requestID == "" && (reply.Reserved || len(info.Offers) == 0)) {
+	if issue != nil || len(w.active) >= w.cfg.Slots || (w.requestID == "" && (reply.idle() || len(info.Offers) == 0)) {
 		return issue
 	}
-	return w.claim(ctx, reply.Reserved)
+	return w.claim(ctx, reply.idle())
 }
 
-func (w *worker) claim(ctx context.Context, reserved bool) error {
+// The hub keeps the inventory it last received. An unchanged one goes again only hourly, which repairs a hub
+// restored from a backup.
+func (w *worker) skipKnownInventory(update *heartbeat) {
+	if update.Inventory != nil && w.reported != nil && time.Since(w.reportedAt) < time.Hour &&
+		slices.EqualFunc(*update.Inventory, *w.reported, sameInventory) {
+		update.Inventory = nil
+	}
+}
+
+func (w *worker) delivered(update heartbeat) {
+	// After an error the next inventory is sent even if unchanged, because only an inventory clears it.
+	if update.Inventory != nil || update.InventoryError != "" {
+		w.reported, w.reportedAt = update.Inventory, time.Now()
+	}
+	w.info.Inventory, w.info.InventoryError = nil, ""
+}
+
+func (w *worker) claim(ctx context.Context, idle bool) error {
 	until := time.Now().Add(4 * time.Second)
 	for len(w.active) < w.cfg.Slots && time.Now().Before(until) {
 		started, err := w.start(ctx)
-		if err != nil || !started || reserved {
+		if err != nil || !started || idle {
 			return err
 		}
 	}

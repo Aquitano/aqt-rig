@@ -27,6 +27,11 @@ type skill struct {
 	Hash string `json:"hash"`
 }
 
+func sameInventory(a, b inventory) bool {
+	return a.Agent == b.Agent && slices.Equal(a.Skills, b.Skills) &&
+		(a.Instructions == b.Instructions || a.Instructions != nil && b.Instructions != nil && *a.Instructions == *b.Instructions)
+}
+
 func blob(ctx context.Context, path string, buf []byte) (*string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
