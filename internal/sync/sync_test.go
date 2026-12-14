@@ -215,6 +215,35 @@ func TestTheQuietPeriodCountsFromTheWorldsClock(t *testing.T) {
 	}
 }
 
+func TestARepoWithoutItsOwnGitFolderLeavesTheCheckoutAroundItAlone(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]func(dot string) error{
+		"missing": func(string) error { return nil },
+		"empty":   func(dot string) error { return os.Mkdir(dot, 0o755) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := setup(t)
+			pc := w.pc
+			outer, dot := filepath.Dir(pc.repo), filepath.Join(pc.repo, ".git")
+			if err := os.Rename(dot, filepath.Join(outer, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			if err := own(dot); err != nil {
+				t.Fatal(err)
+			}
+			pc.writeAged(ownA, "line1\nline2 own-a v2\nline3\n", 2*quiet)
+			head, remote := gitIn(t, outer, "rev-parse", "HEAD"), gitIn(t, w.remote, "rev-parse", "main")
+			result := pc.sync()
+			if result.State != state.SyncError || !strings.Contains(reason(result), "no .git of its own") {
+				t.Errorf("a repo inside another checkout: %s", reason(result))
+			}
+			if gitIn(t, outer, "rev-parse", "HEAD") != head || gitIn(t, w.remote, "rev-parse", "main") != remote {
+				t.Error("sync committed or pushed through the checkout around the repo")
+			}
+		})
+	}
+}
+
 func TestAnApplyThatCannotStartIsAnError(t *testing.T) {
 	m := setup(t)
 	m.pc.write("rig.yaml", "profiles: {main: {os: [not, an, os]}}\n")
