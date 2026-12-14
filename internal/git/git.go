@@ -349,6 +349,9 @@ const (
 
 // Checkout is what sync reads about a checkout before it touches it.
 type Checkout struct {
+	// Root is the top folder of the working tree git found, which is a checkout around the folder
+	// asked when that folder has no usable .git of its own.
+	Root string
 	// Operation is the merge, rebase, cherry-pick or revert in progress, or NoOperation.
 	Operation Operation
 	// Branch is the branch HEAD is on, or "" for a detached HEAD.
@@ -368,10 +371,10 @@ var markers = []struct {
 	{"REVERT_HEAD", Revert},
 }
 
-// Checkout reads the operation in progress, HEAD and the branch in two calls: one rev-parse, and
-// symbolic-ref, which names the branch before its first commit too.
+// Checkout reads the working tree's root, the operation in progress, HEAD and the branch in two
+// calls: one rev-parse, and symbolic-ref, which names the branch before its first commit too.
 func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
-	var queries [][]string
+	queries := [][]string{{"--show-toplevel"}}
 	for _, m := range markers {
 		queries = append(queries, []string{"--git-path", m.file})
 	}
@@ -383,9 +386,9 @@ func (r Repo) Checkout(ctx context.Context) (Checkout, error) {
 	if err != nil {
 		return Checkout{}, err
 	}
-	c := Checkout{Branch: branch, Head: head}
+	c := Checkout{Root: paths[0], Branch: branch, Head: head}
 	for i, m := range markers {
-		if _, err := os.Lstat(paths[i]); err == nil {
+		if _, err := os.Lstat(paths[i+1]); err == nil {
 			c.Operation = m.op
 			break
 		}

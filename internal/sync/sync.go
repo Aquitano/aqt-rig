@@ -187,15 +187,12 @@ func (r *run) steps() error {
 // ready is step 0: sync touches nothing unless the repo is a checkout of its own, on its
 // branch, with an upstream or without any remote, and no git command is half done.
 func (r *run) ready() error {
-	_, own, err := git.Own(r.repo.Dir)
-	switch {
-	case err != nil:
-		return fmt.Errorf("find the checkout of %s: %w", r.repo.Dir, err)
-	case !own:
-		return fmt.Errorf("%s has no .git of its own; sync works only on a checkout of the config repo", r.repo.Dir)
-	}
+	var err error
 	if r.checkout, err = r.repo.Checkout(r.ctx); err != nil {
 		return err
+	}
+	if !config.SameFolder(r.checkout.Root, r.repo.Dir) {
+		return fmt.Errorf("%s has no .git of its own: git found the checkout %s around it; sync works only on a checkout of the config repo", r.repo.Dir, r.checkout.Root)
 	}
 	if op := r.checkout.Operation; op != git.NoOperation {
 		return stop(state.SyncBlocked, state.ReasonInProgress, fmt.Sprintf("a %s is in progress; finish or abort it", op))
