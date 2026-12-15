@@ -183,14 +183,18 @@ func TestAnInvalidValueIsCheckedOnTheLineThatSetsIt(t *testing.T) {
 
 // A repo from before 0.8.0 kept what the machines of a profile share in .env.<profile>, which
 // Varlock read through the @currentEnv=$RIG_PROFILE header, and one machine's override in
-// .env.<profile>.local. aqt-rig supports neither, so each is a problem that says where its values go.
-// A profile named local has no such file, since .env.local is the machine's own.
+// .env.<profile>.local. aqt-rig supports neither, so each is a problem that says where its values go,
+// named as the disk spells it. Profiles named local and schema have no such file, since .env.local
+// and .env.schema are files of their own, and a folder is no values file.
 func TestAValuesFileOfAProfileIsAProblemThatSaysWhereItsValuesGo(t *testing.T) {
 	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".env.lin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for name, text := range map[string]string{
 		"rig.yaml":          "",
 		".env.schema":       "# @currentEnv=$RIG_PROFILE\n# ---\nRIG_PROFILE=\n",
-		".env.devbox":       "BASH_DEFAULT_TIMEOUT_MS=600000\n",
+		".env.DEVBOX":       "BASH_DEFAULT_TIMEOUT_MS=600000\n",
 		".env.devbox.local": "EDITOR_COMMAND=nvim\n",
 		".env.local":        "EDITOR_COMMAND=vi\n",
 		".env.example":      "EDITOR_COMMAND=\n",
@@ -200,9 +204,10 @@ func TestAValuesFileOfAProfileIsAProblemThatSaysWhereItsValuesGo(t *testing.T) {
 		}
 	}
 	linux := rigtest.Profile{OS: config.Linux, Use: []string{"base"}}
-	rigtest.Write(t, repo, rigtest.Config{Profiles: map[string]rigtest.Profile{"devbox": linux, "local": linux}, Modules: []rigtest.Module{{Dir: "base"}}})
+	profiles := map[string]rigtest.Profile{"devbox": linux, "local": linux, "schema": linux, "lin": linux}
+	rigtest.Write(t, repo, rigtest.Config{Profiles: profiles, Modules: []rigtest.Module{{Dir: "base"}}})
 	want := []validate.Problem{
-		{File: ".env.devbox", Message: "aqt-rig no longer supports .env.<profile> files; pass each value in it as an argument to a module that profile devbox calls in rig.ts, then delete the file"},
+		{File: ".env.DEVBOX", Message: "aqt-rig no longer supports .env.<profile> files; pass each value in it as an argument to a module that profile devbox calls in rig.ts, then delete the file"},
 		{File: ".env.devbox.local", Message: "aqt-rig no longer supports .env.<profile>.local files; move each value in it into .env.local, which rig.ts reads as env.NAME, or into an argument of a module that profile devbox calls in rig.ts, then delete the file"},
 		{File: ".env.schema", Line: 1, Message: "aqt-rig no longer gives Varlock RIG_PROFILE or supports .env.<profile> files; move their values into module arguments in rig.ts, delete this line and the RIG_PROFILE item, and write @optional for a value that @required=forEnv() asked only of one profile"},
 	}

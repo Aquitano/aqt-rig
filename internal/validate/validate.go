@@ -124,8 +124,9 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 }
 
 // profileValues finds what is left of the values per profile that aqt-rig no longer supports: the
-// @currentEnv=$RIG_PROFILE line of .env.schema, and the .env.<profile> and .env.<profile>.local of
-// each profile, named as the disk spells them, each with where its values go instead.
+// @currentEnv=$RIG_PROFILE line of the header of .env.schema, and each file that is the
+// .env.<profile> or .env.<profile>.local of a profile, named as the disk spells it, each with where
+// its values go instead.
 func profileValues(repo string, plans map[string]config.Plan) (config.Errors, error) {
 	var list config.Errors
 	line, err := values.ProfileHeader(repo)
@@ -142,7 +143,7 @@ func profileValues(repo string, plans map[string]config.Plan) (config.Errors, er
 	}
 	for _, entry := range entries {
 		file := entry.Name()
-		if strings.EqualFold(file, secrets.Schema) || strings.EqualFold(file, values.Local) {
+		if entry.IsDir() || strings.EqualFold(file, secrets.Schema) || strings.EqualFold(file, values.Local) {
 			continue
 		}
 		for profile := range plans {
