@@ -163,7 +163,7 @@ upgrade:
   managers: [mise, brew-formulae]                      # what the timer's sync upgrades; none without this key
 ```
 
-`sync.every` is at least a minute. Sync commits by itself the skills in each folder that an `m.skills` call of any profile takes skills from (see Skills), and the repo files a link marks with `sync: true`. It commits a skill or a marked file only once it has not changed for 10 minutes, the quiet period, and never commits a skill that `common/agents/upstream-skills.json`, the manifest of copied skills, lists. Without `upgrade.managers` the timer's sync upgrades nothing, so a repo opts in to scheduled upgrades by naming its package managers (see `aqt-rig upgrade`).
+`sync.every` is at least a minute. Sync commits by itself the skills in each folder that an `m.skills` call of any profile takes skills from (see Skills), and the repo files a link marks with `sync: true`. It commits a skill or a marked file only once it has not changed for 10 minutes, the quiet period, and never commits a skill that `common/agents/upstream-skills.json`, the manifest of copied skills, lists. Without `upgrade.managers`, or with `managers: []`, the timer's sync upgrades nothing, so a repo opts in to scheduled upgrades by naming its package managers (see `aqt-rig upgrade`).
 
 ### The pinned release
 
@@ -1076,7 +1076,7 @@ The binary embeds the folder `skills/aqt-rig`, so the skill matches the installe
 
 ## `aqt-rig upgrade`
 
-Upgrades the managers `upgrade.managers` names, in that order. When it names none, which is the default, it upgrades `mise` and then `brew-formulae`: the list says what the timer's sync upgrades, and someone who runs `upgrade` has asked for one. Nothing else: no casks, no winget, no apt.
+Upgrades the managers `upgrade.managers` names, in that order. When `rig.yaml` leaves the key out, which is the default, it upgrades `mise` and then `brew-formulae`: the key says what the timer's sync upgrades, and someone who runs `upgrade` has asked for one. `managers: []` upgrades nothing here either: the run says `upgrade.managers is empty; nothing to upgrade`, exits 0, saves no result and sends no report. Nothing else: no casks, no winget, no apt.
 
 | Manager | Installed versions | Outdated (`--dry-run`) | Upgrade |
 |---|---|---|---|

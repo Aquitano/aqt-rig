@@ -108,7 +108,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
 | `aqt-rig status` | Prints local state without fetching. |
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with what the profile wants. Git and npm file contents stay hidden by default. `--show-content` shows one named file unless aqt-rig marked it sensitive. |
-| `aqt-rig upgrade [--dry-run]` | Upgrades the mise tools and Homebrew formulae `upgrade.managers` names, or both when it names none, within the versions their files allow. |
+| `aqt-rig upgrade [--dry-run]` | Upgrades the mise tools and Homebrew formulae `upgrade.managers` names, or both when `rig.yaml` leaves the key out, within the versions their files allow. |
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
 | `aqt-rig validate` | Lists problems with their file and line, writes the editor types and checks the project with TypeScript. |
 | `aqt-rig env add <NAME> [--public]` | Declares one variable. It is sensitive unless you pass `--public`. Enter its value when `apply` asks at a terminal. |

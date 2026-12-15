@@ -522,9 +522,9 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
-			busy := false
+			skipped := false
 			defer func() {
-				if !dryRun && !busy {
+				if !dryRun && !skipped {
 					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
 				}
 			}()
@@ -536,8 +536,11 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			rig.Upgrade.Managers = rig.Upgrade.ByHand()
 			if len(rig.Upgrade.Managers) == 0 {
-				rig.Upgrade.Managers = config.Managers()
+				skipped = true
+				p.line(apply.Info, "upgrade", "upgrade.managers is empty; nothing to upgrade")
+				return nil
 			}
 			env, err := upgradeEnv(sys, rig, p.line)
 			if err != nil {
@@ -546,7 +549,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			result, err := upgrade.Run(cmd.Context(), env, dryRun)
 			switch {
 			case errors.Is(err, upgrade.ErrBusy):
-				busy = true
+				skipped = true
 				p.line(apply.Info, "upgrade", "another upgrade is running; this one stops")
 				return nil
 			case err != nil:

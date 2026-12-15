@@ -417,6 +417,21 @@ func TestUpgradeFromTheCommandLineShowsInStatus(t *testing.T) {
 	}
 }
 
+// managers: [] is how a repo upgrades nothing, also when someone runs upgrade.
+func TestUpgradeWithAnEmptyListOfManagersUpgradesNothing(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.write(f.repo, "rig.yaml", "upgrade: {managers: []}\n")
+	out := f.expect(0, "--repo", f.repo, "upgrade")
+	if !strings.Contains(out, "upgrade  upgrade.managers is empty; nothing to upgrade\n") || len(f.machine.ran) > 0 {
+		t.Errorf("upgrade ran %v:\n%s", f.machine.ran, out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "upgrade   never ran here\n") {
+		t.Errorf("status after upgrade:\n%s", out)
+	}
+}
+
 func TestVersionSaysWhatTheBuildKnows(t *testing.T) {
 	t.Parallel()
 	checkout := &debug.BuildInfo{Main: debug.Module{Version: "v0.0.0-20261201162256-7742a1e06e77+dirty"}, Settings: []debug.BuildSetting{

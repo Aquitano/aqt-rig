@@ -27,8 +27,18 @@ type SyncSettings struct {
 
 type UpgradeSettings struct {
 	Every Period
-	// Managers are what the timer's sync upgrades; none unless rig.yaml names them.
+	// Managers are what the timer's sync upgrades. Nil is a rig.yaml without the key, and empty is
+	// `managers: []`, which ByHand tells apart.
 	Managers []Manager
+}
+
+// ByHand are the managers `aqt-rig upgrade` run by hand upgrades: those rig.yaml names, or every
+// one when it leaves the key out.
+func (u UpgradeSettings) ByHand() []Manager {
+	if u.Managers == nil {
+		return Managers()
+	}
+	return u.Managers
 }
 
 // Period is how long an upgrade stays current before the timer's sync runs the next one.
@@ -205,7 +215,7 @@ func readUpgrade(p problems, node *yaml.Node, upgrade *UpgradeSettings) {
 		return
 	}
 	known := []string{string(Mise), string(BrewFormulae)}
-	upgrade.Managers = nil
+	upgrade.Managers = []Manager{}
 	for _, item := range p.in("managers").items(m["managers"]) {
 		manager := Manager(item.text)
 		if manager != Mise && manager != BrewFormulae {
