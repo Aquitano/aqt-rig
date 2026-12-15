@@ -198,7 +198,7 @@ func SkillNames(dir string) []string {
 
 // checkSkills reports what only the whole config shows: a skills folder of a profile that the
 // profile also links, that lies in a folder it links, or that touches aqt-rig's own folders, as the
-// profile's OS compares targets.
+// profile's OS compares targets; and a source that is no folder of the repo, on which apply fails.
 func checkSkills(files tree, profiles Profiles, plans map[string]Plan, list *Errors) {
 	for _, name := range slices.Sorted(maps.Keys(plans)) {
 		for _, agent := range profiles.Named[name].Skills {
@@ -207,26 +207,39 @@ func checkSkills(files tree, profiles Profiles, plans map[string]Plan, list *Err
 			}
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
+		for _, agent := range profiles.Named[name].Skills {
+			if problem := sourceFolderProblem(files, agent.From); problem != "" {
+				at(files.repo, list, agent.At, "skills: from: %s", problem)
+			}
+		}
+	}
 }
 
-// checkSkillNames reports a source that is no folder of the repo, such as a misspelt one, a file,
-// or an empty folder git does not keep, and a key of requires, and a name of only or exclude that
-// is no pattern, that is no skill in the source of its call. A sync that commits a deleted skill
-// makes such a name stale on every machine, so it is a problem for validate and the pre-push hook
-// only, and no apply stops on it.
+// sourceFolderProblem says why from, a source inside the repo, is no folder of skills: it is a file,
+// or it does not exist, as a misspelt one or an empty folder git does not keep.
+func sourceFolderProblem(files tree, from string) string {
+	if from == "" || sourceProblem(files.repo, from) != "" {
+		return ""
+	}
+	switch source := filepath.Join(files.repo, filepath.FromSlash(from)); {
+	case files.isFile(source):
+		return from + " is a file, not a folder of skills"
+	case !files.isDir(source):
+		return files.missing(files.repo, from)
+	}
+	return ""
+}
+
+// checkSkillNames reports a key of requires, and a name of only or exclude that is no pattern,
+// that is no skill in the source of its call. A sync that commits a deleted skill makes such a
+// name stale on every machine, so it is a problem for validate and the pre-push hook only, and
+// no apply stops on it.
 func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 	known := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
 		for _, agent := range profiles.Named[name].Skills {
-			if agent.From == "" || sourceProblem(files.repo, agent.From) != "" {
-				continue
-			}
-			switch source := filepath.Join(files.repo, filepath.FromSlash(agent.From)); {
-			case files.isFile(source):
-				at(files.repo, list, agent.At, "skills: from: %s is a file, not a folder of skills", agent.From)
-				continue
-			case !files.isDir(source):
-				at(files.repo, list, agent.At, "skills: from: %s", files.missing(files.repo, agent.From))
+			if agent.From == "" || sourceProblem(files.repo, agent.From) != "" || !files.isDir(filepath.Join(files.repo, filepath.FromSlash(agent.From))) {
 				continue
 			}
 			skills, ok := known[agent.From]

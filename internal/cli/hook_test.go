@@ -404,6 +404,30 @@ func TestSyncPushesTheDeletionOfASkillAnExcludeStillNames(t *testing.T) {
 	}
 }
 
+// A push that deletes the last skill of a from folder leaves the folder out of every clone, whose
+// apply would then fail on it, so the hook refuses it; a .gitkeep keeps the folder.
+func TestThePrePushHookRefusesAPushThatDeletesAFolderOfSkills(t *testing.T) {
+	t.Parallel()
+	w := newPushWorld(t)
+	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.conf");`, `m.skills("~/.claude/skills", "shared/skills");`))
+	w.f.write(w.pc, "shared/skills/review/SKILL.md", "# review\n")
+	w.commit(w.pc, "feat: shared skills")
+	w.apply(w.pc)
+	if !w.push(w.pc) {
+		t.Fatalf("push of the skills: %s", w.lastPush)
+	}
+	w.f.git(w.pc, "rm", "-q", "-r", "shared/skills/review")
+	w.commit(w.pc, "chore(skills): drop review")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "skills: from: shared/skills does not exist") {
+		t.Errorf("a push that deletes the folder of skills:\n%s", w.lastPush)
+	}
+	w.f.write(w.pc, "shared/skills/.gitkeep", "")
+	w.commit(w.pc, "chore(skills): keep the folder")
+	if !w.push(w.pc) {
+		t.Errorf("a push that keeps the folder with .gitkeep:\n%s", w.lastPush)
+	}
+}
+
 func TestAPushGoesAheadWhenAqtRigIsNotOnPath(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
