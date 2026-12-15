@@ -891,3 +891,41 @@ func TestARunCutOffAfterTheFirstWriteMakesNoSecondCopy(t *testing.T) {
 		t.Errorf("error %v, copy %q, first copy %q (%v)", got.Err, got.Copy, copied, err)
 	}
 }
+
+// A first write that fails removes the copy it made, also the read-only copy of a read-only file.
+func TestAFailedFirstWriteRemovesItsCopy(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	m.edit("~/.claude/settings.json", `{"app": 1}`)
+	if err := os.Chmod(home, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(home, 0o600) })
+	generated.FailWrites(t, errors.New("disk full"))
+	got := generated.Apply(m.env(), m.files()[:1])[0]
+	if got.Err == nil || got.Copy != "" || links.Exists(home+".pre-aqt-rig") {
+		t.Errorf("error %v, copy %q, a copy left: %v", got.Err, got.Copy, links.Exists(home+".pre-aqt-rig"))
+	}
+}
+
+// A real file that becomes a link before the first write is not the file the run decided: nothing
+// is copied or written in this run.
+func TestAFileThatBecomesALinkBeforeTheFirstWriteGetsNoCopy(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	m.edit("~/.claude/settings.json", `{"app": 1}`)
+	inRepo := filepath.Join(m.repo, "settings.json")
+	writeLive(t, inRepo, `{"app": 1}`)
+	generated.BeforeWrite(t, func() {
+		if _, isLink := links.Target(home); !isLink {
+			if err := os.Remove(home); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, inRepo, home)
+		}
+	})
+	got := generated.Apply(m.env(), m.files()[:1])[0]
+	if _, isLink := links.Target(home); !isLink || got.Written || got.Copy != "" || links.Exists(home+".pre-aqt-rig") {
+		t.Errorf("still a link %v, written %v, copy %q, a copy made: %v", isLink, got.Written, got.Copy, links.Exists(home+".pre-aqt-rig"))
+	}
+}

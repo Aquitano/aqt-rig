@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -67,7 +68,8 @@ func (t *target) put(content []byte) error {
 	if err := links.Reach(t.path, t.env.Home, t.env.Repo); err != nil {
 		return fmt.Errorf("%s: %w", t.path, err)
 	}
-	if found := links.Inspect(t.path, t.env.Repo, t.env.Recorded); inTheWay(found) {
+	found := links.Inspect(t.path, t.env.Repo, t.env.Recorded)
+	if inTheWay(found) {
 		if !approved(t.env, t.path, found) {
 			return &inTheWayError{found}
 		}
@@ -80,6 +82,9 @@ func (t *target) put(content []byte) error {
 		}
 	}
 	if t.copies {
+		if found.Kind != links.RealFile {
+			return engine.ErrChanged
+		}
 		copied, err := keepCopy(t.path)
 		if err != nil {
 			return fmt.Errorf("copy %s before the first write: %w", t.path, err)
@@ -97,14 +102,27 @@ func (t *target) put(content []byte) error {
 	return nil
 }
 
-// keepCopy copies the file at path as it is, with its mode, to the free .pre-aqt-rig path beside
-// it, never over anything there, and returns that path.
+// keepCopy copies the real file at path as it is, with its mode, to the free .pre-aqt-rig path
+// beside it, never over anything there, and returns that path. A file that is no longer the one
+// it looked at is engine.ErrChanged.
 func keepCopy(path string) (string, error) {
-	info, err := os.Stat(path)
+	seen, err := os.Lstat(path)
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(path)
+	original, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = original.Close() }()
+	info, err := original.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !seen.Mode().IsRegular() || !os.SameFile(seen, info) {
+		return "", engine.ErrChanged
+	}
+	data, err := io.ReadAll(original)
 	if err != nil {
 		return "", err
 	}
