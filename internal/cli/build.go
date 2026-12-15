@@ -39,8 +39,15 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Re
 		return m, err
 	}
 	prepareClone(ctx, p, repo)
-	if _, buildErr := runRig(ctx, sys, repo, true); buildErr != nil {
-		return machine{}, buildErr
+	if _, rigErr := config.LoadRig(repo); rigErr != nil {
+		return m, err
+	}
+	_, helperErr := runtimeFor(sys).RefreshHelper(ctx, repo)
+	switch {
+	case ctx.Err() != nil:
+		return machine{}, fmt.Errorf("interrupted: %w", ctx.Err())
+	case err == nil && helperErr != nil:
+		return machine{}, helperErr
 	}
 	return m, err
 }

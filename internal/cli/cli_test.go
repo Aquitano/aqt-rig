@@ -209,6 +209,17 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 	}
 }
 
+// A real apply runs rig.ts once, so what rig.ts prints shows once.
+func TestApplyRunsRigTSOnce(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.writeIn(f.repo, "rig.ts", "console.error(\"rig.ts ran\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
+	f.expect(0, "--repo", f.repo, "apply")
+	if n := strings.Count(f.err.String(), "rig.ts ran"); n != 1 {
+		t.Errorf("rig.ts printed %d times:\n%s", n, f.err.String())
+	}
+}
+
 // needVarlock skips a test without a varlock that runs outside this repo, whose mise.toml pins
 // one, except in CI, where it must be there. It runs varlock with the settings aqt-rig gives it.
 func needVarlock(t *testing.T) {
