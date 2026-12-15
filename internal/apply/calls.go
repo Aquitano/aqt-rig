@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -31,6 +32,7 @@ type verdict struct {
 // change, and each link, file and step is made at its place. Skill links follow.
 func (r *run) calls() error {
 	r.recorded = r.linksInHome(r.before.Links)
+	r.skillRecords = r.linksInHome(skills.Records(r.before))
 	r.installed = slices.Clone(r.before.Installed)
 	if err := r.readValues(); err != nil {
 		return err

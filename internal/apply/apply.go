@@ -200,7 +200,6 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if r.before.Apply != nil {
 		r.undoWaiting = r.before.Apply.UndoWaiting
 	}
-	r.skillRecords = r.linksInHome(skills.Records(r.before))
 	err = r.run()
 	if opts.DryRun || errors.Is(err, ErrUnknownFile) {
 		return r.report, err
@@ -340,7 +339,7 @@ func (r *run) saveSkillRecords(st *state.State) {
 // skillsOnly makes the skill links the last apply recorded and nothing else, removes none, and
 // leaves every record alone.
 func (r *run) skillsOnly() error {
-	plan := skills.Held(r.skillRecords, r.env.Home, r.env.Repo)
+	plan := skills.Held(skills.Records(r.before), r.env.Home, r.env.Repo)
 	r.reportSkills(plan, r.executeLinks(r.planLinks(links.Input{Want: plan.Wants(r.env.Home), Skills: true}), false))
 	return nil
 }
