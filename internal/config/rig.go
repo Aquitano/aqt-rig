@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -96,7 +95,7 @@ var movedToEntry = map[string]string{
 	"profiles": "belongs in " + EntryFile + " now: write it in rig({ profiles })",
 	"default":  "belongs in " + EntryFile + " now: write it in rig({ default })",
 	"modules":  "belongs in " + EntryFile + " now: call each module from a profile in rig({ profiles })",
-	"skills":   "belongs in " + EntryFile + " now",
+	"skills":   "belongs in " + EntryFile + " now: pass skills: { from } to agents(), or call m.skills(dir, from, options)",
 }
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
@@ -141,9 +140,6 @@ func rigFrom(node *yaml.Node, p problems) Rig {
 	if node != nil && node.Kind == yaml.MappingNode {
 		for _, e := range p.pairs(node) {
 			if where, moved := movedToEntry[e.key]; moved {
-				if e.key == "skills" {
-					where += movedSkills(e.value)
-				}
 				p.in(e.key).add(e.keyNode, "%s", where)
 			}
 		}
@@ -158,15 +154,6 @@ func rigFrom(node *yaml.Node, p problems) Rig {
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)
 	return rig
-}
-
-// movedSkills says how rig.ts names the folder of skills an earlier rig.yaml named in skills.source.
-func movedSkills(node *yaml.Node) string {
-	from := "common/agents/skills"
-	if source := lookupOrNil(node, "source"); source != nil && source.Kind == yaml.ScalarNode && source.Value != "" {
-		from = source.Value
-	}
-	return fmt.Sprintf(": pass skills: { from: %q } to agents(), or call m.skills(dir, %[1]q, options)", from)
 }
 
 // readPin keeps a value this release cannot read as the pin, beside its problem, since a newer

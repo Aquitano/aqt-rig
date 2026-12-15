@@ -70,7 +70,7 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		"profiles: {lin: {os: linux}}\n":   "profiles: belongs in rig.ts now: write it in rig({ profiles })",
 		"default: {linux: lin}\n":          "default: belongs in rig.ts now: write it in rig({ default })",
 		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: call each module from a profile in rig({ profiles })",
-		"skills: {source: shared}\n":       `skills: belongs in rig.ts now: pass skills: { from: "shared" } to agents(), or call m.skills(dir, "shared", options)`,
+		"skills: {source: shared}\n":       "skills: belongs in rig.ts now: pass skills: { from } to agents(), or call m.skills(dir, from, options)",
 		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
 		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",
 		"sync: {}\n---\nprofiles: {}\n":    "a second YAML document, which rig.yaml does not take",

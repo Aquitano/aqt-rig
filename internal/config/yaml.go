@@ -255,10 +255,3 @@ func (p problems) texts(node *yaml.Node) []string {
 	}
 	return texts
 }
-
-func lookupOrNil(node *yaml.Node, key string) *yaml.Node {
-	if absent(node) {
-		return nil
-	}
-	return lookup(node, key)
-}
