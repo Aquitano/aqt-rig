@@ -156,6 +156,27 @@ func insideHome(home, dir string) bool {
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
+// Hold splits the records into those the plan decides and those that stay as they are: those in
+// the folder of an agent whose folder is a link, until it is a folder again, and those in a folder
+// that leads out of the home folder through a link, which it names.
+func (p Plan) Hold(records []state.Link, home string) (decided, held []state.Link, out []string) {
+	for _, record := range records {
+		dir := filepath.Dir(record.Path)
+		switch {
+		case !insideHome(home, dir):
+			if !slices.Contains(out, dir) {
+				out = append(out, dir)
+			}
+		case slices.ContainsFunc(p.Agents, func(a Agent) bool { return a.Blocked && links.SamePath(a.Dir, dir) }):
+		default:
+			decided = append(decided, record)
+			continue
+		}
+		held = append(held, record)
+	}
+	return decided, held, out
+}
+
 // Held is the plan of a run that holds back: the skill links the last apply recorded, each
 // in its folder and from its recorded source while that is a skill folder in repo, which such a
 // run makes again and never removes. A folder that leads out of the home folder gets none.

@@ -16,17 +16,15 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// blockedSkillRecords splits the skill records into those the plan decides and those in the
-// folder of an agent whose folder is a link, which stay as they are until it is a folder again.
-func (r *run) blockedSkillRecords(plan skills.Plan) (decided, blocked []state.Link) {
-	for _, record := range r.skillRecords {
-		if slices.ContainsFunc(plan.Agents, func(a skills.Agent) bool { return a.Blocked && links.SamePath(a.Dir, filepath.Dir(record.Path)) }) {
-			blocked = append(blocked, record)
-		} else {
-			decided = append(decided, record)
-		}
+// heldSkillRecords are the skill records the plan decides, and those that stay as they are (see
+// skills.Plan.Hold). A folder that leads out of the home folder fails the run.
+func (r *run) heldSkillRecords(plan skills.Plan) (decided, held []state.Link) {
+	decided, held, out := plan.Hold(r.skillRecords, r.env.Home)
+	for _, dir := range out {
+		r.print(Fail, "skills", links.Display(dir, r.env.Home)+" holds skill links aqt-rig made and leads out of the home folder through a link, so they stay")
+		r.fail("skills")
 	}
-	return decided, blocked
+	return decided, held
 }
 
 // claimSkillLinks saves the record of each skill link that replaces a real file or folder before

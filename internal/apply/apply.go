@@ -309,7 +309,7 @@ func (r *run) skillLinks() error {
 	if plan == nil {
 		return nil
 	}
-	recorded, blocked := r.blockedSkillRecords(*plan)
+	recorded, held := r.heldSkillRecords(*plan)
 	var asked, others []links.Entry
 	for _, e := range r.planLinks(links.Input{Want: plan.Wants(r.env.Home), Recorded: recorded, Skills: true}) {
 		if found, ok := r.skillsAsked[e.Path]; ok && found.Found == e.Found && r.replaceLinks[e.Path] {
@@ -321,7 +321,7 @@ func (r *run) skillLinks() error {
 	asked = r.claimSkillLinks(asked)
 	results := slices.Concat(r.executeLinks(asked, true), r.executeLinks(others, false))
 	if !r.opts.DryRun {
-		r.skillRecords, r.skillsPlanned = append(records(results, recorded), blocked...), true
+		r.skillRecords, r.skillsPlanned = append(records(results, recorded), held...), true
 	}
 	r.reportSkills(*plan, results)
 	return nil

@@ -331,32 +331,48 @@ func TestAgentFoldersNestedButForCaseMeetWhereCaseIsIgnored(t *testing.T) {
 	}
 }
 
-// A recorded link the plan no longer wants is not removed through a folder that became a link since,
-// as an agent folder or a folder no agent has any more: what lies behind it is elsewhere.
+// A recorded link the plan no longer wants is not removed through a folder that became a link since:
+// what lies behind it is elsewhere. An agent's folder that is a link refuses the removal, and a
+// folder that leads out of the home folder holds its records back.
 func TestARecordedLinkBehindAFolderThatBecameALinkStays(t *testing.T) {
 	f := setup(t)
-	elsewhere := t.TempDir()
-	if err := os.Symlink(filepath.Join(f.source, "alpha"), filepath.Join(elsewhere, "alpha")); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
+	elsewhere, outside := t.TempDir(), t.TempDir()
+	mkdir(t, filepath.Join(outside, "skills"))
+	for _, path := range []string{filepath.Join(elsewhere, "alpha"), filepath.Join(outside, "skills", "alpha")} {
+		if err := os.Symlink(filepath.Join(f.source, "alpha"), path); err != nil {
+			t.Skipf("this machine cannot make links: %v", err)
+		}
 	}
 	mkdir(t, filepath.Join(f.home, ".old"))
-	retired := filepath.Join(f.home, ".old", "skills")
-	if err := os.Symlink(elsewhere, retired); err != nil {
-		t.Fatal(err)
+	retired, gone := filepath.Join(f.home, ".old", "skills"), filepath.Join(f.home, ".gone")
+	for path, target := range map[string]string{retired: elsewhere, gone: outside} {
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.records = []state.Link{{Path: filepath.Join(retired, "alpha"), Source: filepath.Join(f.source, "alpha")}}
+	plan := f.plan(t)
+	decided, held, out := plan.Hold([]state.Link{
+		{Path: filepath.Join(retired, "alpha"), Source: filepath.Join(f.source, "alpha")},
+		{Path: filepath.Join(gone, "skills", "alpha"), Source: filepath.Join(f.source, "alpha")},
+	}, f.home)
+	if len(held) != 1 || len(out) != 1 || !links.SamePath(out[0], filepath.Join(gone, "skills")) {
+		t.Errorf("held %v and named %v, want the record behind ~/.gone", held, out)
+	}
+	f.records = decided
 	var failed []links.Result
-	for _, r := range links.Execute(f.links(f.plan(t)), false) {
+	for _, r := range links.Execute(f.links(plan), false) {
 		if r.Failed() {
 			failed = append(failed, r)
 		}
 	}
 	var onTheWay *links.LinkOnTheWayError
 	if len(failed) != 1 || !errors.As(failed[0].Err, &onTheWay) {
-		t.Errorf("failed %v, want the recorded link behind the folder link", failed)
+		t.Errorf("failed %v, want the recorded link behind the agent folder that is a link", failed)
 	}
-	if _, err := os.Lstat(filepath.Join(elsewhere, "alpha")); err != nil {
-		t.Errorf("a link behind a folder that became a link was removed: %v", err)
+	for _, path := range []string{filepath.Join(elsewhere, "alpha"), filepath.Join(outside, "skills", "alpha")} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("a link behind a folder that became a link was removed: %v", err)
+		}
 	}
 }
 
