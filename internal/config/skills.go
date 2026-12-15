@@ -92,8 +92,8 @@ func LoadSkills(repo, profile string) (Skills, error) {
 }
 
 // readSkills reads the m.skills calls of a profile from its node in the plan, and reports what
-// stops its skills from being linked: a call without a source or with one outside the repo, two
-// calls with different sources, and folders that overlap.
+// stops its skills from being linked: a call without a source, one whose source is the repo root
+// or outside the repo, two calls with different sources, and folders that overlap.
 func readSkills(files tree, node *yaml.Node) ([]SkillAgent, Errors) {
 	var list Errors
 	if node == nil || node.Kind != yaml.SequenceNode {
@@ -121,8 +121,8 @@ func readSkills(files tree, node *yaml.Node) ([]SkillAgent, Errors) {
 			cp.add(call, "names no folder of the repo to take the skills from")
 		} else {
 			agent.From = path.Clean(from)
-			if !isSource(files.repo, agent.From) {
-				file.in("skills").in("from").add(fields["from"], "%s is outside the repo", agent.From)
+			if problem := sourceProblem(files.repo, agent.From); problem != "" {
+				file.in("skills").in("from").add(fields["from"], "%s %s", agent.From, problem)
 			}
 		}
 		options := cp.mapping(fields["options"], "only", "exclude", "requires")
@@ -140,9 +140,16 @@ func readSkills(files tree, node *yaml.Node) ([]SkillAgent, Errors) {
 	return agents, list
 }
 
-// isSource says whether the skills can come from the folder from of the repo: it is inside the repo.
-func isSource(repo, from string) bool {
-	return filepath.IsLocal(filepath.FromSlash(from)) && inRepo(repo, from)
+// sourceProblem says why the skills cannot come from the folder from of the repo: it is the repo
+// root, whose skill folders no path of the repo is written under, or it is outside the repo.
+func sourceProblem(repo, from string) string {
+	switch {
+	case from == ".":
+		return "must be a folder inside the repo, not the repo root"
+	case !filepath.IsLocal(filepath.FromSlash(from)) || !inRepo(repo, from):
+		return "is outside the repo"
+	}
+	return ""
 }
 
 // oneSource reports a call that takes its skills from another folder than first, the first call
@@ -202,15 +209,24 @@ func checkSkills(files tree, profiles Profiles, plans map[string]Plan, list *Err
 	}
 }
 
-// checkSkillNames reports a key of requires, and a name of only or exclude that is no pattern,
-// that is no skill in the source of its call. A sync that commits a deleted skill makes such a
-// name stale on every machine, so it is a problem for validate and the pre-push hook only, and
-// no apply stops on it.
+// checkSkillNames reports a source that is no folder of the repo, such as a misspelt one, a file,
+// or an empty folder git does not keep, and a key of requires, and a name of only or exclude that
+// is no pattern, that is no skill in the source of its call. A sync that commits a deleted skill
+// makes such a name stale on every machine, so it is a problem for validate and the pre-push hook
+// only, and no apply stops on it.
 func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 	known := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
 		for _, agent := range profiles.Named[name].Skills {
-			if agent.From == "" || !isSource(files.repo, agent.From) {
+			if agent.From == "" || sourceProblem(files.repo, agent.From) != "" {
+				continue
+			}
+			switch source := filepath.Join(files.repo, filepath.FromSlash(agent.From)); {
+			case files.isFile(source):
+				at(files.repo, list, agent.At, "skills: from: %s is a file, not a folder of skills", agent.From)
+				continue
+			case !files.isDir(source):
+				at(files.repo, list, agent.At, "skills: from: %s", files.missing(files.repo, agent.From))
 				continue
 			}
 			skills, ok := known[agent.From]

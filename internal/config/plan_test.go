@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -214,6 +215,8 @@ export default rig({ profiles: { lin: profile("linux", (m) => {
 // name another.
 func TestTheSkillsCallsOfAProfileTakeOneSource(t *testing.T) {
 	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	write(t, root, "mac/skills/xcode/SKILL.md", "# xcode\n")
 	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
 export default rig({ profiles: {
   lin: profile("linux", (m) => {
@@ -255,6 +258,7 @@ func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	write(t, root, "base/agents/skills/review/SKILL.md", "# review\n")
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
 	rigtest.Write(t, root, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"lin"}}, "mac": {OS: config.Mac, Use: []string{"mac"}}},
 		Modules: []rigtest.Module{
@@ -278,11 +282,39 @@ func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 	}
 }
 
-func TestASourceOutsideTheRepoStopsTheSkills(t *testing.T) {
+// No path of the repo is written under the repo root as a folder of skills, so sync would find no
+// skill there.
+func TestASourceOutsideTheRepoOrAtItsRootStopsTheSkills(t *testing.T) {
 	root := repo(t)
-	withSkills(t, root, rigtest.Skills{From: "../skills", Agents: map[string]rigtest.Agent{"claude": {}}})
-	if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), "from: ../skills is outside the repo") {
-		t.Errorf("LoadSkills = %v", err)
+	for from, problem := range map[string]string{"../skills": "from: ../skills is outside the repo", "./": "from: . must be a folder inside the repo, not the repo root"} {
+		withSkills(t, root, rigtest.Skills{From: from, Agents: map[string]rigtest.Agent{"claude": {}}})
+		if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("%s: LoadSkills = %v", from, err)
+		}
+	}
+}
+
+// A source that is no folder fails apply, so the check reports it, and sync stops on one that is a
+// file as on a config that is not valid. A new folder skill install --local fills in is no problem
+// for loading.
+func TestASourceThatIsNoFolderIsAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	for _, c := range []struct{ from, problem string }{
+		{"common/agents/skils", "skills: from: common/agents/skils does not exist; did you mean common/agents/skills?"},
+		{"common/agents/skills/review/SKILL.md", "skills: from: common/agents/skills/review/SKILL.md is a file, not a folder of skills"},
+	} {
+		withSkills(t, root, rigtest.Skills{From: c.from, Agents: map[string]rigtest.Agent{"claude": {}}})
+		if _, err := config.LoadSkills(root, "lin"); err != nil {
+			t.Errorf("%s: LoadSkills = %v", c.from, err)
+		}
+		if got := problemsOf(root); !slices.ContainsFunc(got, func(p string) bool { return strings.HasSuffix(p, c.problem) }) {
+			t.Errorf("%s: problems:\n%s\nwant one that ends with %s", c.from, strings.Join(got, "\n"), c.problem)
+		}
+	}
+	var problem *config.Error
+	if _, err := config.NewScope(root); !errors.As(err, &problem) {
+		t.Errorf("NewScope with a file as the source = %v, want a problem of the config", err)
 	}
 }
 

@@ -55,7 +55,7 @@ func (p Profiles) skillSources(repo string) []string {
 	var sources []string
 	for _, name := range slices.Sorted(maps.Keys(p.Named)) {
 		for _, agent := range p.Named[name].Skills {
-			if agent.From != "" && isSource(repo, agent.From) && !slices.Contains(sources, agent.From) {
+			if agent.From != "" && sourceProblem(repo, agent.From) == "" && !slices.Contains(sources, agent.From) {
 				sources = append(sources, agent.From)
 			}
 		}

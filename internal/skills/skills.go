@@ -89,7 +89,7 @@ func MakePlan(home, repo string, settings config.Skills, found func(command stri
 	source := links.Canonical(filepath.Join(repo, filepath.FromSlash(settings.Source)))
 	names, err := Names(source)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, fmt.Errorf("skills: from: %s is no folder of the repo: %w", settings.Source, err)
 	}
 	if err := sameRealFolder(home, settings.Agents); err != nil {
 		return Plan{}, err

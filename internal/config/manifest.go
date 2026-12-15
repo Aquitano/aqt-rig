@@ -58,10 +58,17 @@ func NewScope(repo string) (Scope, error) {
 }
 
 func (s Scope) addWorkingTreeSkills(repo, dir string) error {
-	entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(dir)))
-	if errors.Is(err, fs.ErrNotExist) {
+	folder := filepath.Join(repo, filepath.FromSlash(dir))
+	info, err := os.Stat(folder)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return &Error{Path: dir, Message: "is a file, where an m.skills call names a folder of skills; aqt-rig validate names the call"}
 	}
+	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return err
 	}
