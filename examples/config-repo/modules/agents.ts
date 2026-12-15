@@ -3,7 +3,7 @@ import { agents } from "../lib/agents/index.ts";
 
 // The coding agents this repo sets up. Each reads common/agents/AGENTS.md as its own instructions and
 // gets a link per skill in common/agents/skills; an agent's skills: { only, exclude } narrows them. A
-// skill that needs a command is linked once it is on the tool path: skills: { requires: { "pdf-tools": "pdftotext" } }.
+// skill that needs a command is linked once it is on the tool path: skills: { from, requires: { "pdf-tools": "pdftotext" } }.
 export function codingAgents(m: Machine) {
-  agents(m, { instructions: "common/agents/AGENTS.md", for: { claude: {}, codex: {} } });
+  agents(m, { instructions: "common/agents/AGENTS.md", for: { claude: {}, codex: {} }, skills: { from: "common/agents/skills" } });
 }

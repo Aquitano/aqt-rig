@@ -7,6 +7,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// ScaffoldSkills is the folder new installs the agent skill into.
+const ScaffoldSkills = scaffoldSkills
+
 // AnswerProfileWith makes init's profile list answer with name, and records the names it
 // offered, until restore is called.
 func AnswerProfileWith(name string, offered *[]string) (restore func()) {

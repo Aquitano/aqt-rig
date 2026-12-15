@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	rigskill "github.com/Aquitano/aqt-rig/skills"
 )
 
@@ -38,9 +39,12 @@ func TestSkillInstallGlobalInstallsUpdatesAndSkipsForeign(t *testing.T) {
 	}
 }
 
-func TestSkillInstallLocalUsesSkillsSource(t *testing.T) {
+// The folder is the from of the profile this machine would apply, here the default for its OS.
+func TestSkillInstallLocalUsesTheSourceOfTheProfile(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "sync:\n  commit: [shared/skills]\nskills:\n  source: shared/skills\n")
+	f.write(f.repo, "rig.yaml", "sync:\n  commit: [shared/skills]\n")
+	f.config.Skills = &rigtest.Skills{From: "shared/skills", Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, f.repo, f.config)
 
 	out := f.expect(0, "--repo", f.repo, "skill", "install", "--local")
 	if !strings.Contains(out, "shared/skills/aqt-rig: installed (1.2.3)") || !exists(f.repo, "shared/skills/aqt-rig/SKILL.md") {
@@ -48,11 +52,16 @@ func TestSkillInstallLocalUsesSkillsSource(t *testing.T) {
 	}
 }
 
-func TestSkillInstallLocalRefusesASourceSyncDoesNotCommit(t *testing.T) {
+func TestSkillInstallLocalRefusesASourceSyncDoesNotCommitOrNoSource(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "skills:\n  source: shared/skills\n")
 	f.expect(1, "--repo", f.repo, "skill", "install", "--local")
-	if !strings.Contains(f.err.String(), "not one of the sync.commit folders") || exists(f.repo, "shared") {
+	if !strings.Contains(f.err.String(), "profile main links no shared skills, so it names no folder for them") {
+		t.Errorf("without m.skills, stderr:\n%s", f.err.String())
+	}
+	f.config.Skills = &rigtest.Skills{From: "shared/skills", Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, f.repo, f.config)
+	f.expect(1, "--repo", f.repo, "skill", "install", "--local")
+	if !strings.Contains(f.err.String(), "from: shared/skills is not one of the sync.commit folders") || exists(f.repo, "shared") {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }
@@ -70,6 +79,8 @@ func TestSkillInstallPromptAndFlags(t *testing.T) {
 		t.Errorf("both flags error:\n%s", f.err.String())
 	}
 	// At a terminal without a flag, ask which scope to use.
+	f.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, f.repo, f.config)
 	t.Cleanup(cli.AnswerSkillScopeWith("local"))
 	f.terminal = true
 	out := f.expect(0, "--repo", f.repo, "skill", "install")
@@ -80,6 +91,8 @@ func TestSkillInstallPromptAndFlags(t *testing.T) {
 
 func TestSkillInstallJSONEnvelope(t *testing.T) {
 	f := setup(t)
+	f.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, f.repo, f.config)
 	doc := document(t, f.expect(0, "--repo", f.repo, "skill", "install", "--local", "--json"))
 	if doc["command"] != "skill install" || doc["exit_code"] != 0.0 {
 		t.Fatalf("envelope: %v", doc)

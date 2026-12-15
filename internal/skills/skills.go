@@ -214,11 +214,13 @@ func insideHome(home, dir string) bool {
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
-// Layout is where the plan links skills from and into.
 // Layout is where the plan links skills from and into. An agent whose folder is blocked gets no
-// link, so it is not part of it.
+// link, so it is not part of it. A plan without agents has no source.
 func (p Plan) Layout(repo string) state.SkillLayout {
-	layout := state.SkillLayout{Source: links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source))), Selected: map[string][]string{}}
+	layout := state.SkillLayout{Selected: map[string][]string{}}
+	if p.Source != "" {
+		layout.Source = links.Canonical(filepath.Join(repo, filepath.FromSlash(p.Source)))
+	}
 	for _, agent := range p.Agents {
 		if agent.Blocked {
 			continue
@@ -233,35 +235,27 @@ func (p Plan) Layout(repo string) state.SkillLayout {
 	return layout
 }
 
-// Retire removes the skill links an earlier layout made that this plan no longer wants: in a
-// folder that is no agent's any more, every link shaped like aqt-rig's into the old or the new
-// source, and in an agent's folder, those into an old source. Nothing else in such a folder is
-// touched. Without an earlier layout nothing is removed. It returns the links it removed and what
-// failed.
+// Retire removes the skill links an earlier layout made that this plan no longer wants: those
+// shaped like aqt-rig's into the recorded source, in a folder that is no agent's any more, and in
+// an agent's folder once the plan takes the skills from another source. Nothing else in such a
+// folder is touched. Without an earlier layout, or one that recorded no source, nothing is
+// removed. It returns the links it removed and what failed.
 func Retire(before *state.SkillLayout, plan Plan, home, repo string) (removed []string, errs []error) {
-	if before == nil {
+	if before == nil || before.Source == "" {
 		return nil, nil
 	}
-	now := plan.Layout(repo)
 	// An older version may have recorded the source spelled through a junction.
-	oldSource := links.Canonical(before.Source)
-	var sources []string
-	if !links.SamePath(oldSource, now.Source) {
-		sources = append(sources, oldSource)
-	}
+	source := links.Canonical(before.Source)
+	moved := !links.SamePath(source, plan.Layout(repo).Source)
 	for _, dir := range before.Dirs {
-		from := sources
-		if !slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
-			from = []string{oldSource, now.Source}
-		}
-		if len(from) == 0 {
+		if !moved && slices.ContainsFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) }) {
 			continue
 		}
 		if !safeToClean(home, dir) {
 			errs = append(errs, fmt.Errorf("skills: %s held aqt-rig's skill links and is not cleaned: it or the folder above it is a link, or it leads out of the home folder", dir))
 			continue
 		}
-		gone, failed := removeShaped(dir, from)
+		gone, failed := removeShaped(dir, source)
 		removed, errs = append(removed, gone...), append(errs, failed...)
 	}
 	return removed, errs
@@ -276,11 +270,8 @@ func safeToClean(home, dir string) bool {
 }
 
 // removeShaped removes the links in dir that are named after the skill folder they point to in
-// one of sources.
-func removeShaped(dir string, sources []string) (removed []string, errs []error) {
-	if len(sources) == 0 {
-		return nil, nil
-	}
+// source.
+func removeShaped(dir, source string) (removed []string, errs []error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, nil
@@ -291,7 +282,7 @@ func removeShaped(dir string, sources []string) (removed []string, errs []error)
 		if !isLink || filepath.Base(target) != entry.Name() {
 			continue
 		}
-		if slices.ContainsFunc(sources, func(s string) bool { return links.SamePath(filepath.Dir(target), s) }) {
+		if links.SamePath(filepath.Dir(target), source) {
 			if err := os.Remove(path); err != nil {
 				errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
 			} else {

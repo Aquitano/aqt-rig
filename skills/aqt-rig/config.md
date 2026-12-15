@@ -7,16 +7,16 @@
 - `m.link(target, source)` links a file or folder of the repo into the home folder.
 - `m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes. `m.ini`, `m.gitconfig` and `m.text` write a whole file. See `files.md`.
 - `m.step(name, { env, check, run, undo })` runs `run` when `check` fails. See `files.md`.
-- `m.skills(dir, { only, exclude, requires })` links the shared skills into an agent's folder, usually through `agents()` (see `agents.md`).
+- `m.skills(dir, from, { only, exclude, requires })` links the skills in `from`, a folder of the repo, into an agent's folder, usually through `agents()` (see `agents.md`).
 - `m.clean(...folders)` removes dead links into the repo from those folders.
 - `m.when(env.NAME.is(value), () => { ... })` makes calls only when a value holds.
 - `m.match(m.arch, { amd64: x64Tools, arm64: armTools })` calls a module per case under `m.when`. TypeScript checks every option of a public string enum. Use `.or(fallback)` first for an optional value. Keep step names and link targets unique across cases.
 
 Import the core helpers and types from `"aqt-rig"`. Import modules from the files in the repo, including copies in `lib/`. Calls run in the order the code makes them. Targets start with `~/`. Link sources and the paths of `script()` and `unchanged()` are slash paths from the repository root. A file's content reads every name `.env.schema` declares as `env.NAME`, inside `` fmt`...` `` for text, and facts of the machine such as `m.user` and `m.home`. See `values.md` for where a value may go.
 
-`only` and `exclude` of `m.skills` take skill names or glob patterns. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`, so `only` and `exclude` on `opencode` cannot hide a skill `claude` or `codex` gets.
+`only` and `exclude` of `m.skills` take skill names of `from` or glob patterns. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`, so `only` and `exclude` on `opencode` cannot hide a skill `claude` or `codex` gets.
 
-`rig.yaml` holds only `rig`, `hooks`, `sync`, `upgrade` and `skills.source`. `validate` names any other key there and where it goes in `rig.ts`.
+`rig.yaml` holds only `rig`, `hooks`, `sync` and `upgrade`. `validate` names any other key there and where it goes in `rig.ts`. A `skills` key there moves into `rig.ts` as `skills: { from }` of `agents()`.
 
 ## What replaces a hand-rolled setup
 
@@ -24,7 +24,7 @@ Import the core helpers and types from `"aqt-rig"`. Import modules from the file
 
 | Hand-rolled | What aqt-rig ships |
 |---|---|
-| A link per coding agent for its instructions, its skills and its settings | `agents()` from `lib/agents/` (see `agents.md`). An agent without a shipped adapter gets an entry with its own `instructionsFile` and `skillsDir`, and `settingsFile` when it gets `settings` |
+| A link per coding agent for its instructions, its skills and its settings | `agents()` from `lib/agents/` with `skills: { from }`, the folder of the shared skills (see `agents.md`). An agent without a shipped adapter gets an entry with its own `instructionsFile` and `skillsDir`, and `settingsFile` when it gets `settings` |
 | A template or a copy of a JSON or TOML file an app also writes | `m.json(target, data)` or `m.toml(target, data)`, which set only those keys |
 | One copy of a file per OS or kind of machine, such as one mise `config.toml` per machine | One target, such as `~/.config/mise/config.toml`, with an `m.toml()` or `m.json()` call in each module that adds keys. Calls on one target are parts of one file |
 | A git config template, or `git config --global` in a step | `m.gitconfig("~/.gitconfig", { ... })` with hand-written settings in a linked file it includes (see `files.md`); `gitIdentities()` from `aqt-rig module add git` for an identity per folder |

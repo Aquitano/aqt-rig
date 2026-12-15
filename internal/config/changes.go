@@ -325,7 +325,7 @@ func (p Profile) describe(name string) (ProfilePlan, error) {
 		}
 		calls = append(calls, PlannedCall{
 			ID: "skills:" + s.Dir, Kind: PlannedSkills, At: s.At, Target: s.Dir,
-			Call: what + ": " + string(options), what: what, args: string(options),
+			Call: what + " from " + planPath(s.From) + ": " + string(options), what: what, args: s.From + " " + string(options),
 		})
 	}
 	return ProfilePlan{Profile: name, OS: p.OS, Calls: calls}, nil

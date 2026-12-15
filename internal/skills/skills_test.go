@@ -23,10 +23,11 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{home: t.TempDir(), repo: links.Canonical(t.TempDir())}
-	f.source = filepath.Join(f.repo, filepath.FromSlash(config.DefaultSkillSource))
-	f.profiles = config.Skills{Source: config.DefaultSkillSource, Agents: []config.SkillAgent{
-		{Dir: "~/.agents/skills", Exclude: []string{"synced"}, Requires: map[string]string{}},
-		{Dir: "~/.claude/skills", Exclude: []string{"synced"}, Requires: map[string]string{}},
+	const source = "common/agents/skills"
+	f.source = filepath.Join(f.repo, filepath.FromSlash(source))
+	f.profiles = config.Skills{Source: source, Agents: []config.SkillAgent{
+		{Dir: "~/.agents/skills", From: source, Exclude: []string{"synced"}, Requires: map[string]string{}},
+		{Dir: "~/.claude/skills", From: source, Exclude: []string{"synced"}, Requires: map[string]string{}},
 	}}
 	for _, name := range []string{"alpha", "beta"} {
 		f.skill(t, name)
@@ -436,5 +437,32 @@ func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
 	layout := f.plan(t).Layout(f.repo)
 	if slices.ContainsFunc(layout.Dirs, func(d string) bool { return links.SamePath(d, blocked) }) {
 		t.Errorf("layout %v holds the blocked agent's folder", layout.Dirs)
+	}
+}
+
+// Retiring follows the recorded source only: a folder no agent keeps loses aqt-rig's links into it,
+// and keeps a link shaped like them into the source the profile names now, which aqt-rig did not make.
+func TestARetiredFolderKeepsALinkIntoTheNewSource(t *testing.T) {
+	f := setup(t)
+	before := f.apply(t).Layout(f.repo)
+	other := filepath.Join(f.repo, "other", "skills")
+	mkdir(t, filepath.Join(other, "gamma"))
+	if err := os.WriteFile(filepath.Join(other, "gamma", "SKILL.md"), []byte("# gamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	own := f.link("claude", "gamma")
+	if err := os.Symlink(filepath.Join(other, "gamma"), own); err != nil {
+		t.Skipf("this machine cannot make links: %v", err)
+	}
+	f.profiles = config.Skills{Source: "other/skills", Agents: []config.SkillAgent{{Dir: "~/.agents/skills", From: "other/skills", Requires: map[string]string{}}}}
+	removed, errs := skills.Retire(&before, f.plan(t), f.home, f.repo)
+	if len(errs) > 0 || len(removed) != 4 {
+		t.Errorf("Retire removed %v, %v", removed, errs)
+	}
+	if !linksTo(own, filepath.Join(other, "gamma")) {
+		t.Error("a retired folder lost a link into the new source")
+	}
+	if layout := (skills.Plan{}).Layout(f.repo); layout.Source != "" {
+		t.Errorf("the layout of a profile without skills records the source %s", layout.Source)
 	}
 }

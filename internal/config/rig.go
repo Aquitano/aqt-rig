@@ -20,11 +20,6 @@ type Rig struct {
 	Hooks   HookSettings
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
-	// SkillSource is skills.source: the folder whose folders with a SKILL.md are the shared
-	// skills. It is in rig.yaml, so the types rig.ts imports can name them.
-	SkillSource string
-
-	skillSourceLine int
 }
 
 // HookSettings are the git hooks aqt-rig keeps in the clone.
@@ -78,7 +73,6 @@ const (
 // DefaultRig is what a repo without rig.yaml gets.
 func DefaultRig() Rig {
 	return Rig{
-		SkillSource: DefaultSkillSource,
 		Sync: SyncSettings{
 			Branch:   "main",
 			Every:    time.Hour,
@@ -93,7 +87,7 @@ func DefaultRig() Rig {
 const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold.
-var rigKeys = []string{"rig", "hooks", "sync", "upgrade", "skills"}
+var rigKeys = []string{"rig", "hooks", "sync", "upgrade"}
 
 // movedToEntry are keys an earlier rig.yaml held, and where each belongs now.
 var movedToEntry = map[string]string{
@@ -101,6 +95,7 @@ var movedToEntry = map[string]string{
 	"profiles": "belongs in " + EntryFile + " now: write it in rig({ profiles })",
 	"default":  "belongs in " + EntryFile + " now: write it in rig({ default })",
 	"modules":  "belongs in " + EntryFile + " now: call each module from a profile in rig({ profiles })",
+	"skills":   "belongs in " + EntryFile + " now: pass skills: { from } to agents(), or call m.skills(dir, from, options)",
 }
 
 // LoadRig reads the settings in rig.yaml at the repo root, filling in the default for each
@@ -150,15 +145,6 @@ func rigFrom(node *yaml.Node, p problems) Rig {
 		}
 	}
 	top := p.mapping(node, slices.Concat(rigKeys, slices.Collect(maps.Keys(movedToEntry)))...)
-	for _, e := range p.in("skills").pairs(top["skills"]) {
-		if e.key != "source" {
-			p.in("skills").in(e.key).add(e.keyNode, "belongs in %s now: call m.skills(dir, { only, exclude, requires }) in each profile that links them; rig.yaml holds only skills.source", EntryFile)
-		}
-	}
-	if source, ok := p.in("skills").in("source").text(lookupOrNil(top["skills"], "source")); ok {
-		rig.SkillSource = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(filepath.FromSlash(source))), "/")
-		rig.skillSourceLine = lookup(top["skills"], "source").Line
-	}
 	if node := p.in("hooks").mapping(top["hooks"], "pre-push")["pre-push"]; node != nil {
 		if err := node.Decode(&rig.Hooks.PrePush); err != nil {
 			p.in("hooks").in("pre-push").add(node, "%s is neither true nor false", node.Value)

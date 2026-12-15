@@ -183,6 +183,12 @@ func TestThePrePushHookRefuses(t *testing.T) {
 				"mods/a.ts:4: link ~/a.conf: mods/a.cnf does not exist; did you mean mods/a.conf?\n" +
 				"mods/a.ts:5: file ~/a.conf: is also a link at mods/a.ts:4; make it a link or a file\n"}
 		}},
+		{"a misspelt skill name in a module the build reads", func(w *pushWorld) []string {
+			w.f.write(w.pc, "common/agents/skills/review/SKILL.md", "# review\n")
+			w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.conf");`, `m.skills("~/.claude/skills", "common/agents/skills", { exclude: ["reviwe"] });`))
+			w.commit(w.pc, "feat: skills with a typo")
+			return []string{"mods/a.ts:5: skills: exclude: reviwe is not a skill in common/agents/skills; did you mean review?"}
+		}},
 		{"a deleted source, which changes no file the build reads but breaks the config", func(w *pushWorld) []string {
 			w.f.git(w.pc, "rm", "-q", "mods/a.conf")
 			w.f.git(w.pc, "commit", "-qm", "chore: drop a.conf")
@@ -358,6 +364,38 @@ func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 	out := w.f.expect(1, "--repo", w.mac, "sync")
 	if !strings.Contains(out, "installed") || !strings.Contains(out, "pushed 1 commit of own skills") || !strings.Contains(out, "does not build") {
 		t.Errorf("sync's push of own skills over a rig.ts that does not build:\n%s", out)
+	}
+}
+
+// Sync's push of a skill it deleted goes out through the hook while an exclude still names the
+// skill, which validate reports.
+func TestSyncPushesTheDeletionOfASkillAnExcludeStillNames(t *testing.T) {
+	w := newPushWorld(t)
+	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.conf");`, `m.skills("~/.claude/skills", "common/agents/skills", { exclude: ["review"] });`))
+	w.f.write(w.pc, "common/agents/skills/review/SKILL.md", "# review\n")
+	w.f.write(w.pc, "common/agents/skills/pdf/SKILL.md", "# pdf\n")
+	w.commit(w.pc, "feat: skills")
+	w.apply(w.pc)
+	if !w.push(w.pc) {
+		t.Fatalf("push: %s", w.lastPush)
+	}
+	w.f.git(w.mac, "pull", "-q", "--ff-only")
+	if err := os.RemoveAll(filepath.Join(w.mac, "common", "agents", "skills", "review")); err != nil {
+		t.Fatal(err)
+	}
+	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
+	t.Setenv("PATH", w.path)
+	t.Setenv(asBinary, "1")
+	w.f.run("--repo", w.mac, "sync")
+	if out := w.f.out.String(); !strings.Contains(out, "installed") || !strings.Contains(out, "pushed 1 commit of own skills") {
+		t.Errorf("sync's push of a deleted skill:\n%s%s", out, w.f.err.String())
+	}
+	w.f.git(w.pc, "fetch", "-q")
+	if listed := w.f.git(w.pc, "ls-tree", "-r", "--name-only", "origin/main", "common/agents/skills"); strings.Contains(listed, "review") || !strings.Contains(listed, "pdf") {
+		t.Errorf("the remote holds these skills after the sync:\n%s", listed)
+	}
+	if code := w.f.run("--repo", w.mac, "validate"); code != 1 || !strings.Contains(w.f.out.String(), "skills: exclude: review is not a skill in common/agents/skills") {
+		t.Errorf("validate after the deletion: exit %d\n%s", code, w.f.out.String())
 	}
 }
 

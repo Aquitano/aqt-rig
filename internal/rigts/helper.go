@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
@@ -91,7 +94,7 @@ func insideRepo(repo, dir string) error {
 var served = helper + statusType + planTypes
 
 // Helper is the text of .rig/aqt-rig.ts for the repo: the helper, and the types written from the
-// repo: those of its values, RepoPath from its files, SkillName from its skills.
+// repo: those of its values, RepoPath from its files, SkillFolders from its folders of skills.
 func Helper(ctx context.Context, repo string, types ValueTypes) (string, error) {
 	files, err := repoFiles(ctx, repo)
 	if err != nil {
@@ -101,7 +104,7 @@ func Helper(ctx context.Context, repo string, types ValueTypes) (string, error) 
 	tail.WriteString("\n// ---- Written for this repo: from .env.schema, the repo's files and the skills. ----\n")
 	tail.WriteString(types.declarations())
 	tail.WriteString("\n/** The files and folders of the repo. */\nexport type RepoPath = " + sourceUnion(files) + ";\n")
-	tail.WriteString("\n/** The skills in skills.source of rig.yaml. */\nexport type SkillName = " + skillUnion(repo) + ";\n")
+	tail.WriteString("\n/** The folders of the repo that hold skills, each with the names of its skills. */\nexport type SkillFolders = " + skillFolders(repo, files) + ";\n")
 	return helperHeader + served + tail.String(), nil
 }
 
@@ -184,18 +187,37 @@ func (v ValueTypes) declarations() string {
 	return "\n/** The repo has no .env.schema, so it declares no value. */\ntype Env = {};\n"
 }
 
-// skillUnion is the union of the skill names found where a skills source may be, or string when
-// there is none.
-func skillUnion(repo string) string {
-	source := config.DefaultSkillSource
-	if rig, err := config.LoadRig(repo); err == nil {
-		source = rig.SkillSource
+// skillFolders maps each folder of the repo with a skill directly in it, and each sync.commit
+// folder of rig.yaml, which m.skills may name before it holds a skill, to the union of the names
+// of its skills, never for none. It maps any folder to any name when there is no such folder. A
+// folder in a dot folder is found only as a sync.commit folder, and no folder repoFiles skips is.
+func skillFolders(repo string, files []string) string {
+	folders := map[string]bool{}
+	for _, file := range files {
+		folder := path.Dir(path.Dir(file))
+		dotted := slices.ContainsFunc(strings.Split(folder, "/"), func(name string) bool { return strings.HasPrefix(name, ".") })
+		if path.Base(file) == config.SkillFile && folder != "." && !dotted && utf8.ValidString(folder) {
+			folders[folder] = true
+		}
 	}
-	names := config.SkillNames(filepath.Join(repo, filepath.FromSlash(source)))
-	if len(names) == 0 {
-		return "string"
+	rig, err := config.LoadRig(repo)
+	if err != nil {
+		rig = config.DefaultRig()
 	}
-	return stringUnion(names)
+	for _, commit := range rig.Sync.Commit {
+		if folder := path.Clean(strings.Trim(commit, "/")); filepath.IsLocal(filepath.FromSlash(folder)) && utf8.ValidString(folder) {
+			folders[folder] = true
+		}
+	}
+	var entries strings.Builder
+	for _, folder := range slices.Sorted(maps.Keys(folders)) {
+		key, _ := json.Marshal(folder)
+		fmt.Fprintf(&entries, "  readonly %s: %s;\n", key, stringUnion(config.SkillNames(filepath.Join(repo, filepath.FromSlash(folder)))))
+	}
+	if entries.Len() == 0 {
+		return "{ readonly [folder: string]: string }"
+	}
+	return "{\n" + entries.String() + "}"
 }
 
 func stringUnion(names []string) string {

@@ -69,11 +69,11 @@ func skillInstallCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runSkillInstall(sys, g, scope)
+			return runSkillInstall(cmd.Context(), sys, g, scope)
 		},
 	}
 	cmd.Flags().BoolVar(&global, "global", false, "install into each agent's user skills folder (~/.claude/skills and ~/.agents/skills)")
-	cmd.Flags().BoolVar(&local, "local", false, "install into the config repository's shared skills folder (skills.source in rig.yaml)")
+	cmd.Flags().BoolVar(&local, "local", false, "install into the config repository's folder of shared skills, the from of the machine's profile in rig.ts")
 	return cmd
 }
 
@@ -145,7 +145,7 @@ func askSkillScopeForm(ctx context.Context, sys *System) (skillScope, error) {
 	return chosen, err
 }
 
-func runSkillInstall(sys *System, g *globals, scope skillScope) error {
+func runSkillInstall(ctx context.Context, sys *System, g *globals, scope skillScope) error {
 	p := g.printer(sys)
 	switch scope {
 	case scopeGlobal:
@@ -157,18 +157,11 @@ func runSkillInstall(sys *System, g *globals, scope skillScope) error {
 		g.result = skillInstallResultOf(scopeGlobal, "", sys.Version, results)
 		return nil
 	case scopeLocal:
-		repo, err := g.repoPath(sys)
+		repo, source, err := localSkills(ctx, sys, g)
 		if err != nil {
 			return fail(ExitFailed, err)
 		}
-		rig, err := config.LoadRig(repo)
-		if err != nil {
-			return fail(ExitFailed, err)
-		}
-		if !rig.SkillSourceIsCommitFolder() {
-			return fail(ExitFailed, fmt.Errorf("skills.source %s is not one of the sync.commit folders (%s), where sync looks for skills", rig.SkillSource, strings.Join(rig.Sync.Commit, ", ")))
-		}
-		res, err := skills.InstallLocal(repo, rig.SkillSource, sys.Version)
+		res, err := skills.InstallLocal(repo, source, sys.Version)
 		if err != nil {
 			return fail(ExitFailed, err)
 		}
@@ -178,6 +171,30 @@ func runSkillInstall(sys *System, g *globals, scope skillScope) error {
 		return nil
 	}
 	return nil
+}
+
+// localSkills is the repo and the folder its rig.ts takes the shared skills from for the profile
+// this machine uses.
+func localSkills(ctx context.Context, sys *System, g *globals) (repo, source string, err error) {
+	found, remembered, err := g.readRepo(sys)
+	if err != nil {
+		return "", "", err
+	}
+	m, err := g.builtMachine(ctx, sys, found, remembered, false, false)
+	if err != nil {
+		return "", "", err
+	}
+	if m.profile == "" {
+		return "", "", fmt.Errorf("this machine has no profile and rig.ts names no default for %s, so no profile says where the shared skills are; run aqt-rig init --profile <name>", m.os)
+	}
+	settings, err := config.LoadSkills(found.Path, m.profile)
+	switch {
+	case err != nil:
+		return "", "", err
+	case settings.Source == "":
+		return "", "", fmt.Errorf("profile %s links no shared skills, so it names no folder for them; pass skills: { from } to agents(), or call m.skills(dir, from, options)", m.profile)
+	}
+	return found.Path, settings.Source, nil
 }
 
 func skillInstallResultOf(scope skillScope, repo, versionLine string, results []skills.InstallResult) skillInstallResult {

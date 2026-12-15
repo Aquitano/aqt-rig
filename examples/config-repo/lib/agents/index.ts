@@ -1,4 +1,4 @@
-import type { HomePath, Machine, RepoPath, SkillsOptions } from "aqt-rig";
+import type { HomePath, Machine, RepoPath, SkillSource, SkillsOptions } from "aqt-rig";
 import { tokenFile, type Adapter, type Gateway, type Keys, type McpServer } from "./adapter.ts";
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
@@ -29,6 +29,12 @@ export interface ShippedOptions {
   readonly opencode: AgentOptions & Partial<Pick<OpencodeAdapter, "format">>;
 }
 
+/**
+ * The shared skills of agents(): from, the folder of the repo whose folders with a SKILL.md are the shared skills, such
+ * as common/agents/skills, and exclude and requires, which name skills of that folder.
+ */
+export type SharedSkills = { readonly [F in SkillSource]: { readonly from: F } & Pick<SkillsOptions<F>, "exclude" | "requires"> }[SkillSource];
+
 /** The options of agents(). An annotation without Name covers the agents aqt-rig ships; AgentsOptions<"cursor"> also takes another. */
 export interface AgentsOptions<Name extends string = keyof ShippedOptions> {
   /** One Markdown file of the repo, linked as each agent's own instructions. */
@@ -37,8 +43,12 @@ export interface AgentsOptions<Name extends string = keyof ShippedOptions> {
   readonly for: { readonly [N in Name]?: N extends keyof ShippedOptions ? ShippedOptions[N] : AgentOptions };
   /** A folder of the repo, linked as the subagents folder of each agent that has one. */
   readonly subagents?: RepoPath;
-  /** Leaves out shared skills for every agent, on top of each agent's own exclude, and names the command a skill needs. It adds no skill: the shared skills are the folders with a SKILL.md under skills.source of rig.yaml, by default common/agents/skills. */
-  readonly skills?: Pick<SkillsOptions, "exclude" | "requires">;
+  /**
+   * Where the shared skills are, the skills no agent gets, on top of each agent's own exclude, and the command a skill
+   * needs. Each agent with a skills folder gets the skills in from, which an agent's own skills option narrows. false
+   * links no shared skill.
+   */
+  readonly skills: SharedSkills | false;
   /** MCP servers by name, set as one key in each agent's own config file. */
   readonly mcp?: { readonly [name: string]: McpServer };
   /**
@@ -51,7 +61,11 @@ export interface AgentsOptions<Name extends string = keyof ShippedOptions> {
 
 /** Sets up each agent of options.for: its instructions, skills, subagents, settings, MCP servers and gateway. */
 export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Machine, options: AgentsOptions<Name>): void {
-  const { exclude = [], requires } = options.skills ?? {};
+  const shared = options.skills;
+  if (shared !== false && typeof shared?.from !== "string") {
+    throw new Error('agents(): skills names the folder of the repo that holds the shared skills, as in skills: { from: "common/agents/skills" }, or is false for none');
+  }
+  const { exclude = [], requires } = shared || {};
   const mcpWriters: NonNullable<Adapter["mcp"]>[] = [];
   const entries: { readonly [name: string]: ShippedOptions[keyof ShippedOptions] | AgentOptions | undefined } = options.for;
   for (const [name, entry] of Object.entries(entries)) {
@@ -62,9 +76,9 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
     if (entry.settings && !a.settingsFile) throw new Error(`agents(): ${name} has no settings file; give it settingsFile, or leave out its settings`);
 
     m.link(a.instructionsFile, options.instructions);
-    if (a.skillsDir && a.skills !== false) {
+    if (shared && a.skillsDir && a.skills !== false) {
       const { only, exclude: own = [] } = a.skills ?? {};
-      m.skills(a.skillsDir, { ...(only && { only }), exclude: [...exclude, ...own], ...(requires && { requires }) });
+      m.skills(a.skillsDir, shared.from, { ...(only && { only }), exclude: [...exclude, ...own], ...(requires && { requires }) });
     }
     if (options.subagents && a.subagentsDir) m.link(a.subagentsDir, options.subagents);
     if (a.settings && a.settingsFile) write(m, { file: a.settingsFile, keys: a.settings });

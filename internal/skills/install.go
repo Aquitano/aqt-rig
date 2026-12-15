@@ -97,16 +97,16 @@ func InstallGlobal(home, versionLine string) ([]InstallResult, error) {
 	return results, nil
 }
 
-// InstallLocal writes the embedded aqt-rig skill into the config repository's shared skills folder.
+// InstallLocal writes the embedded aqt-rig skill into source, the config repository's folder of
+// shared skills.
 func InstallLocal(repo, source, versionLine string) (InstallResult, error) {
-	source = cmp.Or(source, config.DefaultSkillSource)
 	cleaned := filepath.Clean(filepath.FromSlash(source))
 	if !filepath.IsLocal(cleaned) {
-		return InstallResult{}, fmt.Errorf("skills.source %s is outside the repository", source)
+		return InstallResult{}, fmt.Errorf("the skills folder %s is outside the repository", source)
 	}
 	parent := filepath.Join(repo, cleaned)
 	if err := links.OnTheWay(filepath.Join(parent, rigskill.Name), repo); err != nil {
-		return InstallResult{}, fmt.Errorf("skills.source %s: %w", source, err)
+		return InstallResult{}, fmt.Errorf("the skills folder %s: %w", source, err)
 	}
 	return installInto(parent, path.Join(filepath.ToSlash(cleaned), rigskill.Name), VersionTag(versionLine))
 }

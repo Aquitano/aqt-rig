@@ -151,7 +151,7 @@ func TestValidateReportsABadPinOnItsLineAndPassesAMachineThatDiffersFromAGoodOne
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.yaml:1: rig: ^0.7 is not one release") {
 		t.Errorf("a range: exit %d, printed:\n%s", code, f.out.String())
 	}
-	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n"+rig)
+	f.write(f.repo, "rig.yaml", "rig: \"0.8.0\"\n"+rig)
 	f.expect(0, "--repo", f.repo, "validate")
 	if !strings.Contains(f.err.String(), "this machine differs from the pin") {
 		t.Errorf("stderr:\n%s", f.err.String())

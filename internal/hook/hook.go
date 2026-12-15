@@ -190,8 +190,9 @@ func zero(sha string) bool {
 }
 
 // Build builds the repo in dir, which holds only the build's inputs of a commit that holds files,
-// and returns the problems of what it built. It fails when rig.ts does not parse or throws.
-type Build func(ctx context.Context, dir string, files []config.CommitFile) (problems []string, err error)
+// and returns the problems of what it built. changed are the paths the push changes, or nil when
+// every file counts as changed. It fails when rig.ts does not parse or throws.
+type Build func(ctx context.Context, dir string, files []config.CommitFile, changed []string) (problems []string, err error)
 
 // PrePush checks the refs a push sends, as git's pre-push hook gets them on standard input, and
 // fails for the first whose rig.ts does not build, or builds a config with problems, while the push
@@ -219,7 +220,8 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if err != nil {
 		return err
 	}
-	if changed, err := changesInput(ctx, r, base, local); err != nil || !changed {
+	changed, paths, err := changesInput(ctx, r, base, local)
+	if err != nil || !changed {
 		return err
 	}
 	entries, err := r.Tree(ctx, local, "")
@@ -254,7 +256,7 @@ func checkRef(ctx context.Context, r git.Repo, remote, ref, local, remoteSHA str
 	if _, err := config.ParseRig(data); err != nil {
 		return fmt.Errorf("refused the push of %s: rig.yaml at %s does not parse: %w", ref, short, err)
 	}
-	problems, err := buildAt(ctx, r, local, entries, build)
+	problems, err := buildAt(ctx, r, local, entries, paths, build)
 	if err != nil {
 		return fmt.Errorf("refused the push of %s: %s at %s does not build: %w", ref, config.EntryFile, short, err)
 	}
@@ -278,15 +280,19 @@ func rangeStart(ctx context.Context, r git.Repo, remote, local, remoteSHA string
 
 // changesInput says whether the trees of base and the pushed commit differ in a build input, or
 // in what a link or a template may name: a path deleted or turned into another kind of entry, or
-// a link added or pointed elsewhere. Without a base, every file counts as changed.
-func changesInput(ctx context.Context, r git.Repo, base, local string) (bool, error) {
+// a link added or pointed elsewhere, and lists the paths that differ. Without a base, every file
+// counts as changed, and paths is nil.
+func changesInput(ctx context.Context, r git.Repo, base, local string) (changed bool, paths []string, err error) {
 	if base == "" {
-		return true, nil
+		return true, nil, nil
 	}
 	changes, err := r.Changes(ctx, base, local)
+	for _, c := range changes {
+		paths = append(paths, c.Path)
+	}
 	return slices.ContainsFunc(changes, func(c git.TreeChange) bool {
 		return c.Status == "D" || c.Status == "T" || c.Mode == linkMode || buildInput(c.Path)
-	}), err
+	}), paths, err
 }
 
 // kindAt is what the commit holds at name when that is not a file: a link, a submodule or a
@@ -306,8 +312,10 @@ func kindAt(entries []git.TreeEntry, name string) string {
 }
 
 // buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, or what is at
-// .env.schema, whose types the build removes but which fails it when it is not a file. The skill
-// names only give types.
+// .env.schema, whose types the build removes but which fails it when it is not a file. A skill is
+// no input, so a push that only adds or edits skills, as sync makes one, is not checked. A push
+// that deletes one is, through changesInput, for a link to it, and the build leaves out the skill
+// names, which such a push leaves stale, unless it changes a file the build reads.
 func buildInput(file string) bool {
 	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
 		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
@@ -315,7 +323,7 @@ func buildInput(file string) bool {
 
 // buildAt builds the inputs of commit rev, whose tree holds entries, never the working tree's, in
 // a temporary folder. Its error names files by their paths in the repo.
-func buildAt(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntry, build Build) (problems []string, err error) {
+func buildAt(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntry, changed []string, build Build) (problems []string, err error) {
 	listed, err := commitFiles(ctx, r, entries)
 	if err != nil {
 		return nil, err
@@ -331,7 +339,7 @@ func buildAt(ctx context.Context, r git.Repo, rev string, entries []git.TreeEntr
 	if err := r.WriteFiles(ctx, rev, files, dir); err != nil {
 		return nil, err
 	}
-	problems, err = build(ctx, dir, listed)
+	problems, err = build(ctx, dir, listed, changed)
 	if err != nil {
 		text := err.Error()
 		for _, prefix := range folderSpellings(dir) {

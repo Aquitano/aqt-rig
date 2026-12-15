@@ -50,7 +50,7 @@ export default rig({
     lin: profile("linux", (m) => base(m)),
     mac: profile("mac", (m) => base(m)),
     win: profile("windows", (m) => {
-      m.skills("~/.agents/skills", { exlude: [], requires: { "pdf-tool": "pdftotext" } } as {});
+      m.skills("~/.agents/skills", "common/agents/skills", { exlude: [], requires: { "pdf-tool": "pdftotext" } } as {});
     }),
   },
   default: { linux: "lin", mac: "mca" as "mac", windows: "lin" },
@@ -168,19 +168,14 @@ func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
 func TestValidateReportsSkillSettingsTheLoaderRejects(t *testing.T) {
 	t.Parallel()
 	f := exampleRepo(t)
-	rig, err := os.ReadFile(filepath.Join(f.repo, "rig.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.write(f.repo, "rig.yaml", string(rig)+"skills:\n  source: shared/skills\n")
 	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
 import { base } from "./modules/base.ts";
 export default rig({ profiles: {
   lin: profile("linux", base, (m) => {
-    m.skills("~/.claude/skills", { exclude: "review" } as never);
-    m.skills("~/../etc/skills");
-    m.skills("~/.editorconfig");
-    m.skills("~/.agents/skills", { requires: { "pdf-tools": ["pdftotext"] } } as never);
+    m.skills("~/.claude/skills", "common/agents/skills", { exclude: "review" } as never);
+    m.skills("~/../etc/skills", "common/agents/skills");
+    m.skills("~/.editorconfig", "common/agents/skills");
+    m.skills("~/.agents/skills", "shared/skills", { requires: { "pdf-tools": ["pdftotext"] } } as never);
   }),
 } });
 `)
@@ -189,8 +184,9 @@ export default rig({ profiles: {
 		"rig.ts:5: skills ~/.claude/skills: exclude: expected a list",
 		"rig.ts:6: skills ~/../etc/skills: is not in the home folder; write it as ~/...",
 		"rig.ts:7: skills ~/.editorconfig is also linked by profile lin; drop one of them",
+		"rig.ts:8: skills ~/.agents/skills takes its skills from shared/skills, and skills ~/.claude/skills of the m.skills call at rig.ts:5 from common/agents/skills; every m.skills call of a profile takes them from one folder",
 		"rig.ts:8: skills ~/.agents/skills: requires: pdf-tools: expected a single value",
-		"rig.yaml:19: skills: source: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
+		"rig.ts:8: skills: from: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())

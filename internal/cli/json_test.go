@@ -302,7 +302,7 @@ func TestPlanShowsAndComparesProfilesWithoutApplyingEither(t *testing.T) {
 const base: Module = (m) => {
   m.text("~/.token", env.TOKEN);
   m.link("~/.editorconfig", "editorconfig", { sync: true });
-  m.skills("~/.agents/skills");
+  m.skills("~/.agents/skills", "common/agents/skills");
   m.clean("~/.config", "~/bin");
 };
 export default rig({ profiles: {
@@ -316,7 +316,7 @@ export default rig({ profiles: {
 	f.write(f.repo, ".env.local", "TOKEN=private-value\n")
 	f.write(f.repo, "editorconfig", "root = true\n")
 	out := f.expect(0, "--repo", f.repo, "plan", "win")
-	for _, want := range []string{"win, for windows", "rig.ts:3:", "env.TOKEN", "when ", "step extra", "skills ~/.agents/skills"} {
+	for _, want := range []string{"win, for windows", "rig.ts:3:", "env.TOKEN", "when ", "step extra", "skills ~/.agents/skills from common/agents/skills"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plan lacks %q:\n%s", want, out)
 		}
