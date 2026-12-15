@@ -31,8 +31,8 @@ type verdict struct {
 // first, then what is in the way of the calls that hold is asked about once, before the first
 // change, and each link, file and step is made at its place. Skill links follow.
 func (r *run) calls() error {
-	r.recorded = r.linksInHome(r.before.Links)
-	r.skillRecords = r.linksInHome(skills.Records(r.before, r.env.Home))
+	r.recorded = r.linksInHome(KindLink, r.before.Links)
+	r.skillRecords = r.linksInHome(KindSkill, skills.Records(r.before, r.env.Home))
 	r.installed = slices.Clone(r.before.Installed)
 	if err := r.readValues(); err != nil {
 		return err
@@ -78,11 +78,12 @@ func (r *run) calls() error {
 // linksInHome are the recorded links whose path and moved-aside copy lie in the home folder. Any
 // other record was made for another home, such as the one this home was copied from, and is
 // forgotten without looking at what is there.
-func (r *run) linksInHome(recorded []state.Link) []state.Link {
+func (r *run) linksInHome(kind ItemKind, recorded []state.Link) []state.Link {
 	return slices.DeleteFunc(slices.Clone(recorded), func(l state.Link) bool {
 		if links.InHome(l.Path, r.env.Home) && (l.MovedTo == "" || links.InHome(l.MovedTo, r.env.Home)) {
 			return false
 		}
+		r.item(Item{Kind: kind, Target: l.Path, Path: l.Path, Action: ActionForget, Reason: ReasonOutsideHome})
 		r.print(Info, "link", l.Path+": "+would(r.opts.DryRun, "recorded outside this home folder, so aqt-rig would forget it and change nothing there", "recorded outside this home folder, so aqt-rig forgets it and changes nothing there"))
 		return true
 	})
@@ -166,6 +167,7 @@ func (r *run) refuseUnsettled(c config.Call, label string) bool {
 		return false
 	}
 	r.fail(c.Target)
+	r.callItem(c, ActionFail, ReasonKindUnsettled, nil)
 	r.print(Fail, label, c.Target+": what aqt-rig made here before as another kind could not be given back, so nothing is made here in this run")
 	return true
 }
@@ -247,14 +249,17 @@ func (r *run) runCalls(files []generated.File) error {
 func (r *run) held(c config.Call, label string, v verdict) bool {
 	switch v.decision {
 	case config.DoesNotHold:
+		r.callItem(c, ActionSkip, ReasonConditionFalse, nil)
 		r.print(Info, label, fmt.Sprintf("%s: skipped, since %s does not hold here", r.name(c), v.failed))
 		return true
 	case config.Undecided:
 		r.report.Waiting = append(r.report.Waiting, r.name(c))
+		r.callItem(c, ActionWait, ReasonWaitsForValues, v.named)
 		r.print(Warn, label, fmt.Sprintf("%s: waits for %s, which m.when needs; %s", r.name(c), names.List(v.named), r.values.Hint(v.named)))
 		return true
 	case config.Exposes:
 		r.fail(r.name(c))
+		r.callItem(c, ActionFail, ReasonExposesValue, nil)
 		r.print(Fail, label, fmt.Sprintf("%s: %v", r.name(c), config.ExposedError(v.named)))
 		return true
 	case config.Holds:
@@ -284,6 +289,7 @@ func (r *run) link(e links.Entry) {
 	if replace && !r.opts.DryRun && e.Action == links.InTheWay && isReal(e.Found) {
 		e.Backup = links.FreeBackup(e.Backup)
 		if err := r.claimLinks(func(st *state.State) *[]state.Link { return &st.Links }, e); err != nil {
+			r.item(Item{Kind: KindLink, Target: e.Target, Path: e.Path, Action: ActionFail, Reason: ReasonError})
 			r.print(Fail, "link", fmt.Sprintf("%s: nothing replaced, the record of where it moves could not be saved: %v", e.Target, err))
 			r.fail(e.Target)
 			return
@@ -343,6 +349,10 @@ func (r *run) fileCall(c config.Call, files []generated.File) {
 	file := files[slices.IndexFunc(files, func(f generated.File) bool { return f.Target == c.Target })]
 	if generated.Render(r.known, file).None {
 		if _, recorded, err := r.store.Records(file.Target); err != nil || !recorded {
+			if err != nil {
+				r.gap(GapRecordsUnread)
+			}
+			r.callItem(c, ActionSkip, ReasonConditionFalse, nil)
 			r.print(Info, "file", file.Target+": skipped, since no part of it holds here")
 			return
 		}
@@ -356,6 +366,7 @@ func (r *run) releasedFiles(files []generated.File) error {
 	released, err := generated.Released(r.generatedEnv(), files)
 	if err != nil {
 		r.print(Fail, "file", err.Error())
+		r.gap(GapRecordsUnread)
 		r.fail("records")
 	}
 	for _, file := range released {
@@ -378,10 +389,12 @@ func (r *run) stepCall(c config.Call, v verdict) {
 	switch {
 	case len(exposed) > 0:
 		r.fail(c.Name)
+		r.callItem(c, ActionFail, ReasonExposesValue, nil)
 		r.print(Fail, "step", fmt.Sprintf("%s: %v", c.Name, config.ExposedError(exposed)))
 		return
 	case len(missing) > 0:
 		r.report.Waiting = append(r.report.Waiting, c.Name)
+		r.callItem(c, ActionWait, ReasonWaitsForValues, missing)
 		r.print(Warn, "step", fmt.Sprintf("%s: waits for %s; %s", c.Name, names.List(missing), r.values.Hint(missing)))
 		return
 	}
@@ -459,6 +472,9 @@ func (r *run) readValues() error {
 		if loaded, err = values.Load(r.ctx, tools, r.plan, r.facts); err != nil {
 			return err
 		}
+	}
+	if loaded.Unread() != nil {
+		r.gap(GapValuesUnread)
 	}
 	for _, problem := range loaded.Problems {
 		r.print(Warn, "values", problem)

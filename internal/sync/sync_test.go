@@ -80,7 +80,7 @@ func TestAnInterruptedRunIsAnErrorNotOffline(t *testing.T) {
 	}
 	saved := pc.state().Sync.Last
 	if result.State != state.SyncError || saved.State != state.SyncError || saved.Reason.Code != state.ReasonUnfinished {
-		t.Errorf("an interrupted run: %s %s, saved %s %s", result.State, reason(result), saved.State, reason(saved))
+		t.Errorf("an interrupted run: %s %s, saved %s %s", result.State, reason(result.SyncResult), saved.State, reason(saved))
 	}
 	if len(result.Committed) != 1 {
 		t.Errorf("an interrupted run went on committing: %v", skillNames(result.Committed))

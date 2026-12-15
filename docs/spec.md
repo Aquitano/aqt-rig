@@ -50,28 +50,55 @@ No command asks a question when there is no terminal, or with `--json`.
 
 ### JSON output
 
-With `--json`, standard output holds exactly one JSON document, indented by two spaces as `status --json` is, and ending in a newline. Standard error and the exit code are as without it. `status`, `validate` and `why` print the documents their sections describe. Every other command prints an envelope:
+With `--json`, standard output holds exactly one JSON document, indented by two spaces as `status --json` is, and ending in a newline. Standard error and the exit code are as without it. `status`, `validate` and `why` print the documents their sections describe. Every other command prints an envelope. This dry run shows one of its display lines.
 
 ```json
 {
   "schema_version": 1,
   "command": "apply",
   "exit_code": 0,
-  "lines": [{ "level": "ok", "label": "link", "text": "~/.gitconfig: created" }],
-  "result": {},
-  "error": "the message of the error the command failed with"
+  "lines": [{ "level": "warn", "label": "file", "text": "~/.app.json: kept a local setting" }],
+  "result": {
+    "dry_run": true,
+    "profile": "devbox",
+    "complete": true,
+    "incomplete": [],
+    "items": [{
+      "kind": "file", "target": "~/.app.json", "path": "/home/user/.app.json",
+      "action": "keep", "reason": "own-value",
+      "keys": [{ "path": "effortLevel", "segments": ["effortLevel"], "outcome": "in-the-way" }]
+    }],
+    "kept": ["~/.app.json"], "waiting": null, "in_the_way": null, "failed": null
+  }
 }
 ```
+
+| Command | `--json` prints | `result` |
+|---|---|---|
+| `status` | its own document (see `aqt-rig status`) | none |
+| `validate` | a list of problems (see `aqt-rig validate`) | none |
+| `why` | its own document (see `aqt-rig why <path>`) | none |
+| `apply` | the envelope | what the run decided, also for a dry run and a run that stopped, and the saved result of a run that saved one |
+| `sync` | the envelope | `sync`, and `apply` when the sync applied |
+| `diff`, `plan`, `profiles`, `pin`, `new`, `init`, `upgrade`, `timer on`, `timer off`, `module list`, `module add`, `module update`, `module outdated`, `skill install`, `skill print` | the envelope | the command's own, below |
+| `tools`, `env add`, `hook pre-push`, `aqt-rig` alone | the envelope | none, except `text` for `--help` and `--version` |
+
+Every envelope holds `schema_version`, `command`, `exit_code` and `lines`, also when the command fails or stops early. `status`, `validate` and `why` print the envelope instead of their own document on wrong usage and on an error that stops them before it, such as a `--repo` without a `rig.yaml`.
 
 - `command` is the command as typed after `aqt-rig`, such as `timer on`, and empty for `aqt-rig` alone.
 - `lines` are the lines the command would print, in order, each with a closed `level` (`info`, `ok`, `warn`, `fail`), its `label` and its `text`. A command that prints none has an empty list. A text holds nothing the output for people hides.
 - `result` is there only for the commands below. Output a command prints besides its lines, such as `diff`'s unified diffs, is left out, since the result carries it. Output of the programs a command runs, such as install steps and extensions, goes to standard error.
-  - `apply`: the `apply` part of `status --json`, of the run that just ended, with `waiting`, the files that wait for values. A dry run saves no result and has none.
-  - `sync`: `sync`, the `sync` part of `status --json`, and `apply` when the sync applied, as for `apply`.
+  - `apply` reports decisions in execution order, including for `--dry-run`.
+    - `dry_run` distinguishes a preview from an execution. `profile` is empty until Rig selects a profile.
+    - Each entry in `items` names its `kind`, `target` and `action`. A file or link has an absolute `path`. A skill link can name its `agent`. A clean call can list `folders`. `reason` explains decisions such as keeping a local value or skipping a check. `missing` lists the names of required values.
+    - A file can list individual `keys` with an `outcome` and, for a key given back, `why`. Use `segments` for exact key names. A dot in a key makes the display `path` ambiguous. A whole file has an empty key path. If Rig writes one key while keeping another, the file action is `update` and the kept key retains its own outcome.
+    - `complete` is false if Rig could not evaluate part of the run. `incomplete` lists the gaps. A missing value reported by Varlock is a known result. An unavailable Varlock gives `values-unread`. A stopped preview reports `stopped` even when `items` is empty. Check the exit code and completeness before treating a preview with no actions as clean.
+    - A saved run includes the `apply` fields from `status --json` and `waiting`. A dry run saves nothing and reports `waiting`, `kept`, `in_the_way` and `failed`. The skill's `codes.md` lists the closed sets. Items contain no setting values, commands or error messages.
+  - `sync`: `sync` as in `status --json`, `dry_run` and the reason for running or skipping apply in `apply_reason` once sync reaches that decision. A real sync that applied includes the full `apply --json` result under `apply`. A dry run never runs apply or returns its items.
   - `upgrade`: the `upgrade` part of `status --json`, for this run, a dry run included.
   - `timer`: the `timer` part of `status --json` after `on` or `off`.
-  - `diff`: `files`, each file that differs with `target`, `difference` as `status --json` names it in `files.differ`, for a file written key by key its `leaves` (`path`, `want`, `holds`, `hidden` and `then`, what apply does), and for a file written whole its unified diff as `diff`. A value the text hides is `null` with `hidden` true, a value an apply gives back is `null`, a value JSON cannot hold, such as a TOML `inf`, is `null`, and a withheld whole-file diff has `hidden: true` and no `diff` key.
-  - `new` and `init`: `repo`, `branch`, and for `init` the `profile` it applied and the machine's `id`, when it has one.
+  - `diff`: `files`, each file that differs with `target`, `difference` as `status --json` names it in `files.differ`, for a file written key by key its `leaves` (`path`, `segments`, `want`, `holds`, `hidden`, `then`, what apply does, and `then_code`, the same as the `outcome` an `apply` item gives the key), and for a file written whole its unified diff as `diff`. A value the text hides is `null` with `hidden` true, a value an apply gives back is `null`, a value JSON cannot hold, such as a TOML `inf`, is `null`, and a withheld whole-file diff has `hidden: true` and no `diff` key.
+  - `new` and `init`: `repo`, `branch`, and for `init` the `profile` it applied, the machine's `id` when set and the `apply --json` result in `apply`.
   - `profiles`: see `aqt-rig profiles`.
   - `plan` gives the calls of one profile or the changes between two. See `aqt-rig plan <profile>`.
   - `pin`: `pin`, the release it wrote into `rig.yaml` or would write in a dry run, and `changed`, whether that changes the file.
@@ -80,6 +107,7 @@ With `--json`, standard output holds exactly one JSON document, indented by two 
   - `skill print`: `text`, the embedded `SKILL.md`, or the file it names, as one string.
   - `--version` and `--help`: `text`, what was printed, as one string.
 - `error` is there only when the command failed with an error, and holds the message standard error shows. A command that failed in its lines has none.
+- `error_code` identifies `usage`, `lock-held`, `unknown-profile`, `unknown-file`, `no-repo`, `repo-not-chosen`, `config-invalid`, `rig-version` and `interrupted`. A release pin can produce `rig-version` without an `error` string. Other failures can omit the code.
 - Wrong usage prints the usage error on standard error and an envelope with `exit_code` 2 and `error`, also when the parser stopped before it read `--json`. After wrong usage, an envelope is printed when any argument before `--` is `--json`, or is `--json=` with a value Go's `strconv.ParseBool` reads as true, such as `--json=1`. Nothing parses the arguments again, so `apply --home --json` also gets one.
 - Adding a key or a line never changes `schema_version`. Removing a key, changing what a key means, or adding a value to a closed set raises it by one, here and in `status --json`, and the release notes say what changed. The `text` of a line is for people and may change between releases; its `level` and `label` are stable.
 

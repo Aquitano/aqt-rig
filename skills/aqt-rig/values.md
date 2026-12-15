@@ -37,6 +37,7 @@ A sensitive value goes only into a file's content, never into a step's `env` or 
 Never read, print or edit `.env.local`, and never run `varlock load`. `varlock load --agent` still prints the first two characters of every sensitive value, followed by `▒▒▒▒▒`, and the whole of every public one. aqt-rig tells you what is wrong without showing a value:
 
 - `status --json` lists each generated file that waits, as `waits-for-values` in `files.differ`.
+- `aqt-rig apply --dry-run --json` lists the names required by each item with `reason` `waits-for-values` in `missing`. If `result.incomplete` includes `values-unread`, Rig could not load values. Check the repo selection and Varlock before asking for a value.
 - `aqt-rig apply --dry-run` prints a `values` line per problem: the name of a value that is required and has none, and for an invalid one, Varlock's message for a public value or only that it is invalid for a sensitive one.
 - `aqt-rig validate` names the file and line that set an invalid value.
 

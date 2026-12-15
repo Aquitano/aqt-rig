@@ -52,10 +52,12 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Re
 	return m, err
 }
 
+var errPinned = fmt.Errorf("incompatible release: %w", errQuiet)
+
 func holdForPin(p printer, repo, version string) error {
 	rig, _ := config.LoadRig(repo)
 	if apply.HeldByPin(p.line, config.CheckPin(rig.Pin, version)) {
-		return fail(ExitAttention, errQuiet)
+		return fail(ExitAttention, errPinned)
 	}
 	return nil
 }

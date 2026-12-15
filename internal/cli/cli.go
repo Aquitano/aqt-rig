@@ -153,7 +153,7 @@ func Run(ctx context.Context, args []string, sys System) int {
 		}
 	}
 	if g.json || code == ExitUsage && jsonAsked(args) {
-		if err := g.writeEnvelope(cmd, code, message); err != nil {
+		if err := g.writeEnvelope(cmd, code, message, errorCodeOf(err, code)); err != nil {
 			newPrinter(sys.Stderr, false).line(apply.Fail, "error", err.Error())
 			return cmp.Or(code, ExitFailed)
 		}
@@ -391,7 +391,7 @@ func refuseNotChosen(name string, found config.Repo, remembered config.Machine, 
 	case "module add":
 		what = "module add rewrites imports only in a repo you chose"
 	}
-	return fail(ExitAttention, fmt.Errorf("%s, and found %s\n%s", what, notChosen(found, remembered, home), fix))
+	return fail(ExitAttention, notChosenError{fmt.Errorf("%s, and found %s\n%s", what, notChosen(found, remembered, home), fix)})
 }
 
 // foundRepo is the repo config.FindRepo picks, and machine.yaml as it is.
@@ -475,6 +475,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			var found config.Repo
 			var remembered config.Machine
 			if opts.DryRun {
+				g.result = unsavedResult{decisions: decisionsOf(apply.Report{Incomplete: []apply.Gap{apply.GapStopped}}, true)}
 				var err error
 				if found, remembered, err = g.readRepo(sys); err != nil {
 					return fail(ExitFailed, err)
@@ -508,8 +509,11 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
-			if report.Saved != nil {
-				g.result = applyResultOf(report.Saved, m.repo, sys.Home)
+			switch {
+			case report.Saved != nil:
+				g.result = applyResultOf(report, m.repo, sys.Home)
+			default:
+				g.result = unsavedResult{decisionsOf(report, opts.DryRun), report.Waiting, report.Kept, report.InTheWay, report.Failed}
 			}
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):
@@ -540,7 +544,7 @@ func (g *globals) saveStopped(sys *System, remembered config.Machine, err error)
 	if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
 		return errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
 	}
-	g.result = applyResultOf(stopped, "", sys.Home)
+	g.result = applyResultOf(apply.Report{Saved: stopped, Incomplete: []apply.Gap{apply.GapStopped}}, "", sys.Home)
 	return err
 }
 
@@ -561,12 +565,42 @@ func applyDone(sys *System, p printer, m machine, done apply.Report, dryRun bool
 // applyResult is what an apply changed, failed, held back, waits for and left in the way, as
 // status --json says it with the files that wait for values.
 type applyResult struct {
+	decisions
 	status.Apply
 	Waiting []string `json:"waiting"`
 }
 
-func applyResultOf(saved *state.ApplyResult, repo, home string) applyResult {
-	return applyResult{status.ApplyOf(saved, repo, home), saved.Waiting}
+func applyResultOf(report apply.Report, repo, home string) *applyResult {
+	if report.Saved == nil {
+		return nil
+	}
+	return &applyResult{decisionsOf(report, false), status.ApplyOf(report.Saved, repo, home), report.Saved.Waiting}
+}
+
+// decisions is what an apply decided for each target, and whether it decided everything: complete
+// is false when a part of the run was not evaluated, which incomplete names.
+type decisions struct {
+	DryRun     bool         `json:"dry_run"`
+	Profile    string       `json:"profile"`
+	Complete   bool         `json:"complete"`
+	Incomplete []apply.Gap  `json:"incomplete"`
+	Items      []apply.Item `json:"items"`
+}
+
+func decisionsOf(report apply.Report, dryRun bool) decisions {
+	return decisions{
+		DryRun: dryRun, Profile: report.Profile, Complete: len(report.Incomplete) == 0,
+		Incomplete: append([]apply.Gap{}, report.Incomplete...), Items: append([]apply.Item{}, report.Items...),
+	}
+}
+
+// An unsavedResult covers previews and runs that stopped without saving their state.
+type unsavedResult struct {
+	decisions
+	Waiting  []string `json:"waiting"`
+	Kept     []string `json:"kept"`
+	InTheWay []string `json:"in_the_way"`
+	Failed   []string `json:"failed"`
 }
 
 // exceptions says what keeps the machine from matching the checkout after an apply that did not

@@ -109,6 +109,12 @@ type Report struct {
 	InTheWay []string
 	// Saved is what the run saved as the last apply's result; nil when it saved none.
 	Saved *state.ApplyResult
+	// Profile is the profile the run applied, once it chose one.
+	Profile string
+	// Items are what the run decided for each target, in the order it decided them.
+	Items []Item
+	// Incomplete names the parts of the run that were not evaluated, so Items do not say all.
+	Incomplete []Gap
 }
 
 // ErrUnknownFile is a file named to --overwrite or to diff that matches no generated file.
@@ -195,12 +201,15 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	var err error
 	if r.before, err = r.store.Load(); err != nil {
-		return Report{}, fmt.Errorf("read the state: %w", err)
+		return Report{Incomplete: []Gap{GapStopped}}, fmt.Errorf("read the state: %w", err)
 	}
 	if r.before.Apply != nil {
 		r.undoWaiting = r.before.Apply.UndoWaiting
 	}
 	err = r.run()
+	if err != nil {
+		r.gap(GapStopped)
+	}
 	if opts.DryRun || errors.Is(err, ErrUnknownFile) {
 		return r.report, err
 	}
@@ -262,6 +271,7 @@ func (r *run) prepare() ([]func() error, error) {
 		choice, loadErr = config.ChooseProfile(r.env.Machine, r.env.Repo, r.env.OS)
 		r.env.Profile = choice.Profile
 	}
+	r.report.Profile = r.env.Profile
 	if loadErr == nil {
 		plan, loadErr = config.Load(r.env.Repo, r.env.Profile, r.env.OS)
 	}
@@ -279,6 +289,7 @@ func (r *run) prepare() ([]func() error, error) {
 			}
 		}
 		r.print(Warn, "held", strings.Join(why, ", ")+"; skills only until each file matches HEAD")
+		r.gap(GapHeldBack)
 		return []func() error{r.skillsOnly}, nil
 	case loadErr != nil:
 		return nil, loadErr

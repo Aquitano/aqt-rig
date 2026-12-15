@@ -125,11 +125,13 @@ type diffFile struct {
 // diffLeaf is a leaf of a file written key by key. Want and Holds are nil where Hidden says
 // either may be sensitive, and where apply gives back a value of the records.
 type diffLeaf struct {
-	Path            string     `json:"path"`
-	Want            *doc.Value `json:"want"`
-	Holds           *doc.Value `json:"holds"`
-	Hidden          bool       `json:"hidden"`
-	Then            string     `json:"then"`
+	Path            string           `json:"path"`
+	Segments        []string         `json:"segments"`
+	Want            *doc.Value       `json:"want"`
+	Holds           *doc.Value       `json:"holds"`
+	Hidden          bool             `json:"hidden"`
+	Then            string           `json:"then"`
+	ThenCode        apply.KeyOutcome `json:"then_code"`
 	givesBack, kept bool
 	// wants and holds are Want and Holds as the text shows them.
 	wants, holds string
@@ -196,7 +198,10 @@ func mayHoldCredentials(file generated.File) bool {
 func leavesOf(c generated.Comparison) []diffLeaf {
 	leaves := make([]diffLeaf, len(c.Leaves))
 	for i, leaf := range c.Leaves {
-		l := diffLeaf{Path: leaf.Path.String(), Hidden: leaf.Hidden, Then: "apply writes it", wants: shown(leaf.Want, leaf.Hidden), holds: shown(leaf.Holds, leaf.Hidden)}
+		l := diffLeaf{
+			Path: leaf.Path.String(), Segments: leaf.Path, Hidden: leaf.Hidden, Then: "apply writes it", ThenCode: apply.KeyOutcomeOf(leaf.Outcome, leaf.Blocked),
+			wants: shown(leaf.Want, leaf.Hidden), holds: shown(leaf.Holds, leaf.Hidden),
+		}
 		if !leaf.Hidden && leaf.Outcome != engine.GaveBack {
 			l.Want, l.Holds = inJSON(leaf.Want), inJSON(leaf.Holds)
 		}

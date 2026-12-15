@@ -356,7 +356,7 @@ func (m *machine) syncWith(opts sync.Options) state.SyncResult {
 	if err != nil {
 		m.w.t.Fatalf("sync on %s: %v", m.name, err)
 	}
-	return result
+	return result.SyncResult
 }
 
 func (m *machine) printed(text string) bool {

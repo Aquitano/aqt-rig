@@ -71,9 +71,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
-			end := syncEnd(say, result, opts)
+			end := syncEnd(say, result.SyncResult, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
-				if upgradeWhenDue(cmd.Context(), sys, m, result, say, opts.DryRun) {
+				if upgradeWhenDue(cmd.Context(), sys, m, result.SyncResult, say, opts.DryRun) {
 					events = append(events, report.Upgrade)
 				}
 			}
@@ -89,15 +89,16 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 
 // syncResult is how a sync ended and what its apply did, as status --json says them.
 type syncResult struct {
-	Sync  status.Sync  `json:"sync"`
-	Apply *applyResult `json:"apply,omitempty"`
+	Sync        status.Sync      `json:"sync"`
+	DryRun      bool             `json:"dry_run"`
+	ApplyReason sync.ApplyReason `json:"apply_reason,omitempty"`
+	Apply       *applyResult     `json:"apply,omitempty"`
 }
 
-// syncResultOf is the result of the sync that ended with last. A dry run saves no record, so only
-// last says how it would end. The saved apply holds the changes, which last leaves out.
-func syncResultOf(sys *System, repo string, last state.SyncResult, dryRun bool) syncResult {
+// The saved sync record has the history. Only this run's report has the apply decisions.
+func syncResultOf(sys *System, repo string, run sync.Result, dryRun bool) syncResult {
 	st, err := state.Open(sys.Home).Load()
-	record := &state.SyncRecord{Last: last}
+	record := &state.SyncRecord{Last: run.SyncResult}
 	if err == nil && st.Sync != nil && !dryRun {
 		record = st.Sync
 	}
@@ -105,10 +106,9 @@ func syncResultOf(sys *System, repo string, last state.SyncResult, dryRun bool) 
 	if rigErr != nil {
 		rig = config.DefaultRig()
 	}
-	result := syncResult{Sync: status.SyncOf(record, rig, repo)}
-	if err == nil && last.Apply != nil && st.Apply != nil {
-		applied := applyResultOf(st.Apply, repo, sys.Home)
-		result.Apply = &applied
+	result := syncResult{Sync: status.SyncOf(record, rig, repo), DryRun: dryRun, ApplyReason: run.ApplyReason}
+	if run.Report != nil {
+		result.Apply = applyResultOf(*run.Report, repo, sys.Home)
 	}
 	return result
 }
