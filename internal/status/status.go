@@ -636,7 +636,7 @@ func collectSkills(env Env, st state.State) Skills {
 		return Skills{Error: err.Error()}
 	}
 	actions := map[string]links.Action{}
-	for _, e := range links.Plan(links.Input{Home: env.Home, Repo: env.Repo, Want: plan.Wants(env.Home), Recorded: skills.Records(st), Skills: true}) {
+	for _, e := range links.Plan(links.Input{Home: env.Home, Repo: env.Repo, Want: plan.Wants(env.Home), Recorded: skills.Records(st, env.Home), Skills: true}) {
 		actions[e.Path] = e.Action
 	}
 	var s Skills

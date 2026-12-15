@@ -32,7 +32,7 @@ type verdict struct {
 // change, and each link, file and step is made at its place. Skill links follow.
 func (r *run) calls() error {
 	r.recorded = r.linksInHome(r.before.Links)
-	r.skillRecords = r.linksInHome(skills.Records(r.before))
+	r.skillRecords = r.linksInHome(skills.Records(r.before, r.env.Home))
 	r.installed = slices.Clone(r.before.Installed)
 	if err := r.readValues(); err != nil {
 		return err

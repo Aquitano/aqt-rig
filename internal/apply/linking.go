@@ -22,7 +22,7 @@ import (
 func (r *run) heldSkillRecords(plan skills.Plan) (decided, held []state.Link) {
 	decided, held, out := plan.Hold(r.skillRecords, r.env.Home)
 	for _, dir := range out {
-		r.print(Fail, "skills", links.Display(dir, r.env.Home)+" holds skill links aqt-rig made and leads out of the home folder through a link, so they stay")
+		r.print(Fail, "skills", links.Display(dir, r.env.Home)+": leads out of the home folder through a link, so aqt-rig changes nothing in it; make the link on its way lead into the home folder, or remove by hand the skill links aqt-rig made there and move back what they replaced")
 		r.fail("skills")
 	}
 	return decided, held

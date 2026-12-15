@@ -241,7 +241,7 @@ func TestAnExcludedSkillLosesALinkAnEarlierVersionMadeBelowAJunction(t *testing.
 	if _, err := os.Stat(filepath.Join(link, "SKILL.md")); err != nil {
 		t.Fatalf("the link an earlier version made does not open: %v", err)
 	}
-	f.records = skills.Records(state.State{Skills: &state.SkillLayout{Source: f.source, Dirs: []string{filepath.Dir(link)}}})
+	f.records = skills.Records(state.State{Skills: &state.SkillLayout{Source: f.source, Dirs: []string{filepath.Dir(link)}}}, f.home)
 	f.profiles.Agents[1].Exclude = []string{"synced", "alpha"}
 	f.apply(t)
 	if links.Exists(link) {
@@ -373,6 +373,15 @@ func TestARecordedLinkBehindAFolderThatBecameALinkStays(t *testing.T) {
 		if _, err := os.Lstat(path); err != nil {
 			t.Errorf("a link behind a folder that became a link was removed: %v", err)
 		}
+	}
+	if adopted := skills.Records(state.State{Skills: &state.SkillLayout{Source: f.source, Dirs: []string{filepath.Join(gone, "skills")}}}, f.home); len(adopted) > 0 {
+		t.Errorf("adopted %v from a folder that leads out of the home folder", adopted)
+	}
+	if err := os.Remove(filepath.Join(outside, "skills", "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	if _, held, out := plan.Hold(held, f.home); len(held)+len(out) > 0 {
+		t.Errorf("held %v and named %v once the owner removed the link by hand", held, out)
 	}
 }
 

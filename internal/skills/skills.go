@@ -164,12 +164,17 @@ func insideHome(home, dir string) bool {
 
 // Hold splits the records into those the plan decides and those that stay as they are: those in
 // the folder of an agent whose folder is a link, until it is a folder again, and those in a folder
-// that leads out of the home folder through a link, which it names.
+// that leads out of the home folder through a link, which it names, while their link still points
+// where aqt-rig made it point or the copy of what it replaced is still there. Other records in such
+// a folder are dropped, so the owner who removes those links by hand ends the hold.
 func (p Plan) Hold(records []state.Link, home string) (decided, held []state.Link, out []string) {
 	for _, record := range records {
 		dir := filepath.Dir(record.Path)
 		switch {
 		case !insideHome(home, dir):
+			if !links.StillMade(record.Path, record) && (record.MovedTo == "" || !links.Exists(record.MovedTo)) {
+				continue
+			}
 			if !slices.Contains(out, dir) {
 				out = append(out, dir)
 			}
@@ -211,16 +216,16 @@ func Held(records []state.Link, home, repo string) Plan {
 
 // Records are the skill links apply recorded. While the state still holds the layout of a release
 // before 0.8, which recorded no single link, they include the links that release made: in each
-// folder of the layout that is no link, every link that points at the skill of its own name in the
-// recorded source.
-func Records(st state.State) []state.Link {
+// folder of the layout that is no link and does not lead out of home, every link that points at
+// the skill of its own name in the recorded source.
+func Records(st state.State, home string) []state.Link {
 	records := slices.Clone(st.SkillLinks)
 	if st.Skills == nil || st.Skills.Source == "" {
 		return records
 	}
 	source := links.Canonical(st.Skills.Source)
 	for _, dir := range st.Skills.Dirs {
-		if _, isLink := links.Target(dir); isLink {
+		if _, isLink := links.Target(dir); isLink || !insideHome(home, dir) {
 			continue
 		}
 		entries, _ := os.ReadDir(dir)
