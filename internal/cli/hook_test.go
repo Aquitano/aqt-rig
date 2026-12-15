@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -385,7 +386,14 @@ func TestSyncPushesTheDeletionOfASkillAnExcludeStillNames(t *testing.T) {
 		t.Fatalf("push: %s", w.lastPush)
 	}
 	w.f.git(w.mac, "pull", "-q", "--ff-only")
-	if err := os.RemoveAll(filepath.Join(w.mac, "common", "agents", "skills", "review")); err != nil {
+	skills := filepath.Join(w.mac, "common", "agents", "skills")
+	if err := os.RemoveAll(filepath.Join(skills, "review")); err != nil {
+		t.Fatal(err)
+	}
+	// Sync dates the deletion by the folder that held the skill, and commits it once that is past
+	// the quiet period.
+	quiet := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(skills, quiet, quiet); err != nil {
 		t.Fatal(err)
 	}
 	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
