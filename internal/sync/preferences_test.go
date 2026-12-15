@@ -179,3 +179,38 @@ func TestPreferenceCaptureWaitsForRequiredValues(t *testing.T) {
 		t.Fatalf("capture while waiting: %+v %v", got, pc.lines)
 	}
 }
+
+func TestInterruptedPreferenceAcceptanceSurvivesRetry(t *testing.T) {
+	pc := preferenceWorld(t).pc
+	pc.git("remote", "remove", "origin")
+	head := pc.head()
+	pc.writeHome("prefs.json", `{"effortLevel":"high","flag":false}`)
+	records := filepath.Join(state.Open(pc.home).Dir(), "records")
+	rel, err := filepath.Rel(pc.repo, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(pc.repo, ".git", "hooks", "post-merge")
+	script := `#!/bin/sh
+echo '{"effortLevel":"high","flag":true}' > ../home/prefs.json
+records='` + filepath.ToSlash(rel) + `'
+mv "$records" "$records.saved" && echo blocked > "$records"
+`
+	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := pc.sync(); got.State != state.SyncError || pc.head() == head || pc.homeJSON("prefs.json")["flag"] != true {
+		t.Fatalf("expected a failed base save after advancing Git: %+v", got)
+	}
+	for _, path := range []string{hook, records} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(records+".saved", records); err != nil {
+		t.Fatal(err)
+	}
+	if got := pc.sync(); got.State != state.SyncOK || pc.homeJSON("prefs.json")["flag"] != true || len(got.Preferences) != 1 || got.Preferences[0].Action != state.PreferenceCaptured {
+		t.Fatalf("retry lost the edit: %+v", got)
+	}
+}

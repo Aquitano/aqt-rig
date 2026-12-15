@@ -237,7 +237,7 @@ func Load(repo, profile string, os OS) (Plan, error) {
 		return Plan{}, err
 	}
 	plan := planOf(repo, profile, spec, profiles.files)
-	if err := plan.loadPreferences(); err != nil {
+	if err := plan.loadPreferences(tree{repo: repo}); err != nil {
 		return plan, err
 	}
 	return plan, nil

@@ -57,37 +57,40 @@ func (p Preference) File() string {
 	return fmt.Sprintf("%s/%x.json", PreferencesDir, sha256.Sum256([]byte(p.Target+"\x00"+doc.Key(p.Key))))
 }
 
-func (p *Plan) loadPreferences() *Error {
+func (p *Plan) loadPreferences(files tree) *Error {
 	for _, c := range p.Of(FileCall) {
 		if _, ok := c.Format.KeyWise(); !ok {
 			continue
 		}
-		if err := p.loadSettings(c.Target, nil, c.Doc); err != nil {
+		if err := p.loadSettings(files, c.Target, nil, c.Doc); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p *Plan) loadSettings(target string, key doc.Path, object Value) *Error {
+func (p *Plan) loadSettings(files tree, target string, key doc.Path, object Value) *Error {
 	for i := range object.Members {
 		m := &object.Members[i]
 		path := append(slices.Clone(key), m.Key)
 		if m.Value.Mode == Sync {
 			pref := Preference{Target: target, Key: path}
 			p.Inputs = append(p.Inputs, pref.File())
-			if err := m.Value.loadPreference(p.repo, pref); err != nil {
+			if err := m.Value.loadPreference(files, pref); err != nil {
 				return &Error{Path: pref.File(), Message: err.Error()}
 			}
-		} else if err := p.loadSettings(target, path, m.Value); err != nil {
+		} else if err := p.loadSettings(files, target, path, m.Value); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (v *Value) loadPreference(repo string, expected Preference) error {
-	name := expected.File()
+func (v *Value) loadPreference(files tree, expected Preference) error {
+	repo, name := files.repo, expected.File()
+	if err := files.checkPreferenceEntry(name); err != nil {
+		return err
+	}
 	dir, err := os.Lstat(filepath.Join(repo, PreferencesDir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -117,5 +120,17 @@ func (v *Value) loadPreference(repo string, expected Preference) error {
 	}
 	v.Raw = pref.Value
 	v.Preference = name
+	return nil
+}
+
+func (files tree) checkPreferenceEntry(name string) error {
+	// The hook copies only regular files. Check the original Git entries before
+	// interpreting a missing file in that snapshot as an unset preference.
+	if dir, ok := files.listed[PreferencesDir]; ok && dir.kind != folderEntry {
+		return errors.New("preferences must be a real folder")
+	}
+	if file, ok := files.listed[name]; ok && file.kind != fileEntry {
+		return errors.New("expected a regular preference file up to 64 KiB")
+	}
 	return nil
 }

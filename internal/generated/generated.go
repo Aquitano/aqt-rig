@@ -1294,28 +1294,3 @@ func (d *decided) preferences() {
 		d.Preferences = append(d.Preferences, edit)
 	}
 }
-
-// AcceptPreference advances only the key published in the commit. The live file
-// belongs to the app throughout the Git operation.
-func AcceptPreference(store state.Store, pref config.Preference) error {
-	stored, ok, err := store.Records(pref.Target)
-	if err != nil || !ok {
-		return err
-	}
-	for i, r := range stored.Records {
-		if !r.Synced || len(r.Pending) > 0 || !slices.Equal(r.Address, pref.Key) {
-			continue
-		}
-		value, err := doc.FromJSON(pref.Value)
-		if err != nil {
-			return err
-		}
-		base, err := rawOf(value)
-		if err != nil {
-			return err
-		}
-		stored.Records[i].Base = base
-		return store.SaveRecords(stored)
-	}
-	return nil
-}

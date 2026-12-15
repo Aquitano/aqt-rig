@@ -312,7 +312,10 @@ func kindAt(entries []git.TreeEntry, name string) string {
 // that deletes one is, through changesInput, for a link to it, and the build leaves out the skill
 // names, which such a push leaves stale, unless it changes a file the build reads.
 func buildInput(file string) bool {
-	return strings.HasPrefix(file, config.PreferencesDir+"/") && path.Ext(file) == ".json" || file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
+	if file == config.PreferencesDir || strings.HasPrefix(file, config.PreferencesDir+"/") && path.Ext(file) == ".json" {
+		return true
+	}
+	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
 		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
 }
 

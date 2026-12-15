@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 // State is the remembered result of earlier runs.
 type State struct {
+	PendingPreferences *PreferenceCommit `json:"pending_preferences,omitempty"`
 	// Links are the links apply made that still point where it made them point.
 	Links []Link       `json:"links,omitempty"`
 	Apply *ApplyResult `json:"apply,omitempty"`
@@ -538,6 +540,19 @@ func (s Store) Save(st State) error {
 	return WriteFile(s.file(), append(data, '\n'))
 }
 
+// PreferenceCommit survives a crash between publishing preferences and saving their bases.
+type PreferenceCommit struct {
+	Repo   string           `json:"repo"`
+	Commit string           `json:"commit"`
+	Bases  []PreferenceBase `json:"bases"`
+}
+
+type PreferenceBase struct {
+	Target string          `json:"target"`
+	Key    []string        `json:"key"`
+	Base   json.RawMessage `json:"base"`
+}
+
 // StoreRecords is what aqt-rig remembers of one store of the undo store: a record per address it
 // manages, with the target and format they were made for. The values are real, secrets included,
 // since giving back needs them, so they stay in the state folder with mode 600 and are never
@@ -597,6 +612,35 @@ func (s Store) SaveRecords(records StoreRecords) error {
 		return err
 	}
 	return WriteFile(path, data)
+}
+
+// AcceptPreferences is replayable. Leave the commit pending until all its
+// bases have been saved, without reading or writing any app file.
+func (s Store) AcceptPreferences(commit *PreferenceCommit) error {
+	for _, pref := range commit.Bases {
+		stored, ok, err := s.Records(pref.Target)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		for i, r := range stored.Records {
+			if !r.Synced || len(r.Pending) > 0 || !slices.Equal(r.Address, pref.Key) {
+				continue
+			}
+			stored.Records[i].Base = pref.Base
+			if err := s.SaveRecords(stored); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	return s.Update(func(st *State) {
+		if p := st.PendingPreferences; p != nil && p.Commit == commit.Commit && p.Repo == commit.Repo {
+			st.PendingPreferences = nil
+		}
+	})
 }
 
 // AllRecords lists the records of every store that has any. A record file that cannot be read is

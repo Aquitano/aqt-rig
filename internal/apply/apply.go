@@ -199,6 +199,9 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if r.before, err = r.store.Load(); err != nil {
 		return Report{}, fmt.Errorf("read the state: %w", err)
 	}
+	if err := r.recoverPreferences(checkout); err != nil {
+		return Report{}, fmt.Errorf("recover published preferences: %w", err)
+	}
 	if r.before.Apply != nil {
 		r.undoWaiting = r.before.Apply.UndoWaiting
 	}
@@ -233,6 +236,32 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	reached(engine.Based)
 	r.report.Saved = result
 	return r.report, err
+}
+
+func (r *run) recoverPreferences(checkout string) error {
+	pending := r.before.PendingPreferences
+	if pending == nil || pending.Repo != checkout || r.opts.DryRun || r.env.NotChosen {
+		return nil
+	}
+	if r.head == "" {
+		return errors.New("cannot establish the checked-out revision")
+	}
+	if pending.Commit != r.head {
+		// A rejected push leaves an unreachable candidate. A later fetch can
+		// also bring in the published commit followed by someone else's edits.
+		repo := git.Repo{Dir: r.env.Repo}
+		if _, err := repo.Resolve(r.ctx, pending.Commit); err != nil {
+			if git.ExitCode(err) == 1 {
+				return nil
+			}
+			return err
+		}
+		_, behind, err := repo.AheadBehind(r.ctx, r.head, pending.Commit)
+		if err != nil || behind != 0 {
+			return err
+		}
+	}
+	return r.store.AcceptPreferences(pending)
 }
 
 func (r *run) run() error {

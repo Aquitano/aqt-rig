@@ -10,6 +10,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/doc"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
@@ -175,6 +176,10 @@ func (r *run) publish(files map[string][]byte, pending []config.Preference) erro
 	if err != nil {
 		return err
 	}
+	checkpoint, err := r.preparePreferences(commit, pending)
+	if err != nil {
+		return err
+	}
 	// Publish exactly this child. A rejected push must leave no local config
 	// commit that could hold back the next sync or cause a merge conflict.
 	if !r.result.LocalOnly {
@@ -194,17 +199,33 @@ func (r *run) publish(files map[string][]byte, pending []config.Preference) erro
 	}
 	// The app may have changed again during the push, even back to the old base.
 	// Only update the accepted revision. A second apply could overwrite that edit.
-	for _, pref := range pending {
-		if err := generated.AcceptPreference(r.store, pref); err != nil {
-			return err
-		}
-		r.describePreference(pref, state.PreferenceCaptured, "")
-	}
-	checkout, err := links.Real(r.repo.Dir)
-	if err != nil {
+	if err := r.store.AcceptPreferences(checkpoint); err != nil {
 		return err
 	}
-	return r.rememberSettings(commit, checkout)
+	for _, pref := range pending {
+		r.describePreference(pref, state.PreferenceCaptured, "")
+	}
+	return r.rememberSettings(commit, checkpoint.Repo)
+}
+
+func (r *run) preparePreferences(commit string, prefs []config.Preference) (*state.PreferenceCommit, error) {
+	checkout, err := links.Real(r.repo.Dir)
+	if err != nil {
+		return nil, err
+	}
+	c := &state.PreferenceCommit{Repo: checkout, Commit: commit}
+	for _, pref := range prefs {
+		value, err := doc.FromJSON(pref.Value)
+		if err != nil {
+			return nil, err
+		}
+		base, err := doc.MarshalTyped(value)
+		if err != nil {
+			return nil, err
+		}
+		c.Bases = append(c.Bases, state.PreferenceBase{Target: pref.Target, Key: pref.Key, Base: base})
+	}
+	return c, r.store.Update(func(st *state.State) { st.PendingPreferences = c })
 }
 
 // A preference-only fast-forward may be used offline after its settings have applied.
