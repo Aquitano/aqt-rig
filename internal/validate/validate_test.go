@@ -143,12 +143,12 @@ func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
 // .env.local, else the line of .env.schema. One run of Varlock serves every profile. A function
 // that fails on this machine, as exec() of a password manager does in CI, is no problem of the
 // repo, nor is a value made of it, nor a function a plugin that did not load here would give. A
-// call that fails everywhere is.
+// call that fails everywhere is, and so is forEnv(), since aqt-rig sets no current environment.
 func TestAnInvalidValueIsCheckedOnTheLineThatSetsIt(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
 		"rig.yaml":    "",
-		".env.schema": "# @defaultSensitive=false\n# ---\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n# @type=number\nCOST='$5'\nALIAS=fallback($TOKN, \"none\")\nLEVEL=fallback(verbose)\nVAULT=op(\"op://dev/token\")\n",
+		".env.schema": "# @defaultSensitive=false\n# ---\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n# @type=number\nCOST='$5'\nALIAS=fallback($TOKN, \"none\")\nLEVEL=fallback(verbose)\nVAULT=op(\"op://dev/token\")\n# @sensitive @required=forEnv(devbox)\nNOTE=exec(`false`)\n",
 		".env.local":  "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=x509\nPORT=bad\n",
 	}
 	for name, text := range files {
@@ -173,6 +173,7 @@ func TestAnInvalidValueIsCheckedOnTheLineThatSetsIt(t *testing.T) {
 		{File: ".env.schema", Line: 12, Message: "COST: Unable to coerce string to number"},
 		{File: ".env.schema", Line: 13, Message: "ALIAS: the value is invalid"},
 		{File: ".env.schema", Line: 14, Message: "LEVEL: the value is invalid"},
+		{File: ".env.schema", Line: 17, Message: "NOTE: the value is invalid"},
 		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema, so Varlock gives it no value; profiles lin, mac read it; help: aqt-rig env add EDITOR"},
 	}
 	if !reflect.DeepEqual(report.Problems, want) {

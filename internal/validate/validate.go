@@ -277,15 +277,16 @@ var (
 	// own, such as "Bearer ${TOKEN}". That one is reported where it is wrong.
 	dependencyFailed = regexp.MustCompile(`^Dependency \S+ is invalid$`)
 	// misused is Varlock's problem for a function called in a way that fails on every machine: a
-	// reference to a name the schema does not have, the wrong number or kind of arguments, or an
-	// argument that has to be written out or is out of range. An unknown function is not one,
+	// reference to a name the schema does not have, the wrong number or kind of arguments, an
+	// argument that has to be written out or is out of range, or forEnv(), since aqt-rig sets no
+	// current environment. An unknown function is not one,
 	// since a plugin's function is unknown only where the plugin did not load.
 	misused = regexp.MustCompile(`^(?:` + strings.Join([]string{
 		`\w+\(\): expects (?:exactly|at least|at most) \d+ `,
 		`\w+\(\): Resolver (?:does not support|expects only) key-value args`,
 		`After switching to key-value function args`,
 		`\w+\(\): (?:\w+\(\) )?[\w ]*(?:must be|expects) a (?:single )?static `,
-		`(?:ref|regex|randomNum|randomHex|randomString)\(\): `,
+		`(?:forEnv|ref|regex|randomNum|randomHex|randomString)\(\): `,
 		`generateOtp\(\): (?:digits|period|algorithm|encoding) `,
 		`cache\(\): cannot cache `,
 	}, "|") + `)`)
