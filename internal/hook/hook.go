@@ -1,6 +1,5 @@
-// Package hook keeps the clone's git pre-push hook in step with hooks.pre-push in rig.yaml, and
-// is the check that hook runs: a push that changes the TypeScript must carry a rig.ts that
-// builds a config without problems.
+// Package hook installs the clone's git pre-push hook, and is the check that hook runs: a push
+// that changes the TypeScript must carry a rig.ts that builds a config without problems.
 package hook
 
 import (
@@ -21,8 +20,12 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/links"
 )
 
-// marker is the line that makes a pre-push hook aqt-rig's own.
-const marker = "# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file."
+// marker is the line that makes a pre-push hook aqt-rig's own, and earlierMarker the one releases
+// before 0.8.0 wrote, whose hook aqt-rig replaces too.
+const (
+	marker        = "# Written by aqt-rig, which replaces this file; a pre-push hook of your own in its place stays."
+	earlierMarker = "# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file."
+)
 
 // Script is the pre-push hook aqt-rig writes. Without aqt-rig on PATH, or with one too old to know
 // the hook command, which is wrong usage, it lets the push through, since a missing tool must not
@@ -48,10 +51,9 @@ const Line = `aqt-rig hook pre-push "$@" || exit 1`
 type Outcome string
 
 const (
-	// Unchanged is a hook that already matched the setting.
+	// Unchanged is aqt-rig's current hook, already in place.
 	Unchanged Outcome = "unchanged"
 	Installed Outcome = "installed"
-	Removed   Outcome = "removed"
 	// Foreign is a pre-push hook aqt-rig did not write, which stays.
 	Foreign Outcome = "foreign"
 	// Outside is a core.hooksPath outside the clone's git folder, where aqt-rig writes nothing.
@@ -69,8 +71,6 @@ func (r Result) Message() string {
 	switch r.Outcome {
 	case Installed:
 		return "installed " + r.Path + ", which refuses a push whose " + config.EntryFile + " does not build"
-	case Removed:
-		return "removed aqt-rig's " + r.Path + ", since rig.yaml does not ask for it"
 	case Foreign:
 		return r.Path + " is not aqt-rig's, so it stays; to check pushes, add this line to it before anything reads standard input: " + Line
 	case Outside:
@@ -86,9 +86,9 @@ func (r Result) NeedsOwner() bool {
 	return r.Outcome == Foreign || r.Outcome == Outside
 }
 
-// Ensure makes the clone's pre-push hook match want: it writes aqt-rig's hook, or removes it, and
+// Ensure writes aqt-rig's pre-push hook into the clone, or replaces an older one of aqt-rig's, and
 // leaves a hook someone else wrote alone.
-func Ensure(ctx context.Context, repo string, want bool) (Result, error) {
+func Ensure(ctx context.Context, repo string) (Result, error) {
 	dir, inside, err := hooksDir(ctx, repo)
 	if err != nil {
 		return Result{}, err
@@ -99,12 +99,7 @@ func Ensure(ctx context.Context, repo string, want bool) (Result, error) {
 		return Result{}, err
 	}
 	switch {
-	case !want && inside && (found == oursOld || found == oursCurrent):
-		if err := os.Remove(path); err != nil {
-			return Result{}, fmt.Errorf("remove %s: %w", path, err)
-		}
-		return Result{Removed, path}, nil
-	case !want || found == oursCurrent:
+	case found == oursCurrent:
 		return Result{Unchanged, path}, nil
 	case found == foreign:
 		return Result{Foreign, path}, nil
@@ -170,7 +165,7 @@ func inspect(path string) (existing, error) {
 
 func isOurs(data []byte) bool {
 	lines := strings.SplitN(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n", 3)
-	return len(lines) > 1 && lines[1] == marker
+	return len(lines) > 1 && (lines[1] == marker || lines[1] == earlierMarker)
 }
 
 // hooksDir is the folder git takes hooks from, core.hooksPath included, and whether it is inside

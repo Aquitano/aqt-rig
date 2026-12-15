@@ -62,7 +62,7 @@ func TestAProblemOfACallIsOnTheLineThatMadeIt(t *testing.T) {
 	}
 }
 
-// What an earlier rig.yaml held besides its settings belongs in rig.ts, and each key says so.
+// What an earlier rig.yaml held besides its settings belongs in rig.ts or is gone, and each key says so.
 func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 	root := tsRepo(t)
 	for text, problem := range map[string]string{
@@ -71,6 +71,7 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		"default: {linux: lin}\n":          "default: belongs in rig.ts now: write it in rig({ default })",
 		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: call each module from a profile in rig({ profiles })",
 		"skills: {source: shared}\n":       "skills: belongs in rig.ts now: pass skills: { from } to agents(), or call m.skills(dir, from, options)",
+		"hooks: {pre-push: true}\n":        "hooks: is not read any more, since aqt-rig always installs its pre-push hook; remove this key",
 		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
 		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",
 		"sync: {}\n---\nprofiles: {}\n":    "a second YAML document, which rig.yaml does not take",

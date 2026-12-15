@@ -15,7 +15,7 @@ Out of scope: deploying Docker stacks, a package list format of its own, secrets
 ## Commands
 
 ```
-aqt-rig new [<dir>] [--agents claude,codex,opencode] [--pre-push=false] [--values] [--workflow] [--skill local|global|none] [--yes]
+aqt-rig new [<dir>] [--agents claude,codex,opencode] [--values] [--workflow] [--skill local|global|none] [--yes]
 aqt-rig init [<git-url>] [--profile NAME] [--repo PATH] [--no-timer] [--install-tools ask|auto|never] [--replace-in-the-way]
              [--id ID] [--report-url URL] [--report-token-file PATH]
 aqt-rig tools [--install-tools ask|auto|never]
@@ -139,7 +139,7 @@ A machine without an `id` has no assignment. A machine reads only its own entry:
 ## Files
 
 ```
-~/.dotfiles/rig.yaml             the settings aqt-rig reads without building rig.ts: rig, hooks, sync, upgrade
+~/.dotfiles/rig.yaml             the settings aqt-rig reads without building rig.ts: rig, sync, upgrade
 ~/.dotfiles/rig.ts               the profiles, and the modules it imports
 ~/.dotfiles/.env.schema          every value rig.ts uses, for Varlock (see Values)
 ~/.dotfiles/.env.local           gitignored: this machine's own values
@@ -154,8 +154,6 @@ A machine without an `id` has no assignment. A machine reads only its own entry:
 ```yaml
 # rig.yaml
 rig: "0.6.1"                                           # the aqt-rig release every machine applies with; see The pinned release
-hooks:
-  pre-push: true                                       # see The pre-push hook
 sync:
   branch: main
   every: 1h
@@ -194,7 +192,7 @@ A problem in a config file names the file, by its slash path relative to the rep
 rig.ts is an authoring layer only: every command that needs the plan runs rig.ts and uses what it built, which no file holds. aqt-rig runs it itself, so no machine needs Node or mise to build or apply (see Building and keeping it deterministic). Extensions are programs of their own, which run with Node after `sync`, `apply` and `upgrade` when the repo has any: the `node` on the tool path, or one `init` downloads (see Extensions).
 
 ```
-rig.yaml           rig, hooks, sync, upgrade; no profiles, default, modules or skills
+rig.yaml           rig, sync, upgrade; no profiles, default, modules or skills
 rig.ts             export default rig({profiles, default}); imports the modules
 modules/<name>.ts  export function name(m: Machine, ...) { m.link(...); ... }, named for what it sets up
 .rig/aqt-rig.ts    the helper's types for an editor and tsc; gitignored, written by new, init, validate and apply
@@ -237,7 +235,7 @@ export function base(m: Machine, { bashTimeoutMs = 120_000 } = {}) {
 
 Only `rig.ts` at the root is special; any other file name works. The example names a module file for what it sets up, `modules/base.ts` and `modules/agents.ts`, and keeps the files those modules link in folders of their own, such as `base/` and `common/agents/`, so a link source is a path from the repo root in code, in errors and in `why`, and no two editor tabs read `rig.ts`. Its `tsconfig.json` includes `rig.ts`, `modules/**/*.ts`, `lib/**/*.ts`, `extensions/**/*.ts` and `.rig/aqt-rig.ts`.
 
-`rig`, `hooks`, `sync` and `upgrade` stay in `rig.yaml`, because sync reads them before and after it pulls; none may depend on rig.ts. Each other key that rig.ts owns is a problem in `rig.yaml` that names where it goes: `config`, which earlier versions read, says to remove it, `profiles` and `default` say to write them in `rig()`, `modules` says to call modules from a profile, and `skills`, whose `source` named the folder of the shared skills, says to pass `skills: { from }` to `agents()` or call `m.skills(dir, from, options)`. `rig.yaml` takes no anchors, aliases or `<<` merge keys, no key written twice and no second YAML document, so each setting is read as it is written.
+`rig`, `sync` and `upgrade` stay in `rig.yaml`, because sync reads them before and after it pulls; none may depend on rig.ts. Each other key is a problem in `rig.yaml` that says what became of it: `config`, which earlier versions read, says to remove it, `hooks` says to remove it since aqt-rig always installs its pre-push hook, `profiles` and `default` say to write them in `rig()`, `modules` says to call modules from a profile, and `skills`, whose `source` named the folder of the shared skills, says to pass `skills: { from }` to `agents()` or call `m.skills(dir, from, options)`. `rig.yaml` takes no anchors, aliases or `<<` merge keys, no key written twice and no second YAML document, so each setting is read as it is written.
 
 ### Running rig.ts
 
@@ -470,13 +468,13 @@ What rig.ts builds, the plan, holds `at`, the place of the `rig()` call, `profil
 
 ### The pre-push hook
 
-`hooks: {pre-push: true}` in `rig.yaml` gives the clone a git `pre-push` hook that refuses a push whose rig.ts does not build or builds a config with problems, so a broken config never reaches the other machines, whose syncs would hold back on it. Without the key it is off, and nothing changes for a repo that does not ask for it.
+Every clone gets a git `pre-push` hook that refuses a push whose rig.ts does not build or builds a config with problems, so a broken config never reaches the other machines, whose syncs would hold back on it. No setting turns it off; a `pre-push` of the owner's own in its place stays, as below.
 
-A real `init` and `apply`, and `sync` when it is not a dry run, make the hook match the setting. Sync does it after its update and before its push, from `rig.yaml` as the commit the checkout is then on has it, never from the working tree, so a commit that turns the hook on or off takes effect for the next push, and an edit nobody committed changes nothing. `init` and `apply` read the working tree's `rig.yaml`, since there a person acts on what they see. The hook lives in the clone's hooks folder: `.git/hooks`, or the folder `core.hooksPath` names when that folder is inside the clone's git folder. Its text is:
+A real `init` and `apply`, and `sync` when it is not a dry run, install the hook. Sync does it after its update and before its push. The hook lives in the clone's hooks folder: `.git/hooks`, or the folder `core.hooksPath` names when that folder is inside the clone's git folder. Its text is:
 
 ```sh
 #!/bin/sh
-# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file.
+# Written by aqt-rig, which replaces this file; a pre-push hook of your own in its place stays.
 if ! command -v aqt-rig >/dev/null 2>&1; then
   echo "aqt-rig: not on PATH, so this push goes ahead without a check of rig.ts" >&2
   exit 0
@@ -490,10 +488,9 @@ fi
 exit "$code"
 ```
 
-A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push, and so does one too old to have the `hook` command, which exits 2 for wrong usage. aqt-rig knows its own hook by the second line, and replaces a hook of its own whose text differs, such as an older version's. It never follows a link: a `pre-push` that is a link, even one that leads nowhere or to aqt-rig's own text, is someone else's, a new hook is created only where nothing is, and the hooks folder counts as inside the git folder only after the links in both paths are resolved.
+A missing `aqt-rig` lets every push through with that line, since a missing tool must not stop every push, and so does one too old to have the `hook` command, which exits 2 for wrong usage. aqt-rig knows its own hook by the second line, or the line releases before 0.8.0 wrote there, `# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file.`, and replaces a hook of its own whose text differs, such as an older version's. It never follows a link: a `pre-push` that is a link, even one that leads nowhere or to aqt-rig's own text, is someone else's, a new hook is created only where nothing is, and the hooks folder counts as inside the git folder only after the links in both paths are resolved.
 
-- A `pre-push` aqt-rig did not write stays as it is, and the command says so with the line to add: `.git/hooks/pre-push is not aqt-rig's, so it stays; to check pushes, add this line to it before anything reads standard input: aqt-rig hook pre-push "$@" || exit 1`. With `core.hooksPath` naming a folder outside the git folder, such as a committed `.githooks`, aqt-rig writes nothing there, removes nothing there, also when the hook is off and the `pre-push` there is aqt-rig's, and gives the same line for that folder's `pre-push` when the hook is on.
-- With the setting off, they remove aqt-rig's own hook and nothing else.
+- A `pre-push` aqt-rig did not write stays as it is, and the command says so with the line to add: `.git/hooks/pre-push is not aqt-rig's, so it stays; to check pushes, add this line to it before anything reads standard input: aqt-rig hook pre-push "$@" || exit 1`. With `core.hooksPath` naming a folder outside the git folder, such as a committed `.githooks`, aqt-rig writes nothing there and gives the same line for that folder's `pre-push`.
 
 `aqt-rig hook pre-push <remote> <url>`, a hidden command, is what the hook runs. It works on the repo git runs it in, the current folder, never the one `machine.yaml` names, and takes no lock, since sync's own push runs it while sync holds the run lock. It reads git's lines, `<local ref> <local sha> <remote ref> <remote sha>`, and for each ref:
 
@@ -613,7 +610,6 @@ It asks these questions at a terminal, in this order, each one only when its fla
 | Question | Flag | Default | Asked when |
 |---|---|---|---|
 | Which coding agents get the instructions and the shared skills | `--agents claude,codex,opencode` | `claude,codex` | always |
-| A pre-push hook that refuses a push whose rig.ts does not build | `--pre-push=true\|false` | `true` | always |
 | Will this repo hold values or secrets, such as your git email or a token? aqt-rig reads them with Varlock | `--values` | no | always |
 | A GitHub Actions workflow that checks the config | `--workflow` | no | this aqt-rig is a release |
 | Where to install the aqt-rig agent skill | `--skill local\|global\|none` | `local` | always |
@@ -626,7 +622,6 @@ What each answer writes:
 - With values, the repo gets the example's `.env.schema`: a header that says how Varlock reads it and makes the profiles Varlock's environments, `RIG_PROFILE`, which that needs, and one example value, `GIT_EMAIL`, with a default, which `modules/base.ts` writes into git's config. Where shared secrets come from is the owner's choice in that file (see Values). Without values, `new` writes no `.env.schema` and no other env file, and its rig.ts reads no `env`, so no command says a word about Varlock until the owner declares a value with `aqt-rig env add`, which starts the schema with the same header. The example in this repository holds the values, and `new` without them removes `.env.schema` and the one read of `env.GIT_EMAIL`, so tests load the richer variant and a test runs `new` both ways. `.gitignore` ignores `.env.local` and `.env.*.local` either way, so a value added later stays on its machine.
 - The agents are the entries of `for` in `modules/agents.ts`, each as `{}`. That module calls `agents()` from the repo's own copy of the library at `lib/agents/` (see Coding agents), and each profile calls the module, which links each agent's instructions and its shared skills in the folder its adapter names. No agent leaves `for` empty, so no skill is linked and no agent is set up.
 - `aqt-rig new` and `aqt-rig module add agents` both copy the example's `lib/agents/`. A test checks the hash and minimum release in `lib/modules.json`. Both commands write the running release as the copy's `version`, so `aqt-rig module outdated` in a new repo says `current`. The example in this repository says `dev`.
-- The pre-push hook is `hooks: {pre-push: true}` in `rig.yaml`, which the example has; `false` writes `pre-push: false`.
 - A release of `aqt-rig` pins itself: `rig.yaml` gets `rig: "<version>"` at its end, as `aqt-rig pin` writes it (see The pinned release). A dev build pins nothing, and the example in this repository pins nothing either.
 - The workflow is `.github/workflows/aqt-rig.yml`, which runs on every push and pull request on `ubuntu-latest`. It downloads the release of the aqt-rig that ran `new`, `aqt-rig_<version>_linux_amd64.tar.gz` from the GitHub release `v<version>`, checks it against the release's `checksums.txt`, and, with `AQT_RIG_REPO` naming the checkout, runs `aqt-rig tools --install-tools auto` and `aqt-rig validate`. `tools` downloads the Varlock and the TypeScript this aqt-rig pins, and fails the job when it cannot, so `validate` checks the values, a sensitive one outside a file's content included, and the types, with the value types Varlock writes. Without Varlock both would pass a secret in a step's `env`. The checkout action is pinned to a full commit SHA, with the release tag in a comment, as this repo's own workflows pin it. A rig.ts that does not parse, throws or has a type error fails `validate`, and so the job. Neither Node nor mise takes part. A build that is not a release, such as `dev` or a version with a suffix, has no release to download, so `new` does not offer the workflow and refuses `--workflow`.
 - The skill choice defaults to `local`, which writes the embedded `aqt-rig` agent skill into `common/agents/skills/aqt-rig/` in the new repo, the folder its `agents()` call takes the shared skills from, so sync and apply carry it to every machine. `global` installs it into `~/.claude/skills/aqt-rig` and `~/.agents/skills/aqt-rig` after writing the repo. `none` installs no skill.

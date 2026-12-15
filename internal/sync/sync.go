@@ -739,23 +739,13 @@ func (r *run) underIncoming(head, target string) ([]string, error) {
 	return under, nil
 }
 
-// ensureHook makes the clone's pre-push hook match the rig.yaml of the commit the update left the
-// checkout on, before the push, so a push the owner makes from a clone only sync ever set up is
-// checked too. It reads the committed rig.yaml, never an edit nobody committed. A dry run changes
-// nothing, and a rig.yaml that does not load leaves the hook.
+// ensureHook installs the clone's pre-push hook before the push, so a push the owner makes from a
+// clone only sync ever set up is checked too. A dry run changes nothing.
 func (r *run) ensureHook() error {
 	if r.opts.DryRun {
 		return nil
 	}
-	committed, err := r.repo.ReadFilesAt(r.ctx, "HEAD", []string{"rig.yaml"})
-	if err != nil {
-		return nil //nolint:nilerr // Before the first commit no rig.yaml is committed to follow.
-	}
-	rig, err := config.ParseRig(committed["rig.yaml"])
-	if err != nil {
-		return nil //nolint:nilerr // Push and apply report a rig.yaml that does not load.
-	}
-	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo, rig.Hooks.PrePush)
+	result, err := hook.Ensure(r.ctx, r.env.Apply.Repo)
 	switch {
 	case err != nil:
 		r.print(apply.Warn, "hook", err.Error())

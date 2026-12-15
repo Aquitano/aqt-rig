@@ -16,8 +16,8 @@ func runtimeFor(sys *System) rigts.Runtime {
 	return rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 }
 
-// builtMachine is the machine found works on after running rig.ts, and with write also making
-// the hook match rig.yaml and writing .rig/aqt-rig.ts. Write only a repo chosenRepo gave; one the
+// builtMachine is the machine found works on after running rig.ts, and with write also installing
+// the pre-push hook and writing .rig/aqt-rig.ts. Write only a repo chosenRepo gave; one the
 // user did not choose is read without its programs. With pinned it first refuses, as
 // holdForPin does, before it builds or writes anything.
 func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Repo, remembered config.Machine, write, pinned bool) (machine, error) {
@@ -68,28 +68,19 @@ func runRig(ctx context.Context, sys *System, repo string, write bool) (config.B
 	return built, nil
 }
 
-// prepareClone makes the clone's pre-push hook match rig.yaml.
+// prepareClone installs the clone's pre-push hook and says what it did.
 func prepareClone(ctx context.Context, p printer, repo string) {
-	rig, err := config.LoadRig(repo)
-	if err != nil {
-		return
-	}
-	ensureHook(ctx, p.line, repo, rig)
-}
-
-// ensureHook makes the clone's pre-push hook match rig.yaml and says what it did.
-func ensureHook(ctx context.Context, say apply.Printer, repo string, rig config.Rig) {
 	if !isGitRepo(repo) {
 		return
 	}
-	result, err := hook.Ensure(ctx, repo, rig.Hooks.PrePush)
+	result, err := hook.Ensure(ctx, repo)
 	switch {
 	case err != nil:
-		say(apply.Warn, "hook", err.Error())
+		p.line(apply.Warn, "hook", err.Error())
 	case result.NeedsOwner():
-		say(apply.Warn, "hook", result.Message())
+		p.line(apply.Warn, "hook", result.Message())
 	case result.Message() != "":
-		say(apply.Info, "hook", result.Message())
+		p.line(apply.Info, "hook", result.Message())
 	}
 }
 

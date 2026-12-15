@@ -31,8 +31,7 @@ const (
 // a terminal the form asks for the rest.
 type newOptions struct {
 	// agents are the coding agents the example sets up, of agentChoices.
-	agents  []string
-	prePush bool
+	agents []string
 	// values says the repo holds values, which .env.schema declares for Varlock.
 	values   bool
 	workflow bool
@@ -45,14 +44,14 @@ type newOptions struct {
 var agentChoices = []string{"claude", "codex", "opencode"}
 
 func defaultNewOptions(release string) newOptions {
-	return newOptions{agents: []string{"claude", "codex"}, prePush: true, skill: skillLocal, release: release}
+	return newOptions{agents: []string{"claude", "codex"}, skill: skillLocal, release: release}
 }
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
-	agents                         []string
-	skill                          string
-	prePush, values, workflow, yes bool
+	agents                []string
+	skill                 string
+	values, workflow, yes bool
 }
 
 func newCommand(sys *System, g *globals) *cobra.Command {
@@ -103,7 +102,6 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringSliceVar(&f.agents, "agents", nil, "the coding agents that get the instructions and the shared skills, of claude, codex and opencode (default claude,codex)")
-	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.values, "values", false, "the repo holds values or secrets, such as a git email or a token, which aqt-rig reads with Varlock: write .env.schema with an example")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.StringVar(&f.skill, "skill", "", "where to install the aqt-rig agent skill: local, global or none (default local)")
@@ -139,7 +137,7 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 			o.agents = append(o.agents, name)
 		}
 	}
-	o.prePush, o.values, o.workflow = f.prePush, f.values, f.workflow
+	o.values, o.workflow = f.values, f.workflow
 	if err := choose(&o.skill, f.skill, skillLocal, skillGlobal, skillNone); err != nil {
 		return o, fmt.Errorf("--skill: %w", err)
 	}
@@ -250,10 +248,6 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		huh.NewGroup(huh.NewMultiSelect[string]().Title("Coding agents").
 			Description("Agents that get your instructions and shared skills, linked into their skill folders.").Options(agentOptions...).
 			Value(&o.agents)).WithHideFunc(skip("agents", always)),
-		huh.NewGroup(huh.NewConfirm().Title("Install pre-push hook?").
-			Description("Blocks git push if the pushed rig.ts does not build.").
-			Affirmative("Yes (recommended)").Negative("No").
-			Value(&o.prePush)).WithHideFunc(skip("pre-push", always)),
 		huh.NewGroup(huh.NewConfirm().Title("Will this repo hold values or secrets, such as your git email or a token?").
 			Description("aqt-rig reads them with Varlock.").
 			Affirmative("Yes").Negative("No (default)").

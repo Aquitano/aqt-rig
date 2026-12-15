@@ -17,15 +17,8 @@ import (
 // Every key is optional.
 type Rig struct {
 	Pin     Pin
-	Hooks   HookSettings
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
-}
-
-// HookSettings are the git hooks aqt-rig keeps in the clone.
-type HookSettings struct {
-	// PrePush refuses a push whose rig.ts does not build.
-	PrePush bool
 }
 
 type SyncSettings struct {
@@ -87,11 +80,12 @@ func DefaultRig() Rig {
 const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold.
-var rigKeys = []string{"rig", "hooks", "sync", "upgrade"}
+var rigKeys = []string{"rig", "sync", "upgrade"}
 
-// movedToEntry are keys an earlier rig.yaml held, and where each belongs now.
-var movedToEntry = map[string]string{
+// retiredKeys are keys an earlier rig.yaml held, and what became of each.
+var retiredKeys = map[string]string{
 	"config":   "is not read any more, since every repo writes its config in " + EntryFile + "; remove this key",
+	"hooks":    "is not read any more, since aqt-rig always installs its pre-push hook; remove this key",
 	"profiles": "belongs in " + EntryFile + " now: write it in rig({ profiles })",
 	"default":  "belongs in " + EntryFile + " now: write it in rig({ default })",
 	"modules":  "belongs in " + EntryFile + " now: call each module from a profile in rig({ profiles })",
@@ -137,19 +131,7 @@ func ParseRig(data []byte) (Rig, error) {
 func rigFrom(node *yaml.Node, p problems) Rig {
 	rig := DefaultRig()
 	p.writtenOnce(node)
-	if node != nil && node.Kind == yaml.MappingNode {
-		for _, e := range p.pairs(node) {
-			if where, moved := movedToEntry[e.key]; moved {
-				p.in(e.key).add(e.keyNode, "%s", where)
-			}
-		}
-	}
-	top := p.mapping(node, slices.Concat(rigKeys, slices.Collect(maps.Keys(movedToEntry)))...)
-	if node := p.in("hooks").mapping(top["hooks"], "pre-push")["pre-push"]; node != nil {
-		if err := node.Decode(&rig.Hooks.PrePush); err != nil {
-			p.in("hooks").in("pre-push").add(node, "%s is neither true nor false", node.Value)
-		}
-	}
+	top := p.settings(node, retiredKeys, rigKeys...)
 	rig.Pin = readPin(p.in("rig"), top["rig"])
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)
@@ -181,6 +163,19 @@ func readPin(p problems, node *yaml.Node) Pin {
 		p.add(node, "%v", err)
 	}
 	return Pin(text)
+}
+
+// settings reads a mapping of rig.yaml that may hold the allowed keys, and says for each retired key
+// what became of it.
+func (p problems) settings(node *yaml.Node, retired map[string]string, allowed ...string) mapping {
+	if node != nil && node.Kind == yaml.MappingNode {
+		for _, e := range p.pairs(node) {
+			if why, ok := retired[e.key]; ok {
+				p.in(e.key).add(e.keyNode, "%s", why)
+			}
+		}
+	}
+	return p.mapping(node, slices.Concat(allowed, slices.Collect(maps.Keys(retired)))...)
 }
 
 func readSync(p problems, node *yaml.Node, sync *SyncSettings) {

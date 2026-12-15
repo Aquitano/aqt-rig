@@ -1004,26 +1004,6 @@ func (r Repo) MergeBase(ctx context.Context, a, b string) (string, error) {
 	return base, err
 }
 
-// ReadFilesAt reads files as the commit rev has them, by slash path, regular files only: an entry
-// the commit has as a link or a submodule is missing from the result, as a file the commit does
-// not have is.
-func (r Repo) ReadFilesAt(ctx context.Context, rev string, paths []string) (map[string][]byte, error) {
-	if len(paths) == 0 {
-		return map[string][]byte{}, nil
-	}
-	entries, err := r.lsTree(ctx, rev, literal(paths...), "--full-tree")
-	if err != nil {
-		return nil, err
-	}
-	var regular []string
-	for _, e := range entries {
-		if e.Regular() {
-			regular = append(regular, e.Path)
-		}
-	}
-	return r.readAt(ctx, rev, regular)
-}
-
 // InIndex says whether the index holds path.
 func (r Repo) InIndex(ctx context.Context, path string) (bool, error) {
 	// The stage is written out, since a path such as 0:foo would be read as a stage and a path.

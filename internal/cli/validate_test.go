@@ -116,7 +116,7 @@ func TestValidateReportsAMisspeltKeyInRigYAML(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.repo, "rig.yaml", strings.Replace(string(rig), "  branch: main", "  brnch: main", 1))
-	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.yaml:10: sync: unknown key brnch; did you mean branch?\n") {
+	if code := f.run("--repo", f.repo, "validate"); code != 1 || !strings.Contains(f.out.String(), "rig.yaml:6: sync: unknown key brnch; did you mean branch?\n") {
 		t.Errorf("exit %d, printed:\n%s", code, f.out.String())
 	}
 }
@@ -159,7 +159,7 @@ func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
 	}
 	f.write(f.repo, "rig.yaml", string(rig)+"profiles: {}\n")
 	want := "modules/base.ts:12: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?\n" +
-		"rig.yaml:18: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
+		"rig.yaml:14: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s", code, f.out.String(), want)
 	}

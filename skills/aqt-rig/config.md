@@ -16,7 +16,7 @@ Import the core helpers and types from `"aqt-rig"`. Import modules from the file
 
 `only` and `exclude` of `m.skills` take skill names of `from` or glob patterns. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`, so `only` and `exclude` on `opencode` cannot hide a skill `claude` or `codex` gets.
 
-`rig.yaml` holds only `rig`, `hooks`, `sync` and `upgrade`. `validate` names any other key there and where it goes in `rig.ts`. A `skills` key there moves into `rig.ts` as `skills: { from }` of `agents()`.
+`rig.yaml` holds only `rig`, `sync` and `upgrade`. `validate` names any other key there and where it goes in `rig.ts`. A `skills` key there moves into `rig.ts` as `skills: { from }` of `agents()`.
 
 ## What replaces a hand-rolled setup
 

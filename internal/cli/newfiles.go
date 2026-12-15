@@ -84,11 +84,6 @@ const (
 
 // adjust writes the options into the example the build folder holds.
 func (o newOptions) adjust(build string) error {
-	if !o.prePush {
-		if err := replaceIn(filepath.Join(build, "rig.yaml"), "pre-push: true", "pre-push: false"); err != nil {
-			return err
-		}
-	}
 	if err := replaceIn(filepath.Join(build, filepath.FromSlash(codingModule)), defaultCoding, o.agentsForField()); err != nil {
 		return err
 	}

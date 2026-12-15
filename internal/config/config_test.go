@@ -426,7 +426,7 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 	}
 	rig, err := config.LoadRig(repo)
 	defaults := config.DefaultRig()
-	if err != nil || !rig.Hooks.PrePush || !reflect.DeepEqual(rig.Sync, defaults.Sync) || !reflect.DeepEqual(rig.Upgrade, defaults.Upgrade) {
+	if err != nil || !reflect.DeepEqual(rig.Sync, defaults.Sync) || !reflect.DeepEqual(rig.Upgrade, defaults.Upgrade) {
 		t.Errorf("rig.yaml: %+v, %v", rig, err)
 	}
 	copied, err := config.CopiedSkills(repo, rig)

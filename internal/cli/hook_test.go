@@ -36,8 +36,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
-// pushWorld is a repo with hooks.pre-push on, in a bare remote and two clones, and the PATH a
-// push runs with, which holds git and this test binary as aqt-rig, and no other aqt-rig.
+// pushWorld is a repo in a bare remote and two clones, and the PATH a push runs with, which holds
+// git and this test binary as aqt-rig, and no other aqt-rig.
 type pushWorld struct {
 	t        *testing.T
 	f        *fixture
@@ -66,13 +66,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 	if runtime.GOOS == "windows" || os.Link(exe, filepath.Join(bin, name)) != nil {
 		copyFile(t, exe, filepath.Join(bin, name))
 	}
-	var path []string
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if _, err := exec.LookPath(filepath.Join(dir, "aqt-rig")); err != nil {
-			path = append(path, dir)
-		}
-	}
-	w := &pushWorld{t: t, f: f, gitOnly: strings.Join(path, string(os.PathListSeparator))}
+	w := &pushWorld{t: t, f: f, gitOnly: rigtest.WithoutAqtRig(os.Getenv("PATH"))}
 	w.path = bin + string(os.PathListSeparator) + w.gitOnly
 
 	base := t.TempDir()
@@ -80,7 +74,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 	w.pc, w.mac = filepath.Join(base, "pc"), filepath.Join(base, "mac")
 	w.f.git(base, "init", "-q", "--bare", "-b", "main", remote)
 	w.f.git(base, "clone", "-q", remote, w.pc)
-	f.write(w.pc, "rig.yaml", "hooks: {pre-push: true}\nsync: {quiet: 0s}\n")
+	f.write(w.pc, "rig.yaml", "sync: {quiet: 0s}\n")
 	f.write(w.pc, ".gitignore", ".rig/\n")
 	f.write(w.pc, "rig.ts", fmt.Sprintf(`import { profile, rig } from "aqt-rig";
 import { a } from "./mods/a.ts";
@@ -195,7 +189,7 @@ func TestThePrePushHookRefuses(t *testing.T) {
 			return []string{"link ~/a.conf: mods/a.conf does not exist"}
 		}},
 		{"a rig.yaml that is a link, which no machine reads, whatever it points at", func(w *pushWorld) []string {
-			w.f.write(w.pc, "bad-rig.yaml", "hooks: {pre-push: true}\nbogus: 1\n")
+			w.f.write(w.pc, "bad-rig.yaml", "bogus: 1\n")
 			w.f.git(w.pc, "add", "bad-rig.yaml")
 			w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("bad-rig.yaml")+",rig.yaml")
 			w.f.git(w.pc, "commit", "-qm", "chore: rig.yaml as a link")
@@ -411,7 +405,7 @@ func TestAPushGoesAheadWhenAqtRigIsNotOnPath(t *testing.T) {
 	}
 }
 
-func TestAnOwnersPrePushHookStaysAndTurningTheSettingOffRemovesOnlyOurs(t *testing.T) {
+func TestAnOwnersPrePushHookStays(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	own := "#!/bin/sh\necho mine\n"
@@ -422,18 +416,5 @@ func TestAnOwnersPrePushHookStaysAndTurningTheSettingOffRemovesOnlyOurs(t *testi
 	}
 	if mustRead(t, filepath.Join(w.mac, ".git", "hooks", "pre-push")) != own {
 		t.Error("apply changed the owner's hook")
-	}
-	w.f.write(w.mac, "rig.yaml", "sync: {quiet: 0s}\n")
-	w.apply(w.mac)
-	if mustRead(t, filepath.Join(w.mac, ".git", "hooks", "pre-push")) != own {
-		t.Error("turning the setting off removed the owner's hook")
-	}
-	w.apply(w.pc)
-	w.f.write(w.pc, "rig.yaml", "sync: {quiet: 0s}\n")
-	if out := w.apply(w.pc); !strings.Contains(out, "removed aqt-rig's") {
-		t.Errorf("turning the setting off:\n%s", out)
-	}
-	if _, err := os.Stat(filepath.Join(w.pc, ".git", "hooks", "pre-push")); err == nil {
-		t.Error("aqt-rig's hook stayed after the setting went off")
 	}
 }

@@ -60,12 +60,6 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("new --values did not declare and read GIT_EMAIL")
 			}
 		}},
-		{"no hook", []string{"--pre-push=false"}, func(t *testing.T, dir string) {
-			t.Helper()
-			if rig := mustRead(t, filepath.Join(dir, "rig.yaml")); !strings.Contains(rig, "  pre-push: false\n") {
-				t.Errorf("rig.yaml:\n%s", rig)
-			}
-		}},
 		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
 			want := []string{"~/.agents/skills", "~/.config/opencode/skills"}
@@ -271,7 +265,7 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 			t.Errorf("new asked:\n%s%s", out, f.err.String())
 		}
 		rig := mustRead(t, filepath.Join(dir, "rig.yaml"))
-		if !strings.Contains(rig, "pre-push: true") || !strings.Contains(rig, "\nrig: \"1.2.3\"\n") || exists(dir, ".github") {
+		if !strings.Contains(rig, "\nrig: \"1.2.3\"\n") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
 		}
 		if !exists(dir, "common/agents/skills/aqt-rig/SKILL.md") || exists(f.home, ".claude/skills/aqt-rig/SKILL.md") {
