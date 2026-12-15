@@ -309,6 +309,7 @@ func TestASourceThatIsNoFolderIsAProblem(t *testing.T) {
 	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
 	for _, c := range []struct{ from, problem string }{
 		{"common/agents/skils", "skills: from: common/agents/skils does not exist; did you mean common/agents/skills?"},
+		{"common/agents/new", "skills: from: common/agents/new does not exist; to keep a folder without skills, add common/agents/new/.gitkeep"},
 		{"common/agents/skills/review/SKILL.md", "skills: from: common/agents/skills/review/SKILL.md is a file, not a folder of skills"},
 	} {
 		withSkills(t, root, rigtest.Skills{From: c.from, Agents: map[string]rigtest.Agent{"claude": {}}})

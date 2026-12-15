@@ -226,7 +226,10 @@ func sourceFolderProblem(files tree, from string) string {
 	case files.isFile(source):
 		return from + " is a file, not a folder of skills"
 	case !files.isDir(source):
-		return files.missing(files.repo, from)
+		if hint := Suggest(from, files.siblings(files.repo, from)); hint != "" {
+			return from + " does not exist" + hint
+		}
+		return from + " does not exist; to keep a folder without skills, add " + from + "/.gitkeep"
 	}
 	return ""
 }

@@ -268,6 +268,9 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 		if !strings.Contains(rig, "\nrig: \"1.2.3\"\n") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
 		}
+		if !exists(dir, "common/agents/skills/.gitkeep") {
+			t.Error("the folder of skills has no .gitkeep, so it goes with its last skill")
+		}
 		if !exists(dir, "common/agents/skills/aqt-rig/SKILL.md") || exists(f.home, ".claude/skills/aqt-rig/SKILL.md") {
 			t.Errorf("the default skill choice should be local")
 		}

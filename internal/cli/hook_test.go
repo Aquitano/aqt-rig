@@ -418,7 +418,7 @@ func TestThePrePushHookRefusesAPushThatDeletesAFolderOfSkills(t *testing.T) {
 	}
 	w.f.git(w.pc, "rm", "-q", "-r", "shared/skills/review")
 	w.commit(w.pc, "chore(skills): drop review")
-	if w.push(w.pc) || !strings.Contains(w.lastPush, "skills: from: shared/skills does not exist") {
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "skills: from: shared/skills does not exist; to keep a folder without skills, add shared/skills/.gitkeep") {
 		t.Errorf("a push that deletes the folder of skills:\n%s", w.lastPush)
 	}
 	w.f.write(w.pc, "shared/skills/.gitkeep", "")
