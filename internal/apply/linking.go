@@ -31,12 +31,13 @@ func (r *run) heldSkillRecords(plan skills.Plan) (decided, held []state.Link) {
 // claimSkillLinks saves, before any is made, the records of the skill links made where nothing is
 // and of those a yes puts in place of what is in the way, so a run cut off after it made one still
 // knows it is its own. A link that replaces one aqt-rig recorded is left out, since that record
-// names the source of the link still there until it is replaced. When the records cannot be saved,
-// nothing in the way is replaced.
-func (r *run) claimSkillLinks(asked, others []links.Entry) []links.Entry {
+// names the source of the link still there until it is replaced, and so is one Execute refuses.
+// When the records cannot be saved, none of those links is made, and each fails.
+func (r *run) claimSkillLinks(asked, others []links.Entry) (claimed, rest []links.Entry) {
 	if r.opts.DryRun {
-		return asked
+		return asked, others
 	}
+	made := func(e links.Entry) bool { return e.Action == links.Create && links.Refused(e) == nil }
 	claims := slices.Clone(asked)
 	for i := range claims {
 		if isReal(claims[i].Found) {
@@ -44,22 +45,22 @@ func (r *run) claimSkillLinks(asked, others []links.Entry) []links.Entry {
 		}
 	}
 	for _, e := range others {
-		if e.Action == links.Create {
+		if made(e) {
 			claims = append(claims, e)
 		}
 	}
 	if len(claims) == 0 {
-		return asked
+		return asked, others
 	}
 	if err := r.claimLinks(func(st *state.State) *[]state.Link { return &st.SkillLinks }, claims...); err != nil {
-		for _, e := range asked {
-			r.print(Fail, "skills", fmt.Sprintf("%s: nothing replaced, the record of the link could not be saved: %v", e.Target, err))
+		for _, e := range claims {
+			r.print(Fail, "skills", fmt.Sprintf("%s: nothing linked or replaced, the record of the link could not be saved: %v", e.Target, err))
 			r.fail(e.Target)
 		}
-		return nil
+		return nil, slices.DeleteFunc(slices.Clone(others), made)
 	}
 	reached(engine.Claimed)
-	return claims[:len(asked)]
+	return claims[:len(asked)], others
 }
 
 func (r *run) loadSkills() *skills.Plan {

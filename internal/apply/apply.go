@@ -317,7 +317,7 @@ func (r *run) skillLinks() error {
 			others = append(others, e)
 		}
 	}
-	asked = r.claimSkillLinks(asked, others)
+	asked, others = r.claimSkillLinks(asked, others)
 	results := slices.Concat(r.executeLinks(asked, true), r.executeLinks(others, false))
 	if !r.opts.DryRun {
 		reached(engine.Written)

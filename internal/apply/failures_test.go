@@ -1,9 +1,11 @@
 package apply_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -230,6 +232,23 @@ func TestAFileWhoseRecordsCannotBeSavedIsNotWritten(t *testing.T) {
 	m.apply(apply.Options{})
 	if got := m.read(".config/app/settings.json"); !strings.Contains(got, "haiku") {
 		t.Errorf("once the records can be saved, the next value is kept as an app's: %s\n%s", got, strings.Join(m.lines, "\n"))
+	}
+}
+
+// A skill link whose record cannot be saved before it is made is not made, so no run leaves a link
+// of aqt-rig's that it has no record of.
+func TestASkillLinkWhoseRecordCannotBeSavedIsNotMade(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.apply(apply.Options{})
+	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
+	common := m.config.Modules[0]
+	common.AfterLink = []rigtest.Step{{Name: "break-the-state", Check: "false", Run: `rm "$HOME/.local/state/aqt-rig/state.json" && mkdir "$HOME/.local/state/aqt-rig/state.json"`}}
+	m.setModule(common)
+	report, err := apply.Run(context.Background(), m.env("main"), apply.Options{})
+	beta := filepath.Join(m.home, ".claude", "skills", "beta")
+	if err == nil || fileExists(beta) || !slices.Contains(report.Failed, "~/.claude/skills/beta") {
+		t.Errorf("err %v, beta linked %v, failed %v\n%s", err, fileExists(beta), report.Failed, strings.Join(m.lines, "\n"))
 	}
 }
 
