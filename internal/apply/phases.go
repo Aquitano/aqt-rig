@@ -132,11 +132,17 @@ func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Lev
 	if o.Removed || dryRun && o.Removes {
 		text += "; " + would(dryRun, "would remove the file, which aqt-rig created", "removed the file, which aqt-rig created")
 	}
-	var since []string
+	var since, released []string
 	for _, a := range o.Addresses {
+		if a.Outcome == engine.Released && len(a.Path) > 0 {
+			released = append(released, addressName(a))
+		}
 		if a.Outcome == engine.ChangedSince {
 			since = append(since, addressName(a))
 		}
+	}
+	if len(released) > 0 {
+		text += "; " + would(dryRun, "would stop managing ", "stopped managing ") + names.List(released) + ", kept in place"
 	}
 	if len(since) > 0 {
 		text += fmt.Sprintf("; %s %s, changed since aqt-rig wrote it, which is the app's from now on", would(dryRun, "would keep", "kept"), names.List(since))
@@ -237,7 +243,7 @@ func keptLeaves(o generated.Outcome, dryRun bool) (Level, string) {
 	}
 	if len(own) > 0 {
 		level = Warn
-		parts = append(parts, "keeps the file's own "+names.List(own)+"; apply in a terminal asks to replace "+plural(len(own), "it, and keeps the old value", "them, and keeps the old values")+" to give back")
+		parts = append(parts, "keeps the file's own "+names.List(own)+"; apply in a terminal asks to replace "+plural(len(own), "it", "them"))
 	}
 	if len(conflict) > 0 {
 		level = Warn

@@ -2,7 +2,7 @@
 
 ## Files written key by key
 
-`m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes, and the app keeps every other key. A TOML file keeps its comments and lines. A JSON file that changes is written again with two-space indentation and its keys in their order.
+`m.json` and `m.toml` enforce plain scalar settings once adopted. An existing difference needs consent on first adoption, including upgrades. Import `initial` and `track` from `"aqt-rig"`. Use `initial("dark")` to fill a missing key once. Use `track(true)` to accept later profile edits while protecting local edits. Lists have that protection too. Omit keys that belong to the app.
 
 When apply says it keeps a key, an app or the owner set it to another value. Show the owner `aqt-rig diff <file>` and leave it. A key the file already held before aqt-rig is replaced by a yes to the question `aqt-rig apply` asks at a terminal, which keeps the old value to give back. `--overwrite` is the other way to take such a key, and it keeps the old value to give back the same way. A key an app changed after aqt-rig wrote it is taken only with `--overwrite`, and only when the owner asks.
 
@@ -16,11 +16,11 @@ For different Git identities by folder, `aqt-rig module add git` copies `gitIden
 
 To move a repo off a linked `~/.gitconfig`, change `rig.ts` to the layout above. On a machine where the link replaced a real file, the next apply moves that file back and keeps it, since it is in the way of the file `m.gitconfig` writes, so git reads neither the shared file nor the machine's keys. Tell the owner to move the settings worth keeping into `rig.ts` or the shared file, both of which are in the repo, so a credential stays out of them and in a credential helper, then to answer yes to the question `aqt-rig apply` asks at a terminal, which keeps the old file to give back. Check with keys that hold no secret: `git config --show-origin --get user.name` names `~/.gitconfig`, and a key of the shared file, such as `init.defaultBranch`, names that file.
 
-## Removing a line gives back
+## Removing a declaration
 
-Removing a line from `rig.ts` undoes it on the next apply or sync. aqt-rig gives back what the key, text file or link held before it first wrote there: the old value returns, a key or file it created goes, and a real file a link replaced moves back. A value an app changed since aqt-rig wrote it stays. A dry run names what it would give back and why, never the value.
+Removing a JSON or TOML key stops managing it and leaves the current value in place. The same applies when a condition stops holding or the profile changes. Whole files and links still give back what they replaced when safe.
 
-To drop a setting from a machine, remove its line. Do not edit the file by hand first, or the app's value counts as changed and stays.
+To delete a released setting, remove it in the app after the next apply.
 
 Skill links work the same way. aqt-rig records each skill link it makes, and removes, replaces or moves only those. Leaving a skill out of an agent removes the link aqt-rig made there and moves back the folder it replaced. A skill the owner added by hand, a folder an app downloads into, such as `~/.claude/skills/synced`, and a link another tool made stay, also when they point nowhere. Never remove or replace one of them to make room for a skill; report it as in the way.
 

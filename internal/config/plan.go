@@ -544,7 +544,7 @@ func checkLeaves(repo string, parts []Call, list *Errors) {
 // a leaf where the other sets keys inside it, by the format's rule for which paths name one leaf.
 func clashes(format doc.Format, a, b Leaf) bool {
 	if doc.SameLeaf(format, a.Path, b.Path) {
-		return a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
+		return a.Value.SettingMode() != b.Value.SettingMode() || a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
 	}
 	return doc.Overlaps(format, a.Path, b.Path)
 }

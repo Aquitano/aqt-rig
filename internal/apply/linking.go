@@ -177,7 +177,7 @@ func question(inTheWay []links.Entry, values []generated.Question) string {
 		text += fmt.Sprintf("Replacing moves %s aside to a .pre-aqt-rig path: %s. ", count(len(moved), "real file or folder", "real files and folders"), strings.Join(moved, ", "))
 	}
 	if len(kept) > 0 {
-		text += "Replacing keeps the old " + plural(len(kept), "value and gives it back when its line is removed: ", "values and gives each back when its line is removed: ") + strings.Join(kept, ", ") + ". "
+		text += "Removing a JSON or TOML setting later leaves its current value in place. "
 	}
 	return text + plural(n, "Replace it? [y/N] ", "Replace them all? [y/N] ")
 }

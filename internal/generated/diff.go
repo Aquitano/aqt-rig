@@ -85,7 +85,7 @@ func compare(env Env, file File, hidden []string) Comparison {
 		return c
 	case Created, InStep, Updated, GaveBack, AppEdited, KeptLeaves, Waiting, Overwritten, Raced, NotApplied:
 	}
-	if !d.hasLive && !d.rendering.None {
+	if !d.hasLive && !d.rendering.None && writes(d.decisions) {
 		c.Difference = NotGenerated
 		return c
 	}

@@ -1275,3 +1275,13 @@ func quoted(path string) string {
 	b.WriteByte('"')
 	return b.String()
 }
+
+// OutgoingPaths includes even changes reverted by another outgoing commit. Combined
+// merge diffs exclude paths simply inherited from the upstream parent.
+func (r Repo) OutgoingPaths(ctx context.Context, from, to string) ([]string, error) {
+	out, err := r.run(ctx, "log", "--format=", "--name-only", "--no-renames", "-z", "--diff-merges=combined", "--end-of-options", to, "^"+from)
+	if err != nil {
+		return nil, err
+	}
+	return splitZ(out), nil
+}

@@ -273,3 +273,37 @@ func TestWhyShowsTheOrFallbackWhenAnOptionalValueIsUnset(t *testing.T) {
 		t.Errorf("fallback leaf in --json = %+v", got)
 	}
 }
+
+func TestSettingModes(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	declare := func(v string) {
+		f.write(f.repo, "base/rig.ts", `import { initial, track, type Machine } from "aqt-rig";
+export function base(m: Machine) {
+ m.json("~/.app.json",{model:"opus",theme:initial("dark"),existing:initial(false),notifications:track(`+v+`),allow:["read"]});
+}`)
+	}
+	f.write(f.home, ".app.json", `{"existing":true}`)
+	declare("true")
+	run := func() map[string]any {
+		f.expect(0, "--repo", f.repo, "apply")
+		data, err := os.ReadFile(filepath.Join(f.home, ".app.json"))
+		var result map[string]any
+		if err != nil || json.Unmarshal(data, &result) != nil {
+			t.Fatalf("read settings: %v", err)
+		}
+		return result
+	}
+	if first := run(); first["theme"] != "dark" || first["existing"] != true || first["notifications"] != true {
+		t.Fatal(first)
+	}
+	f.write(f.home, ".app.json", `{"model":"other","notifications":false,"allow":["read","write"],"app":true}`)
+	if next := run(); next["model"] != "opus" || next["notifications"] != false || next["theme"] != nil || next["existing"] != nil || next["app"] != true || len(next["allow"].([]any)) != 2 {
+		t.Fatal(next)
+	}
+	f.write(f.home, ".app.json", `{"model":"opus","notifications":true}`)
+	declare("false")
+	if next := run(); next["notifications"] != false {
+		t.Fatal(next)
+	}
+}

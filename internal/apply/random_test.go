@@ -30,7 +30,7 @@ import (
 // an app and by the owner between runs. Every value anyone but the profile writes is a unique
 // token, and the checks after each run are: no token is lost, nothing the profile never named
 // changed, nothing declared went missing, a second run changes nothing, no output shows a value,
-// and removing every line gives back what was there at the first run. A failure prints the
+// and removing every line keeps the current settings and restores whole files. A failure prints the
 // shortest sequence of steps that still fails.
 //
 //	AQT_RANDOM_SEEDS=2000 go test ./internal/apply -run TestRandomApply
@@ -310,6 +310,17 @@ func replay(t *testing.T, ops []op) (failure string) {
 		}
 	}
 	z.garbled = nil
+	if z.start != nil {
+		current := z.snapshot(false)
+		for target := range z.everTargets {
+			if keyed(target) {
+				delete(z.start, target)
+				if live, ok := current[target]; ok {
+					z.start[target] = live
+				}
+			}
+		}
+	}
 	z.declare(nil)
 	if failure = z.apply(false); failure != "" {
 		return "removing every line: " + failure

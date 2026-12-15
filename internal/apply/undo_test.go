@@ -54,7 +54,7 @@ func (m *machine) applyCutAt(point engine.Point) {
 	_, _ = apply.Run(context.Background(), env, apply.Options{})
 }
 
-func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
+func TestAYesAdoptsTheKeyAndRemovingTheLineLeavesItAlone(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".config/app/settings.json", `{"theme": "light", "app": 1}`)
@@ -63,7 +63,7 @@ func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
 		t.Fatalf("without a terminal, the value in the way was not kept: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
 	}
 	yes := m.applyAtTerminal("main")
-	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "~/.config/app/settings.json theme") || !strings.Contains(yes.asked[0], "gives it back when its line is removed") || strings.Contains(yes.asked[0], "light") {
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "~/.config/app/settings.json theme") || !strings.Contains(yes.asked[0], "leaves its current value in place") || strings.Contains(yes.asked[0], "light") {
 		t.Errorf("questions: %q", yes.asked)
 	}
 	if !strings.Contains(m.read(".config/app/settings.json"), `"dark"`) {
@@ -71,30 +71,29 @@ func TestAYesKeepsTheOldValueAndRemovingTheLineGivesItBack(t *testing.T) {
 	}
 	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus"}})
 	m.apply(apply.Options{})
-	if got := m.read(".config/app/settings.json"); !strings.Contains(got, `"theme": "light"`) || !strings.Contains(got, `"app": 1`) || !m.printed("gave back theme, since the line that set it is gone") {
-		t.Errorf("removing the line did not give the old value back: %s\n%s", got, strings.Join(m.lines, "\n"))
+	if got := m.read(".config/app/settings.json"); !strings.Contains(got, `"theme": "dark"`) || !strings.Contains(got, `"app": 1`) || !m.printed("stopped managing theme") {
+		t.Errorf("removing the line changed the file: %s\n%s", got, strings.Join(m.lines, "\n"))
 	}
 	for _, line := range m.lines {
 		if strings.Contains(line, "light") {
-			t.Errorf("a line shows the value given back: %s", line)
+			t.Errorf("a line shows the old value: %s", line)
 		}
 	}
 }
 
-// A file that keeps an app's key and gives back another writes nothing else, and says so.
-func TestAGiveBackBesideAnAppsKeyIsNotCalledWritingTheOtherKeys(t *testing.T) {
+func TestReleaseBesideAnEnforcedKey(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.apply(apply.Options{})
 	m.writeHome(".config/app/settings.json", `{"model": "opus", "theme": "light"}`)
 	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"theme": "dark"}})
 	m.apply(apply.Options{})
-	if !m.printed("~/.config/app/settings.json: changed by an app, kept: theme; gave back model, since the line that set it is gone") || m.printed("wrote the other keys") {
+	if !m.printed("~/.config/app/settings.json: updated; stopped managing model") || m.printed("wrote the other keys") {
 		t.Errorf("%s", strings.Join(m.lines, "\n"))
 	}
 }
 
-func TestAnMWhenThatTurnsFalseGivesBack(t *testing.T) {
+func TestAnMWhenThatTurnsFalseReleasesTheKeys(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	guarded := func(is string) rigtest.File {
@@ -107,12 +106,12 @@ func TestAnMWhenThatTurnsFalseGivesBack(t *testing.T) {
 	}
 	m.setFile(guarded("someone else"))
 	m.apply(apply.Options{DryRun: true})
-	if !m.printed("would give back model, theme, since its m.when no longer holds") {
+	if !m.printed("would stop managing model, theme") {
 		t.Errorf("dry run:\n%s", strings.Join(m.lines, "\n"))
 	}
 	m.apply(apply.Options{})
-	if got := m.read(".config/app/settings.json"); strings.Contains(got, "dark") || strings.Contains(got, "opus") {
-		t.Errorf("a condition that turns false did not give back: %s\n%s", got, strings.Join(m.lines, "\n"))
+	if got := m.read(".config/app/settings.json"); !strings.Contains(got, "dark") || !strings.Contains(got, "opus") {
+		t.Errorf("a condition that turns false changed the file: %s\n%s", got, strings.Join(m.lines, "\n"))
 	}
 	if all, _ := state.Open(m.home).AllRecords(); len(all) != 1 || all[0].Target != "~/.gitconfig" {
 		t.Errorf("records left: %v, want only the gitconfig's", all)
@@ -130,8 +129,8 @@ func Test_s48_profile_switch(t *testing.T) {
 		t.Fatalf("the work profile writes its key beside the app's: %s", got)
 	}
 	m.apply(apply.Options{})
-	if got := m.read("work.json"); strings.Contains(got, "proxy") || !strings.Contains(got, `"app": true`) || !m.printed("work.json: gave back proxy, since the machine took another profile") {
-		t.Errorf("a machine that takes another profile gives back what only the old one declared: %s\n%s", got, strings.Join(m.lines, "\n"))
+	if got := m.read("work.json"); !strings.Contains(got, "proxy") || !strings.Contains(got, `"app": true`) || !m.printed("work.json: up to date; stopped managing proxy") {
+		t.Errorf("a machine that takes another profile keeps what only the old one declared: %s\n%s", got, strings.Join(m.lines, "\n"))
 	}
 	if _, ok, _ := state.Open(m.home).Records("~/work.json"); ok {
 		t.Error("the records of the old profile's file are left")
@@ -282,7 +281,7 @@ func TestALinkUpdateThatFailsKeepsWhereTheRealFileWent(t *testing.T) {
 	}
 }
 
-func TestAValueGivenBackKeepsItsType(t *testing.T) {
+func TestReleasingTOMLLeavesEveryByteAlone(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	before := "when = 1979-05-27T07:32:00Z\nday = 1979-05-27\nbig = 9007199254740993\nratio = 1.0\nlimit = inf\n"
@@ -292,10 +291,11 @@ func TestAValueGivenBackKeepsItsType(t *testing.T) {
 	if got := m.read(".tool.toml"); strings.Contains(got, "1979") || strings.Contains(got, "inf") {
 		t.Fatalf("a yes did not replace the values: %s\n%s", got, strings.Join(m.lines, "\n"))
 	}
+	before = m.read(".tool.toml")
 	release()
 	m.apply(apply.Options{})
 	if got := m.read(".tool.toml"); got != before {
-		t.Errorf("given back as\n%s\nwant\n%s\n%s", got, before, strings.Join(m.lines, "\n"))
+		t.Errorf("released as\n%s\nwant\n%s\n%s", got, before, strings.Join(m.lines, "\n"))
 	}
 }
 
@@ -363,7 +363,13 @@ func Test_s50_target_changes_kind(t *testing.T) {
 			}
 			c.to.declare(m)
 			m.apply(apply.Options{DryRun: true})
-			if !m.printed("~/.x: would be created") {
+			if strings.HasPrefix(name, "json to ") {
+				m.apply(apply.Options{})
+				if !json.matches(m) {
+					t.Error("replacing a released JSON file needs consent")
+				}
+				m.applyAtTerminal("main")
+			} else if !m.printed("~/.x: would be created") {
 				t.Errorf("a dry run should create the new target after releasing the old one:\n%s", strings.Join(m.lines, "\n"))
 			}
 			if given := slices.DeleteFunc(slices.Clone(m.lines), func(l string) bool { return !strings.Contains(l, "would give back") }); len(given) > 1 {
@@ -386,7 +392,11 @@ func Test_s50_target_changes_kind(t *testing.T) {
 			}
 			m.declareX(nil, nil)
 			m.apply(apply.Options{})
-			if _, err := os.Lstat(filepath.Join(m.home, ".x")); err == nil {
+			if strings.Contains(name, "json") {
+				if !json.matches(m) {
+					t.Error("expected the released JSON file")
+				}
+			} else if _, err := os.Lstat(filepath.Join(m.home, ".x")); err == nil {
 				t.Errorf("removing the line left ~/.x: %q\n%s", m.read(".x"), strings.Join(m.lines, "\n"))
 			}
 		})
@@ -605,9 +615,7 @@ func TestTheFirstWriteIntoAnOwnersFileKeepsACopyOfIt(t *testing.T) {
 	}
 }
 
-// A key aqt-rig found as wanted, which the app and the profile then both change, is in the one
-// question, a yes takes it, and removing its line gives back what the app had set.
-func TestTheQuestionNamesAFoundKeyThatBothSidesChanged(t *testing.T) {
+func TestAdoptedKeysFollowTheProfileWhenBothChange(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.writeHome(".config/app/settings.json", `{"theme": "dark", "app": 1}`)
@@ -615,22 +623,19 @@ func TestTheQuestionNamesAFoundKeyThatBothSidesChanged(t *testing.T) {
 	m.writeHome(".config/app/settings.json", `{"model": "opus", "theme": "light", "app": 1}`)
 	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus", "theme": "blue"}})
 	yes := m.applyAtTerminal("main")
-	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "settings.json theme") {
+	if len(yes.asked) != 0 {
 		t.Fatalf("questions: %q\n%s", yes.asked, strings.Join(m.lines, "\n"))
 	}
 	if !strings.Contains(m.read(".config/app/settings.json"), `"blue"`) {
-		t.Fatalf("a yes did not take the key: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
+		t.Fatalf("the declared value did not win: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
 	}
 	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"model": "opus"}})
 	m.apply(apply.Options{})
-	if !strings.Contains(m.read(".config/app/settings.json"), `"light"`) {
-		t.Errorf("removing the line did not give back the app's value: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
+	if !strings.Contains(m.read(".config/app/settings.json"), `"blue"`) {
+		t.Errorf("removing the line changed the value: %s\n%s", m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
 	}
 }
 
-// A key aqt-rig found as wanted, set from a value of the machine, that the app then changes is
-// the app's change, which only an overwrite takes back: a yes would take nothing, so no question
-// may name it.
 func TestTheQuestionLeavesOutAFoundKeyOnlyTheAppChanged(t *testing.T) {
 	t.Parallel()
 	file := rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"u": rigtest.Fact("user")}}
@@ -647,14 +652,12 @@ func TestTheQuestionLeavesOutAFoundKeyOnlyTheAppChanged(t *testing.T) {
 	if yes := m.applyAtTerminal("main"); len(yes.asked) != 0 {
 		t.Errorf("questions: %q\n%s", yes.asked, strings.Join(m.lines, "\n"))
 	}
-	if !strings.Contains(m.read(".config/app/settings.json"), "someone else") {
-		t.Errorf("the app's value was replaced: %s", m.read(".config/app/settings.json"))
+	if m.read(".config/app/settings.json") != written {
+		t.Errorf("the app's edit was not reset: %s", m.read(".config/app/settings.json"))
 	}
 }
 
-// A found key set from a value of the machine, changed by the app and by the profile, is in the
-// question, since the values are read before it is asked.
-func TestTheQuestionNamesAFoundKeyAValueOfTheMachineSets(t *testing.T) {
+func TestEnforceAnAdoptedMachineValue(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.write(".env.schema", "# ---\n\n# @sensitive=false\nGIT_EMAIL=\n# @sensitive=false @optional\nOTHER_EMAIL=\n")
@@ -665,7 +668,7 @@ func TestTheQuestionNamesAFoundKeyAValueOfTheMachineSets(t *testing.T) {
 	m.writeHome(".config/app/settings.json", `{"email": "app@example.test"}`)
 	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Env("OTHER_EMAIL")}})
 	yes := m.applyAtTerminal("main")
-	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "settings.json email") || !strings.Contains(m.read(".config/app/settings.json"), "b@example.test") {
+	if len(yes.asked) != 0 || !strings.Contains(m.read(".config/app/settings.json"), "b@example.test") {
 		t.Errorf("questions: %q, settings %s\n%s", yes.asked, m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
 	}
 }

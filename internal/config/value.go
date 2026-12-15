@@ -27,6 +27,7 @@ const (
 // Value is what a file's data, a command or a condition holds: JSON, where an object with the one
 // key $rig is a value of the machine. Objects keep the order of their keys.
 type Value struct {
+	Mode    SettingMode `json:",omitempty"`
 	Kind    ValueKind
 	Raw     jsontext.Value
 	Items   []Value
@@ -130,8 +131,7 @@ func decodeValue(dec *jsontext.Decoder) (Value, error) {
 			return Value{}, err
 		}
 		if len(v.Members) == 1 && v.Members[0].Key == "$rig" {
-			ref, err := readRef(v.Members[0].Value)
-			return Value{Kind: Reference, Ref: ref}, err
+			return decodeMarker(v.Members[0].Value)
 		}
 		return v, nil
 	case jsontext.KindInvalid, jsontext.KindNull, jsontext.KindFalse, jsontext.KindTrue, jsontext.KindString, jsontext.KindNumber,
@@ -238,6 +238,9 @@ func (r Ref) String() string {
 
 // String is the value as rig.ts wrote it, in short.
 func (v Value) String() string {
+	if v.Mode != "" {
+		return string(v.Mode) + "(" + v.JSON() + ")"
+	}
 	switch v.Kind {
 	case Reference:
 		return v.Ref.String()
@@ -334,6 +337,25 @@ func (v Value) Shape() *doc.Value {
 	return literal
 }
 
+// SettingMode determines how a JSON or TOML leaf responds to an app edit.
+type SettingMode string
+
+const (
+	Enforce SettingMode = "enforce"
+	Track   SettingMode = "track"
+	Initial SettingMode = "initial"
+)
+
+func (v Value) SettingMode() SettingMode {
+	if v.Mode != "" {
+		return v.Mode
+	}
+	if v.Kind == List {
+		return Track
+	}
+	return Enforce
+}
+
 // Leaf is a value a file's part sets, by the keys that lead to it. Objects merge key by key;
 // anything else is a leaf.
 type Leaf struct {
@@ -361,4 +383,18 @@ func (v Value) Leaves() []Leaf {
 	}
 	walk(nil, v)
 	return leaves
+}
+
+func decodeMarker(data Value) (Value, error) {
+	if len(data.Members) == 2 && data.Members[0].Key == "mode" && data.Members[1].Key == "value" {
+		mode, _ := data.Members[0].Value.Text()
+		item := data.Members[1].Value
+		item.Mode = SettingMode(mode)
+		if item.Kind != Literal || item.Mode != Initial && item.Mode != Track {
+			return Value{}, errors.New("invalid setting mode or value")
+		}
+		return item, nil
+	}
+	ref, err := readRef(data)
+	return Value{Kind: Reference, Ref: ref}, err
 }

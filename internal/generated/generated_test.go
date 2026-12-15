@@ -60,6 +60,11 @@ func (m *machine) files() []generated.File {
 	if err != nil {
 		m.t.Fatal(err)
 	}
+	for i := range settings.Members {
+		if settings.Members[i].Value.Kind == config.Literal {
+			settings.Members[i].Value.Mode = config.Track
+		}
+	}
 	return []generated.File{
 		jsonFile("~/.claude/settings.json", settings),
 		textFile("~/.gitconfig", config.Text(m.parts["gitconfig.template"])),
@@ -828,7 +833,7 @@ func TestALinkReplacedByAnotherLinkDuringTheRunStays(t *testing.T) {
 
 // A run cut off after each of its three saves, on a real file that held another value where the
 // owner said yes: the next run converges, before stays what the file held, and removing the line
-// then gives that value back.
+// then keeps the current value.
 func TestARunCutOffOnARealFileConverges(t *testing.T) {
 	for name, point := range map[string]engine.Point{"after before is saved": engine.Claimed, "after the write": engine.Written, "after base is saved": engine.Based} {
 		t.Run(name, func(t *testing.T) {
@@ -846,17 +851,16 @@ func TestARunCutOffOnARealFileConverges(t *testing.T) {
 			if before, err := doc.UnmarshalTyped(stored.Records[i].Before); err != nil || !doc.Equal(before, &doc.Value{Kind: doc.String, Text: "sonnet"}) {
 				t.Errorf("before = %s, %v", stored.Records[i].Before, err)
 			}
+			beforeRelease := m.settings()
 			applyReleased(t, m.env())
-			if got := m.settings(); !reflect.DeepEqual(got, map[string]any{"model": "sonnet", "app": 1.0}) {
-				t.Errorf("removing the line gave back %v", got)
+			if got := m.settings(); !reflect.DeepEqual(got, beforeRelease) {
+				t.Errorf("removing the line changed settings to %v", got)
 			}
 		})
 	}
 }
 
-// A file aqt-rig created goes when its last key is given back, also after an editor put a byte
-// order mark at its start.
-func TestACreatedFileWithAByteOrderMarkGoesWithItsLastKey(t *testing.T) {
+func TestReleasePreservesTheByteOrderMarkAndLastKey(t *testing.T) {
 	for _, format := range []config.FileFormat{config.JSONFile, config.TOMLFile} {
 		t.Run(string(format), func(t *testing.T) {
 			m := newMachine(t)
@@ -869,7 +873,7 @@ func TestACreatedFileWithAByteOrderMarkGoesWithItsLastKey(t *testing.T) {
 			}
 			writeLive(t, path, "\xef\xbb\xbf"+string(data))
 			o := applyReleased(t, m.env())[0]
-			if _, err := os.Stat(path); !o.Removed || !errors.Is(err, os.ErrNotExist) {
+			if live, err := os.ReadFile(path); o.Removed || err != nil || string(live) != "\xef\xbb\xbf"+string(data) {
 				left, _ := os.ReadFile(path)
 				t.Errorf("removed %v, left %q", o.Removed, left)
 			}

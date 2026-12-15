@@ -203,19 +203,19 @@ func Test_s11_generated_files(t *testing.T) {
 	dev.writeHome("settings.json", `{"model":"sonnet","env":{"TIMEOUT":"120000"},"theme":"light"}`)
 	dev.writeHome("gitconfig", "[user]\n  name = me\n[credential]\n  helper = gh\n")
 	dev.apply()
-	if !dev.printed("settings.json: changed by an app, kept") || dev.setting("model") != "sonnet" {
-		t.Errorf("an app edit with an unchanged declaration is kept:\n%s", strings.Join(dev.lines, "\n"))
+	if !dev.printed("settings.json: updated") || dev.setting("model") != "opus" {
+		t.Errorf("an adopted key was not enforced: %s", dev.readHome("settings.json"))
 	}
 	pc.declare(`{"model": "opus", "env": {"TIMEOUT": "600000", "NEW": "1"}, "theme": "dim"}`, "[user]\n  name = me\n[pull]\n  rebase = true\n")
 	pc.commitAll("feat: settings")
 	pc.git("push", "-q", "origin", "main")
 	dev.sync()
 	env, _ := dev.setting("env").(map[string]any)
-	if !reflect.DeepEqual(env, map[string]any{"TIMEOUT": "600000", "NEW": "1"}) || dev.setting("model") != "sonnet" {
+	if !reflect.DeepEqual(env, map[string]any{"TIMEOUT": "600000", "NEW": "1"}) || dev.setting("model") != "opus" {
 		t.Errorf("a changed declaration arrives on a machine whose file an app edited: %s", dev.readHome("settings.json"))
 	}
-	if dev.setting("theme") != "light" || !dev.printed("keeps the app's theme, changed outside aqt-rig and in the config") {
-		t.Errorf("a key both changed keeps the app value and is reported:\n%s", strings.Join(dev.lines, "\n"))
+	if dev.setting("theme") != "dim" {
+		t.Error("the declared theme should win")
 	}
 	waiting := "gitconfig: changed outside aqt-rig, kept; an update waits (aqt-rig diff, apply --overwrite '~/gitconfig')"
 	if !dev.printed(waiting) || !strings.Contains(dev.readHome("gitconfig"), "credential") {
@@ -446,8 +446,8 @@ func Test_s26_json_types(t *testing.T) {
 	pc.declare(`{"value": 2}`, gitconfig)
 	pc.commitAll("feat: value 2")
 	pc.sync()
-	if pc.setting("value") != true {
-		t.Errorf("true and 1 are different values: the app's true survives: %s", pc.readHome("settings.json"))
+	if pc.setting("value") != 2.0 {
+		t.Error("the new number should replace the app boolean")
 	}
 }
 
@@ -700,8 +700,8 @@ func Test_s42_app_changes_owned_leaf(t *testing.T) {
 	pc.git("push", "-q", "origin", "main")
 	dev.sync()
 	env, _ := dev.setting("env").(map[string]any)
-	if env["TIMEOUT"] != "1" || dev.setting("theme") != "dim" || !dev.printed("settings.json: changed by an app, kept: env.TIMEOUT") {
-		t.Errorf("the app's change to a leaf aqt-rig wrote is kept and reported, the profile's change arrives: %s\n%s", dev.readHome("settings.json"), strings.Join(dev.lines, "\n"))
+	if env["TIMEOUT"] != "120000" || dev.setting("theme") != "dim" {
+		t.Errorf("both keys should match the profile: %s", dev.readHome("settings.json"))
 	}
 	if dev.setting("app") != "mine" {
 		t.Error("the app's own key is never touched")
@@ -716,11 +716,11 @@ func Test_s43_removed_line(t *testing.T) {
 	pc.commitAll("feat: no theme")
 	pc.git("push", "-q", "origin", "main")
 	pc.sync()
-	if _, ok := pc.homeJSON("settings.json")["theme"]; ok {
-		t.Errorf("a leaf the profile no longer sets is given back while it is as aqt-rig wrote it: removed, since nothing was there: %s", pc.readHome("settings.json"))
+	if pc.setting("theme") != "dark" {
+		t.Error("release removed the unchanged theme")
 	}
 	mac.sync()
-	if mac.setting("theme") != "light" || !mac.printed("settings.json: up to date; kept theme, changed since aqt-rig wrote it") {
+	if mac.setting("theme") != "light" || !mac.printed("stopped managing theme") {
 		t.Errorf("one the app changed since is kept and reported, and is the app's from then on: %s\n%s", mac.readHome("settings.json"), strings.Join(mac.lines, "\n"))
 	}
 	mac.apply()
@@ -734,8 +734,8 @@ func Test_s44_overwrite(t *testing.T) {
 	pc.writeHome("settings.json", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "light", "app": "mine"}`)
 	pc.declare(`{"model": "opus", "env": {"TIMEOUT": "120000"}}`, gitconfig)
 	pc.apply()
-	if pc.setting("model") != "sonnet" {
-		t.Error("without --overwrite the app's values stay")
+	if pc.setting("model") != "opus" {
+		t.Error("adopted keys follow the profile even without --overwrite")
 	}
 	pc.applyWith(apply.Options{Overwrite: []string{"~/settings.json"}})
 	want := map[string]any{"model": "opus", "env": map[string]any{"TIMEOUT": "120000"}, "theme": "light", "app": "mine"}
@@ -781,10 +781,10 @@ func Test_s49_created_file_goes(t *testing.T) {
 	pc.commitAll("feat: no tool settings")
 	pc.git("push", "-q", "origin", "main")
 	mac.sync()
-	if _, err := os.Lstat(filepath.Join(mac.home, "tool.json")); err == nil || !mac.printed("tool.json: gave back added, since the line that set it is gone; removed the file, which aqt-rig created") {
-		t.Errorf("a file aqt-rig created goes when every key it wrote is given back and nothing else is in it: %q\n%s", mac.readHome("tool.json"), strings.Join(mac.lines, "\n"))
+	if mac.homeJSON("tool.json")["added"] != 1.0 || !mac.printed("stopped managing added") {
+		t.Error("a file Rig created should stay after release")
 	}
-	if got := mac.homeJSON("other.json"); !reflect.DeepEqual(got, map[string]any{"app": 1.0}) {
+	if got := mac.homeJSON("other.json"); !reflect.DeepEqual(got, map[string]any{"app": 1.0, "added": 1.0}) {
 		t.Errorf("a file that existed before stays with what it held: %v", got)
 	}
 }
@@ -803,9 +803,9 @@ func Test_s47_sync_gives_back(t *testing.T) {
 	pc.commitAll("feat: no tool settings")
 	pc.git("push", "-q", "origin", "main")
 	result := mac.sync()
-	want = map[string]any{"app": 1.0, "cache": "~/mine"}
-	if got := mac.homeJSON("tool.json"); !reflect.DeepEqual(got, want) || result.State != state.SyncOK || !mac.printed("tool.json: gave back added, since the line that set it is gone") {
-		t.Errorf("after a pull removed the lines, an unattended sync gives back: the key it added goes, the app's keys stay: %v, %s\n%s", got, reason(result), strings.Join(mac.lines, "\n"))
+
+	if got := mac.homeJSON("tool.json"); !reflect.DeepEqual(got, want) || result.State != state.SyncOK || !mac.printed("stopped managing added") {
+		t.Errorf("sync should retain all keys: %v", got)
 	}
 	if _, ok, _ := state.Open(mac.home).Records("~/tool.json"); ok {
 		t.Error("and no record is left")
@@ -1072,5 +1072,18 @@ func Test_s64_step_renamed(t *testing.T) {
 	mac.apply()
 	if !mac.hasTool() || mac.printed("undone") {
 		t.Errorf("apply run by hand undoes nothing for it:\n%s", strings.Join(mac.lines, "\n"))
+	}
+}
+
+func TestRevertedConfigStillHoldsOutgoingHistory(t *testing.T) {
+	pc := setup(t).pc
+	original := pc.read("zshrc")
+	pc.write("zshrc", "private draft")
+	pc.commitAll("edit shell")
+	pc.write("zshrc", original)
+	pc.commitAll("restore shell")
+	pc.write(ownA, "publish this skill")
+	if result := pc.sync(); result.Held != 3 || result.Pushed != 0 {
+		t.Fatalf("sync leaked history: %s", reason(result))
 	}
 }

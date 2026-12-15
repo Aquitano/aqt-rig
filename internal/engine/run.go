@@ -22,9 +22,12 @@ type Store[V any] interface {
 
 // Address is one address of a store as the run decides it.
 type Address[V any] struct {
-	Key    string
-	Want   Want[V]
-	Record *Record[V]
+	Enforce       bool
+	Initial       bool
+	KeepOnRelease bool
+	Key           string
+	Want          Want[V]
+	Record        *Record[V]
 	// Yes is the value the owner agreed to replace here. It covers the address only while the
 	// address holds that value.
 	Yes *V
@@ -176,6 +179,10 @@ func based[V any](kind Kind[V], records Records[V], decided []Decided[V]) bool {
 		if !ok {
 			continue
 		}
+		if d.Want.declared && (d.Writes || d.Outcome == FoundAsDeclared || d.Outcome == Settled || !d.Enforce) && record.Enforced != d.Enforce {
+			record.Enforced = d.Enforce
+			changed = true
+		}
 		if record.Pending != nil {
 			record.Pending = nil
 			changed = true
@@ -206,7 +213,7 @@ func decideAll[V any](store Store[V], addresses []Address[V], opts Options) []De
 				continue
 			}
 			consent := Consent{Yes: a.Yes != nil && store.Equal(*a.Yes, live), Overwrite: opts.Overwrite || opts.Gone, Gone: opts.Gone}
-			d.Decision = Decide(Kind[V](store), a.Record, live, a.Want, consent)
+			d.Decision = a.Decide(store, live, consent)
 			if d.Writes {
 				store.Stage(a.Key, d.Write)
 			}
@@ -214,6 +221,25 @@ func decideAll[V any](store Store[V], addresses []Address[V], opts Options) []De
 		}
 	}
 	return decided
+}
+
+// Decide applies the address policy to the observed value.
+func (a Address[V]) Decide(kind Kind[V], live V, consent Consent) Decision[V] {
+	if a.Want.Released() && a.KeepOnRelease {
+		return Decision[V]{Outcome: Released, Drop: true}
+	}
+	if a.Initial {
+		if a.Record != nil && (a.Record.Pending == nil || !kind.Equal(live, kind.Nothing())) {
+			return Decision[V]{Outcome: Settled}
+		}
+		if !kind.Equal(live, kind.Nothing()) {
+			return Decision[V]{Outcome: FoundAsDeclared, Claim: &Record[V]{}}
+		}
+	}
+	if a.Enforce && a.Record != nil {
+		return a.enforced(kind, live, consent)
+	}
+	return Decide(kind, a.Record, live, a.Want, consent)
 }
 
 // write writes the store when any address has something to write.
@@ -236,4 +262,16 @@ func failed[V any](decided []Decided[V], outcome Outcome, err error) Result[V] {
 		out[i] = d
 	}
 	return Result[V]{Decided: out, Err: err}
+}
+
+func (a Address[V]) enforced(kind Kind[V], live V, consent Consent) Decision[V] {
+	if consent.Yes && !a.Record.Enforced {
+		return Decide(kind, nil, live, a.Want, consent)
+	}
+	if a.Record.Enforced {
+		consent.Overwrite = true
+	} else if !kind.Equal(live, a.Record.Base) && !kind.Equal(live, a.Want.value) && !consent.Overwrite {
+		return Decision[V]{Outcome: InTheWay}
+	}
+	return Decide(kind, a.Record, live, a.Want, consent)
 }

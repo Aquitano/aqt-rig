@@ -83,14 +83,29 @@ export interface Step<O extends OS> {
 
 type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
 
+const SETTING = Symbol("aqt-rig.setting");
+type Primitive = string | number | boolean | null;
+type Mode = "track" | "initial";
+type Setting<T> = { readonly [SETTING]: Mode; readonly value: T };
+
+/** Follow repo edits until the app changes this key. Keep and report local changes. */
+export function track<const T extends Primitive>(value: T): Setting<T> {
+  return { [SETTING]: "track", value };
+}
+
+/** Seed a missing key once. The app owns it afterwards, even if it deletes the key. */
+export function initial<const T extends Primitive>(value: T): Setting<T> {
+  return { [SETTING]: "initial", value };
+}
+
 type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string | number | boolean>;
 
 /** What a file aqt-rig writes may hold: literals, and values of the machine. A key whose value is undefined is left out, as JSON.stringify leaves it out. */
-export type DocValue = Scalar | null | readonly DocValue[] | { readonly [key: string]: DocValue | undefined };
+export type DocValue = Scalar | Setting<Primitive> | null | readonly DocValue[] | { readonly [key: string]: DocValue | undefined };
 
 /** T, with a value of the machine allowed wherever T has a string, a number or a boolean. */
 export type Doc<T> = T extends string | number | boolean
-  ? Val<T> | Secret<T>
+  ? Val<T> | Secret<T> | Setting<T>
   : T extends null | undefined
     ? T
     : T extends readonly unknown[]
@@ -125,7 +140,7 @@ export interface JsonFiles {}
 export interface TomlFiles {}
 
 /** What a TOML file may hold: what JSON may, but null. A list, a list of tables included, is one value. */
-export type TomlValue = Scalar | readonly TomlValue[] | { readonly [key: string]: TomlValue | undefined };
+export type TomlValue = Scalar | Setting<Exclude<Primitive, null>> | readonly TomlValue[] | { readonly [key: string]: TomlValue | undefined };
 
 /** An INI file in the shape of .npmrc: keys at the top, and [section]s of keys. */
 export type IniDoc = { readonly [key: string]: Scalar | undefined | { readonly [key: string]: Scalar | undefined } };
@@ -442,7 +457,14 @@ function splitMarks(value: string, where: string): Encoded[] {
 
 // encode turns what rig.ts passed into what the plan holds: JSON, with {"$rig": ...} for a value
 // of the machine.
-function encode(value: unknown, where: string): Encoded {
+function encode(value: unknown, where: string, settings = false): Encoded {
+  if (typeof value === "object" && value !== null && SETTING in value) {
+    const setting = value as Setting<Primitive>;
+    if (!settings || (setting.value !== null && !["string", "boolean", "number"].includes(typeof setting.value))) {
+      fail(where + ": a setting must wrap a scalar JSON or TOML key");
+    }
+    return { $rig: { mode: setting[SETTING], value: encode(setting.value, where) } };
+  }
   const ref = refOf(value);
   if (ref) return { $rig: ref };
   switch (typeof value) {
@@ -465,7 +487,7 @@ function encode(value: unknown, where: string): Encoded {
         if (key === "$rig") fail(`${where} has a key named $rig, which aqt-rig keeps for itself`);
         if (key.includes(OPEN) || key.includes(CLOSE)) fail(`${where} has a key that holds a value of the machine, which only apply knows; a key is text the build knows`);
         if (item === undefined) continue;
-        out[key] = encode(item, `${where}.${key}`);
+        out[key] = encode(item, `${where}.${key}`, settings);
       }
       return out;
     }
@@ -531,7 +553,7 @@ function machine(recorder: Recorder): Machine {
   const file = (format: PlanDetails["file"]["format"]) => (target: unknown, doc: unknown) => {
     const where = `m.${format}()`;
     const path = homePath(target, where);
-    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path) });
+    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, format === "json" || format === "toml") });
   };
   const m = {
     ...(os === "linux" ? { os, wsl: fact("wsl") } : { os }),

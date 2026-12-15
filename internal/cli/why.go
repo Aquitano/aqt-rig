@@ -38,11 +38,12 @@ type whyCall struct {
 
 // whyLeaf is a leaf a part of a file sets, and where its value comes from.
 type whyLeaf struct {
-	Key       string          `json:"key"`
-	Source    string          `json:"source"`
-	Name      string          `json:"name,omitempty"`
-	Value     json.RawMessage `json:"value,omitempty"`
-	Available bool            `json:"available"`
+	Mode      config.SettingMode `json:"mode,omitempty"`
+	Key       string             `json:"key"`
+	Source    string             `json:"source"`
+	Name      string             `json:"name,omitempty"`
+	Value     json.RawMessage    `json:"value,omitempty"`
+	Available bool               `json:"available"`
 	// Held says, from the records, whether aqt-rig wrote the leaf, found it already as wanted, or
 	// does not hold it yet. It never says what was there before.
 	Held heldState `json:"held,omitempty"`
@@ -176,7 +177,13 @@ func describeCall(c config.Call, known config.Known) whyCall {
 		call.Source = c.Source
 	case config.FileCall:
 		for _, leaf := range c.Doc.Leaves() {
-			call.Leaves = append(call.Leaves, describeLeaf(leaf, known)...)
+			items := describeLeaf(leaf, known)
+			if _, keyWise := c.Format.KeyWise(); keyWise {
+				for i := range items {
+					items[i].Mode = leaf.Value.SettingMode()
+				}
+			}
+			call.Leaves = append(call.Leaves, items...)
 		}
 	case config.StepCall, config.CleanCall:
 	}
@@ -273,11 +280,14 @@ func printWhy(w io.Writer, report whyReport) {
 			_, _ = fmt.Fprintf(w, "  source  %s\n", c.Source)
 		}
 		for _, leaf := range c.Leaves {
-			key := leaf.Key
+			key, mode := leaf.Key, ""
+			if leaf.Mode != "" {
+				mode = " [" + string(leaf.Mode) + "]"
+			}
 			if key == "" {
 				key = "its content"
 			}
-			_, _ = fmt.Fprintf(w, "  sets    %s: %s%s\n", key, leafText(leaf), heldText(leaf.Held))
+			_, _ = fmt.Fprintf(w, "  sets    %s: %s%s\n", key, leafText(leaf), heldText(leaf.Held)+mode)
 		}
 	}
 }

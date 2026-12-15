@@ -16,6 +16,7 @@ type Kind[V any] interface {
 // was about to write, saved before the write and cleared with the base after it, so an address
 // that holds it after a run was cut off is known as aqt-rig's own write.
 type Record[V any] struct {
+	Enforced     bool
 	Before, Base V
 	Pending      *V
 }
@@ -173,7 +174,7 @@ func settle[V any](kind Kind[V], record *Record[V], live V) *Record[V] {
 	if record == nil || record.Pending == nil {
 		return record
 	}
-	settled := Record[V]{Before: record.Before, Base: record.Base}
+	settled := Record[V]{Before: record.Before, Base: record.Base, Enforced: record.Enforced}
 	if kind.Equal(live, *record.Pending) {
 		settled.Base = *record.Pending
 	}
