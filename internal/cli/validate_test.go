@@ -159,7 +159,7 @@ func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
 	}
 	f.write(f.repo, "rig.yaml", string(rig)+"profiles: {}\n")
 	want := "modules/base.ts:12: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?\n" +
-		"rig.yaml:12: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
+		"rig.yaml:11: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s", code, f.out.String(), want)
 	}
@@ -186,7 +186,6 @@ export default rig({ profiles: {
 		"rig.ts:7: skills ~/.editorconfig is also linked by profile lin; drop one of them",
 		"rig.ts:8: skills ~/.agents/skills takes its skills from shared/skills, and skills ~/.claude/skills of the m.skills call at rig.ts:5 from common/agents/skills; every m.skills call of a profile takes them from one folder",
 		"rig.ts:8: skills ~/.agents/skills: requires: pdf-tools: expected a single value",
-		"rig.ts:8: skills: from: shared/skills is not one of the sync.commit folders (common/agents/skills), where sync looks for skills",
 	}
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != strings.Join(want, "\n")+"\n" {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s\nstderr: %s", code, f.out.String(), strings.Join(want, "\n"), f.err.String())

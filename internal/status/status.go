@@ -374,8 +374,8 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		s.Repo, s.Waiting = Repo{Path: env.Repo, Error: gitUnchecked}, Waiting{Error: gitUnchecked}
 	} else {
 		repo := git.Repo{Dir: env.Repo}
-		s.Repo = collectRepo(ctx, repo, rig)
-		s.Waiting = collectWaiting(ctx, repo, rig, s.Repo.Head, env.Now())
+		s.Repo = collectRepo(ctx, repo)
+		s.Waiting = collectWaiting(ctx, repo, s.Repo.Head, env.Now())
 	}
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
@@ -489,7 +489,7 @@ func ApplyOf(last *state.ApplyResult, repo, home string) Apply {
 	return a
 }
 
-func collectRepo(ctx context.Context, repo git.Repo, rig config.Rig) Repo {
+func collectRepo(ctx context.Context, repo git.Repo) Repo {
 	r := Repo{Path: repo.Dir, Head: git.Head(ctx, repo.Dir)}
 	hasRemote, err := repo.HasRemote(ctx)
 	if err != nil {
@@ -497,14 +497,14 @@ func collectRepo(ctx context.Context, repo git.Repo, rig config.Rig) Repo {
 		return r
 	}
 	r.LocalOnly = !hasRemote
-	if err := r.compare(ctx, repo, rig); err != nil {
+	if err := r.compare(ctx, repo); err != nil {
 		r.Error = err.Error()
 	}
 	return r
 }
 
 // compare fills in the branch and how it compares with its upstream.
-func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error {
+func (r *Repo) compare(ctx context.Context, repo git.Repo) error {
 	branch, err := repo.Branch(ctx)
 	if err != nil || branch == "" || r.Head == "" {
 		return err
@@ -529,7 +529,7 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error
 	if err != nil {
 		return err
 	}
-	scope, err := sync.PushScope(ctx, repo, rig, tracking, r.Head)
+	scope, err := sync.PushScope(ctx, repo, tracking, r.Head)
 	if err != nil {
 		return err
 	}
@@ -537,14 +537,14 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error
 	return nil
 }
 
-func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, head string, now time.Time) Waiting {
+func collectWaiting(ctx context.Context, repo git.Repo, head string, now time.Time) Waiting {
 	var w Waiting
 	changes, err := repo.Status(ctx)
 	if err != nil {
 		w.Error = err.Error()
 		return w
 	}
-	scope, err := sync.ScopeOf(ctx, repo, rig, changes, head)
+	scope, err := sync.ScopeOf(ctx, repo, changes, head)
 	if err != nil {
 		w.Error = err.Error()
 		return w

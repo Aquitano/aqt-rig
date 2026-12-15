@@ -3,7 +3,7 @@
 ## What one run does
 
 1. Stops as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has a detached HEAD, has a merge, rebase, cherry-pick or revert in progress, or has a remote the branch does not track.
-2. Commits each changed own skill, one commit per skill, once its files have not changed for 10 minutes, the quiet period. An own skill is a folder directly under a `sync.commit` folder that holds a `SKILL.md`. It commits a repo file or folder that a link marks with `m.link(target, source, { sync: true })` the same way. Only a link takes `sync`.
+2. Commits each changed own skill, one commit per skill, once its files have not changed for 10 minutes, the quiet period. An own skill is a folder that holds a `SKILL.md`, directly under the folder that `skills: { from }` of `agents()`, or an `m.skills` call, names in `rig.ts`. It commits a repo file or folder that a link marks with `m.link(target, source, { sync: true })` the same way. Only a link takes `sync`. While `rig.ts` does not build, sync stops here as `config-invalid` and commits, fetches and pushes nothing; fix what `aqt-rig validate` lists.
 3. Fetches. When the remote cannot be reached, the run ends `offline` and the next one tries again.
 4. Fast-forwards, or builds a merge commit without touching the working tree. Two machines that changed the same files end as `conflict`, and nothing in the working tree changes. With `signers` in `machine.yaml`, config that no trusted key signed stops it first (see Signed config).
 5. Pushes when the difference to the remote touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.

@@ -24,8 +24,6 @@ type Rig struct {
 type SyncSettings struct {
 	Branch string
 	Every  time.Duration
-	// Commit lists the slash paths sync may commit by itself.
-	Commit []string
 }
 
 type UpgradeSettings struct {
@@ -62,11 +60,7 @@ const (
 // DefaultRig is what a repo without rig.yaml gets.
 func DefaultRig() Rig {
 	return Rig{
-		Sync: SyncSettings{
-			Branch: "main",
-			Every:  time.Hour,
-			Commit: []string{"common/agents/skills"},
-		},
+		Sync:    SyncSettings{Branch: "main", Every: time.Hour},
 		Upgrade: UpgradeSettings{Every: Weekly, Managers: []Manager{Mise, BrewFormulae}},
 	}
 }
@@ -174,17 +168,15 @@ func (p problems) settings(node *yaml.Node, retired map[string]string, allowed .
 
 // retiredSyncKeys are keys an earlier sync: of rig.yaml held, and what became of each.
 var retiredSyncKeys = map[string]string{
+	"commit":   "is not read any more, since sync commits the skills in each skills: { from } of " + EntryFile + " and the files a link marks with sync: true; remove this key",
 	"manifest": "is not read any more, since the manifest of copied skills is always " + ManifestFile + "; move it there and remove this key",
 	"quiet":    "is not read any more, since sync commits a skill or a marked file once it has not changed for 10 minutes; remove this key",
 }
 
 func readSync(p problems, node *yaml.Node, sync *SyncSettings) {
-	m := p.settings(node, retiredSyncKeys, "branch", "every", "commit")
+	m := p.settings(node, retiredSyncKeys, "branch", "every")
 	if branch, ok := p.in("branch").text(m["branch"]); ok {
 		sync.Branch = branch
-	}
-	if m["commit"] != nil {
-		sync.Commit = p.in("commit").texts(m["commit"])
 	}
 	readDuration(p.in("every"), m["every"], &sync.Every)
 	if sync.Every < time.Minute {

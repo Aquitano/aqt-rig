@@ -5,7 +5,6 @@
 sync:
   branch: main
   every: 1h
-  commit: [common/agents/skills]
 upgrade:
   every: weekly
   managers: [mise, brew-formulae]

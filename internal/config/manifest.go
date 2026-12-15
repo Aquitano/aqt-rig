@@ -10,15 +10,17 @@ import (
 	"strings"
 )
 
-// SkillFile is the file that makes a folder directly under a sync.commit folder a skill.
+// SkillFile is the file that makes a folder directly under a folder of skills a skill.
 const SkillFile = "SKILL.md"
 
 // ManifestFile lists the skills copied from other repos, which sync never commits.
 const ManifestFile = "common/agents/upstream-skills.json"
 
 // Scope is what sync may commit and push by itself: the files of own skills, which are the
-// skill folders under the sync.commit folders that the manifest does not list as copied.
+// skill folders under the folders the m.skills calls take skills from that the manifest does not
+// list as copied.
 type Scope struct {
+	// Dirs are the folders the m.skills calls of every profile take skills from.
 	Dirs   []string
 	Copied map[string]bool
 	// Skills are the slash paths of the folders that hold SkillFile in the working tree, or at a
@@ -28,21 +30,26 @@ type Scope struct {
 	Marks []Mark
 }
 
-// NewScope reads the manifest and the skill folders in the working tree.
-func NewScope(repo string, rig Rig) (Scope, error) {
+// NewScope reads the folders of skills and the marks from what rig.ts built, the manifest, and the
+// skill folders in the working tree. A rig.ts that did not build is its error, since nothing else
+// tells an own skill from config.
+func NewScope(repo string) (Scope, error) {
+	var list Errors
+	profiles := readProfiles(repo, tree{repo: repo}, &list)
+	if !profiles.built && len(list) > 0 {
+		return Scope{}, list.InRepo(repo)
+	}
 	copied, err := CopiedSkills(repo)
 	if err != nil {
 		return Scope{}, err
 	}
-	scope := Scope{Copied: copied, Skills: map[string]bool{}, Marks: Marks(repo)}
-	for _, dir := range rig.Sync.Commit {
-		dir = commitFolder(dir)
-		scope.Dirs = append(scope.Dirs, dir)
+	scope := Scope{Dirs: profiles.skillSources(repo), Copied: copied, Skills: map[string]bool{}, Marks: profiles.marks(repo)}
+	for _, dir := range scope.Dirs {
 		if err := scope.addWorkingTreeSkills(repo, dir); err != nil {
 			return Scope{}, err
 		}
 	}
-	// The build refuses a mark that overlaps a sync.commit folder, so a plan that holds one anyway
+	// The build refuses a mark that overlaps a folder of skills, so a plan that holds one anyway
 	// marks nothing there.
 	scope.Marks = slices.DeleteFunc(scope.Marks, func(m Mark) bool {
 		return slices.ContainsFunc(scope.Dirs, func(dir string) bool { return nested(m.Path, dir) })
@@ -107,7 +114,7 @@ type Skill struct {
 }
 
 // SkillOf finds the skill folder a slash path is in. ok is false for a path outside every
-// skill folder, which includes a folder under a sync.commit folder that holds no SkillFile.
+// skill folder, which includes a folder under a folder of skills that holds no SkillFile.
 func (s Scope) SkillOf(file string) (Skill, bool) {
 	for _, dir := range s.Dirs {
 		rest, inDir := strings.CutPrefix(file, dir+"/")

@@ -70,7 +70,7 @@ func (r *run) verify(head, upstream, target string) error {
 // cannot turn a folder that holds config into one.
 func (r *run) trustedScope(head, upstream string, newest []string) (config.Scope, error) {
 	trusted := append([]string{head}, newest...)
-	scope, err := ScopeAt(r.ctx, r.repo, r.rig, trusted...)
+	scope, err := ScopeAt(r.ctx, r.repo, trusted...)
 	if err != nil {
 		return config.Scope{}, err
 	}

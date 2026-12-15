@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -342,30 +341,24 @@ func TestThePrePushHookWritesOnlyWhatTheBuildReads(t *testing.T) {
 	}
 }
 
-// Sync's push of own skills changes no file the build reads, so it passes without a build, also
-// over a rig.ts that does not build, whose apply then stops.
+// A push of skills alone, as sync makes one, changes no file the build reads, so it passes without
+// a build, also over a rig.ts that does not build.
 func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
+	if out := w.apply(w.mac); !strings.Contains(out, "installed") {
+		t.Fatalf("apply did not install the hook:\n%s", out)
+	}
 	w.f.write(w.pc, "mods/a.ts", throwing)
 	w.commit(w.pc, "feat: a module that throws")
 	if !w.push(w.pc, "--no-verify") {
 		t.Fatalf("push: %s", w.lastPush)
 	}
 	w.f.git(w.mac, "pull", "-q", "--ff-only")
-	skill := filepath.Join(w.mac, "common", "agents", "skills", "review")
-	w.f.write(skill, "SKILL.md", "# review\n")
-	quiet := time.Now().Add(-time.Hour)
-	for _, path := range []string{skill, filepath.Join(skill, "SKILL.md")} {
-		if err := os.Chtimes(path, quiet, quiet); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
-	t.Setenv("PATH", w.path)
-	t.Setenv(asBinary, "1")
-	out := w.f.expect(1, "--repo", w.mac, "sync")
-	if !strings.Contains(out, "installed") || !strings.Contains(out, "pushed 1 commit of own skills") || !strings.Contains(out, "does not build") {
-		t.Errorf("sync's push of own skills over a rig.ts that does not build:\n%s", out)
+	w.f.write(w.mac, "common/agents/skills/review/SKILL.md", "# review\n")
+	w.commit(w.mac, "chore(skills): sync review from mac")
+	if !w.push(w.mac) {
+		t.Errorf("a push of skills alone over a rig.ts that does not build:\n%s", w.lastPush)
 	}
 }
 

@@ -697,8 +697,8 @@ func TestSyncRunsRigTSOrRecordsWhyItDoesNotBuild(t *testing.T) {
 	f.writeIn(dir, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(dir, "rig.ts")))
 	commit("feat: a rig.ts that fails")
 	f.expect(1, "--repo", dir, "sync")
-	if a := f.status("--repo", dir).Apply; a.State != "error" || !strings.Contains(a.Error, "Error: not yet at rig.ts:1:7") {
-		t.Errorf("status --json after a rig.ts that does not build: apply %+v", a)
+	if s := f.status("--repo", dir).Sync; s.State != state.SyncError || s.Reason == nil || s.Reason.Code != state.ReasonConfigInvalid || !strings.Contains(s.Reason.Message, "Error: not yet at rig.ts:1:7") {
+		t.Errorf("status --json after a rig.ts that does not build: sync %+v", s)
 	}
 }
 

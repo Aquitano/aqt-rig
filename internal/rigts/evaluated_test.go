@@ -60,12 +60,12 @@ func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 }
 
 // The skill names the types allow come from every folder of the repo that holds skills, as the
-// linker finds them, and from no dot folder. A sync.commit folder is one even while it holds none.
+// linker finds them, and from no dot folder.
 func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	for name, text := range map[string]string{
-		"rig.yaml":                      "sync: {commit: [shared, empty/skills]}\n",
+		"rig.yaml":                      "",
 		"shared/review/SKILL.md":        "# review\n",
 		"shared/pdf/SKILL.md":           "# pdf\n",
 		"shared/notes/README.md":        "# notes\n",
@@ -83,15 +83,11 @@ func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 		}
 	}
 	text, err := Helper(t.Context(), repo, ValueTypes{})
-	want := "export type SkillFolders = {\n  readonly \"empty/skills\": never;\n  readonly \"mac/skills\": \"xcode\";\n  readonly \"shared\": \"pdf\" | \"review\";\n};\n"
+	want := "export type SkillFolders = {\n  readonly \"mac/skills\": \"xcode\";\n  readonly \"shared\": \"pdf\" | \"review\";\n};\n"
 	if err != nil || !strings.Contains(text, want) {
 		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillFolders"):])
 	}
-	none := t.TempDir()
-	if err := os.WriteFile(filepath.Join(none, "rig.yaml"), []byte("sync: {commit: []}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	empty, err := Helper(t.Context(), none, ValueTypes{})
+	empty, err := Helper(t.Context(), t.TempDir(), ValueTypes{})
 	if err != nil || !strings.Contains(empty, "export type SkillFolders = { readonly [folder: string]: string };") {
 		t.Errorf("Helper of a repo without skills: %v\n%s", err, empty[strings.LastIndex(empty, "export type SkillFolders"):])
 	}

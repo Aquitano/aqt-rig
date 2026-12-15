@@ -354,14 +354,13 @@ func TestLoadRig(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rig, config.DefaultRig()) {
 		t.Fatalf("missing file: %+v, %v", rig, err)
 	}
-	write(t, root, "rig.yaml", "sync:\n  every: 5m\n  commit: [skills]\nupgrade:\n  every: daily\n  managers: [mise]\n")
+	write(t, root, "rig.yaml", "sync:\n  every: 5m\nupgrade:\n  every: daily\n  managers: [mise]\n")
 	rig, err = config.LoadRig(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := config.DefaultRig()
 	want.Sync.Every = 5 * time.Minute
-	want.Sync.Commit = []string{"skills"}
 	want.Upgrade.Managers = []config.Manager{config.Mise}
 	want.Upgrade.Every = config.Daily
 	if !reflect.DeepEqual(rig, want) {

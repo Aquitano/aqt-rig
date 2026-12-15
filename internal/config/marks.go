@@ -14,15 +14,12 @@ type Mark struct {
 	Path string
 }
 
-// Marks lists the repo files the calls of every profile mark with sync: true, as rig.ts built
-// them. A rig.ts that did not build marks nothing, and one that puts a repo path under two marks
-// marks neither, as the build refuses it.
-func Marks(repo string) []Mark {
-	var list Errors
-	profiles := readProfiles(repo, tree{repo: repo}, &list)
+// marks lists the repo files the calls of every profile mark with sync: true. One that puts a repo
+// path under two marks marks neither, as the build refuses it.
+func (p Profiles) marks(repo string) []Mark {
 	var marks []Mark
-	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
-		for _, c := range profiles.Named[name].Calls {
+	for _, name := range slices.Sorted(maps.Keys(p.Named)) {
+		for _, c := range p.Named[name].Calls {
 			m, ok := markOf(c)
 			if ok && filepath.IsLocal(filepath.FromSlash(m.Path)) && inRepo(repo, m.Path) && !slices.Contains(marks, m) {
 				marks = append(marks, m)
@@ -52,15 +49,26 @@ func nested(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
-// commitFolder is a sync.commit folder as a slash path of the repo.
-func commitFolder(dir string) string {
-	return path.Clean(strings.Trim(dir, "/"))
+// skillSources lists the folders of the repo the m.skills calls of every profile take skills from,
+// whose skills sync commits.
+func (p Profiles) skillSources(repo string) []string {
+	var sources []string
+	for _, name := range slices.Sorted(maps.Keys(p.Named)) {
+		for _, agent := range p.Named[name].Skills {
+			if agent.From != "" && isSource(repo, agent.From) && !slices.Contains(sources, agent.From) {
+				sources = append(sources, agent.From)
+			}
+		}
+	}
+	return sources
 }
 
 // checkMarks reports two calls of any profile whose sync: true marks overlap, and a mark that
-// overlaps a sync.commit folder, since sync takes the marks of every profile and would commit one
-// path under the guards of the other mark, or a skill under none of a skill's.
+// overlaps a folder an m.skills call takes skills from, since sync takes the marks of every
+// profile and would commit one path under the guards of the other mark, or a skill under none of a
+// skill's.
 func checkMarks(repo string, profiles Profiles, list *Errors) {
+	sources := profiles.skillSources(repo)
 	var seen []Call
 	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
 		for _, c := range profiles.Named[name].Calls {
@@ -69,9 +77,9 @@ func checkMarks(repo string, profiles Profiles, list *Errors) {
 			if !ok || again {
 				continue
 			}
-			for _, dir := range profiles.commit {
-				if nested(m.Path, commitFolder(dir)) {
-					at(repo, list, c.At, "%s: marks %s with sync: true, and %s is a sync.commit folder, whose skills sync commits by their own rules; a repo path may be under one such mark only", c.What(), m.Path, commitFolder(dir))
+			for _, source := range sources {
+				if nested(m.Path, source) {
+					at(repo, list, c.At, "%s: marks %s with sync: true, and an m.skills call takes skills from %s, which sync commits by their own rules; a repo path may be under one such mark only", c.What(), m.Path, source)
 				}
 			}
 			for _, earlier := range seen {

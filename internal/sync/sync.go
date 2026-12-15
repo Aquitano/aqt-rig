@@ -165,7 +165,7 @@ func (r *run) steps() error {
 		}
 		return err
 	}
-	// Step 1 reads the marks from what rig.ts builds.
+	// Step 1 reads the folders of skills and the marks from what rig.ts builds.
 	if r.env.Apply.Build != nil {
 		r.env.Apply.Build(r.ctx)
 	}
@@ -235,15 +235,20 @@ func (r *run) stayLocal() error {
 }
 
 // commit is step 1: commit each own skill that has been quiet, one commit per skill, limited
-// to its folder, then each repo file a link marks with sync: true.
+// to its folder, then each repo file a link marks with sync: true. A rig.ts that did not build
+// stops the run, as a hold when the working tree pins a release this one does not meet, since it
+// may need that release to build.
 func (r *run) commit() error {
 	head := r.checkout.Head
 	changes, err := r.repo.Status(r.ctx)
 	if err != nil {
 		return err
 	}
-	scope, err := ScopeOf(r.ctx, r.repo, r.rig, changes, head)
+	scope, err := ScopeOf(r.ctx, r.repo, changes, head)
 	if err != nil {
+		if config.CheckPin(r.rig.Pin, r.env.Version).Verdict.Holds() {
+			return r.holdForPin(r.rig.Pin)
+		}
 		return err
 	}
 	pending, err := Sort(r.env.Apply.Repo, changes, scope, r.env.Apply.Now())
@@ -489,8 +494,9 @@ func (r *run) blockedBy(overlap []string) error {
 	return stop(state.SyncBlocked, state.ReasonRefused, "local changes are in the way of the update", overlap...)
 }
 
-// push is step 4: push only when everything the remote lacks is own skills, judged by the tree
-// difference and by the manifest as the checkout has it after the update.
+// push is step 4: push only when everything the remote lacks is own skills and marked files,
+// judged by the tree difference, by the folders of skills and the marks of what rig.ts built at
+// the start, and by the manifest as the checkout has it after the update.
 func (r *run) push() error {
 	upstream, err := r.repo.Resolve(r.ctx, r.upstream.Tracking)
 	if err != nil {
@@ -509,7 +515,7 @@ func (r *run) push() error {
 		return err
 	}
 	touched = append(touched, r.planned...)
-	scope, err := r.scopeAfterUpdate(upstream)
+	scope, err := PushScope(r.ctx, r.repo, upstream, r.target)
 	if err != nil {
 		return err
 	}
@@ -553,29 +559,19 @@ func ownWhat(scope config.Scope, touched []string) string {
 	return "own skills"
 }
 
-// scopeAfterUpdate reads rig.yaml again, since the update may have changed sync.commit. A dry
-// run's working tree has not moved, so it keeps the rig.yaml it started with.
-func (r *run) scopeAfterUpdate(upstream string) (config.Scope, error) {
-	rig, err := config.LoadRig(r.env.Apply.Repo)
-	if err != nil {
-		return config.Scope{}, err
-	}
-	return PushScope(r.ctx, r.repo, rig, upstream, r.target)
-}
-
 // ScopeOf is the scope Sort sorts changes by: ScopeAt head, or the working tree's alone when there
 // are no changes, since only a change can wait or be committed.
-func ScopeOf(ctx context.Context, repo git.Repo, rig config.Rig, changes []git.Change, head string) (config.Scope, error) {
+func ScopeOf(ctx context.Context, repo git.Repo, changes []git.Change, head string) (config.Scope, error) {
 	if len(changes) == 0 {
-		return config.NewScope(repo.Dir, rig)
+		return config.NewScope(repo.Dir)
 	}
-	return ScopeAt(ctx, repo, rig, head)
+	return ScopeAt(ctx, repo, head)
 }
 
 // ScopeAt is the scope of the working tree, with the skill folders at revs added, so that a
 // skill deleted since one of them still counts.
-func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, revs ...string) (config.Scope, error) {
-	scope, err := config.NewScope(repo.Dir, rig)
+func ScopeAt(ctx context.Context, repo git.Repo, revs ...string) (config.Scope, error) {
+	scope, err := config.NewScope(repo.Dir)
 	if err != nil {
 		return config.Scope{}, err
 	}
@@ -592,8 +588,8 @@ func ScopeAt(ctx context.Context, repo git.Repo, rig config.Rig, revs ...string)
 // PushScope is the scope push judges the commits from..to by: a skill folder holds SKILL.md in
 // the working tree or at either end, and a skill is copied when the manifest lists it in the
 // working tree or at to.
-func PushScope(ctx context.Context, repo git.Repo, rig config.Rig, from, to string) (config.Scope, error) {
-	scope, err := ScopeAt(ctx, repo, rig, from, to)
+func PushScope(ctx context.Context, repo git.Repo, from, to string) (config.Scope, error) {
+	scope, err := ScopeAt(ctx, repo, from, to)
 	if err != nil {
 		return config.Scope{}, err
 	}

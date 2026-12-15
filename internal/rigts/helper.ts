@@ -215,11 +215,14 @@ export interface Profile<O extends OS> {
   readonly [profileBrand]: O;
 }
 
-/** A folder of the repo that holds skills: folders with a SKILL.md, directly in it. */
-export type SkillSource = keyof SkillFolders & string;
+/** A folder of the repo to take skills from: one that holds skills, folders with a SKILL.md directly in it, or another, such as a new one. */
+export type SkillSource = (keyof SkillFolders & string) | (string & {});
+
+/** The names of the skills in the folder F, and none for a folder that holds no skill yet. */
+type SkillNames<F extends SkillSource> = F extends keyof SkillFolders ? SkillFolders[F] : never;
 
 /** A skill of the folder F, or a glob pattern of skill names. */
-export type SkillPattern<F extends SkillSource = SkillSource> = SkillFolders[F] | `${string}*${string}` | `${string}?${string}` | `${string}[${string}`;
+export type SkillPattern<F extends SkillSource = SkillSource> = SkillNames<F> | `${string}*${string}` | `${string}?${string}` | `${string}[${string}`;
 
 /** Which of the skills in the folder F a skills folder gets, and the command a skill needs. */
 export interface SkillsOptions<F extends SkillSource = SkillSource> {
@@ -227,8 +230,8 @@ export interface SkillsOptions<F extends SkillSource = SkillSource> {
   readonly only?: readonly SkillPattern<F>[];
   /** The skills it leaves out, also when only names them. */
   readonly exclude?: readonly SkillPattern<F>[];
-  /** A skill, and the command that must be on the tool path before the folder gets it. */
-  readonly requires?: { readonly [skill in SkillFolders[F]]?: string };
+  /** A skill, and the command that must be on the tool path before the folder gets it; none for a folder that holds no skill yet. */
+  readonly requires?: [SkillNames<F>] extends [never] ? { readonly [skill: string]: never } : { readonly [skill in SkillNames<F>]?: string };
 }
 
 declare const rigBrand: unique symbol;

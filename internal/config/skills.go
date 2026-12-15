@@ -92,9 +92,9 @@ func LoadSkills(repo, profile string) (Skills, error) {
 }
 
 // readSkills reads the m.skills calls of a profile from its node in the plan, and reports what
-// stops its skills from being linked: a call without a source or with one sync does not commit,
-// two calls with different sources, and folders that overlap.
-func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Errors) {
+// stops its skills from being linked: a call without a source or with one outside the repo, two
+// calls with different sources, and folders that overlap.
+func readSkills(files tree, node *yaml.Node) ([]SkillAgent, Errors) {
 	var list Errors
 	if node == nil || node.Kind != yaml.SequenceNode {
 		return nil, nil
@@ -121,8 +121,8 @@ func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Err
 			cp.add(call, "names no folder of the repo to take the skills from")
 		} else {
 			agent.From = path.Clean(from)
-			if problem := sourceProblem(files.repo, agent.From, commit); problem != "" {
-				file.in("skills").in("from").add(fields["from"], "%s %s", agent.From, problem)
+			if !isSource(files.repo, agent.From) {
+				file.in("skills").in("from").add(fields["from"], "%s is outside the repo", agent.From)
 			}
 		}
 		options := cp.mapping(fields["options"], "only", "exclude", "requires")
@@ -140,16 +140,9 @@ func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Err
 	return agents, list
 }
 
-// sourceProblem says why the skills cannot come from the folder from of the repo: it is outside the
-// repo, or it is none of the sync.commit folders, where sync looks for skills.
-func sourceProblem(repo, from string, commit []string) string {
-	switch {
-	case !filepath.IsLocal(filepath.FromSlash(from)) || !inRepo(repo, from):
-		return "is outside the repo"
-	case !slices.ContainsFunc(commit, func(c string) bool { return commitFolder(c) == from }):
-		return fmt.Sprintf("is not one of the sync.commit folders (%s), where sync looks for skills", strings.Join(commit, ", "))
-	}
-	return ""
+// isSource says whether the skills can come from the folder from of the repo: it is inside the repo.
+func isSource(repo, from string) bool {
+	return filepath.IsLocal(filepath.FromSlash(from)) && inRepo(repo, from)
 }
 
 // oneSource reports a call that takes its skills from another folder than first, the first call
@@ -217,7 +210,7 @@ func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 	known := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
 		for _, agent := range profiles.Named[name].Skills {
-			if agent.From == "" || sourceProblem(files.repo, agent.From, profiles.commit) != "" {
+			if agent.From == "" || !isSource(files.repo, agent.From) {
 				continue
 			}
 			skills, ok := known[agent.From]

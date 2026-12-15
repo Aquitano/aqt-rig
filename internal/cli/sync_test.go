@@ -188,8 +188,8 @@ func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 }
 
 // Without a remembered profile, sync chooses the default only when it applies, so profiles that
-// do not load, as with a rig.ts that does not build, stop only the apply, which is the error the
-// run ends with.
+// do not load, as with a default that names no profile, stop only the apply, which is the error
+// the run ends with.
 func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -197,10 +197,10 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expect(0, "new", f.repo)
-	f.writeIn(f.repo, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
+	f.writeIn(f.repo, "rig.ts", strings.Replace(mustRead(t, filepath.Join(f.repo, "rig.ts")), `default: { linux: "lin", mac: "mac", windows: "win" }`, `default: { linux: "nope", mac: "nope", windows: "nope" }`, 1))
 	f.committed()
 	out := f.expect(1, "--repo", f.repo, "sync")
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "rig.ts:1: does not build: could not run rig.ts: Error: not yet at rig.ts:1:7") {
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "no profile is called nope") {
 		t.Errorf("sync:\n%s%s", out, f.err.String())
 	}
 }

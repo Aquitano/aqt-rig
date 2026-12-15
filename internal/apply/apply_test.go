@@ -1591,7 +1591,6 @@ func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) 
 	m.commitAll()
 	m.apply(apply.Options{})
 
-	m.write("rig.yaml", "sync: {commit: [common/agents/skills, other/skills]}\n")
 	m.config.Skills = &rigtest.Skills{From: "other/skills", Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, m.repo, m.config)
 	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
@@ -1601,7 +1600,6 @@ func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) 
 		t.Errorf("a held run linked alpha from a draft source: %s", target)
 	}
 
-	m.write("rig.yaml", "")
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}}
 	rigtest.Write(t, m.repo, m.config)
 	m.apply(apply.Options{Unattended: true})
