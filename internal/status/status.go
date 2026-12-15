@@ -257,6 +257,10 @@ type Upgrade struct {
 	Failed   []string               `json:"failed"`
 	Managers []state.ManagerUpgrade `json:"managers"`
 	Error    string                 `json:"error,omitempty"`
+	// Scheduled says the timer's sync upgrades, so a failed upgrade is a finding: rig.yaml names a
+	// package manager, or does not load, as the timer then says the upgrade failed. Health reads it;
+	// the JSON leaves it out.
+	Scheduled bool `json:"-"`
 }
 
 type Timer struct {
@@ -350,6 +354,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	}
 	rig, rigErr := config.LoadRig(env.Repo)
 	pin := PinCheck(st.Sync, rig, env.Version)
+	scheduled := rigErr != nil || len(rig.Upgrade.Managers) > 0
 	if rigErr != nil {
 		rig = config.DefaultRig()
 	}
@@ -367,6 +372,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Extensions: collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:       Logs{Sync: SyncLog(store)},
 	}
+	s.Upgrade.Scheduled = scheduled
 	if heldForPin(s.Sync) && pin.Verdict.Met() {
 		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}

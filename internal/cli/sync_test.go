@@ -162,6 +162,24 @@ func TestTheTimersSyncUpgradesNothingWithoutAnUpgradeKey(t *testing.T) {
 	}
 }
 
+// A failed upgrade stays in status, but is a finding only while the timer's sync upgrades.
+func TestAFailedUpgradeIsAFindingOnlyWhileTheTimerUpgrades(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	failed := state.UpgradeResult{At: time.Now(), Managers: []state.ManagerUpgrade{{Manager: "mise", Outcome: state.UpgradeFailed}}}
+	if err := state.Open(f.home).Update(func(st *state.State) { st.Upgrade = &failed }); err != nil {
+		t.Fatal(err)
+	}
+	for rig, finding := range map[string]bool{"": false, "upgrade: {managers: []}\n": false, "upgrade: {managers: [mise]}\n": true} {
+		f.write(f.repo, "rig.yaml", rig)
+		s := f.status("--repo", f.repo)
+		found := slices.ContainsFunc(s.Health.Findings, func(h status.Finding) bool { return h.Code == status.UpgradeFailing })
+		if s.Upgrade.State != status.UpgradeFailed || found != finding {
+			t.Errorf("rig.yaml %q: upgrade %s, upgrade-failed finding %t, want %t", rig, s.Upgrade.State, found, finding)
+		}
+	}
+}
+
 func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

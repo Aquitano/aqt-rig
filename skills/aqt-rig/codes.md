@@ -44,7 +44,7 @@ Findings come worst first. Start with the first one.
 | `timer-unknown` | attention | The scheduler could not say whether the timer is on. | Report `timer.error` to the owner. |
 | `linger-off` | attention | On Linux, the job runs only while the owner is logged in. | Tell the owner that `sudo loginctl enable-linger <user>` runs it at boot. It needs root, so leave it to them. |
 | `extension-failed` | attention | An extension failed in its last run, as `extensions.failed` lists. | Report its name and error to the owner. |
-| `upgrade-failed` | attention | The last upgrade failed. `upgrade.failed` names the package managers. | Run `aqt-rig upgrade --dry-run` to see why. Run `aqt-rig upgrade` only when the owner asks. |
+| `upgrade-failed` | attention | The last upgrade failed while `rig.yaml` schedules upgrades. `upgrade.failed` names the package managers. | Run `aqt-rig upgrade --dry-run` to see why. Run `aqt-rig upgrade` only when the owner asks. |
 | `report-failed` | attention | The last report to the URL `machine.yaml` names did not arrive. | Report `report.error` to the owner. |
 
 ## `sync.state`

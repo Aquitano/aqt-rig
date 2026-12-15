@@ -171,7 +171,7 @@ var checks = []struct {
 		}
 		return pick(len(failed) == 0, "", "extensions failed in their last run: "+names.List(failed))
 	}},
-	{UpgradeFailing, when(func(s Status) bool { return s.Upgrade.State == UpgradeFailed }, "the last upgrade failed")},
+	{UpgradeFailing, when(func(s Status) bool { return s.Upgrade.State == UpgradeFailed && s.Upgrade.Scheduled }, "the last upgrade failed")},
 	{ReportFailed, when(func(s Status) bool { return s.Report.Error != "" }, "the last report did not arrive")},
 }
 

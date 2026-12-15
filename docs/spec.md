@@ -869,7 +869,7 @@ Intervals are `sync.every`, and they are measured in time, from the first failed
 - `timer-unknown` (attention): the scheduler could not be asked. A status with no scheduler to ask, such as a container without `systemctl`, has none, and no `linger-off` either.
 - `linger-off` (attention): `timer.linger` is false.
 - `extension-failed` (attention): an extension failed in its last run.
-- `upgrade-failed` (attention): `upgrade.state` is `failed`.
+- `upgrade-failed` (attention): `upgrade.state` is `failed` while the timer's sync upgrades: `upgrade.managers` names a package manager, or `rig.yaml` does not load. A failed upgrade from before the repo stopped scheduling them stays in `upgrade`, without the finding.
 - `report-failed` (attention): the last report did not arrive.
 
 ## Report
