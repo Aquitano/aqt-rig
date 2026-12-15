@@ -66,7 +66,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 	if runtime.GOOS == "windows" || os.Link(exe, filepath.Join(bin, name)) != nil {
 		copyFile(t, exe, filepath.Join(bin, name))
 	}
-	w := &pushWorld{t: t, f: f, gitOnly: rigtest.WithoutAqtRig(os.Getenv("PATH"))}
+	w := &pushWorld{t: t, f: f, gitOnly: withoutAqtRig(os.Getenv("PATH"))}
 	w.path = bin + string(os.PathListSeparator) + w.gitOnly
 
 	base := t.TempDir()
@@ -87,6 +87,18 @@ export default rig({ profiles: { main: profile(%q, (m) => { a(m); }) }, default:
 	w.f.git(w.pc, "push", "-q", "-u", "origin", "main")
 	w.f.git(base, "clone", "-q", remote, w.mac)
 	return w
+}
+
+// withoutAqtRig is a PATH without the folders that hold an aqt-rig, the passing one rigtest.Run puts
+// first included.
+func withoutAqtRig(path string) string {
+	var kept []string
+	for _, dir := range filepath.SplitList(path) {
+		if _, err := exec.LookPath(filepath.Join(dir, "aqt-rig")); err != nil {
+			kept = append(kept, dir)
+		}
+	}
+	return strings.Join(kept, string(os.PathListSeparator))
 }
 
 func copyFile(t *testing.T, from, to string) {
