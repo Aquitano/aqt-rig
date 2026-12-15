@@ -198,7 +198,7 @@ func SkillNames(dir string) []string {
 
 // checkSkills reports what only the whole config shows: a skills folder of a profile that the
 // profile also links, that lies in a folder it links, or that touches aqt-rig's own folders, as the
-// profile's OS compares targets; and a skill name a call gives that its source does not hold.
+// profile's OS compares targets.
 func checkSkills(files tree, profiles Profiles, plans map[string]Plan, list *Errors) {
 	for _, name := range slices.Sorted(maps.Keys(plans)) {
 		for _, agent := range profiles.Named[name].Skills {
@@ -207,7 +207,6 @@ func checkSkills(files tree, profiles Profiles, plans map[string]Plan, list *Err
 			}
 		}
 	}
-	checkSkillNames(files, profiles, list)
 }
 
 // checkSkillNames reports a key of requires, and a name of only or exclude that is no pattern,

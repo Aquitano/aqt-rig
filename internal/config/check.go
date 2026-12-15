@@ -27,19 +27,20 @@ func (t tree) missing(repo, written string) string {
 // Check reads rig.yaml and every profile. It returns the plan of each profile whose OS is known,
 // and every problem it found.
 func Check(repo string) (map[string]Plan, Errors) {
-	return check(tree{repo: repo})
+	return check(tree{repo: repo}, true)
 }
 
 // CheckCommit is Check for a folder that holds only the build's inputs of a commit, as the
 // pre-push hook writes it, with files everything the commit holds. It finds link sources,
 // scripts and skills in that listing, following links as a clone would, and so leaves out the
-// file the folder does not hold: machines.yaml.
-func CheckCommit(dir string, files []CommitFile) Errors {
-	_, list := check(listedTree(dir, files))
+// file the folder does not hold: machines.yaml. Without skillNames it leaves out the skill names
+// of only, exclude and requires, which a push that only deletes a skill leaves stale.
+func CheckCommit(dir string, files []CommitFile, skillNames bool) Errors {
+	_, list := check(listedTree(dir, files), skillNames)
 	return list
 }
 
-func check(files tree) (map[string]Plan, Errors) {
+func check(files tree, skillNames bool) (map[string]Plan, Errors) {
 	repo := files.repo
 	var list Errors
 	profiles := readProfiles(repo, files, &list)
@@ -60,6 +61,9 @@ func check(files tree) (map[string]Plan, Errors) {
 	}
 	checkMarks(repo, profiles, &list)
 	checkSkills(files, profiles, plans, &list)
+	if skillNames {
+		checkSkillNames(files, profiles, &list)
+	}
 	checkMachinesFile(repo, profiles, profiles.built, &list)
 	return plans, list.InRepo(repo)
 }

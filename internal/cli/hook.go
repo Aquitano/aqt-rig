@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -45,16 +46,19 @@ func hookCommand(sys *System) *cobra.Command {
 }
 
 // checkedBuild runs rig.ts in memory and checks what it built as build does. It runs no Varlock,
-// which only some machines have; CI validates.
+// which only some machines have; CI validates. It checks the skill names of only, exclude and
+// requires only when the push changes rig.yaml or a file rig.ts loaded, so sync's push of a skill
+// it deleted goes out while a name of that skill stays for validate to report.
 func checkedBuild(sys *System) hook.Build {
-	return func(ctx context.Context, dir string, files []config.CommitFile) ([]string, error) {
+	return func(ctx context.Context, dir string, files []config.CommitFile, changed []string) ([]string, error) {
 		built, err := runtimeFor(sys).Evaluate(ctx, dir)
 		if err != nil {
 			return nil, err
 		}
 		defer config.UsePlan(dir, built)()
+		skillNames := changed == nil || slices.ContainsFunc(changed, func(file string) bool { return file == "rig.yaml" || slices.Contains(built.Files, file) })
 		var problems []string
-		for _, problem := range validate.CheckCommit(dir, files).Problems {
+		for _, problem := range validate.CheckCommit(dir, files, skillNames).Problems {
 			problems = append(problems, problem.String())
 		}
 		return problems, nil
