@@ -110,6 +110,10 @@ func keepCopy(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Opening a FIFO or a dangling link would block or fail before the check below could say it changed.
+	if !seen.Mode().IsRegular() {
+		return "", engine.ErrChanged
+	}
 	original, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -119,7 +123,7 @@ func keepCopy(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !seen.Mode().IsRegular() || !os.SameFile(seen, info) {
+	if !os.SameFile(seen, info) {
 		return "", engine.ErrChanged
 	}
 	data, err := io.ReadAll(original)
