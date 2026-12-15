@@ -120,11 +120,17 @@ func Names(source string) ([]string, error) {
 	}
 	var names []string
 	for _, entry := range entries {
-		if info, err := os.Stat(filepath.Join(source, entry.Name(), "SKILL.md")); err == nil && info.Mode().IsRegular() {
+		if isSkill(filepath.Join(source, entry.Name())) {
 			names = append(names, entry.Name())
 		}
 	}
 	return names, nil
+}
+
+// isSkill says whether folder holds a regular SKILL.md.
+func isSkill(folder string) bool {
+	info, err := os.Stat(filepath.Join(folder, "SKILL.md"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 func planAgent(settings config.SkillAgent, dir, source string, skills []string, missing map[string]string) Agent {
@@ -185,7 +191,7 @@ func Held(records []state.Link, home, repo string) Plan {
 	for _, record := range records {
 		dir := filepath.Dir(record.Path)
 		rel, err := filepath.Rel(links.Canonical(repo), record.Source)
-		if err != nil || !filepath.IsLocal(rel) || !links.Exists(filepath.Join(record.Source, "SKILL.md")) || !insideHome(home, dir) {
+		if err != nil || !filepath.IsLocal(rel) || !isSkill(record.Source) || !insideHome(home, dir) {
 			continue
 		}
 		i := slices.IndexFunc(plan.Agents, func(a Agent) bool { return links.SamePath(a.Dir, dir) })
