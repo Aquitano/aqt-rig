@@ -106,8 +106,9 @@ func TestTheSkillFoldersOfAProfileAreItsMSkillsCalls(t *testing.T) {
 	}
 	withSkills(t, root, rigtest.Skills{
 		Agents: map[string]rigtest.Agent{
-			"claude": {Exclude: []string{"pdf-*"}}, "codex": {Only: []string{"review", "git-*"}}, "opencode": {},
-			"cursor": {}, "own": {Dir: "~/own/skills"},
+			"claude": {Exclude: []string{"pdf-*"}}, "codex": {Only: []string{"review", "git-*"}},
+			"opencode": {Dir: "~/.config/opencode/skills"},
+			"cursor":   {}, "own": {Dir: "~/own/skills"},
 		},
 		Requires: map[string]string{"review": "gh"},
 	})

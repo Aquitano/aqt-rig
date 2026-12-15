@@ -14,7 +14,7 @@ import (
 // agentsPlan builds a repo whose profile of os calls agents(m, options) from its copy of the module
 // and lists what the profile asks for, one line per link, file and skills folder, in the order
 // made, a link with the line of rig.ts that led to it.
-func agentsPlan(t *testing.T, os, options string) ([]string, error) {
+func agentsPlan(t *testing.T, os string, options ...string) ([]string, error) {
 	t.Helper()
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
@@ -23,7 +23,7 @@ import { agents } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 
 export default rig({ profiles: { p: profile("`+os+`", (m) => {
-  agents(m, `+options+`);
+  agents(m, `+strings.Join(options, ");\n  agents(m, ")+`);
 }) } });
 `)
 	if _, err := rigts.Add(t.Context(), root, "agents", "dev"); err != nil {
@@ -75,6 +75,10 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 				`skills ~/.claude/skills from skills {"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
 				`skills ~/.agents/skills from skills {"only":["review"],"exclude":["old"],"requires":{"pdf":"pdftotext"}}`,
 			},
+		},
+		{
+			"OpenCode alone uses the shared folder", "linux", `{ instructions: "AGENTS.md", for: { opencode: {} }, skills: { from: "skills" } }`,
+			[]string{"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9", `skills ~/.agents/skills from skills {"exclude":[]}`},
 		},
 		{
 			"an option replaces a field of the adapter", "linux", `{ instructions: "AGENTS.md", for: { claude: { instructionsFile: "~/work/CLAUDE.md", skillsDir: undefined } }, skills: { from: "skills" } }`,
@@ -139,8 +143,23 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 	}
 }
 
+func TestAgentsSharesSkillsAcrossCallsWithDifferentInstructions(t *testing.T) {
+	got, err := agentsPlan(t, "linux",
+		`{ instructions: "opencode.md", for: { opencode: { skills: { only: ["git-*", "review"] } } }, skills: { from: "skills" } }`,
+		`{ instructions: "codex.md", for: { codex: { skills: { only: ["review", "git-*"] } } }, skills: { from: "skills" } }`)
+	want := []string{
+		"link ~/.config/opencode/AGENTS.md opencode.md via rig.ts:6:9",
+		"link ~/.codex/AGENTS.md codex.md via rig.ts:7:9",
+		`skills ~/.agents/skills from skills {"only":["git-*","review"],"exclude":[]}`,
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v\n%s\nwant:\n%s", err, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestAgentsRefusesWhatAnAgentCannotDo(t *testing.T) {
 	for _, c := range []struct{ name, os, options, want string }{
+		{"different filters for the same folder", "linux", `{ instructions: "AGENTS.md", for: { codex: { skills: { exclude: ["private-*"] } }, opencode: {} }, skills: { from: "skills" } }`, "codex and opencode share ~/.agents/skills but request different skills"},
 		{"an unknown agent without instructions", "linux", `{ instructions: "AGENTS.md", for: { cursor: {} }, skills: false }`, "agents(): aqt-rig knows no agent cursor; give it instructionsFile"},
 		{"skills for an agent without a skills folder", "linux", `{ instructions: "AGENTS.md", for: { claude: { skillsDir: undefined, skills: { only: ["review"] } } }, skills: { from: "skills" } }`, "agents(): claude has no skills folder"},
 		{"a token Codex cannot read on Windows", "windows", `{ instructions: "AGENTS.md", for: { codex: {} }, skills: false, mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } } }`, "agents(): Codex on Windows cannot read the token of the MCP server docs"},

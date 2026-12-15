@@ -12,7 +12,7 @@ const shipped: { readonly [name: string]: Adapter | undefined } = { claude, code
 
 /** One agent's options: any field of its adapter replaced, and a part it would get turned off with false. */
 export interface AgentOptions<Settings = Keys> extends Partial<Omit<Adapter, "mcp" | "gateway">> {
-  /** The shared skills it gets: only those only matches, when it is given, and none that exclude matches. false for none. */
+  /** Agents sharing a folder must agree on only and exclude. false skips this agent's request for links. */
   readonly skills?: false | Pick<SkillsOptions, "only" | "exclude">;
   /** How it declares an MCP server, or false for no MCP servers. */
   readonly mcp?: Adapter["mcp"] | false;
@@ -59,6 +59,27 @@ export interface AgentsOptions<Name extends string = keyof ShippedOptions> {
   readonly gateway?: Gateway;
 }
 
+// A profile can call agents() separately for agents with different instructions.
+type SkillRequest = { agent: string; selection: string };
+const skillFolders = new WeakMap<Machine, Map<HomePath, SkillRequest>>();
+
+function linkSkills(m: Machine, agent: string, dir: HomePath, from: SkillSource, options: SkillsOptions) {
+  const folders = skillFolders.get(m) ?? new Map<HomePath, SkillRequest>();
+  const patterns = (list: readonly string[] = []) => [...new Set(list)].sort();
+  const requires = Object.entries(options.requires ?? {}).sort();
+  const selection = JSON.stringify([from, patterns(options.only), patterns(options.exclude), requires]);
+  const previous = folders.get(dir);
+  if (previous) {
+    if (previous.selection !== selection) {
+      throw new Error(`agents(): ${previous.agent} and ${agent} share ${dir} but request different skills. Use the same from, only, exclude and requires or set skills: false on one agent.`);
+    }
+    return;
+  }
+  m.skills(dir, from, options);
+  folders.set(dir, { agent, selection });
+  skillFolders.set(m, folders);
+}
+
 /** Sets up each agent of options.for: its instructions, skills, subagents, settings, MCP servers and gateway. */
 export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Machine, options: AgentsOptions<Name>): void {
   const shared = options.skills;
@@ -78,7 +99,7 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
     m.link(a.instructionsFile, options.instructions);
     if (shared && a.skillsDir && a.skills !== false) {
       const { only, exclude: own = [] } = a.skills ?? {};
-      m.skills(a.skillsDir, shared.from, { ...(only && { only }), exclude: [...exclude, ...own], ...(requires && { requires }) });
+      linkSkills(m, name, a.skillsDir, shared.from, { ...(only && { only }), exclude: [...exclude, ...own], ...(requires && { requires }) });
     }
     if (options.subagents && a.subagentsDir) m.link(a.subagentsDir, options.subagents);
     if (a.settings && a.settingsFile) write(m, { file: a.settingsFile, keys: a.settings });

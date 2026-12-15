@@ -69,7 +69,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 		}},
 		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
-			want := []string{"~/.agents/skills", "~/.config/opencode/skills"}
+			want := []string{"~/.agents/skills"}
 			// The skill new installs goes where the example's agents() takes the shared skills from.
 			if got := skillFoldersOfLin(t, dir); !slices.Equal(got, want) || !strings.Contains(mustRead(t, filepath.Join(dir, "modules", "agents.ts")), `for: { codex: {}, opencode: {} }, skills: { from: "`+cli.ScaffoldSkills+`" } }`) {
 				t.Errorf("agents %v\n%s", got, mustRead(t, filepath.Join(dir, "rig.ts")))
