@@ -91,7 +91,7 @@ func listLine(m rigts.ListedModule, inRepo bool) string {
 	case m.Copy != nil:
 		return m.Purpose + "\n" + moduleLine(*m.Copy)
 	case inRepo:
-		return m.Purpose + "\nnot copied; aqt-rig module add " + m.Name + " copies it"
+		return m.Purpose + "\nno recorded copy; aqt-rig module add " + m.Name + " copies it"
 	}
 	return m.Purpose
 }

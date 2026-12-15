@@ -16,6 +16,8 @@ Take stock of what aqt-rig ships first: run `aqt-rig module list`, and read the 
 
 The migration is done when the repo holds no pattern from the left column of the table, except an `m.link()` of a file in an agent's folder that `agents()` does not write, and the list gives the reason for each such link and each shell step.
 
+An agent's skills folder that is itself a link, such as `~/.claude/skills` pointing into the old checkout, keeps `agents()` from linking any skill into it, and apply exits 1. Do not replace that link yourself. Move the skills it shows into the repo's shared skills folder, leave what only this machine has, such as Claude's downloads in `synced/`, where it is, and list the link in your report so the owner replaces it with a real folder before the next `aqt-rig apply --dry-run`.
+
 ## How it works
 
 - **The config repository** is a git repository marked by a `rig.yaml`, usually `~/.dotfiles`. Its `rig.ts` declares one profile per kind of machine. A profile calls modules, plain TypeScript functions that link files from the repo into the home folder, write files and keys, run install steps, and link the shared skills into each agent's skills folder. Values, secrets included, come from `.env.schema` through Varlock.
@@ -33,7 +35,7 @@ A command works on the repo `--repo` or `$AQT_RIG_REPO` names, else the current 
 4. `aqt-rig apply` applies. Without a terminal it asks nothing and leaves what needs a person.
 5. `aqt-rig sync` commits, takes in, pushes and applies. `aqt-rig sync --dry-run` says what it would do.
 
-Run these only when the owner asks: `aqt-rig init`, `aqt-rig timer on|off`, `aqt-rig upgrade` (its `--dry-run` is always safe), `aqt-rig pin`, `aqt-rig apply --overwrite <file>` and `aqt-rig module update`. `aqt-rig module add <module>` copies files into `lib/` and commits nothing. Run it when a new config repository or a migration the owner asked for needs a shipped module the repo has no copy of yet (`aqt-rig module list` shows which), and ask first in every other case. In a repo that `init` has not chosen yet, pass `--repo <path>`.
+Run these only when the owner asks: `aqt-rig init`, `aqt-rig timer on|off`, `aqt-rig upgrade` (its `--dry-run` is always safe), `aqt-rig pin`, `aqt-rig apply --overwrite <file>` and `aqt-rig module update`. `aqt-rig module add <module>` copies files into `lib/` and commits nothing. Run it when a new config repository or a migration the owner asked for needs a shipped module the repo has no copy of yet (`aqt-rig module list` shows which), and ask first in every other case. In a repo that `init` has not chosen yet, pass `--repo <path>`. A `lib/<module>` folder without a record, such as a copy kept from `aqt-rig eject` before 0.6, makes `module add` refuse: keep that copy and import it by its relative path.
 
 A machine without a config repository starts one with `aqt-rig new <dir> --yes` and the flags the owner asked for (`aqt-rig new --help`); without `--yes`, a terminal opens a form. It writes the example, installs this skill into the repo's shared skills (`--skill local|global|none`) and runs `git init`. The first commit and a private remote are the owner's. Then, in `<dir>`, `aqt-rig apply --dry-run` previews and `aqt-rig init` sets the machine up, remembers the repo and turns the timer on.
 

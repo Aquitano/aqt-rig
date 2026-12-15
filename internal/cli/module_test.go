@@ -300,7 +300,7 @@ func TestModuleListSaysWhatEachModuleDoesAndHowTheRepoCopyStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.repo, "lib/modules.json", string(data)+"\n")
-	if out := f.expect(0, "--repo", f.repo, "module", "list"); !strings.Contains(out, "\n         not copied; aqt-rig module add git copies it\n") {
+	if out := f.expect(0, "--repo", f.repo, "module", "list"); !strings.Contains(out, "\n         no recorded copy; aqt-rig module add git copies it\n") {
 		t.Errorf("module list in a repo without a copy of git:\n%s", out)
 	}
 	var result struct {
