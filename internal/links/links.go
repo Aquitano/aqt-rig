@@ -565,7 +565,7 @@ func Refused(e Entry) error {
 	if e.Action != Create && e.Action != Relink && e.Action != InTheWay && e.Action != RemoveDead {
 		return nil
 	}
-	if err := Reach(e.Path, e.from, e.repo); err != nil {
+	if err := reach(e.Path, e.from, cmp.Or(e.home, e.from), e.repo); err != nil {
 		return fmt.Errorf("%s: %w", e.Target, err)
 	}
 	if err := linkable(e.Source); err != nil {
