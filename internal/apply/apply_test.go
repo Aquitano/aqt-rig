@@ -1154,8 +1154,7 @@ func TestNothingIsRetiredWhenTheSkillsAreRefused(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.apply(apply.Options{})
-	m.write("rig.yaml", "skills: {source: elsewhere}\n")
-	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}}
+	m.config.Skills = &rigtest.Skills{From: "elsewhere", Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, m.repo, m.config)
 	_, _ = apply.Run(context.Background(), m.env("main"), apply.Options{})
 	if _, err := os.Lstat(filepath.Join(m.home, ".agents", "skills", "alpha")); err != nil {
@@ -1610,7 +1609,9 @@ func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) 
 	m.commitAll()
 	m.apply(apply.Options{})
 
-	m.write("rig.yaml", "sync: {commit: [common/agents/skills, other/skills]}\nskills: {source: other/skills}\n")
+	m.write("rig.yaml", "sync: {commit: [common/agents/skills, other/skills]}\n")
+	m.config.Skills = &rigtest.Skills{From: "other/skills", Agents: map[string]rigtest.Agent{"claude": {}}}
+	rigtest.Write(t, m.repo, m.config)
 	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
 		t.Fatal("the run did not hold back")
 	}

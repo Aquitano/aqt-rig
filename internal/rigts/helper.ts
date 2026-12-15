@@ -546,7 +546,7 @@ function machine(recorder: Recorder): Machine {
     skills(dir: unknown, from: unknown, options?: unknown) {
       const path = homePath(dir, "m.skills()");
       if (typeof from !== "string") {
-        fail(`m.skills() takes the folder of the repo that holds the skills second, as in m.skills("${path}", "common/agents/skills", { exclude }), since rig.yaml no longer names it; when the call is in a copy of agents(), aqt-rig module update agents brings the copy up to date`);
+        fail(`m.skills() takes the folder of the repo that holds the skills second, as in m.skills("${path}", "common/agents/skills", { exclude }), since rig.yaml no longer names it; when the call is in a copy of agents(), add skills: { from: "common/agents/skills" } to each agents() call, then run aqt-rig module update agents`);
       }
       const source = text(from, "m.skills()");
       if (recorder.conditions.length > 0) {

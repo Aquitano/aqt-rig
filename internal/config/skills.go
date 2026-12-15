@@ -115,6 +115,9 @@ func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Err
 			from = path.Clean(from)
 		}
 		cp = cp.in("skills " + dir)
+		if fields["from"] == nil {
+			cp.add(call, "names no folder of the repo to take the skills from")
+		}
 		agent := SkillAgent{Dir: dir, From: from, Requires: map[string]string{}, At: at}
 		if cleaned := path.Clean(dir); !strings.HasPrefix(cleaned, "~/") || strings.Contains(cleaned, "..") {
 			cp.add(fields["dir"], "is not in the home folder; write it as ~/...")
