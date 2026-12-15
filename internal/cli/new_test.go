@@ -60,6 +60,13 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("new --values did not declare and read GIT_EMAIL")
 			}
 		}},
+		{"upgrade mise", []string{"--upgrade", "mise"}, func(t *testing.T, dir string) {
+			t.Helper()
+			rig, err := config.LoadRig(dir)
+			if err != nil || !slices.Equal(rig.Upgrade.Managers, []config.Manager{config.Mise}) || rig.Upgrade.Every != config.Weekly {
+				t.Errorf("rig.yaml reads %+v, %v:\n%s", rig.Upgrade, err, mustRead(t, filepath.Join(dir, "rig.yaml")))
+			}
+		}},
 		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
 			t.Helper()
 			want := []string{"~/.agents/skills", "~/.config/opencode/skills"}
@@ -231,6 +238,7 @@ func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 	for _, args := range [][]string{
 		{"--agents", "cursor"},
 		{"--skill", "elsewhere"},
+		{"--upgrade", "apt"},
 	} {
 		dir := filepath.Join(f.home, "config")
 		f.expect(2, append([]string{"new", dir}, args...)...)
@@ -271,6 +279,9 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 		if !exists(dir, "common/agents/skills/.gitkeep") {
 			t.Error("the folder of skills has no .gitkeep, so it goes with its last skill")
 		}
+		if loaded, err := config.LoadRig(dir); err != nil || len(loaded.Upgrade.Managers) > 0 {
+			t.Errorf("the default schedules upgrades of %v, %v:\n%s", loaded.Upgrade.Managers, err, rig)
+		}
 		if !exists(dir, "common/agents/skills/aqt-rig/SKILL.md") || exists(f.home, ".claude/skills/aqt-rig/SKILL.md") {
 			t.Errorf("the default skill choice should be local")
 		}
@@ -292,6 +303,18 @@ func TestNewAsksSkillChoiceAtATerminal(t *testing.T) {
 	}
 	if !exists(f.home, ".claude/skills/aqt-rig/SKILL.md") || !exists(f.home, ".agents/skills/aqt-rig/SKILL.md") {
 		t.Errorf("global choice did not install user skills")
+	}
+}
+
+func TestNewWritesTheUpgradeAnswerIntoRigYAML(t *testing.T) {
+	f := setup(t)
+	t.Cleanup(cli.AnswerNewUpgradeWith("all"))
+	f.terminal = true
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir)
+	rig, err := config.LoadRig(dir)
+	if err != nil || !slices.Equal(rig.Upgrade.Managers, []config.Manager{config.Mise, config.BrewFormulae}) {
+		t.Errorf("rig.yaml reads %+v, %v:\n%s", rig.Upgrade, err, mustRead(t, filepath.Join(dir, "rig.yaml")))
 	}
 }
 

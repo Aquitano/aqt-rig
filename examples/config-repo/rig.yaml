@@ -5,6 +5,8 @@
 sync:
   branch: main
   every: 1h
-upgrade:
-  every: weekly
-  managers: [mise, brew-formulae]
+
+# What the timer's sync upgrades, daily or weekly. Without this key it upgrades nothing.
+# upgrade:
+#   every: weekly
+#   managers: [mise, brew-formulae]

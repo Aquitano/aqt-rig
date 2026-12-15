@@ -159,7 +159,7 @@ func TestValidateReadsWhatRigTSBuildsWhenRigYAMLHasAProblem(t *testing.T) {
 	}
 	f.write(f.repo, "rig.yaml", string(rig)+"profiles: {}\n")
 	want := "modules/base.ts:12: link ~/.editorconfig: base/editorconfg does not exist; did you mean base/editorconfig?\n" +
-		"rig.yaml:11: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
+		"rig.yaml:13: profiles: belongs in rig.ts now: write it in rig({ profiles })\n"
 	if code := f.run("--repo", f.repo, "validate"); code != 1 || f.out.String() != want {
 		t.Errorf("exit %d, printed:\n%s\nwant:\n%s", code, f.out.String(), want)
 	}

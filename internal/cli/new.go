@@ -27,6 +27,27 @@ const (
 	skillNone   skillInstall = "none"
 )
 
+// upgradeChoice is which package managers the new repo's timer upgrades.
+type upgradeChoice string
+
+const (
+	upgradeNone upgradeChoice = "none"
+	upgradeMise upgradeChoice = "mise"
+	upgradeBrew upgradeChoice = "brew-formulae"
+	upgradeAll  upgradeChoice = "all"
+)
+
+func (c upgradeChoice) managers() []config.Manager {
+	switch c {
+	case upgradeMise, upgradeBrew:
+		return []config.Manager{config.Manager(c)}
+	case upgradeAll:
+		return config.Managers()
+	case upgradeNone:
+	}
+	return nil
+}
+
 // newOptions are everything new writes differently. The flags and the defaults fill them, and at
 // a terminal the form asks for the rest.
 type newOptions struct {
@@ -36,6 +57,7 @@ type newOptions struct {
 	values   bool
 	workflow bool
 	skill    skillInstall
+	upgrade  upgradeChoice
 	// release is the version of this aqt-rig, which the workflow downloads; "" for a build that
 	// is no release.
 	release string
@@ -44,13 +66,13 @@ type newOptions struct {
 var agentChoices = []string{"claude", "codex", "opencode"}
 
 func defaultNewOptions(release string) newOptions {
-	return newOptions{agents: []string{"claude", "codex"}, skill: skillLocal, release: release}
+	return newOptions{agents: []string{"claude", "codex"}, skill: skillLocal, upgrade: upgradeNone, release: release}
 }
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
 	agents                []string
-	skill                 string
+	skill, upgrade        string
 	values, workflow, yes bool
 }
 
@@ -106,6 +128,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	flags.BoolVar(&f.values, "values", false, "the repo holds values or secrets, such as a git email or a token, which aqt-rig reads with Varlock: write .env.schema with an example")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.StringVar(&f.skill, "skill", "", "where to install the aqt-rig agent skill: local, global or none (default local)")
+	flags.StringVar(&f.upgrade, "upgrade", "", "what the timer upgrades weekly: none, mise, brew-formulae or all (default none)")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
 	return cmd
 }
@@ -141,6 +164,9 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 	o.values, o.workflow = f.values, f.workflow
 	if err := choose(&o.skill, f.skill, skillLocal, skillGlobal, skillNone); err != nil {
 		return o, fmt.Errorf("--skill: %w", err)
+	}
+	if err := choose(&o.upgrade, f.upgrade, upgradeNone, upgradeMise, upgradeBrew, upgradeAll); err != nil {
+		return o, fmt.Errorf("--upgrade: %w", err)
 	}
 	if o.workflow && o.release == "" {
 		return o, errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")
@@ -273,6 +299,12 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		huh.NewOption("Global ("+config.SkillFolder("claude")+" and "+config.SkillFolder("codex")+")", skillGlobal),
 		huh.NewOption("None (install later with aqt-rig skill install)", skillNone),
 	}
+	upgradeOptions := []huh.Option[upgradeChoice]{
+		huh.NewOption("None (default)", upgradeNone),
+		huh.NewOption("mise", upgradeMise),
+		huh.NewOption("Homebrew formulae", upgradeBrew),
+		huh.NewOption("Both", upgradeAll),
+	}
 	form := huh.NewForm(
 		huh.NewGroup(huh.NewMultiSelect[string]().Title("Coding agents").
 			Description("Agents that get your instructions and shared skills, linked into their skill folders.").Options(agentOptions...).
@@ -289,6 +321,10 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 			Description("Lets coding agents operate aqt-rig and resolve sync issues.").
 			Options(skillOptions...).
 			Value(&o.skill)).WithHideFunc(skip("skill", always)),
+		huh.NewGroup(huh.NewSelect[upgradeChoice]().Title("Which tools should the timer upgrade weekly?").
+			Description("Within the versions their files allow. upgrade: in rig.yaml changes this later.").
+			Options(upgradeOptions...).
+			Value(&o.upgrade)).WithHideFunc(skip("upgrade", always)),
 	).WithInput(sys.Stdin).WithOutput(sys.Stdout)
 	err := form.RunWithContext(ctx)
 	if errors.Is(err, huh.ErrUserAborted) {

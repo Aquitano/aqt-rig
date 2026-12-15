@@ -131,7 +131,7 @@ Findings come worst first. Start with the first one.
 |---|---|---|
 | `ok` | The last upgrade finished. | Nothing. |
 | `failed` | A package manager failed in the last upgrade. `upgrade.failed` names it. | Run `aqt-rig upgrade --dry-run` to see why. |
-| `never` | No upgrade ran on this machine. | Nothing. The timer's sync runs one when it is due. |
+| `never` | No upgrade ran on this machine. | Nothing. The timer's sync runs one when it is due, if `upgrade.managers` in `rig.yaml` names a package manager. |
 
 ## `machine.aqt_rig_pin_verdict`
 

@@ -11,7 +11,7 @@
 
 A repo without a remote is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`. Until the first commit it commits nothing.
 
-Only the timer's sync runs `aqt-rig upgrade`, when the last upgrade is older than `upgrade.every`. An `aqt-rig sync` you run never upgrades; `aqt-rig sync --dry-run` says whether an upgrade is due.
+Only the timer's sync runs `aqt-rig upgrade`, when `upgrade.managers` in `rig.yaml` names a package manager and the last upgrade is older than `upgrade.every`. Without that key the timer upgrades nothing, and `aqt-rig upgrade` run by hand upgrades mise and Homebrew formulae. An `aqt-rig sync` you run never upgrades; `aqt-rig sync --dry-run` says whether an upgrade is due.
 
 ## Signed config
 

@@ -87,6 +87,8 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
 				}
+				rig, _ := config.LoadRig(m.repo)
+				p.line(apply.Info, "timer", scheduledUpgrades(rig.Upgrade))
 			}
 			return initDone(sys, p, applied)
 		},
@@ -450,6 +452,19 @@ func interval(d time.Duration) string {
 	return fmt.Sprintf("%dm", d/time.Minute)
 }
 
+// scheduledUpgrades says what the timer's sync upgrades.
+func scheduledUpgrades(u config.UpgradeSettings) string {
+	if len(u.Managers) == 0 {
+		return "no scheduled upgrades; set upgrade: in rig.yaml to add them"
+	}
+	names := map[config.Manager]string{config.Mise: "mise", config.BrewFormulae: "Homebrew formulae"}
+	tools := make([]string, len(u.Managers))
+	for i, m := range u.Managers {
+		tools[i] = names[m]
+	}
+	return "upgrades " + strings.Join(tools, " and ") + " " + string(u.Every)
+}
+
 func timerCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:       "timer on|off",
@@ -519,6 +534,9 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			rig, err := config.LoadRig(m.repo)
 			if err != nil {
 				return fail(ExitFailed, err)
+			}
+			if len(rig.Upgrade.Managers) == 0 {
+				rig.Upgrade.Managers = config.Managers()
 			}
 			env, err := upgradeEnv(sys, rig, p.line)
 			if err != nil {

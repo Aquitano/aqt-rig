@@ -147,9 +147,25 @@ func TestALocalOnlyRepoSyncsOKAndStatusDoesNotWarn(t *testing.T) {
 	}
 }
 
+// A repo whose rig.yaml has no upgrade key never has the timer upgrade, though none ran here.
+func TestTheTimersSyncUpgradesNothingWithoutAnUpgradeKey(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.withRemote()
+	f.machine = newFakeMachine()
+	f.expect(0, "--repo", f.repo, "sync", "--scheduled")
+	if slices.ContainsFunc(f.machine.ran, func(ran string) bool { return strings.HasPrefix(ran, "mise ") }) {
+		t.Errorf("the timer's sync ran mise: %v", f.machine.ran)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "upgrade   never ran here\n") {
+		t.Errorf("status after the timer's sync:\n%s", out)
+	}
+}
+
 func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
+	f.write(f.repo, "rig.yaml", "upgrade: {managers: [mise, brew-formulae]}\n")
 	f.withRemote()
 	f.machine = newFakeMachine()
 	store := state.Open(f.home)
@@ -245,7 +261,7 @@ export function base(m: Machine) {
 func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\nupgrade: {managers: [mise]}\n")
 	f.withRemote()
 	f.machine = newFakeMachine()
 	f.expect(3, "--repo", f.repo, "sync", "--scheduled")
@@ -271,7 +287,7 @@ func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
 func TestATimersSyncThatStopsBeforeItReadsThePinUpgradesNothing(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\nupgrade: {managers: [mise]}\n")
 	if err := os.RemoveAll(f.withRemote()); err != nil {
 		t.Fatal(err)
 	}

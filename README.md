@@ -57,7 +57,7 @@ porting my old setup file by file, and give me a reason for each shell step.
 - **Delete a line to undo it.** aqt-rig remembers what each key, text file and link held before it first wrote there. When you remove a line from `rig.ts`, its `m.when` stops holding, or the machine takes another profile, the next apply or sync gives that back: the old value returns, a key or file it created goes, and a real file a link replaced moves back. A value an app changed since aqt-rig wrote it stays. At a terminal, `apply` and `init` ask once before they replace a key or file you already had, and keep the old value to give back later. Before the first write into a file you already had, they copy it beside it as `<file>.pre-aqt-rig`, with its mode, so an app's later edit to the file cannot lose what was there. The records hold real values, so they stay in the state folder with mode 600 and never appear in output.
 - **Never wake up to a broken git tree.** `aqt-rig sync` tests merges in memory with `git merge-tree --write-tree`, never stashes, and never resolves conflicts for you. When two machines edit the same skill, sync leaves the tree alone, records the files, and exits 3.
 - **Run one aqt-rig release on every machine.** `rig: "0.6.0"` in `rig.yaml` names the release that applies the repo, and `rig: ">=0.6.0"` the lowest one. A machine on a release the pin does not allow holds sync and apply, keeps its skill commits local, and says which release to install. `aqt-rig pin` writes the key, and `aqt-rig new` pins the release that ran it.
-- **Upgrade tools on a schedule instead of by memory.** Once a week by default, the scheduled sync runs `mise upgrade --yes` and `brew upgrade --formula` within their declared version bounds. Pin a full version in mise or run `brew pin` to hold a tool.
+- **Upgrade tools on a schedule instead of by memory.** With `upgrade: { managers: [mise, brew-formulae] }` in `rig.yaml`, the scheduled sync runs `mise upgrade --yes` and `brew upgrade --formula` once a week within their declared version bounds. Without it the timer upgrades nothing, and `aqt-rig new` asks which you want. Pin a full version in mise or run `brew pin` to hold a tool.
 
 ```sh
 go install github.com/Aquitano/aqt-rig/cmd/aqt-rig@latest
@@ -108,7 +108,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig sync [--dry-run]` | Commits quiet own skills and linked files marked `sync: true`, pulls remote changes, pushes them, and applies. |
 | `aqt-rig status` | Prints local state without fetching. |
 | `aqt-rig diff [<file>] [--exit-code]` | Compares generated files with what the profile wants. Git and npm file contents stay hidden by default. `--show-content` shows one named file unless aqt-rig marked it sensitive. |
-| `aqt-rig upgrade [--dry-run]` | Upgrades mise tools and Homebrew formulae within the versions their files allow. |
+| `aqt-rig upgrade [--dry-run]` | Upgrades the mise tools and Homebrew formulae `upgrade.managers` names, or both when it names none, within the versions their files allow. |
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
 | `aqt-rig validate` | Lists problems with their file and line, writes the editor types and checks the project with TypeScript. |
 | `aqt-rig env add <NAME> [--public]` | Declares one variable. It is sensitive unless you pass `--public`. Enter its value when `apply` asks at a terminal. |

@@ -134,7 +134,7 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	checkout := filepath.Join(f.home, ".dotfiles")
 
 	out := f.expect(0, "init", remote)
-	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h"} {
+	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h\ntimer    no scheduled upgrades; set upgrade: in rig.yaml to add them\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}

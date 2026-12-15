@@ -26,7 +26,8 @@ type SyncSettings struct {
 }
 
 type UpgradeSettings struct {
-	Every    Period
+	Every Period
+	// Managers are what the timer's sync upgrades; none unless rig.yaml names them.
 	Managers []Manager
 }
 
@@ -56,11 +57,16 @@ const (
 	BrewFormulae Manager = "brew-formulae"
 )
 
+// Managers are every package manager aqt-rig upgrades, in the order it runs them.
+func Managers() []Manager {
+	return []Manager{Mise, BrewFormulae}
+}
+
 // DefaultRig is what a repo without rig.yaml gets.
 func DefaultRig() Rig {
 	return Rig{
 		Sync:    SyncSettings{Branch: "main", Every: time.Hour},
-		Upgrade: UpgradeSettings{Every: Weekly, Managers: []Manager{Mise, BrewFormulae}},
+		Upgrade: UpgradeSettings{Every: Weekly},
 	}
 }
 

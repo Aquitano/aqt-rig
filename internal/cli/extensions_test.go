@@ -217,8 +217,8 @@ func TestATimerSyncThatUpgradedRunsTheExtensionsForSyncAndUpgrade(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.write(dir, "rig.yaml", strings.Replace(string(rig), "managers: [mise, brew-formulae]", "managers: []", 1))
-	f.git(dir, "commit", "-qam", "upgrade no package manager")
+	f.write(dir, "rig.yaml", string(rig)+"upgrade: {managers: [mise]}\n")
+	f.git(dir, "commit", "-qam", "upgrade mise")
 	f.machine = newFakeMachine()
 	f.expect(0, "--repo", dir, "sync", "--scheduled")
 	if got, want := f.events(), "sync ok\nupgrade ok\n"; got != want {
