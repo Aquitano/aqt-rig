@@ -209,6 +209,8 @@ export function skills() {
   any.skills("~/.claude/skills", "common/agents/skills", { exclude: ["xcode"] });
   // @ts-expect-error a folder that holds no skills
   any.skills("~/.claude/skills", "common/agents");
+  // @ts-expect-error a folder that holds no skill yet has no names
+  any.skills("~/.claude/skills", "empty/skills", { exclude: ["review"] });
   // @ts-expect-error the folder of the skills comes second, since rig.yaml no longer names it
   any.skills("~/.claude/skills", { exclude: ["review"] });
   // @ts-expect-error rig() takes no skills
@@ -242,6 +244,7 @@ export function fine() {
   any.ini("~/.npmrc", { retries: env.NPM_RETRIES, sec: { strict: env.NPM_STRICT } });
   any.skills("~/.agents/skills", "common/agents/skills", { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] });
   any.skills("~/.cursor/skills", "mac/skills", { only: ["xcode"] });
+  any.skills("~/.windsurf/skills", "empty/skills", { exclude: ["draft-*"] });
   // A key whose value is undefined is left out, as JSON.stringify leaves it out.
   const signing = any.os === "mac" ? { user: { email: env.GIT_EMAIL }, gpg: { format: "ssh" } } : { user: { email: env.GIT_EMAIL } };
   any.gitconfig("~/.gitconfig", signing);
@@ -285,6 +288,7 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } }, skills: { from: "common/agents/skills", requires: { review: "gh" } } });
   agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["xcode"] } }, codex: { skills: { exclude: ["x*"] } } }, skills: { from: "mac/skills", exclude: ["xcode"], requires: { xcode: "xcodebuild" } } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } }, skills: { from: "common/agents/skills" } });
+  agents(any, { instructions: "base/editorconfig", for: { claude: {} }, skills: { from: "empty/skills" } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } }, skills: false });
   agents(any, { instructions: "base/editorconfig", for: {}, skills: false, mcp: { a: { url: "https://docs.example.com/mcp" }, b: { url: "http://localhost:8080/mcp" }, c: { url: "http://127.0.0.1" }, d: { url: "http://[::1]:3000/mcp" } } });
   // @ts-expect-error a token goes over HTTP only to this machine, and localhost.example.com is another
