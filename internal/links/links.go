@@ -77,6 +77,7 @@ type Entry struct {
 	// skill marks an entry of a skill link (see Input).
 	skill bool
 	repo  string
+	home  string
 	// from is the folder below which a link on the way refuses the entry (see Want).
 	from string
 }
@@ -186,13 +187,13 @@ func recordedPaths(records []state.Link, skills bool) map[string]bool {
 	paths := map[string]bool{}
 	for _, link := range records {
 		path := filepath.Clean(link.Path)
-		paths[path] = !skills || stillMade(path, link)
+		paths[path] = !skills || StillMade(path, link)
 	}
 	return paths
 }
 
-// stillMade says whether the link at path still points where aqt-rig made it point.
-func stillMade(path string, link state.Link) bool {
+// StillMade says whether the link at path still points where aqt-rig made it point.
+func StillMade(path string, link state.Link) bool {
 	target, ok := Target(path)
 	return ok && SamePath(target, located(link.Source))
 }
@@ -209,7 +210,7 @@ func Plan(in Input) []Entry {
 	add := func(e Entry) {
 		if !planned[e.Path] {
 			planned[e.Path] = true
-			e.seen, e.repo, e.skill = look(e.Path), repo, in.Skills
+			e.seen, e.repo, e.home, e.skill = look(e.Path), repo, in.Home, in.Skills
 			e.from = cmp.Or(e.from, in.Home)
 			entries = append(entries, e)
 		}
@@ -251,7 +252,7 @@ func Plan(in Input) []Entry {
 func released(path string, link state.Link) Action {
 	_, err := os.Lstat(path)
 	switch {
-	case stillMade(path, link):
+	case StillMade(path, link):
 		return RemoveStale
 	case Missing(err) && link.MovedTo != "":
 		return MoveBack
@@ -434,7 +435,7 @@ func execute(result Result, replace bool) Result {
 func putBack(result Result) Result {
 	e := result.Entry
 	if e.Action == RemoveStale {
-		if result.Err = Reach(e.Path, e.from, e.repo); result.Err == nil && e.Restore != "" {
+		if result.Err = reach(e.Path, e.from, e.home, e.repo); result.Err == nil && e.Restore != "" {
 			result.Err = movesBack(e.Restore, e.Path, e.from, e.repo)
 		}
 		if result.Err != nil {
@@ -451,7 +452,7 @@ func putBack(result Result) Result {
 		}
 		return result
 	}
-	result.Restored, result.CopyGone, result.Err = GiveBack(e.Restore, e.Path, e.from, e.repo)
+	result.Restored, result.CopyGone, result.Err = giveBack(e.Restore, e.Path, e.home, e.from, e.repo)
 	return result
 }
 
@@ -580,11 +581,22 @@ func link(e Entry) error {
 	return Make(e.Path, e.Source)
 }
 
+// ownedInPlace says whether the link found in place is aqt-rig's: any link, and of skill links only
+// one whose record says aqt-rig made it point there.
+func (r Result) ownedInPlace(before map[string]state.Link) bool {
+	if r.skill {
+		link, recorded := before[r.Path]
+		return recorded && StillMade(r.Path, link)
+	}
+	_, isLink := Target(r.Path)
+	return isLink
+}
+
 // Made lists the links that are aqt-rig's after execution, for the state: the links it created
 // or replaced, with where a real file or folder it replaced went, and the links in place that
 // point at their source. A link into this repo found in place is aqt-rig's too, with nothing to
-// give back, so removing its line removes it; a skill link found in place is aqt-rig's only when
-// it was recorded. A path that failed, or that something else is still in the way of, keeps its
+// give back, so removing its line removes it; a skill link found in place is aqt-rig's only while
+// its record says aqt-rig made it point there. A path that failed, or that something else is still in the way of, keeps its
 // record exactly as it was.
 func Made(results []Result, recorded []state.Link) []state.Link {
 	before := map[string]state.Link{}
@@ -605,9 +617,7 @@ func Made(results []Result, recorded []state.Link) []state.Link {
 			owned = r.Replaced
 			movedTo = cmp.Or(movedTo, r.Moved)
 		case InPlace:
-			_, isLink := Target(r.Path)
-			_, recorded := before[r.Path]
-			owned = isLink && (recorded || !r.skill)
+			owned = r.ownedInPlace(before)
 		case SourceMissing, RemoveDead, RemoveStale, Forget, MoveBack:
 		}
 		if owned && !r.Failed() {

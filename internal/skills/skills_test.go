@@ -366,13 +366,39 @@ func TestARecordedLinkBehindAFolderThatBecameALinkStays(t *testing.T) {
 		}
 	}
 	var onTheWay *links.LinkOnTheWayError
-	if len(failed) != 1 || !errors.As(failed[0].Err, &onTheWay) {
-		t.Errorf("failed %v, want the recorded link behind the agent folder that is a link", failed)
+	if len(failed) != 1 || !errors.As(failed[0].Err, &onTheWay) || onTheWay.Folder != "~/.old/skills" {
+		t.Errorf("failed %v, want the recorded link behind ~/.old/skills, named so", failed)
 	}
 	for _, path := range []string{filepath.Join(elsewhere, "alpha"), filepath.Join(outside, "skills", "alpha")} {
 		if _, err := os.Lstat(path); err != nil {
 			t.Errorf("a link behind a folder that became a link was removed: %v", err)
 		}
+	}
+}
+
+// A link the owner put in place of one aqt-rig made stays the owner's, also once the profile takes
+// the skills from the folder it points into.
+func TestALinkThatReplacedAqtRigsStaysTheOwnersWhenTheSourceMovesToIt(t *testing.T) {
+	f := setup(t)
+	f.apply(t)
+	other := filepath.Join(f.repo, "other", "skills")
+	mkdir(t, filepath.Join(other, "alpha"))
+	if err := os.WriteFile(filepath.Join(other, "alpha", "SKILL.md"), []byte("# alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mine := f.link("claude", "alpha")
+	if err := os.Remove(mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Make(mine, filepath.Join(other, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	f.profiles = config.Skills{Source: "other/skills", Agents: []config.SkillAgent{{Dir: "~/.claude/skills", From: "other/skills", Requires: map[string]string{}}}}
+	f.apply(t)
+	f.profiles.Agents[0].Exclude = []string{"alpha"}
+	f.apply(t)
+	if !linksTo(mine, filepath.Join(other, "alpha")) {
+		t.Error("aqt-rig took the owner's link as its own and removed it")
 	}
 }
 
