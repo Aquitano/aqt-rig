@@ -4,7 +4,7 @@
 
 `m.json` and `m.toml` enforce plain scalar settings once adopted. An existing difference needs consent on first adoption, including upgrades. Import `initial` and `track` from `"aqt-rig"`. Use `initial("dark")` to fill a missing key once. Use `track(true)` to accept later profile edits while protecting local edits. Lists have that protection too. Omit keys that belong to the app.
 
-When apply says it keeps a key, an app or the owner set it to another value. Show the owner `aqt-rig diff <file>` and leave it. A key the file already held before aqt-rig is replaced by a yes to the question `aqt-rig apply` asks at a terminal, which keeps the old value to give back. `--overwrite` is the other way to take such a key, and it keeps the old value to give back the same way. A key an app changed after aqt-rig wrote it is taken only with `--overwrite`, and only when the owner asks.
+Show the owner `aqt-rig diff <file>` before taking over a different value. A terminal apply asks for consent to adopt it. Once adopted, a plain scalar follows the declaration even if the app edits it. Removing the declaration ends management and leaves the current value in place.
 
 ## Files written whole
 
@@ -24,11 +24,11 @@ To delete a released setting, remove it in the app after the next apply.
 
 Skill links work the same way. aqt-rig records each skill link it makes, and removes, replaces or moves only those. Leaving a skill out of an agent removes the link aqt-rig made there and moves back the folder it replaced. A skill the owner added by hand, a folder an app downloads into, such as `~/.claude/skills/synced`, and a link another tool made stay, also when they point nowhere. Never remove or replace one of them to make room for a skill; report it as in the way.
 
-Before its first write into a file the owner already had, apply copies the file as it was to `<file>.pre-aqt-rig`, with its mode, and names the copy. The records give back, and the copy stays for the owner to delete. It matters for a file written whole: once an app edits it, removing the line keeps the app's content, and the copy is the only place the old content is left. Never read a copy: like the file, it may hold a credential.
+Before its first write into a file the owner already had, apply copies the file as it was to `<file>.pre-aqt-rig`, with its mode, and names the copy. The copy stays for the owner to delete. It matters for a file written whole: once an app edits it, removing the line keeps the app's content, and the copy is the only place the old content is left. Never read a copy: like the file, it may hold a credential.
 
 ## `--overwrite`
 
-`aqt-rig apply --overwrite <file>` writes the profile's version of the keys it sets, or of the whole text file, without asking. A value that was there before aqt-rig ever wrote the key is kept to give back. An app's edit to a value aqt-rig already wrote is not kept. Run it only when the owner asks for that file.
+`aqt-rig apply --overwrite <file>` explicitly takes the profile’s values for managed keys or replaces a whole text file. It can discard app edits. Initialized keys stay with the app. Run it only when the owner asks for that file.
 
 ## Paths in the way
 

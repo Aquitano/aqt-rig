@@ -1087,3 +1087,18 @@ func TestRevertedConfigStillHoldsOutgoingHistory(t *testing.T) {
 		t.Fatalf("sync leaked history: %s", reason(result))
 	}
 }
+
+func TestMergeDiscardingUpstreamConfigIsHeld(t *testing.T) {
+	w := setup(t)
+	w.pc.write("zshrc", "remote config\n")
+	w.pc.commitAll("change shell config")
+	w.pc.git("push", "-q", "origin", "main")
+	mac := w.mac
+	mac.write(ownB, "edit skill\n")
+	mac.commitAll("change skill")
+	mac.git("fetch", "-q")
+	mac.git("merge", "-s", "ours", "--no-edit", "@{u}")
+	if result := mac.sync(); result.Pushed != 0 || !slices.Contains(result.HeldBy, "zshrc") {
+		t.Fatalf("merge reverted remote config: %+v", result)
+	}
+}

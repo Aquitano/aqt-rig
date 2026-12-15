@@ -1283,5 +1283,12 @@ func (r Repo) OutgoingPaths(ctx context.Context, from, to string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	return splitZ(out), nil
+	// A merge keeping one parent's version can silently undo the other.
+	net, err := r.ChangedPaths(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	paths := slices.Concat(net, splitZ(out))
+	slices.Sort(paths)
+	return slices.Compact(paths), nil
 }

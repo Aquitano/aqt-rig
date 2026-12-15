@@ -531,7 +531,7 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo) error {
 	if r.Unpushed, r.Behind, err = repo.AheadBehind(ctx, r.Head, tracking); err != nil || r.Unpushed == 0 {
 		return err
 	}
-	touched, err := repo.ChangedPaths(ctx, tracking, r.Head)
+	touched, err := repo.OutgoingPaths(ctx, tracking, r.Head)
 	if err != nil {
 		return err
 	}
