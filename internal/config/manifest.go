@@ -13,6 +13,9 @@ import (
 // SkillFile is the file that makes a folder directly under a sync.commit folder a skill.
 const SkillFile = "SKILL.md"
 
+// ManifestFile lists the skills copied from other repos, which sync never commits.
+const ManifestFile = "common/agents/upstream-skills.json"
+
 // Scope is what sync may commit and push by itself: the files of own skills, which are the
 // skill folders under the sync.commit folders that the manifest does not list as copied.
 type Scope struct {
@@ -27,7 +30,7 @@ type Scope struct {
 
 // NewScope reads the manifest and the skill folders in the working tree.
 func NewScope(repo string, rig Rig) (Scope, error) {
-	copied, err := CopiedSkills(repo, rig)
+	copied, err := CopiedSkills(repo)
 	if err != nil {
 		return Scope{}, err
 	}
@@ -148,20 +151,15 @@ func (s Scope) Outside(files []string) []string {
 
 // CopiedSkills reads the manifest of skills copied from other repos and returns their names.
 // A missing manifest lists none.
-func CopiedSkills(repo string, rig Rig) (map[string]bool, error) {
-	path := filepath.Join(repo, filepath.FromSlash(rig.Sync.Manifest))
-	data, err := os.ReadFile(path)
+func CopiedSkills(repo string) (map[string]bool, error) {
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(ManifestFile)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]bool{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	copied, err := ParseCopiedSkills(path, data)
-	if problem := (*Error)(nil); errors.As(err, &problem) {
-		problem.Path = relativeTo(repo, problem.Path)
-	}
-	return copied, err
+	return ParseCopiedSkills(ManifestFile, data)
 }
 
 // ParseCopiedSkills reads the names of copied skills from a manifest's content. Path names the

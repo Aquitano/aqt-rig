@@ -549,7 +549,7 @@ func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, head str
 		w.Error = err.Error()
 		return w
 	}
-	pending, err := sync.Sort(repo.Dir, changes, scope, rig.Sync.Quiet, now)
+	pending, err := sync.Sort(repo.Dir, changes, scope, now)
 	if err != nil {
 		w.Error = err.Error()
 		return w

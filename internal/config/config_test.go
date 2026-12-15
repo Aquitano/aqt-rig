@@ -188,19 +188,11 @@ func TestASourceThatLeadsOutOfTheRepoThroughAFolderLinkIsOutside(t *testing.T) {
 	}
 }
 
-func TestAManifestProblemNamesTheFileAsTheRepoResolvesIt(t *testing.T) {
+func TestAManifestProblemNamesTheFileByItsPathInTheRepo(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "nested/manifest.json", "{")
-	write(t, filepath.Dir(root), "manifest.json", "{")
-	for written, want := range map[string]string{
-		"./nested/manifest.json": "nested/manifest.json: ",
-		"../manifest.json":       "../manifest.json: ",
-	} {
-		rig := config.DefaultRig()
-		rig.Sync.Manifest = written
-		if _, err := config.CopiedSkills(root, rig); err == nil || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: %v, want it to start with %s", written, err, want)
-		}
+	write(t, root, config.ManifestFile, "{")
+	if _, err := config.CopiedSkills(root); err == nil || !strings.HasPrefix(err.Error(), config.ManifestFile+": ") {
+		t.Errorf("CopiedSkills = %v, want it to start with %s", err, config.ManifestFile)
 	}
 }
 
@@ -362,13 +354,13 @@ func TestLoadRig(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rig, config.DefaultRig()) {
 		t.Fatalf("missing file: %+v, %v", rig, err)
 	}
-	write(t, root, "rig.yaml", "sync:\n  quiet: 5m\n  commit: [skills]\nupgrade:\n  every: daily\n  managers: [mise]\n")
+	write(t, root, "rig.yaml", "sync:\n  every: 5m\n  commit: [skills]\nupgrade:\n  every: daily\n  managers: [mise]\n")
 	rig, err = config.LoadRig(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := config.DefaultRig()
-	want.Sync.Quiet = 5 * time.Minute
+	want.Sync.Every = 5 * time.Minute
 	want.Sync.Commit = []string{"skills"}
 	want.Upgrade.Managers = []config.Manager{config.Mise}
 	want.Upgrade.Every = config.Daily
@@ -429,7 +421,7 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rig.Sync, defaults.Sync) || !reflect.DeepEqual(rig.Upgrade, defaults.Upgrade) {
 		t.Errorf("rig.yaml: %+v, %v", rig, err)
 	}
-	copied, err := config.CopiedSkills(repo, rig)
+	copied, err := config.CopiedSkills(repo)
 	if err != nil || !copied["pdf-tools"] || len(copied) != 1 {
 		t.Errorf("manifest: %v, %v", copied, err)
 	}

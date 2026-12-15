@@ -246,7 +246,7 @@ func (r *run) commit() error {
 	if err != nil {
 		return err
 	}
-	pending, err := Sort(r.env.Apply.Repo, changes, scope, r.rig.Sync.Quiet, r.env.Apply.Now())
+	pending, err := Sort(r.env.Apply.Repo, changes, scope, r.env.Apply.Now())
 	if err != nil {
 		return err
 	}
@@ -553,9 +553,8 @@ func ownWhat(scope config.Scope, touched []string) string {
 	return "own skills"
 }
 
-// scopeAfterUpdate reads rig.yaml again, since the update may have changed sync.commit or
-// sync.manifest. A dry run's working tree has not moved, so it keeps the rig.yaml it started
-// with.
+// scopeAfterUpdate reads rig.yaml again, since the update may have changed sync.commit. A dry
+// run's working tree has not moved, so it keeps the rig.yaml it started with.
 func (r *run) scopeAfterUpdate(upstream string) (config.Scope, error) {
 	rig, err := config.LoadRig(r.env.Apply.Repo)
 	if err != nil {
@@ -598,11 +597,11 @@ func PushScope(ctx context.Context, repo git.Repo, rig config.Rig, from, to stri
 	if err != nil {
 		return config.Scope{}, err
 	}
-	data, ok, err := repo.Show(ctx, to, rig.Sync.Manifest)
+	data, ok, err := repo.Show(ctx, to, config.ManifestFile)
 	if err != nil || !ok {
 		return scope, err
 	}
-	committed, err := config.ParseCopiedSkills(rig.Sync.Manifest, data)
+	committed, err := config.ParseCopiedSkills(config.ManifestFile, data)
 	if err != nil {
 		return config.Scope{}, err
 	}

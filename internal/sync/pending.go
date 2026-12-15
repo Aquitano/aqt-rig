@@ -23,10 +23,13 @@ type Pending struct {
 	Waiting []state.Waiting
 }
 
+// quiet is how long a skill or a marked file stays unchanged before sync commits it.
+const quiet = 10 * time.Minute
+
 // Sort sorts the uncommitted changes. A skill is ready when it is not copied, nothing of it is
 // staged, and no file or folder of it changed within quiet before now. A file a link marks with
 // sync: true is ready by the same guards.
-func Sort(repo string, changes []git.Change, scope config.Scope, quiet time.Duration, now time.Time) (Pending, error) {
+func Sort(repo string, changes []git.Change, scope config.Scope, now time.Time) (Pending, error) {
 	var pending Pending
 	bySkill := map[config.Skill][]git.Change{}
 	byMark := map[config.Mark][]git.Change{}
@@ -43,7 +46,7 @@ func Sort(repo string, changes []git.Change, scope config.Scope, quiet time.Dura
 	}
 	var err error
 	pending.Files, err = ready(byMark, func(m config.Mark) string { return m.Path }, &pending.Waiting, func(mark config.Mark, changes []git.Change) (state.WaitReason, error) {
-		return waits(repo, mark.Path, changes, quiet, now)
+		return waits(repo, mark.Path, changes, now)
 	})
 	if err != nil {
 		return Pending{}, err
@@ -52,7 +55,7 @@ func Sort(repo string, changes []git.Change, scope config.Scope, quiet time.Dura
 		if scope.Copied[skill.Name] {
 			return state.WaitCopied, nil
 		}
-		return waits(repo, skill.Folder, changes, quiet, now)
+		return waits(repo, skill.Folder, changes, now)
 	})
 	if err != nil {
 		return Pending{}, err
@@ -81,7 +84,7 @@ func ready[K comparable](groups map[K][]git.Change, key func(K) string, waiting 
 }
 
 // waits says why the changes of path, the folder of a skill or a marked file in repo, wait.
-func waits(repo, path string, changes []git.Change, quiet time.Duration, now time.Time) (state.WaitReason, error) {
+func waits(repo, path string, changes []git.Change, now time.Time) (state.WaitReason, error) {
 	if slices.ContainsFunc(changes, func(c git.Change) bool { return c.Staged }) {
 		// Committing would replace the staged version with the working tree's.
 		return state.WaitStaged, nil

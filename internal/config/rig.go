@@ -26,10 +26,6 @@ type SyncSettings struct {
 	Every  time.Duration
 	// Commit lists the slash paths sync may commit by itself.
 	Commit []string
-	// Manifest lists skills copied from other repos, which sync never commits.
-	Manifest string
-	// Quiet is how long a skill must stay unchanged before sync commits it.
-	Quiet time.Duration
 }
 
 type UpgradeSettings struct {
@@ -67,11 +63,9 @@ const (
 func DefaultRig() Rig {
 	return Rig{
 		Sync: SyncSettings{
-			Branch:   "main",
-			Every:    time.Hour,
-			Commit:   []string{"common/agents/skills"},
-			Manifest: "common/agents/upstream-skills.json",
-			Quiet:    10 * time.Minute,
+			Branch: "main",
+			Every:  time.Hour,
+			Commit: []string{"common/agents/skills"},
 		},
 		Upgrade: UpgradeSettings{Every: Weekly, Managers: []Manager{Mise, BrewFormulae}},
 	}
@@ -178,22 +172,24 @@ func (p problems) settings(node *yaml.Node, retired map[string]string, allowed .
 	return p.mapping(node, slices.Concat(allowed, slices.Collect(maps.Keys(retired)))...)
 }
 
+// retiredSyncKeys are keys an earlier sync: of rig.yaml held, and what became of each.
+var retiredSyncKeys = map[string]string{
+	"manifest": "is not read any more, since the manifest of copied skills is always " + ManifestFile + "; move it there and remove this key",
+	"quiet":    "is not read any more, since sync commits a skill or a marked file once it has not changed for 10 minutes; remove this key",
+}
+
 func readSync(p problems, node *yaml.Node, sync *SyncSettings) {
-	m := p.mapping(node, "branch", "every", "commit", "manifest", "quiet")
+	m := p.settings(node, retiredSyncKeys, "branch", "every", "commit")
 	if branch, ok := p.in("branch").text(m["branch"]); ok {
 		sync.Branch = branch
 	}
 	if m["commit"] != nil {
 		sync.Commit = p.in("commit").texts(m["commit"])
 	}
-	if manifest, ok := p.in("manifest").text(m["manifest"]); ok {
-		sync.Manifest = manifest
-	}
 	readDuration(p.in("every"), m["every"], &sync.Every)
 	if sync.Every < time.Minute {
 		p.in("every").add(m["every"], "%s is shorter than a minute", sync.Every)
 	}
-	readDuration(p.in("quiet"), m["quiet"], &sync.Quiet)
 }
 
 func readUpgrade(p problems, node *yaml.Node, upgrade *UpgradeSettings) {

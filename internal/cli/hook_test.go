@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -74,7 +75,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 	w.pc, w.mac = filepath.Join(base, "pc"), filepath.Join(base, "mac")
 	w.f.git(base, "init", "-q", "--bare", "-b", "main", remote)
 	w.f.git(base, "clone", "-q", remote, w.pc)
-	f.write(w.pc, "rig.yaml", "sync: {quiet: 0s}\n")
+	f.write(w.pc, "rig.yaml", "")
 	f.write(w.pc, ".gitignore", ".rig/\n")
 	f.write(w.pc, "rig.ts", fmt.Sprintf(`import { profile, rig } from "aqt-rig";
 import { a } from "./mods/a.ts";
@@ -351,7 +352,14 @@ func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 		t.Fatalf("push: %s", w.lastPush)
 	}
 	w.f.git(w.mac, "pull", "-q", "--ff-only")
-	w.f.write(w.mac, "common/agents/skills/review/SKILL.md", "# review\n")
+	skill := filepath.Join(w.mac, "common", "agents", "skills", "review")
+	w.f.write(skill, "SKILL.md", "# review\n")
+	quiet := time.Now().Add(-time.Hour)
+	for _, path := range []string{skill, filepath.Join(skill, "SKILL.md")} {
+		if err := os.Chtimes(path, quiet, quiet); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
 	t.Setenv("PATH", w.path)
 	t.Setenv(asBinary, "1")

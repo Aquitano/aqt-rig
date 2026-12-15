@@ -72,8 +72,10 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: call each module from a profile in rig({ profiles })",
 		"skills: {source: shared}\n":       "skills: belongs in rig.ts now: pass skills: { from } to agents(), or call m.skills(dir, from, options)",
 		"hooks: {pre-push: true}\n":        "hooks: is not read any more, since aqt-rig always installs its pre-push hook; remove this key",
-		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
-		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",
+		"sync: {quiet: 5m}\n":              "sync: quiet: is not read any more, since sync commits a skill or a marked file once it has not changed for 10 minutes; remove this key",
+		"sync: {manifest: copied.json}\n":  "sync: manifest: is not read any more, since the manifest of copied skills is always common/agents/upstream-skills.json; move it there and remove this key",
+		"x-a: &a {every: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
+		"sync: {every: 5m}\nsync: {}\n":    "sync is written twice",
 		"sync: {}\n---\nprofiles: {}\n":    "a second YAML document, which rig.yaml does not take",
 	} {
 		write(t, root, "rig.yaml", text)

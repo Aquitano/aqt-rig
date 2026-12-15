@@ -146,11 +146,10 @@ func TestAnIgnoredLocalFileBlocksAnIncomingFileOfTheSameName(t *testing.T) {
 	}
 }
 
-func TestThePushFollowsTheManifestAnIncomingRigYAMLNames(t *testing.T) {
+func TestThePushFollowsTheManifestItTakesIn(t *testing.T) {
 	m := setup(t)
-	m.mac.write("rig.yaml", rigYAML("  quiet: 10m\n  manifest: copied.json\n"))
-	m.mac.write("copied.json", `{"sources": [{"skills": {"own-a": "skills/own-a"}}]}`)
-	m.mac.commitAll("chore: move the manifest; own-a is copied now")
+	m.mac.write(manifest, `{"sources": [{"skills": {"own-a": "skills/own-a"}}]}`)
+	m.mac.commitAll("chore: own-a is copied now")
 	m.mac.git("push", "-q", "origin", "main")
 	m.pc.write(ownA, "own-a PC\n")
 	result := m.pc.sync()
@@ -382,7 +381,7 @@ func TestASyncWithNothingToApplySaysWhenRigTsDoesNotBuild(t *testing.T) {
 
 func (w *world) pin(rule string) {
 	w.t.Helper()
-	w.pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: "+rule+"\n")
+	w.pc.write("rig.yaml", rigYAML+"rig: "+rule+"\n")
 	w.pc.commitAll("chore: pin aqt-rig " + rule)
 	w.pc.git("push", "-q", "origin", "main")
 }
