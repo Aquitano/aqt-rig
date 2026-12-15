@@ -339,3 +339,13 @@ func TestSignersInMachineYAMLHoldASyncThatCannotCheckSignatures(t *testing.T) {
 		t.Errorf("a sync whose signers file is missing: %+v", s.Sync)
 	}
 }
+
+func TestSettingsOnlySyncReportsParseFailure(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.writeBase(`m.json("~/prefs.json", { flag: true });`)
+	f.committed()
+	f.expect(0, "--repo", f.repo, "sync")
+	f.write(f.home, "prefs.json", "{")
+	f.expect(1, "--repo", f.repo, "sync")
+}

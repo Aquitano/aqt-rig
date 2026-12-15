@@ -47,13 +47,16 @@ func (r *run) offlineSettings() error {
 	if err != nil {
 		return err
 	}
-	if last == nil || last.Repo != checkout || last.Error != "" || len(last.Failed)+len(last.HeldBack) > 0 || r.result.WantedRelease != "" {
+	if last == nil || last.Repo != checkout || last.Error != "" || len(last.Failed)+len(last.HeldBack) > 0 {
 		return nil
 	}
 	r.target = git.Head(r.ctx, r.repo.Dir)
 	if r.target == "" || r.target != last.Head && r.target != last.SettingsHead {
 		return nil
 	}
+	// The remote may still require an upgrade even when the local pin permits this run.
+	remoteHold := r.result.WantedRelease
+	defer func() { r.result.WantedRelease = remoteHold }()
 	if err := r.holdForPinAt(r.target); err != nil {
 		return err
 	}
@@ -77,8 +80,8 @@ func (r *run) applyAndCapture(settingsOnly, offline bool) error {
 			r.result.Apply = &withoutChanges
 		}
 	}
-	if err == nil && settingsOnly && !offline {
-		err = r.rememberSettings(report)
+	if saved := report.Saved; err == nil && settingsOnly && !offline && saved != nil && len(saved.Failed)+len(saved.HeldBack)+len(saved.Waiting) == 0 {
+		err = r.rememberSettings(saved.Head, saved.Repo)
 	}
 	if err != nil || len(report.Preferences) == 0 {
 		return err
@@ -98,7 +101,7 @@ func (r *run) holdReason(report apply.Report, offline bool) state.PreferenceReas
 		return state.PreferencePushFailed
 	case r.env.Apply.Machine.Signers != "":
 		return state.PreferenceSigned
-	case len(report.Failed)+len(report.HeldBack) > 0:
+	case len(report.Failed)+len(report.HeldBack)+len(report.Waiting) > 0:
 		return state.PreferenceIncomplete
 	case slices.ContainsFunc(report.Preferences, func(e generated.Edit) bool { return e.Reason == state.PreferenceConflict }):
 		return state.PreferenceConflict
@@ -189,34 +192,34 @@ func (r *run) publish(files map[string][]byte, pending []config.Preference) erro
 	if err := r.moveTo(r.target, commit); err != nil {
 		return err
 	}
+	// The app may have changed again during the push, even back to the old base.
+	// Only update the accepted revision. A second apply could overwrite that edit.
 	for _, pref := range pending {
+		if err := generated.AcceptPreference(r.store, pref); err != nil {
+			return err
+		}
 		r.describePreference(pref, state.PreferenceCaptured, "")
 	}
-	// Accept the published values as the new base, only where the app still agrees.
-	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true, SettingsOnly: true})
+	checkout, err := links.Real(r.repo.Dir)
 	if err != nil {
 		return err
 	}
-	return r.rememberSettings(report)
+	return r.rememberSettings(commit, checkout)
 }
 
 // A preference-only fast-forward may be used offline after its settings have applied.
 // Preserve the full apply's commit and step history.
-func (r *run) rememberSettings(report apply.Report) error {
-	saved := report.Saved
-	if saved == nil || saved.Head == "" || len(saved.Failed)+len(saved.HeldBack)+len(saved.Waiting) > 0 {
-		return nil
-	}
+func (r *run) rememberSettings(head, checkout string) error {
 	st, err := r.store.Load()
 	if err != nil {
 		return err
 	}
-	if st.Apply == nil || saved.Head == st.Apply.Head || saved.Head == st.Apply.SettingsHead {
+	if st.Apply == nil || head == "" || head == st.Apply.Head || head == st.Apply.SettingsHead {
 		return nil
 	}
 	return r.store.Update(func(current *state.State) {
-		if current.Apply != nil && current.Apply.Head == st.Apply.Head && current.Apply.Repo == saved.Repo {
-			current.Apply.SettingsHead = saved.Head
+		if current.Apply != nil && current.Apply.Head == st.Apply.Head && current.Apply.Repo == checkout {
+			current.Apply.SettingsHead = head
 		}
 	})
 }

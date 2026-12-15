@@ -134,3 +134,11 @@ func showWant(w Want[string]) string {
 	}
 	return "released"
 }
+
+func TestSyncSettlesTheInterruptedWriteBeforeComparing(t *testing.T) {
+	pending := "medium"
+	a := Address[string]{Sync: true, Record: &Record[string]{Base: "high", Pending: &pending, Synced: true}, Want: Declare("low")}
+	if d := a.Decide(fakeKind(""), pending, Consent{}); !d.Writes || d.Write != "low" {
+		t.Fatalf("the previous update already arrived: %+v", d)
+	}
+}

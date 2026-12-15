@@ -137,9 +137,11 @@ func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) erro
 		return nil
 	case state.SyncOK, state.SyncNever:
 	}
-	if a := result.Apply; a != nil && len(a.Failed) > 0 {
-		say(apply.Fail, "failed", "apply failed: "+joinNames(a.Failed))
-		return fail(ExitFailed, errQuiet)
+	for _, a := range []*state.ApplyResult{result.Apply, result.Settings} {
+		if a != nil && len(a.Failed) > 0 {
+			say(apply.Fail, "failed", "apply failed: "+joinNames(a.Failed))
+			return fail(ExitFailed, errQuiet)
+		}
 	}
 	switch {
 	case opts.DryRun && result.LocalOnly:

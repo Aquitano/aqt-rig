@@ -461,3 +461,24 @@ func TestAnOwnersPrePushHookStays(t *testing.T) {
 		t.Error("apply changed the owner's hook")
 	}
 }
+
+func TestPreferenceOnlyPushChecksTheCommittedChoice(t *testing.T) {
+	t.Parallel()
+	w := newPushWorld(t)
+	w.f.write(w.pc, "mods/a.ts", `import {sync} from "aqt-rig";`+"\n"+moduleWith(`m.json("~/prefs.json", { effort: sync("high") });`))
+	w.commit(w.pc, "declare preference")
+	w.apply(w.pc)
+	if !w.push(w.pc) {
+		t.Fatal(w.lastPush)
+	}
+	pref := config.Preference{Target: "~/prefs.json", Key: []string{"effort"}}
+	w.f.write(w.pc, pref.File(), `{"target":"~/prefs.json","key":["effort"],"value":"unknown"}`)
+	w.commit(w.pc, "invalid preference")
+	if out := w.f.expect(1, "--repo", w.pc, "validate"); !strings.Contains(out, "outside the declared choices") {
+		t.Fatal(out)
+	}
+	w.f.write(w.pc, pref.File(), `{"target":"~/prefs.json","key":["effort"],"value":"high"}`)
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "outside the declared choices") {
+		t.Errorf("push should check the committed value: %s", w.lastPush)
+	}
+}

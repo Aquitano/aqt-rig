@@ -57,7 +57,7 @@ func (p Preference) File() string {
 	return fmt.Sprintf("%s/%x.json", PreferencesDir, sha256.Sum256([]byte(p.Target+"\x00"+doc.Key(p.Key))))
 }
 
-func (p *Plan) loadPreferences() error {
+func (p *Plan) loadPreferences() *Error {
 	for _, c := range p.Of(FileCall) {
 		if _, ok := c.Format.KeyWise(); !ok {
 			continue
@@ -69,7 +69,7 @@ func (p *Plan) loadPreferences() error {
 	return nil
 }
 
-func (p *Plan) loadSettings(target string, key doc.Path, object Value) error {
+func (p *Plan) loadSettings(target string, key doc.Path, object Value) *Error {
 	for i := range object.Members {
 		m := &object.Members[i]
 		path := append(slices.Clone(key), m.Key)

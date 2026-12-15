@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -113,5 +114,68 @@ func TestPreferencePushFailureDoesNotAdvanceTheBase(t *testing.T) {
 	pc.writeHome("prefs.json", `{"effortLevel":"high","flag":true}`)
 	if got := pc.sync(); got.State != state.SyncOffline || pc.setting("model") != "opus" || len(got.Preferences) != 1 || got.Preferences[0].Reason != state.PreferenceOffline {
 		t.Fatalf("offline after capture: %+v", got)
+	}
+}
+
+func TestEditDuringPreferencePushBecomesTheNextEdit(t *testing.T) {
+	w := preferenceWorld(t)
+	pc := w.pc
+	pc.writeHome("prefs.json", `{"effortLevel":"high","flag":false}`)
+	hook := filepath.Join(w.remote, "hooks", "pre-receive")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte(`#!/bin/sh
+echo '{"effortLevel":"high","flag":true}' > ../pc/home/prefs.json
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := pc.sync(); got.Pushed != 1 || pc.homeJSON("prefs.json")["flag"] != true {
+		t.Fatalf("the app's edit during push must survive: %+v", got)
+	}
+	if got := pc.sync(); got.Pushed != 1 || len(got.Preferences) != 1 || got.Preferences[0].Action != state.PreferenceCaptured {
+		t.Fatalf("the next run must capture the edit: %+v", got)
+	}
+}
+
+func TestIncomingPreferenceLeavesDeletedFileAlone(t *testing.T) {
+	w := preferenceWorld(t)
+	w.pc.writeHome("prefs.json", `{"effortLevel":"medium","flag":true}`)
+	w.pc.sync()
+	path := w.mac.homeFile("prefs.json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	got := w.mac.sync()
+	if _, err := os.Stat(path); !os.IsNotExist(err) || len(got.Preferences) != 2 || got.Pushed != 0 {
+		t.Fatalf("unexpected reconciliation of deleted settings: %+v", got)
+	}
+}
+
+func TestOfflineSettingsUseLocalPinAndKeepRemoteHold(t *testing.T) {
+	w := setup(t)
+	w.pin(`"0.7.0"`)
+	m := w.mac
+	m.version = "0.6.0 (commit abc)"
+	if result := m.sync(); result.WantedRelease != "0.7.0" {
+		t.Fatal(result)
+	}
+	m.version = "0.7.0 (commit def)"
+	m.git("remote", "set-url", "origin", filepath.Join(w.base, "nowhere.git"))
+	m.writeHome("settings.json", `{"model":"other"}`)
+	if got := m.sync(); got.WantedRelease != "0.7.0" || got.State != state.SyncOffline || m.setting("model") != "opus" {
+		t.Fatalf("offline after upgrade: %+v", got)
+	}
+}
+
+func TestPreferenceCaptureWaitsForRequiredValues(t *testing.T) {
+	pc := preferenceWorld(t).pc
+	pc.write(".env.schema", "# ---\n\n# @sensitive=false @required\nREQUIRED=\n")
+	pc.write(module, `import { env as vars } from "aqt-rig";`+"\n"+strings.Replace(pc.read(module), "m.json(", `m.json("~/other.json", { required: vars.REQUIRED }); m.json(`, 1))
+	pc.commitAll("require another value")
+	pc.git("push", "-q", "origin", "main")
+	pc.writeHome("prefs.json", `{"effortLevel":"medium","flag":true}`)
+	if got := pc.sync(); got.Pushed != 0 || len(got.Preferences) != 1 || got.Preferences[0].Reason != state.PreferenceIncomplete {
+		t.Fatalf("capture while waiting: %+v %v", got, pc.lines)
 	}
 }

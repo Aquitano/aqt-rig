@@ -212,7 +212,7 @@ func decideAll[V any](store Store[V], addresses []Address[V], opts Options) []De
 				decided = append(decided, d)
 				continue
 			}
-			consent := Consent{Yes: a.Yes != nil && store.Equal(*a.Yes, live), Overwrite: opts.Overwrite || opts.Gone, Gone: opts.Gone}
+			consent := Consent{Yes: a.Yes != nil && store.Equal(*a.Yes, live), Overwrite: opts.Overwrite || opts.Gone && !a.Sync, Gone: opts.Gone}
 			d.Decision = a.Decide(store, live, consent)
 			if d.Writes {
 				store.Stage(a.Key, d.Write)
@@ -236,6 +236,7 @@ func (a Address[V]) Decide(kind Kind[V], live V, consent Consent) Decision[V] {
 			return Decision[V]{Outcome: FoundAsDeclared, Claim: &Record[V]{}}
 		}
 	}
+	a.Record = settle(kind, a.Record, live)
 	if a.Sync && a.Record != nil && !consent.Overwrite {
 		return a.synced(kind, live, consent)
 	}

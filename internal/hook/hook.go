@@ -306,13 +306,13 @@ func kindAt(entries []git.TreeEntry, name string) string {
 	return ""
 }
 
-// buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, or what is at
+// buildInput includes preference JSON, rig.yaml, a file rig.ts may import, or what is at
 // .env.schema, whose types the build removes but which fails it when it is not a file. A skill is
 // no input, so a push that only adds or edits skills, as sync makes one, is not checked. A push
 // that deletes one is, through changesInput, for a link to it, and the build leaves out the skill
 // names, which such a push leaves stale, unless it changes a file the build reads.
 func buildInput(file string) bool {
-	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
+	return strings.HasPrefix(file, config.PreferencesDir+"/") && path.Ext(file) == ".json" || file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
 		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
 }
 

@@ -56,7 +56,12 @@ func check(files tree, skillNames bool) (map[string]Plan, Errors) {
 		checkCalls(files, profile, &list)
 		checkSources(files, profile, &list)
 		if profile.OS != "" {
-			plans[name] = planOf(repo, name, profile, profiles.files)
+			plan := planOf(repo, name, profile, profiles.files)
+			if problem := plan.loadPreferences(); problem != nil {
+				problem.Path = filepath.Join(repo, filepath.FromSlash(problem.Path))
+				list = append(list, problem)
+			}
+			plans[name] = plan
 		}
 	}
 	checkMarks(repo, profiles, &list)
