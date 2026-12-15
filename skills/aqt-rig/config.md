@@ -10,7 +10,7 @@
 - `m.skills(dir, from, { only, exclude, requires })` links the skills in `from`, a folder of the repo, into an agent's folder, usually through `agents()` (see `agents.md`).
 - `m.clean(...folders)` removes dead links into the repo from those folders.
 - `m.when(env.NAME.is(value), () => { ... })` makes calls only when a value holds.
-- `m.match(m.arch, { amd64: x64Tools, arm64: armTools })` calls a module per case under `m.when`. TypeScript checks every option of a public string enum. Use `.or(fallback)` first for an optional value. Keep step names and link targets unique across cases.
+- `m.match(m.arch, { amd64: x64Tools, arm64: armTools })` calls a module per case under `m.when`. TypeScript checks every option of a public string enum. An optional value left unset selects no case; `.or(fallback)` selects the fallback's. Keep step names and link targets unique across cases.
 
 Import the core helpers and types from `"aqt-rig"`. Import modules from the files in the repo, including copies in `lib/`. Calls run in the order the code makes them. Targets start with `~/`. Link sources and the paths of `script()` and `unchanged()` are slash paths from the repository root. A file's content reads every name `.env.schema` declares as `env.NAME`, inside `` fmt`...` `` for text, and facts of the machine such as `m.user` and `m.home`. See `values.md` for where a value may go.
 

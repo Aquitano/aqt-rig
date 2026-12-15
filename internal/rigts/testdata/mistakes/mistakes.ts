@@ -53,8 +53,10 @@ export function targets() {
 export function values() {
   // @ts-expect-error a misspelled value
   any.text("~/.name", env.GIT_EMIAL);
-  // @ts-expect-error a value that may be unset needs a fallback first
   any.text("~/.editor", env.EDITOR_PATH);
+  any.text("~/.editor", env.EDITOR_PATH.or("vi"));
+  any.text("~/.editor", fmt`${env.EDITOR_PATH} --wait`);
+  any.step("editor", { env: { EDITOR: env.EDITOR_PATH }, check: onPath("vi"), run: shell`true` });
   // @ts-expect-error the build does not know a value of the machine, so === is never right
   if (env.GIT_SIGNING_FORMAT === "ssh") return;
   // @ts-expect-error the comparison knows the options

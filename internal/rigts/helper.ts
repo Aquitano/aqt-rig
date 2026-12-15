@@ -21,10 +21,9 @@ export interface Var<T> extends Ref<T, "public"> {
   is(value: T): Condition;
 }
 
-/** A value .env.schema lets a machine leave unset. Give it a fallback before it goes into a file. */
-export interface OptionalVar<T> {
+/** A value .env.schema lets a machine leave unset. A call that reads it waits where it is unset, and apply asks for it at a terminal; or() gives a fallback instead. */
+export interface OptionalVar<T> extends Var<T> {
   or(fallback: Val<T>): Var<T>;
-  is(value: T): Condition;
 }
 
 /** A value .env.schema declares sensitive. It goes into the content of a file and nowhere else: not a step's env, not a comparison. */

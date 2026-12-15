@@ -182,7 +182,7 @@ func (v ValueTypes) declarations() string {
 			"type Env = EnvOf<CoercedEnvSchema, PublicNames>;\n"
 	case v.Loose != nil:
 		return "\n/** Varlock wrote no types for .env.schema, so every name is allowed as public text. */\n" +
-			"type Env = { readonly [name: string]: Var<string> & OptionalVar<string> };\n"
+			"type Env = { readonly [name: string]: OptionalVar<string> };\n"
 	}
 	return "\n/** The repo has no .env.schema, so it declares no value. */\ntype Env = {};\n"
 }
