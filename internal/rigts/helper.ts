@@ -161,7 +161,7 @@ interface Common<O extends OS> {
   /** Removes dead links into the repo from these folders. */
   clean(...folders: ("~" | HomePath)[]): void;
   /** Links each skill in `from`, a folder of the repo, into `dir`, one link per skill, and leaves every other entry of `dir` alone. */
-  skills<F extends SkillSource>(dir: HomePath, from: F, options?: SkillsOptions<NoInfer<F>>): void;
+  skills<F extends SkillSource>(dir: HomePath, from: F, options?: SkillsOptions<F>): void;
   /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
   json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */

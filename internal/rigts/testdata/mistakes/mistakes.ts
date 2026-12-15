@@ -283,7 +283,7 @@ export function agentOptions() {
   // @ts-expect-error a skill that is not in the folder from names, on one agent
   agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["reveiw"] } } }, skills: { from: "common/agents/skills" } });
   agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } }, skills: { from: "common/agents/skills", requires: { review: "gh" } } });
-  agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["xcode"] } }, codex: { skills: { exclude: ["x*"] } } }, skills: { from: "mac/skills" } });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["xcode"] } }, codex: { skills: { exclude: ["x*"] } } }, skills: { from: "mac/skills", exclude: ["xcode"], requires: { xcode: "xcodebuild" } } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { format: "v2", skills: false } }, skills: { from: "common/agents/skills" } });
   agents(any, { instructions: "base/editorconfig", for: { opencode: { ...opencode, instructionsFile: "~/oc/AGENTS.md" } }, skills: false });
   agents(any, { instructions: "base/editorconfig", for: {}, skills: false, mcp: { a: { url: "https://docs.example.com/mcp" }, b: { url: "http://localhost:8080/mcp" }, c: { url: "http://127.0.0.1" }, d: { url: "http://[::1]:3000/mcp" } } });

@@ -11,9 +11,9 @@ export type { ClaudeKeys, CodexKeys } from "./settings.ts";
 const shipped: { readonly [name: string]: Adapter | undefined } = { claude, codex, opencode };
 
 /** One agent's options: any field of its adapter replaced, and a part it would get turned off with false. */
-export interface AgentOptions<Settings = Keys, F extends SkillSource = SkillSource> extends Partial<Omit<Adapter, "mcp" | "gateway">> {
+export interface AgentOptions<Settings = Keys> extends Partial<Omit<Adapter, "mcp" | "gateway">> {
   /** The shared skills it gets: only those only matches, when it is given, and none that exclude matches. false for none. */
-  readonly skills?: false | Pick<SkillsOptions<F>, "only" | "exclude">;
+  readonly skills?: false | Pick<SkillsOptions, "only" | "exclude">;
   /** How it declares an MCP server, or false for no MCP servers. */
   readonly mcp?: Adapter["mcp"] | false;
   /** How it uses the gateway, or false to keep it off the gateway. */
@@ -23,24 +23,24 @@ export interface AgentOptions<Settings = Keys, F extends SkillSource = SkillSour
 }
 
 /** The options of each agent aqt-rig ships an adapter for, with its settings typed from its app's schema. */
-export interface ShippedOptions<F extends SkillSource = SkillSource> {
-  readonly claude: AgentOptions<ClaudeKeys, F>;
-  readonly codex: AgentOptions<CodexKeys, F>;
-  readonly opencode: AgentOptions<Keys, F> & Partial<Pick<OpencodeAdapter, "format">>;
+export interface ShippedOptions {
+  readonly claude: AgentOptions<ClaudeKeys>;
+  readonly codex: AgentOptions<CodexKeys>;
+  readonly opencode: AgentOptions & Partial<Pick<OpencodeAdapter, "format">>;
 }
 
-/** The shared skills of agents(): the folder of the repo they are in, and which of them no agent gets. */
-export interface SharedSkills<F extends SkillSource = SkillSource> extends Pick<SkillsOptions<F>, "exclude" | "requires"> {
-  /** The folder of the repo whose folders with a SKILL.md are the shared skills, such as common/agents/skills. */
-  readonly from: F;
-}
+/**
+ * The shared skills of agents(): from, the folder of the repo whose folders with a SKILL.md are the shared skills, such
+ * as common/agents/skills, and exclude and requires, which name skills of that folder.
+ */
+export type SharedSkills = { readonly [F in SkillSource]: { readonly from: F } & Pick<SkillsOptions<F>, "exclude" | "requires"> }[SkillSource];
 
 /** The options of agents(). An annotation without Name covers the agents aqt-rig ships; AgentsOptions<"cursor"> also takes another. */
-export interface AgentsOptions<Name extends string = keyof ShippedOptions, F extends SkillSource = SkillSource> {
+export interface AgentsOptions<Name extends string = keyof ShippedOptions> {
   /** One Markdown file of the repo, linked as each agent's own instructions. */
   readonly instructions: RepoPath;
   /** The agents to set up, by name, each with its own options. Nothing is linked or written for any other. */
-  readonly for: { readonly [N in Name]?: N extends keyof ShippedOptions ? ShippedOptions<F>[N] : AgentOptions<Keys, F> };
+  readonly for: { readonly [N in Name]?: N extends keyof ShippedOptions ? ShippedOptions[N] : AgentOptions };
   /** A folder of the repo, linked as the subagents folder of each agent that has one. */
   readonly subagents?: RepoPath;
   /**
@@ -48,7 +48,7 @@ export interface AgentsOptions<Name extends string = keyof ShippedOptions, F ext
    * needs. Each agent with a skills folder gets the skills in from, which an agent's own skills option narrows. false
    * links no shared skill.
    */
-  readonly skills: SharedSkills<F> | false;
+  readonly skills: SharedSkills | false;
   /** MCP servers by name, set as one key in each agent's own config file. */
   readonly mcp?: { readonly [name: string]: McpServer };
   /**
@@ -60,14 +60,14 @@ export interface AgentsOptions<Name extends string = keyof ShippedOptions, F ext
 }
 
 /** Sets up each agent of options.for: its instructions, skills, subagents, settings, MCP servers and gateway. */
-export function agents<Name extends keyof ShippedOptions | (string & {}), F extends SkillSource>(m: Machine, options: AgentsOptions<Name, F>): void {
+export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Machine, options: AgentsOptions<Name>): void {
   const shared = options.skills;
   if (shared !== false && typeof shared?.from !== "string") {
     throw new Error('agents(): skills names the folder of the repo that holds the shared skills, as in skills: { from: "common/agents/skills" }, or is false for none');
   }
   const { exclude = [], requires } = shared || {};
   const mcpWriters: NonNullable<Adapter["mcp"]>[] = [];
-  const entries: { readonly [name: string]: ShippedOptions<F>[keyof ShippedOptions] | AgentOptions<Keys, F> | undefined } = options.for;
+  const entries: { readonly [name: string]: ShippedOptions[keyof ShippedOptions] | AgentOptions | undefined } = options.for;
   for (const [name, entry] of Object.entries(entries)) {
     if (!entry) continue;
     const a = { ...shipped[name], ...entry };
