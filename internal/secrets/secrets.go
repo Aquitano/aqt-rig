@@ -127,11 +127,12 @@ func (t Tools) varlock(ctx context.Context, args ...string) (stdout []byte, stde
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// The _VARLOCK_* and __VARLOCK_* state of an aqt-rig started under varlock run would make
-	// Varlock reuse that run's values instead of loading this schema.
+	// Varlock reuse that run's values instead of loading this schema. A shell's RIG_PROFILE would
+	// make a schema from before 0.8.0 layer that profile's .env.<profile>.
 	environ := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		upper := strings.ToUpper(key)
-		return strings.HasPrefix(upper, "_VARLOCK_") || strings.HasPrefix(upper, "__VARLOCK_") ||
+		return strings.HasPrefix(upper, "_VARLOCK_") || strings.HasPrefix(upper, "__VARLOCK_") || upper == "RIG_PROFILE" ||
 			slices.ContainsFunc(t.hide, func(hidden string) bool { return strings.EqualFold(key, hidden) })
 	})
 	cmd := exec.CommandContext(ctx, program, args...)

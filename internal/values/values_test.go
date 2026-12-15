@@ -260,3 +260,16 @@ func TestProfileHeaderReadsOnlyTheDecoratorsOfTheHeader(t *testing.T) {
 		}
 	}
 }
+
+// A shell's RIG_PROFILE never reaches Varlock, so a schema from before 0.8.0, which validate still
+// loads, layers no .env.<profile> there either.
+func TestTheShellsProfileNeverReachesVarlock(t *testing.T) {
+	tools, _ := repo(t)
+	write(t, tools.Repo, secrets.Schema, "# @currentEnv=$RIG_PROFILE\n# ---\n# @sensitive=false\nRIG_PROFILE=\n# @sensitive=false\nGIT_SIGNING_FORMAT=openpgp\n")
+	write(t, tools.Repo, ".env.lin", "GIT_SIGNING_FORMAT=ssh\n")
+	tools.Environ = append(slices.Clone(tools.Environ), "RIG_PROFILE=lin")
+	loaded, err := tools.Values(context.Background(), nil)
+	if err != nil || loaded.Unread != nil || loaded.Items["GIT_SIGNING_FORMAT"].Value != "openpgp" {
+		t.Errorf("values %+v, unread %v, %v", loaded.Items, loaded.Unread, err)
+	}
+}
