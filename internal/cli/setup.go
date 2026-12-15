@@ -88,7 +88,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 				rig, _ := config.LoadRig(m.repo)
-				p.line(apply.Info, "timer", scheduledUpgrades(rig.Upgrade))
+				p.line(apply.Info, "timer", timerSummary(rig))
 			}
 			return initDone(sys, p, applied)
 		},
@@ -452,17 +452,18 @@ func interval(d time.Duration) string {
 	return fmt.Sprintf("%dm", d/time.Minute)
 }
 
-// scheduledUpgrades says what the timer's sync upgrades.
-func scheduledUpgrades(u config.UpgradeSettings) string {
-	if len(u.Managers) == 0 {
-		return "no scheduled upgrades; set upgrade: in rig.yaml to add them"
+// timerSummary says how often the timer syncs and what its sync upgrades.
+func timerSummary(rig config.Rig) string {
+	syncs := "syncs every " + interval(rig.Sync.Every)
+	if len(rig.Upgrade.Managers) == 0 {
+		return syncs + ", no scheduled upgrades; set upgrade: in rig.yaml to add them"
 	}
 	names := map[config.Manager]string{config.Mise: "mise", config.BrewFormulae: "Homebrew formulae"}
-	tools := make([]string, len(u.Managers))
-	for i, m := range u.Managers {
+	tools := make([]string, len(rig.Upgrade.Managers))
+	for i, m := range rig.Upgrade.Managers {
 		tools[i] = names[m]
 	}
-	return "upgrades " + strings.Join(tools, " and ") + " " + string(u.Every)
+	return syncs + " and upgrades " + strings.Join(tools, " and ") + " " + string(rig.Upgrade.Every)
 }
 
 func timerCommand(sys *System, g *globals) *cobra.Command {
