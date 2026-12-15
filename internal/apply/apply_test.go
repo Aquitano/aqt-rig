@@ -1669,6 +1669,11 @@ func TestALinkAqtRigDidNotMakeAtASkillsPathIsInTheWay(t *testing.T) {
 	if len(report.InTheWay) != 2 {
 		t.Errorf("in the way %v, want both links", report.InTheWay)
 	}
+	m.applyAtTerminal("main")
+	source := filepath.Join(m.repo, "common", "agents", "skills", "alpha")
+	if !pointsAt(filepath.Join(m.home, ".claude", "skills", "alpha"), source) || !pointsAt(filepath.Join(m.home, ".agents", "skills", "alpha"), source) {
+		t.Errorf("a yes did not replace the links:\n%s", strings.Join(m.lines, "\n"))
+	}
 }
 
 // A link the owner made to a skill stays: one to a skill the agent does not get, and one to a skill
