@@ -1,7 +1,7 @@
 # The settings aqt-rig reads without running rig.ts. The profiles and skills are in
 # rig.ts, which each command that needs them runs.
 
-# Every key below and its default. A repository without them gets these values.
+# Every sync setting and its default. A repository without them gets these values.
 sync:
   branch: main
   every: 1h
