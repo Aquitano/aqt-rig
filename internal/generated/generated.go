@@ -512,7 +512,7 @@ func (d *decided) plan(src source, addresses []engine.Address[*doc.Value], opts 
 	}
 	d.Changes = writes(d.decisions) && (!src.hasLive || content == nil || string(content) != src.live)
 	d.Removes = writes(d.decisions) && src.hasLive && content == nil
-	d.copies = d.firstWrite(src, store, addresses)
+	d.copies = d.firstWrite(src, store)
 	if src.env.AfterRelease != nil && d.rendering.None && d.Changes {
 		d.after = content
 	}
@@ -520,13 +520,21 @@ func (d *decided) plan(src source, addresses []engine.Address[*doc.Value], opts 
 }
 
 // firstWrite says the decided write is the first of aqt-rig into a real file it did not create
-// and that holds something: each record still holds what was there before as its base.
-func (d *decided) firstWrite(src source, kind engine.Kind[*doc.Value], addresses []engine.Address[*doc.Value]) bool {
+// and that holds something: each record still holds what was there before as its base, once the
+// value a cut-off run wrote is read as its base.
+func (d *decided) firstWrite(src source, kind engine.Kind[*doc.Value]) bool {
 	if !d.Changes || d.Removes || src.found.Kind != links.RealFile || src.live == "" || src.created {
 		return false
 	}
-	return !slices.ContainsFunc(addresses, func(a engine.Address[*doc.Value]) bool {
-		return a.Record != nil && !kind.Equal(a.Record.Before, a.Record.Base)
+	return !slices.ContainsFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool {
+		if x.Record == nil {
+			return false
+		}
+		base := x.Record.Base
+		if x.Record.Pending != nil && kind.Equal(x.Live, *x.Record.Pending) {
+			base = *x.Record.Pending
+		}
+		return !kind.Equal(x.Record.Before, base)
 	})
 }
 

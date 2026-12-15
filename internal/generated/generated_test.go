@@ -876,3 +876,18 @@ func TestACreatedFileWithAByteOrderMarkGoesWithItsLastKey(t *testing.T) {
 		})
 	}
 }
+
+// A run cut off after the first write into an owner's file leaves the value it wrote pending. The
+// next write reads that value as aqt-rig's own, so it makes no second copy.
+func TestARunCutOffAfterTheFirstWriteMakesNoSecondCopy(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	m.edit("~/.claude/settings.json", `{"app": 1}`)
+	cutApply(t, m.env(), m.files()[:1], engine.Written)
+	m.template("settings.json.template", `{"model": "sonnet"}`)
+	got := generated.Apply(m.env(), m.files()[:1])[0]
+	copied, err := os.ReadFile(home + ".pre-aqt-rig")
+	if got.Err != nil || got.Copy != "" || links.Exists(home+".pre-aqt-rig-2") || err != nil || string(copied) != `{"app": 1}` {
+		t.Errorf("error %v, copy %q, first copy %q (%v)", got.Err, got.Copy, copied, err)
+	}
+}
