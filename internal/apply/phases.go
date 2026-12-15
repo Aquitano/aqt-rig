@@ -87,6 +87,9 @@ func (r *run) generated(file generated.File) (failed bool) {
 		if o.Moved != "" {
 			text += "; the folder in the way moved to " + links.Display(o.Moved, r.env.Home)
 		}
+		if o.Copy != "" {
+			text += "; " + would(r.opts.DryRun, "would copy the old file to ", "the old file is copied to ") + links.Display(o.Copy, r.env.Home) + would(r.opts.DryRun, " first", "")
+		}
 		if o.Restore != "" {
 			text += "; " + r.restored(o.Restore, false, o.Restored, o.CopyGone)
 		}

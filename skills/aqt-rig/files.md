@@ -22,6 +22,8 @@ Removing a line from `rig.ts` undoes it on the next apply or sync. aqt-rig gives
 
 To drop a setting from a machine, remove its line. Do not edit the file by hand first, or the app's value counts as changed and stays.
 
+Before its first write into a file the owner already had, apply copies the file as it was to `<file>.pre-aqt-rig`, with its mode, and names the copy. The records give back, and the copy stays for the owner to delete. It matters for a file written whole: once an app edits it, removing the line keeps the app's content, and the copy is the only place the old content is left. Never read a copy: like the file, it may hold a credential.
+
 ## `--overwrite`
 
 `aqt-rig apply --overwrite <file>` writes the profile's version of the keys it sets, or of the whole text file, without asking. A value that was there before aqt-rig ever wrote the key is kept to give back. An app's edit to a value aqt-rig already wrote is not kept. Run it only when the owner asks for that file.
