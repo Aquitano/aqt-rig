@@ -26,7 +26,7 @@ A value that only some profiles read, such as a token only the `devbox` profile 
 
 A value one machine may override is `@optional` in `.env.schema` and reads as `env.NAME.or(<default>)` in the module. That machine sets it in its `.env.local`, and every other machine gets the default. A required value is asked of every machine, so `.or()` gives its default only to an optional one.
 
-aqt-rig supports no `.env.<profile>` or `.env.<profile>.local` file and gives Varlock no `RIG_PROFILE`. While `.env.schema` keeps a `# @currentEnv=$RIG_PROFILE` line, Varlock still reads them on a machine whose shell or `.env.local` sets `RIG_PROFILE`, and `apply` asks for `RIG_PROFILE` at a terminal. `validate` names a leftover file and that line. Move each value of such a file into a module argument of that profile, or into `.env.local` for a single machine. Then delete the file, the header line and the `RIG_PROFILE` item, and write `@optional` in place of `@required=forEnv(<profile>)`.
+aqt-rig supports no `.env.<profile>` or `.env.<profile>.local` file and gives Varlock no `RIG_PROFILE`. While the header of `.env.schema` keeps a `# @currentEnv=$RIG_PROFILE` line, aqt-rig reads no value at all: every file or step that reads one waits, and `apply` asks for nothing. `validate` names that line and each leftover file. Move each value of such a file into a module argument of that profile, or into `.env.local` for a single machine. Then delete the file, the header line and the `RIG_PROFILE` item, and write `@optional` in place of `@required=forEnv(<profile>)`.
 
 ## Where a value may go
 

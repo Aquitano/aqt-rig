@@ -123,18 +123,17 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 	return nil
 }
 
-// currentEnv is the header line that had Varlock read .env.<profile> for the profile aqt-rig gave
-// it as RIG_PROFILE, which it no longer gives.
-var currentEnv = regexp.MustCompile(`^\s*#.*@currentEnv\s*=\s*\$RIG_PROFILE\b`)
-
 // profileValues finds what is left of the values per profile that aqt-rig no longer supports: the
 // @currentEnv=$RIG_PROFILE line of .env.schema, and the .env.<profile> and .env.<profile>.local of
 // each profile, named as the disk spells them, each with where its values go instead.
 func profileValues(repo string, plans map[string]config.Plan) (config.Errors, error) {
 	var list config.Errors
-	schema := filepath.Join(repo, secrets.Schema)
-	if line, _ := lastLine(schema, currentEnv); line > 0 {
-		list = append(list, &config.Error{Path: schema, Line: line, Message: "aqt-rig no longer gives Varlock RIG_PROFILE or supports .env.<profile> files; " +
+	line, err := values.ProfileHeader(repo)
+	if err != nil {
+		return nil, err
+	}
+	if line > 0 {
+		list = append(list, &config.Error{Path: filepath.Join(repo, secrets.Schema), Line: line, Message: "aqt-rig no longer gives Varlock RIG_PROFILE or supports .env.<profile> files; " +
 			"move their values into module arguments in rig.ts, delete this line and the RIG_PROFILE item, and write @optional for a value that @required=forEnv() asked only of one profile"})
 	}
 	entries, err := os.ReadDir(repo)

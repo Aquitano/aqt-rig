@@ -241,3 +241,22 @@ func TestAnOptionalValueIsAskedForOnlyWhereACallReadsIt(t *testing.T) {
 		}
 	}
 }
+
+// Only a decorator of the header of .env.schema, before its # --- line or first item, makes the
+// profile's files count, so a comment that mentions it or a line after the header does not.
+func TestProfileHeaderReadsOnlyTheDecoratorsOfTheHeader(t *testing.T) {
+	for schema, want := range map[string]int{
+		"# Values\n# @currentEnv=$RIG_PROFILE\n# ---\nRIG_PROFILE=\n":        2,
+		"# @defaultSensitive=false @currentEnv=$RIG_PROFILE\nRIG_PROFILE=\n": 1,
+		"# removed @currentEnv=$RIG_PROFILE\n# ---\nGIT_EMAIL=\n":            0,
+		"# ---\n# @currentEnv=$RIG_PROFILE\nGIT_EMAIL=\n":                    0,
+		"GIT_EMAIL=\n# @currentEnv=$RIG_PROFILE\n":                           0,
+		"# @currentEnv=$APP_ENV\n# ---\nAPP_ENV=\n":                          0,
+	} {
+		repo := t.TempDir()
+		write(t, repo, secrets.Schema, schema)
+		if got, err := values.ProfileHeader(repo); got != want || err != nil {
+			t.Errorf("ProfileHeader(%q) = %d, %v; want %d", schema, got, err, want)
+		}
+	}
+}
