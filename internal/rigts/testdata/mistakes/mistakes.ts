@@ -280,7 +280,7 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { claude: {} } });
   // @ts-expect-error a skill that is not in the folder from names
   agents(any, { instructions: "base/editorconfig", for: { claude: {} }, skills: { from: "common/agents/skills", exclude: ["xcode"] } });
-  // @ts-expect-error a skill that is not in the folder from names, on one agent
+  // @ts-expect-error a skill that is in no folder, on one agent
   agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["reveiw"] } } }, skills: { from: "common/agents/skills" } });
   agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } }, skills: { from: "common/agents/skills", requires: { review: "gh" } } });
   agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["xcode"] } }, codex: { skills: { exclude: ["x*"] } } }, skills: { from: "mac/skills", exclude: ["xcode"], requires: { xcode: "xcodebuild" } } });

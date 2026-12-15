@@ -231,10 +231,13 @@ func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 					at(files.repo, list, agent.At, "skills: %s: %s is not a skill in %s%s", key, skill, agent.From, Suggest(skill, skills))
 				}
 			}
-			for key, names := range map[string][]string{"only": agent.Only, "exclude": agent.Exclude} {
-				for _, skill := range names {
+			for _, patterns := range []struct {
+				key   string
+				names []string
+			}{{"only", agent.Only}, {"exclude", agent.Exclude}} {
+				for _, skill := range patterns.names {
 					if !strings.ContainsAny(skill, "*?[") {
-						unknown(key, skill)
+						unknown(patterns.key, skill)
 					}
 				}
 			}
