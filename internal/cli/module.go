@@ -242,6 +242,8 @@ func updateBehind(ctx context.Context, sys *System, p printer, repo string, name
 	switch {
 	case ctx.Err() != nil:
 		return fail(ExitFailed, fmt.Errorf("interrupted: %w", ctx.Err()))
+	case afterErr != nil && beforeErr != nil:
+		return fail(ExitFailed, fmt.Errorf("rig.ts did not build before the update and does not build with it, which stays on disk: %w", afterErr))
 	case afterErr != nil:
 		return fail(ExitFailed, fmt.Errorf("rig.ts does not build with the update, which stays on disk; %s: %w", goBack(repo, copies), afterErr))
 	case beforeErr != nil:
