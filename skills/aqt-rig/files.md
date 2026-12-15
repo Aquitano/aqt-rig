@@ -28,7 +28,7 @@ To drop a setting from a machine, remove its line. Do not edit the file by hand 
 
 ## Paths in the way
 
-When apply reports a path as in the way (a link into another folder, a real file or a real folder), leave it. Only the owner can replace it, by answering the question `aqt-rig apply` asks at a terminal or by running `aqt-rig init`. Either moves real files and folders aside to a `.pre-aqt-rig` path. For a generated file, the report says what a yes would do with the content the link points to.
+When apply reports a path as in the way (a link into another folder, a real file or a real folder), leave it. Only the owner can replace it, by answering the question `aqt-rig apply` or `aqt-rig init` asks at a terminal, or by running `aqt-rig init --replace-in-the-way`, which replaces without asking. Each moves real files and folders aside to a `.pre-aqt-rig` path. Without a terminal and without that flag, `init` keeps what is in the way, as apply does. For a generated file, the report says what a yes would do with the content the link points to.
 
 ## Steps and undo
 

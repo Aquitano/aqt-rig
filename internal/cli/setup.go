@@ -32,7 +32,7 @@ import (
 
 func initCommand(sys *System, g *globals) *cobra.Command {
 	var profile string
-	var noTimer bool
+	var noTimer, replace bool
 	var installFlag string
 	var fleet fleetFlags
 	cmd := &cobra.Command{
@@ -74,7 +74,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				}
 				return statusOf(sys, m.repo, rememberedFor(saved, m.repo, sys.Home))(ctx)
 			})
-			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args, install)
+			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args, install, apply.Options{ReplaceInTheWay: replace})
 			switch {
 			case errors.Is(err, errQuiet):
 				return err
@@ -88,16 +88,12 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
-			if len(applied.Failed) > 0 {
-				p.line(apply.Fail, "failed", joinNames(applied.Failed))
-				return fail(ExitFailed, errQuiet)
-			}
-			p.line(apply.OK, "done", "this machine is set up")
-			return nil
+			return initDone(sys, p, applied)
 		},
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
+	cmd.Flags().BoolVar(&replace, "replace-in-the-way", false, "replace everything in the way without asking, as a yes to apply's question does, also without a terminal")
 	cmd.Flags().StringVar(&installFlag, "install-tools", "ask", installToolsUsage)
 	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in machine.yaml (default: the one machine.yaml has)")
@@ -110,6 +106,21 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		return g.profileNeedsName(cmd.Context(), sys)
 	})
 	return cmd
+}
+
+// initDone says how init ended, naming what keeps the machine from matching the checkout, as
+// apply does.
+func initDone(sys *System, p printer, applied apply.Report) error {
+	switch except := exceptions(sys, applied); {
+	case len(applied.Failed) > 0:
+		p.line(apply.Fail, "failed", joinNames(applied.Failed))
+		return fail(ExitFailed, errQuiet)
+	case except != "":
+		p.line(apply.Warn, "done", "this machine is set up, except "+except)
+	default:
+		p.line(apply.OK, "done", "this machine is set up")
+	}
+	return nil
 }
 
 // setupResult is the checkout new or init made, and what init chose for this machine.
@@ -290,7 +301,7 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 // setUp clones the repo if needed, saves the machine's profile and applies it, all under the
 // run lock held, which it releases before the timer is turned on, since launchd starts a sync
 // right away.
-func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *machine, remembered config.Machine, profile string, args []string, install toolInstall) (apply.Report, error) {
+func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *machine, remembered config.Machine, profile string, args []string, install toolInstall, opts apply.Options) (apply.Report, error) {
 	defer func() { _ = held.Release() }()
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
 		return apply.Report{}, err
@@ -329,7 +340,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if err := prepareTools(ctx, sys, p, m.repo, saved.ExtensionsOff, install); err != nil {
 		return apply.Report{}, err
 	}
-	return runApply(ctx, sys, *m, p, apply.Options{ReplaceInTheWay: true})
+	return runApply(ctx, sys, *m, p, opts)
 }
 
 // initProfile is the profile init applies: the flag, else the one Profile assignment picks.

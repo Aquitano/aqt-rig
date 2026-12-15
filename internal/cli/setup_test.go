@@ -451,30 +451,46 @@ func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
 	}
 }
 
-func TestInitWithoutATerminalMovesARealFileAsideAndLinks(t *testing.T) {
+// init decides what is in the way as apply does: without a terminal it keeps it, at a terminal it
+// asks the one question, and --replace-in-the-way replaces it without asking, as a yes would.
+func TestInitAsksAboutWhatIsInTheWayAndTheFlagReplacesIt(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
-	f.setModule(rigtest.Module{
-		Dir:       "base",
-		Link:      rigtest.Paths{{"~/.editorconfig", "editorconfig"}},
-		AfterLink: []rigtest.Step{{Name: "late", Check: "false", Run: `echo after >> "$HOME/log"`}},
-	})
+	f.setModule(rigtest.Module{Dir: "base", Link: rigtest.Paths{{"~/.editorconfig", "editorconfig"}}})
 	f.write(f.repo, "base/editorconfig", "root = true\n")
 	f.write(f.home, ".editorconfig", "mine\n")
-	out := f.expect(0, "--repo", f.repo, "init")
 	read := func(name string) string {
 		data, _ := os.ReadFile(filepath.Join(f.home, name))
 		return string(data)
 	}
-	if _, err := os.Readlink(filepath.Join(f.home, ".editorconfig")); err != nil || read(".editorconfig") != "root = true\n" {
-		t.Errorf("~/.editorconfig is not the repo's link: %q, %v", read(".editorconfig"), err)
+	linked := func(name string) bool {
+		_, err := os.Readlink(filepath.Join(f.home, name))
+		return err == nil
 	}
-	if read(".editorconfig.pre-aqt-rig") != "mine\n" || !strings.Contains(out, "moved to ~/.editorconfig.pre-aqt-rig") {
-		t.Errorf("~/.editorconfig.pre-aqt-rig reads %q; output:\n%s", read(".editorconfig.pre-aqt-rig"), out)
+
+	out := f.expect(0, "--repo", f.repo, "init")
+	if linked(".editorconfig") || read(".editorconfig") != "mine\n" || !strings.HasSuffix(out, "done     this machine is set up, except what is in the way: ~/.editorconfig\n") {
+		t.Errorf("init without a terminal replaced ~/.editorconfig (%q) or did not say it kept it:\n%s", read(".editorconfig"), out)
 	}
-	if read("log") != "after\n" {
-		t.Errorf("the after-link step did not run once: %q", read("log"))
+
+	answers := &setupAnswers{}
+	f.configure = func(sys *cli.System) { sys.Prompter = answers }
+	f.terminal = true
+	out = f.expect(0, "--repo", f.repo, "init", "--install-tools=never")
+	if len(answers.questions) != 1 || !strings.Contains(answers.questions[0], "~/.editorconfig (a real file)") {
+		t.Errorf("questions %q, want one that names ~/.editorconfig", answers.questions)
+	}
+	if !linked(".editorconfig") || read(".editorconfig.pre-aqt-rig") != "mine\n" || !strings.Contains(out, "moved to ~/.editorconfig.pre-aqt-rig") {
+		t.Errorf("a yes did not move ~/.editorconfig aside (%q):\n%s", read(".editorconfig.pre-aqt-rig"), out)
+	}
+
+	f.configure, f.terminal = nil, false
+	f.setModule(rigtest.Module{Dir: "base", Link: rigtest.Paths{{"~/.editorconfig", "editorconfig"}, {"~/.toolrc", "editorconfig"}}})
+	f.write(f.home, ".toolrc", "mine too\n")
+	out = f.expect(0, "--repo", f.repo, "init", "--replace-in-the-way")
+	if !linked(".toolrc") || read(".toolrc.pre-aqt-rig") != "mine too\n" || !strings.HasSuffix(out, "done     this machine is set up\n") {
+		t.Errorf("--replace-in-the-way did not move ~/.toolrc aside (%q):\n%s", read(".toolrc.pre-aqt-rig"), out)
 	}
 }
 

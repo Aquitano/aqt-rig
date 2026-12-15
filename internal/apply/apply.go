@@ -29,7 +29,8 @@ type Options struct {
 	// Unattended is a run nobody watches, such as sync's. It never asks, never replaces a real
 	// file with a link, and holds back while a file it reads has uncommitted changes.
 	Unattended bool
-	// ReplaceInTheWay replaces everything in the way without asking, as init does.
+	// ReplaceInTheWay replaces everything in the way without asking, as init --replace-in-the-way
+	// does.
 	ReplaceInTheWay bool
 	// Overwrite names generated files, by output name or target, that take the profile's version.
 	Overwrite []string
