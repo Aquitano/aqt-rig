@@ -180,10 +180,7 @@ func localSkills(ctx context.Context, sys *System, g *globals) (repo, source str
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := runRig(ctx, sys, found.Path, false); err != nil {
-		return "", "", err
-	}
-	m, err := machineAt(found.Path, remembered)
+	m, err := g.builtMachine(ctx, sys, found, remembered, false, false)
 	if err != nil {
 		return "", "", err
 	}
