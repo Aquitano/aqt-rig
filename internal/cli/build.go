@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,9 +18,10 @@ func runtimeFor(sys *System) rigts.Runtime {
 }
 
 // builtMachine is the machine found works on after running rig.ts, and with write also installing
-// the pre-push hook and writing .rig/aqt-rig.ts. Write only a repo chosenRepo gave; one the
-// user did not choose is read without its programs. With pinned it first refuses, as
-// holdForPin does, before it builds or writes anything.
+// the pre-push hook and writing .rig/aqt-rig.ts, unless the repo does not declare the profile the
+// machine should use. Write only a repo chosenRepo gave; one the user did not choose is read
+// without its programs. With pinned it first refuses, as holdForPin does, before it builds or
+// writes anything.
 func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Repo, remembered config.Machine, write, pinned bool) (machine, error) {
 	repo := found.Path
 	p := g.printer(sys)
@@ -28,14 +30,18 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Re
 			return machine{}, err
 		}
 	}
-	if write {
-		prepareClone(ctx, p, repo)
-	}
-	if _, err := runRig(ctx, sys, repo, write); err != nil {
+	if _, err := runRig(ctx, sys, repo, false); err != nil {
 		return machine{}, err
 	}
 	m, err := machineAt(repo, remembered)
 	m.notChosen = !found.Chosen()
+	if !write || errors.Is(err, config.ErrUnknownProfile) {
+		return m, err
+	}
+	prepareClone(ctx, p, repo)
+	if _, buildErr := runRig(ctx, sys, repo, true); buildErr != nil {
+		return machine{}, buildErr
+	}
 	return m, err
 }
 

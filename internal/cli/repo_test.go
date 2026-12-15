@@ -399,6 +399,12 @@ func TestApplyRefusesACheckoutWithoutTheRememberedProfile(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.home, ".labrc")); err != nil || f.err.String() != want {
 		t.Errorf("apply on a checkout without lab, ~/.labrc: %v\n%s%s", err, f.out.String(), f.err.String())
 	}
+	if _, err := os.Stat(filepath.Join(other, ".rig")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused apply wrote .rig/ into the checkout: %v", err)
+	}
+	if last := f.status("--repo", f.repo).Apply; last.State != "ok" || last.Error != "" {
+		t.Errorf("the refused apply replaced the last one: %+v", last)
+	}
 }
 
 func TestAFolderFlagWithoutAFolderIsWrongUsageAndTouchesNothing(t *testing.T) {

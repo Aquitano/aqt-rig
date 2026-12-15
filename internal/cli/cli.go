@@ -502,12 +502,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return err
 			}
 			if err != nil && !opts.DryRun {
-				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
-				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
-					err = errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
-				} else {
-					g.result = applyResultOf(stopped, "", sys.Home)
-				}
+				err = g.saveStopped(sys, remembered, err)
 			}
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -532,6 +527,21 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
 	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with what the profile wants, even if an app changed it")
 	return cmd
+}
+
+// saveStopped saves the apply that err stopped before it changed anything as the last one. On
+// another checkout, a profile the repo does not declare changed nothing of this machine, so the
+// last apply stands.
+func (g *globals) saveStopped(sys *System, remembered config.Machine, err error) error {
+	if _, own := g.reportedCheckout(sys, remembered); !own && errors.Is(err, config.ErrUnknownProfile) {
+		return err
+	}
+	stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
+	if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
+		return errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+	}
+	g.result = applyResultOf(stopped, "", sys.Home)
+	return err
 }
 
 // applyDone says how an apply that did not fail ended.
