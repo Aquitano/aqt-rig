@@ -87,8 +87,6 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
 				}
-				rig, _ := config.LoadRig(m.repo)
-				p.line(apply.Info, "timer", timerSummary(rig))
 			}
 			return initDone(sys, p, applied)
 		},
@@ -391,16 +389,17 @@ func scheduler(sys *System, m machine) (*timer.Scheduler, error) {
 	return timer.New(cmp.Or(sys.Getenv("AQT_RIG_TIMER_NAME"), timer.DefaultName), host, sys.Runner(sys.Home))
 }
 
-// jobSpec is the job `timer on` schedules now, which status compares the scheduled one with.
-func jobSpec(sys *System, m machine) (timer.Spec, error) {
+// jobSpec is the job `timer on` schedules now, which status compares the scheduled one with, and
+// the rig.yaml it read.
+func jobSpec(sys *System, m machine) (timer.Spec, config.Rig, error) {
 	rig, err := config.LoadRig(m.repo)
 	if err != nil {
-		return timer.Spec{}, err
+		return timer.Spec{}, rig, err
 	}
 	if sys.Executable == "" {
-		return timer.Spec{}, errors.New("cannot tell where this binary is, so the job could not run it")
+		return timer.Spec{}, rig, errors.New("cannot tell where this binary is, so the job could not run it")
 	}
-	return timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}, nil
+	return timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}, rig, nil
 }
 
 // timerAdvice is what status suggests for the job of repo when it is off or outdated.
@@ -424,7 +423,7 @@ func timerUsable(sys *System, system config.OS) error {
 }
 
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
-	spec, err := jobSpec(sys, m)
+	spec, rig, err := jobSpec(sys, m)
 	if err != nil {
 		return err
 	}
@@ -436,6 +435,7 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 		return err
 	}
 	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(spec.SyncEvery)))
+	p.line(apply.Info, "timer", timerSummary(rig))
 	if m.os == config.Mac && !sys.atOwnHome() {
 		p.line(apply.Warn, "timer", "launchd loads it only until you log out, since its agent is not in your own home")
 	}

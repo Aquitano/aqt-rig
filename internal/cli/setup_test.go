@@ -181,6 +181,17 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	}
 }
 
+func TestInitSaysWhatTheTimerUpgradesRightAfterItSchedulesIt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.write(f.repo, "rig.yaml", "upgrade: {every: daily, managers: [mise, brew-formulae]}\n")
+	want := "timer    aqt-rig-sync scheduled, every 1h\ntimer    syncs every 1h and upgrades mise and Homebrew formulae daily\n"
+	if out := f.expect(0, "--repo", f.repo, "init"); !strings.Contains(out, want) {
+		t.Errorf("init does not say %q:\n%s", want, out)
+	}
+}
+
 func TestTimerOffRemovesTheJobAfterTheCheckoutIsGone(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

@@ -273,7 +273,7 @@ func scheduledFor(sys *System, m machine) (scheduledJob, error) {
 		return scheduledJob{}, err
 	}
 	job := scheduledJob{Scheduler: s}
-	if spec, err := jobSpec(sys, m); err == nil {
+	if spec, _, err := jobSpec(sys, m); err == nil {
 		job.want = &spec
 	}
 	return job, nil
