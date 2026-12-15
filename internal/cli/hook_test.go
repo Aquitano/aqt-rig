@@ -487,6 +487,13 @@ func TestPreferenceOnlyPushChecksTheCommittedChoice(t *testing.T) {
 		t.Errorf("push should refuse a preference link: %s", w.lastPush)
 	}
 	w.f.git(w.pc, "update-index", "--force-remove", pref.File())
+	child := pref.File() + "/README"
+	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "100644,"+w.linkBlob("not a preference")+","+child)
+	w.f.git(w.pc, "commit", "-qm", "put a file under a preference path")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "regular preference file") {
+		t.Errorf("push should refuse a preference directory: %s", w.lastPush)
+	}
+	w.f.git(w.pc, "update-index", "--force-remove", child)
 	w.f.git(w.pc, "update-index", "--add", "--cacheinfo", "120000,"+w.linkBlob("elsewhere")+",preferences")
 	w.f.git(w.pc, "commit", "-qm", "replace preferences folder with a link")
 	if w.push(w.pc) || !strings.Contains(w.lastPush, "real folder") {

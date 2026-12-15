@@ -38,21 +38,29 @@ func (r *run) onlyPreferences(previous string) bool {
 	return true
 }
 
+func canReconcileOffline(st *state.State, checkout, head string) bool {
+	last := st.Apply
+	if head == "" || last == nil || last.Repo != checkout || last.Error != "" || len(last.Failed)+len(last.HeldBack) > 0 {
+		return false
+	}
+	if head == last.Head || head == last.SettingsHead {
+		return true
+	}
+	pending := st.PendingPreferences
+	return pending != nil && pending.Repo == checkout && pending.Commit == head
+}
+
 func (r *run) offlineSettings() error {
 	st, err := r.store.Load()
 	if err != nil {
 		return err
 	}
-	last := st.Apply
 	checkout, err := links.Real(r.repo.Dir)
 	if err != nil {
 		return err
 	}
-	if last == nil || last.Repo != checkout || last.Error != "" || len(last.Failed)+len(last.HeldBack) > 0 {
-		return nil
-	}
 	r.target = git.Head(r.ctx, r.repo.Dir)
-	if r.target == "" || r.target != last.Head && r.target != last.SettingsHead {
+	if !canReconcileOffline(&st, checkout, r.target) {
 		return nil
 	}
 	// The remote may still require an upgrade even when the local pin permits this run.
@@ -205,7 +213,7 @@ func (r *run) publish(files map[string][]byte, pending []config.Preference) erro
 	for _, pref := range pending {
 		r.describePreference(pref, state.PreferenceCaptured, "")
 	}
-	return r.rememberSettings(commit, checkpoint.Repo)
+	return nil
 }
 
 func (r *run) preparePreferences(commit string, prefs []config.Preference) (*state.PreferenceCommit, error) {

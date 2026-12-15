@@ -638,6 +638,9 @@ func (s Store) AcceptPreferences(commit *PreferenceCommit) error {
 	}
 	return s.Update(func(st *State) {
 		if p := st.PendingPreferences; p != nil && p.Commit == commit.Commit && p.Repo == commit.Repo {
+			if st.Apply != nil && st.Apply.Repo == commit.Repo {
+				st.Apply.SettingsHead = commit.Commit
+			}
 			st.PendingPreferences = nil
 		}
 	})

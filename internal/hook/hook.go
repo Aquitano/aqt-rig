@@ -286,6 +286,11 @@ func changesInput(ctx context.Context, r git.Repo, base, local string) (changed 
 		paths = append(paths, c.Path)
 	}
 	return slices.ContainsFunc(changes, func(c git.TreeChange) bool {
+		// A recursive diff lists a directory's children, never the directory
+		// itself. A declared preference must be a regular file.
+		if rel, ok := strings.CutPrefix(c.Path, config.PreferencesDir+"/"); ok && strings.Contains(rel, ".json/") {
+			return true
+		}
 		return c.Status == "D" || c.Status == "T" || c.Mode == linkMode || buildInput(c.Path)
 	}), paths, err
 }

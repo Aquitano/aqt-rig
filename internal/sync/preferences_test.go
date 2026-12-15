@@ -182,7 +182,6 @@ func TestPreferenceCaptureWaitsForRequiredValues(t *testing.T) {
 
 func TestInterruptedPreferenceAcceptanceSurvivesRetry(t *testing.T) {
 	pc := preferenceWorld(t).pc
-	pc.git("remote", "remove", "origin")
 	head := pc.head()
 	pc.writeHome("prefs.json", `{"effortLevel":"high","flag":false}`)
 	records := filepath.Join(state.Open(pc.home).Dir(), "records")
@@ -210,6 +209,14 @@ mv "$records" "$records.saved" && echo blocked > "$records"
 	if err := os.Rename(records+".saved", records); err != nil {
 		t.Fatal(err)
 	}
+	pc.git("remote", "set-url", "origin", filepath.Join(pc.w.base, "nowhere.git"))
+	pc.writeHome("settings.json", `{"model":"other"}`)
+	got := pc.sync()
+	saved := pc.state()
+	if got.State != state.SyncOffline || saved.PendingPreferences != nil || saved.Apply.SettingsHead != pc.head() || pc.setting("model") != "opus" || pc.homeJSON("prefs.json")["flag"] != true {
+		t.Fatalf("offline retry did not recover the edit: %+v", got)
+	}
+	pc.git("remote", "set-url", "origin", pc.w.remote)
 	if got := pc.sync(); got.State != state.SyncOK || pc.homeJSON("prefs.json")["flag"] != true || len(got.Preferences) != 1 || got.Preferences[0].Action != state.PreferenceCaptured {
 		t.Fatalf("retry lost the edit: %+v", got)
 	}
