@@ -37,12 +37,11 @@ func TestMain(m *testing.M) {
 }
 
 // pushWorld is a repo in a bare remote and two clones, and the PATH a push runs with, which holds
-// git and this test binary as aqt-rig, and no other aqt-rig.
+// this test binary as aqt-rig ahead of every other.
 type pushWorld struct {
 	t        *testing.T
 	f        *fixture
 	pc, mac  string
-	gitOnly  string
 	path     string
 	lastPush string
 }
@@ -66,8 +65,7 @@ func newPushWorld(t *testing.T) *pushWorld {
 	if runtime.GOOS == "windows" || os.Link(exe, filepath.Join(bin, name)) != nil {
 		copyFile(t, exe, filepath.Join(bin, name))
 	}
-	w := &pushWorld{t: t, f: f, gitOnly: withoutAqtRig(os.Getenv("PATH"))}
-	w.path = bin + string(os.PathListSeparator) + w.gitOnly
+	w := &pushWorld{t: t, f: f, path: bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
@@ -412,7 +410,7 @@ func TestAPushGoesAheadWhenAqtRigIsNotOnPath(t *testing.T) {
 	w.apply(w.pc)
 	w.f.write(w.pc, "mods/a.ts", throwing)
 	w.commit(w.pc, "feat: a module that throws")
-	w.path = w.gitOnly
+	w.path = withoutAqtRig(os.Getenv("PATH"))
 	if !w.push(w.pc) || !strings.Contains(w.lastPush, "aqt-rig: not on PATH, so this push goes ahead without a check of rig.ts") {
 		t.Errorf("push without aqt-rig:\n%s", w.lastPush)
 	}
