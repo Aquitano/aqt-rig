@@ -440,24 +440,29 @@ func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
 	}
 }
 
-// A profile that links no skill names no source, so the links into the recorded source go and a
-// link named like its target in another folder of the repo stays.
-func TestAProfileWithoutSkillsRetiresOnlyLinksIntoTheRecordedSource(t *testing.T) {
+// Retiring follows the recorded source only: a folder no agent keeps loses aqt-rig's links into it,
+// and keeps a link shaped like them into the source the profile names now, which aqt-rig did not make.
+func TestARetiredFolderKeepsALinkIntoTheNewSource(t *testing.T) {
 	f := setup(t)
 	before := f.apply(t).Layout(f.repo)
-	own := filepath.Join(f.home, ".claude", "skills", "common")
-	if err := os.Symlink(filepath.Join(f.repo, "common"), own); err != nil {
+	other := filepath.Join(f.repo, "other", "skills")
+	mkdir(t, filepath.Join(other, "gamma"))
+	if err := os.WriteFile(filepath.Join(other, "gamma", "SKILL.md"), []byte("# gamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	own := f.link("claude", "gamma")
+	if err := os.Symlink(filepath.Join(other, "gamma"), own); err != nil {
 		t.Skipf("this machine cannot make links: %v", err)
 	}
-	none := skills.Plan{}
-	removed, errs := skills.Retire(&before, none, f.home, f.repo)
+	f.profiles = config.Skills{Source: "other/skills", Agents: []config.SkillAgent{{Dir: "~/.agents/skills", From: "other/skills", Requires: map[string]string{}}}}
+	removed, errs := skills.Retire(&before, f.plan(t), f.home, f.repo)
 	if len(errs) > 0 || len(removed) != 4 {
 		t.Errorf("Retire removed %v, %v", removed, errs)
 	}
-	if !linksTo(own, filepath.Join(f.repo, "common")) {
-		t.Error("a link into the repo outside the recorded source was removed")
+	if !linksTo(own, filepath.Join(other, "gamma")) {
+		t.Error("a retired folder lost a link into the new source")
 	}
-	if layout := none.Layout(f.repo); layout.Source != "" {
+	if layout := (skills.Plan{}).Layout(f.repo); layout.Source != "" {
 		t.Errorf("the layout of a profile without skills records the source %s", layout.Source)
 	}
 }
