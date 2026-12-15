@@ -163,6 +163,9 @@ type Outcome struct {
 	Found links.Found
 	// Moved is where a folder that was in the way went.
 	Moved string
+	// Copy is where the file as it was went, or would go, before the first write of aqt-rig into a
+	// file it did not create. Only the owner removes it; the records give back.
+	Copy string
 	// Restore is where a folder moved aside for the file is, once the file is given back.
 	// Restored says it moved back, and CopyGone that it was no longer there.
 	Restore  string
@@ -285,6 +288,9 @@ type decided struct {
 	marked  bool
 	movedTo string
 	hasLive bool
+	// copies says the write is the first of aqt-rig into a real file it did not create, so the file
+	// as it is gets a copy first.
+	copies bool
 	// raced says the link the file replaces changed before it was replaced, so nothing was.
 	raced     bool
 	decisions []engine.Decided[*doc.Value]
@@ -417,8 +423,11 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 	if links.InRepo(path, env.Repo) && (writes(d.decisions) || found.Kind == links.Replaceable || found.Kind == links.OtherLink) {
 		d.Err = fmt.Errorf("%s: %w", file.Target, links.ErrInRepo)
 	} else {
-		if write {
+		switch {
+		case write:
 			d.run(env, src, addresses, opts)
+		case d.copies:
+			d.Copy = copyPath(env, file)
 		}
 		d.moveBack(env, path, write)
 	}
@@ -503,10 +512,43 @@ func (d *decided) plan(src source, addresses []engine.Address[*doc.Value], opts 
 	}
 	d.Changes = writes(d.decisions) && (!src.hasLive || content == nil || string(content) != src.live)
 	d.Removes = writes(d.decisions) && src.hasLive && content == nil
+	d.copies = d.firstWrite(src, store)
 	if src.env.AfterRelease != nil && d.rendering.None && d.Changes {
 		d.after = content
 	}
 	return true
+}
+
+// firstWrite says the decided write is the first of aqt-rig into a real file it did not create
+// and that holds something: each record still holds what was there before as its base, once the
+// value a cut-off run wrote is read as its base.
+func (d *decided) firstWrite(src source, kind engine.Kind[*doc.Value]) bool {
+	if !d.Changes || d.Removes || src.found.Kind != links.RealFile || src.live == "" || src.created {
+		return false
+	}
+	return !slices.ContainsFunc(d.decisions, func(x engine.Decided[*doc.Value]) bool {
+		if x.Record == nil {
+			return false
+		}
+		base := x.Record.Base
+		if x.Record.Pending != nil && kind.Equal(x.Live, *x.Record.Pending) {
+			base = *x.Record.Pending
+		}
+		return !kind.Equal(x.Record.Before, base)
+	})
+}
+
+// copyPath is where the copy before a first write goes: the free .pre-aqt-rig path beside the
+// target. A dry run counts the copy a release moves back to the target first as free.
+func copyPath(env Env, file File) string {
+	target := config.ExpandHome(file.Target, env.Home)
+	movesBack := env.AfterRelease[target].Copy
+	backup := target + ".pre-aqt-rig"
+	path := backup
+	for n := 2; path != movesBack && links.Exists(path); n++ {
+		path = fmt.Sprintf("%s-%d", backup, n)
+	}
+	return path
 }
 
 // run applies the file: the engine decides it again and saves it in three steps, and a link the
@@ -526,7 +568,7 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 			return
 		}
 	}
-	t.secret = d.writesSecret()
+	t.secret, t.copies = d.writesSecret(), d.copies
 	if info, err := os.Stat(src.path); err == nil && info.IsDir() {
 		t.aside = links.FreeBackup(src.path + ".pre-aqt-rig")
 	}
@@ -541,7 +583,7 @@ func (d *decided) run(env Env, src source, addresses []engine.Address[*doc.Value
 	case result.Err != nil:
 		d.Err = result.Err
 	}
-	d.Written, d.Removed, d.Moved = t.written, t.removed, t.moved
+	d.Written, d.Removed, d.Moved, d.Copy = t.written, t.removed, t.moved, t.copy
 	if !errors.Is(result.Err, engine.ErrChanged) {
 		d.replaceLink(src, t)
 	}

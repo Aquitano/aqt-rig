@@ -77,6 +77,8 @@ const (
 	valueRead    = `{ name: m.user, email: env.GIT_EMAIL }`
 	noValueRead  = `{ name: m.user }`
 	workflowFile = ".github/workflows/aqt-rig.yml"
+	// upgradeHint is the upgrade key the example's rig.yaml leaves commented out.
+	upgradeHint = "# upgrade:\n#   every: weekly\n#   managers: [mise, brew-formulae]\n"
 	// exampleCopiedFrom is the release the example's lib/modules.json says its copy came from, which
 	// a release's new replaces with itself, as its add would write it.
 	exampleCopiedFrom = `"version": "dev"`
@@ -84,13 +86,13 @@ const (
 
 // adjust writes the options into the example the build folder holds.
 func (o newOptions) adjust(build string) error {
-	if !o.prePush {
-		if err := replaceIn(filepath.Join(build, "rig.yaml"), "pre-push: true", "pre-push: false"); err != nil {
-			return err
-		}
-	}
 	if err := replaceIn(filepath.Join(build, filepath.FromSlash(codingModule)), defaultCoding, o.agentsForField()); err != nil {
 		return err
+	}
+	if managers := o.upgrade.managers(); len(managers) > 0 {
+		if err := replaceIn(filepath.Join(build, "rig.yaml"), upgradeHint, upgradeKey(managers)); err != nil {
+			return err
+		}
 	}
 	if !o.values {
 		if err := withoutValues(build); err != nil {
@@ -129,6 +131,14 @@ func withoutValues(build string) error {
 		replaceIn(module, valuesImport, noneImport),
 		replaceIn(module, valueRead, noValueRead),
 	)
+}
+
+func upgradeKey(managers []config.Manager) string {
+	names := make([]string, len(managers))
+	for i, m := range managers {
+		names[i] = string(m)
+	}
+	return fmt.Sprintf("upgrade:\n  every: %s\n  managers: [%s]\n", config.Weekly, strings.Join(names, ", "))
 }
 
 func (o newOptions) agentsForField() string {

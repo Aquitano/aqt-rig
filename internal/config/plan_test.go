@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,7 +63,7 @@ func TestAProblemOfACallIsOnTheLineThatMadeIt(t *testing.T) {
 	}
 }
 
-// What an earlier rig.yaml held besides its settings belongs in rig.ts, and each key says so.
+// What an earlier rig.yaml held besides its settings belongs in rig.ts or is gone, and each key says so.
 func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 	root := tsRepo(t)
 	for text, problem := range map[string]string{
@@ -71,8 +72,12 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		"default: {linux: lin}\n":          "default: belongs in rig.ts now: write it in rig({ default })",
 		"modules: {shell: {dir: files}}\n": "modules: belongs in rig.ts now: call each module from a profile in rig({ profiles })",
 		"skills: {source: shared}\n":       "skills: belongs in rig.ts now: pass skills: { from } to agents(), or call m.skills(dir, from, options)",
-		"x-a: &a {quiet: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
-		"sync: {quiet: 5m}\nsync: {}\n":    "sync is written twice",
+		"hooks: {pre-push: true}\n":        "hooks: is not read any more, since aqt-rig always installs its pre-push hook; remove this key",
+		"sync: {quiet: 5m}\n":              "sync: quiet: is not read any more, since sync commits a skill or a marked file once it has not changed for 10 minutes; remove this key",
+		"sync: {commit: [skills]}\n":       "sync: commit: is not read any more, since sync commits the skills in each skills: { from } of rig.ts and the files a link marks with sync: true; remove this key",
+		"sync: {manifest: copied.json}\n":  "sync: manifest: is not read any more, since the manifest of copied skills is always common/agents/upstream-skills.json; move it there and remove this key",
+		"x-a: &a {every: 5m}\nsync: *a\n":  "an anchor or alias, which rig.yaml does not take",
+		"sync: {every: 5m}\nsync: {}\n":    "sync is written twice",
 		"sync: {}\n---\nprofiles: {}\n":    "a second YAML document, which rig.yaml does not take",
 	} {
 		write(t, root, "rig.yaml", text)
@@ -82,6 +87,13 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 		if _, err := config.ParseRig([]byte(text)); err == nil || !strings.Contains(err.Error(), problem) {
 			t.Errorf("%q: ParseRig = %v, want %s", text, err, problem)
 		}
+	}
+}
+
+// A misspelt key is never told to be a retired one, which no rig.yaml may hold.
+func TestAMisspeltKeyOfRigYAMLSuggestsNoRetiredKey(t *testing.T) {
+	if _, err := config.ParseRig([]byte("sync: {quite: 5m}\n")); err == nil || err.Error() != "rig.yaml:1: sync: unknown key quite" {
+		t.Errorf("ParseRig = %v", err)
 	}
 }
 
@@ -175,19 +187,6 @@ func TestAgentsWithTheSameOrNestedFoldersAreAProblem(t *testing.T) {
 	}
 }
 
-func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
-	root := repo(t)
-	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
-	write(t, root, "rig.yaml", "sync: {commit: [shared]}\n")
-	withSkills(t, root, rigtest.Skills{From: "shared/skills/", Agents: map[string]rigtest.Agent{"claude": {}}})
-	_, list := config.Check(root)
-	if !slices.ContainsFunc(list, func(e *config.Error) bool {
-		return strings.HasSuffix(e.Error(), "rig.ts:10: skills: from: shared/skills is not one of the sync.commit folders (shared), where sync looks for skills")
-	}) {
-		t.Errorf("problems: %v", []*config.Error(list))
-	}
-}
-
 // One misspelt name in the exclude of agents() is one problem, though every agent's call holds it.
 // A sync that commits a deleted skill makes a name in exclude stale on every machine, so only the
 // check reports it, and loading the profile, as apply does, goes on. One misspelt name of agents()
@@ -223,7 +222,8 @@ export default rig({ profiles: { lin: profile("linux", (m) => {
 // name another.
 func TestTheSkillsCallsOfAProfileTakeOneSource(t *testing.T) {
 	root := repo(t)
-	write(t, root, "rig.yaml", "sync: {commit: [common/agents/skills, mac/skills]}\n")
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	write(t, root, "mac/skills/xcode/SKILL.md", "# xcode\n")
 	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
 export default rig({ profiles: {
   lin: profile("linux", (m) => {
@@ -265,6 +265,7 @@ func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "rig.yaml", "")
 	write(t, root, "base/agents/skills/review/SKILL.md", "# review\n")
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
 	rigtest.Write(t, root, rigtest.Config{
 		Profiles: map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"lin"}}, "mac": {OS: config.Mac, Use: []string{"mac"}}},
 		Modules: []rigtest.Module{
@@ -288,14 +289,40 @@ func TestAnAgentFolderALinkOrAqtRigsOwnFoldersHoldIsAProblem(t *testing.T) {
 	}
 }
 
-func TestASourceOutsideTheSyncCommitFoldersStopsTheSkills(t *testing.T) {
+// No path of the repo is written under the repo root as a folder of skills, so sync would find no
+// skill there.
+func TestASourceOutsideTheRepoOrAtItsRootStopsTheSkills(t *testing.T) {
 	root := repo(t)
-	write(t, root, "shared/skills/review/SKILL.md", "# review\n")
-	for from, problem := range map[string]string{"shared/skills": "from: shared/skills is not one of the sync.commit folders", "../skills": "from: ../skills is outside the repo"} {
+	for from, problem := range map[string]string{"../skills": "from: ../skills is outside the repo", "./": "from: . must be a folder inside the repo, not the repo root"} {
 		withSkills(t, root, rigtest.Skills{From: from, Agents: map[string]rigtest.Agent{"claude": {}}})
 		if _, err := config.LoadSkills(root, "lin"); err == nil || !strings.Contains(err.Error(), problem) {
 			t.Errorf("%s: LoadSkills = %v", from, err)
 		}
+	}
+}
+
+// A source that is no folder fails apply, so the check reports it, and sync stops on one that is a
+// file as on a config that is not valid. A new folder skill install --local fills in is no problem
+// for loading.
+func TestASourceThatIsNoFolderIsAProblem(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	for _, c := range []struct{ from, problem string }{
+		{"common/agents/skils", "skills: from: common/agents/skils does not exist; did you mean common/agents/skills?"},
+		{"common/agents/new", "skills: from: common/agents/new does not exist; to keep a folder without skills, add common/agents/new/.gitkeep"},
+		{"common/agents/skills/review/SKILL.md", "skills: from: common/agents/skills/review/SKILL.md is a file, not a folder of skills"},
+	} {
+		withSkills(t, root, rigtest.Skills{From: c.from, Agents: map[string]rigtest.Agent{"claude": {}}})
+		if _, err := config.LoadSkills(root, "lin"); err != nil {
+			t.Errorf("%s: LoadSkills = %v", c.from, err)
+		}
+		if got := problemsOf(root); !slices.ContainsFunc(got, func(p string) bool { return strings.HasSuffix(p, c.problem) }) {
+			t.Errorf("%s: problems:\n%s\nwant one that ends with %s", c.from, strings.Join(got, "\n"), c.problem)
+		}
+	}
+	var problem *config.Error
+	if _, err := config.NewScope(root); !errors.As(err, &problem) {
+		t.Errorf("NewScope with a file as the source = %v, want a problem of the config", err)
 	}
 }
 

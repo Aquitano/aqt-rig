@@ -82,10 +82,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
-// rigYAML is the world's rig.yaml with more sync settings.
-func rigYAML(sync string) string {
-	return "sync:\n  branch: main\n" + sync
-}
+// rigYAML is the world's rig.yaml.
+const rigYAML = "sync:\n  branch: main\n"
 
 // worldConfig is the world's rig.ts: one profile, main, for this OS, whose module writes
 // ~/settings.json and ~/gitconfig, and the files of more.
@@ -142,7 +140,7 @@ func setup(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	pc := w.pc
-	pc.write("rig.yaml", rigYAML("  quiet: 10m\n"))
+	pc.write("rig.yaml", rigYAML)
 	rigtest.Write(t, pc.repo, worldConfig(t, settings, gitconfig))
 	w.build = func(m *machine) {
 		built, err := rigts.Runtime{Home: m.home}.Build(context.Background(), m.repo)

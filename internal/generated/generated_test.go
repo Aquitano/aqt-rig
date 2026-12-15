@@ -876,3 +876,70 @@ func TestACreatedFileWithAByteOrderMarkGoesWithItsLastKey(t *testing.T) {
 		})
 	}
 }
+
+// A run cut off after the first write into an owner's file leaves the value it wrote pending. The
+// next write reads that value as aqt-rig's own, so it makes no second copy.
+func TestARunCutOffAfterTheFirstWriteMakesNoSecondCopy(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	m.edit("~/.claude/settings.json", `{"app": 1}`)
+	cutApply(t, m.env(), m.files()[:1], engine.Written)
+	m.template("settings.json.template", `{"model": "sonnet"}`)
+	got := generated.Apply(m.env(), m.files()[:1])[0]
+	copied, err := os.ReadFile(home + ".pre-aqt-rig")
+	if got.Err != nil || got.Copy != "" || links.Exists(home+".pre-aqt-rig-2") || err != nil || string(copied) != `{"app": 1}` {
+		t.Errorf("error %v, copy %q, first copy %q (%v)", got.Err, got.Copy, copied, err)
+	}
+}
+
+// A first write that fails removes the copy it made, also the read-only copy of a read-only file.
+func TestAFailedFirstWriteRemovesItsCopy(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	m.edit("~/.claude/settings.json", `{"app": 1}`)
+	if err := os.Chmod(home, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(home, 0o600) })
+	generated.FailWrites(t, errors.New("disk full"))
+	got := generated.Apply(m.env(), m.files()[:1])[0]
+	if got.Err == nil || got.Copy != "" || links.Exists(home+".pre-aqt-rig") {
+		t.Errorf("error %v, copy %q, a copy left: %v", got.Err, got.Copy, links.Exists(home+".pre-aqt-rig"))
+	}
+}
+
+// A real file that becomes a link before the first write is not the file the run decided: nothing
+// is copied or written in this run.
+func TestAFileThatBecomesALinkBeforeTheFirstWriteGetsNoCopy(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	m.edit("~/.claude/settings.json", `{"app": 1}`)
+	inRepo := filepath.Join(m.repo, "settings.json")
+	writeLive(t, inRepo, `{"app": 1}`)
+	generated.BeforeWrite(t, func() {
+		if _, isLink := links.Target(home); !isLink {
+			if err := os.Remove(home); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, inRepo, home)
+		}
+	})
+	got := generated.Apply(m.env(), m.files()[:1])[0]
+	if _, isLink := links.Target(home); !isLink || got.Written || got.Copy != "" || links.Exists(home+".pre-aqt-rig") {
+		t.Errorf("still a link %v, written %v, copy %q, a copy made: %v", isLink, got.Written, got.Copy, links.Exists(home+".pre-aqt-rig"))
+	}
+}
+
+// A dry run of a file that takes the place of a link names the copy where the real run makes it:
+// the real file the link replaced moves back first, so its .pre-aqt-rig path is free then.
+func TestADryRunNamesTheCopyAfterTheFileALinkReplacedMovesBack(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	mkdir(t, filepath.Dir(home))
+	writeLive(t, home+".pre-aqt-rig", `{"app": 1}`)
+	env := m.env()
+	env.AfterRelease = map[string]generated.Restoration{home: {Copy: home + ".pre-aqt-rig"}}
+	if got := generated.Plan(env, m.files()[:1])[0]; got.Copy != home+".pre-aqt-rig" {
+		t.Errorf("the dry run names the copy %q, want %q", got.Copy, home+".pre-aqt-rig")
+	}
+}

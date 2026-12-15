@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
 // MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is no part
@@ -113,9 +115,10 @@ func checkAssignments(repo string, assignments []assignment, profiles Profiles, 
 }
 
 // ChooseProfile picks, first match wins: the profile machines.yaml assigns the machine's id, the
-// one machine.yaml remembers, and rig.yaml's default for os. Only a machines.yaml that does not parse and the entry for the id can
-// stop it, since a bad entry for another machine is not this machine's. An assigned profile the
-// repo does not declare is an error that wraps ErrUnknownProfile, never a reason to fall back.
+// one machine.yaml remembers, and rig.yaml's default for os. Only a machines.yaml that does not
+// parse, the entry for the id and the remembered profile can stop it, since a bad entry for another
+// machine is not this machine's. An assigned or remembered profile the repo does not declare is an
+// error that wraps ErrUnknownProfile, never a reason to fall back.
 func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 	if id := machine.ID; id != "" {
 		var list Errors
@@ -138,8 +141,19 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 			return Choice{assignments[i].profile, ProfileAssigned}, nil
 		}
 	}
-	if machine.Profile != "" {
-		return Choice{machine.Profile, ProfileRemembered}, nil
+	if name := machine.Profile; name != "" {
+		// A folder without rig.yaml, or whose profiles do not load, is left to Load.
+		profiles, _ := LoadProfiles(repo)
+		_, declared := profiles.Named[name]
+		switch {
+		case declared || !profiles.built:
+			return Choice{name, ProfileRemembered}, nil
+		case len(profiles.Named) == 0:
+			return Choice{}, profiles.noDefault(os)
+		}
+		return Choice{}, &Error{Path: EntryFile, Cause: ErrUnknownProfile, Message: fmt.Sprintf(
+			"no profile is called %s, the profile machine.yaml remembers for this machine; run aqt-rig init --repo %s --profile <name> to give this machine one of these:\n%s",
+			name, command.PathArg(repo), profiles.Describe())}
 	}
 	profiles, err := LoadProfiles(repo)
 	if err != nil {

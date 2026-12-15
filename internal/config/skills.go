@@ -92,9 +92,9 @@ func LoadSkills(repo, profile string) (Skills, error) {
 }
 
 // readSkills reads the m.skills calls of a profile from its node in the plan, and reports what
-// stops its skills from being linked: a call without a source or with one sync does not commit,
-// two calls with different sources, and folders that overlap.
-func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Errors) {
+// stops its skills from being linked: a call without a source, one whose source is the repo root
+// or outside the repo, two calls with different sources, and folders that overlap.
+func readSkills(files tree, node *yaml.Node) ([]SkillAgent, Errors) {
 	var list Errors
 	if node == nil || node.Kind != yaml.SequenceNode {
 		return nil, nil
@@ -121,7 +121,7 @@ func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Err
 			cp.add(call, "names no folder of the repo to take the skills from")
 		} else {
 			agent.From = path.Clean(from)
-			if problem := sourceProblem(files.repo, agent.From, commit); problem != "" {
+			if problem := sourceProblem(files.repo, agent.From); problem != "" {
 				file.in("skills").in("from").add(fields["from"], "%s %s", agent.From, problem)
 			}
 		}
@@ -140,14 +140,14 @@ func readSkills(files tree, node *yaml.Node, commit []string) ([]SkillAgent, Err
 	return agents, list
 }
 
-// sourceProblem says why the skills cannot come from the folder from of the repo: it is outside the
-// repo, or it is none of the sync.commit folders, where sync looks for skills.
-func sourceProblem(repo, from string, commit []string) string {
+// sourceProblem says why the skills cannot come from the folder from of the repo: it is the repo
+// root, whose skill folders no path of the repo is written under, or it is outside the repo.
+func sourceProblem(repo, from string) string {
 	switch {
+	case from == ".":
+		return "must be a folder inside the repo, not the repo root"
 	case !filepath.IsLocal(filepath.FromSlash(from)) || !inRepo(repo, from):
 		return "is outside the repo"
-	case !slices.ContainsFunc(commit, func(c string) bool { return commitFolder(c) == from }):
-		return fmt.Sprintf("is not one of the sync.commit folders (%s), where sync looks for skills", strings.Join(commit, ", "))
 	}
 	return ""
 }
@@ -198,7 +198,7 @@ func SkillNames(dir string) []string {
 
 // checkSkills reports what only the whole config shows: a skills folder of a profile that the
 // profile also links, that lies in a folder it links, or that touches aqt-rig's own folders, as the
-// profile's OS compares targets.
+// profile's OS compares targets; and a source that is no folder of the repo, on which apply fails.
 func checkSkills(files tree, profiles Profiles, plans map[string]Plan, list *Errors) {
 	for _, name := range slices.Sorted(maps.Keys(plans)) {
 		for _, agent := range profiles.Named[name].Skills {
@@ -207,6 +207,31 @@ func checkSkills(files tree, profiles Profiles, plans map[string]Plan, list *Err
 			}
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
+		for _, agent := range profiles.Named[name].Skills {
+			if problem := sourceFolderProblem(files, agent.From); problem != "" {
+				at(files.repo, list, agent.At, "skills: from: %s", problem)
+			}
+		}
+	}
+}
+
+// sourceFolderProblem says why from, a source inside the repo, is no folder of skills: it is a file,
+// or it does not exist, as a misspelt one or an empty folder git does not keep.
+func sourceFolderProblem(files tree, from string) string {
+	if from == "" || sourceProblem(files.repo, from) != "" {
+		return ""
+	}
+	switch source := filepath.Join(files.repo, filepath.FromSlash(from)); {
+	case files.isFile(source):
+		return from + " is a file, not a folder of skills"
+	case !files.isDir(source):
+		if hint := Suggest(from, files.siblings(files.repo, from)); hint != "" {
+			return from + " does not exist" + hint
+		}
+		return from + " does not exist; to keep a folder without skills, add " + from + "/.gitkeep"
+	}
+	return ""
 }
 
 // checkSkillNames reports a key of requires, and a name of only or exclude that is no pattern,
@@ -217,7 +242,7 @@ func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 	known := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
 		for _, agent := range profiles.Named[name].Skills {
-			if agent.From == "" || sourceProblem(files.repo, agent.From, profiles.commit) != "" {
+			if agent.From == "" || sourceProblem(files.repo, agent.From) != "" || !files.isDir(filepath.Join(files.repo, filepath.FromSlash(agent.From))) {
 				continue
 			}
 			skills, ok := known[agent.From]

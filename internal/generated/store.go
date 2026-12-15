@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -36,6 +37,9 @@ type target struct {
 	moved   string
 	written bool
 	removed bool
+	// copies says the write first copies the file as it is beside it, and copy is where it went.
+	copies bool
+	copy   string
 }
 
 // movedTo is where the records say a folder in the way went: where it went, or, before the write
@@ -64,7 +68,8 @@ func (t *target) put(content []byte) error {
 	if err := links.Reach(t.path, t.env.Home, t.env.Repo); err != nil {
 		return fmt.Errorf("%s: %w", t.path, err)
 	}
-	if found := links.Inspect(t.path, t.env.Repo, t.env.Recorded); inTheWay(found) {
+	found := links.Inspect(t.path, t.env.Repo, t.env.Recorded)
+	if inTheWay(found) {
 		if !approved(t.env, t.path, found) {
 			return &inTheWayError{found}
 		}
@@ -76,11 +81,71 @@ func (t *target) put(content []byte) error {
 			}
 		}
 	}
+	if t.copies {
+		if found.Kind != links.RealFile {
+			return engine.ErrChanged
+		}
+		copied, err := keepCopy(t.path)
+		if err != nil {
+			return fmt.Errorf("copy %s before the first write: %w", t.path, err)
+		}
+		t.copy = copied
+	}
 	if err := writeFile(t.path, content); err != nil {
+		if t.copy != "" {
+			err = errors.Join(err, os.Remove(t.copy))
+			t.copy = ""
+		}
 		return err
 	}
 	t.written = true
 	return nil
+}
+
+// keepCopy copies the real file at path as it is, with its mode, to the free .pre-aqt-rig path
+// beside it, never over anything there, and returns that path. A file that is no longer the one
+// it looked at is engine.ErrChanged.
+func keepCopy(path string) (string, error) {
+	seen, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	// Opening a FIFO or a dangling link would block or fail before the check below could say it changed.
+	if !seen.Mode().IsRegular() {
+		return "", engine.ErrChanged
+	}
+	original, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = original.Close() }()
+	info, err := original.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(seen, info) {
+		return "", engine.ErrChanged
+	}
+	data, err := io.ReadAll(original)
+	if err != nil {
+		return "", err
+	}
+	copied := links.FreeBackup(path + ".pre-aqt-rig")
+	file, err := os.OpenFile(copied, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Chmod(info.Mode().Perm())
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return "", errors.Join(err, os.Remove(copied))
+	}
+	return copied, nil
 }
 
 // clear takes a folder, or a link to one, out of the way. A folder moves to exactly the path the

@@ -209,6 +209,17 @@ func TestTheRepoComesFromTheEnvironmentAndTheProfileFromMachineYAML(t *testing.T
 	}
 }
 
+// A real apply runs rig.ts once, so what rig.ts prints shows once.
+func TestApplyRunsRigTSOnce(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.writeIn(f.repo, "rig.ts", "console.error(\"rig.ts ran\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
+	f.expect(0, "--repo", f.repo, "apply")
+	if n := strings.Count(f.err.String(), "rig.ts ran"); n != 1 {
+		t.Errorf("rig.ts printed %d times:\n%s", n, f.err.String())
+	}
+}
+
 // needVarlock skips a test without a varlock that runs outside this repo, whose mise.toml pins
 // one, except in CI, where it must be there. It runs varlock with the settings aqt-rig gives it.
 func needVarlock(t *testing.T) {
@@ -366,11 +377,11 @@ func TestAVarlockWithoutJSONSaysWhyOnlyWhenItNeverRan(t *testing.T) {
 		},
 		{
 			"no output", "", "Invalid item NPM_AUTH_TOKEN: " + secret + "\n",
-			"varlock could not load .env.schema (exit status 1); run varlock load in the repo with RIG_PROFILE=main to see why",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
 		},
 		{
 			"broken JSON", `{"config": {"NPM_AUTH_TOKEN": "` + secret, "\n  └ " + secret + "\n",
-			"varlock could not load .env.schema (exit status 1); run varlock load in the repo with RIG_PROFILE=main to see why",
+			"varlock could not load .env.schema (exit status 1); run varlock load in the repo to see why",
 		},
 	}
 	for _, test := range tests {
@@ -399,23 +410,19 @@ func TestAVarlockRootErrorNamesOnlyTheFileItIsAbout(t *testing.T) {
 	}{
 		{
 			"a .env.local that does not parse", `.env.local: Parse error: Expected \"#\" but \"` + secret + `\" found.`, ".env.local",
-			"varlock could not read .env.local; run varlock load in the repo with RIG_PROFILE=main to see why",
-		},
-		{
-			"a profile's file that does not parse", `.env.main: Parse error: Expected \"#\" but \"` + secret + `\" found.`, ".env.main",
-			"varlock could not read .env.main; run varlock load in the repo with RIG_PROFILE=main to see why",
+			"varlock could not read .env.local; run varlock load in the repo to see why",
 		},
 		{
 			"a loader that fails", `Loader failed: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo with RIG_PROFILE=main to see why",
+			"varlock could not load .env.schema; run varlock load in the repo to see why",
 		},
 		{
 			"a Windows path", `C:\\repo\\.env.local: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo with RIG_PROFILE=main to see why",
+			"varlock could not load .env.schema; run varlock load in the repo to see why",
 		},
 		{
 			"a label that is another repo file", `rig.yaml: ` + secret, ".env.schema",
-			"varlock could not load .env.schema; run varlock load in the repo with RIG_PROFILE=main to see why",
+			"varlock could not load .env.schema; run varlock load in the repo to see why",
 		},
 	}
 	for _, test := range tests {

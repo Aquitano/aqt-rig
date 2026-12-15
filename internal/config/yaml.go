@@ -247,11 +247,3 @@ func (p problems) items(node *yaml.Node) []item {
 	}
 	return items
 }
-
-func (p problems) texts(node *yaml.Node) []string {
-	var texts []string
-	for _, item := range p.items(node) {
-		texts = append(texts, item.text)
-	}
-	return texts
-}

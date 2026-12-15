@@ -188,19 +188,11 @@ func TestASourceThatLeadsOutOfTheRepoThroughAFolderLinkIsOutside(t *testing.T) {
 	}
 }
 
-func TestAManifestProblemNamesTheFileAsTheRepoResolvesIt(t *testing.T) {
+func TestAManifestProblemNamesTheFileByItsPathInTheRepo(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "nested/manifest.json", "{")
-	write(t, filepath.Dir(root), "manifest.json", "{")
-	for written, want := range map[string]string{
-		"./nested/manifest.json": "nested/manifest.json: ",
-		"../manifest.json":       "../manifest.json: ",
-	} {
-		rig := config.DefaultRig()
-		rig.Sync.Manifest = written
-		if _, err := config.CopiedSkills(root, rig); err == nil || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: %v, want it to start with %s", written, err, want)
-		}
+	write(t, root, config.ManifestFile, "{")
+	if _, err := config.CopiedSkills(root); err == nil || !strings.HasPrefix(err.Error(), config.ManifestFile+": ") {
+		t.Errorf("CopiedSkills = %v, want it to start with %s", err, config.ManifestFile)
 	}
 }
 
@@ -259,6 +251,10 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 			plan["profiles"] = map[string]any{}
 			plan["default"] = map[string]any{}
 		}, profile: "", os: config.Linux, message: "declares no profile; add one under profiles in rig.ts"},
+		{name: "no profile at all for a named one", file: "rig.ts", change: func(plan map[string]any) {
+			plan["profiles"] = map[string]any{}
+			plan["default"] = map[string]any{}
+		}, profile: "dev", os: config.Linux, message: "declares no profile; add one under profiles in rig.ts"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -290,17 +286,25 @@ func TestChooseProfile(t *testing.T) {
 		}
 	}
 	choose(config.Machine{}, config.Choice{Profile: "lin", Source: config.ProfileDefault})
-	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "dev"}, config.Choice{Profile: "dev", Source: config.ProfileRemembered})
 	write(t, root, "machines.yaml", "m-1: dev\nm-2: lin\n")
 	choose(config.Machine{Profile: "work", ID: "m-2"}, config.Choice{Profile: "lin", Source: config.ProfileAssigned})
-	choose(config.Machine{Profile: "work", ID: "m-3"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
-	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "dev", ID: "m-3"}, config.Choice{Profile: "dev", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "dev"}, config.Choice{Profile: "dev", Source: config.ProfileRemembered})
 
 	write(t, root, "machines.yaml", "m-1: dve\n")
 	_, err := config.ChooseProfile(config.Machine{Profile: "dev", ID: "m-1"}, root, config.Linux)
 	want := "machines.yaml:1: m-1: no profile is called dve; did you mean dev?"
 	if !errors.Is(err, config.ErrUnknownProfile) || err.Error() != want {
 		t.Errorf("an unknown assigned profile: %v; want %s", err, want)
+	}
+	_, err = config.ChooseProfile(config.Machine{Profile: "work"}, root, config.Linux)
+	if !errors.Is(err, config.ErrUnknownProfile) || !strings.Contains(err.Error(), "no profile is called work, the profile machine.yaml remembers") {
+		t.Errorf("a remembered profile the repo does not declare: %v", err)
+	}
+	rebuild(t, root, func(plan map[string]any) { plan["profiles"], plan["default"] = map[string]any{}, map[string]any{} })
+	if _, err := config.ChooseProfile(config.Machine{Profile: "dev"}, root, config.Linux); err == nil || err.Error() != "rig.ts: declares no profile; add one under profiles in rig.ts" {
+		t.Errorf("a remembered profile in a repo that declares none: %v", err)
 	}
 }
 
@@ -362,14 +366,13 @@ func TestLoadRig(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rig, config.DefaultRig()) {
 		t.Fatalf("missing file: %+v, %v", rig, err)
 	}
-	write(t, root, "rig.yaml", "sync:\n  quiet: 5m\n  commit: [skills]\nupgrade:\n  every: daily\n  managers: [mise]\n")
+	write(t, root, "rig.yaml", "sync:\n  every: 5m\nupgrade:\n  every: daily\n  managers: [mise]\n")
 	rig, err = config.LoadRig(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := config.DefaultRig()
-	want.Sync.Quiet = 5 * time.Minute
-	want.Sync.Commit = []string{"skills"}
+	want.Sync.Every = 5 * time.Minute
 	want.Upgrade.Managers = []config.Manager{config.Mise}
 	want.Upgrade.Every = config.Daily
 	if !reflect.DeepEqual(rig, want) {
@@ -406,13 +409,14 @@ func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 }
 
 // The example in the README must build and load on every OS, and its rig.yaml must spell out the
-// defaults.
+// defaults. Its win profile passes its own timeout to the module the profiles share.
 func TestTheExampleConfigRepoLoads(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
 		t.Fatal(err)
 	}
 	build(t, repo)
+	timeouts := map[string]string{"lin": `"120000"`, "mac": `"120000"`, "win": `"600000"`}
 	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
 		choice, err := config.ChooseProfile(config.Machine{}, repo, system)
 		if err != nil {
@@ -423,13 +427,17 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 		if err != nil || len(plan.Of(config.LinkCall)) == 0 || len(plan.Of(config.FileCall)) == 0 || len(plan.Of(config.StepCall)) == 0 {
 			t.Errorf("%s: %+v, %v", profile, plan, err)
 		}
+		timeout := `"BASH_DEFAULT_TIMEOUT_MS": ` + timeouts[profile]
+		if !slices.ContainsFunc(plan.Of(config.FileCall), func(c config.Call) bool { return strings.Contains(c.Doc.String(), timeout) }) {
+			t.Errorf("%s: no file sets %s", profile, timeout)
+		}
 	}
 	rig, err := config.LoadRig(repo)
 	defaults := config.DefaultRig()
-	if err != nil || !rig.Hooks.PrePush || !reflect.DeepEqual(rig.Sync, defaults.Sync) || !reflect.DeepEqual(rig.Upgrade, defaults.Upgrade) {
+	if err != nil || !reflect.DeepEqual(rig.Sync, defaults.Sync) || !reflect.DeepEqual(rig.Upgrade, defaults.Upgrade) {
 		t.Errorf("rig.yaml: %+v, %v", rig, err)
 	}
-	copied, err := config.CopiedSkills(repo, rig)
+	copied, err := config.CopiedSkills(repo)
 	if err != nil || !copied["pdf-tools"] || len(copied) != 1 {
 		t.Errorf("manifest: %v, %v", copied, err)
 	}

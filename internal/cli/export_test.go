@@ -43,6 +43,17 @@ func AnswerNewSkillWith(choice string, asked *bool) (restore func()) {
 	return func() { askForm = old }
 }
 
+// AnswerNewUpgradeWith makes `new` at a terminal set its upgrade option to choice ("none",
+// "mise", "brew-formulae" or "all") until restore is called.
+func AnswerNewUpgradeWith(choice string) (restore func()) {
+	old := askForm
+	askForm = func(_ context.Context, _ *System, o *newOptions, _ func(string) bool) error {
+		o.upgrade = upgradeChoice(choice)
+		return nil
+	}
+	return func() { askForm = old }
+}
+
 // Rename is how new moves what it built into place.
 var Rename = rename
 

@@ -322,6 +322,12 @@ func replay(t *testing.T, ops []op) (failure string) {
 	}
 	if z.start != nil && !z.impolite {
 		now := z.snapshot(false)
+		for path := range now {
+			// The spec: the copy of a file aqt-rig first wrote into stays until the owner removes it.
+			if _, was := z.start[path]; !was && z.setAside(path) {
+				delete(now, path)
+			}
+		}
 		for path, was := range z.start {
 			// The spec: a yes removes a link in the way "without touching what it points to", or
 			// makes it a real file with that content, and nothing gives the link itself back.
@@ -674,8 +680,8 @@ func (z *fz) presentDeclared() []string {
 }
 
 // snapshot is every file and link of the home folder outside the state folder. With unnamed, it
-// leaves out what the profile ever named: its targets and what was moved aside from them, and
-// the keys it ever set in a JSON or TOML file.
+// leaves out what the profile ever named: its targets and what was moved aside or copied from
+// them, and the keys it ever set in a JSON or TOML file.
 func (z *fz) snapshot(unnamed bool) map[string]string {
 	shot := map[string]string{}
 	stateDir := state.Open(z.home).Dir()
@@ -688,9 +694,12 @@ func (z *fz) snapshot(unnamed bool) map[string]string {
 		}
 		rel, _ := filepath.Rel(z.home, p)
 		target := "~/" + filepath.ToSlash(rel)
+		if unnamed && z.setAside(target) {
+			return nil
+		}
 		if unnamed {
 			for named := range z.everTargets {
-				if (target == named || strings.HasPrefix(target, named+".pre-aqt-rig") || strings.HasPrefix(target, named+"/")) && !keyed(named) {
+				if (target == named || strings.HasPrefix(target, named+"/")) && !keyed(named) {
 					return nil
 				}
 			}
@@ -717,6 +726,17 @@ func (z *fz) snapshot(unnamed bool) map[string]string {
 		return nil
 	})
 	return shot
+}
+
+// setAside says whether a path is where something at a target the profile ever named was moved
+// aside or copied to.
+func (z *fz) setAside(path string) bool {
+	for named := range z.everTargets {
+		if strings.HasPrefix(path, named+".pre-aqt-rig") {
+			return true
+		}
+	}
+	return false
 }
 
 // keyed says whether a target is written key by key.

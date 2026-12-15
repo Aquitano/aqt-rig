@@ -116,6 +116,28 @@ func TestAnOptionalValueLeftUnsetIsNotAskedFor(t *testing.T) {
 	}
 }
 
+// A schema from before 0.8.0 still says @currentEnv=$RIG_PROFILE, which would make Varlock require
+// RIG_PROFILE, and an answer saved to .env.local would have it layer .env.<profile> again on this
+// machine alone. So no value is read: a file that reads one waits, and nothing is asked.
+func TestASchemaThatStillLayersProfileFilesHoldsValuesBack(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.write(secrets.Schema, "# @currentEnv=$RIG_PROFILE\n# ---\n# @sensitive=false\nRIG_PROFILE=\n# @sensitive=false\nGIT_EMAIL=\n")
+	m.write(".env.main", "GIT_EMAIL=main@example.test\n")
+	m.write(values.Local, "")
+	m.setFile(gitconfigOf("[user]\n  email = ", rigtest.Env("GIT_EMAIL"), "\n"))
+	env := m.env("main")
+	asked := &transcript{answers: []string{"main"}}
+	env.Prompter = asked
+	report, err := apply.Run(context.Background(), env, apply.Options{})
+	if err != nil || !slices.Equal(report.Waiting, []string{"~/.gitconfig"}) || len(asked.asked) > 0 || !m.printed(".env.schema:1 still says @currentEnv=$RIG_PROFILE") {
+		t.Errorf("%v, waiting %v, asked %q\n%s", err, report.Waiting, asked.asked, strings.Join(m.lines, "\n"))
+	}
+	if m.read(".gitconfig") != "" {
+		t.Errorf("gitconfig %q", m.read(".gitconfig"))
+	}
+}
+
 func TestWithoutVarlockFilesWaitAndTheRestApplies(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

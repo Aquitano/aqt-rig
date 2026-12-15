@@ -40,7 +40,7 @@ func (v Value) Missing() bool { return v.Problem == required }
 // Invalid says whether Varlock has an error for the value other than that it is missing.
 func (v Value) Invalid() bool { return v.Problem != "" && !v.Missing() }
 
-// Values are what Varlock made of .env.schema, .env.local and the profile's files on this machine.
+// Values are what Varlock made of .env.schema and .env.local on this machine.
 type Values struct {
 	// Items are the declared names, and the names .env.local adds.
 	Items map[string]Value
@@ -52,37 +52,27 @@ type Values struct {
 
 // UnreadFileError is a repo file Varlock could not read, such as a .env.local that does not parse.
 // Only the file is named, since Varlock's message can quote characters of a value.
-type UnreadFileError struct{ File, Profile string }
+type UnreadFileError struct{ File string }
 
 func (e UnreadFileError) Error() string {
-	return "varlock could not read " + e.File + seeWhy(e.Profile)
+	return "varlock could not read " + e.File + seeWhy
 }
 
-// seeWhy is the advice to run Varlock by hand as aqt-rig runs it, for the profile.
-func seeWhy(profile string) string {
-	if profile == "" {
-		return "; run varlock load in the repo to see why"
-	}
-	return "; run varlock load in the repo with " + ProfileVariable + "=" + profile + " to see why"
-}
+// seeWhy is the advice to run Varlock by hand as aqt-rig runs it.
+const seeWhy = "; run varlock load in the repo to see why"
 
 // rootError is why Varlock loaded nothing: the first root message that starts with a file Varlock
-// reads for the profile and a colon names that file, and any other says the schema did not load.
-// Its own message is not shown, since it can quote what the schema's loader printed.
-func rootError(messages []string, profile string) error {
-	files := []string{Schema, Local}
-	if profile != "" {
-		committed, local := ProfileFiles(profile)
-		files = append(files, committed, local)
-	}
+// reads and a colon names that file, and any other says the schema did not load. Its own message
+// is not shown, since it can quote what the schema's loader printed.
+func rootError(messages []string) error {
 	for _, message := range messages {
-		for _, file := range files {
+		for _, file := range []string{Schema, Local} {
 			if strings.HasPrefix(message, file+":") {
-				return UnreadFileError{File: file, Profile: profile}
+				return UnreadFileError{File: file}
 			}
 		}
 	}
-	return errors.New("varlock could not load " + Schema + seeWhy(profile))
+	return errors.New("varlock could not load " + Schema + seeWhy)
 }
 
 // ErrNoMiseVersion is a mise shim for varlock that has no version for the repo's folder.
@@ -117,7 +107,7 @@ func shimRefused(stderr string) bool {
 
 // noJSON is a Varlock that printed no JSON. Its standard error may quote values, so it says why
 // only when Varlock never ran: the program did not start, or a mise shim refused to start it.
-func noJSON(stderr string, runErr error, hint, profile string) error {
+func noJSON(stderr string, runErr error, hint string) error {
 	var exit *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {
 		return fmt.Errorf("varlock could not load %s: %w", Schema, runErr)
@@ -129,11 +119,10 @@ func noJSON(stderr string, runErr error, hint, profile string) error {
 	if runErr != nil {
 		status = runErr.Error()
 	}
-	return fmt.Errorf("varlock could not load %s (%s)%s", Schema, status, seeWhy(profile))
+	return fmt.Errorf("varlock could not load %s (%s)%s", Schema, status, seeWhy)
 }
 
-// Values runs Varlock once in the repo for t.Profile, which layers .env.local, and the profile's
-// files when the schema sets @currentEnv=$RIG_PROFILE, over the schema by itself.
+// Values runs Varlock once in the repo, which layers .env.local over the schema by itself.
 // hide are left out of Varlock's environment. Without a schema, Varlock does not run and there
 // are no values. It fails only when it cannot tell whether the schema is there; a Varlock that is
 // missing or fails is Unread.
@@ -168,19 +157,17 @@ func (t Tools) Values(ctx context.Context, hide []string) (Values, error) {
 		values.Unread = runErr
 		return values, nil
 	case !parsed:
-		values.Unread = noJSON(stderr, runErr, t.InstallHint(Varlock), t.Profile)
+		values.Unread = noJSON(stderr, runErr, t.InstallHint(Varlock))
 		return values, nil
 	case len(doc.Errors.Root) > 0:
-		values.Unread = rootError(doc.Errors.Root, t.Profile)
+		values.Unread = rootError(doc.Errors.Root)
 		return values, nil
 	}
 	for name, item := range doc.Config {
 		if item.IsInternal || command.ServiceToken(name) {
 			continue
 		}
-		// aqt-rig gave RIG_PROFILE itself, and the profile shows in output anyway; hidden, a
-		// profile named lin would hide every "lin" of the output.
-		value := Value{Sensitive: item.IsSensitive && name != ProfileVariable, Problem: doc.Errors.ConfigItems[name]}
+		value := Value{Sensitive: item.IsSensitive, Problem: doc.Errors.ConfigItems[name]}
 		if len(item.Value) > 0 {
 			value.Value, value.Raw, value.Set = text(item.Value), item.Value, true
 		}

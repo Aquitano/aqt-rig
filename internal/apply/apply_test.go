@@ -20,6 +20,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/doc"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -966,36 +967,16 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 	}
 }
 
-// apply names a file of this machine's own values that git does not ignore, also for a profile
+// apply names this machine's own values file when git does not ignore it, also for a profile
 // whose calls read no value, so it never loads Varlock.
 func TestApplyNamesAValuesFileThatGitDoesNotIgnore(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.commitAll()
-	m.write(".env.main.local", "EDITOR=nano\n")
+	m.write(".env.local", "EDITOR=nano\n")
 	m.apply(apply.Options{DryRun: true})
-	if !m.printed(".env.main.local holds this machine's values and git does not ignore it") {
+	if !m.printed(".env.local holds this machine's values and git does not ignore it") {
 		t.Errorf("no warning:\n%s", strings.Join(m.lines, "\n"))
-	}
-}
-
-// The committed values of the profile it applies are an input; another profile's are not, and
-// neither is this machine's own .env.main.local.
-func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheProfilesValues(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.write(".env.main", "EDITOR=vi\n")
-	m.commitAll()
-
-	m.write(".env.other", "EDITOR=nano\n")
-	m.write(".env.main.local", "EDITOR=nano\n")
-	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) > 0 {
-		t.Errorf("held back %v for files the profile does not commit", report.HeldBack)
-	}
-	m.write(".env.main", "EDITOR=code\n")
-	report := m.apply(apply.Options{Unattended: true})
-	if !reflect.DeepEqual(report.HeldBack, []string{".env.main"}) {
-		t.Errorf("held back %v", report.HeldBack)
 	}
 }
 
@@ -1513,12 +1494,12 @@ func TestAHeldBackRunKeepsTheSkillsOfTheCommittedFolders(t *testing.T) {
 		t.Error("a held run linked into a folder only the draft declares")
 	}
 	st, _ := state.Open(m.home).Load()
-	if st.Skills == nil || len(st.Skills.Dirs) != 1 || filepath.Base(filepath.Dir(st.Skills.Dirs[0])) != ".claude" {
-		t.Errorf("a held run changed the recorded layout: %+v", st.Skills)
+	if len(st.SkillLinks) != 1 || filepath.Base(filepath.Dir(filepath.Dir(st.SkillLinks[0].Path))) != ".claude" {
+		t.Errorf("a held run changed the skill records: %+v", st.SkillLinks)
 	}
 }
 
-// A held run keeps to the skills the last apply gave each folder: a draft that widens a folder's
+// A held run keeps to the skill links the last apply made: a draft that widens a folder's
 // selection links nothing more.
 func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
 	t.Parallel()
@@ -1539,28 +1520,9 @@ func TestAHeldBackRunKeepsTheSelectionOfTheLastApply(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
 		t.Errorf("a held run lost a skill the last apply linked: %v", err)
 	}
-
-	// A state written before Selected was recorded has Dirs only: the held run keeps and counts the
-	// links already in place without linking anything new.
-	if err := state.Open(m.home).Update(func(st *state.State) { st.Skills.Selected = nil }); err != nil {
-		t.Fatal(err)
-	}
-	report := m.apply(apply.Options{Unattended: true})
-	if len(report.HeldBack) == 0 {
-		t.Fatal("the run without Selected did not hold back")
-	}
-	if !m.printed("~/.claude/skills: 1 linked") {
-		t.Errorf("a held run without Selected did not count the link in place:\n%s", strings.Join(m.lines, "\n"))
-	}
-	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "beta")); err == nil {
-		t.Error("a held run without Selected linked a skill that was not in place")
-	}
-	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
-		t.Errorf("a held run without Selected lost the link in place: %v", err)
-	}
 }
 
-// A held run links what the last apply selected also where the draft excludes it.
+// A held run makes the links the last apply made also where the draft excludes the skill.
 func TestAHeldBackRunKeepsASkillTheDraftExcludes(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
@@ -1584,7 +1546,7 @@ func TestAHeldBackRunKeepsASkillTheDraftExcludes(t *testing.T) {
 		t.Errorf("a held run did not count the skill:\n%s", strings.Join(m.lines, "\n"))
 	}
 
-	// A recorded skill whose command is missing stays unlinked, though the draft excludes it too.
+	// A skill the last apply left out, as its command is missing, stays unlinked.
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {}}, Requires: map[string]string{"alpha": "no-such-command"}}
 	rigtest.Write(t, m.repo, m.config)
 	m.commitAll()
@@ -1609,7 +1571,6 @@ func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) 
 	m.commitAll()
 	m.apply(apply.Options{})
 
-	m.write("rig.yaml", "sync: {commit: [common/agents/skills, other/skills]}\n")
 	m.config.Skills = &rigtest.Skills{From: "other/skills", Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, m.repo, m.config)
 	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) == 0 {
@@ -1619,14 +1580,176 @@ func TestAHeldBackRunTakesNoDraftSourceAndReportsNoSkippedRemoval(t *testing.T) 
 		t.Errorf("a held run linked alpha from a draft source: %s", target)
 	}
 
-	m.write("rig.yaml", "")
 	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"claude": {Exclude: []string{"alpha"}}}}
 	rigtest.Write(t, m.repo, m.config)
 	m.apply(apply.Options{Unattended: true})
-	if m.printed("stale removed") {
+	if m.printed("unlinked") {
 		t.Error("a held run reported a removal it did not make")
 	}
 	if _, err := os.Lstat(filepath.Join(m.home, ".claude", "skills", "alpha")); err != nil {
 		t.Errorf("a held run removed a link: %v", err)
+	}
+}
+
+// pointsAt says whether the link at path points at target.
+func pointsAt(path, target string) bool {
+	got, ok := links.Target(path)
+	return ok && links.SamePath(got, links.Canonical(target))
+}
+
+// folderLink makes a link at path to the folder target, as an installer makes one, and the folders
+// above it.
+func folderLink(t *testing.T, path, target string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.Make(path, target); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Firecrawl links each of its skills from ~/.agents/skills into ~/.claude/skills, and a reinstall
+// takes the folders away for a moment. Its links point nowhere then, and stay.
+func TestAnotherToolsDeadLinksInAnAgentFolderStay(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	tool := filepath.Join(m.home, ".agents", "skills", "firecrawl")
+	link := filepath.Join(m.home, ".claude", "skills", "firecrawl")
+	folderLink(t, link, tool)
+	if err := os.RemoveAll(tool); err != nil {
+		t.Fatal(err)
+	}
+	m.apply(apply.Options{})
+	if !pointsAt(link, tool) {
+		t.Errorf("another tool's dead link was removed:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// A link at a skill's path that aqt-rig did not make is in the way, also when it points nowhere or
+// into the repo, and only a yes replaces it.
+func TestALinkAqtRigDidNotMakeAtASkillsPathIsInTheWay(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	dead := filepath.Join(m.home, ".tool", "alpha")
+	intoRepo := filepath.Join(m.repo, "old", "alpha")
+	folderLink(t, filepath.Join(m.home, ".claude", "skills", "alpha"), dead)
+	folderLink(t, filepath.Join(m.home, ".agents", "skills", "alpha"), intoRepo)
+	if err := os.RemoveAll(dead); err != nil {
+		t.Fatal(err)
+	}
+	report := m.apply(apply.Options{})
+	if !pointsAt(filepath.Join(m.home, ".claude", "skills", "alpha"), dead) || !pointsAt(filepath.Join(m.home, ".agents", "skills", "alpha"), intoRepo) {
+		t.Errorf("a link aqt-rig did not make was replaced without a yes:\n%s", strings.Join(m.lines, "\n"))
+	}
+	if len(report.InTheWay) != 2 {
+		t.Errorf("in the way %v, want both links", report.InTheWay)
+	}
+	m.applyAtTerminal("main")
+	source := filepath.Join(m.repo, "common", "agents", "skills", "alpha")
+	if !pointsAt(filepath.Join(m.home, ".claude", "skills", "alpha"), source) || !pointsAt(filepath.Join(m.home, ".agents", "skills", "alpha"), source) {
+		t.Errorf("a yes did not replace the links:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// A link the owner made to a skill stays: one to a skill the agent does not get, and one to a skill
+// it gets, which counts as linked, once the skill is left out later.
+func TestALinkTheOwnerMadeToASkillStays(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	source := filepath.Join(m.repo, "common", "agents", "skills", "alpha")
+	excluded := filepath.Join(m.home, ".claude", "skills", "alpha")
+	linked := filepath.Join(m.home, ".agents", "skills", "alpha")
+	folderLink(t, excluded, source)
+	folderLink(t, linked, source)
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	if !pointsAt(excluded, source) {
+		t.Errorf("the owner's link to an excluded skill was removed:\n%s", strings.Join(m.lines, "\n"))
+	}
+	if !m.printed("~/.agents/skills: 1 linked") {
+		t.Errorf("the owner's link in place does not count as linked:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {Exclude: []string{"alpha"}}, "claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	if !pointsAt(linked, source) {
+		t.Errorf("the owner's link was removed once the skill was left out:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// A skill folder a yes moved aside comes back once aqt-rig stops linking the skill there.
+func TestASkillFolderMovedAsideComesBackWhenTheSkillIsLeftOut(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.writeHome(".claude/skills/alpha/SKILL.md", "# mine\n")
+	m.applyAtTerminal("main")
+	if !pointsAt(filepath.Join(m.home, ".claude", "skills", "alpha"), filepath.Join(m.repo, "common", "agents", "skills", "alpha")) {
+		t.Fatalf("a yes did not link alpha:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	if _, isLink := links.Target(filepath.Join(m.home, ".claude", "skills", "alpha")); isLink || m.read(".claude/skills/alpha/SKILL.md") != "# mine\n" {
+		t.Errorf("the folder moved aside did not come back:\n%s", strings.Join(m.lines, "\n"))
+	}
+	if fileExists(filepath.Join(m.home, ".claude", "skills.pre-aqt-rig", "alpha")) {
+		t.Error("the copy stayed beside the skills folder")
+	}
+}
+
+// A release before 0.8 recorded no single skill link, only where it linked skills from and into.
+// The first apply adopts the links there that point at the skill of their own name in that source,
+// and drops the layout, so from then on only records count.
+func TestTheFirstApplyAfterAnUpgradeAdoptsTheSkillLinksAnEarlierReleaseMade(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.write("common/agents/skills/beta/SKILL.md", "# beta\n")
+	source := filepath.Join(m.repo, "common", "agents", "skills")
+	claude := filepath.Join(m.home, ".claude", "skills")
+	folderLink(t, filepath.Join(claude, "alpha"), filepath.Join(source, "alpha"))
+	folderLink(t, filepath.Join(claude, "beta"), filepath.Join(source, "beta"))
+	tool := filepath.Join(m.home, ".agents", "skills", "firecrawl")
+	folderLink(t, filepath.Join(claude, "firecrawl"), tool)
+	if err := os.RemoveAll(tool); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Open(m.home).Update(func(st *state.State) { st.Skills = &state.SkillLayout{Source: source, Dirs: []string{claude}} }); err != nil {
+		t.Fatal(err)
+	}
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {Exclude: []string{"beta"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	if !pointsAt(filepath.Join(claude, "alpha"), filepath.Join(source, "alpha")) || fileExists(filepath.Join(claude, "beta")) || !pointsAt(filepath.Join(claude, "firecrawl"), tool) {
+		t.Errorf("the adopted links are not aqt-rig's, or another tool's link is:\n%s", strings.Join(m.lines, "\n"))
+	}
+	if st, _ := state.Open(m.home).Load(); st.Skills != nil || len(st.SkillLinks) != 3 {
+		t.Errorf("after the adoption the layout is %+v and the records %+v", st.Skills, st.SkillLinks)
+	}
+	folderLink(t, filepath.Join(claude, "beta"), filepath.Join(source, "beta"))
+	m.apply(apply.Options{})
+	if !pointsAt(filepath.Join(claude, "beta"), filepath.Join(source, "beta")) {
+		t.Errorf("a link the owner made after the adoption was removed:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// A run cut off after it made the skill links and before it saved the state already recorded them,
+// so leaving the skill out later removes the link.
+func TestASkillLinkMadeByARunCutOffBeforeTheSaveIsStillAqtRigs(t *testing.T) {
+	m := newMachine(t)
+	m.applyCutAt(engine.Written)
+	alpha := filepath.Join(m.home, ".claude", "skills", "alpha")
+	if !pointsAt(alpha, filepath.Join(m.repo, "common", "agents", "skills", "alpha")) {
+		t.Fatalf("the run was cut off before it linked alpha:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	if fileExists(alpha) {
+		t.Errorf("the link the cut-off run made is not aqt-rig's:\n%s", strings.Join(m.lines, "\n"))
 	}
 }

@@ -132,6 +132,15 @@ func (t tree) exists(p string) bool {
 	return ok
 }
 
+func (t tree) isDir(p string) bool {
+	if t.listed == nil {
+		info, err := os.Stat(p)
+		return err == nil && info.IsDir()
+	}
+	_, kind, ok := t.resolve(p)
+	return ok && (kind == folderEntry || kind == submoduleEntry)
+}
+
 func (t tree) isFile(p string) bool {
 	if t.listed == nil {
 		return isFile(p)

@@ -251,7 +251,7 @@ func TestEachFindingHasItsCodeAndSeverity(t *testing.T) {
 			s.Extensions.Failed = []status.ExtensionFailure{{Name: "changelog", Event: report.Sync, Error: "exit status 1", At: *ago(time.Hour)}}
 		})},
 		{status.UpgradeFailing, attention, with(func(s *status.Status) {
-			s.Upgrade = status.Upgrade{State: status.UpgradeFailed, Failed: []string{"brew-formulae"}}
+			s.Upgrade = status.Upgrade{State: status.UpgradeFailed, Failed: []string{"brew-formulae"}, Scheduled: true}
 		})},
 		{status.ReportFailed, attention, with(func(s *status.Status) { s.Report.Error = "answered 500" })},
 	}

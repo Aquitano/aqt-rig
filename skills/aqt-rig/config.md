@@ -10,13 +10,13 @@
 - `m.skills(dir, from, { only, exclude, requires })` links the skills in `from`, a folder of the repo, into an agent's folder, usually through `agents()` (see `agents.md`).
 - `m.clean(...folders)` removes dead links into the repo from those folders.
 - `m.when(env.NAME.is(value), () => { ... })` makes calls only when a value holds.
-- `m.match(m.arch, { amd64: x64Tools, arm64: armTools })` calls a module per case under `m.when`. TypeScript checks every option of a public string enum. Use `.or(fallback)` first for an optional value. Keep step names and link targets unique across cases.
+- `m.match(m.arch, { amd64: x64Tools, arm64: armTools })` calls a module per case under `m.when`. TypeScript checks every option of a public string enum. An optional value left unset selects no case; `.or(fallback)` selects the fallback's. Keep step names and link targets unique across cases.
 
 Import the core helpers and types from `"aqt-rig"`. Import modules from the files in the repo, including copies in `lib/`. Calls run in the order the code makes them. Targets start with `~/`. Link sources and the paths of `script()` and `unchanged()` are slash paths from the repository root. A file's content reads every name `.env.schema` declares as `env.NAME`, inside `` fmt`...` `` for text, and facts of the machine such as `m.user` and `m.home`. See `values.md` for where a value may go.
 
 `only` and `exclude` of `m.skills` take skill names of `from` or glob patterns. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`, so `only` and `exclude` on `opencode` cannot hide a skill `claude` or `codex` gets.
 
-`rig.yaml` holds only `rig`, `hooks`, `sync` and `upgrade`. `validate` names any other key there and where it goes in `rig.ts`. A `skills` key there moves into `rig.ts` as `skills: { from }` of `agents()`.
+`rig.yaml` holds only `rig`, `sync` and `upgrade`. `validate` names any other key there and where it goes in `rig.ts`. A `skills` key there moves into `rig.ts` as `skills: { from }` of `agents()`.
 
 ## What replaces a hand-rolled setup
 
@@ -33,7 +33,7 @@ Import the core helpers and types from `"aqt-rig"`. Import modules from the file
 | A binary downloaded and checked by hand | `download({ url, sha256, target, executable: true })` as both `check` and `run` |
 | `test -e`, `test -L` or `command -v` as a step's check | `exists("~/...")`, `isLink("~/...")` or `onPath("tool")`. `exists()` passes on a link whose target is gone, unlike `test -e`, so keep a `shell` check such as `test -x` when the file must work |
 | A marker file, so a step runs again after a repo file changes | `check: unchanged("path/in/repo")` |
-| A setting that differs per profile and lands in a file or a step, such as a timeout or an editor | A value in `.env.<profile>`, read as `env.NAME` (see `values.md`). A path a link, a skills call or another call needs while `rig.ts` builds stays a literal or a module argument, since those take no `env.NAME` |
+| A constant that differs per profile, in `.env.<profile>`, a branch on the profile's name or a copy of a module per profile | An argument of the module, which each profile passes, as in `win: profile("windows", (m) => base(m, { bashTimeoutMs: 600_000 }))` (see `values.md`) |
 | An `if` on the OS, the machine or a flag around calls | A plain `if (m.os === "mac")` for the OS, which `rig.ts` knows. `m.when(env.NAME.is(value), () => { ... })` or `m.match(m.arch, { ... })` for what only the machine knows |
 | A script that removes dead links | `m.clean(...folders)` |
 

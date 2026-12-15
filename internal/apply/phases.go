@@ -87,6 +87,9 @@ func (r *run) generated(file generated.File) (failed bool) {
 		if o.Moved != "" {
 			text += "; the folder in the way moved to " + links.Display(o.Moved, r.env.Home)
 		}
+		if o.Copy != "" {
+			text += "; " + would(r.opts.DryRun, "would copy the old file to ", "the old file is copied to ") + links.Display(o.Copy, r.env.Home) + would(r.opts.DryRun, " first", "")
+		}
 		if o.Restore != "" {
 			text += "; " + r.restored(o.Restore, false, o.Restored, o.CopyGone)
 		}
@@ -274,13 +277,13 @@ func ifReplaced(o generated.Outcome, machine values.Machine) string {
 }
 
 // remindOwnSkills reminds the owner of own skills with uncommitted changes, which sync commits.
-// Without git or rig.yaml, or in a repo the user did not choose, there is nothing to remind of.
+// Without git or what rig.ts built, or in a repo the user did not choose, there is nothing to
+// remind of.
 func (r *run) remindOwnSkills() {
-	rig, err := config.LoadRig(r.env.Repo)
-	if err != nil || r.env.NotChosen {
+	if r.env.NotChosen {
 		return
 	}
-	scope, err := config.NewScope(r.env.Repo, rig)
+	scope, err := config.NewScope(r.env.Repo)
 	if err != nil {
 		return
 	}

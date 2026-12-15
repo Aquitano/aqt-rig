@@ -147,9 +147,43 @@ func TestALocalOnlyRepoSyncsOKAndStatusDoesNotWarn(t *testing.T) {
 	}
 }
 
+// A repo whose rig.yaml has no upgrade key never has the timer upgrade, though none ran here.
+func TestTheTimersSyncUpgradesNothingWithoutAnUpgradeKey(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.withRemote()
+	f.machine = newFakeMachine()
+	f.expect(0, "--repo", f.repo, "sync", "--scheduled")
+	if slices.ContainsFunc(f.machine.ran, func(ran string) bool { return strings.HasPrefix(ran, "mise ") }) {
+		t.Errorf("the timer's sync ran mise: %v", f.machine.ran)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "upgrade   never ran here\n") {
+		t.Errorf("status after the timer's sync:\n%s", out)
+	}
+}
+
+// A failed upgrade stays in status, but is a finding only while the timer's sync upgrades.
+func TestAFailedUpgradeIsAFindingOnlyWhileTheTimerUpgrades(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	failed := state.UpgradeResult{At: time.Now(), Managers: []state.ManagerUpgrade{{Manager: "mise", Outcome: state.UpgradeFailed}}}
+	if err := state.Open(f.home).Update(func(st *state.State) { st.Upgrade = &failed }); err != nil {
+		t.Fatal(err)
+	}
+	for rig, finding := range map[string]bool{"": false, "upgrade: {managers: []}\n": false, "upgrade: {managers: [mise]}\n": true} {
+		f.write(f.repo, "rig.yaml", rig)
+		s := f.status("--repo", f.repo)
+		found := slices.ContainsFunc(s.Health.Findings, func(h status.Finding) bool { return h.Code == status.UpgradeFailing })
+		if s.Upgrade.State != status.UpgradeFailed || found != finding {
+			t.Errorf("rig.yaml %q: upgrade %s, upgrade-failed finding %t, want %t", rig, s.Upgrade.State, found, finding)
+		}
+	}
+}
+
 func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
+	f.write(f.repo, "rig.yaml", "upgrade: {managers: [mise, brew-formulae]}\n")
 	f.withRemote()
 	f.machine = newFakeMachine()
 	store := state.Open(f.home)
@@ -188,8 +222,8 @@ func TestTheTimersSyncUpgradesOnlyWhenAnUpgradeIsDue(t *testing.T) {
 }
 
 // Without a remembered profile, sync chooses the default only when it applies, so profiles that
-// do not load, as with a rig.ts that does not build, stop only the apply, which is the error the
-// run ends with.
+// do not load, as with a default that names no profile, stop only the apply, which is the error
+// the run ends with.
 func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -197,11 +231,27 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expect(0, "new", f.repo)
-	f.writeIn(f.repo, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(f.repo, "rig.ts")))
+	f.writeIn(f.repo, "rig.ts", strings.Replace(mustRead(t, filepath.Join(f.repo, "rig.ts")), `default: { linux: "lin", mac: "mac", windows: "win" }`, `default: { linux: "nope", mac: "nope", windows: "nope" }`, 1))
 	f.committed()
 	out := f.expect(1, "--repo", f.repo, "sync")
-	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "rig.ts:1: does not build: could not run rig.ts: Error: not yet at rig.ts:1:7") {
+	if !strings.Contains(out, "the repo is local only") || !strings.Contains(out+f.err.String(), "no profile is called nope") {
 		t.Errorf("sync:\n%s%s", out, f.err.String())
+	}
+}
+
+// A repo that does not declare the profile machine.yaml remembers stops sync's apply, and the
+// reason says on one line how to give the machine another profile.
+func TestSyncNamesTheFixForARememberedProfileTheRepoDoesNotDeclare(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.committed()
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: desk\n")
+	f.expect(1, "--repo", f.repo, "sync")
+	// A long temp path, as on a Windows runner, cuts the profile list off; the fix comes first so it stays.
+	fix := "rig.ts: no profile is called desk, the profile machine.yaml remembers for this machine; run aqt-rig init --repo " + printed(f.repo) +
+		" --profile <name> to give this machine one of these:"
+	if reason := f.status("--repo", f.repo).Sync.Reason; reason == nil || reason.Code != "profile-unknown" || !strings.HasPrefix(reason.Message, fix) {
+		t.Errorf("sync with a remembered profile the repo does not declare: %+v", reason)
 	}
 }
 
@@ -229,7 +279,7 @@ export function base(m: Machine) {
 func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\nupgrade: {managers: [mise]}\n")
 	f.withRemote()
 	f.machine = newFakeMachine()
 	f.expect(3, "--repo", f.repo, "sync", "--scheduled")
@@ -255,7 +305,7 @@ func TestATimersSyncHeldByThePinRunsNoUpgradeAndExits3(t *testing.T) {
 func TestATimersSyncThatStopsBeforeItReadsThePinUpgradesNothing(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\nupgrade: {managers: [mise]}\n")
 	if err := os.RemoveAll(f.withRemote()); err != nil {
 		t.Fatal(err)
 	}

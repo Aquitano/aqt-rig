@@ -66,8 +66,6 @@ type Profiles struct {
 	Default map[OS]string
 	// skillProblems are the problems of the m.skills calls alone.
 	skillProblems Errors
-	// commit are the sync.commit folders of rig.yaml.
-	commit []string
 	// files are the files of the repo rig.ts loaded, as slash paths, and built says it built.
 	files []string
 	built bool
@@ -106,8 +104,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 		return profiles
 	}
 	before := len(*list)
-	rig := readRig(repo, list)
-	profiles.commit = rig.Sync.Commit
+	readRig(repo, list)
 	built := readPlan(repo, list, len(*list) > before)
 	profiles.files, profiles.built = built.Files, built.Plan != nil
 	entry := filepath.Join(repo, EntryFile)
@@ -139,7 +136,7 @@ func readProfiles(repo string, files tree, list *Errors) Profiles {
 			profile.Calls = append(profile.Calls, c)
 		}
 		var problems Errors
-		profile.Skills, problems = readSkills(files, lookup(lookup(top["profiles"], name), "skills"), rig.Sync.Commit)
+		profile.Skills, problems = readSkills(files, lookup(lookup(top["profiles"], name), "skills"))
 		for _, problem := range problems {
 			if !slices.ContainsFunc(profiles.skillProblems, func(e *Error) bool { return *e == *problem }) {
 				profiles.skillProblems = append(profiles.skillProblems, problem)
@@ -247,7 +244,7 @@ func (p Profiles) checked(repo, profile string, os OS) (Profile, error) {
 		return Profile{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
 	}
 	path := EntryFile
-	if profile == "" {
+	if profile == "" || len(p.Named) == 0 {
 		return Profile{}, p.noDefault(os)
 	}
 	spec, ok := p.Named[profile]

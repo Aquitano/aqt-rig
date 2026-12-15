@@ -50,7 +50,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 			if exists(dir, ".env.schema") || strings.Contains(mustRead(t, filepath.Join(dir, "modules", "base.ts")), "env.") {
 				t.Errorf("new without --values wrote values:\n%s", mustRead(t, filepath.Join(dir, "modules", "base.ts")))
 			}
-			if ignore := mustRead(t, filepath.Join(dir, ".gitignore")); !strings.Contains(ignore, ".env.local\n.env.*.local\n") {
+			if ignore := mustRead(t, filepath.Join(dir, ".gitignore")); !strings.Contains(ignore, ".env.local\n") {
 				t.Errorf(".gitignore:\n%s", ignore)
 			}
 		}},
@@ -60,10 +60,11 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 				t.Errorf("new --values did not declare and read GIT_EMAIL")
 			}
 		}},
-		{"no hook", []string{"--pre-push=false"}, func(t *testing.T, dir string) {
+		{"upgrade mise", []string{"--upgrade", "mise"}, func(t *testing.T, dir string) {
 			t.Helper()
-			if rig := mustRead(t, filepath.Join(dir, "rig.yaml")); !strings.Contains(rig, "  pre-push: false\n") {
-				t.Errorf("rig.yaml:\n%s", rig)
+			rig, err := config.LoadRig(dir)
+			if err != nil || !slices.Equal(rig.Upgrade.Managers, []config.Manager{config.Mise}) || rig.Upgrade.Every != config.Weekly {
+				t.Errorf("rig.yaml reads %+v, %v:\n%s", rig.Upgrade, err, mustRead(t, filepath.Join(dir, "rig.yaml")))
 			}
 		}},
 		{"agents", []string{"--agents", "opencode,codex"}, func(t *testing.T, dir string) {
@@ -237,6 +238,7 @@ func TestNewRefusesFlagsThatDoNotGoTogether(t *testing.T) {
 	for _, args := range [][]string{
 		{"--agents", "cursor"},
 		{"--skill", "elsewhere"},
+		{"--upgrade", "apt"},
 	} {
 		dir := filepath.Join(f.home, "config")
 		f.expect(2, append([]string{"new", dir}, args...)...)
@@ -271,8 +273,14 @@ func TestNewAsksNothingWithoutATerminalOrWithYes(t *testing.T) {
 			t.Errorf("new asked:\n%s%s", out, f.err.String())
 		}
 		rig := mustRead(t, filepath.Join(dir, "rig.yaml"))
-		if !strings.Contains(rig, "pre-push: true") || !strings.Contains(rig, "\nrig: \"1.2.3\"\n") || exists(dir, ".github") {
+		if !strings.Contains(rig, "\nrig: \"1.2.3\"\n") || exists(dir, ".github") {
 			t.Errorf("the defaults:\n%s", rig)
+		}
+		if !exists(dir, "common/agents/skills/.gitkeep") {
+			t.Error("the folder of skills has no .gitkeep, so it goes with its last skill")
+		}
+		if loaded, err := config.LoadRig(dir); err != nil || len(loaded.Upgrade.Managers) > 0 {
+			t.Errorf("the default schedules upgrades of %v, %v:\n%s", loaded.Upgrade.Managers, err, rig)
 		}
 		if !exists(dir, "common/agents/skills/aqt-rig/SKILL.md") || exists(f.home, ".claude/skills/aqt-rig/SKILL.md") {
 			t.Errorf("the default skill choice should be local")
@@ -295,6 +303,18 @@ func TestNewAsksSkillChoiceAtATerminal(t *testing.T) {
 	}
 	if !exists(f.home, ".claude/skills/aqt-rig/SKILL.md") || !exists(f.home, ".agents/skills/aqt-rig/SKILL.md") {
 		t.Errorf("global choice did not install user skills")
+	}
+}
+
+func TestNewWritesTheUpgradeAnswerIntoRigYAML(t *testing.T) {
+	f := setup(t)
+	t.Cleanup(cli.AnswerNewUpgradeWith("all"))
+	f.terminal = true
+	dir := filepath.Join(f.home, "config")
+	f.expect(0, "new", dir)
+	rig, err := config.LoadRig(dir)
+	if err != nil || !slices.Equal(rig.Upgrade.Managers, []config.Manager{config.Mise, config.BrewFormulae}) {
+		t.Errorf("rig.yaml reads %+v, %v:\n%s", rig.Upgrade, err, mustRead(t, filepath.Join(dir, "rig.yaml")))
 	}
 }
 
@@ -335,6 +355,23 @@ func TestNewRepeatsAnOwnHomeFlagWhileAQTRIGHOMEIsSet(t *testing.T) {
 	flags := " --repo " + printed(dir) + " --home " + printed(f.home)
 	if !strings.Contains(out, "aqt-rig apply --dry-run"+flags+"  ") || !strings.Contains(out, "aqt-rig init"+flags+"  ") || !strings.Contains(out, "`aqt-rig"+flags+" module list`") {
 		t.Errorf("the next steps or the agent's prompt leave out --home %s:\n%s", f.home, out)
+	}
+}
+
+// On a machine whose profile the example does not declare, the next steps preview the example's
+// default with plan and name it to init, which says whose place it takes.
+func TestNewNamesTheDefaultProfileWhenTheExampleLacksTheMachines(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: desk\n")
+	dir := filepath.Join(f.home, "config")
+	out := f.expect(0, "new", dir)
+	profile := map[string]string{"linux": "lin", "darwin": "mac", "windows": "win"}[runtime.GOOS]
+	flags := " --repo " + printed(dir)
+	for _, want := range []string{"aqt-rig plan " + profile + flags + "  ", "aqt-rig init" + flags + " --profile " + profile + "  ", "with " + profile + " in place of its profile desk"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the next steps do not say %s:\n%s", want, out)
+		}
 	}
 }
 

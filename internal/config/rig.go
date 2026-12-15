@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,31 +16,29 @@ import (
 // Every key is optional.
 type Rig struct {
 	Pin     Pin
-	Hooks   HookSettings
 	Sync    SyncSettings
 	Upgrade UpgradeSettings
-}
-
-// HookSettings are the git hooks aqt-rig keeps in the clone.
-type HookSettings struct {
-	// PrePush refuses a push whose rig.ts does not build.
-	PrePush bool
 }
 
 type SyncSettings struct {
 	Branch string
 	Every  time.Duration
-	// Commit lists the slash paths sync may commit by itself.
-	Commit []string
-	// Manifest lists skills copied from other repos, which sync never commits.
-	Manifest string
-	// Quiet is how long a skill must stay unchanged before sync commits it.
-	Quiet time.Duration
 }
 
 type UpgradeSettings struct {
-	Every    Period
+	Every Period
+	// Managers are what the timer's sync upgrades. Nil is a rig.yaml without the key, and empty is
+	// `managers: []`, which ByHand tells apart.
 	Managers []Manager
+}
+
+// ByHand are the managers `aqt-rig upgrade` run by hand upgrades: those rig.yaml names, or every
+// one when it leaves the key out.
+func (u UpgradeSettings) ByHand() []Manager {
+	if u.Managers == nil {
+		return Managers()
+	}
+	return u.Managers
 }
 
 // Period is how long an upgrade stays current before the timer's sync runs the next one.
@@ -70,28 +67,28 @@ const (
 	BrewFormulae Manager = "brew-formulae"
 )
 
+// Managers are every package manager aqt-rig upgrades, in the order it runs them.
+func Managers() []Manager {
+	return []Manager{Mise, BrewFormulae}
+}
+
 // DefaultRig is what a repo without rig.yaml gets.
 func DefaultRig() Rig {
 	return Rig{
-		Sync: SyncSettings{
-			Branch:   "main",
-			Every:    time.Hour,
-			Commit:   []string{"common/agents/skills"},
-			Manifest: "common/agents/upstream-skills.json",
-			Quiet:    10 * time.Minute,
-		},
-		Upgrade: UpgradeSettings{Every: Weekly, Managers: []Manager{Mise, BrewFormulae}},
+		Sync:    SyncSettings{Branch: "main", Every: time.Hour},
+		Upgrade: UpgradeSettings{Every: Weekly},
 	}
 }
 
 const rigFile = "rig.yaml"
 
 // rigKeys are the keys rig.yaml may hold.
-var rigKeys = []string{"rig", "hooks", "sync", "upgrade"}
+var rigKeys = []string{"rig", "sync", "upgrade"}
 
-// movedToEntry are keys an earlier rig.yaml held, and where each belongs now.
-var movedToEntry = map[string]string{
+// retiredKeys are keys an earlier rig.yaml held, and what became of each.
+var retiredKeys = map[string]string{
 	"config":   "is not read any more, since every repo writes its config in " + EntryFile + "; remove this key",
+	"hooks":    "is not read any more, since aqt-rig always installs its pre-push hook; remove this key",
 	"profiles": "belongs in " + EntryFile + " now: write it in rig({ profiles })",
 	"default":  "belongs in " + EntryFile + " now: write it in rig({ default })",
 	"modules":  "belongs in " + EntryFile + " now: call each module from a profile in rig({ profiles })",
@@ -137,19 +134,7 @@ func ParseRig(data []byte) (Rig, error) {
 func rigFrom(node *yaml.Node, p problems) Rig {
 	rig := DefaultRig()
 	p.writtenOnce(node)
-	if node != nil && node.Kind == yaml.MappingNode {
-		for _, e := range p.pairs(node) {
-			if where, moved := movedToEntry[e.key]; moved {
-				p.in(e.key).add(e.keyNode, "%s", where)
-			}
-		}
-	}
-	top := p.mapping(node, slices.Concat(rigKeys, slices.Collect(maps.Keys(movedToEntry)))...)
-	if node := p.in("hooks").mapping(top["hooks"], "pre-push")["pre-push"]; node != nil {
-		if err := node.Decode(&rig.Hooks.PrePush); err != nil {
-			p.in("hooks").in("pre-push").add(node, "%s is neither true nor false", node.Value)
-		}
-	}
+	top := p.settings(node, retiredKeys, rigKeys...)
 	rig.Pin = readPin(p.in("rig"), top["rig"])
 	readSync(p.in("sync"), top["sync"], &rig.Sync)
 	readUpgrade(p.in("upgrade"), top["upgrade"], &rig.Upgrade)
@@ -183,22 +168,39 @@ func readPin(p problems, node *yaml.Node) Pin {
 	return Pin(text)
 }
 
+// settings reads a mapping of rig.yaml that may hold the allowed keys, says for each retired key
+// what became of it, and suggests only allowed keys for an unknown one.
+func (p problems) settings(node *yaml.Node, retired map[string]string, allowed ...string) mapping {
+	m := mapping{}
+	for _, e := range p.pairs(node) {
+		switch why, ok := retired[e.key]; {
+		case ok:
+			p.in(e.key).add(e.keyNode, "%s", why)
+		case slices.Contains(allowed, e.key):
+			m[e.key] = e.value
+		default:
+			p.add(e.keyNode, "unknown key %s%s", e.key, Suggest(e.key, allowed))
+		}
+	}
+	return m
+}
+
+// retiredSyncKeys are keys an earlier sync: of rig.yaml held, and what became of each.
+var retiredSyncKeys = map[string]string{
+	"commit":   "is not read any more, since sync commits the skills in each skills: { from } of " + EntryFile + " and the files a link marks with sync: true; remove this key",
+	"manifest": "is not read any more, since the manifest of copied skills is always " + ManifestFile + "; move it there and remove this key",
+	"quiet":    "is not read any more, since sync commits a skill or a marked file once it has not changed for 10 minutes; remove this key",
+}
+
 func readSync(p problems, node *yaml.Node, sync *SyncSettings) {
-	m := p.mapping(node, "branch", "every", "commit", "manifest", "quiet")
+	m := p.settings(node, retiredSyncKeys, "branch", "every")
 	if branch, ok := p.in("branch").text(m["branch"]); ok {
 		sync.Branch = branch
-	}
-	if m["commit"] != nil {
-		sync.Commit = p.in("commit").texts(m["commit"])
-	}
-	if manifest, ok := p.in("manifest").text(m["manifest"]); ok {
-		sync.Manifest = manifest
 	}
 	readDuration(p.in("every"), m["every"], &sync.Every)
 	if sync.Every < time.Minute {
 		p.in("every").add(m["every"], "%s is shorter than a minute", sync.Every)
 	}
-	readDuration(p.in("quiet"), m["quiet"], &sync.Quiet)
 }
 
 func readUpgrade(p problems, node *yaml.Node, upgrade *UpgradeSettings) {
@@ -213,7 +215,7 @@ func readUpgrade(p problems, node *yaml.Node, upgrade *UpgradeSettings) {
 		return
 	}
 	known := []string{string(Mise), string(BrewFormulae)}
-	upgrade.Managers = nil
+	upgrade.Managers = []Manager{}
 	for _, item := range p.in("managers").items(m["managers"]) {
 		manager := Manager(item.text)
 		if manager != Mise && manager != BrewFormulae {

@@ -3,7 +3,7 @@
 ## What one run does
 
 1. Stops as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has a detached HEAD, has a merge, rebase, cherry-pick or revert in progress, or has a remote the branch does not track.
-2. Commits each changed own skill, one commit per skill, once its files have not changed for the quiet period. An own skill is a folder directly under a `sync.commit` folder that holds a `SKILL.md`. It commits a repo file or folder that a link marks with `m.link(target, source, { sync: true })` the same way. Only a link takes `sync`.
+2. Commits each changed own skill, one commit per skill, once its files have not changed for 10 minutes, the quiet period. An own skill is a folder that holds a `SKILL.md`, directly under the folder that `skills: { from }` of `agents()`, or an `m.skills` call, names in `rig.ts`. It commits a repo file or folder that a link marks with `m.link(target, source, { sync: true })` the same way. Only a link takes `sync`. While `rig.ts` does not build, sync stops here as `config-invalid` and commits, fetches and pushes nothing. Fix what `aqt-rig validate` lists; when the fix is on the remote, tell the owner to take it in with `git pull --ff-only`.
 3. Fetches. When the remote cannot be reached, the run ends `offline` and the next one tries again.
 4. Fast-forwards, or builds a merge commit without touching the working tree. Two machines that changed the same files end as `conflict`, and nothing in the working tree changes. With `signers` in `machine.yaml`, config that no trusted key signed stops it first (see Signed config).
 5. Pushes when the difference to the remote touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.
@@ -11,7 +11,7 @@
 
 A repo without a remote is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`. Until the first commit it commits nothing.
 
-Only the timer's sync runs `aqt-rig upgrade`, when the last upgrade is older than `upgrade.every`. An `aqt-rig sync` you run never upgrades; `aqt-rig sync --dry-run` says whether an upgrade is due.
+Only the timer's sync runs `aqt-rig upgrade`, when `upgrade.managers` in `rig.yaml` names a package manager and the last upgrade is older than `upgrade.every`. Without that key the timer upgrades nothing, and `aqt-rig upgrade` run by hand upgrades mise and Homebrew formulae. An `aqt-rig sync` you run never upgrades; `aqt-rig sync --dry-run` says whether an upgrade is due when `upgrade.managers` names a package manager.
 
 ## Signed config
 
@@ -27,7 +27,7 @@ When `signers` in `machine.yaml` names an SSH allowed signers file, sync takes i
 
 ## Own skills and copied skills
 
-A skill listed in the manifest (`sync.manifest` in `rig.yaml`, by default `common/agents/upstream-skills.json`) is copied from another repository, and sync never commits it. To change it, change the skill in its source repository, then copy it here again and update the manifest entry in the same commit. Never edit the copy alone.
+A skill listed in the manifest, `common/agents/upstream-skills.json`, is copied from another repository, and sync never commits it. To change it, change the skill in its source repository, then copy it here again and update the manifest entry in the same commit. Never edit the copy alone.
 
 ## Resolve a conflict
 

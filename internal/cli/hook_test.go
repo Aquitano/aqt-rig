@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -36,13 +37,12 @@ func TestMain(m *testing.M) {
 	os.Exit(code) //nolint:forbidigo // A test binary has no main to return the code to.
 }
 
-// pushWorld is a repo with hooks.pre-push on, in a bare remote and two clones, and the PATH a
-// push runs with, which holds git and this test binary as aqt-rig, and no other aqt-rig.
+// pushWorld is a repo in a bare remote and two clones, and the PATH a push runs with, which holds
+// this test binary as aqt-rig ahead of every other.
 type pushWorld struct {
 	t        *testing.T
 	f        *fixture
 	pc, mac  string
-	gitOnly  string
 	path     string
 	lastPush string
 }
@@ -66,21 +66,14 @@ func newPushWorld(t *testing.T) *pushWorld {
 	if runtime.GOOS == "windows" || os.Link(exe, filepath.Join(bin, name)) != nil {
 		copyFile(t, exe, filepath.Join(bin, name))
 	}
-	var path []string
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if _, err := exec.LookPath(filepath.Join(dir, "aqt-rig")); err != nil {
-			path = append(path, dir)
-		}
-	}
-	w := &pushWorld{t: t, f: f, gitOnly: strings.Join(path, string(os.PathListSeparator))}
-	w.path = bin + string(os.PathListSeparator) + w.gitOnly
+	w := &pushWorld{t: t, f: f, path: bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
 	w.pc, w.mac = filepath.Join(base, "pc"), filepath.Join(base, "mac")
 	w.f.git(base, "init", "-q", "--bare", "-b", "main", remote)
 	w.f.git(base, "clone", "-q", remote, w.pc)
-	f.write(w.pc, "rig.yaml", "hooks: {pre-push: true}\nsync: {quiet: 0s}\n")
+	f.write(w.pc, "rig.yaml", "")
 	f.write(w.pc, ".gitignore", ".rig/\n")
 	f.write(w.pc, "rig.ts", fmt.Sprintf(`import { profile, rig } from "aqt-rig";
 import { a } from "./mods/a.ts";
@@ -93,6 +86,18 @@ export default rig({ profiles: { main: profile(%q, (m) => { a(m); }) }, default:
 	w.f.git(w.pc, "push", "-q", "-u", "origin", "main")
 	w.f.git(base, "clone", "-q", remote, w.mac)
 	return w
+}
+
+// withoutAqtRig is a PATH without the folders that hold an aqt-rig, the passing one rigtest.Run puts
+// first included.
+func withoutAqtRig(path string) string {
+	var kept []string
+	for _, dir := range filepath.SplitList(path) {
+		if _, err := exec.LookPath(filepath.Join(dir, "aqt-rig")); err != nil {
+			kept = append(kept, dir)
+		}
+	}
+	return strings.Join(kept, string(os.PathListSeparator))
 }
 
 func copyFile(t *testing.T, from, to string) {
@@ -195,7 +200,7 @@ func TestThePrePushHookRefuses(t *testing.T) {
 			return []string{"link ~/a.conf: mods/a.conf does not exist"}
 		}},
 		{"a rig.yaml that is a link, which no machine reads, whatever it points at", func(w *pushWorld) []string {
-			w.f.write(w.pc, "bad-rig.yaml", "hooks: {pre-push: true}\nbogus: 1\n")
+			w.f.write(w.pc, "bad-rig.yaml", "bogus: 1\n")
 			w.f.git(w.pc, "add", "bad-rig.yaml")
 			w.f.git(w.pc, "update-index", "--cacheinfo", "120000,"+w.linkBlob("bad-rig.yaml")+",rig.yaml")
 			w.f.git(w.pc, "commit", "-qm", "chore: rig.yaml as a link")
@@ -347,10 +352,14 @@ func TestThePrePushHookWritesOnlyWhatTheBuildReads(t *testing.T) {
 	}
 }
 
-// Sync's push of own skills changes no file the build reads, so it passes without a build, also
-// over a rig.ts that does not build, whose apply then stops.
+// A push of skills alone, as sync makes one, changes no file the build reads, so it passes without
+// a build, also over a rig.ts that does not build.
 func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
+	t.Parallel()
 	w := newPushWorld(t)
+	if out := w.apply(w.mac); !strings.Contains(out, "installed") {
+		t.Fatalf("apply did not install the hook:\n%s", out)
+	}
 	w.f.write(w.pc, "mods/a.ts", throwing)
 	w.commit(w.pc, "feat: a module that throws")
 	if !w.push(w.pc, "--no-verify") {
@@ -358,12 +367,9 @@ func TestASkillsOnlyPushPassesOverARigTSThatDoesNotBuild(t *testing.T) {
 	}
 	w.f.git(w.mac, "pull", "-q", "--ff-only")
 	w.f.write(w.mac, "common/agents/skills/review/SKILL.md", "# review\n")
-	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
-	t.Setenv("PATH", w.path)
-	t.Setenv(asBinary, "1")
-	out := w.f.expect(1, "--repo", w.mac, "sync")
-	if !strings.Contains(out, "installed") || !strings.Contains(out, "pushed 1 commit of own skills") || !strings.Contains(out, "does not build") {
-		t.Errorf("sync's push of own skills over a rig.ts that does not build:\n%s", out)
+	w.commit(w.mac, "chore(skills): sync review from mac")
+	if !w.push(w.mac) {
+		t.Errorf("a push of skills alone over a rig.ts that does not build:\n%s", w.lastPush)
 	}
 }
 
@@ -380,7 +386,14 @@ func TestSyncPushesTheDeletionOfASkillAnExcludeStillNames(t *testing.T) {
 		t.Fatalf("push: %s", w.lastPush)
 	}
 	w.f.git(w.mac, "pull", "-q", "--ff-only")
-	if err := os.RemoveAll(filepath.Join(w.mac, "common", "agents", "skills", "review")); err != nil {
+	skills := filepath.Join(w.mac, "common", "agents", "skills")
+	if err := os.RemoveAll(filepath.Join(skills, "review")); err != nil {
+		t.Fatal(err)
+	}
+	// Sync dates the deletion by the folder that held the skill, and commits it once that is past
+	// the quiet period.
+	quiet := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(skills, quiet, quiet); err != nil {
 		t.Fatal(err)
 	}
 	// sync pushes with this process's environment, so the hook finds aqt-rig only on its PATH.
@@ -399,19 +412,43 @@ func TestSyncPushesTheDeletionOfASkillAnExcludeStillNames(t *testing.T) {
 	}
 }
 
+// A push that deletes the last skill of a from folder leaves the folder out of every clone, whose
+// apply would then fail on it, so the hook refuses it; a .gitkeep keeps the folder.
+func TestThePrePushHookRefusesAPushThatDeletesAFolderOfSkills(t *testing.T) {
+	t.Parallel()
+	w := newPushWorld(t)
+	w.f.write(w.pc, "mods/a.ts", moduleWith(`m.link("~/a.conf", "mods/a.conf");`, `m.skills("~/.claude/skills", "shared/skills");`))
+	w.f.write(w.pc, "shared/skills/review/SKILL.md", "# review\n")
+	w.commit(w.pc, "feat: shared skills")
+	w.apply(w.pc)
+	if !w.push(w.pc) {
+		t.Fatalf("push of the skills: %s", w.lastPush)
+	}
+	w.f.git(w.pc, "rm", "-q", "-r", "shared/skills/review")
+	w.commit(w.pc, "chore(skills): drop review")
+	if w.push(w.pc) || !strings.Contains(w.lastPush, "skills: from: shared/skills does not exist; to keep a folder without skills, add shared/skills/.gitkeep") {
+		t.Errorf("a push that deletes the folder of skills:\n%s", w.lastPush)
+	}
+	w.f.write(w.pc, "shared/skills/.gitkeep", "")
+	w.commit(w.pc, "chore(skills): keep the folder")
+	if !w.push(w.pc) {
+		t.Errorf("a push that keeps the folder with .gitkeep:\n%s", w.lastPush)
+	}
+}
+
 func TestAPushGoesAheadWhenAqtRigIsNotOnPath(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	w.apply(w.pc)
 	w.f.write(w.pc, "mods/a.ts", throwing)
 	w.commit(w.pc, "feat: a module that throws")
-	w.path = w.gitOnly
+	w.path = withoutAqtRig(os.Getenv("PATH"))
 	if !w.push(w.pc) || !strings.Contains(w.lastPush, "aqt-rig: not on PATH, so this push goes ahead without a check of rig.ts") {
 		t.Errorf("push without aqt-rig:\n%s", w.lastPush)
 	}
 }
 
-func TestAnOwnersPrePushHookStaysAndTurningTheSettingOffRemovesOnlyOurs(t *testing.T) {
+func TestAnOwnersPrePushHookStays(t *testing.T) {
 	t.Parallel()
 	w := newPushWorld(t)
 	own := "#!/bin/sh\necho mine\n"
@@ -422,18 +459,5 @@ func TestAnOwnersPrePushHookStaysAndTurningTheSettingOffRemovesOnlyOurs(t *testi
 	}
 	if mustRead(t, filepath.Join(w.mac, ".git", "hooks", "pre-push")) != own {
 		t.Error("apply changed the owner's hook")
-	}
-	w.f.write(w.mac, "rig.yaml", "sync: {quiet: 0s}\n")
-	w.apply(w.mac)
-	if mustRead(t, filepath.Join(w.mac, ".git", "hooks", "pre-push")) != own {
-		t.Error("turning the setting off removed the owner's hook")
-	}
-	w.apply(w.pc)
-	w.f.write(w.pc, "rig.yaml", "sync: {quiet: 0s}\n")
-	if out := w.apply(w.pc); !strings.Contains(out, "removed aqt-rig's") {
-		t.Errorf("turning the setting off:\n%s", out)
-	}
-	if _, err := os.Stat(filepath.Join(w.pc, ".git", "hooks", "pre-push")); err == nil {
-		t.Error("aqt-rig's hook stayed after the setting went off")
 	}
 }

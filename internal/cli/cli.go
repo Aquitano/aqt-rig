@@ -15,7 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -347,9 +346,9 @@ func (g *globals) repoPath(sys *System) (string, error) {
 	return repo.Path, err
 }
 
-// readRepo is the repo a command that only reads works on, with machine.yaml as rememberedFor
-// reads it for that repo. A repo the user did not choose is read without the programs it names,
-// and a line on standard error says so, which keeps one-line and JSON output as they are.
+// readRepo is the repo a command that only reads works on, and machine.yaml. A repo the user did
+// not choose is read without the programs it names, and a line on standard error says so, which
+// keeps one-line and JSON output as they are.
 func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 	found, remembered, err := g.foundRepo(sys)
 	if err != nil {
@@ -357,13 +356,13 @@ func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 	}
 	if !found.Chosen() {
 		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", notChosen(found, remembered, sys.Home)+
-			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+repoArg(found.Path)+" runs them")
+			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+command.PathArg(found.Path)+" runs them")
 	}
-	return found, rememberedFor(remembered, found.Path, sys.Home), nil
+	return found, remembered, nil
 }
 
 // chosenRepo is the repo a command that changes the machine, or rewrites the repo's files beyond
-// the ones it names, works on, with machine.yaml as rememberedFor reads it for that repo. It refuses a repo the user did not choose.
+// the ones it names, works on, and machine.yaml. It refuses a repo the user did not choose.
 func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.Machine, error) {
 	found, remembered, err := g.foundRepo(sys)
 	if err != nil {
@@ -372,30 +371,19 @@ func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.M
 	if !found.Chosen() {
 		return config.Repo{}, config.Machine{}, refuseNotChosen(command, found, remembered, sys.Home)
 	}
-	return found, rememberedFor(remembered, found.Path, sys.Home), nil
-}
-
-func copyableRepoPath(path string) bool {
-	return utf8.ValidString(path) && strings.IndexFunc(path, func(r rune) bool { return !strconv.IsPrint(r) }) < 0
+	return found, remembered, nil
 }
 
 func repoDisplay(path string) string {
-	if !copyableRepoPath(path) {
+	if !command.Printable(path) {
 		return strconv.Quote(path)
 	}
 	return path
 }
 
-func repoArg(path string) string {
-	if !copyableRepoPath(path) {
-		return "<path>"
-	}
-	return command.ShellArg(path)
-}
-
 func refuseNotChosen(name string, found config.Repo, remembered config.Machine, home string) error {
 	what := name + " changes this machine only from a repo you chose"
-	repo := repoArg(found.Path)
+	repo := command.PathArg(found.Path)
 	fix := "pass --repo " + repo + " to this command"
 	switch name {
 	case "init":
@@ -414,7 +402,7 @@ func (g *globals) foundRepo(sys *System) (config.Repo, config.Machine, error) {
 	}
 	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
 	if found.Skipped != "" {
-		hint := "To choose " + repoDisplay(found.Skipped) + ", pass --repo " + repoArg(found.Skipped)
+		hint := "To choose " + repoDisplay(found.Skipped) + ", pass --repo " + command.PathArg(found.Skipped)
 		if err != nil {
 			return config.Repo{}, config.Machine{}, fmt.Errorf("%w\n%s", err, hint)
 		}
@@ -431,15 +419,6 @@ func notChosen(found config.Repo, remembered config.Machine, home string) string
 		return repoDisplay(found.Path) + " from the current folder, which machine.yaml does not name"
 	}
 	return repoDisplay(found.Path) + " from the current folder, not " + repoDisplay(filepath.Clean(config.ExpandHome(remembered.Repo, home))) + " that machine.yaml remembers"
-}
-
-// rememberedFor is machine.yaml without its profile unless repo is the remembered checkout:
-// machine.yaml's repo, else ~/.dotfiles. The profile belongs to that checkout.
-func rememberedFor(remembered config.Machine, repo, home string) config.Machine {
-	if !config.SameFolder(repo, cmp.Or(remembered.Repo, filepath.Join(home, ".dotfiles"))) {
-		remembered.Profile = ""
-	}
-	return remembered
 }
 
 // repoAndOS is the machine without its profile, which sync chooses later and upgrade and timer on
@@ -523,12 +502,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return err
 			}
 			if err != nil && !opts.DryRun {
-				stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
-				if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
-					err = errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
-				} else {
-					g.result = applyResultOf(stopped, "", sys.Home)
-				}
+				err = g.saveStopped(sys, remembered, err)
 			}
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -553,6 +527,21 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what would change and change nothing")
 	cmd.Flags().StringSliceVar(&opts.Overwrite, "overwrite", nil, "replace this generated file with what the profile wants, even if an app changed it")
 	return cmd
+}
+
+// saveStopped saves the apply that err stopped before it changed anything as the last one. On
+// another checkout, a profile the repo does not declare changed nothing of this machine, so the
+// last apply stands.
+func (g *globals) saveStopped(sys *System, remembered config.Machine, err error) error {
+	if _, own := g.reportedCheckout(sys, remembered); !own && errors.Is(err, config.ErrUnknownProfile) {
+		return err
+	}
+	stopped := &state.ApplyResult{At: sys.Now(), Error: err.Error()}
+	if saveErr := state.Open(sys.Home).Update(func(st *state.State) { st.Apply = stopped }); saveErr != nil {
+		return errors.Join(err, fmt.Errorf("save the state: %w", saveErr))
+	}
+	g.result = applyResultOf(stopped, "", sys.Home)
+	return err
 }
 
 // applyDone says how an apply that did not fail ended.

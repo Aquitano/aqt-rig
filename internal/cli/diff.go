@@ -69,7 +69,7 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			p := g.printer(sys)
-			printValueWarnings(cmd.Context(), p, m, plan.Profile, machine.Problems)
+			printValueWarnings(cmd.Context(), p, m, machine.Problems)
 			env := generated.Env{
 				Repo: m.repo, Home: sys.Home, Store: state.Open(sys.Home), Profile: plan.Profile, Recorded: before.LinkPaths(), Known: machine.Known,
 			}
@@ -97,9 +97,9 @@ func diffCommand(sys *System, g *globals) *cobra.Command {
 
 // printValueWarnings warns of the values problems, and of a values file git does not ignore in a
 // repo the user chose, since only there does git run.
-func printValueWarnings(ctx context.Context, p printer, m machine, profile string, problems []string) {
+func printValueWarnings(ctx context.Context, p printer, m machine, problems []string) {
 	if !m.notChosen {
-		unguarded, err := values.FindUnguarded(ctx, m.repo, profile)
+		unguarded, err := values.FindUnguarded(ctx, m.repo)
 		if err != nil {
 			p.line(apply.Warn, "values", err.Error())
 		}

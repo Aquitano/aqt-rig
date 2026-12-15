@@ -257,6 +257,10 @@ type Upgrade struct {
 	Failed   []string               `json:"failed"`
 	Managers []state.ManagerUpgrade `json:"managers"`
 	Error    string                 `json:"error,omitempty"`
+	// Scheduled says the timer's sync upgrades, so a failed upgrade is a finding: rig.yaml names a
+	// package manager, or does not load, as the timer then says the upgrade failed. Health reads it;
+	// the JSON leaves it out.
+	Scheduled bool `json:"-"`
 }
 
 type Timer struct {
@@ -350,6 +354,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 	}
 	rig, rigErr := config.LoadRig(env.Repo)
 	pin := PinCheck(st.Sync, rig, env.Version)
+	scheduled := rigErr != nil || len(rig.Upgrade.Managers) > 0
 	if rigErr != nil {
 		rig = config.DefaultRig()
 	}
@@ -367,6 +372,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		Extensions: collectExtensions(st.Extensions, env.ExtensionsOff),
 		Logs:       Logs{Sync: SyncLog(store)},
 	}
+	s.Upgrade.Scheduled = scheduled
 	if heldForPin(s.Sync) && pin.Verdict.Met() {
 		s.Sync.Hint = "this is the release sync held for, so the next sync takes in what it held back; run sync to do it now"
 	}
@@ -374,8 +380,8 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		s.Repo, s.Waiting = Repo{Path: env.Repo, Error: gitUnchecked}, Waiting{Error: gitUnchecked}
 	} else {
 		repo := git.Repo{Dir: env.Repo}
-		s.Repo = collectRepo(ctx, repo, rig)
-		s.Waiting = collectWaiting(ctx, repo, rig, s.Repo.Head, env.Now())
+		s.Repo = collectRepo(ctx, repo)
+		s.Waiting = collectWaiting(ctx, repo, s.Repo.Head, env.Now())
 	}
 	if rigErr != nil {
 		s.Repo.Error = rigErr.Error()
@@ -388,7 +394,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		} else {
 			s.Files = collectFiles(ctx, env, store, st, plan)
 		}
-		s.Skills = collectSkills(env)
+		s.Skills = collectSkills(env, st)
 	}
 	s.Health = HealthOf(s, env.Now())
 	return s, nil
@@ -489,7 +495,7 @@ func ApplyOf(last *state.ApplyResult, repo, home string) Apply {
 	return a
 }
 
-func collectRepo(ctx context.Context, repo git.Repo, rig config.Rig) Repo {
+func collectRepo(ctx context.Context, repo git.Repo) Repo {
 	r := Repo{Path: repo.Dir, Head: git.Head(ctx, repo.Dir)}
 	hasRemote, err := repo.HasRemote(ctx)
 	if err != nil {
@@ -497,14 +503,14 @@ func collectRepo(ctx context.Context, repo git.Repo, rig config.Rig) Repo {
 		return r
 	}
 	r.LocalOnly = !hasRemote
-	if err := r.compare(ctx, repo, rig); err != nil {
+	if err := r.compare(ctx, repo); err != nil {
 		r.Error = err.Error()
 	}
 	return r
 }
 
 // compare fills in the branch and how it compares with its upstream.
-func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error {
+func (r *Repo) compare(ctx context.Context, repo git.Repo) error {
 	branch, err := repo.Branch(ctx)
 	if err != nil || branch == "" || r.Head == "" {
 		return err
@@ -529,7 +535,7 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error
 	if err != nil {
 		return err
 	}
-	scope, err := sync.PushScope(ctx, repo, rig, tracking, r.Head)
+	scope, err := sync.PushScope(ctx, repo, tracking, r.Head)
 	if err != nil {
 		return err
 	}
@@ -537,19 +543,19 @@ func (r *Repo) compare(ctx context.Context, repo git.Repo, rig config.Rig) error
 	return nil
 }
 
-func collectWaiting(ctx context.Context, repo git.Repo, rig config.Rig, head string, now time.Time) Waiting {
+func collectWaiting(ctx context.Context, repo git.Repo, head string, now time.Time) Waiting {
 	var w Waiting
 	changes, err := repo.Status(ctx)
 	if err != nil {
 		w.Error = err.Error()
 		return w
 	}
-	scope, err := sync.ScopeOf(ctx, repo, rig, changes, head)
+	scope, err := sync.ScopeOf(ctx, repo, changes, head)
 	if err != nil {
 		w.Error = err.Error()
 		return w
 	}
-	pending, err := sync.Sort(repo.Dir, changes, scope, rig.Sync.Quiet, now)
+	pending, err := sync.Sort(repo.Dir, changes, scope, now)
 	if err != nil {
 		w.Error = err.Error()
 		return w
@@ -630,13 +636,13 @@ func DifferenceOf(d generated.Difference) Difference {
 	return Differs
 }
 
-func collectSkills(env Env) Skills {
+func collectSkills(env Env, st state.State) Skills {
 	plan, err := skills.Load(env.Home, env.Repo, env.Profile, env.Getenv)
 	if err != nil {
 		return Skills{Error: err.Error()}
 	}
 	actions := map[string]links.Action{}
-	for _, e := range links.Plan(links.Input{Home: env.Home, Repo: env.Repo, Want: plan.Wants(env.Home)}) {
+	for _, e := range links.Plan(links.Input{Home: env.Home, Repo: env.Repo, Want: plan.Wants(env.Home), Recorded: skills.Records(st, env.Home), Skills: true}) {
 		actions[e.Path] = e.Action
 	}
 	var s Skills

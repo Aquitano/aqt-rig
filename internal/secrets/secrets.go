@@ -22,23 +22,7 @@ const (
 	Schema = ".env.schema"
 	// Local is the gitignored file with this machine's own values, which Varlock reads by itself.
 	Local = ".env.local"
-	// ProfileVariable names the profile of every Varlock run, so a schema that starts with
-	// @currentEnv=$RIG_PROFILE layers the files of that profile.
-	ProfileVariable = "RIG_PROFILE"
 )
-
-// ProfileFiles are the files Varlock layers over .env.local for profile once the schema sets
-// @currentEnv=$RIG_PROFILE: the committed one, then this machine's own.
-func ProfileFiles(profile string) (committed, local string) {
-	return ".env." + profile, ".env." + profile + ".local"
-}
-
-// CommittedValues is the committed values file of profile, an input of its plan, and false for
-// no profile, or for the profile named local, whose file would be this machine's own .env.local.
-func CommittedValues(profile string) (string, bool) {
-	committed, _ := ProfileFiles(profile)
-	return committed, profile != "" && !strings.EqualFold(committed, Local)
-}
 
 const timeout = 2 * time.Minute
 
@@ -57,8 +41,6 @@ type Tools struct {
 	Repo    string
 	Getenv  func(string) string
 	Environ []string
-	// Profile is the profile whose values Varlock loads, given to it as RIG_PROFILE.
-	Profile string
 	// NotChosen is set for a repo the user did not choose, where Varlock does not run.
 	NotChosen bool
 	// hide are variables left out of Varlock's environment.
@@ -145,11 +127,12 @@ func (t Tools) varlock(ctx context.Context, args ...string) (stdout []byte, stde
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// The _VARLOCK_* and __VARLOCK_* state of an aqt-rig started under varlock run would make
-	// Varlock reuse that run's values instead of loading this schema.
+	// Varlock reuse that run's values instead of loading this schema. A shell's RIG_PROFILE would
+	// make a schema from before 0.8.0 layer that profile's .env.<profile>.
 	environ := slices.DeleteFunc(slices.Clone(t.Environ), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		upper := strings.ToUpper(key)
-		return strings.HasPrefix(upper, "_VARLOCK_") || strings.HasPrefix(upper, "__VARLOCK_") ||
+		return strings.HasPrefix(upper, "_VARLOCK_") || strings.HasPrefix(upper, "__VARLOCK_") || upper == "RIG_PROFILE" ||
 			slices.ContainsFunc(t.hide, func(hidden string) bool { return strings.EqualFold(key, hidden) })
 	})
 	cmd := exec.CommandContext(ctx, program, args...)
@@ -159,9 +142,6 @@ func (t Tools) varlock(ctx context.Context, args ...string) (stdout []byte, stde
 		// Varlock colours its text when it sees CI, which breaks reading lines such as Description:.
 		"NO_COLOR":    "1",
 		"FORCE_COLOR": "0",
-	}
-	if t.Profile != "" {
-		settings[ProfileVariable] = t.Profile
 	}
 	// Varlock is the one program a service token reaches: its 1Password plugin signs in with it.
 	for _, entry := range environ {

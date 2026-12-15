@@ -27,16 +27,37 @@ const (
 	skillNone   skillInstall = "none"
 )
 
+// upgradeChoice is which package managers the new repo's timer upgrades.
+type upgradeChoice string
+
+const (
+	upgradeNone upgradeChoice = "none"
+	upgradeMise upgradeChoice = "mise"
+	upgradeBrew upgradeChoice = "brew-formulae"
+	upgradeAll  upgradeChoice = "all"
+)
+
+func (c upgradeChoice) managers() []config.Manager {
+	switch c {
+	case upgradeMise, upgradeBrew:
+		return []config.Manager{config.Manager(c)}
+	case upgradeAll:
+		return config.Managers()
+	case upgradeNone:
+	}
+	return nil
+}
+
 // newOptions are everything new writes differently. The flags and the defaults fill them, and at
 // a terminal the form asks for the rest.
 type newOptions struct {
 	// agents are the coding agents the example sets up, of agentChoices.
-	agents  []string
-	prePush bool
+	agents []string
 	// values says the repo holds values, which .env.schema declares for Varlock.
 	values   bool
 	workflow bool
 	skill    skillInstall
+	upgrade  upgradeChoice
 	// release is the version of this aqt-rig, which the workflow downloads; "" for a build that
 	// is no release.
 	release string
@@ -45,14 +66,14 @@ type newOptions struct {
 var agentChoices = []string{"claude", "codex", "opencode"}
 
 func defaultNewOptions(release string) newOptions {
-	return newOptions{agents: []string{"claude", "codex"}, prePush: true, skill: skillLocal, release: release}
+	return newOptions{agents: []string{"claude", "codex"}, skill: skillLocal, upgrade: upgradeNone, release: release}
 }
 
 // newFlags are new's flags. Set says which of them were given.
 type newFlags struct {
-	agents                         []string
-	skill                          string
-	prePush, values, workflow, yes bool
+	agents                []string
+	skill, upgrade        string
+	values, workflow, yes bool
 }
 
 func newCommand(sys *System, g *globals) *cobra.Command {
@@ -94,7 +115,8 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			if err := finishNewSkill(sys, p, o.skill); err != nil {
 				return fail(ExitFailed, err)
 			}
-			for i, line := range nextSteps(sys, g, dir) {
+			remembered, other := profileSwitch(cmd.Context(), sys, dir)
+			for i, line := range nextSteps(sys, g, dir, remembered, other) {
 				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
 			printAgentPrompt(sys, g, p, dir)
@@ -103,10 +125,10 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringSliceVar(&f.agents, "agents", nil, "the coding agents that get the instructions and the shared skills, of claude, codex and opencode (default claude,codex)")
-	flags.BoolVar(&f.prePush, "pre-push", true, "a git hook that refuses a push whose rig.ts does not build")
 	flags.BoolVar(&f.values, "values", false, "the repo holds values or secrets, such as a git email or a token, which aqt-rig reads with Varlock: write .env.schema with an example")
 	flags.BoolVar(&f.workflow, "workflow", false, "write a GitHub Actions workflow that checks the config with this aqt-rig's release")
 	flags.StringVar(&f.skill, "skill", "", "where to install the aqt-rig agent skill: local, global or none (default local)")
+	flags.StringVar(&f.upgrade, "upgrade", "", "what the timer upgrades weekly: none, mise, brew-formulae or all (default none)")
 	flags.BoolVar(&f.yes, "yes", false, "take the flags and the defaults without asking, also at a terminal")
 	return cmd
 }
@@ -139,9 +161,12 @@ func (f newFlags) options(cmd *cobra.Command, release string) (newOptions, error
 			o.agents = append(o.agents, name)
 		}
 	}
-	o.prePush, o.values, o.workflow = f.prePush, f.values, f.workflow
+	o.values, o.workflow = f.values, f.workflow
 	if err := choose(&o.skill, f.skill, skillLocal, skillGlobal, skillNone); err != nil {
 		return o, fmt.Errorf("--skill: %w", err)
+	}
+	if err := choose(&o.upgrade, f.upgrade, upgradeNone, upgradeMise, upgradeBrew, upgradeAll); err != nil {
+		return o, fmt.Errorf("--upgrade: %w", err)
 	}
 	if o.workflow && o.release == "" {
 		return o, errors.New("--workflow downloads this aqt-rig's release, and this build is none; use a released aqt-rig")
@@ -165,22 +190,50 @@ func choose[T ~string](choice *T, value string, options ...T) error {
 	return nil
 }
 
+// profileSwitch is the profile machine.yaml remembers and the default for this OS of the repo new
+// made in dir, when the repo does not declare the remembered one, so init has to name a profile.
+// Otherwise both are "".
+func profileSwitch(ctx context.Context, sys *System, dir string) (remembered, other string) {
+	machine, err := config.LoadMachine(sys.Home)
+	if err != nil || machine.Profile == "" {
+		return "", ""
+	}
+	system, err := config.CurrentOS()
+	if err != nil {
+		return "", ""
+	}
+	if _, err := runRig(ctx, sys, dir, false); err != nil {
+		return "", ""
+	}
+	profiles, err := config.LoadProfiles(dir)
+	if _, declared := profiles.Named[machine.Profile]; err != nil || declared {
+		return "", ""
+	}
+	return machine.Profile, profiles.Default[system]
+}
+
 // nextSteps are the commands to type after new. Each names the repo, and the home whenever --home
-// or AQT_RIG_HOME chose it, so they work from any folder of the same shell.
-func nextSteps(sys *System, g *globals, dir string) []string {
+// or AQT_RIG_HOME chose it, so they work from any folder of the same shell. With other, the
+// machine's remembered profile is one the repo does not declare, so they preview other with plan
+// and init names it.
+func nextSteps(sys *System, g *globals, dir, remembered, other string) []string {
 	const last = "the first commit is yours to make, and a remote is optional"
 	if !copyable(dir, sys.Home) {
 		return []string{"a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo" + pick(g.homeFlag(sys) == "", "", " and --home"), last}
 	}
 	flags := repoFlags(sys, g, dir)
-	setUp := [2]string{"aqt-rig init" + flags, "sets this machine up, remembers this repo, and turns the hourly timer on"}
+	preview := [2]string{"aqt-rig apply --dry-run" + flags, "shows what would change on this machine, and changes nothing"}
+	initFlags, with := flags, ""
+	if other != "" {
+		name := command.ShellArg(other)
+		preview = [2]string{"aqt-rig plan " + name + flags, "shows what profile " + other + " declares, and changes nothing"}
+		initFlags, with = flags+" --profile "+name, " with "+other+" in place of its profile "+remembered
+	}
+	setUp := [2]string{"aqt-rig init" + initFlags, "sets this machine up" + with + ", remembers this repo, and turns the hourly timer on"}
 	if system, err := config.CurrentOS(); err == nil && timerUsable(sys, system) != nil {
-		setUp = [2]string{"aqt-rig init" + flags + " --no-timer", "sets this machine up and remembers this repo"}
+		setUp = [2]string{"aqt-rig init" + initFlags + " --no-timer", "sets this machine up" + with + " and remembers this repo"}
 	}
-	commands := [][2]string{
-		{"aqt-rig apply --dry-run" + flags, "shows what would change on this machine, and changes nothing"},
-		setUp,
-	}
+	commands := [][2]string{preview, setUp}
 	width := max(len(commands[0][0]), len(commands[1][0]))
 	var lines []string
 	for _, c := range commands {
@@ -246,14 +299,16 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 		huh.NewOption("Global ("+config.SkillFolder("claude")+" and "+config.SkillFolder("codex")+")", skillGlobal),
 		huh.NewOption("None (install later with aqt-rig skill install)", skillNone),
 	}
+	upgradeOptions := []huh.Option[upgradeChoice]{
+		huh.NewOption("None (default)", upgradeNone),
+		huh.NewOption("mise", upgradeMise),
+		huh.NewOption("Homebrew formulae", upgradeBrew),
+		huh.NewOption("Both", upgradeAll),
+	}
 	form := huh.NewForm(
 		huh.NewGroup(huh.NewMultiSelect[string]().Title("Coding agents").
 			Description("Agents that get your instructions and shared skills, linked into their skill folders.").Options(agentOptions...).
 			Value(&o.agents)).WithHideFunc(skip("agents", always)),
-		huh.NewGroup(huh.NewConfirm().Title("Install pre-push hook?").
-			Description("Blocks git push if the pushed rig.ts does not build.").
-			Affirmative("Yes (recommended)").Negative("No").
-			Value(&o.prePush)).WithHideFunc(skip("pre-push", always)),
 		huh.NewGroup(huh.NewConfirm().Title("Will this repo hold values or secrets, such as your git email or a token?").
 			Description("aqt-rig reads them with Varlock.").
 			Affirmative("Yes").Negative("No (default)").
@@ -266,6 +321,10 @@ func askNew(ctx context.Context, sys *System, o *newOptions, given func(flag str
 			Description("Lets coding agents operate aqt-rig and resolve sync issues.").
 			Options(skillOptions...).
 			Value(&o.skill)).WithHideFunc(skip("skill", always)),
+		huh.NewGroup(huh.NewSelect[upgradeChoice]().Title("Which tools should the timer upgrade weekly?").
+			Description("Within the versions their files allow. upgrade: in rig.yaml changes this later.").
+			Options(upgradeOptions...).
+			Value(&o.upgrade)).WithHideFunc(skip("upgrade", always)),
 	).WithInput(sys.Stdin).WithOutput(sys.Stdout)
 	err := form.RunWithContext(ctx)
 	if errors.Is(err, huh.ErrUserAborted) {

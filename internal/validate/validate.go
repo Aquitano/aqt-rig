@@ -51,6 +51,11 @@ type Report struct {
 // Varlock, git nor tsc runs, since the repo's config can make each start other programs.
 func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error) {
 	plans, list := config.Check(tools.Repo)
+	leftover, err := profileValues(tools.Repo, plans)
+	if err != nil {
+		return Report{}, err
+	}
+	list = append(list, leftover.InRepo(tools.Repo)...)
 	var report Report
 	declared, err := report.checkValues(ctx, tools, plans)
 	if err != nil {
@@ -84,18 +89,14 @@ func Run(ctx context.Context, tools secrets.Tools, untyped error) (Report, error
 
 // checkIgnored adds each file at or under an input of a plan that is on disk, not in HEAD, and
 // ignored by git, with the rule that ignores it. An unattended run holds back while such a file
-// is there, and no commit takes it to another machine. It adds each file of this machine's values,
-// .env.local and any profile's .env.<profile>.local, that git does not ignore, as
-// values.FindUnguarded finds them, with one git for every profile.
+// is there, and no commit takes it to another machine. It adds .env.local when git does not ignore
+// it, as values.FindUnguarded finds it.
 func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string]config.Plan) error {
 	if !git.InWorkTree(ctx, repo) {
 		return nil
 	}
 	inputs := []string{secrets.Schema, config.MachinesFile}
-	for profile, plan := range plans {
-		if committed, ok := secrets.CommittedValues(profile); ok {
-			inputs = append(inputs, committed)
-		}
+	for _, plan := range plans {
 		inputs = append(inputs, plan.Inputs...)
 	}
 	slices.Sort(inputs)
@@ -111,22 +112,54 @@ func (r *Report) checkIgnored(ctx context.Context, repo string, plans map[string
 		message := fmt.Sprintf("ignored by %s and not in HEAD, so no other machine gets it, and an unattended run here holds back until it is committed or removed", d.IgnoredBy)
 		list = append(list, &config.Error{Path: d.File, Message: message})
 	}
-	files := []string{values.Local}
-	for _, profile := range slices.Sorted(maps.Keys(plans)) {
-		if profile != "" {
-			_, local := secrets.ProfileFiles(profile)
-			files = append(files, local)
-		}
-	}
-	unguarded, err := git.Repo{Dir: repo}.Unignored(ctx, files)
+	unguarded, err := values.FindUnguarded(ctx, repo)
 	if err != nil {
-		return fmt.Errorf("ask git which values files it ignores: %w", err)
+		return err
 	}
 	for _, u := range unguarded {
-		list = append(list, &config.Error{Path: u.Path, Message: values.Unguarded{File: u.Path, Tracked: u.Tracked}.Problem()})
+		list = append(list, &config.Error{Path: u.File, Message: u.Problem()})
 	}
 	r.add(list)
 	return nil
+}
+
+// profileValues finds what is left of the values per profile that aqt-rig no longer supports: the
+// @currentEnv=$RIG_PROFILE line of the header of .env.schema, and each file that is the
+// .env.<profile> or .env.<profile>.local of a profile, named as the disk spells it, each with where
+// its values go instead.
+func profileValues(repo string, plans map[string]config.Plan) (config.Errors, error) {
+	var list config.Errors
+	line, err := values.ProfileHeader(repo)
+	if err != nil {
+		return nil, err
+	}
+	if line > 0 {
+		list = append(list, &config.Error{Path: filepath.Join(repo, secrets.Schema), Line: line, Message: "aqt-rig no longer gives Varlock RIG_PROFILE or supports .env.<profile> files; " +
+			"move their values into module arguments in rig.ts, delete this line and the RIG_PROFILE item, and write @optional for a value that @required=forEnv() asked only of one profile"})
+	}
+	entries, err := os.ReadDir(repo)
+	if err != nil {
+		return nil, fmt.Errorf("list the values files of the repo: %w", err)
+	}
+	for _, entry := range entries {
+		file := entry.Name()
+		if entry.IsDir() || strings.EqualFold(file, secrets.Schema) || strings.EqualFold(file, values.Local) {
+			continue
+		}
+		for profile := range plans {
+			var message string
+			switch {
+			case strings.EqualFold(file, ".env."+profile):
+				message = "aqt-rig no longer supports .env.<profile> files; pass each value in it as an argument to a module that profile " + profile + " calls in rig.ts, then delete the file"
+			case strings.EqualFold(file, ".env."+profile+".local"):
+				message = "aqt-rig no longer supports .env.<profile>.local files; move each value in it into " + values.Local + ", which rig.ts reads as env.NAME, or into an argument of a module that profile " + profile + " calls in rig.ts, then delete the file"
+			default:
+				continue
+			}
+			list = append(list, &config.Error{Path: filepath.Join(repo, file), Message: message})
+		}
+	}
+	return list, nil
 }
 
 // Check is what Run reports without Varlock, so it needs no tool: every problem config.Check
@@ -158,52 +191,44 @@ func (r *Report) add(list config.Errors) {
 	})
 }
 
-// declared are the values Varlock gives each profile, by name.
-type declared map[string]map[string]secrets.Value
+// declared are the values Varlock gives, by name.
+type declared map[string]secrets.Value
 
-// checkValues runs Varlock once per profile, as apply runs it there, and adds each value that
-// breaks its type. A value a machine has not set yet is no problem of the repo, and neither is one
-// a function such as exec() or a plugin's gave none here, or one made of such a value. It returns
-// the values Varlock gives each profile, which are nil when they could not be read.
+// checkValues runs Varlock once, as apply runs it, and adds each value that breaks its type. A
+// value a machine has not set yet is no problem of the repo, and neither is one a function such as
+// exec() or a plugin's gave none here, or one made of such a value. It returns the values Varlock
+// gives, which are nil when they could not be read.
 func (r *Report) checkValues(ctx context.Context, tools secrets.Tools, plans map[string]config.Plan) (declared, error) {
-	profiles := slices.Sorted(maps.Keys(plans))
-	if len(profiles) == 0 {
-		profiles = []string{""}
+	var used []string
+	for _, plan := range plans {
+		used = append(used, values.Names(plan)...)
 	}
-	byProfile := declared{}
-	for _, profile := range profiles {
-		tools.Profile = profile
-		loaded, err := tools.Values(ctx, values.Names(plans[profile]))
-		if err != nil {
-			return nil, err
-		}
-		if loaded.NoSchema {
-			return byProfile, nil
-		}
-		if r.unread(tools, loaded.Unread) {
-			return nil, nil
-		}
-		byProfile[profile] = loaded.Items
-		var list config.Errors
-		for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
-			item := loaded.Items[name]
-			if item.Problem == "" || item.Missing() {
-				continue
-			}
-			message := name + ": " + item.Problem
-			if item.Sensitive {
-				message = name + ": the value is invalid"
-			}
-			path, line, text := takenFrom(tools.Repo, profile, name)
-			machineMade := callsFunction.MatchString(text) || dependencyFailed.MatchString(item.Problem)
-			if !item.Set && machineMade && !misused.MatchString(item.Problem) {
-				continue
-			}
-			list = append(list, &config.Error{Path: path, Line: line, Message: message})
-		}
-		r.add(list.InRepo(tools.Repo))
+	loaded, err := tools.Values(ctx, used)
+	if err != nil {
+		return nil, err
 	}
-	return byProfile, nil
+	if r.unread(tools, loaded.Unread) {
+		return nil, nil
+	}
+	var list config.Errors
+	for _, name := range slices.Sorted(maps.Keys(loaded.Items)) {
+		item := loaded.Items[name]
+		if item.Problem == "" || item.Missing() {
+			continue
+		}
+		message := name + ": " + item.Problem
+		if item.Sensitive {
+			message = name + ": the value is invalid"
+		}
+		path, line, text := takenFrom(tools.Repo, name)
+		machineMade := callsFunction.MatchString(text) || dependencyFailed.MatchString(item.Problem)
+		if !item.Set && machineMade && !misused.MatchString(item.Problem) {
+			continue
+		}
+		list = append(list, &config.Error{Path: path, Line: line, Message: message})
+	}
+	r.add(list.InRepo(tools.Repo))
+	return loaded.Items, nil
 }
 
 // unread notes why Varlock gave no values, and says whether it gave none.
@@ -253,37 +278,31 @@ var (
 	// own, such as "Bearer ${TOKEN}". That one is reported where it is wrong.
 	dependencyFailed = regexp.MustCompile(`^Dependency \S+ is invalid$`)
 	// misused is Varlock's problem for a function called in a way that fails on every machine: a
-	// reference to a name the schema does not have, the wrong number or kind of arguments, or an
-	// argument that has to be written out or is out of range. An unknown function is not one,
+	// reference to a name the schema does not have, the wrong number or kind of arguments, an
+	// argument that has to be written out or is out of range, or forEnv(), since aqt-rig sets no
+	// current environment. An unknown function is not one,
 	// since a plugin's function is unknown only where the plugin did not load.
 	misused = regexp.MustCompile(`^(?:` + strings.Join([]string{
 		`\w+\(\): expects (?:exactly|at least|at most) \d+ `,
 		`\w+\(\): Resolver (?:does not support|expects only) key-value args`,
 		`After switching to key-value function args`,
 		`\w+\(\): (?:\w+\(\) )?[\w ]*(?:must be|expects) a (?:single )?static `,
-		`(?:ref|regex|randomNum|randomHex|randomString)\(\): `,
+		`(?:forEnv|ref|regex|randomNum|randomHex|randomString)\(\): `,
 		`generateOtp\(\): (?:digits|period|algorithm|encoding) `,
 		`cache\(\): cannot cache `,
 	}, "|") + `)`)
 )
 
-// takenFrom is the file, line number and text of the line Varlock takes the value of name from
-// for the profile: the line that sets it in the file that wins first, else the line of
-// .env.schema that declares it.
-func takenFrom(repo, profile, name string) (string, int, string) {
+// takenFrom is the file, line number and text of the line Varlock takes the value of name from:
+// the line of .env.local that sets it, else the line of .env.schema that declares it.
+func takenFrom(repo, name string) (string, int, string) {
 	declaring := regexp.MustCompile(`^\s*(?:export\s+)?` + regexp.QuoteMeta(name) + `\s*=`)
-	// An empty value sets nothing in Varlock, so a file whose last line for the name is empty
-	// leaves the value to the files before it.
+	// An empty value sets nothing in Varlock, so a last line for the name that is empty leaves the
+	// value to the schema.
 	empty := regexp.MustCompile(`^[^=]*=\s*(?:#.*)?$`)
-	files := []string{values.Local}
-	if profile != "" {
-		committed, local := secrets.ProfileFiles(profile)
-		files = []string{local, committed, values.Local}
-	}
-	for _, file := range files {
-		if line, text := lastLine(filepath.Join(repo, file), declaring); line > 0 && !empty.MatchString(text) {
-			return filepath.Join(repo, file), line, text
-		}
+	local := filepath.Join(repo, values.Local)
+	if line, text := lastLine(local, declaring); line > 0 && !empty.MatchString(text) {
+		return local, line, text
 	}
 	schema := filepath.Join(repo, secrets.Schema)
 	line, text := lastLine(schema, declaring)
@@ -312,15 +331,15 @@ type use struct {
 	name string
 }
 
-// uses finds each name of .env.schema that refs gives of a call and that holds for a profile,
-// with the profiles it holds for, in order.
-func uses(plans map[string]config.Plan, refs func(config.Call) []config.Ref, holds func(profile, name string) bool) map[use][]string {
+// uses finds each name of .env.schema that refs gives of a call and that holds, with the profiles
+// that make the call, in order.
+func uses(plans map[string]config.Plan, refs func(config.Call) []config.Ref, holds func(name string) bool) map[use][]string {
 	found := map[use][]string{}
 	for _, profile := range slices.Sorted(maps.Keys(plans)) {
 		for _, c := range plans[profile].Calls {
 			for _, ref := range refs(c) {
 				u := use{c.At, ref.Name}
-				if ref.Kind == config.RefEnv && holds(profile, ref.Name) && !slices.Contains(found[u], profile) {
+				if ref.Kind == config.RefEnv && holds(ref.Name) && !slices.Contains(found[u], profile) {
 					found[u] = append(found[u], profile)
 				}
 			}
@@ -334,11 +353,11 @@ func (u use) at(repo, message string) *config.Error {
 	return &config.Error{Path: filepath.Join(repo, filepath.FromSlash(u.site.File())), Line: u.site.Line(), Message: message}
 }
 
-// undefined finds each value a call reads that .env.schema does not declare for the profile, on
-// the line of the call, with the profiles that make it.
+// undefined finds each value a call reads that .env.schema does not declare, on the line of the
+// call, with the profiles that make it.
 func undefined(repo string, plans map[string]config.Plan, declarations declared) config.Errors {
-	undeclared := func(profile, name string) bool {
-		_, ok := declarations[profile][name]
+	undeclared := func(name string) bool {
+		_, ok := declarations[name]
 		return !ok
 	}
 	lacking := uses(plans, config.Call.Refs, undeclared)
@@ -347,9 +366,9 @@ func undefined(repo string, plans map[string]config.Plan, declarations declared)
 	for u := range uses(plans, config.Call.OutsideContent, undeclared) {
 		publicOnly[u.name] = true
 	}
+	names := slices.Sorted(maps.Keys(declarations))
 	var list config.Errors
 	for u, profiles := range lacking {
-		names := slices.Sorted(maps.Keys(declarations[profiles[0]]))
 		message := fmt.Sprintf("%s is not in %s, so Varlock gives it no value; %s it", u.name, secrets.Schema, profilesThat(profiles, "reads", "read"))
 		if suggestion := config.Suggest(u.name, names); suggestion != "" {
 			message += suggestion + " "
@@ -361,12 +380,12 @@ func undefined(repo string, plans map[string]config.Plan, declarations declared)
 	return list
 }
 
-// exposed finds each value a call puts outside a file's content that Varlock reports as sensitive
-// for the profile, on the line of the call, with the profiles where it is. apply refuses such a
-// call on a machine of those profiles.
+// exposed finds each value a call puts outside a file's content that Varlock reports as
+// sensitive, on the line of the call, with the profiles that make it. apply refuses such a call on
+// a machine of those profiles.
 func exposed(repo string, plans map[string]config.Plan, values declared) config.Errors {
-	sensitive := uses(plans, config.Call.OutsideContent, func(profile, name string) bool {
-		return values[profile][name].Sensitive
+	sensitive := uses(plans, config.Call.OutsideContent, func(name string) bool {
+		return values[name].Sensitive
 	})
 	var list config.Errors
 	for u, profiles := range sensitive {

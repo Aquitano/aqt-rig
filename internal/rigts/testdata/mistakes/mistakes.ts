@@ -53,10 +53,10 @@ export function targets() {
 export function values() {
   // @ts-expect-error a misspelled value
   any.text("~/.name", env.GIT_EMIAL);
-  // @ts-expect-error a value only some profiles require may be unset, so it takes a fallback first
-  any.text("~/.note", env.DEVBOX_NOTE);
-  // @ts-expect-error a value that may be unset needs a fallback first
   any.text("~/.editor", env.EDITOR_PATH);
+  any.text("~/.editor", env.EDITOR_PATH.or("vi"));
+  any.text("~/.editor", fmt`${env.EDITOR_PATH} --wait`);
+  any.step("editor", { env: { EDITOR: env.EDITOR_PATH }, check: onPath("vi"), run: shell`true` });
   // @ts-expect-error the build does not know a value of the machine, so === is never right
   if (env.GIT_SIGNING_FORMAT === "ssh") return;
   // @ts-expect-error the comparison knows the options
@@ -207,8 +207,6 @@ export function skills() {
   any.skills("~/.claude/skills", "common/agents/skills", { requires: { reveiw: "git" } });
   // @ts-expect-error a skill of another folder
   any.skills("~/.claude/skills", "common/agents/skills", { exclude: ["xcode"] });
-  // @ts-expect-error a folder that holds no skills
-  any.skills("~/.claude/skills", "common/agents");
   // @ts-expect-error a folder that holds no skill yet has no names
   any.skills("~/.claude/skills", "empty/skills", { exclude: ["review"] });
   // @ts-expect-error the folder of the skills comes second, since rig.yaml no longer names it
@@ -283,6 +281,8 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { claude: {} } });
   // @ts-expect-error a skill that is not in the folder from names
   agents(any, { instructions: "base/editorconfig", for: { claude: {} }, skills: { from: "common/agents/skills", exclude: ["xcode"] } });
+  // @ts-expect-error a skill that is not in the folder from names, in requires
+  agents(any, { instructions: "base/editorconfig", for: { claude: {} }, skills: { from: "common/agents/skills", requires: { reveiw: "gh" } } });
   // @ts-expect-error a skill that is in no folder, on one agent
   agents(any, { instructions: "base/editorconfig", for: { claude: { skills: { only: ["reveiw"] } } }, skills: { from: "common/agents/skills" } });
   agents(any, { instructions: "base/editorconfig", for: { claude: {}, opencode: { format: "v1" } }, skills: { from: "common/agents/skills", requires: { review: "gh" } } });

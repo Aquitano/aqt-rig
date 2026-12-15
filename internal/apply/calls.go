@@ -13,6 +13,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -31,6 +32,7 @@ type verdict struct {
 // change, and each link, file and step is made at its place. Skill links follow.
 func (r *run) calls() error {
 	r.recorded = r.linksInHome(r.before.Links)
+	r.skillRecords = r.linksInHome(skills.Records(r.before, r.env.Home))
 	r.installed = slices.Clone(r.before.Installed)
 	if err := r.readValues(); err != nil {
 		return err
@@ -44,26 +46,22 @@ func (r *run) calls() error {
 		return err
 	}
 	wants, held := r.linkWants()
-	skillWants := r.skillWants()
-	r.skillPaths, r.skillsAsked = map[string]bool{}, map[string]links.Entry{}
-	for _, w := range skillWants {
-		r.skillPaths[filepath.Clean(w.Path)] = true
-	}
-	wants = append(wants, skillWants...)
-	entries := r.planLinks(wants, r.linkRecords(held))
-	if err := r.askInTheWay(entries, files); err != nil {
+	entries := r.planLinks(links.Input{Want: wants, Recorded: r.linkRecords(held)})
+	skillEntries := r.planLinks(links.Input{Want: r.skillWants(), Recorded: r.skillRecords, Skills: true})
+	if err := r.askInTheWay(slices.Concat(entries, skillEntries), files); err != nil {
 		return err
+	}
+	r.skillsAsked = map[string]links.Entry{}
+	for _, e := range skillEntries {
+		if e.Action == links.InTheWay {
+			r.skillsAsked[e.Path] = e
+		}
 	}
 	r.entries = map[string]links.Entry{}
 	for _, e := range entries {
-		switch {
-		case r.skillPaths[e.Path]:
-			if e.Action == links.InTheWay {
-				r.skillsAsked[e.Path] = e
-			}
-		case e.Action == links.RemoveStale || e.Action == links.Forget || e.Action == links.MoveBack:
+		if e.Action == links.RemoveStale || e.Action == links.Forget || e.Action == links.MoveBack {
 			r.link(e)
-		default:
+		} else {
 			r.entries[e.Path] = e
 		}
 	}
@@ -136,7 +134,7 @@ func (r *run) settleLinks(fileTargets map[string]bool) {
 			old = append(old, l)
 		}
 	}
-	for _, e := range r.planLinks(nil, old) {
+	for _, e := range r.planLinks(links.Input{Recorded: old}) {
 		r.link(e)
 		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == e.Path && !result.Failed() }) {
 			r.unsettled[e.Path] = true
@@ -285,7 +283,7 @@ func (r *run) link(e links.Entry) {
 	replace := r.replaceLinks[e.Path]
 	if replace && !r.opts.DryRun && e.Action == links.InTheWay && isReal(e.Found) {
 		e.Backup = links.FreeBackup(e.Backup)
-		if err := r.claimLink(e); err != nil {
+		if err := r.claimLinks(func(st *state.State) *[]state.Link { return &st.Links }, e); err != nil {
 			r.print(Fail, "link", fmt.Sprintf("%s: nothing replaced, the record of where it moves could not be saved: %v", e.Target, err))
 			r.fail(e.Target)
 			return
@@ -302,17 +300,24 @@ func (r *run) link(e links.Entry) {
 	}
 }
 
-// claimLink saves the record of a link that replaces a real file or folder before the move, with
-// where it moves, so a run cut off after the move still knows where to move it back from. A record
-// that already names a copy keeps it, since that copy is what the link replaced first.
-func (r *run) claimLink(e links.Entry) error {
+// claimLinks saves the records of links about to be made into the records of their kind, with
+// where a real file or folder in the way moves, so a run cut off after the move still knows where
+// to move it back from. A record that already names a copy keeps it, since that copy is what the
+// link replaced first.
+func (r *run) claimLinks(kind func(*state.State) *[]state.Link, entries ...links.Entry) error {
 	return r.store.Update(func(st *state.State) {
-		same := func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path }
-		movedTo := e.Backup
-		if i := slices.IndexFunc(st.Links, same); i >= 0 {
-			movedTo = cmp.Or(st.Links[i].MovedTo, movedTo)
+		records := kind(st)
+		for _, e := range entries {
+			same := func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path }
+			movedTo := ""
+			if isReal(e.Found) {
+				movedTo = e.Backup
+			}
+			if i := slices.IndexFunc(*records, same); i >= 0 {
+				movedTo = cmp.Or((*records)[i].MovedTo, movedTo)
+			}
+			*records = append(slices.DeleteFunc(*records, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
 		}
-		st.Links = append(slices.DeleteFunc(st.Links, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
 	})
 }
 
@@ -409,13 +414,13 @@ func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
 	return step, missing, exposed
 }
 
-// warnUnguarded warns of each file of this machine's values that git does not ignore, in a repo
-// the user chose, since only there does git run.
+// warnUnguarded warns of this machine's values file when git does not ignore it, in a repo the
+// user chose, since only there does git run.
 func (r *run) warnUnguarded() {
 	if r.env.NotChosen {
 		return
 	}
-	unguarded, err := values.FindUnguarded(r.ctx, r.env.Repo, r.plan.Profile)
+	unguarded, err := values.FindUnguarded(r.ctx, r.env.Repo)
 	if err != nil {
 		r.print(Warn, "values", err.Error())
 	}
@@ -442,7 +447,7 @@ func (r *run) readValues() error {
 	asks := len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil
 	if asks {
 		if ignored, err := values.LocalIgnored(r.ctx, r.env.Repo); err != nil || !ignored {
-			r.print(Warn, "values", "this machine needs "+names.List(missing)+", but git does not ignore "+values.Local+", where apply keeps them; add "+values.Local+" and .env.*.local to .gitignore, then apply again")
+			r.print(Warn, "values", "this machine needs "+names.List(missing)+", but git does not ignore "+values.Local+", where apply keeps them; add "+values.Local+" to .gitignore, then apply again")
 			asks = false
 		}
 	}
@@ -462,12 +467,12 @@ func (r *run) readValues() error {
 	return nil
 }
 
-// records are the link records to save: the links of this run's results that are aqt-rig's, and
-// the recorded ones it did not get to, so a run that stops keeps them.
-func (r *run) records() []state.Link {
-	made := links.Made(r.linkResults, r.recorded)
-	for _, link := range r.recorded {
-		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == filepath.Clean(link.Path) }) {
+// records are the link records to save: the links of results that are aqt-rig's, and the
+// recorded ones without a result, so a run that stops keeps them.
+func records(results []links.Result, recorded []state.Link) []state.Link {
+	made := links.Made(results, recorded)
+	for _, link := range recorded {
+		if !slices.ContainsFunc(results, func(result links.Result) bool { return result.Path == filepath.Clean(link.Path) }) {
 			made = append(made, link)
 		}
 	}

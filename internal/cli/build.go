@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,10 +17,11 @@ func runtimeFor(sys *System) rigts.Runtime {
 	return rigts.Runtime{Home: sys.Home, Getenv: sys.Getenv, Environ: sys.Environ, Stderr: sys.Stderr}
 }
 
-// builtMachine is the machine found works on after running rig.ts, and with write also making
-// the hook match rig.yaml and writing .rig/aqt-rig.ts. Write only a repo chosenRepo gave; one the
-// user did not choose is read without its programs. With pinned it first refuses, as
-// holdForPin does, before it builds or writes anything.
+// builtMachine is the machine found works on after running rig.ts, and with write also installing
+// the pre-push hook and writing .rig/aqt-rig.ts, unless the repo does not declare the profile the
+// machine should use. Write only a repo chosenRepo gave; one the user did not choose is read
+// without its programs. With pinned it first refuses, as holdForPin does, before it builds or
+// writes anything.
 func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Repo, remembered config.Machine, write, pinned bool) (machine, error) {
 	repo := found.Path
 	p := g.printer(sys)
@@ -28,14 +30,25 @@ func (g *globals) builtMachine(ctx context.Context, sys *System, found config.Re
 			return machine{}, err
 		}
 	}
-	if write {
-		prepareClone(ctx, p, repo)
-	}
-	if _, err := runRig(ctx, sys, repo, write); err != nil {
+	if _, err := runRig(ctx, sys, repo, false); err != nil {
 		return machine{}, err
 	}
 	m, err := machineAt(repo, remembered)
 	m.notChosen = !found.Chosen()
+	if !write || errors.Is(err, config.ErrUnknownProfile) {
+		return m, err
+	}
+	prepareClone(ctx, p, repo)
+	if _, rigErr := config.LoadRig(repo); rigErr != nil {
+		return m, err
+	}
+	_, helperErr := runtimeFor(sys).RefreshHelper(ctx, repo)
+	switch {
+	case ctx.Err() != nil:
+		return machine{}, fmt.Errorf("interrupted: %w", ctx.Err())
+	case err == nil && helperErr != nil:
+		return machine{}, helperErr
+	}
 	return m, err
 }
 
@@ -68,28 +81,19 @@ func runRig(ctx context.Context, sys *System, repo string, write bool) (config.B
 	return built, nil
 }
 
-// prepareClone makes the clone's pre-push hook match rig.yaml.
+// prepareClone installs the clone's pre-push hook and says what it did.
 func prepareClone(ctx context.Context, p printer, repo string) {
-	rig, err := config.LoadRig(repo)
-	if err != nil {
-		return
-	}
-	ensureHook(ctx, p.line, repo, rig)
-}
-
-// ensureHook makes the clone's pre-push hook match rig.yaml and says what it did.
-func ensureHook(ctx context.Context, say apply.Printer, repo string, rig config.Rig) {
 	if !isGitRepo(repo) {
 		return
 	}
-	result, err := hook.Ensure(ctx, repo, rig.Hooks.PrePush)
+	result, err := hook.Ensure(ctx, repo)
 	switch {
 	case err != nil:
-		say(apply.Warn, "hook", err.Error())
+		p.line(apply.Warn, "hook", err.Error())
 	case result.NeedsOwner():
-		say(apply.Warn, "hook", result.Message())
+		p.line(apply.Warn, "hook", result.Message())
 	case result.Message() != "":
-		say(apply.Info, "hook", result.Message())
+		p.line(apply.Info, "hook", result.Message())
 	}
 }
 

@@ -182,15 +182,14 @@ func (v ValueTypes) declarations() string {
 			"type Env = EnvOf<CoercedEnvSchema, PublicNames>;\n"
 	case v.Loose != nil:
 		return "\n/** Varlock wrote no types for .env.schema, so every name is allowed as public text. */\n" +
-			"type Env = { readonly [name: string]: Var<string> & OptionalVar<string> };\n"
+			"type Env = { readonly [name: string]: OptionalVar<string> };\n"
 	}
 	return "\n/** The repo has no .env.schema, so it declares no value. */\ntype Env = {};\n"
 }
 
-// skillFolders maps each folder of the repo with a skill directly in it, and each sync.commit
-// folder of rig.yaml, which m.skills may name before it holds a skill, to the union of the names
-// of its skills, never for none. It maps any folder to any name when there is no such folder. A
-// folder in a dot folder is found only as a sync.commit folder, and no folder repoFiles skips is.
+// skillFolders maps each folder of the repo with a skill directly in it to the union of the names
+// of its skills, and any folder to any name when the repo has no skill. A folder in a dot folder
+// is left out, as are the folders repoFiles skips.
 func skillFolders(repo string, files []string) string {
 	folders := map[string]bool{}
 	for _, file := range files {
@@ -200,19 +199,12 @@ func skillFolders(repo string, files []string) string {
 			folders[folder] = true
 		}
 	}
-	rig, err := config.LoadRig(repo)
-	if err != nil {
-		rig = config.DefaultRig()
-	}
-	for _, commit := range rig.Sync.Commit {
-		if folder := path.Clean(strings.Trim(commit, "/")); filepath.IsLocal(filepath.FromSlash(folder)) && utf8.ValidString(folder) {
-			folders[folder] = true
-		}
-	}
 	var entries strings.Builder
 	for _, folder := range slices.Sorted(maps.Keys(folders)) {
-		key, _ := json.Marshal(folder)
-		fmt.Fprintf(&entries, "  readonly %s: %s;\n", key, stringUnion(config.SkillNames(filepath.Join(repo, filepath.FromSlash(folder)))))
+		if names := config.SkillNames(filepath.Join(repo, filepath.FromSlash(folder))); len(names) > 0 {
+			key, _ := json.Marshal(folder)
+			fmt.Fprintf(&entries, "  readonly %s: %s;\n", key, stringUnion(names))
+		}
 	}
 	if entries.Len() == 0 {
 		return "{ readonly [folder: string]: string }"

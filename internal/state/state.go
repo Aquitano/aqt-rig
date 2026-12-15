@@ -25,8 +25,11 @@ type State struct {
 	Sync  *SyncRecord  `json:"sync,omitempty"`
 	// Upgrade is the last upgrade run that was not a dry run.
 	Upgrade *UpgradeResult `json:"upgrade,omitempty"`
-	// Skills is where the last apply linked skills from and into.
+	// Skills is where a release before 0.8 linked skills from and into. apply adopts the skill links
+	// it shows once, and then drops it.
 	Skills *SkillLayout `json:"skills,omitempty"`
+	// SkillLinks are the links apply made in agents' skills folders.
+	SkillLinks []Link `json:"skill_links,omitempty"`
 	// Report is the last attempt to send the status to the URL machine.yaml names.
 	Report *ReportResult `json:"report,omitempty"`
 	// Extensions is the install of the repo's extensions, which is nil when none is installed.
@@ -87,13 +90,11 @@ type ReportResult struct {
 	Error string    `json:"error,omitempty"`
 }
 
-// SkillLayout is the source and the agent folders the skill links of an apply used, as absolute
-// paths, so the next apply can clean up folders and a source the config no longer names.
+// SkillLayout is the source and the agent folders the skill links of an apply before 0.8 used, as
+// absolute paths.
 type SkillLayout struct {
 	Source string   `json:"source"`
 	Dirs   []string `json:"dirs"`
-	// Selected are the skills each folder got, by folder, which a run that holds back keeps to.
-	Selected map[string][]string `json:"selected,omitempty"`
 }
 
 // Link is a link in the home folder that aqt-rig made. Every path is absolute. MovedTo is where

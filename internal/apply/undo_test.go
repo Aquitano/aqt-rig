@@ -563,6 +563,48 @@ func TestAFileGivenBackComesBackByteForByte(t *testing.T) {
 	}
 }
 
+// Before its first write into a real file it did not create, a file written whole or key by key,
+// apply copies the file as it is, with its mode, to a free .pre-aqt-rig path and names it. A later
+// write makes no second copy, and a give-back comes from the records and leaves the copy.
+func TestTheFirstWriteIntoAnOwnersFileKeepsACopyOfIt(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	npmrc, settings := "//registry.npmjs.org/:_authToken=npm_SECRET\n", `{"app": 1}`
+	m.writeHome(".npmrc", npmrc)
+	if err := os.Chmod(filepath.Join(m.home, ".npmrc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.writeHome(".npmrc.pre-aqt-rig", "the owner's\n")
+	m.writeHome(".config/app/settings.json", settings)
+	release := m.addFiles(rigtest.File{Target: "~/.npmrc", Format: "ini", JSON: map[string]any{"fund": false}})
+
+	m.apply(apply.Options{DryRun: true})
+	if !m.printed("~/.config/app/settings.json: would be updated; would copy the old file to ~/.config/app/settings.json.pre-aqt-rig first") {
+		t.Errorf("the dry run does not name the copy:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.applyAtTerminal("main")
+	if m.read(".npmrc.pre-aqt-rig-2") != npmrc || m.read(".npmrc.pre-aqt-rig") != "the owner's\n" || !m.printed("~/.npmrc: updated; the old file is copied to ~/.npmrc.pre-aqt-rig-2") {
+		t.Errorf("~/.npmrc was not copied to a free path: %q\n%s", m.read(".npmrc.pre-aqt-rig-2"), strings.Join(m.lines, "\n"))
+	}
+	if m.read(".config/app/settings.json.pre-aqt-rig") != settings || !m.printed("~/.config/app/settings.json: updated; the old file is copied to ~/.config/app/settings.json.pre-aqt-rig") {
+		t.Errorf("~/.config/app/settings.json was not copied: %q\n%s", m.read(".config/app/settings.json.pre-aqt-rig"), strings.Join(m.lines, "\n"))
+	}
+	if info, err := os.Stat(filepath.Join(m.home, ".npmrc.pre-aqt-rig-2")); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the copy of ~/.npmrc: %v, %v", info, err)
+	}
+
+	m.setFile(settingsOf("sonnet"))
+	m.apply(apply.Options{})
+	if _, err := os.Lstat(filepath.Join(m.home, ".config/app/settings.json.pre-aqt-rig-2")); err == nil || m.printed("copied") {
+		t.Errorf("a later write copied the file again:\n%s", strings.Join(m.lines, "\n"))
+	}
+	release()
+	m.apply(apply.Options{})
+	if m.read(".npmrc") != npmrc || m.read(".npmrc.pre-aqt-rig-2") != npmrc {
+		t.Errorf("removing the line gave back %q and left the copy as %q", m.read(".npmrc"), m.read(".npmrc.pre-aqt-rig-2"))
+	}
+}
+
 // A key aqt-rig found as wanted, which the app and the profile then both change, is in the one
 // question, a yes takes it, and removing its line gives back what the app had set.
 func TestTheQuestionNamesAFoundKeyThatBothSidesChanged(t *testing.T) {

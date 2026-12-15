@@ -134,7 +134,7 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	checkout := filepath.Join(f.home, ".dotfiles")
 
 	out := f.expect(0, "init", remote)
-	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h"} {
+	for _, want := range []string{"clone    " + remote + " into " + checkout, "timer    aqt-rig-sync scheduled, every 1h\n", "timer    syncs every 1h, no scheduled upgrades; set upgrade: in rig.yaml to add them\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
@@ -178,6 +178,17 @@ func TestInitClonesAppliesAndSchedulesAndASecondInitChangesNothing(t *testing.T)
 	f.expect(0, "timer", "off")
 	if out := f.expect(0, "status"); !strings.Contains(out, "timer     off: aqt-rig timer on --repo "+printed(checkout)+"\n") {
 		t.Errorf("status after timer off:\n%s", out)
+	}
+}
+
+func TestInitSaysWhatTheTimerUpgradesRightAfterItSchedulesIt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.write(f.repo, "rig.yaml", "upgrade: {every: daily, managers: [mise, brew-formulae]}\n")
+	want := "timer    aqt-rig-sync scheduled, every 1h\ntimer    syncs every 1h and upgrades mise and Homebrew formulae daily\n"
+	if out := f.expect(0, "--repo", f.repo, "init"); !strings.Contains(out, want) {
+		t.Errorf("init does not say %q:\n%s", want, out)
 	}
 }
 
@@ -417,6 +428,21 @@ func TestUpgradeFromTheCommandLineShowsInStatus(t *testing.T) {
 	}
 }
 
+// managers: [] is how a repo upgrades nothing, also when someone runs upgrade.
+func TestUpgradeWithAnEmptyListOfManagersUpgradesNothing(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.machine = newFakeMachine()
+	f.write(f.repo, "rig.yaml", "upgrade: {managers: []}\n")
+	out := f.expect(0, "--repo", f.repo, "upgrade")
+	if !strings.Contains(out, "upgrade  upgrade.managers is empty; nothing to upgrade\n") || len(f.machine.ran) > 0 {
+		t.Errorf("upgrade ran %v:\n%s", f.machine.ran, out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "upgrade   never ran here\n") {
+		t.Errorf("status after upgrade:\n%s", out)
+	}
+}
+
 func TestVersionSaysWhatTheBuildKnows(t *testing.T) {
 	t.Parallel()
 	checkout := &debug.BuildInfo{Main: debug.Module{Version: "v0.0.0-20261201162256-7742a1e06e77+dirty"}, Settings: []debug.BuildSetting{
@@ -451,30 +477,46 @@ func TestInitStillSchedulesWhenAStepFails(t *testing.T) {
 	}
 }
 
-func TestInitWithoutATerminalMovesARealFileAsideAndLinks(t *testing.T) {
+// init decides what is in the way as apply does: without a terminal it keeps it, at a terminal it
+// asks the one question, and --replace-in-the-way replaces it without asking, as a yes would.
+func TestInitAsksAboutWhatIsInTheWayAndTheFlagReplacesIt(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.machine = newFakeMachine()
-	f.setModule(rigtest.Module{
-		Dir:       "base",
-		Link:      rigtest.Paths{{"~/.editorconfig", "editorconfig"}},
-		AfterLink: []rigtest.Step{{Name: "late", Check: "false", Run: `echo after >> "$HOME/log"`}},
-	})
+	f.setModule(rigtest.Module{Dir: "base", Link: rigtest.Paths{{"~/.editorconfig", "editorconfig"}}})
 	f.write(f.repo, "base/editorconfig", "root = true\n")
 	f.write(f.home, ".editorconfig", "mine\n")
-	out := f.expect(0, "--repo", f.repo, "init")
 	read := func(name string) string {
 		data, _ := os.ReadFile(filepath.Join(f.home, name))
 		return string(data)
 	}
-	if _, err := os.Readlink(filepath.Join(f.home, ".editorconfig")); err != nil || read(".editorconfig") != "root = true\n" {
-		t.Errorf("~/.editorconfig is not the repo's link: %q, %v", read(".editorconfig"), err)
+	linked := func(name string) bool {
+		_, err := os.Readlink(filepath.Join(f.home, name))
+		return err == nil
 	}
-	if read(".editorconfig.pre-aqt-rig") != "mine\n" || !strings.Contains(out, "moved to ~/.editorconfig.pre-aqt-rig") {
-		t.Errorf("~/.editorconfig.pre-aqt-rig reads %q; output:\n%s", read(".editorconfig.pre-aqt-rig"), out)
+
+	out := f.expect(0, "--repo", f.repo, "init")
+	if linked(".editorconfig") || read(".editorconfig") != "mine\n" || !strings.HasSuffix(out, "done     this machine is set up, except what is in the way: ~/.editorconfig\n") {
+		t.Errorf("init without a terminal replaced ~/.editorconfig (%q) or did not say it kept it:\n%s", read(".editorconfig"), out)
 	}
-	if read("log") != "after\n" {
-		t.Errorf("the after-link step did not run once: %q", read("log"))
+
+	answers := &setupAnswers{}
+	f.configure = func(sys *cli.System) { sys.Prompter = answers }
+	f.terminal = true
+	out = f.expect(0, "--repo", f.repo, "init", "--install-tools=never")
+	if len(answers.questions) != 1 || !strings.Contains(answers.questions[0], "~/.editorconfig (a real file)") {
+		t.Errorf("questions %q, want one that names ~/.editorconfig", answers.questions)
+	}
+	if !linked(".editorconfig") || read(".editorconfig.pre-aqt-rig") != "mine\n" || !strings.Contains(out, "moved to ~/.editorconfig.pre-aqt-rig") {
+		t.Errorf("a yes did not move ~/.editorconfig aside (%q):\n%s", read(".editorconfig.pre-aqt-rig"), out)
+	}
+
+	f.configure, f.terminal = nil, false
+	f.setModule(rigtest.Module{Dir: "base", Link: rigtest.Paths{{"~/.editorconfig", "editorconfig"}, {"~/.toolrc", "editorconfig"}}})
+	f.write(f.home, ".toolrc", "mine too\n")
+	out = f.expect(0, "--repo", f.repo, "init", "--replace-in-the-way")
+	if !linked(".toolrc") || read(".toolrc.pre-aqt-rig") != "mine too\n" || !strings.HasSuffix(out, "done     this machine is set up\n") {
+		t.Errorf("--replace-in-the-way did not move ~/.toolrc aside (%q):\n%s", read(".toolrc.pre-aqt-rig"), out)
 	}
 }
 
@@ -681,8 +723,8 @@ func TestSyncRunsRigTSOrRecordsWhyItDoesNotBuild(t *testing.T) {
 	f.writeIn(dir, "rig.ts", "throw new Error(\"not yet\");\n"+mustRead(t, filepath.Join(dir, "rig.ts")))
 	commit("feat: a rig.ts that fails")
 	f.expect(1, "--repo", dir, "sync")
-	if a := f.status("--repo", dir).Apply; a.State != "error" || !strings.Contains(a.Error, "Error: not yet at rig.ts:1:7") {
-		t.Errorf("status --json after a rig.ts that does not build: apply %+v", a)
+	if s := f.status("--repo", dir).Sync; s.State != state.SyncError || s.Reason == nil || s.Reason.Code != state.ReasonConfigInvalid || !strings.Contains(s.Reason.Message, "Error: not yet at rig.ts:1:7") {
+		t.Errorf("status --json after a rig.ts that does not build: sync %+v", s)
 	}
 }
 

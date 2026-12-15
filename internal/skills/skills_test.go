@@ -1,11 +1,11 @@
 package skills_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +18,8 @@ import (
 type fixture struct {
 	home, repo, source string
 	profiles           config.Skills
+	// records are the skill links apply recorded.
+	records []state.Link
 }
 
 func setup(t *testing.T) *fixture {
@@ -53,21 +55,20 @@ func (f *fixture) plan(t *testing.T) skills.Plan {
 }
 
 func (f *fixture) links(plan skills.Plan) []links.Entry {
-	return links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: plan.Wants(f.home)})
+	return links.Plan(links.Input{Home: f.home, Repo: f.repo, Want: plan.Wants(f.home), Recorded: f.records, Skills: true})
 }
 
-// apply prunes and links as apply does, and never replaces what is in the way.
+// apply links and unlinks as apply does, keeps the records, and never replaces what is in the way.
 func (f *fixture) apply(t *testing.T) skills.Plan {
 	t.Helper()
 	plan := f.plan(t)
-	if _, errs := skills.Prune(plan); len(errs) > 0 {
-		t.Fatal(errs)
-	}
-	for _, r := range links.Execute(f.links(plan), false) {
+	results := links.Execute(f.links(plan), false)
+	for _, r := range results {
 		if r.Failed() {
 			t.Fatalf("%s: %v", r.Target, r.Err)
 		}
 	}
+	f.records = links.Made(results, f.records)
 	return plan
 }
 
@@ -111,11 +112,6 @@ func status(plan skills.Plan, agent, skill string) skills.Status {
 
 func TestLinksEachSkill(t *testing.T) {
 	f := setup(t)
-	mkdir(t, filepath.Join(f.home, ".agents", "skills"))
-	mkdir(t, filepath.Join(f.home, ".claude", "skills"))
-	if err := os.Symlink(filepath.Join(f.home, ".agents", "skills", "gone"), f.link("claude", "gone")); err != nil {
-		t.Fatal(err)
-	}
 	f.apply(t)
 	for _, agent := range []string{"agents", "claude"} {
 		for _, skill := range []string{"alpha", "beta"} {
@@ -123,9 +119,6 @@ func TestLinksEachSkill(t *testing.T) {
 				t.Errorf("%s/%s is not linked", agent, skill)
 			}
 		}
-	}
-	if links.Exists(f.link("claude", "gone")) {
-		t.Error("a dangling link was kept")
 	}
 	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
 		t.Errorf("second plan says %v, want InPlace", a)
@@ -148,8 +141,11 @@ func TestAHomeReachedThroughALinkWorksTheSame(t *testing.T) {
 	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
 		t.Errorf("alpha: %v, want InPlace", a)
 	}
-	if links.Exists(f.link("claude", "beta")) || links.Exists(f.link("agents", "gone")) {
-		t.Error("a stale or dangling link stayed")
+	if links.Exists(f.link("claude", "beta")) {
+		t.Error("the link of an excluded skill stayed")
+	}
+	if !links.Exists(f.link("agents", "gone")) {
+		t.Error("a dead link aqt-rig did not make was removed")
 	}
 }
 
@@ -191,11 +187,6 @@ func TestSkillsThatShouldNotBeLinkedLoseTheirLinks(t *testing.T) {
 	}
 	if s := status(plan, "claude", "alpha"); s != skills.Excluded {
 		t.Errorf("alpha for claude, excluded and without its command: %v, want Excluded", s)
-	}
-	for dir, selected := range plan.Layout(f.repo).Selected {
-		if filepath.Base(filepath.Dir(dir)) == ".claude" && slices.Contains(selected, "alpha") {
-			t.Errorf("the layout records excluded alpha as selected for claude: %v", selected)
-		}
 	}
 	if s := status(plan, "claude", "gamma"); s != skills.Excluded {
 		t.Errorf("gamma for claude: %v, want Excluded", s)
@@ -250,33 +241,11 @@ func TestAnExcludedSkillLosesALinkAnEarlierVersionMadeBelowAJunction(t *testing.
 	if _, err := os.Stat(filepath.Join(link, "SKILL.md")); err != nil {
 		t.Fatalf("the link an earlier version made does not open: %v", err)
 	}
+	f.records = skills.Records(state.State{Skills: &state.SkillLayout{Source: f.source, Dirs: []string{filepath.Dir(link)}}}, f.home)
 	f.profiles.Agents[1].Exclude = []string{"synced", "alpha"}
 	f.apply(t)
 	if links.Exists(link) {
 		t.Error("the excluded skill kept its link")
-	}
-}
-
-func TestASkillLinkWhoseTargetCannotBeReadIsNotPruned(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a folder this user cannot search")
-	}
-	f := setup(t)
-	locked := filepath.Join(f.home, ".agents", "skills")
-	mkdir(t, filepath.Join(locked, "gone"))
-	mkdir(t, filepath.Dir(f.link("claude", "gone")))
-	if err := os.Symlink(filepath.Join(locked, "gone"), f.link("claude", "gone")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
-	if _, errs := skills.Prune(f.plan(t)); len(errs) > 0 {
-		t.Fatal(errs)
-	}
-	if !links.Exists(f.link("claude", "gone")) {
-		t.Error("a link whose target exists but cannot be read was pruned as dangling")
 	}
 }
 
@@ -318,6 +287,7 @@ func TestAJunctionToTheSkillCountsAsLinked(t *testing.T) {
 	if a := f.action(t, f.link("claude", "alpha")); a != links.InPlace {
 		t.Errorf("action %v, want InPlace", a)
 	}
+	f.records = []state.Link{{Path: f.link("claude", "alpha"), Source: filepath.Join(f.source, "alpha")}}
 	f.profiles.Agents[1].Exclude = []string{"alpha"}
 	f.apply(t)
 	if links.Exists(f.link("claude", "alpha")) || !links.Exists(filepath.Join(f.source, "alpha", "SKILL.md")) {
@@ -334,21 +304,6 @@ func TestAnAgentFolderThatLeadsOutOfHomeThroughALinkIsRefused(t *testing.T) {
 	f.profiles.Agents[0].Dir = "~/.shared/skills"
 	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "leads out of the home folder") {
 		t.Errorf("MakePlan = %v", err)
-	}
-}
-
-func TestCleanupLeavesALinkNamedOtherThanItsSkill(t *testing.T) {
-	f := setup(t)
-	bin := filepath.Join(f.home, "bin")
-	mkdir(t, bin)
-	mine := filepath.Join(bin, "quick-review")
-	if err := os.Symlink(filepath.Join(f.source, "alpha"), mine); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
-	}
-	f.profiles.Agents = []config.SkillAgent{{Dir: "~/bin", Exclude: []string{"*"}}}
-	f.apply(t)
-	if _, err := os.Lstat(mine); err != nil {
-		t.Errorf("cleanup removed the owner's link: %v", err)
 	}
 }
 
@@ -376,46 +331,83 @@ func TestAgentFoldersNestedButForCaseMeetWhereCaseIsIgnored(t *testing.T) {
 	}
 }
 
-func TestARetiredFolderThatIsALinkIsNotCleaned(t *testing.T) {
+// A recorded link the plan no longer wants is not removed through a folder that became a link since:
+// what lies behind it is elsewhere. An agent's folder that is a link refuses the removal, and a
+// folder that leads out of the home folder holds its records back.
+func TestARecordedLinkBehindAFolderThatBecameALinkStays(t *testing.T) {
 	f := setup(t)
-	elsewhere := t.TempDir()
-	if err := os.Symlink(filepath.Join(f.source, "alpha"), filepath.Join(elsewhere, "alpha")); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
+	elsewhere, outside := t.TempDir(), t.TempDir()
+	mkdir(t, filepath.Join(outside, "skills"))
+	for _, path := range []string{filepath.Join(elsewhere, "alpha"), filepath.Join(outside, "skills", "alpha")} {
+		if err := os.Symlink(filepath.Join(f.source, "alpha"), path); err != nil {
+			t.Skipf("this machine cannot make links: %v", err)
+		}
 	}
-	retired := filepath.Join(f.home, ".old")
-	if err := os.Symlink(elsewhere, retired); err != nil {
+	mkdir(t, filepath.Join(f.home, ".old"))
+	retired, gone := filepath.Join(f.home, ".old", "skills"), filepath.Join(f.home, ".gone")
+	for path, target := range map[string]string{retired: elsewhere, gone: outside} {
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := f.plan(t)
+	decided, held, out := plan.Hold([]state.Link{
+		{Path: filepath.Join(retired, "alpha"), Source: filepath.Join(f.source, "alpha")},
+		{Path: filepath.Join(gone, "skills", "alpha"), Source: filepath.Join(f.source, "alpha")},
+	}, f.home)
+	if len(held) != 1 || len(out) != 1 || !links.SamePath(out[0], filepath.Join(gone, "skills")) {
+		t.Errorf("held %v and named %v, want the record behind ~/.gone", held, out)
+	}
+	f.records = decided
+	var failed []links.Result
+	for _, r := range links.Execute(f.links(plan), false) {
+		if r.Failed() {
+			failed = append(failed, r)
+		}
+	}
+	var onTheWay *links.LinkOnTheWayError
+	if len(failed) != 1 || !errors.As(failed[0].Err, &onTheWay) || onTheWay.Folder != "~/.old/skills" {
+		t.Errorf("failed %v, want the recorded link behind ~/.old/skills, named so", failed)
+	}
+	for _, path := range []string{filepath.Join(elsewhere, "alpha"), filepath.Join(outside, "skills", "alpha")} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("a link behind a folder that became a link was removed: %v", err)
+		}
+	}
+	if adopted := skills.Records(state.State{Skills: &state.SkillLayout{Source: f.source, Dirs: []string{filepath.Join(gone, "skills")}}}, f.home); len(adopted) > 0 {
+		t.Errorf("adopted %v from a folder that leads out of the home folder", adopted)
+	}
+	if err := os.Remove(filepath.Join(outside, "skills", "alpha")); err != nil {
 		t.Fatal(err)
 	}
-	before := &state.SkillLayout{Source: links.Canonical(f.source), Dirs: []string{retired}}
-	_, errs := skills.Retire(before, f.plan(t), f.home, f.repo)
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
-		t.Errorf("Retire = %v", errs)
-	}
-	if _, err := os.Lstat(filepath.Join(elsewhere, "alpha")); err != nil {
-		t.Errorf("a link behind a retired folder that is a link was removed: %v", err)
+	if _, held, out := plan.Hold(held, f.home); len(held)+len(out) > 0 {
+		t.Errorf("held %v and named %v once the owner removed the link by hand", held, out)
 	}
 }
 
-func TestAnAgentFolderThatBecameALinkIsNotCleanedOfAnOldSource(t *testing.T) {
+// A link the owner put in place of one aqt-rig made stays the owner's, also once the profile takes
+// the skills from the folder it points into.
+func TestALinkThatReplacedAqtRigsStaysTheOwnersWhenTheSourceMovesToIt(t *testing.T) {
 	f := setup(t)
-	oldSource := filepath.Join(t.TempDir(), "skills")
-	mkdir(t, filepath.Join(oldSource, "alpha"))
-	elsewhere := t.TempDir()
-	if err := os.Symlink(filepath.Join(oldSource, "alpha"), filepath.Join(elsewhere, "alpha")); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
-	}
-	mkdir(t, filepath.Join(f.home, ".claude"))
-	agent := filepath.Join(f.home, ".claude", "skills")
-	if err := os.Symlink(elsewhere, agent); err != nil {
+	f.apply(t)
+	other := filepath.Join(f.repo, "other", "skills")
+	mkdir(t, filepath.Join(other, "alpha"))
+	if err := os.WriteFile(filepath.Join(other, "alpha", "SKILL.md"), []byte("# alpha\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before := &state.SkillLayout{Source: links.Canonical(oldSource), Dirs: []string{agent}}
-	_, errs := skills.Retire(before, f.plan(t), f.home, f.repo)
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "is not cleaned") {
-		t.Errorf("Retire = %v", errs)
+	mine := f.link("claude", "alpha")
+	if err := os.Remove(mine); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(elsewhere, "alpha")); err != nil {
-		t.Errorf("a link outside the home folder was removed through an agent folder that became a link: %v", err)
+	if err := links.Make(mine, filepath.Join(other, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	f.profiles = config.Skills{Source: "other/skills", Agents: []config.SkillAgent{{Dir: "~/.claude/skills", From: "other/skills", Requires: map[string]string{}}}}
+	f.apply(t)
+	f.profiles.Agents[0].Exclude = []string{"alpha"}
+	f.apply(t)
+	if !linksTo(mine, filepath.Join(other, "alpha")) {
+		t.Error("aqt-rig took the owner's link as its own and removed it")
 	}
 }
 
@@ -427,42 +419,31 @@ func TestAFolderIsInsideTheRootOfItsDrive(t *testing.T) {
 	}
 }
 
-func TestTheLayoutLeavesOutABlockedAgent(t *testing.T) {
+// When the profile takes the skills from another folder, the links aqt-rig made follow, those of a
+// folder no agent has any more go, and a link the owner made into the new folder stays.
+func TestAqtRigsLinksFollowTheSourceAndLeaveTheOwnersAlone(t *testing.T) {
 	f := setup(t)
-	mkdir(t, filepath.Join(f.home, ".claude"))
-	blocked := filepath.Join(f.home, ".claude", "skills")
-	if err := os.Symlink(t.TempDir(), blocked); err != nil {
-		t.Skipf("this machine cannot make links: %v", err)
-	}
-	layout := f.plan(t).Layout(f.repo)
-	if slices.ContainsFunc(layout.Dirs, func(d string) bool { return links.SamePath(d, blocked) }) {
-		t.Errorf("layout %v holds the blocked agent's folder", layout.Dirs)
-	}
-}
-
-// Retiring follows the recorded source only: a folder no agent keeps loses aqt-rig's links into it,
-// and keeps a link shaped like them into the source the profile names now, which aqt-rig did not make.
-func TestARetiredFolderKeepsALinkIntoTheNewSource(t *testing.T) {
-	f := setup(t)
-	before := f.apply(t).Layout(f.repo)
+	f.apply(t)
 	other := filepath.Join(f.repo, "other", "skills")
-	mkdir(t, filepath.Join(other, "gamma"))
-	if err := os.WriteFile(filepath.Join(other, "gamma", "SKILL.md"), []byte("# gamma\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"alpha", "gamma"} {
+		mkdir(t, filepath.Join(other, name))
+		if err := os.WriteFile(filepath.Join(other, name, "SKILL.md"), []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	own := f.link("claude", "gamma")
 	if err := os.Symlink(filepath.Join(other, "gamma"), own); err != nil {
 		t.Skipf("this machine cannot make links: %v", err)
 	}
 	f.profiles = config.Skills{Source: "other/skills", Agents: []config.SkillAgent{{Dir: "~/.agents/skills", From: "other/skills", Requires: map[string]string{}}}}
-	removed, errs := skills.Retire(&before, f.plan(t), f.home, f.repo)
-	if len(errs) > 0 || len(removed) != 4 {
-		t.Errorf("Retire removed %v, %v", removed, errs)
+	f.apply(t)
+	if !linksTo(f.link("agents", "alpha"), filepath.Join(other, "alpha")) || !linksTo(f.link("agents", "gamma"), filepath.Join(other, "gamma")) {
+		t.Error("the agent's links do not point into the new folder")
+	}
+	if links.Exists(f.link("claude", "alpha")) || links.Exists(f.link("claude", "beta")) || links.Exists(f.link("agents", "beta")) {
+		t.Error("a link aqt-rig made into the old folder stayed")
 	}
 	if !linksTo(own, filepath.Join(other, "gamma")) {
-		t.Error("a retired folder lost a link into the new source")
-	}
-	if layout := (skills.Plan{}).Layout(f.repo); layout.Source != "" {
-		t.Errorf("the layout of a profile without skills records the source %s", layout.Source)
+		t.Error("the owner's link into the new folder was removed")
 	}
 }

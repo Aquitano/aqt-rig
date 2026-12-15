@@ -44,7 +44,7 @@ Findings come worst first. Start with the first one.
 | `timer-unknown` | attention | The scheduler could not say whether the timer is on. | Report `timer.error` to the owner. |
 | `linger-off` | attention | On Linux, the job runs only while the owner is logged in. | Tell the owner that `sudo loginctl enable-linger <user>` runs it at boot. It needs root, so leave it to them. |
 | `extension-failed` | attention | An extension failed in its last run, as `extensions.failed` lists. | Report its name and error to the owner. |
-| `upgrade-failed` | attention | The last upgrade failed. `upgrade.failed` names the package managers. | Run `aqt-rig upgrade --dry-run` to see why. Run `aqt-rig upgrade` only when the owner asks. |
+| `upgrade-failed` | attention | The last upgrade failed while `rig.yaml` schedules upgrades. `upgrade.failed` names the package managers. | Run `aqt-rig upgrade --dry-run` to see why. Run `aqt-rig upgrade` only when the owner asks. |
 | `report-failed` | attention | The last report to the URL `machine.yaml` names did not arrive. | Report `report.error` to the owner. |
 
 ## `sync.state`
@@ -73,7 +73,7 @@ Findings come worst first. Start with the first one.
 | `rig-version` | The incoming `rig.yaml` pins a release this aqt-rig does not meet. | Follow the pinned release in `sync.md`. |
 | `push-failed` | The push failed. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
 | `unfinished` | The run was interrupted or cut off. | Run `aqt-rig sync` once more. If it stops the same way, report `reason.message` to the owner. |
-| `config-invalid` | The config, `machines.yaml` included, does not load, so apply could not run. | Run `aqt-rig validate` and fix each problem it lists. |
+| `config-invalid` | The config, `machines.yaml` included, does not load, so apply could not run. When `rig.ts` does not build, sync also committed, fetched and pushed nothing. | Run `aqt-rig validate` and fix each problem it lists. When the fix is on the remote, sync cannot take it in: tell the owner to run `git pull --ff-only` in the checkout. |
 | `profile-unknown` | The profile this machine should use is not declared in `rig.ts`. | Run `aqt-rig profiles` and tell the owner which profile is missing. |
 | `unexpected` | A failure nobody planned for, such as git being busy. | Run `aqt-rig sync` once more. If it fails the same way, report `sync.reason.message` to the owner. |
 
@@ -131,7 +131,7 @@ Findings come worst first. Start with the first one.
 |---|---|---|
 | `ok` | The last upgrade finished. | Nothing. |
 | `failed` | A package manager failed in the last upgrade. `upgrade.failed` names it. | Run `aqt-rig upgrade --dry-run` to see why. |
-| `never` | No upgrade ran on this machine. | Nothing. The timer's sync runs one when it is due. |
+| `never` | No upgrade ran on this machine. | Nothing. The timer's sync runs one when it is due, if `upgrade.managers` in `rig.yaml` names a package manager. |
 
 ## `machine.aqt_rig_pin_verdict`
 

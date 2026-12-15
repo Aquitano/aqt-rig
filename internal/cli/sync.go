@@ -147,12 +147,16 @@ func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) erro
 	return nil
 }
 
-// upgradeWhenDue runs the upgrade an unattended sync owes when none ran here or the last one is
-// at least `upgrade.every` old, and says whether one ran. What goes wrong is said in lines and
-// never changes sync's exit code; another upgrade holding the lock is no failure.
+// upgradeWhenDue runs the upgrade an unattended sync owes when rig.yaml names a package manager
+// and none ran here or the last one is at least `upgrade.every` old, and says whether one ran.
+// What goes wrong is said in lines and never changes sync's exit code; another upgrade holding
+// the lock is no failure.
 func upgradeWhenDue(ctx context.Context, sys *System, m machine, last state.SyncResult, say apply.Printer, dryRun bool) bool {
 	failed := func(err error) { say(apply.Fail, "upgrade", "failed: "+err.Error()) }
 	rig, err := config.LoadRig(m.repo)
+	if err == nil && len(rig.Upgrade.Managers) == 0 {
+		return false
+	}
 	if status.HeldBack(&state.SyncRecord{Last: last}, rig, sys.Version) {
 		say(apply.Info, "upgrade", "waits until this machine runs the release the repo pins")
 		return false
@@ -269,7 +273,7 @@ func scheduledFor(sys *System, m machine) (scheduledJob, error) {
 		return scheduledJob{}, err
 	}
 	job := scheduledJob{Scheduler: s}
-	if spec, err := jobSpec(sys, m); err == nil {
+	if spec, _, err := jobSpec(sys, m); err == nil {
 		job.want = &spec
 	}
 	return job, nil

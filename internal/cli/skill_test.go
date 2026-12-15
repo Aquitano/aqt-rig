@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,7 +43,6 @@ func TestSkillInstallGlobalInstallsUpdatesAndSkipsForeign(t *testing.T) {
 // The folder is the from of the profile this machine would apply, here the default for its OS.
 func TestSkillInstallLocalUsesTheSourceOfTheProfile(t *testing.T) {
 	f := setup(t)
-	f.write(f.repo, "rig.yaml", "sync:\n  commit: [shared/skills]\n")
 	f.config.Skills = &rigtest.Skills{From: "shared/skills", Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, f.repo, f.config)
 
@@ -52,16 +52,16 @@ func TestSkillInstallLocalUsesTheSourceOfTheProfile(t *testing.T) {
 	}
 }
 
-func TestSkillInstallLocalRefusesASourceSyncDoesNotCommitOrNoSource(t *testing.T) {
+func TestSkillInstallLocalRefusesASourceOutsideTheRepoOrNoSource(t *testing.T) {
 	f := setup(t)
 	f.expect(1, "--repo", f.repo, "skill", "install", "--local")
 	if !strings.Contains(f.err.String(), "profile main links no shared skills, so it names no folder for them") {
 		t.Errorf("without m.skills, stderr:\n%s", f.err.String())
 	}
-	f.config.Skills = &rigtest.Skills{From: "shared/skills", Agents: map[string]rigtest.Agent{"claude": {}}}
+	f.config.Skills = &rigtest.Skills{From: "../skills", Agents: map[string]rigtest.Agent{"claude": {}}}
 	rigtest.Write(t, f.repo, f.config)
 	f.expect(1, "--repo", f.repo, "skill", "install", "--local")
-	if !strings.Contains(f.err.String(), "from: shared/skills is not one of the sync.commit folders") || exists(f.repo, "shared") {
+	if !strings.Contains(f.err.String(), "from: ../skills is outside the repo") || exists(filepath.Dir(f.repo), "skills") {
 		t.Errorf("stderr:\n%s", f.err.String())
 	}
 }

@@ -32,7 +32,7 @@ import (
 
 func initCommand(sys *System, g *globals) *cobra.Command {
 	var profile string
-	var noTimer bool
+	var noTimer, replace bool
 	var installFlag string
 	var fleet fleetFlags
 	cmd := &cobra.Command{
@@ -72,9 +72,9 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return nil, err
 				}
-				return statusOf(sys, m.repo, rememberedFor(saved, m.repo, sys.Home))(ctx)
+				return statusOf(sys, m.repo, saved)(ctx)
 			})
-			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args, install)
+			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args, install, apply.Options{ReplaceInTheWay: replace})
 			switch {
 			case errors.Is(err, errQuiet):
 				return err
@@ -88,16 +88,12 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 					return fail(ExitFailed, err)
 				}
 			}
-			if len(applied.Failed) > 0 {
-				p.line(apply.Fail, "failed", joinNames(applied.Failed))
-				return fail(ExitFailed, errQuiet)
-			}
-			p.line(apply.OK, "done", "this machine is set up")
-			return nil
+			return initDone(sys, p, applied)
 		},
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "the profile this machine uses (default: the one it remembers, else the one for its OS)")
 	cmd.Flags().BoolVar(&noTimer, "no-timer", false, "leave the timer as it is")
+	cmd.Flags().BoolVar(&replace, "replace-in-the-way", false, "replace everything in the way without asking, as a yes to apply's question does, also without a terminal")
 	cmd.Flags().StringVar(&installFlag, "install-tools", "ask", installToolsUsage)
 	cmd.Flags().StringVar(&fleet.id, "id", "", "the id machines.yaml assigns a profile to, saved in machine.yaml (default: the one machine.yaml has)")
 	cmd.Flags().StringVar(&fleet.reportURL, "report-url", "", "where this machine reports its status, saved in machine.yaml (default: the one machine.yaml has)")
@@ -110,6 +106,21 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 		return g.profileNeedsName(cmd.Context(), sys)
 	})
 	return cmd
+}
+
+// initDone says how init ended, naming what keeps the machine from matching the checkout, as
+// apply does.
+func initDone(sys *System, p printer, applied apply.Report) error {
+	switch except := exceptions(sys, applied); {
+	case len(applied.Failed) > 0:
+		p.line(apply.Fail, "failed", joinNames(applied.Failed))
+		return fail(ExitFailed, errQuiet)
+	case except != "":
+		p.line(apply.Warn, "done", "this machine is set up, except "+except)
+	default:
+		p.line(apply.OK, "done", "this machine is set up")
+	}
+	return nil
 }
 
 // setupResult is the checkout new or init made, and what init chose for this machine.
@@ -290,7 +301,7 @@ func takeRunLock(sys *System) (*lock.Lock, error) {
 // setUp clones the repo if needed, saves the machine's profile and applies it, all under the
 // run lock held, which it releases before the timer is turned on, since launchd starts a sync
 // right away.
-func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *machine, remembered config.Machine, profile string, args []string, install toolInstall) (apply.Report, error) {
+func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *machine, remembered config.Machine, profile string, args []string, install toolInstall, opts apply.Options) (apply.Report, error) {
 	defer func() { _ = held.Release() }()
 	if err := checkout(ctx, sys, p, m.repo, args); err != nil {
 		return apply.Report{}, err
@@ -304,8 +315,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	}
 	var assigned bool
 	var err error
-	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
-	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), *m, profile); err != nil {
+	if m.profile, assigned, err = initProfile(p, remembered, *m, profile); err != nil {
 		return apply.Report{}, err
 	}
 	if m.profile == "" && sys.Terminal {
@@ -316,7 +326,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
 		return apply.Report{}, err
 	}
-	saved := rememberedFor(remembered, m.repo, sys.Home)
+	saved := remembered
 	saved.Repo = m.repo
 	if !assigned {
 		saved.Profile = m.profile
@@ -329,7 +339,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if err := prepareTools(ctx, sys, p, m.repo, saved.ExtensionsOff, install); err != nil {
 		return apply.Report{}, err
 	}
-	return runApply(ctx, sys, *m, p, apply.Options{ReplaceInTheWay: true})
+	return runApply(ctx, sys, *m, p, opts)
 }
 
 // initProfile is the profile init applies: the flag, else the one Profile assignment picks.
@@ -379,16 +389,17 @@ func scheduler(sys *System, m machine) (*timer.Scheduler, error) {
 	return timer.New(cmp.Or(sys.Getenv("AQT_RIG_TIMER_NAME"), timer.DefaultName), host, sys.Runner(sys.Home))
 }
 
-// jobSpec is the job `timer on` schedules now, which status compares the scheduled one with.
-func jobSpec(sys *System, m machine) (timer.Spec, error) {
+// jobSpec is the job `timer on` schedules now, which status compares the scheduled one with, and
+// the rig.yaml it read.
+func jobSpec(sys *System, m machine) (timer.Spec, config.Rig, error) {
 	rig, err := config.LoadRig(m.repo)
 	if err != nil {
-		return timer.Spec{}, err
+		return timer.Spec{}, rig, err
 	}
 	if sys.Executable == "" {
-		return timer.Spec{}, errors.New("cannot tell where this binary is, so the job could not run it")
+		return timer.Spec{}, rig, errors.New("cannot tell where this binary is, so the job could not run it")
 	}
-	return timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}, nil
+	return timer.Spec{Binary: sys.Executable, Home: sys.Home, Repo: m.repo, SyncEvery: rig.Sync.Every}, rig, nil
 }
 
 // timerAdvice is what status suggests for the job of repo when it is off or outdated.
@@ -412,7 +423,7 @@ func timerUsable(sys *System, system config.OS) error {
 }
 
 func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
-	spec, err := jobSpec(sys, m)
+	spec, rig, err := jobSpec(sys, m)
 	if err != nil {
 		return err
 	}
@@ -424,6 +435,7 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 		return err
 	}
 	p.line(apply.OK, "timer", fmt.Sprintf("%s scheduled, every %s", s.Job(), interval(spec.SyncEvery)))
+	p.line(apply.Info, "timer", timerSummary(rig))
 	if m.os == config.Mac && !sys.atOwnHome() {
 		p.line(apply.Warn, "timer", "launchd loads it only until you log out, since its agent is not in your own home")
 	}
@@ -438,6 +450,20 @@ func interval(d time.Duration) string {
 		return fmt.Sprintf("%dh", d/time.Hour)
 	}
 	return fmt.Sprintf("%dm", d/time.Minute)
+}
+
+// timerSummary says how often the timer syncs and what its sync upgrades.
+func timerSummary(rig config.Rig) string {
+	syncs := "syncs every " + interval(rig.Sync.Every)
+	if len(rig.Upgrade.Managers) == 0 {
+		return syncs + ", no scheduled upgrades; set upgrade: in rig.yaml to add them"
+	}
+	names := map[config.Manager]string{config.Mise: "mise", config.BrewFormulae: "Homebrew formulae"}
+	tools := make([]string, len(rig.Upgrade.Managers))
+	for i, m := range rig.Upgrade.Managers {
+		tools[i] = names[m]
+	}
+	return syncs + " and upgrades " + strings.Join(tools, " and ") + " " + string(rig.Upgrade.Every)
 }
 
 func timerCommand(sys *System, g *globals) *cobra.Command {
@@ -496,9 +522,9 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := g.printer(sys)
-			busy := false
+			skipped := false
 			defer func() {
-				if !dryRun && !busy {
+				if !dryRun && !skipped {
 					g.afterRun(cmd.Context(), sys, []report.Event{report.Upgrade}, report.Manual, p.line)
 				}
 			}()
@@ -510,6 +536,12 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			if err != nil {
 				return fail(ExitFailed, err)
 			}
+			rig.Upgrade.Managers = rig.Upgrade.ByHand()
+			if len(rig.Upgrade.Managers) == 0 {
+				skipped = true
+				p.line(apply.Info, "upgrade", "upgrade.managers is empty; nothing to upgrade")
+				return nil
+			}
 			env, err := upgradeEnv(sys, rig, p.line)
 			if err != nil {
 				return fail(ExitFailed, err)
@@ -517,7 +549,7 @@ func upgradeCommand(sys *System, g *globals) *cobra.Command {
 			result, err := upgrade.Run(cmd.Context(), env, dryRun)
 			switch {
 			case errors.Is(err, upgrade.ErrBusy):
-				busy = true
+				skipped = true
 				p.line(apply.Info, "upgrade", "another upgrade is running; this one stops")
 				return nil
 			case err != nil:

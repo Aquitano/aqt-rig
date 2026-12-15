@@ -33,7 +33,7 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 	f.setFile(rigtest.File{Target: "~/.npmrc", Text: []any{"user=", rigtest.Env("WHO"), "\n"}})
 	other := t.TempDir()
 	f.write(other, "rig.yaml", "")
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\nprofile: elsewhere\n")
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(other)+"\nprofile: main\n")
 	f.dir = filepath.Join(f.repo, "base")
 	note := "repo     " + f.repo + " from the current folder, not " + other + " that machine.yaml remembers, so aqt-rig starts no program it names, such as Varlock or a step check; --repo " + printed(f.repo) + " runs them\n"
 
@@ -56,7 +56,6 @@ func TestARepoOnlyFoundInTheCurrentFolderRunsNoProgramOfIt(t *testing.T) {
 		t.Fatalf("a program of the repo ran: %v", err)
 	}
 
-	// The profile machine.yaml remembers is for the remembered repo, so a repo named another way takes its default.
 	f.run("--repo", f.repo, "validate")
 	f.expect(0, "--repo", f.repo, "apply", "--dry-run")
 	f.env["AQT_RIG_REPO"] = f.repo
@@ -349,9 +348,8 @@ func TestInitWithoutADefaultProfileAsksOnlyAtATerminal(t *testing.T) {
 	}
 }
 
-// A checkout init clones can be told from the remembered one only once it exists, and a machine
-// set up again from its URL keeps its profile.
-func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
+// A machine set up again from its URL keeps its profile.
+func TestInitWithAURLKeepsTheRememberedProfile(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	remote := f.withRemote()
@@ -363,6 +361,49 @@ func TestInitWithAURLKeepsTheProfileRememberedForThatCheckout(t *testing.T) {
 	f.expect(1, "init", remote, "--no-timer")
 	if got, _ := config.LoadMachine(f.home); got.Profile != "work" || !strings.Contains(f.out.String(), "step     broken: failed") {
 		t.Errorf("init <git-url> into the remembered checkout chose %q:\n%s", got.Profile, f.out.String())
+	}
+}
+
+// The profile belongs to the machine, so apply on another clone of the repo keeps it and gives
+// back nothing it set up.
+func TestApplyOnAnotherCheckoutKeepsTheRememberedProfile(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	withLabProfile(f)
+	f.expect(0, "--repo", f.repo, "init", "--profile", "lab", "--no-timer")
+	other := t.TempDir()
+	if err := os.CopyFS(other, os.DirFS(f.repo)); err != nil {
+		t.Fatal(err)
+	}
+
+	out := f.expect(0, "--repo", other, "apply")
+	if _, err := os.Lstat(filepath.Join(f.home, ".labrc")); err != nil || !strings.Contains(out, "profile  lab on") {
+		t.Errorf("apply on another checkout, ~/.labrc: %v\n%s", err, out)
+	}
+}
+
+// A checkout that does not declare the machine's profile changes nothing on the machine: apply
+// refuses, names the profile, and says how to give the machine another.
+func TestApplyRefusesACheckoutWithoutTheRememberedProfile(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	withLabProfile(f)
+	f.expect(0, "--repo", f.repo, "init", "--profile", "lab", "--no-timer")
+	other := t.TempDir()
+	f.write(other, "rig.yaml", "")
+	rigtest.Write(t, other, rigtest.Config{Profiles: map[string]rigtest.Profile{"main": f.config.Profiles["main"]}, Default: f.config.Default, Modules: f.config.Modules})
+
+	f.expect(1, "--repo", other, "apply")
+	want := fmt.Sprintf("error    rig.ts: no profile is called lab, the profile machine.yaml remembers for this machine; run aqt-rig init --repo %s --profile <name> to give this machine one of these:\n"+
+		"           main  %s\n", printed(other), f.config.Profiles["main"].OS)
+	if _, err := os.Lstat(filepath.Join(f.home, ".labrc")); err != nil || f.err.String() != want {
+		t.Errorf("apply on a checkout without lab, ~/.labrc: %v\n%s%s", err, f.out.String(), f.err.String())
+	}
+	if _, err := os.Stat(filepath.Join(other, ".rig")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused apply wrote .rig/ into the checkout: %v", err)
+	}
+	if last := f.status("--repo", f.repo).Apply; last.State != "ok" || last.Error != "" {
+		t.Errorf("the refused apply replaced the last one: %+v", last)
 	}
 }
 

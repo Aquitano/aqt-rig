@@ -32,14 +32,14 @@ func TestAPrePushThatIsALinkStaysAndIsNeverWrittenThrough(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(hooks, "pre-push")); err != nil {
 		t.Skipf("this machine cannot make links: %v", err)
 	}
-	result, err := hook.Ensure(context.Background(), repo, true)
+	result, err := hook.Ensure(context.Background(), repo)
 	if err != nil || result.Outcome != hook.Foreign {
 		t.Errorf("Ensure = %+v, %v", result, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(outside), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hook.Ensure(context.Background(), repo, true); err != nil {
+	if _, err := hook.Ensure(context.Background(), repo); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(outside); err == nil {
@@ -65,7 +65,7 @@ func TestAHooksPathThatLinksOutOfTheGitFolderGetsNoHook(t *testing.T) {
 	if out, err := exec.Command("git", "-C", repo, "config", "core.hooksPath", filepath.Join(hooks, "new", "pre-push.d")).CombinedOutput(); err != nil {
 		t.Fatalf("git config: %v %s", err, out)
 	}
-	result, err := hook.Ensure(context.Background(), repo, true)
+	result, err := hook.Ensure(context.Background(), repo)
 	if err != nil || result.Outcome != hook.Outside {
 		t.Errorf("Ensure = %+v, %v", result, err)
 	}
@@ -74,30 +74,23 @@ func TestAHooksPathThatLinksOutOfTheGitFolderGetsNoHook(t *testing.T) {
 	}
 }
 
-func TestAHookOffNeverRemovesAqtRigsHookOutsideTheGitFolder(t *testing.T) {
-	base := t.TempDir()
-	repo := filepath.Join(base, "repo")
+// A hook an earlier release wrote, which named hooks.pre-push in rig.yaml, is aqt-rig's, so the new
+// one replaces it.
+func TestAHookOfAnEarlierReleaseIsReplaced(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
 	}
-	outside := filepath.Join(base, "shared-hooks")
-	if err := os.Mkdir(outside, 0o755); err != nil {
+	path := filepath.Join(repo, ".git", "hooks", "pre-push")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	hooks := filepath.Join(repo, ".git", "shared-hooks")
-	if err := links.Make(hooks, outside); err != nil {
+	earlier := "#!/bin/sh\n# Written by aqt-rig for hooks.pre-push in rig.yaml; aqt-rig replaces or removes this file.\naqt-rig hook pre-push \"$@\"\n"
+	if err := os.WriteFile(path, []byte(earlier), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(outside, "pre-push"), []byte(hook.Script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("git", "-C", repo, "config", "core.hooksPath", hooks).CombinedOutput(); err != nil {
-		t.Fatalf("git config: %v %s", err, out)
-	}
-	if result, err := hook.Ensure(context.Background(), repo, false); err != nil || result.Outcome == hook.Removed {
-		t.Errorf("Ensure = %+v, %v", result, err)
-	}
-	if _, err := os.Stat(filepath.Join(outside, "pre-push")); err != nil {
-		t.Errorf("the hook outside the git folder is gone: %v", err)
+	result, err := hook.Ensure(context.Background(), repo)
+	if data, _ := os.ReadFile(path); err != nil || result.Outcome != hook.Installed || string(data) != hook.Script {
+		t.Errorf("Ensure = %+v, %v; the hook holds:\n%s", result, err, data)
 	}
 }

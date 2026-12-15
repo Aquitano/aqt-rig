@@ -15,6 +15,7 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/lock"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
 	"github.com/Aquitano/aqt-rig/internal/sync"
@@ -146,11 +147,10 @@ func TestAnIgnoredLocalFileBlocksAnIncomingFileOfTheSameName(t *testing.T) {
 	}
 }
 
-func TestThePushFollowsTheManifestAnIncomingRigYAMLNames(t *testing.T) {
+func TestThePushFollowsTheManifestItTakesIn(t *testing.T) {
 	m := setup(t)
-	m.mac.write("rig.yaml", rigYAML("  quiet: 10m\n  manifest: copied.json\n"))
-	m.mac.write("copied.json", `{"sources": [{"skills": {"own-a": "skills/own-a"}}]}`)
-	m.mac.commitAll("chore: move the manifest; own-a is copied now")
+	m.mac.write(manifest, `{"sources": [{"skills": {"own-a": "skills/own-a"}}]}`)
+	m.mac.commitAll("chore: own-a is copied now")
 	m.mac.git("push", "-q", "origin", "main")
 	m.pc.write(ownA, "own-a PC\n")
 	result := m.pc.sync()
@@ -368,21 +368,57 @@ func TestASkillThatHoldsAGitRepositoryWaitsUntilItsGitFolderIsGone(t *testing.T)
 	}
 }
 
-func TestASyncWithNothingToApplySaysWhenRigTsDoesNotBuild(t *testing.T) {
+// Only what rig.ts builds tells an own skill from config, so a rig.ts that does not build stops the
+// run before it commits a quiet skill, as a config that is not valid.
+func TestARigTSThatDoesNotBuildStopsSyncBeforeItCommits(t *testing.T) {
 	pc := setup(t).pc
 	if result := pc.sync(); result.State != state.SyncOK {
 		t.Fatalf("the first sync: %s", reason(result))
 	}
+	pc.write(ownA, "own-a PC\n")
+	head := pc.head()
 	pc.buildFails = true
 	result := pc.sync()
-	if result.State != state.SyncError || result.Reason == nil || result.Reason.Code != state.ReasonConfigInvalid {
-		t.Errorf("a rig.ts that does not build, with nothing to apply, is a config that is not valid: %s\n%s", reason(result), strings.Join(pc.lines, "\n"))
+	if result.State != state.SyncError || result.Reason == nil || result.Reason.Code != state.ReasonConfigInvalid || len(result.Committed) > 0 || pc.head() != head {
+		t.Errorf("a rig.ts that does not build commits nothing and is a config that is not valid: %s %+v\n%s", reason(result), result.Committed, strings.Join(pc.lines, "\n"))
+	}
+}
+
+// rig.ts may need the release the checkout pins, so one that does not build under a pin this
+// release does not meet holds for the pin rather than stopping as a config that is not valid.
+func TestARigTSThatDoesNotBuildUnderAnUnmetPinHoldsForThePin(t *testing.T) {
+	pc := setup(t).pc
+	pc.write("rig.yaml", rigYAML+"rig: \"0.7.0\"\n")
+	pc.version = "0.6.0 (commit abc)"
+	pc.buildFails = true
+	if result := pc.sync(); result.State != state.SyncBlocked || result.Reason == nil || result.Reason.Code != state.ReasonRigVersion {
+		t.Errorf("a rig.ts that does not build under an unmet pin: %s", reason(result))
+	}
+}
+
+// Sync commits the skills of the folder rig.ts takes them from, whatever its name, and leaves those
+// of any other folder to the owner.
+func TestSyncCommitsTheSkillsOfTheFolderRigTSNames(t *testing.T) {
+	pc := setup(t).pc
+	declared := worldConfig(t, settings, gitconfig)
+	declared.Skills.From = "shared/skills"
+	files, _, err := rigtest.Files(declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.write("rig.ts", string(files["rig.ts"]))
+	pc.commitAll("feat: take the skills from shared/skills")
+	pc.write("shared/skills/review/SKILL.md", "# review\n")
+	pc.write(ownA, "own-a PC\n")
+	result := pc.sync()
+	if len(result.Committed) != 1 || result.Committed[0].Skill != "review" || !slices.Contains(result.Waiting, state.Waiting{Path: ownA, Why: state.WaitOutside}) {
+		t.Errorf("committed %+v, waiting %+v\n%s", result.Committed, result.Waiting, strings.Join(pc.lines, "\n"))
 	}
 }
 
 func (w *world) pin(rule string) {
 	w.t.Helper()
-	w.pc.write("rig.yaml", rigYAML("  quiet: 10m\n")+"rig: "+rule+"\n")
+	w.pc.write("rig.yaml", rigYAML+"rig: "+rule+"\n")
 	w.pc.commitAll("chore: pin aqt-rig " + rule)
 	w.pc.git("push", "-q", "origin", "main")
 }

@@ -46,16 +46,23 @@ func (rt Runtime) Build(ctx context.Context, repo string) (config.Built, error) 
 	if _, err := config.LoadRig(repo); err != nil {
 		return config.Built{}, err
 	}
-	types := ValueTypes{Loose: errors.New("aqt-rig ran varlock in no environment")}
-	if rt.Getenv != nil {
-		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
-	}
-	if err := WriteHelper(ctx, repo, types); err != nil {
+	types, err := rt.RefreshHelper(ctx, repo)
+	if err != nil {
 		return config.Built{}, err
 	}
 	built, err := rt.Evaluate(ctx, repo)
 	built.Untyped = types.Loose
 	return built, err
+}
+
+// RefreshHelper writes .rig/aqt-rig.ts for an editor and tsc with the types Varlock gives the
+// values, and returns those types. Running rig.ts never reads the file.
+func (rt Runtime) RefreshHelper(ctx context.Context, repo string) (ValueTypes, error) {
+	types := ValueTypes{Loose: errors.New("aqt-rig ran varlock in no environment")}
+	if rt.Getenv != nil {
+		types = GenerateTypes(ctx, secrets.Tools{Home: rt.Home, Repo: repo, Getenv: rt.Getenv, Environ: rt.Environ})
+	}
+	return types, WriteHelper(ctx, repo, types)
 }
 
 // Evaluate runs rig.ts and returns what it built, and writes nothing.

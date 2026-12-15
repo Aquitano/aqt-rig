@@ -479,8 +479,8 @@ func Test_s28_draft_config(t *testing.T) {
 	mac.commitAll("feat: model")
 	mac.git("push", "-q", "origin", "main")
 	result := pc.sync()
-	if pc.setting("model") != "opus" || result.Apply == nil || !slices.Contains(result.Apply.HeldBack, "rig.ts") {
-		t.Errorf("while a config file is half edited, a timer run renders nothing: %+v", result.Apply)
+	if pc.setting("model") != "opus" || result.State != state.SyncError || result.Reason == nil || result.Reason.Code != state.ReasonConfigInvalid {
+		t.Errorf("while rig.ts is half edited, a timer run stops before it takes anything in: %s", reason(result))
 	}
 	pc.git("checkout", "--", "rig.ts")
 	again := pc.sync()
@@ -950,9 +950,9 @@ func TestAMarkAroundTheSkillsFolderCommitsNoSkill(t *testing.T) {
 	pc.git("push", "-q", "origin", "main")
 	pc.sync()
 	if problems := validate.Check(pc.repo); !slices.ContainsFunc(problems, func(p validate.Problem) bool {
-		return strings.Contains(p.String(), "marks common/agents with sync: true, and "+skills+" is a sync.commit folder")
+		return strings.Contains(p.String(), "marks common/agents with sync: true, and an m.skills call takes skills from "+skills)
 	}) {
-		t.Errorf("the build refuses a mark around a sync.commit folder: %v", problems)
+		t.Errorf("the build refuses a mark around a folder of skills: %v", problems)
 	}
 	pc.write("common/agents/README.md", "agents v2\n")
 	pc.write(skills+"/own-a/SKILL.md", "staged\n")
