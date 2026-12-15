@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/command"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/validate"
@@ -40,7 +41,7 @@ func validateCommand(sys *System, g *globals) *cobra.Command {
 			printNotes(sys, repo, report)
 			partial := ""
 			if tools.NotChosen {
-				partial = "aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + repoArg(repo) + " runs them"
+				partial = "aqt-rig only found this repo in the current folder, so Varlock, git and tsc did not run; --repo " + command.PathArg(repo) + " runs them"
 			}
 			if err := printProblems(sys, g, report.Problems, partial); err != nil {
 				return fail(ExitFailed, err)

@@ -2,7 +2,9 @@ package command
 
 import (
 	"runtime"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ShellArg is arg as a command to copy shows it, so the shell reads it back unchanged: PowerShell
@@ -23,4 +25,18 @@ func ShellArg(arg string) string {
 		return arg
 	}
 	return "'" + quote.Replace(arg) + "'"
+}
+
+// PathArg is path as a command to copy shows it, or <path> when the path holds a character a
+// terminal does not show as written.
+func PathArg(path string) string {
+	if !Printable(path) {
+		return "<path>"
+	}
+	return ShellArg(path)
+}
+
+// Printable says a terminal shows every character of s as written.
+func Printable(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) < 0
 }

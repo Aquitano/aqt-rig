@@ -15,7 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -357,7 +356,7 @@ func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 	}
 	if !found.Chosen() {
 		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", notChosen(found, remembered, sys.Home)+
-			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+repoArg(found.Path)+" runs them")
+			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+command.PathArg(found.Path)+" runs them")
 	}
 	return found, remembered, nil
 }
@@ -375,27 +374,16 @@ func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.M
 	return found, remembered, nil
 }
 
-func copyableRepoPath(path string) bool {
-	return utf8.ValidString(path) && strings.IndexFunc(path, func(r rune) bool { return !strconv.IsPrint(r) }) < 0
-}
-
 func repoDisplay(path string) string {
-	if !copyableRepoPath(path) {
+	if !command.Printable(path) {
 		return strconv.Quote(path)
 	}
 	return path
 }
 
-func repoArg(path string) string {
-	if !copyableRepoPath(path) {
-		return "<path>"
-	}
-	return command.ShellArg(path)
-}
-
 func refuseNotChosen(name string, found config.Repo, remembered config.Machine, home string) error {
 	what := name + " changes this machine only from a repo you chose"
-	repo := repoArg(found.Path)
+	repo := command.PathArg(found.Path)
 	fix := "pass --repo " + repo + " to this command"
 	switch name {
 	case "init":
@@ -414,7 +402,7 @@ func (g *globals) foundRepo(sys *System) (config.Repo, config.Machine, error) {
 	}
 	found, err := config.FindRepo(g.repo, sys.Getenv("AQT_RIG_REPO"), sys.Dir, remembered, sys.Home)
 	if found.Skipped != "" {
-		hint := "To choose " + repoDisplay(found.Skipped) + ", pass --repo " + repoArg(found.Skipped)
+		hint := "To choose " + repoDisplay(found.Skipped) + ", pass --repo " + command.PathArg(found.Skipped)
 		if err != nil {
 			return config.Repo{}, config.Machine{}, fmt.Errorf("%w\n%s", err, hint)
 		}
