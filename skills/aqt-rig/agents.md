@@ -5,6 +5,7 @@
 A repo made by `aqt-rig new` sets up the coding agents in `modules/agents.ts` with `agents(m, { instructions, for, skills, mcp, gateway, subagents })` from `lib/agents/`, the repo's own copy of a module aqt-rig ships. Read `lib/agents/` for every option and for the files and keys each agent gets; `adapters/` there holds one file per agent.
 
 - `for` names the agents, as `{ claude: {}, codex: { skills: { exclude: ["claude-*"] } } }`. Nothing is set up for an agent left out.
+- The shared skills are the folders with a `SKILL.md` under `skills.source` of `rig.yaml`, by default `common/agents/skills`. Some are the repo's own, and some are copies from another repository (see `sync.md`). `skills: { exclude, requires }` here and `skills` on one agent choose among them and add none.
 - On an agent, `skills: false` links no skills, `mcp: false` writes no MCP server, and `settings` sets keys of its own settings file. An editor suggests Claude's and Codex's keys from their apps' schemas.
 - To add an MCP server with a token, declare the token with `aqt-rig env add NAME` and ask the owner to set its value (see `values.md`). Codex on Windows cannot read a token, so a Windows profile that gives Codex a server with one fails the build: set `codex: { mcp: false }` there, or leave out the token.
 
@@ -24,6 +25,7 @@ To share a gateway with every machine, declare its addresses in `.env.schema` as
 
 A library module, such as `agents`, is used only as the repo's own copy in `lib/<module>/`, which `lib/modules.json` records. Edit the copy in place; it is the repo's code.
 
+- `aqt-rig module list` names each module this aqt-rig ships with the function a profile calls and what it does, and in a config repo how the repo's copy stands. It changes nothing and works without a repo.
 - `aqt-rig module outdated` prints each copy's state: `current`, `behind`, `edited`, `edited-and-behind` or `unknown` (see `codes.md`). It changes nothing.
 - `aqt-rig module update [<module>...]` updates a copy nobody edited to the module this aqt-rig ships, and prints per profile each call the update added, changed, removed or moved, without running anything. Run it only with the owner's agreement, and show them that plan before you commit it. For an edited copy it changes nothing, prints a diff and exits 3, since only a person can merge the two.
 - `aqt-rig module add <module>` copies a module into `lib/<module>`, points the imports at the copy and records it in `lib/modules.json`. It commits nothing.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -40,22 +41,71 @@ type moduleUpdate struct {
 func moduleCommand(sys *System, g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                        "module",
-		Short:                      "Copy a module of aqt-rig's library into the repo, update a copy, or say which copies are behind",
+		Short:                      "List the modules of aqt-rig's library, copy one into the repo, update a copy, or say which copies are behind",
 		Args:                       unknownCommand,
 		SuggestionsMinimumDistance: 2,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(moduleAddCommand(sys, g), moduleUpdateCommand(sys, g), moduleOutdatedCommand(sys, g))
+	cmd.AddCommand(moduleListCommand(sys, g), moduleAddCommand(sys, g), moduleUpdateCommand(sys, g), moduleOutdatedCommand(sys, g))
 	return cmd
+}
+
+// listResult is the repo whose copies the list shows, "" outside a repo, and each module.
+type listResult struct {
+	Repo    string               `json:"repo,omitempty"`
+	Modules []rigts.ListedModule `json:"modules"`
+}
+
+func moduleListCommand(sys *System, g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:     "list",
+		Short:   "Say what each module of aqt-rig's library does, and how the repo's copy of it stands",
+		Example: "aqt-rig module list",
+		Args:    cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			found, _, err := g.foundRepo(sys)
+			if err != nil && !errors.Is(err, config.ErrNoRepo) {
+				return fail(ExitFailed, err)
+			}
+			modules, err := rigts.List(found.Path, release(sys.Version))
+			if err != nil {
+				return fail(ExitFailed, err)
+			}
+			g.result = listResult{Repo: found.Path, Modules: modules}
+			p := g.printer(sys)
+			flags := ""
+			if found.Path != "" {
+				flags = repoFlags(sys, g, found.Path)
+			}
+			for _, m := range modules {
+				p.line(apply.Info, m.Name, listLine(m, flags))
+			}
+			return nil
+		},
+	}
+}
+
+// listLine is what a module does, then, in a repo, how the repo's copy of it stands. flags name
+// that repo, so the add command it suggests copies into the repo listed, whatever the folder.
+func listLine(m rigts.ListedModule, flags string) string {
+	switch {
+	case m.Copy != nil && m.Purpose == "":
+		return moduleLine(*m.Copy)
+	case m.Copy != nil:
+		return m.Purpose + "\n" + moduleLine(*m.Copy)
+	case flags != "":
+		return m.Purpose + "\nno recorded copy; aqt-rig" + flags + " module add " + m.Name + " copies it"
+	}
+	return m.Purpose
 }
 
 func moduleAddCommand(sys *System, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:     "add <module>",
 		Short:   "Copy a TypeScript module into the repo and update any imports from aqt-rig/<module>",
-		Long:    "The agents module sets up coding agents with agents(). The argus module installs the optional machine worker with argus(). The git module chooses a Git identity by repository folder with gitIdentities(). Each copy belongs to the repo and can be edited there. It works only in a repo you chose with --repo or machine.yaml.",
+		Long:    "aqt-rig module list says what each module does. Each copy belongs to the repo and can be edited there. It works only in a repo you chose with --repo or machine.yaml.",
 		Example: "aqt-rig module add agents\naqt-rig module add argus\naqt-rig module add git",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

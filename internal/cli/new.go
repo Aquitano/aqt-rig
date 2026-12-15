@@ -97,6 +97,7 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			for i, line := range nextSteps(sys, g, dir) {
 				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
+			printAgentPrompt(sys, g, p, dir)
 			return nil
 		},
 	}
@@ -171,7 +172,7 @@ func nextSteps(sys *System, g *globals, dir string) []string {
 	if !copyable(dir, sys.Home) {
 		return []string{"a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo" + pick(g.homeFlag(sys) == "", "", " and --home"), last}
 	}
-	flags := " --repo " + command.ShellArg(dir) + g.homeFlag(sys)
+	flags := repoFlags(sys, g, dir)
 	setUp := [2]string{"aqt-rig init" + flags, "sets this machine up, remembers this repo, and turns the hourly timer on"}
 	if system, err := config.CurrentOS(); err == nil && timerUsable(sys, system) != nil {
 		setUp = [2]string{"aqt-rig init" + flags + " --no-timer", "sets this machine up and remembers this repo"}
@@ -189,6 +190,33 @@ func nextSteps(sys *System, g *globals, dir string) []string {
 		lines = append(lines, "these commands are for PowerShell")
 	}
 	return append(lines, last)
+}
+
+// repoFlags name the repo new made, and the home whenever --home or AQT_RIG_HOME chose it, so a
+// command reads that repo from any folder of the same shell, not the one machine.yaml remembers.
+func repoFlags(sys *System, g *globals, dir string) string {
+	return " --repo " + command.ShellArg(dir) + g.homeFlag(sys)
+}
+
+// agentPrompt is the prompt new prints for a coding agent that sets up or migrates the config in
+// dir. README.md shows the same text for ~/.dotfiles. On Windows flags are quoted for PowerShell,
+// and Git Bash, which agents also run there, would drop the backslashes of a path.
+func agentPrompt(dir, flags string) string {
+	return "Set up my config with aqt-rig in " + dir + ".\n" +
+		"If I have dotfiles already, migrate them. First read the aqt-rig skill\n" +
+		"(`aqt-rig skill print`) and run `aqt-rig" + flags + " module list`.\n" +
+		pick(runtime.GOOS == "windows", "Run aqt-rig commands in PowerShell, which these paths are written for.\n", "") +
+		"Build the config from the modules and m.* calls aqt-rig ships instead of\n" +
+		"porting my old setup file by file, and give me a reason for each shell step."
+}
+
+// printAgentPrompt says where a coding agent learns aqt-rig, and what to paste into one. A path
+// with a line break gets no prompt, since the output indents the line after it.
+func printAgentPrompt(sys *System, g *globals, p printer, dir string) {
+	p.line(apply.Info, "agent", "aqt-rig skill print prints the skill that teaches a coding agent aqt-rig, and aqt-rig skill install --global installs it for every project")
+	if copyable(dir, sys.Home) {
+		p.line(apply.Info, "", "to have an agent set up or migrate this config, paste:\n"+agentPrompt(dir, repoFlags(sys, g, dir)))
+	}
 }
 
 // askForm is askNew; tests replace it, since they never drive the form.

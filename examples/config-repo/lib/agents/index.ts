@@ -37,7 +37,7 @@ export interface AgentsOptions<Name extends string = keyof ShippedOptions> {
   readonly for: { readonly [N in Name]?: N extends keyof ShippedOptions ? ShippedOptions[N] : AgentOptions };
   /** A folder of the repo, linked as the subagents folder of each agent that has one. */
   readonly subagents?: RepoPath;
-  /** Shared skills that no agent gets, on top of each agent's own exclude, and the command a skill needs. */
+  /** Leaves out shared skills for every agent, on top of each agent's own exclude, and names the command a skill needs. It adds no skill: the shared skills are the folders with a SKILL.md under skills.source of rig.yaml, by default common/agents/skills. */
   readonly skills?: Pick<SkillsOptions, "exclude" | "requires">;
   /** MCP servers by name, set as one key in each agent's own config file. */
   readonly mcp?: { readonly [name: string]: McpServer };

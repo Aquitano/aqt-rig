@@ -22,6 +22,9 @@ const (
 	FromDotfiles
 )
 
+// ErrNoRepo is FindRepo's error when nothing named a repo and no folder it looked in holds one.
+var ErrNoRepo = errors.New("found no config repository")
+
 // Repo is the config repo a command works on, and what named it.
 type Repo struct {
 	Path   string
@@ -89,7 +92,7 @@ func FindRepo(flag, env, dir string, machine Machine, home string) (Repo, error)
 	if dir != "" {
 		looked = fmt.Sprintf("no %s in %s or a folder above it, and none in %s", rigFile, dir, dotfiles)
 	}
-	return Repo{}, errors.New("found no config repository: " + looked + "\ncreate one with aqt-rig new <dir>, or name one with --repo <dir>")
+	return Repo{}, fmt.Errorf("%w: %s\ncreate one with aqt-rig new <dir>, or name one with --repo <dir>", ErrNoRepo, looked)
 }
 
 // folderSource is what named dir, a repo found from the current folder: machine.yaml or

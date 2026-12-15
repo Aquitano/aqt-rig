@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
 type copiedModule struct {
@@ -276,6 +278,57 @@ export default rig({ profiles: {
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Errorf("git config user.email in %s: %v, %s, want %s", folder, err, out, want)
 		}
+	}
+}
+
+// module list says what each module of the library does, also without a repo, and in a repo how
+// its copy of each stands, then each module only the repo's lib/modules.json lists.
+func TestModuleListSaysWhatEachModuleDoesAndHowTheRepoCopyStands(t *testing.T) {
+	t.Parallel()
+	out := setup(t).expect(0, "module", "list")
+	for _, want := range []string{"agents   agents() sets up each coding agent", "argus    argus() installs", "git      gitIdentities() chooses"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("module list without a repo does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "copied") {
+		t.Errorf("module list without a repo says something of a copy:\n%s", out)
+	}
+
+	f := exampleRepo(t)
+	modules := append(readManifest(t, f.repo), copiedModule{Name: "old", Path: "lib/old", Version: "0.6.0", Requires: "0.6.0", Hash: "0"})
+	data, err := json.MarshalIndent(map[string][]copiedModule{"modules": modules}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.repo, "lib/modules.json", string(data)+"\n")
+	if out := f.expect(0, "--repo", f.repo, "module", "list"); !strings.Contains(out, "\n         no recorded copy; aqt-rig --repo "+command.ShellArg(f.repo)) || !strings.Contains(out, " module add git copies it\n") {
+		t.Errorf("module list in a repo without a copy of git does not name that repo in the add command:\n%s", out)
+	}
+	var result struct {
+		Result struct {
+			Repo    string `json:"repo"`
+			Modules []struct {
+				Name string `json:"name"`
+				Copy *struct {
+					State string `json:"state"`
+				} `json:"copy"`
+			} `json:"modules"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "module", "list", "--json")), &result); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range result.Result.Modules {
+		state := "no copy"
+		if m.Copy != nil {
+			state = m.Copy.State
+		}
+		got = append(got, m.Name+": "+state)
+	}
+	if want := []string{"agents: current", "argus: no copy", "git: no copy", "old: unknown"}; result.Result.Repo != f.repo || !slices.Equal(got, want) {
+		t.Errorf("module list --json gives the repo %s and %v, want %s and %v", result.Result.Repo, got, f.repo, want)
 	}
 }
 

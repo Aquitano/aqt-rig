@@ -502,8 +502,17 @@ func TestNewWritesTheExampleThatInitSetsUpAndNeverWritesOverAFolder(t *testing.T
 		next += "         these commands are for PowerShell\n"
 	}
 	next += "         the first commit is yours to make, and a remote is optional\n"
-	if !strings.HasSuffix(out, next) {
+	if !strings.Contains(out, next) {
 		t.Errorf("new does not say what comes next:\n%s", out)
+	}
+	_, agent, _ := strings.Cut(out, "\nagent ")
+	for _, command := range []string{"aqt-rig skill print", "aqt-rig skill install --global", "`aqt-rig --repo " + printed(dir) + " module list`"} {
+		if !strings.Contains(agent, command) {
+			t.Errorf("new does not end with %s for a coding agent:\n%s", command, out)
+		}
+	}
+	if strings.Contains(agent, "in PowerShell") != (runtime.GOOS == "windows") {
+		t.Errorf("the agent's prompt names PowerShell only on Windows, whose paths it is written for:\n%s", out)
 	}
 	written := snapshot(t, dir)
 	if _, ok := written[filepath.Join(".rig", "aqt-rig.ts")]; !ok {
@@ -637,7 +646,7 @@ func TestARepoFromNewValidatesAndInitialises(t *testing.T) {
 
 	f.writeIn(dir, "modules/base.ts", "// edited\n"+mustRead(t, filepath.Join(dir, "modules", "base.ts")))
 	out := f.expect(0, "--repo", dir, "init", "--no-timer")
-	if !strings.Contains(out, "this machine is set up") {
+	if !strings.Contains(out, "this machine is set up") || strings.Contains(out, "module list") {
 		t.Errorf("init:\n%s", out)
 	}
 	if _, err := os.Lstat(filepath.Join(f.home, ".editorconfig")); err != nil {
