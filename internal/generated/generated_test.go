@@ -929,3 +929,17 @@ func TestAFileThatBecomesALinkBeforeTheFirstWriteGetsNoCopy(t *testing.T) {
 		t.Errorf("still a link %v, written %v, copy %q, a copy made: %v", isLink, got.Written, got.Copy, links.Exists(home+".pre-aqt-rig"))
 	}
 }
+
+// A dry run of a file that takes the place of a link names the copy where the real run makes it:
+// the real file the link replaced moves back first, so its .pre-aqt-rig path is free then.
+func TestADryRunNamesTheCopyAfterTheFileALinkReplacedMovesBack(t *testing.T) {
+	m := newMachine(t)
+	home := m.target("~/.claude/settings.json")
+	mkdir(t, filepath.Dir(home))
+	writeLive(t, home+".pre-aqt-rig", `{"app": 1}`)
+	env := m.env()
+	env.AfterRelease = map[string]generated.Restoration{home: {Copy: home + ".pre-aqt-rig"}}
+	if got := generated.Plan(env, m.files()[:1])[0]; got.Copy != home+".pre-aqt-rig" {
+		t.Errorf("the dry run names the copy %q, want %q", got.Copy, home+".pre-aqt-rig")
+	}
+}

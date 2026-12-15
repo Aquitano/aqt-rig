@@ -427,7 +427,7 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 		case write:
 			d.run(env, src, addresses, opts)
 		case d.copies:
-			d.Copy = links.FreeBackup(config.ExpandHome(file.Target, env.Home) + ".pre-aqt-rig")
+			d.Copy = copyPath(env, file)
 		}
 		d.moveBack(env, path, write)
 	}
@@ -536,6 +536,19 @@ func (d *decided) firstWrite(src source, kind engine.Kind[*doc.Value]) bool {
 		}
 		return !kind.Equal(x.Record.Before, base)
 	})
+}
+
+// copyPath is where the copy before a first write goes: the free .pre-aqt-rig path beside the
+// target. A dry run counts the copy a release moves back to the target first as free.
+func copyPath(env Env, file File) string {
+	target := config.ExpandHome(file.Target, env.Home)
+	movesBack := env.AfterRelease[target].Copy
+	backup := target + ".pre-aqt-rig"
+	path := backup
+	for n := 2; path != movesBack && links.Exists(path); n++ {
+		path = fmt.Sprintf("%s-%d", backup, n)
+	}
+	return path
 }
 
 // run applies the file: the engine decides it again and saves it in three steps, and a link the
