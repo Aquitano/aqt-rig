@@ -93,7 +93,8 @@ func newCommand(sys *System, g *globals) *cobra.Command {
 			if err := finishNewSkill(sys, p, o.skill); err != nil {
 				return fail(ExitFailed, err)
 			}
-			for i, line := range nextSteps(sys, g, dir) {
+			remembered, other := profileSwitch(cmd.Context(), sys, dir)
+			for i, line := range nextSteps(sys, g, dir, remembered, other) {
 				p.line(apply.Info, pick(i == 0, "next", ""), line)
 			}
 			printAgentPrompt(sys, g, p, dir)
@@ -163,22 +164,50 @@ func choose[T ~string](choice *T, value string, options ...T) error {
 	return nil
 }
 
+// profileSwitch is the profile machine.yaml remembers and the default for this OS of the repo new
+// made in dir, when the repo does not declare the remembered one, so init has to name a profile.
+// Otherwise both are "".
+func profileSwitch(ctx context.Context, sys *System, dir string) (remembered, other string) {
+	machine, err := config.LoadMachine(sys.Home)
+	if err != nil || machine.Profile == "" {
+		return "", ""
+	}
+	system, err := config.CurrentOS()
+	if err != nil {
+		return "", ""
+	}
+	if _, err := runRig(ctx, sys, dir, false); err != nil {
+		return "", ""
+	}
+	profiles, err := config.LoadProfiles(dir)
+	if _, declared := profiles.Named[machine.Profile]; err != nil || declared {
+		return "", ""
+	}
+	return machine.Profile, profiles.Default[system]
+}
+
 // nextSteps are the commands to type after new. Each names the repo, and the home whenever --home
-// or AQT_RIG_HOME chose it, so they work from any folder of the same shell.
-func nextSteps(sys *System, g *globals, dir string) []string {
+// or AQT_RIG_HOME chose it, so they work from any folder of the same shell. With other, the
+// machine's remembered profile is one the repo does not declare, so they preview other with plan
+// and init names it.
+func nextSteps(sys *System, g *globals, dir, remembered, other string) []string {
 	const last = "the first commit is yours to make, and a remote is optional"
 	if !copyable(dir, sys.Home) {
 		return []string{"a path holds a line break, so type aqt-rig apply --dry-run and then aqt-rig init by hand, with --repo" + pick(g.homeFlag(sys) == "", "", " and --home"), last}
 	}
 	flags := repoFlags(sys, g, dir)
-	setUp := [2]string{"aqt-rig init" + flags, "sets this machine up, remembers this repo, and turns the hourly timer on"}
+	preview := [2]string{"aqt-rig apply --dry-run" + flags, "shows what would change on this machine, and changes nothing"}
+	initFlags, with := flags, ""
+	if other != "" {
+		name := command.ShellArg(other)
+		preview = [2]string{"aqt-rig plan " + name + flags, "shows what profile " + other + " declares, and changes nothing"}
+		initFlags, with = flags+" --profile "+name, " with "+other+" in place of its profile "+remembered
+	}
+	setUp := [2]string{"aqt-rig init" + initFlags, "sets this machine up" + with + ", remembers this repo, and turns the hourly timer on"}
 	if system, err := config.CurrentOS(); err == nil && timerUsable(sys, system) != nil {
-		setUp = [2]string{"aqt-rig init" + flags + " --no-timer", "sets this machine up and remembers this repo"}
+		setUp = [2]string{"aqt-rig init" + initFlags + " --no-timer", "sets this machine up" + with + " and remembers this repo"}
 	}
-	commands := [][2]string{
-		{"aqt-rig apply --dry-run" + flags, "shows what would change on this machine, and changes nothing"},
-		setUp,
-	}
+	commands := [][2]string{preview, setUp}
 	width := max(len(commands[0][0]), len(commands[1][0]))
 	var lines []string
 	for _, c := range commands {

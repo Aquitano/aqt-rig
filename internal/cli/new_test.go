@@ -335,6 +335,23 @@ func TestNewRepeatsAnOwnHomeFlagWhileAQTRIGHOMEIsSet(t *testing.T) {
 	}
 }
 
+// On a machine whose profile the example does not declare, the next steps preview the example's
+// default with plan and name it to init, which says whose place it takes.
+func TestNewNamesTheDefaultProfileWhenTheExampleLacksTheMachines(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: desk\n")
+	dir := filepath.Join(f.home, "config")
+	out := f.expect(0, "new", dir)
+	profile := map[string]string{"linux": "lin", "darwin": "mac", "windows": "win"}[runtime.GOOS]
+	flags := " --repo " + printed(dir)
+	for _, want := range []string{"aqt-rig plan " + profile + flags + "  ", "aqt-rig init" + flags + " --profile " + profile + "  ", "with " + profile + " in place of its profile desk"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the next steps do not say %s:\n%s", want, out)
+		}
+	}
+}
+
 func TestNewPrintsNoCommandToCopyForAPathWithALineBreak(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
