@@ -73,7 +73,7 @@ Findings come worst first. Start with the first one.
 | `rig-version` | The incoming `rig.yaml` pins a release this aqt-rig does not meet. | Follow the pinned release in `sync.md`. |
 | `push-failed` | The push failed. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
 | `unfinished` | The run was interrupted or cut off. | Run `aqt-rig sync` once more. If it stops the same way, report `reason.message` to the owner. |
-| `config-invalid` | The config, `machines.yaml` included, does not load, so apply could not run. | Run `aqt-rig validate` and fix each problem it lists. |
+| `config-invalid` | The config, `machines.yaml` included, does not load, so apply could not run. When `rig.ts` does not build, sync also committed, fetched and pushed nothing. | Run `aqt-rig validate` and fix each problem it lists. When the fix is on the remote, sync cannot take it in: tell the owner to run `git pull --ff-only` in the checkout. |
 | `profile-unknown` | The profile this machine should use is not declared in `rig.ts`. | Run `aqt-rig profiles` and tell the owner which profile is missing. |
 | `unexpected` | A failure nobody planned for, such as git being busy. | Run `aqt-rig sync` once more. If it fails the same way, report `sync.reason.message` to the owner. |
 
