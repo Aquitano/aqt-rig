@@ -75,23 +75,28 @@ func moduleListCommand(sys *System, g *globals) *cobra.Command {
 			}
 			g.result = listResult{Repo: found.Path, Modules: modules}
 			p := g.printer(sys)
+			flags := ""
+			if found.Path != "" {
+				flags = repoFlags(sys, g, found.Path)
+			}
 			for _, m := range modules {
-				p.line(apply.Info, m.Name, listLine(m, found.Path != ""))
+				p.line(apply.Info, m.Name, listLine(m, flags))
 			}
 			return nil
 		},
 	}
 }
 
-// listLine is what a module does, then, in a repo, how the repo's copy of it stands.
-func listLine(m rigts.ListedModule, inRepo bool) string {
+// listLine is what a module does, then, in a repo, how the repo's copy of it stands. flags name
+// that repo, so the add command it suggests copies into the repo listed, whatever the folder.
+func listLine(m rigts.ListedModule, flags string) string {
 	switch {
 	case m.Copy != nil && m.Purpose == "":
 		return moduleLine(*m.Copy)
 	case m.Copy != nil:
 		return m.Purpose + "\n" + moduleLine(*m.Copy)
-	case inRepo:
-		return m.Purpose + "\nno recorded copy; aqt-rig module add " + m.Name + " copies it"
+	case flags != "":
+		return m.Purpose + "\nno recorded copy; aqt-rig" + flags + " module add " + m.Name + " copies it"
 	}
 	return m.Purpose
 }
