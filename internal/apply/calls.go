@@ -44,26 +44,22 @@ func (r *run) calls() error {
 		return err
 	}
 	wants, held := r.linkWants()
-	skillWants := r.skillWants()
-	r.skillPaths, r.skillsAsked = map[string]bool{}, map[string]links.Entry{}
-	for _, w := range skillWants {
-		r.skillPaths[filepath.Clean(w.Path)] = true
-	}
-	wants = append(wants, skillWants...)
-	entries := r.planLinks(wants, r.linkRecords(held))
-	if err := r.askInTheWay(entries, files); err != nil {
+	entries := r.planLinks(links.Input{Want: wants, Recorded: r.linkRecords(held)})
+	skillEntries := r.planLinks(links.Input{Want: r.skillWants(), Recorded: r.skillRecords, Skills: true})
+	if err := r.askInTheWay(slices.Concat(entries, skillEntries), files); err != nil {
 		return err
+	}
+	r.skillsAsked = map[string]links.Entry{}
+	for _, e := range skillEntries {
+		if e.Action == links.InTheWay {
+			r.skillsAsked[e.Path] = e
+		}
 	}
 	r.entries = map[string]links.Entry{}
 	for _, e := range entries {
-		switch {
-		case r.skillPaths[e.Path]:
-			if e.Action == links.InTheWay {
-				r.skillsAsked[e.Path] = e
-			}
-		case e.Action == links.RemoveStale || e.Action == links.Forget || e.Action == links.MoveBack:
+		if e.Action == links.RemoveStale || e.Action == links.Forget || e.Action == links.MoveBack {
 			r.link(e)
-		default:
+		} else {
 			r.entries[e.Path] = e
 		}
 	}
@@ -136,7 +132,7 @@ func (r *run) settleLinks(fileTargets map[string]bool) {
 			old = append(old, l)
 		}
 	}
-	for _, e := range r.planLinks(nil, old) {
+	for _, e := range r.planLinks(links.Input{Recorded: old}) {
 		r.link(e)
 		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == e.Path && !result.Failed() }) {
 			r.unsettled[e.Path] = true
@@ -285,7 +281,7 @@ func (r *run) link(e links.Entry) {
 	replace := r.replaceLinks[e.Path]
 	if replace && !r.opts.DryRun && e.Action == links.InTheWay && isReal(e.Found) {
 		e.Backup = links.FreeBackup(e.Backup)
-		if err := r.claimLink(e); err != nil {
+		if err := r.claimLink(e, func(st *state.State) *[]state.Link { return &st.Links }); err != nil {
 			r.print(Fail, "link", fmt.Sprintf("%s: nothing replaced, the record of where it moves could not be saved: %v", e.Target, err))
 			r.fail(e.Target)
 			return
@@ -303,16 +299,18 @@ func (r *run) link(e links.Entry) {
 }
 
 // claimLink saves the record of a link that replaces a real file or folder before the move, with
-// where it moves, so a run cut off after the move still knows where to move it back from. A record
-// that already names a copy keeps it, since that copy is what the link replaced first.
-func (r *run) claimLink(e links.Entry) error {
+// where it moves, into the records of its kind, so a run cut off after the move still knows where
+// to move it back from. A record that already names a copy keeps it, since that copy is what the
+// link replaced first.
+func (r *run) claimLink(e links.Entry, kind func(*state.State) *[]state.Link) error {
 	return r.store.Update(func(st *state.State) {
+		records := kind(st)
 		same := func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path }
 		movedTo := e.Backup
-		if i := slices.IndexFunc(st.Links, same); i >= 0 {
-			movedTo = cmp.Or(st.Links[i].MovedTo, movedTo)
+		if i := slices.IndexFunc(*records, same); i >= 0 {
+			movedTo = cmp.Or((*records)[i].MovedTo, movedTo)
 		}
-		st.Links = append(slices.DeleteFunc(st.Links, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
+		*records = append(slices.DeleteFunc(*records, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
 	})
 }
 
@@ -462,12 +460,12 @@ func (r *run) readValues() error {
 	return nil
 }
 
-// records are the link records to save: the links of this run's results that are aqt-rig's, and
-// the recorded ones it did not get to, so a run that stops keeps them.
-func (r *run) records() []state.Link {
-	made := links.Made(r.linkResults, r.recorded)
-	for _, link := range r.recorded {
-		if !slices.ContainsFunc(r.linkResults, func(result links.Result) bool { return result.Path == filepath.Clean(link.Path) }) {
+// records are the link records to save: the links of results that are aqt-rig's, and the
+// recorded ones without a result, so a run that stops keeps them.
+func records(results []links.Result, recorded []state.Link) []state.Link {
+	made := links.Made(results, recorded)
+	for _, link := range recorded {
+		if !slices.ContainsFunc(results, func(result links.Result) bool { return result.Path == filepath.Clean(link.Path) }) {
 			made = append(made, link)
 		}
 	}

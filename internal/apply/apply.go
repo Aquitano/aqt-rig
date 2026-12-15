@@ -18,6 +18,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/git"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
+	"github.com/Aquitano/aqt-rig/internal/skills"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 	"github.com/Aquitano/aqt-rig/internal/values"
@@ -151,9 +152,8 @@ type run struct {
 	// entries are the planned links by path, and linkResults what became of the links so far.
 	entries     map[string]links.Entry
 	linkResults []links.Result
-	// skillPaths are where skill links went when the one question was asked, and skillsAsked
-	// what was in the way of them then, which a yes covers.
-	skillPaths  map[string]bool
+	// skillsAsked is what was in the way of skill links when the one question was asked, which a
+	// yes covers.
 	skillsAsked map[string]links.Entry
 	inPlace     int
 	// planned says the calls phase started, so the link records it leaves replace the saved ones.
@@ -166,10 +166,10 @@ type run struct {
 	// unchanged are the hashes of unchanged() checks whose steps succeeded in this run, and an
 	// empty one for a step whose undo succeeded, whose hash goes.
 	unchanged map[string]string
-	// layout is where this run's skill links come from and go, nil until it planned them.
-	layout *state.SkillLayout
-	// retired are the skill link paths Retire removed in this run, printed with the skill lines.
-	retired []string
+	// skillRecords are the skill links aqt-rig made, as this run leaves them, and skillsPlanned
+	// says the skills phase decided them, so they replace the saved ones.
+	skillRecords  []state.Link
+	skillsPlanned bool
 }
 
 // reached runs at each point of a run where a link's record is saved or its real file moved, where
@@ -200,6 +200,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if r.before.Apply != nil {
 		r.undoWaiting = r.before.Apply.UndoWaiting
 	}
+	r.skillRecords = r.linksInHome(skills.Records(r.before))
 	err = r.run()
 	if opts.DryRun || errors.Is(err, ErrUnknownFile) {
 		return r.report, err
@@ -214,11 +215,11 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	save := func(st *state.State) {
 		st.SaveApply(result)
 		if r.planned {
-			st.Links = r.records()
+			st.Links = records(r.linkResults, r.recorded)
 			r.putSteps(st)
 		}
-		if r.layout != nil {
-			st.Skills = r.layout
+		if r.skillsPlanned {
+			st.SkillLinks, st.Skills = r.skillRecords, nil
 		}
 	}
 	if saveErr := r.store.Update(save); saveErr != nil {
@@ -301,33 +302,36 @@ func (r *run) callsPhase() error {
 }
 
 // skillLinks links the skills after the calls, since a step may install a command a skill
-// requires. A yes covers only what was in the way when the one question was asked.
+// requires, and removes the recorded ones the plan no longer wants. A yes covers only what was in
+// the way when the one question was asked.
 func (r *run) skillLinks() error {
-	plan := r.skillPlan()
+	plan := r.loadSkills()
 	if plan == nil {
 		return nil
 	}
+	recorded, blocked := r.blockedSkillRecords(*plan)
 	var asked, others []links.Entry
-	for _, e := range r.planLinks(plan.Wants(r.env.Home), nil) {
+	for _, e := range r.planLinks(links.Input{Want: plan.Wants(r.env.Home), Recorded: recorded, Skills: true}) {
 		if found, ok := r.skillsAsked[e.Path]; ok && found.Found == e.Found && r.replaceLinks[e.Path] {
 			asked = append(asked, e.AskedAs(found))
 		} else {
 			others = append(others, e)
 		}
 	}
+	asked = r.claimSkillLinks(asked)
 	results := slices.Concat(r.executeLinks(asked, true), r.executeLinks(others, false))
-	r.reportSkills(plan, skillLinks(results, plan))
+	if !r.opts.DryRun {
+		r.skillRecords, r.skillsPlanned = append(records(results, recorded), blocked...), true
+	}
+	r.reportSkills(*plan, results)
 	return nil
 }
 
-// skillsOnly links skills and nothing else, and leaves the link records alone.
+// skillsOnly makes the skill links the last apply recorded and nothing else, removes none, and
+// leaves every record alone.
 func (r *run) skillsOnly() error {
-	skillPlan := r.heldSkillPlan()
-	if skillPlan == nil {
-		return nil
-	}
-	skillLinks := skillLinks(r.executeLinks(r.planLinks(skillPlan.Wants(r.env.Home), nil), false), skillPlan)
-	r.reportSkills(skillPlan, skillLinks)
+	plan := skills.Held(r.skillRecords, r.env.Home, r.env.Repo)
+	r.reportSkills(plan, r.executeLinks(r.planLinks(links.Input{Want: plan.Wants(r.env.Home), Skills: true}), false))
 	return nil
 }
 

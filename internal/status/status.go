@@ -388,7 +388,7 @@ func Collect(ctx context.Context, env Env) (Status, error) {
 		} else {
 			s.Files = collectFiles(ctx, env, store, st, plan)
 		}
-		s.Skills = collectSkills(env)
+		s.Skills = collectSkills(env, st)
 	}
 	s.Health = HealthOf(s, env.Now())
 	return s, nil
@@ -630,13 +630,13 @@ func DifferenceOf(d generated.Difference) Difference {
 	return Differs
 }
 
-func collectSkills(env Env) Skills {
+func collectSkills(env Env, st state.State) Skills {
 	plan, err := skills.Load(env.Home, env.Repo, env.Profile, env.Getenv)
 	if err != nil {
 		return Skills{Error: err.Error()}
 	}
 	actions := map[string]links.Action{}
-	for _, e := range links.Plan(links.Input{Home: env.Home, Repo: env.Repo, Want: plan.Wants(env.Home)}) {
+	for _, e := range links.Plan(links.Input{Home: env.Home, Repo: env.Repo, Want: plan.Wants(env.Home), Recorded: skills.Records(st), Skills: true}) {
 		actions[e.Path] = e.Action
 	}
 	var s Skills

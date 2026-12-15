@@ -16,98 +16,35 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/state"
 )
 
-// skillPlan decides which skill goes to which agent and removes the links of skills an agent
-// no longer gets. It is nil when the plan cannot be read.
-func (r *run) skillPlan() *skills.Plan {
-	plan := r.loadSkills()
-	if plan != nil && !r.opts.DryRun {
-		retired, retireErrs := skills.Retire(r.skillsInHome(), *plan, r.env.Home, r.env.Repo)
-		pruned, pruneErrs := skills.Prune(*plan)
-		for _, err := range slices.Concat(retireErrs, pruneErrs) {
-			r.print(Fail, "skills", err.Error())
-			r.fail("skills")
+// blockedSkillRecords splits the skill records into those the plan decides and those in the
+// folder of an agent whose folder is a link, which stay as they are until it is a folder again.
+func (r *run) blockedSkillRecords(plan skills.Plan) (decided, blocked []state.Link) {
+	for _, record := range r.skillRecords {
+		if slices.ContainsFunc(plan.Agents, func(a skills.Agent) bool { return a.Blocked && links.SamePath(a.Dir, filepath.Dir(record.Path)) }) {
+			blocked = append(blocked, record)
+		} else {
+			decided = append(decided, record)
 		}
-		for _, path := range slices.Concat(retired, pruned) {
-			r.changes.Skills = append(r.changes.Skills, state.SkillChange{Action: state.SkillUnlinked, Agent: agentOf(*plan, path), Skill: filepath.Base(path), Path: path})
-		}
-		r.retired = retired
-		layout := plan.Layout(r.env.Repo)
-		r.layout = &layout
 	}
-	return plan
+	return decided, blocked
 }
 
-// skillsInHome is the recorded skill layout without the agent folders outside the home folder,
-// which were recorded for another home and are forgotten without looking at them.
-func (r *run) skillsInHome() *state.SkillLayout {
-	if r.before.Skills == nil {
-		return nil
-	}
-	layout := *r.before.Skills
-	layout.Dirs = slices.DeleteFunc(slices.Clone(layout.Dirs), func(dir string) bool {
-		if links.InHome(dir, r.env.Home) {
-			return false
-		}
-		r.print(Info, "skills", dir+": recorded outside this home folder, so aqt-rig forgets it and changes nothing there")
-		return true
-	})
-	return &layout
-}
-
-// heldSkillPlan is the skill plan of a run that holds back. The checkout's skills folders, their
-// selection and their source may be a draft, so it links only the skills the last apply gave each
-// folder it recorded, from the source it recorded, and removes no link and records no layout.
-func (r *run) heldSkillPlan() *skills.Plan {
-	plan := r.loadSkills()
-	if plan == nil {
-		return nil
-	}
-	source := plan.Layout(r.env.Repo).Source
-	recorded := r.before.Skills
-	if recorded == nil || !links.SamePath(links.Canonical(recorded.Source), source) {
-		recorded = &state.SkillLayout{}
-	}
-	plan.Agents = slices.DeleteFunc(plan.Agents, func(agent skills.Agent) bool {
-		return !slices.ContainsFunc(recorded.Dirs, func(dir string) bool { return links.SamePath(dir, agent.Dir) })
-	})
-	for i := range plan.Agents {
-		plan.Agents[i].Removals = nil
-		limitHeldAgent(plan.Agents[i], recorded.Selected, source)
-	}
-	return plan
-}
-
-// limitHeldAgent restricts agent to the skills the last apply selected, or when the state predates
-// Selected, to the links already in place from source so the run links nothing new and still counts
-// what is linked.
-func limitHeldAgent(agent skills.Agent, recorded map[string][]string, source string) {
-	if recorded == nil {
-		for i, skill := range agent.Skills {
-			target, isLink := links.Target(skill.Path)
-			if isLink && links.SamePath(target, filepath.Join(source, skill.Name)) {
-				agent.Skills[i].Status = skills.Link
-			} else {
-				agent.Skills[i].Status = skills.Excluded
+// claimSkillLinks saves the record of each skill link that replaces a real file or folder before
+// the move, as claimLink does for a link. One whose record cannot be saved replaces nothing.
+func (r *run) claimSkillLinks(asked []links.Entry) []links.Entry {
+	var claimed []links.Entry
+	for _, e := range asked {
+		if isReal(e.Found) {
+			e.Backup = links.FreeBackup(e.Backup)
+			if err := r.claimLink(e, func(st *state.State) *[]state.Link { return &st.SkillLinks }); err != nil {
+				r.print(Fail, "skills", fmt.Sprintf("%s: nothing replaced, the record of where it moves could not be saved: %v", e.Target, err))
+				r.fail(e.Target)
+				continue
 			}
 		}
-		return
+		claimed = append(claimed, e)
 	}
-	var selected []string
-	for dir, names := range recorded {
-		if links.SamePath(dir, agent.Dir) {
-			selected = names
-		}
-	}
-	for i, skill := range agent.Skills {
-		switch {
-		case !slices.Contains(selected, skill.Name):
-			agent.Skills[i].Status = skills.Excluded
-		case skill.Status == skills.Excluded && skill.Command != "":
-			agent.Skills[i].Status = skills.CommandMissing
-		case skill.Status == skills.Excluded:
-			agent.Skills[i].Status = skills.Link
-		}
-	}
+	return claimed
 }
 
 func (r *run) loadSkills() *skills.Plan {
@@ -131,8 +68,9 @@ func agentOf(plan skills.Plan, path string) string {
 }
 
 // planLinks plans links, and the removal of recorded links the profile no longer asks for.
-func (r *run) planLinks(wants []links.Want, recorded []state.Link) []links.Entry {
-	entries := links.Plan(links.Input{Home: r.env.Home, Repo: r.env.Repo, Want: wants, Recorded: recorded})
+func (r *run) planLinks(in links.Input) []links.Entry {
+	in.Home, in.Repo = r.env.Home, r.env.Repo
+	entries := links.Plan(in)
 	for i, e := range entries {
 		restore, released := r.afterRelease[e.Path]
 		if !released || e.Action != links.InTheWay && e.Action != links.Create {
@@ -228,23 +166,6 @@ func question(inTheWay []links.Entry, values []generated.Question) string {
 	return text + plural(n, "Replace it? [y/N] ", "Replace them all? [y/N] ")
 }
 
-// skillLinks are the results of the skill links among results, by path.
-func skillLinks(results []links.Result, plan *skills.Plan) map[string]links.Result {
-	isSkill := map[string]bool{}
-	if plan != nil {
-		for _, want := range plan.Wants("") {
-			isSkill[filepath.Clean(want.Path)] = true
-		}
-	}
-	found := map[string]links.Result{}
-	for _, result := range results {
-		if isSkill[result.Path] {
-			found[result.Path] = result
-		}
-	}
-	return found
-}
-
 // reportLink prints what became of one link, and counts the links in place, those the run made
 // included.
 func (r *run) reportLink(result links.Result) {
@@ -258,18 +179,9 @@ func (r *run) reportLink(result links.Result) {
 	if result.Action == links.InPlace {
 		return
 	}
-	level, text := describeLink(result, r.opts.DryRun)
-	if result.Restore != "" {
-		text += "; " + r.restored(result.Restore, result.Action == links.Forget, result.Restored, result.CopyGone)
-	}
+	level, text := r.linkLine(result)
 	if result.Action == links.InTheWay && !result.Replaced {
 		r.report.InTheWay = append(r.report.InTheWay, result.Path)
-	}
-	if result.Moved != "" {
-		text += "; it moved to " + links.Display(result.Moved, r.env.Home)
-	}
-	if result.Err != nil {
-		level, text = Fail, failText(text, result.Err)
 	}
 	if result.Action == links.SourceMissing {
 		text = r.plan.SourceMissing(r.sourceOf(result))
@@ -279,6 +191,21 @@ func (r *run) reportLink(result links.Result) {
 		r.fail(result.Target)
 	}
 	r.print(level, "link", result.Target+": "+text)
+}
+
+// linkLine is what the output says about a link that is not in place.
+func (r *run) linkLine(result links.Result) (Level, string) {
+	level, text := describeLink(result, r.opts.DryRun)
+	if result.Restore != "" {
+		text += "; " + r.restored(result.Restore, result.Action == links.Forget, result.Restored, result.CopyGone)
+	}
+	if result.Moved != "" {
+		text += "; it moved to " + links.Display(result.Moved, r.env.Home)
+	}
+	if result.Err != nil {
+		level, text = Fail, failText(text, result.Err)
+	}
+	return level, text
 }
 
 // failText is the line for an error that has its own words, or text with the error after it.
@@ -356,29 +283,48 @@ func describeLink(result links.Result, dryRun bool) (Level, string) {
 	return Fail, "unknown action"
 }
 
-func (r *run) reportSkills(plan *skills.Plan, results map[string]links.Result) {
-	if plan == nil {
-		return
+// reportSkills prints what became of the skill links of each agent, and how many recorded ones
+// each folder lost.
+func (r *run) reportSkills(plan skills.Plan, results []links.Result) {
+	wanted := map[string]links.Result{}
+	unlinked := map[string]int{}
+	var folders []string
+	for _, result := range results {
+		if result.Action != links.RemoveStale && result.Action != links.Forget && result.Action != links.MoveBack {
+			wanted[result.Path] = result
+			continue
+		}
+		agent := agentOf(plan, result.Path)
+		if !r.reportReleasedSkill(agent, result) {
+			continue
+		}
+		who := cmp.Or(agent, links.Display(filepath.Dir(result.Path), r.env.Home))
+		if unlinked[who] == 0 && agent == "" {
+			folders = append(folders, who)
+		}
+		unlinked[who]++
 	}
 	for _, agent := range plan.Agents {
-		r.reportAgent(agent, results)
+		r.reportAgent(agent, wanted, unlinked[agent.Name])
 	}
-	r.reportUnlinked(*plan)
+	for _, folder := range folders {
+		r.print(OK, "skills", fmt.Sprintf("%s: %d %s", folder, unlinked[folder], would(r.opts.DryRun, "to unlink", "unlinked")))
+	}
 }
 
-func (r *run) reportUnlinked(plan skills.Plan) {
-	var order []string
-	counts := map[string]int{}
-	for _, path := range r.retired {
-		who := cmp.Or(agentOf(plan, path), links.Display(filepath.Dir(path), r.env.Home))
-		if counts[who] == 0 {
-			order = append(order, who)
+// reportReleasedSkill records what became of a recorded skill link the plan no longer wants, prints
+// a line when more happened than its removal, and says whether it was, or would be, removed.
+func (r *run) reportReleasedSkill(agent string, result links.Result) bool {
+	r.skillChanged(agent, filepath.Base(result.Path), result)
+	if result.Action != links.RemoveStale || result.Restore != "" || result.Err != nil {
+		level, text := r.linkLine(result)
+		if result.Failed() {
+			level = Fail
+			r.fail(result.Target)
 		}
-		counts[who]++
+		r.print(level, "skills", result.Target+": "+text)
 	}
-	for _, who := range order {
-		r.print(OK, "skills", fmt.Sprintf("%s: %d unlinked", who, counts[who]))
-	}
+	return result.Removed || r.opts.DryRun && result.Action == links.RemoveStale && result.Err == nil
 }
 
 // agentLinks is what happened to one agent's skill links.
@@ -439,7 +385,7 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 	return c
 }
 
-func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result) {
+func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result, unlinked int) {
 	if agent.Blocked {
 		r.print(Fail, "skills", fmt.Sprintf("%s: %s is a link to %s, not a folder; no skill linked", agent.Name, agent.Dir, agent.LinkTarget))
 		r.fail("skills")
@@ -450,8 +396,8 @@ func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result) {
 	if c.newly > 0 {
 		text += fmt.Sprintf(", %d %s", c.newly, would(r.opts.DryRun, "to link", "newly linked"))
 	}
-	if n := len(agent.Removals); n > 0 {
-		text += fmt.Sprintf(", %d stale %s", n, would(r.opts.DryRun, "to remove", "removed"))
+	if unlinked > 0 {
+		text += fmt.Sprintf(", %d %s", unlinked, would(r.opts.DryRun, "to unlink", "unlinked"))
 	}
 	r.print(OK, "skills", text)
 	if len(c.inTheWay) > 0 {

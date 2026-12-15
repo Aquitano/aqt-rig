@@ -22,7 +22,8 @@ const (
 	Create Action = iota
 	// InPlace is a link that already points at its source.
 	InPlace
-	// Relink replaces a link aqt-rig recorded, a dead link, or a link into the repo.
+	// Relink replaces a link aqt-rig recorded, a dead link, or a link into the repo; of skill
+	// links, only a recorded one that still points at its recorded source.
 	Relink
 	// InTheWay is anything else where a link should go: a link to somewhere else, a real file
 	// or a real folder. It is replaced only when someone says so, and a real file or folder
@@ -73,9 +74,11 @@ type Entry struct {
 	seen seen
 	// changed marks a path that holds something else than Plan found, which no yes covers.
 	changed bool
-	repo    string
-	home    string
-	from    string
+	// skill marks an entry of a skill link (see Input).
+	skill bool
+	repo  string
+	// from is the folder below which a link on the way refuses the entry (see Want).
+	from string
 }
 
 // seen is what holds a path: nothing, or one file, folder or link, with a link's text.
@@ -170,14 +173,28 @@ type Input struct {
 	Clean []string
 	// Recorded are the links apply made before.
 	Recorded []state.Link
+	// Skills plans skill links, which only their records make aqt-rig's: at a wanted path only a
+	// recorded link that still points at its recorded source is replaced without a question, and
+	// a link found in place stays unrecorded. A recorded one the plan no longer wants is checked
+	// for links on its way from the folder that holds its agent's folder, as its want was.
+	Skills bool
 }
 
-func recordedPaths(links []state.Link) map[string]bool {
+// recordedPaths says which paths hold a link of a record, and of skill links only one that still
+// points where aqt-rig made it point, since another tool may have put its own link there.
+func recordedPaths(records []state.Link, skills bool) map[string]bool {
 	paths := map[string]bool{}
-	for _, link := range links {
-		paths[filepath.Clean(link.Path)] = true
+	for _, link := range records {
+		path := filepath.Clean(link.Path)
+		paths[path] = !skills || stillMade(path, link)
 	}
 	return paths
+}
+
+// stillMade says whether the link at path still points where aqt-rig made it point.
+func stillMade(path string, link state.Link) bool {
+	target, ok := Target(path)
+	return ok && SamePath(target, located(link.Source))
 }
 
 // Plan decides what to do at every path. It changes nothing.
@@ -192,7 +209,7 @@ func Plan(in Input) []Entry {
 	add := func(e Entry) {
 		if !planned[e.Path] {
 			planned[e.Path] = true
-			e.seen, e.repo, e.home = look(e.Path), repo, in.Home
+			e.seen, e.repo, e.skill = look(e.Path), repo, in.Skills
 			e.from = cmp.Or(e.from, in.Home)
 			entries = append(entries, e)
 		}
@@ -209,15 +226,22 @@ func Plan(in Input) []Entry {
 		if wanted[path] {
 			continue
 		}
-		add(Entry{Action: released(path, link), Target: Display(path, in.Home), Path: path, Restore: link.MovedTo})
+		e := Entry{Action: released(path, link), Target: Display(path, in.Home), Path: path, Restore: link.MovedTo}
+		if in.Skills {
+			e.from = filepath.Dir(filepath.Dir(path))
+		}
+		add(e)
 	}
-	recorded := recordedPaths(in.Recorded)
+	recorded := recordedPaths(in.Recorded, in.Skills)
 	for _, want := range in.Want {
 		e := Entry{Target: want.Target, Path: filepath.Clean(want.Path), Source: filepath.Join(repo, filepath.FromSlash(want.Source)), Backup: want.Backup, from: want.From}
 		if e.Backup == "" {
 			e.Backup = e.Path + ".pre-aqt-rig"
 		}
 		e.Action, e.Found = decide(want, e.Source, repo, recorded)
+		if in.Skills && e.Action == Relink && !recorded[e.Path] {
+			e.Action, e.Found.Kind = InTheWay, OtherLink
+		}
 		add(e)
 	}
 	return entries
@@ -226,8 +250,8 @@ func Plan(in Input) []Entry {
 // released is what happens to a link aqt-rig made that the profile no longer asks for.
 func released(path string, link state.Link) Action {
 	_, err := os.Lstat(path)
-	switch target, ok := Target(path); {
-	case ok && SamePath(target, located(link.Source)):
+	switch {
+	case stillMade(path, link):
 		return RemoveStale
 	case Missing(err) && link.MovedTo != "":
 		return MoveBack
@@ -410,8 +434,8 @@ func execute(result Result, replace bool) Result {
 func putBack(result Result) Result {
 	e := result.Entry
 	if e.Action == RemoveStale {
-		if result.Err = Reach(e.Path, e.home, e.repo); result.Err == nil && e.Restore != "" {
-			result.Err = movesBack(e.Restore, e.Path, e.home, e.repo)
+		if result.Err = Reach(e.Path, e.from, e.repo); result.Err == nil && e.Restore != "" {
+			result.Err = movesBack(e.Restore, e.Path, e.from, e.repo)
 		}
 		if result.Err != nil {
 			return result
@@ -427,7 +451,7 @@ func putBack(result Result) Result {
 		}
 		return result
 	}
-	result.Restored, result.CopyGone, result.Err = GiveBack(e.Restore, e.Path, e.home, e.repo)
+	result.Restored, result.CopyGone, result.Err = GiveBack(e.Restore, e.Path, e.from, e.repo)
 	return result
 }
 
@@ -559,8 +583,9 @@ func link(e Entry) error {
 // Made lists the links that are aqt-rig's after execution, for the state: the links it created
 // or replaced, with where a real file or folder it replaced went, and the links in place that
 // point at their source. A link into this repo found in place is aqt-rig's too, with nothing to
-// give back, so removing its line removes it. A path that failed, or that something else is still in
-// the way of, keeps its record exactly as it was.
+// give back, so removing its line removes it; a skill link found in place is aqt-rig's only when
+// it was recorded. A path that failed, or that something else is still in the way of, keeps its
+// record exactly as it was.
 func Made(results []Result, recorded []state.Link) []state.Link {
 	before := map[string]state.Link{}
 	for _, link := range recorded {
@@ -581,7 +606,8 @@ func Made(results []Result, recorded []state.Link) []state.Link {
 			movedTo = cmp.Or(movedTo, r.Moved)
 		case InPlace:
 			_, isLink := Target(r.Path)
-			owned = isLink
+			_, recorded := before[r.Path]
+			owned = isLink && (recorded || !r.skill)
 		case SourceMissing, RemoveDead, RemoveStale, Forget, MoveBack:
 		}
 		if owned && !r.Failed() {
