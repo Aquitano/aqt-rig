@@ -608,8 +608,8 @@ func PushScope(ctx context.Context, repo git.Repo, from, to string) (config.Scop
 }
 
 // apply is step 5: apply when the checkout moved, the last apply failed or stopped, the last
-// unattended apply held back, or files waited for values. Otherwise a rig.ts that did not build
-// at the start still stops the run.
+// unattended apply held back, or files waited for values. Otherwise profiles that do not load
+// still stop the run.
 func (r *run) apply() error {
 	st, err := r.store.Load()
 	if err != nil {
