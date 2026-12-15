@@ -244,7 +244,7 @@ func (p Profiles) checked(repo, profile string, os OS) (Profile, error) {
 		return Profile{}, fmt.Errorf("%s has no %s, so it is no config repository", repo, rigFile)
 	}
 	path := EntryFile
-	if profile == "" {
+	if profile == "" || len(p.Named) == 0 {
 		return Profile{}, p.noDefault(os)
 	}
 	spec, ok := p.Named[profile]

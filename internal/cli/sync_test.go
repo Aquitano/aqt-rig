@@ -205,6 +205,22 @@ func TestSyncWithoutARememberedProfileRunsUpToItsApply(t *testing.T) {
 	}
 }
 
+// A repo that does not declare the profile machine.yaml remembers stops sync's apply, and the
+// reason says on one line how to give the machine another profile.
+func TestSyncNamesTheFixForARememberedProfileTheRepoDoesNotDeclare(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.committed()
+	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(f.repo)+"\nprofile: desk\n")
+	f.expect(1, "--repo", f.repo, "sync")
+	system := f.config.Profiles["main"].OS
+	want := "rig.ts: no profile is called desk, the profile machine.yaml remembers for this machine; run aqt-rig init --repo " + printed(f.repo) +
+		" --profile <name> to give this machine one of these: main " + string(system) + " work " + string(system)
+	if reason := f.status("--repo", f.repo).Sync.Reason; reason == nil || reason.Code != "profile-unknown" || reason.Message != want {
+		t.Errorf("sync with a remembered profile the repo does not declare: %+v", reason)
+	}
+}
+
 // A file a call marks with sync: true that waits for its quiet period is counted as such, not as
 // a file of an own skill.
 func TestStatusNamesAMarkedFileThatWaitsForItsQuietPeriod(t *testing.T) {

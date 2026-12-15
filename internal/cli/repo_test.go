@@ -394,8 +394,8 @@ func TestApplyRefusesACheckoutWithoutTheRememberedProfile(t *testing.T) {
 	rigtest.Write(t, other, rigtest.Config{Profiles: map[string]rigtest.Profile{"main": f.config.Profiles["main"]}, Default: f.config.Default, Modules: f.config.Modules})
 
 	f.expect(1, "--repo", other, "apply")
-	want := fmt.Sprintf("error    rig.ts: no profile is called lab, the profile machine.yaml remembers for this machine; the profiles are:\n           main  %s\n"+
-		"         run aqt-rig init --profile <name> to give this machine one of them\n", f.config.Profiles["main"].OS)
+	want := fmt.Sprintf("error    rig.ts: no profile is called lab, the profile machine.yaml remembers for this machine; run aqt-rig init --repo %s --profile <name> to give this machine one of these:\n"+
+		"           main  %s\n", printed(other), f.config.Profiles["main"].OS)
 	if _, err := os.Lstat(filepath.Join(f.home, ".labrc")); err != nil || f.err.String() != want {
 		t.Errorf("apply on a checkout without lab, ~/.labrc: %v\n%s%s", err, f.out.String(), f.err.String())
 	}

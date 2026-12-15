@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/Aquitano/aqt-rig/internal/command"
 )
 
 // MachinesFile assigns profiles to machines by id. Go reads it in every repo format; it is no part
@@ -140,14 +142,18 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 		}
 	}
 	if name := machine.Profile; name != "" {
-		// A repo that declares no profile, or whose profiles do not load, is left to Load.
+		// A folder without rig.yaml, or whose profiles do not load, is left to Load.
 		profiles, _ := LoadProfiles(repo)
-		if _, declared := profiles.Named[name]; !declared && len(profiles.Named) > 0 {
-			return Choice{}, &Error{Path: EntryFile, Cause: ErrUnknownProfile, Message: fmt.Sprintf(
-				"no profile is called %s, the profile machine.yaml remembers for this machine; the profiles are:\n%s\nrun aqt-rig init --profile <name> to give this machine one of them",
-				name, profiles.Describe())}
+		_, declared := profiles.Named[name]
+		switch {
+		case declared || !profiles.built:
+			return Choice{name, ProfileRemembered}, nil
+		case len(profiles.Named) == 0:
+			return Choice{}, profiles.noDefault(os)
 		}
-		return Choice{name, ProfileRemembered}, nil
+		return Choice{}, &Error{Path: EntryFile, Cause: ErrUnknownProfile, Message: fmt.Sprintf(
+			"no profile is called %s, the profile machine.yaml remembers for this machine; run aqt-rig init --repo %s --profile <name> to give this machine one of these:\n%s",
+			name, command.PathArg(repo), profiles.Describe())}
 	}
 	profiles, err := LoadProfiles(repo)
 	if err != nil {

@@ -251,6 +251,10 @@ func TestLoadErrorsNameTheFileAndLine(t *testing.T) {
 			plan["profiles"] = map[string]any{}
 			plan["default"] = map[string]any{}
 		}, profile: "", os: config.Linux, message: "declares no profile; add one under profiles in rig.ts"},
+		{name: "no profile at all for a named one", file: "rig.ts", change: func(plan map[string]any) {
+			plan["profiles"] = map[string]any{}
+			plan["default"] = map[string]any{}
+		}, profile: "dev", os: config.Linux, message: "declares no profile; add one under profiles in rig.ts"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -297,6 +301,10 @@ func TestChooseProfile(t *testing.T) {
 	_, err = config.ChooseProfile(config.Machine{Profile: "work"}, root, config.Linux)
 	if !errors.Is(err, config.ErrUnknownProfile) || !strings.Contains(err.Error(), "no profile is called work, the profile machine.yaml remembers") {
 		t.Errorf("a remembered profile the repo does not declare: %v", err)
+	}
+	rebuild(t, root, func(plan map[string]any) { plan["profiles"], plan["default"] = map[string]any{}, map[string]any{} })
+	if _, err := config.ChooseProfile(config.Machine{Profile: "dev"}, root, config.Linux); err == nil || err.Error() != "rig.ts: declares no profile; add one under profiles in rig.ts" {
+		t.Errorf("a remembered profile in a repo that declares none: %v", err)
 	}
 }
 
