@@ -967,36 +967,16 @@ func TestAFileInTheWayThatWaitsForValuesIsInTheWayEverywhere(t *testing.T) {
 	}
 }
 
-// apply names a file of this machine's own values that git does not ignore, also for a profile
+// apply names this machine's own values file when git does not ignore it, also for a profile
 // whose calls read no value, so it never loads Varlock.
 func TestApplyNamesAValuesFileThatGitDoesNotIgnore(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.commitAll()
-	m.write(".env.main.local", "EDITOR=nano\n")
+	m.write(".env.local", "EDITOR=nano\n")
 	m.apply(apply.Options{DryRun: true})
-	if !m.printed(".env.main.local holds this machine's values and git does not ignore it") {
+	if !m.printed(".env.local holds this machine's values and git does not ignore it") {
 		t.Errorf("no warning:\n%s", strings.Join(m.lines, "\n"))
-	}
-}
-
-// The committed values of the profile it applies are an input; another profile's are not, and
-// neither is this machine's own .env.main.local.
-func TestAnUnattendedRunHoldsBackOnAnUncommittedEditOfTheProfilesValues(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.write(".env.main", "EDITOR=vi\n")
-	m.commitAll()
-
-	m.write(".env.other", "EDITOR=nano\n")
-	m.write(".env.main.local", "EDITOR=nano\n")
-	if report := m.apply(apply.Options{Unattended: true}); len(report.HeldBack) > 0 {
-		t.Errorf("held back %v for files the profile does not commit", report.HeldBack)
-	}
-	m.write(".env.main", "EDITOR=code\n")
-	report := m.apply(apply.Options{Unattended: true})
-	if !reflect.DeepEqual(report.HeldBack, []string{".env.main"}) {
-		t.Errorf("held back %v", report.HeldBack)
 	}
 }
 

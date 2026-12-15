@@ -47,7 +47,7 @@ Every command takes `--json` and then prints one JSON document. `status.md` says
 
 - Merge. Never rebase the config repository and never force-push it, since other machines already have its commits.
 - Edit an own skill in place and leave the commit to sync. Change a skill copied from another repository in its source repository (see `sync.md`).
-- Never read, print or edit `.env.local` or `.env.<profile>.local`, and never run `varlock load`: even with `--agent` it prints the first two characters of every sensitive value. `aqt-rig apply --dry-run` names each missing value, and `aqt-rig validate` the file and line of an invalid one, without showing a sensitive value (see `values.md`).
+- Never read, print or edit `.env.local`, and never run `varlock load`: even with `--agent` it prints the first two characters of every sensitive value. `aqt-rig apply --dry-run` names each missing value, and `aqt-rig validate` the file and line of an invalid one, without showing a sensitive value (see `values.md`).
 - A sensitive value goes only into a file's content, never into a step's `env`, a condition or a command's text.
 - Leave `aqt-rig diff --show-content` to the owner in a private terminal. Git and npm can add credentials that the profile never declared.
 - Leave a path that apply reports as in the way. Only the owner replaces it, at a terminal.
@@ -65,5 +65,5 @@ Each file sits beside this one. Without an installed copy, `aqt-rig skill print 
 - `sync.md`: what sync commits and pushes, waiting files, resolving a conflict, and the pinned release. Open it when sync stopped or a change did not reach another machine.
 - `config.md`: `rig.ts`, profiles, modules, the `m.*` calls, what replaces each hand-rolled pattern, `rig.yaml`, and checking the TypeScript. Open it before you edit a `.ts` file or `rig.yaml`, and before you migrate a setup.
 - `files.md`: files written key by key or whole, what removing a line gives back, `--overwrite`, paths in the way, and steps with `undo`. Open it when apply keeps, gives back or refuses something, or before you add a step.
-- `values.md`: values and secrets, `.env.*` files and profiles. Open it when a file waits for values or you add a value.
+- `values.md`: values and secrets, `.env.schema` and `.env.local`, and what differs per profile or per machine. Open it when a file waits for values, you add a value, or `validate` names a `.env.<profile>` file.
 - `agents.md`: the `agents()` module, where the shared skills come from, MCP servers, the model gateway, and `aqt-rig module list`, `add`, `outdated` and `update`. Open it before you change how the coding agents are set up.

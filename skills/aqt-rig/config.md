@@ -33,7 +33,7 @@ Import the core helpers and types from `"aqt-rig"`. Import modules from the file
 | A binary downloaded and checked by hand | `download({ url, sha256, target, executable: true })` as both `check` and `run` |
 | `test -e`, `test -L` or `command -v` as a step's check | `exists("~/...")`, `isLink("~/...")` or `onPath("tool")`. `exists()` passes on a link whose target is gone, unlike `test -e`, so keep a `shell` check such as `test -x` when the file must work |
 | A marker file, so a step runs again after a repo file changes | `check: unchanged("path/in/repo")` |
-| A setting that differs per profile and lands in a file or a step, such as a timeout or an editor | A value in `.env.<profile>`, read as `env.NAME` (see `values.md`). A path a link, a skills call or another call needs while `rig.ts` builds stays a literal or a module argument, since those take no `env.NAME` |
+| A constant that differs per profile, in `.env.<profile>`, a branch on the profile's name or a copy of a module per profile | An argument of the module, which each profile passes, as in `win: profile("windows", (m) => base(m, { bashTimeoutMs: 600_000 }))` (see `values.md`) |
 | An `if` on the OS, the machine or a flag around calls | A plain `if (m.os === "mac")` for the OS, which `rig.ts` knows. `m.when(env.NAME.is(value), () => { ... })` or `m.match(m.arch, { ... })` for what only the machine knows |
 | A script that removes dead links | `m.clean(...folders)` |
 

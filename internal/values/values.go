@@ -33,17 +33,15 @@ type Machine struct {
 	// Problems say, one line each, why values the templates use wait.
 	Problems []string
 	loaded   secrets.Values
-	// tools run Varlock for the profile the values were loaded for.
-	tools secrets.Tools
+	tools    secrets.Tools
 	// local are the names .env.local has a line for, which are never asked for again.
 	local      []string
 	publicOnly []string
 }
 
-// Load runs Varlock once for the plan, with its profile as RIG_PROFILE. Names the plan uses are
-// left out of Varlock's environment, so a shell and the timer render the same.
+// Load runs Varlock once for the plan. Names the plan uses are left out of Varlock's environment,
+// so a shell and the timer render the same.
 func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[config.Fact]string) (Machine, error) {
-	tools.Profile = plan.Profile
 	used := Names(plan)
 	loaded, err := tools.Values(ctx, used)
 	if err != nil {
@@ -70,8 +68,8 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	return m, nil
 }
 
-// Unguarded is a file of this machine's own values that git does not ignore, so that a commit
-// could take it to the remote, or already did when git tracks it.
+// Unguarded is this machine's .env.local when git does not ignore it, so that a commit could take
+// it to the remote, or already did when git tracks it.
 type Unguarded struct {
 	File    string
 	Tracked bool
@@ -80,30 +78,20 @@ type Unguarded struct {
 // Problem says what to do about the file: add the rule that ignores it, and take a tracked one out
 // of the index, which keeps the file on this machine.
 func (u Unguarded) Problem() string {
-	rule := ".env.*.local"
-	if strings.EqualFold(u.File, Local) {
-		rule = Local
-	}
 	if u.Tracked {
-		return u.File + " holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached " + u.File + ", which keeps the file here, and add " + rule + " to .gitignore"
+		return u.File + " holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached " + u.File + ", which keeps the file here, and add " + Local + " to .gitignore"
 	}
-	return u.File + " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add " + rule + " to .gitignore"
+	return u.File + " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add " + Local + " to .gitignore"
 }
 
-// FindUnguarded finds the files of this machine's own values for profile, .env.local and
-// .env.<profile>.local, that are on disk and that git does not ignore. A tracked one is named as
-// the index spells it, which on a filesystem that ignores case may differ from the profile's
-// spelling. Outside a git checkout there are none.
-func FindUnguarded(ctx context.Context, repo, profile string) ([]Unguarded, error) {
+// FindUnguarded finds .env.local when it is on disk and git does not ignore it. A tracked one is
+// named as the index spells it, which on a filesystem that ignores case may differ. Outside a git
+// checkout there is none.
+func FindUnguarded(ctx context.Context, repo string) ([]Unguarded, error) {
 	if !git.InWorkTree(ctx, repo) {
 		return nil, nil
 	}
-	files := []string{Local}
-	if profile != "" {
-		_, local := secrets.ProfileFiles(profile)
-		files = append(files, local)
-	}
-	listed, err := git.Repo{Dir: repo}.Unignored(ctx, files)
+	listed, err := git.Repo{Dir: repo}.Unignored(ctx, []string{Local})
 	if err != nil {
 		return nil, fmt.Errorf("ask git which values files it ignores: %w", err)
 	}

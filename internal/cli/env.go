@@ -93,7 +93,7 @@ func afterDeclare(ctx context.Context, sys *System, p printer, found config.Repo
 	keeps := "aqt-rig apply asks for a value it needs at a terminal and keeps it in " + secrets.Local
 	if !found.Chosen() {
 		if added {
-			p.line(apply.Info, "env", keeps+"; make sure .gitignore holds "+secrets.Local+" and .env.*.local")
+			p.line(apply.Info, "env", keeps+"; make sure .gitignore holds "+secrets.Local)
 		}
 		return nil
 	}
@@ -106,7 +106,7 @@ func afterDeclare(ctx context.Context, sys *System, p printer, found config.Repo
 	if added {
 		where := "which git ignores"
 		if ignored, err := values.LocalIgnored(ctx, found.Path); err != nil || !ignored {
-			where = "which git does not ignore here yet; add " + secrets.Local + " and .env.*.local to .gitignore first"
+			where = "which git does not ignore here yet; add " + secrets.Local + " to .gitignore first"
 		}
 		p.line(apply.Info, "env", keeps+", "+where)
 	}
@@ -133,18 +133,17 @@ func declare(repo, name string, public bool) (declaration, error) {
 		return d, fmt.Errorf("read %s: %w", secrets.Schema, err)
 	}
 	text := string(data)
-	if !declared(text, name) {
-		newline := pick(strings.Contains(text, "\r\n"), "\r\n", "\n")
-		if text != "" && !strings.HasSuffix(text, "\n") {
-			text += newline
-		}
-		// Written out, since a schema may set @defaultSensitive=false.
-		decorator := pick(public, "# @sensitive=false", "# @sensitive")
-		text += newline + decorator + newline + name + "=" + newline
-		d.added = true
-	} else if !d.created {
+	if declared(text, name) {
 		return d, nil
 	}
+	newline := pick(strings.Contains(text, "\r\n"), "\r\n", "\n")
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += newline
+	}
+	// Written out, since a schema may set @defaultSensitive=false.
+	decorator := pick(public, "# @sensitive=false", "# @sensitive")
+	text += newline + decorator + newline + name + "=" + newline
+	d.added = true
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return declaration{}, fmt.Errorf("write %s: %w", secrets.Schema, err)
 	}
@@ -233,7 +232,7 @@ func bracketDepth(line string) int {
 }
 
 // schemaHeader is the example's .env.schema up to its one example value, which is its last
-// item: what a new schema needs to read values per profile, and the text that explains it.
+// item: the text that explains how Varlock reads the values.
 func schemaHeader() (string, error) {
 	data, err := fs.ReadFile(examples.ConfigRepo, "config-repo/"+secrets.Schema)
 	if err != nil {

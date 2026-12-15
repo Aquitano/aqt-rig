@@ -53,8 +53,6 @@ export function targets() {
 export function values() {
   // @ts-expect-error a misspelled value
   any.text("~/.name", env.GIT_EMIAL);
-  // @ts-expect-error a value only some profiles require may be unset, so it takes a fallback first
-  any.text("~/.note", env.DEVBOX_NOTE);
   // @ts-expect-error a value that may be unset needs a fallback first
   any.text("~/.editor", env.EDITOR_PATH);
   // @ts-expect-error the build does not know a value of the machine, so === is never right

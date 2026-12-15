@@ -21,7 +21,7 @@ func TestEnvAddDeclaresNamesWithoutAValue(t *testing.T) {
 	f.expect(0, "--repo", f.repo, "env", "add", "GIT_EMAIL", "--public")
 	f.expect(0, "--repo", f.repo, "env", "add", "NPM_TOKEN", "--public")
 	schema := mustRead(t, filepath.Join(f.repo, secrets.Schema))
-	if !strings.Contains(schema, "# @currentEnv=$RIG_PROFILE\n") || !strings.HasSuffix(schema, "\nRIG_PROFILE=\n\n# @sensitive\nNPM_TOKEN=\n\n# @sensitive=false\nGIT_EMAIL=\n") {
+	if !strings.HasPrefix(schema, "# Every value rig.ts reads as env.NAME.") || !strings.HasSuffix(schema, "\n# ---\n\n# @sensitive\nNPM_TOKEN=\n\n# @sensitive=false\nGIT_EMAIL=\n") {
 		t.Errorf(".env.schema:\n%s", schema)
 	}
 	if exists(f.repo, secrets.Local) {

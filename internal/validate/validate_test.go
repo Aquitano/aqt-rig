@@ -138,21 +138,18 @@ func TestAnUndeclaredValueOutsideContentIsOfferedAsPublic(t *testing.T) {
 	}
 }
 
-// validate loads the values as apply would on each profile, so a value one profile's file pins
-// that breaks its type, a value Varlock could not read as its type included, is a problem on the
-// line Varlock takes: the last that sets it, in the first file whose last line for it is not
-// empty. That holds though no machine here applies that profile, and a name only another
-// profile's file adds is not there for this one. A function that fails on this machine, as
-// exec() of a password manager does in CI, is no problem of the repo, nor is a value made of it,
-// nor a function a plugin that did not load here would give. A call that fails everywhere is.
-func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
+// validate loads the values as apply would, so a value that breaks its type, a value Varlock could
+// not read as its type included, is a problem on the line Varlock takes: the last that sets it in
+// .env.local, else the line of .env.schema. One run of Varlock serves every profile. A function
+// that fails on this machine, as exec() of a password manager does in CI, is no problem of the
+// repo, nor is a value made of it, nor a function a plugin that did not load here would give. A
+// call that fails everywhere is.
+func TestAnInvalidValueIsCheckedOnTheLineThatSetsIt(t *testing.T) {
 	repo := t.TempDir()
 	files := map[string]string{
-		"rig.yaml":       "",
-		".env.schema":    "# @currentEnv=$RIG_PROFILE\n# @defaultSensitive=false\n# ---\nRIG_PROFILE=\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n# @type=number\nCOST='$5'\nALIAS=fallback($TOKN, \"none\")\nLEVEL=fallback(verbose)\nVAULT=op(\"op://dev/token\")\n",
-		".env.mac":       "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=x509\nPORT=bad\n",
-		".env.mac.local": "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=\n",
-		".env.lin":       "EDITOR=vi\n",
+		"rig.yaml":    "",
+		".env.schema": "# @defaultSensitive=false\n# ---\n# @type=enum(ssh, openpgp)\nGIT_SIGNING_FORMAT=openpgp\n# @type=number\nPORT=1\n# @sensitive\nTOKEN=exec(`false`)\n# @sensitive\nBEARER=\"Bearer ${TOKEN}\"\n# @type=number\nCOST='$5'\nALIAS=fallback($TOKN, \"none\")\nLEVEL=fallback(verbose)\nVAULT=op(\"op://dev/token\")\n",
+		".env.local":  "GIT_SIGNING_FORMAT=ssh\nGIT_SIGNING_FORMAT=x509\nPORT=bad\n",
 	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
@@ -171,15 +168,45 @@ func TestAValueAProfilePinsIsCheckedOnTheLineOfItsFile(t *testing.T) {
 		t.Skipf("varlock did not run: %s", report.Unchecked)
 	}
 	want := []validate.Problem{
-		{File: ".env.mac", Line: 2, Message: "GIT_SIGNING_FORMAT: Current value is not in list of possible values"},
-		{File: ".env.mac", Line: 3, Message: "PORT: Unable to coerce string to number"},
-		{File: ".env.schema", Line: 14, Message: "COST: Unable to coerce string to number"},
-		{File: ".env.schema", Line: 15, Message: "ALIAS: the value is invalid"},
-		{File: ".env.schema", Line: 16, Message: "LEVEL: the value is invalid"},
-		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema, so Varlock gives it no value; profile mac reads it; help: aqt-rig env add EDITOR"},
+		{File: ".env.local", Line: 2, Message: "GIT_SIGNING_FORMAT: Current value is not in list of possible values"},
+		{File: ".env.local", Line: 3, Message: "PORT: Unable to coerce string to number"},
+		{File: ".env.schema", Line: 12, Message: "COST: Unable to coerce string to number"},
+		{File: ".env.schema", Line: 13, Message: "ALIAS: the value is invalid"},
+		{File: ".env.schema", Line: 14, Message: "LEVEL: the value is invalid"},
+		{File: "base/rig.ts", Line: 4, Message: "EDITOR is not in .env.schema, so Varlock gives it no value; profiles lin, mac read it; help: aqt-rig env add EDITOR"},
 	}
 	if !reflect.DeepEqual(report.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", report.Problems, want)
+	}
+}
+
+// A repo from before 0.8.0 kept what the machines of a profile share in .env.<profile>, which
+// Varlock read through the @currentEnv=$RIG_PROFILE header, and one machine's override in
+// .env.<profile>.local. aqt-rig supports neither, so each is a problem that says where its values go.
+// A profile named local has no such file, since .env.local is the machine's own.
+func TestAValuesFileOfAProfileIsAProblemThatSaysWhereItsValuesGo(t *testing.T) {
+	repo := t.TempDir()
+	for name, text := range map[string]string{
+		"rig.yaml":          "",
+		".env.schema":       "# @currentEnv=$RIG_PROFILE\n# ---\nRIG_PROFILE=\n",
+		".env.devbox":       "BASH_DEFAULT_TIMEOUT_MS=600000\n",
+		".env.devbox.local": "EDITOR_COMMAND=nvim\n",
+		".env.local":        "EDITOR_COMMAND=vi\n",
+		".env.example":      "EDITOR_COMMAND=\n",
+	} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linux := rigtest.Profile{OS: config.Linux, Use: []string{"base"}}
+	rigtest.Write(t, repo, rigtest.Config{Profiles: map[string]rigtest.Profile{"devbox": linux, "local": linux}, Modules: []rigtest.Module{{Dir: "base"}}})
+	want := []validate.Problem{
+		{File: ".env.devbox", Message: "aqt-rig no longer supports .env.<profile> files; pass each value in it as an argument to a module that profile devbox calls in rig.ts, then delete the file"},
+		{File: ".env.devbox.local", Message: "aqt-rig no longer supports .env.<profile>.local files; move each value in it into .env.local, which rig.ts reads as env.NAME, or into an argument of a module that profile devbox calls in rig.ts, then delete the file"},
+		{File: ".env.schema", Line: 1, Message: "aqt-rig no longer gives Varlock RIG_PROFILE or supports .env.<profile> files; move their values into module arguments in rig.ts, delete this line and the RIG_PROFILE item, and write @optional for a value that @required=forEnv() asked only of one profile"},
+	}
+	if got := validateWithoutVarlock(t, repo); !reflect.DeepEqual(got, want) {
+		t.Errorf("problems = %+v, want %+v", got, want)
 	}
 }
 
@@ -298,23 +325,36 @@ func validateWithoutVarlock(t *testing.T, repo string) []validate.Problem {
 	return report.Problems
 }
 
-const notIgnored = " holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.*.local to .gitignore"
-
-// A repo from an older example ignores only .env.local, so a profile's .env.<profile>.local, which
-// holds this machine's values, would go into the next commit, and one git already tracks went into
-// the last. Another profile's file is no concern of this repo's profiles.
-func TestAProfilesLocalValuesFileThatGitDoesNotIgnoreIsAProblem(t *testing.T) {
-	linux := rigtest.Profile{OS: config.Linux, Use: []string{"base"}}
+// A repo from an older example may track .env.local, so the last commit already took this
+// machine's values to the remote.
+func TestATrackedLocalValuesFileIsAProblem(t *testing.T) {
 	repo := committedRepo(t,
-		map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.rig/\n", ".env.schema": "EDITOR=vi\n", ".env.mac.local": "EDITOR=vi\n"},
-		map[string]rigtest.Profile{"lin": linux, "mac": {OS: config.Mac, Use: []string{"base"}}},
-		".env.local", ".env.lin.local", ".env.dev.local")
+		map[string]string{"rig.yaml": "", ".gitignore": ".rig/\n", ".env.schema": "EDITOR=vi\n", ".env.local": "EDITOR=vi\n"},
+		map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}})
 	want := []validate.Problem{
-		{File: ".env.lin.local", Message: ".env.lin.local" + notIgnored},
-		{File: ".env.mac.local", Message: ".env.mac.local holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached .env.mac.local, which keeps the file here, and add .env.*.local to .gitignore"},
+		{File: ".env.local", Message: ".env.local holds this machine's values and git tracks it, so the next commit takes them to the remote; run git rm --cached .env.local, which keeps the file here, and add .env.local to .gitignore"},
 	}
 	if got := validateWithoutVarlock(t, repo); !reflect.DeepEqual(got, want) {
 		t.Errorf("problems = %+v, want %+v", got, want)
+	}
+}
+
+// On a filesystem that ignores case, Varlock reads .env.local through the file git tracks as
+// .ENV.local, which an ignore rule for the lower-case name does not untrack.
+func TestAValuesFileIsJudgedAsTheDiskSpellsIt(t *testing.T) {
+	probe := filepath.Join(t.TempDir(), "Case")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(probe), "case")); err != nil {
+		t.Skip("this filesystem tells case apart")
+	}
+	repo := committedRepo(t,
+		map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.rig/\n", ".ENV.local": "EDITOR=vi\n"},
+		map[string]rigtest.Profile{"lin": {OS: config.Linux, Use: []string{"base"}}})
+	got := validateWithoutVarlock(t, repo)
+	if len(got) != 1 || got[0].File != ".ENV.local" || !strings.Contains(got[0].Message, "git rm --cached .ENV.local") {
+		t.Errorf("problems = %+v, want .ENV.local as tracked", got)
 	}
 }
 
@@ -327,25 +367,6 @@ func TestAValuesFileGitDoesNotIgnoreIsAProblemWhenNoProfileBuilds(t *testing.T) 
 	want := validate.Problem{File: ".env.local", Message: ".env.local holds this machine's values and git does not ignore it, so a commit could take them to the remote; add .env.local to .gitignore"}
 	if got := validateWithoutVarlock(t, repo); !slices.Contains(got, want) {
 		t.Errorf("problems = %+v, want %+v among them", got, want)
-	}
-}
-
-// On a filesystem that ignores case, profile dev reads .env.dev.local through the file git tracks
-// as .env.DEV.local, which an ignore rule for the lower-case name does not untrack.
-func TestAValuesFileIsJudgedAsTheDiskSpellsIt(t *testing.T) {
-	probe := filepath.Join(t.TempDir(), "Case")
-	if err := os.WriteFile(probe, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(probe), "case")); err != nil {
-		t.Skip("this filesystem tells case apart")
-	}
-	repo := committedRepo(t,
-		map[string]string{"rig.yaml": "", ".gitignore": ".env.local\n.env.*.local\n.rig/\n", ".env.DEV.local": "EDITOR=vi\n"},
-		map[string]rigtest.Profile{"dev": {OS: config.Linux, Use: []string{"base"}}})
-	got := validateWithoutVarlock(t, repo)
-	if len(got) != 1 || got[0].File != ".env.DEV.local" || !strings.Contains(got[0].Message, "git rm --cached .env.DEV.local") {
-		t.Errorf("problems = %+v, want .env.DEV.local as tracked", got)
 	}
 }
 

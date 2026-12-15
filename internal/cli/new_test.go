@@ -50,7 +50,7 @@ func TestEachAnswerOfNewWritesItsFiles(t *testing.T) {
 			if exists(dir, ".env.schema") || strings.Contains(mustRead(t, filepath.Join(dir, "modules", "base.ts")), "env.") {
 				t.Errorf("new without --values wrote values:\n%s", mustRead(t, filepath.Join(dir, "modules", "base.ts")))
 			}
-			if ignore := mustRead(t, filepath.Join(dir, ".gitignore")); !strings.Contains(ignore, ".env.local\n.env.*.local\n") {
+			if ignore := mustRead(t, filepath.Join(dir, ".gitignore")); !strings.Contains(ignore, ".env.local\n") {
 				t.Errorf(".gitignore:\n%s", ignore)
 			}
 		}},

@@ -81,8 +81,8 @@ func write(t *testing.T, dir, name, text string) {
 
 var facts = map[config.Fact]string{config.FactUser: "me"}
 
-// The plan's names are left out of Varlock's environment, so a shell and the timer read the same
-// values.
+// .env.local overrides a default of .env.schema. The plan's names are left out of Varlock's
+// environment, so a shell and the timer read the same values.
 func TestValuesComeFromTheFilesAndNotFromTheShell(t *testing.T) {
 	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "GIT_EMAIL", "NPM_AUTH_TOKEN")
 	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=ssh\nGIT_EMAIL=me@example.test\nNPM_AUTH_TOKEN=npm_fake\n")
@@ -196,7 +196,7 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 	if got := m.Missing(config.Plan{}); !slices.Equal(got, []string{"NPM_AUTH_TOKEN"}) {
 		t.Errorf("asked for %v; an invalid value and a name .env.local sets are never asked for", got)
 	}
-	// An invalid value may come from a profile's file that wins over .env.local, which validate names.
+	// An invalid value may come from .env.local or from .env.schema, and validate names which.
 	if hint := m.Hint([]string{"GIT_EMAIL", "TIMEOUT_MS"}); !strings.Contains(hint, "where aqt-rig validate names the file and line") {
 		t.Errorf("hint for an invalid value %q", hint)
 	}
@@ -223,54 +223,21 @@ func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
 	}
 }
 
-const profileSchema = `# @currentEnv=$RIG_PROFILE
-# ---
-# @sensitive=false
-RIG_PROFILE=
-# @sensitive=false
-GIT_SIGNING_FORMAT=openpgp
-# @required=forEnv(devbox)
-DEVBOX_TOKEN=
-`
-
-// The profile the plan is for reaches Varlock as RIG_PROFILE, whatever the shell sets, so the
-// profile's committed file wins over .env.local, and its own .local file over both.
-func TestThePlansProfileChoosesWhichFilesVarlockLayers(t *testing.T) {
-	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "RIG_PROFILE")
-	write(t, tools.Repo, secrets.Schema, profileSchema)
-	write(t, tools.Repo, values.Local, "GIT_SIGNING_FORMAT=gpg\n")
-	write(t, tools.Repo, ".env.lin", "GIT_SIGNING_FORMAT=ssh\n")
-	write(t, tools.Repo, ".env.win", "GIT_SIGNING_FORMAT=x509\n")
-	tools.Environ = append(slices.Clone(tools.Environ), "RIG_PROFILE=win")
-	for profile, want := range map[string]string{"lin": "ssh", "mac": "gpg"} {
-		plan.Profile = profile
-		m, err := values.Load(context.Background(), tools, plan, facts)
+// A value only some profiles read is @optional, so a machine is asked for it only when a call of
+// its profile reads it.
+func TestAnOptionalValueIsAskedForOnlyWhereACallReadsIt(t *testing.T) {
+	tools, reads := repo(t, "DEVBOX_TOKEN")
+	write(t, tools.Repo, secrets.Schema, "# ---\n# @optional\nDEVBOX_TOKEN=\n")
+	for _, test := range []struct {
+		plan config.Plan
+		want []string
+	}{{reads, []string{"DEVBOX_TOKEN"}}, {fileUsing(), nil}} {
+		m, err := values.Load(context.Background(), tools, test.plan, facts)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := m.Values; got["GIT_SIGNING_FORMAT"] != want || got["RIG_PROFILE"] != profile || len(m.Hidden()) > 0 {
-			t.Errorf("profile %s: variables %v, hidden %v", profile, got, m.Hidden())
-		}
-	}
-	write(t, tools.Repo, ".env.lin.local", "GIT_SIGNING_FORMAT=none\n")
-	plan.Profile = "lin"
-	if m, err := values.Load(context.Background(), tools, plan, facts); err != nil || m.Values["GIT_SIGNING_FORMAT"] != "none" {
-		t.Errorf("with .env.lin.local: variables %v, %v", m.Values, err)
-	}
-}
-
-// @required=forEnv(...) is Varlock's: a value only one profile needs is asked for on that one.
-func TestAValueOneProfileRequiresIsAskedForOnlyThere(t *testing.T) {
-	tools, plan := repo(t)
-	write(t, tools.Repo, secrets.Schema, profileSchema)
-	for profile, want := range map[string][]string{"devbox": {"DEVBOX_TOKEN"}, "lin": nil} {
-		plan.Profile = profile
-		m, err := values.Load(context.Background(), tools, plan, facts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := m.Missing(plan); !slices.Equal(got, want) {
-			t.Errorf("profile %s: asked for %v, want %v", profile, got, want)
+		if got := m.Missing(test.plan); !slices.Equal(got, test.want) {
+			t.Errorf("asked for %v, want %v", got, test.want)
 		}
 	}
 }

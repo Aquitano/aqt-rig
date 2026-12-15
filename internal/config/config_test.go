@@ -397,13 +397,14 @@ func TestSaveMachineWritesWhatLoadMachineReads(t *testing.T) {
 }
 
 // The example in the README must build and load on every OS, and its rig.yaml must spell out the
-// defaults.
+// defaults. Its win profile passes its own timeout to the module the profiles share.
 func TestTheExampleConfigRepoLoads(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "examples", "config-repo"))); err != nil {
 		t.Fatal(err)
 	}
 	build(t, repo)
+	timeouts := map[string]string{"lin": `"120000"`, "mac": `"120000"`, "win": `"600000"`}
 	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
 		choice, err := config.ChooseProfile(config.Machine{}, repo, system)
 		if err != nil {
@@ -413,6 +414,10 @@ func TestTheExampleConfigRepoLoads(t *testing.T) {
 		plan, err := config.Load(repo, profile, system)
 		if err != nil || len(plan.Of(config.LinkCall)) == 0 || len(plan.Of(config.FileCall)) == 0 || len(plan.Of(config.StepCall)) == 0 {
 			t.Errorf("%s: %+v, %v", profile, plan, err)
+		}
+		timeout := `"BASH_DEFAULT_TIMEOUT_MS": ` + timeouts[profile]
+		if !slices.ContainsFunc(plan.Of(config.FileCall), func(c config.Call) bool { return strings.Contains(c.Doc.String(), timeout) }) {
+			t.Errorf("%s: no file sets %s", profile, timeout)
 		}
 	}
 	rig, err := config.LoadRig(repo)

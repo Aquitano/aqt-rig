@@ -414,13 +414,13 @@ func (r *run) step(c config.Call) (step steps.Step, missing, exposed []string) {
 	return step, missing, exposed
 }
 
-// warnUnguarded warns of each file of this machine's values that git does not ignore, in a repo
-// the user chose, since only there does git run.
+// warnUnguarded warns of this machine's values file when git does not ignore it, in a repo the
+// user chose, since only there does git run.
 func (r *run) warnUnguarded() {
 	if r.env.NotChosen {
 		return
 	}
-	unguarded, err := values.FindUnguarded(r.ctx, r.env.Repo, r.plan.Profile)
+	unguarded, err := values.FindUnguarded(r.ctx, r.env.Repo)
 	if err != nil {
 		r.print(Warn, "values", err.Error())
 	}
@@ -447,7 +447,7 @@ func (r *run) readValues() error {
 	asks := len(missing) > 0 && !r.opts.DryRun && !r.opts.Unattended && r.env.Prompter != nil
 	if asks {
 		if ignored, err := values.LocalIgnored(r.ctx, r.env.Repo); err != nil || !ignored {
-			r.print(Warn, "values", "this machine needs "+names.List(missing)+", but git does not ignore "+values.Local+", where apply keeps them; add "+values.Local+" and .env.*.local to .gitignore, then apply again")
+			r.print(Warn, "values", "this machine needs "+names.List(missing)+", but git does not ignore "+values.Local+", where apply keeps them; add "+values.Local+" to .gitignore, then apply again")
 			asks = false
 		}
 	}
