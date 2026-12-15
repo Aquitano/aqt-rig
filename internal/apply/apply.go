@@ -219,7 +219,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 			r.putSteps(st)
 		}
 		if r.skillsPlanned {
-			st.SkillLinks, st.Skills = r.skillRecords, nil
+			r.saveSkillRecords(st)
 		}
 	}
 	if saveErr := r.store.Update(save); saveErr != nil {
@@ -318,13 +318,23 @@ func (r *run) skillLinks() error {
 			others = append(others, e)
 		}
 	}
-	asked = r.claimSkillLinks(asked)
+	asked = r.claimSkillLinks(asked, others)
 	results := slices.Concat(r.executeLinks(asked, true), r.executeLinks(others, false))
 	if !r.opts.DryRun {
+		reached(engine.Written)
 		r.skillRecords, r.skillsPlanned = append(records(results, recorded), held...), true
+		if err := r.store.Update(r.saveSkillRecords); err != nil {
+			r.print(Warn, "skills", "the records of the skill links wait for the end of the run: "+err.Error())
+		}
 	}
 	r.reportSkills(*plan, results)
 	return nil
+}
+
+// saveSkillRecords saves the skill records this run decided, which replace the layout of a release
+// before 0.8.
+func (r *run) saveSkillRecords(st *state.State) {
+	st.SkillLinks, st.Skills = r.skillRecords, nil
 }
 
 // skillsOnly makes the skill links the last apply recorded and nothing else, removes none, and

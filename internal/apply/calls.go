@@ -281,7 +281,7 @@ func (r *run) link(e links.Entry) {
 	replace := r.replaceLinks[e.Path]
 	if replace && !r.opts.DryRun && e.Action == links.InTheWay && isReal(e.Found) {
 		e.Backup = links.FreeBackup(e.Backup)
-		if err := r.claimLink(e, func(st *state.State) *[]state.Link { return &st.Links }); err != nil {
+		if err := r.claimLinks(func(st *state.State) *[]state.Link { return &st.Links }, e); err != nil {
 			r.print(Fail, "link", fmt.Sprintf("%s: nothing replaced, the record of where it moves could not be saved: %v", e.Target, err))
 			r.fail(e.Target)
 			return
@@ -298,19 +298,24 @@ func (r *run) link(e links.Entry) {
 	}
 }
 
-// claimLink saves the record of a link that replaces a real file or folder before the move, with
-// where it moves, into the records of its kind, so a run cut off after the move still knows where
+// claimLinks saves the records of links about to be made into the records of their kind, with
+// where a real file or folder in the way moves, so a run cut off after the move still knows where
 // to move it back from. A record that already names a copy keeps it, since that copy is what the
 // link replaced first.
-func (r *run) claimLink(e links.Entry, kind func(*state.State) *[]state.Link) error {
+func (r *run) claimLinks(kind func(*state.State) *[]state.Link, entries ...links.Entry) error {
 	return r.store.Update(func(st *state.State) {
 		records := kind(st)
-		same := func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path }
-		movedTo := e.Backup
-		if i := slices.IndexFunc(*records, same); i >= 0 {
-			movedTo = cmp.Or((*records)[i].MovedTo, movedTo)
+		for _, e := range entries {
+			same := func(l state.Link) bool { return filepath.Clean(l.Path) == e.Path }
+			movedTo := ""
+			if isReal(e.Found) {
+				movedTo = e.Backup
+			}
+			if i := slices.IndexFunc(*records, same); i >= 0 {
+				movedTo = cmp.Or((*records)[i].MovedTo, movedTo)
+			}
+			*records = append(slices.DeleteFunc(*records, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
 		}
-		*records = append(slices.DeleteFunc(*records, same), state.Link{Path: e.Path, Source: e.Source, MovedTo: movedTo})
 	})
 }
 

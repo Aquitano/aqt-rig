@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/names"
@@ -27,22 +28,38 @@ func (r *run) heldSkillRecords(plan skills.Plan) (decided, held []state.Link) {
 	return decided, held
 }
 
-// claimSkillLinks saves the record of each skill link that replaces a real file or folder before
-// the move, as claimLink does for a link. One whose record cannot be saved replaces nothing.
-func (r *run) claimSkillLinks(asked []links.Entry) []links.Entry {
-	var claimed []links.Entry
-	for _, e := range asked {
-		if isReal(e.Found) {
-			e.Backup = links.FreeBackup(e.Backup)
-			if err := r.claimLink(e, func(st *state.State) *[]state.Link { return &st.SkillLinks }); err != nil {
-				r.print(Fail, "skills", fmt.Sprintf("%s: nothing replaced, the record of where it moves could not be saved: %v", e.Target, err))
-				r.fail(e.Target)
-				continue
-			}
-		}
-		claimed = append(claimed, e)
+// claimSkillLinks saves, before any is made, the records of the skill links made where nothing is
+// and of those a yes puts in place of what is in the way, so a run cut off after it made one still
+// knows it is its own. A link that replaces one aqt-rig recorded is left out, since that record
+// names the source of the link still there until it is replaced. When the records cannot be saved,
+// nothing in the way is replaced.
+func (r *run) claimSkillLinks(asked, others []links.Entry) []links.Entry {
+	if r.opts.DryRun {
+		return asked
 	}
-	return claimed
+	claims := slices.Clone(asked)
+	for i := range claims {
+		if isReal(claims[i].Found) {
+			claims[i].Backup = links.FreeBackup(claims[i].Backup)
+		}
+	}
+	for _, e := range others {
+		if e.Action == links.Create {
+			claims = append(claims, e)
+		}
+	}
+	if len(claims) == 0 {
+		return asked
+	}
+	if err := r.claimLinks(func(st *state.State) *[]state.Link { return &st.SkillLinks }, claims...); err != nil {
+		for _, e := range asked {
+			r.print(Fail, "skills", fmt.Sprintf("%s: nothing replaced, the record of the link could not be saved: %v", e.Target, err))
+			r.fail(e.Target)
+		}
+		return nil
+	}
+	reached(engine.Claimed)
+	return claims[:len(asked)]
 }
 
 func (r *run) loadSkills() *skills.Plan {
@@ -355,9 +372,10 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 		case skills.Link:
 		}
 		result, found := results[filepath.Clean(s.Path)]
-		if found {
-			r.skillChanged(agent.Name, s.Name, result)
+		if !found {
+			continue
 		}
+		r.skillChanged(agent.Name, s.Name, result)
 		switch {
 		case result.Err != nil:
 			r.print(Fail, "skills", fmt.Sprintf("%s/%s: %v", agent.Name, s.Name, result.Err))

@@ -20,6 +20,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/doc"
+	"github.com/Aquitano/aqt-rig/internal/engine"
 	"github.com/Aquitano/aqt-rig/internal/links"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -1755,5 +1756,22 @@ func TestTheFirstApplyAfterAnUpgradeAdoptsTheSkillLinksAnEarlierReleaseMade(t *t
 	m.apply(apply.Options{})
 	if !pointsAt(filepath.Join(claude, "beta"), filepath.Join(source, "beta")) {
 		t.Errorf("a link the owner made after the adoption was removed:\n%s", strings.Join(m.lines, "\n"))
+	}
+}
+
+// A run cut off after it made the skill links and before it saved the state already recorded them,
+// so leaving the skill out later removes the link.
+func TestASkillLinkMadeByARunCutOffBeforeTheSaveIsStillAqtRigs(t *testing.T) {
+	m := newMachine(t)
+	m.applyCutAt(engine.Written)
+	alpha := filepath.Join(m.home, ".claude", "skills", "alpha")
+	if !pointsAt(alpha, filepath.Join(m.repo, "common", "agents", "skills", "alpha")) {
+		t.Fatalf("the run was cut off before it linked alpha:\n%s", strings.Join(m.lines, "\n"))
+	}
+	m.config.Skills = &rigtest.Skills{Agents: map[string]rigtest.Agent{"agents": {}, "claude": {Exclude: []string{"alpha"}}}}
+	rigtest.Write(t, m.repo, m.config)
+	m.apply(apply.Options{})
+	if fileExists(alpha) {
+		t.Errorf("the link the cut-off run made is not aqt-rig's:\n%s", strings.Join(m.lines, "\n"))
 	}
 }
