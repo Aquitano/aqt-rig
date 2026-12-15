@@ -107,22 +107,6 @@ func TestInitKeepsTheRememberedProfileAndNamesAnAssignment(t *testing.T) {
 	}
 }
 
-// init on a checkout machine.yaml does not remember applies the assigned profile and saves no
-// profile, since the remembered one belongs to the other checkout.
-func TestInitOnAnotherCheckoutSavesNoProfileWhenAssigned(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	withLabProfile(f)
-	f.write(f.repo, "machines.yaml", "m-7f3a: lab\n")
-	old := t.TempDir()
-	f.write(f.home, ".config/aqt-rig/machine.yaml", "repo: "+filepath.ToSlash(old)+"\nprofile: desk\nid: m-7f3a\n")
-
-	f.expect(0, "--repo", f.repo, "init", "--no-timer")
-	if got, err := config.LoadMachine(f.home); err != nil || got.Repo != f.repo || got.Profile != "" {
-		t.Errorf("machine.yaml after init on another checkout: %+v, %v", got, err)
-	}
-}
-
 // A hub's install script enrolls a machine that already has a checkout with init's flags alone:
 // init writes the id and the URL to machine.yaml and the token to report.token, keeps the checkout
 // machine.yaml remembers, and a flag left out keeps what machine.yaml has.

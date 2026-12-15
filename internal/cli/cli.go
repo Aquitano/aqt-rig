@@ -347,9 +347,9 @@ func (g *globals) repoPath(sys *System) (string, error) {
 	return repo.Path, err
 }
 
-// readRepo is the repo a command that only reads works on, with machine.yaml as rememberedFor
-// reads it for that repo. A repo the user did not choose is read without the programs it names,
-// and a line on standard error says so, which keeps one-line and JSON output as they are.
+// readRepo is the repo a command that only reads works on, and machine.yaml. A repo the user did
+// not choose is read without the programs it names, and a line on standard error says so, which
+// keeps one-line and JSON output as they are.
 func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 	found, remembered, err := g.foundRepo(sys)
 	if err != nil {
@@ -359,11 +359,11 @@ func (g *globals) readRepo(sys *System) (config.Repo, config.Machine, error) {
 		newPrinter(sys.Stderr, false).line(apply.Warn, "repo", notChosen(found, remembered, sys.Home)+
 			", so aqt-rig starts no program it names, such as Varlock or a step check; --repo "+repoArg(found.Path)+" runs them")
 	}
-	return found, rememberedFor(remembered, found.Path, sys.Home), nil
+	return found, remembered, nil
 }
 
 // chosenRepo is the repo a command that changes the machine, or rewrites the repo's files beyond
-// the ones it names, works on, with machine.yaml as rememberedFor reads it for that repo. It refuses a repo the user did not choose.
+// the ones it names, works on, and machine.yaml. It refuses a repo the user did not choose.
 func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.Machine, error) {
 	found, remembered, err := g.foundRepo(sys)
 	if err != nil {
@@ -372,7 +372,7 @@ func (g *globals) chosenRepo(sys *System, command string) (config.Repo, config.M
 	if !found.Chosen() {
 		return config.Repo{}, config.Machine{}, refuseNotChosen(command, found, remembered, sys.Home)
 	}
-	return found, rememberedFor(remembered, found.Path, sys.Home), nil
+	return found, remembered, nil
 }
 
 func copyableRepoPath(path string) bool {
@@ -431,15 +431,6 @@ func notChosen(found config.Repo, remembered config.Machine, home string) string
 		return repoDisplay(found.Path) + " from the current folder, which machine.yaml does not name"
 	}
 	return repoDisplay(found.Path) + " from the current folder, not " + repoDisplay(filepath.Clean(config.ExpandHome(remembered.Repo, home))) + " that machine.yaml remembers"
-}
-
-// rememberedFor is machine.yaml without its profile unless repo is the remembered checkout:
-// machine.yaml's repo, else ~/.dotfiles. The profile belongs to that checkout.
-func rememberedFor(remembered config.Machine, repo, home string) config.Machine {
-	if !config.SameFolder(repo, cmp.Or(remembered.Repo, filepath.Join(home, ".dotfiles"))) {
-		remembered.Profile = ""
-	}
-	return remembered
 }
 
 // repoAndOS is the machine without its profile, which sync chooses later and upgrade and timer on

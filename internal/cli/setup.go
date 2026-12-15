@@ -72,7 +72,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				if err != nil {
 					return nil, err
 				}
-				return statusOf(sys, m.repo, rememberedFor(saved, m.repo, sys.Home))(ctx)
+				return statusOf(sys, m.repo, saved)(ctx)
 			})
 			applied, err := setUp(ctx, sys, p, held, &m, remembered, profile, args, install, apply.Options{ReplaceInTheWay: replace})
 			switch {
@@ -315,8 +315,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	}
 	var assigned bool
 	var err error
-	// Only now does a checkout that init cloned exist, so that it can be told from the remembered one.
-	if m.profile, assigned, err = initProfile(p, rememberedFor(remembered, m.repo, sys.Home), *m, profile); err != nil {
+	if m.profile, assigned, err = initProfile(p, remembered, *m, profile); err != nil {
 		return apply.Report{}, err
 	}
 	if m.profile == "" && sys.Terminal {
@@ -327,7 +326,7 @@ func setUp(ctx context.Context, sys *System, p printer, held *lock.Lock, m *mach
 	if _, err := config.Load(m.repo, m.profile, m.os); err != nil {
 		return apply.Report{}, err
 	}
-	saved := rememberedFor(remembered, m.repo, sys.Home)
+	saved := remembered
 	saved.Repo = m.repo
 	if !assigned {
 		saved.Profile = m.profile

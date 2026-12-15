@@ -282,17 +282,21 @@ func TestChooseProfile(t *testing.T) {
 		}
 	}
 	choose(config.Machine{}, config.Choice{Profile: "lin", Source: config.ProfileDefault})
-	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "dev"}, config.Choice{Profile: "dev", Source: config.ProfileRemembered})
 	write(t, root, "machines.yaml", "m-1: dev\nm-2: lin\n")
 	choose(config.Machine{Profile: "work", ID: "m-2"}, config.Choice{Profile: "lin", Source: config.ProfileAssigned})
-	choose(config.Machine{Profile: "work", ID: "m-3"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
-	choose(config.Machine{Profile: "work"}, config.Choice{Profile: "work", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "dev", ID: "m-3"}, config.Choice{Profile: "dev", Source: config.ProfileRemembered})
+	choose(config.Machine{Profile: "dev"}, config.Choice{Profile: "dev", Source: config.ProfileRemembered})
 
 	write(t, root, "machines.yaml", "m-1: dve\n")
 	_, err := config.ChooseProfile(config.Machine{Profile: "dev", ID: "m-1"}, root, config.Linux)
 	want := "machines.yaml:1: m-1: no profile is called dve; did you mean dev?"
 	if !errors.Is(err, config.ErrUnknownProfile) || err.Error() != want {
 		t.Errorf("an unknown assigned profile: %v; want %s", err, want)
+	}
+	_, err = config.ChooseProfile(config.Machine{Profile: "work"}, root, config.Linux)
+	if !errors.Is(err, config.ErrUnknownProfile) || !strings.Contains(err.Error(), "no profile is called work, the profile machine.yaml remembers") {
+		t.Errorf("a remembered profile the repo does not declare: %v", err)
 	}
 }
 

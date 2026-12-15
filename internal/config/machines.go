@@ -113,9 +113,10 @@ func checkAssignments(repo string, assignments []assignment, profiles Profiles, 
 }
 
 // ChooseProfile picks, first match wins: the profile machines.yaml assigns the machine's id, the
-// one machine.yaml remembers, and rig.yaml's default for os. Only a machines.yaml that does not parse and the entry for the id can
-// stop it, since a bad entry for another machine is not this machine's. An assigned profile the
-// repo does not declare is an error that wraps ErrUnknownProfile, never a reason to fall back.
+// one machine.yaml remembers, and rig.yaml's default for os. Only a machines.yaml that does not
+// parse, the entry for the id and the remembered profile can stop it, since a bad entry for another
+// machine is not this machine's. An assigned or remembered profile the repo does not declare is an
+// error that wraps ErrUnknownProfile, never a reason to fall back.
 func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 	if id := machine.ID; id != "" {
 		var list Errors
@@ -138,8 +139,15 @@ func ChooseProfile(machine Machine, repo string, os OS) (Choice, error) {
 			return Choice{assignments[i].profile, ProfileAssigned}, nil
 		}
 	}
-	if machine.Profile != "" {
-		return Choice{machine.Profile, ProfileRemembered}, nil
+	if name := machine.Profile; name != "" {
+		// A repo that declares no profile, or whose profiles do not load, is left to Load.
+		profiles, _ := LoadProfiles(repo)
+		if _, declared := profiles.Named[name]; !declared && len(profiles.Named) > 0 {
+			return Choice{}, &Error{Path: EntryFile, Cause: ErrUnknownProfile, Message: fmt.Sprintf(
+				"no profile is called %s, the profile machine.yaml remembers for this machine; the profiles are:\n%s\nrun aqt-rig init --profile <name> to give this machine one of them",
+				name, profiles.Describe())}
+		}
+		return Choice{name, ProfileRemembered}, nil
 	}
 	profiles, err := LoadProfiles(repo)
 	if err != nil {
