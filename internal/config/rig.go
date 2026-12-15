@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,17 +152,21 @@ func readPin(p problems, node *yaml.Node) Pin {
 	return Pin(text)
 }
 
-// settings reads a mapping of rig.yaml that may hold the allowed keys, and says for each retired key
-// what became of it.
+// settings reads a mapping of rig.yaml that may hold the allowed keys, says for each retired key
+// what became of it, and suggests only allowed keys for an unknown one.
 func (p problems) settings(node *yaml.Node, retired map[string]string, allowed ...string) mapping {
-	if node != nil && node.Kind == yaml.MappingNode {
-		for _, e := range p.pairs(node) {
-			if why, ok := retired[e.key]; ok {
-				p.in(e.key).add(e.keyNode, "%s", why)
-			}
+	m := mapping{}
+	for _, e := range p.pairs(node) {
+		switch why, ok := retired[e.key]; {
+		case ok:
+			p.in(e.key).add(e.keyNode, "%s", why)
+		case slices.Contains(allowed, e.key):
+			m[e.key] = e.value
+		default:
+			p.add(e.keyNode, "unknown key %s%s", e.key, Suggest(e.key, allowed))
 		}
 	}
-	return p.mapping(node, slices.Concat(allowed, slices.Collect(maps.Keys(retired)))...)
+	return m
 }
 
 // retiredSyncKeys are keys an earlier sync: of rig.yaml held, and what became of each.

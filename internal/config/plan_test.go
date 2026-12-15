@@ -90,6 +90,13 @@ func TestKeysThatBelongInRigTSAreProblemsInRigYAML(t *testing.T) {
 	}
 }
 
+// A misspelt key is never told to be a retired one, which no rig.yaml may hold.
+func TestAMisspeltKeyOfRigYAMLSuggestsNoRetiredKey(t *testing.T) {
+	if _, err := config.ParseRig([]byte("sync: {quite: 5m}\n")); err == nil || err.Error() != "rig.yaml:1: sync: unknown key quite" {
+		t.Errorf("ParseRig = %v", err)
+	}
+}
+
 func TestTheSkillFoldersOfAProfileAreItsMSkillsCalls(t *testing.T) {
 	root := repo(t)
 	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
