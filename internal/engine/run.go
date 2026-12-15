@@ -22,6 +22,7 @@ type Store[V any] interface {
 
 // Address is one address of a store as the run decides it.
 type Address[V any] struct {
+	Sync          bool
 	Enforce       bool
 	Initial       bool
 	KeepOnRelease bool
@@ -179,8 +180,7 @@ func based[V any](kind Kind[V], records Records[V], decided []Decided[V]) bool {
 		if !ok {
 			continue
 		}
-		if d.Want.declared && (d.Writes || d.Outcome == FoundAsDeclared || d.Outcome == Settled || !d.Enforce) && record.Enforced != d.Enforce {
-			record.Enforced = d.Enforce
+		if d.updatePolicy(&record) {
 			changed = true
 		}
 		if record.Pending != nil {
@@ -236,6 +236,9 @@ func (a Address[V]) Decide(kind Kind[V], live V, consent Consent) Decision[V] {
 			return Decision[V]{Outcome: FoundAsDeclared, Claim: &Record[V]{}}
 		}
 	}
+	if a.Sync && a.Record != nil && !consent.Overwrite {
+		return a.synced(kind, live, consent)
+	}
 	if a.Enforce && a.Record != nil {
 		return a.enforced(kind, live, consent)
 	}
@@ -265,13 +268,36 @@ func failed[V any](decided []Decided[V], outcome Outcome, err error) Result[V] {
 }
 
 func (a Address[V]) enforced(kind Kind[V], live V, consent Consent) Decision[V] {
-	if consent.Yes && !a.Record.Enforced {
+	if consent.Yes && (!a.Enforce || !a.Record.Enforced) {
 		return Decide(kind, nil, live, a.Want, consent)
 	}
-	if a.Record.Enforced {
+	if a.Enforce && a.Record.Enforced {
 		consent.Overwrite = true
 	} else if !kind.Equal(live, a.Record.Base) && !kind.Equal(live, a.Want.value) && !consent.Overwrite {
 		return Decision[V]{Outcome: InTheWay}
+	}
+	return Decide(kind, a.Record, live, a.Want, consent)
+}
+
+func (d Decided[V]) updatePolicy(r *Record[V]) bool {
+	if !d.Want.declared {
+		return false
+	}
+	accepted := d.Writes || d.Outcome == FoundAsDeclared || d.Outcome == Settled
+	enforced, synced := d.Enforce && (accepted || r.Enforced), d.Sync && (accepted || r.Synced)
+	if r.Enforced == enforced && r.Synced == synced {
+		return false
+	}
+	r.Enforced, r.Synced = enforced, synced
+	return true
+}
+
+func (a Address[V]) synced(kind Kind[V], live V, consent Consent) Decision[V] {
+	if !a.Record.Synced {
+		return a.enforced(kind, live, consent)
+	}
+	if !kind.Equal(live, a.Record.Base) && !kind.Equal(live, a.Want.value) && !kind.Equal(a.Want.value, a.Record.Base) {
+		return Decision[V]{Outcome: Conflict}
 	}
 	return Decide(kind, a.Record, live, a.Want, consent)
 }

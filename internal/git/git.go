@@ -1292,3 +1292,31 @@ func (r Repo) OutgoingPaths(ctx context.Context, from, to string) ([]string, err
 	slices.Sort(paths)
 	return slices.Compact(paths), nil
 }
+
+// CommitFiles builds a child of parent in a private index. Neither the user's
+// index nor the branch moves until the caller accepts the commit.
+func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte) (string, error) {
+	dir, err := os.MkdirTemp("", "aqt-rig-index-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	r.env = slices.Concat(r.env, []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")})
+	if _, err = r.run(ctx, "read-tree", parent); err != nil {
+		return "", err
+	}
+	for name, data := range files {
+		blob, err := r.runWith(ctx, timeout, nil, bytes.NewReader(data), "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		if _, err = r.run(ctx, "update-index", "--add", "--cacheinfo", "100644", strings.TrimSpace(string(blob)), name); err != nil {
+			return "", err
+		}
+	}
+	tree, err := r.text(ctx, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return r.CommitTree(ctx, tree, message, parent)
+}

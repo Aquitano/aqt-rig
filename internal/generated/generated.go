@@ -142,6 +142,7 @@ type Address struct {
 
 // Outcome is what apply does, or would do, with one file.
 type Outcome struct {
+	Preferences []Edit `json:"-"`
 	File
 	State State
 	// Addresses are the file's addresses that are not quietly in step.
@@ -432,6 +433,7 @@ func decideAt(env Env, file File, path string, found links.Found, write bool) de
 		d.moveBack(env, path, write)
 	}
 	d.summarize(src.hasLive, src.keyWise)
+	d.preferences()
 	return d
 }
 
@@ -804,7 +806,8 @@ func addressesOf(env Env, file File, format doc.Format, keyWise bool, rendering 
 		metas[key] = meta{path: path, why: why}
 		a := engine.Address[*doc.Value]{Key: key, Want: want, Record: held[key], KeepOnRelease: keyWise}
 		if keyWise && !want.Released() {
-			mode := rendering.Modes[key]
+			mode := rendering.Settings[key].SettingMode()
+			a.Sync = mode == config.Sync
 			a.Enforce, a.Initial = mode == config.Enforce, mode == config.Initial
 		}
 		if seen, ok := env.Yes[file.Target][key]; ok {
@@ -852,7 +855,7 @@ func recordOf(r state.Record) (*engine.Record[*doc.Value], error) {
 	if err != nil {
 		return nil, err
 	}
-	record := &engine.Record[*doc.Value]{Before: before, Base: base, Enforced: r.Enforced}
+	record := &engine.Record[*doc.Value]{Before: before, Base: base, Enforced: r.Enforced, Synced: r.Synced}
 	if len(r.Pending) > 0 {
 		pending, err := valueOf(r.Pending)
 		if err != nil {
@@ -914,7 +917,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 			if a.Want.Released() {
 				profile = profiles[doc.Key(metas[a.Key].path)]
 			}
-			out.Records = append(out.Records, state.Record{Enforced: record.Enforced, Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
+			out.Records = append(out.Records, state.Record{Enforced: record.Enforced, Synced: record.Synced, Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
 		}
 		if err := env.Store.SaveRecords(out); err != nil || stored.Target == "" || stored.Target == file.Target {
 			return err
@@ -988,11 +991,11 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 	for _, leaf := range rendering.Leaves {
 		key := doc.Key(leaf.Path)
 		seen, blocked := doc.Look(tree, leaf.Path)
-		if blocked || rendering.Modes[key] == config.Initial {
+		if blocked || rendering.Settings[key].SettingMode() == config.Initial {
 			continue
 		}
 		want := doc.InFormat(format, leaf.Value)
-		a := engine.Address[*doc.Value]{Record: held[key], Want: engine.Declare(want), Enforce: rendering.Modes[key] == config.Enforce}
+		a := engine.Address[*doc.Value]{Record: held[key], Want: engine.Declare(want), Sync: rendering.Settings[key].Mode == config.Sync, Enforce: rendering.Settings[key].SettingMode() == config.Enforce}
 		if a.Decide(&keyStore{}, seen, engine.Consent{}).Outcome != engine.InTheWay {
 			continue
 		}
@@ -1105,7 +1108,7 @@ func approved(env Env, path string, found links.Found) bool {
 // Rendering is what a file's parts want on this machine: its parts that hold, folded in order,
 // with every value of the machine filled in.
 type Rendering struct {
-	Modes map[string]config.SettingMode
+	Settings map[string]config.Value
 	// Text is the content of a file written whole, and Leaves the leaves of a file written key by
 	// key, or of the object an INI or git config file is written from.
 	Text   string
@@ -1178,11 +1181,11 @@ func (out *Rendering) writeWhole(format config.FileFormat) {
 
 // addLeaves folds the leaves of a part into what a file written key by key wants.
 func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, resolved config.Value) {
-	if out.Modes == nil {
-		out.Modes = make(map[string]config.SettingMode)
+	if out.Settings == nil {
+		out.Settings = make(map[string]config.Value)
 	}
 	for _, leaf := range part.Leaves() {
-		out.Modes[doc.Key(leaf.Path)] = leaf.Value.SettingMode()
+		out.Settings[doc.Key(leaf.Path)] = leaf.Value
 		if len(known.Resolve(leaf.Value).Sensitive) > 0 {
 			out.SecretLeaves = append(out.SecretLeaves, leaf.Path)
 		}
@@ -1258,4 +1261,36 @@ func (e *inTheWayError) Error() string { return e.found.String() + " is in the w
 // normalizeNewlines reads CRLF as LF, so a file an editor on Windows saved compares as the same.
 func normalizeNewlines(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+}
+
+// Edit is a changed sync key. Only an eligible local change carries data for Git.
+type Edit struct {
+	Preference config.Preference `json:"-"`
+	Reason     state.PreferenceReason
+}
+
+func (d *decided) preferences() {
+	if d.Err != nil || d.raced {
+		return
+	}
+	for _, x := range d.decisions {
+		if !x.Sync || !x.Outcome.Kept() {
+			continue
+		}
+		path := d.meta[x.Key].path
+		edit := Edit{Preference: config.Preference{Target: d.Target, Key: path}}
+		switch {
+		case x.Blocked:
+			edit.Reason = state.PreferenceBlocked
+		case x.Record == nil || !x.Record.Synced:
+			edit.Reason = state.PreferenceNeedsConsent
+		case x.Outcome == engine.Conflict:
+			edit.Reason = state.PreferenceConflict
+		case d.fromSecret(path) || !d.rendering.Settings[doc.Key(path)].Allows(x.Live):
+			edit.Reason = state.PreferenceInvalid
+		default:
+			edit.Preference.Value, _ = x.Live.MarshalJSON()
+		}
+		d.Preferences = append(d.Preferences, edit)
+	}
 }

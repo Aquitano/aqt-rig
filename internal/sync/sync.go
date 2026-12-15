@@ -367,6 +367,9 @@ func (r *run) fetch() error {
 			return err
 		}
 		r.print(apply.Warn, "fetch", "failed, offline: "+oneLine(git.Message(err)))
+		if checkErr := r.offlineSettings(); checkErr != nil {
+			r.print(apply.Warn, "settings", checkErr.Error())
+		}
 		return stop(state.SyncOffline, state.ReasonFetchFailed, oneLine(git.Message(err)))
 	}
 	r.print(apply.OK, "fetch", "fetched "+r.upstream.Remote)
@@ -609,8 +612,7 @@ func PushScope(ctx context.Context, repo git.Repo, from, to string) (config.Scop
 }
 
 // apply is step 5: apply when the checkout moved, the last apply failed or stopped, the last
-// unattended apply held back, or files waited for values. Otherwise profiles that do not load
-// still stop the run.
+// unattended apply held back, or files waited for values. Otherwise check just the settings.
 func (r *run) apply() error {
 	st, err := r.store.Load()
 	if err != nil {
@@ -621,7 +623,7 @@ func (r *run) apply() error {
 	switch {
 	case last == nil:
 		why = "it never ran here"
-	case last.Head != r.target || len(r.planned) > 0:
+	case last.Head != r.target && !r.onlyPreferences(last.Head) || len(r.planned) > 0:
 		why = "the checkout moved"
 	case last.Error != "" || len(last.Failed) > 0:
 		why = "it failed last time"
@@ -631,21 +633,14 @@ func (r *run) apply() error {
 		why = "files waited for values last time"
 	}
 	if why == "" {
-		_, err := config.LoadProfiles(r.env.Apply.Repo)
-		return err
+		return r.reconcile(false)
 	}
 	if r.opts.DryRun {
 		r.print(apply.Info, "apply", "would run, "+why)
 		return nil
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
-	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
-	if saved := report.Saved; saved != nil {
-		withoutChanges := *saved
-		withoutChanges.Changes = state.Changes{}
-		r.result.Apply = &withoutChanges
-	}
-	return err
+	return r.applyAndCapture(false, false)
 }
 
 func (r *run) print(level apply.Level, label, text string) {

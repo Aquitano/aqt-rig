@@ -96,6 +96,7 @@ func (r *run) generated(file generated.File) (failed bool) {
 		if o.Err != nil {
 			level, text = Fail, failText(text, o.Err)
 		}
+		r.report.Preferences = append(r.report.Preferences, o.Preferences...)
 		r.reportWaiting(o)
 		r.print(level, "file", o.Target+": "+text)
 		if level == Fail {

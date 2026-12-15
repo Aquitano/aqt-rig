@@ -85,8 +85,8 @@ type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
 
 const SETTING = Symbol("aqt-rig.setting");
 type Primitive = string | number | boolean | null;
-type Mode = "track" | "initial";
-type Setting<T> = { readonly [SETTING]: Mode; readonly value: T };
+type Mode = "track" | "initial" | "sync";
+type Setting<T> = { readonly [SETTING]: Mode; readonly value: T; readonly choices?: readonly string[] };
 
 /** Follow repo edits until the app changes this key. Keep and report local changes. */
 export function track<const T extends Primitive>(value: T): Setting<T> {
@@ -96,6 +96,19 @@ export function track<const T extends Primitive>(value: T): Setting<T> {
 /** Seed a missing key once. The app owns it afterwards, even if it deletes the key. */
 export function initial<const T extends Primitive>(value: T): Setting<T> {
   return { [SETTING]: "initial", value };
+}
+
+const effortLevels = ["low", "medium", "high", "xhigh", "max"] as const;
+
+/** Share later app edits through Git. Strings require a finite list of allowed values. */
+export function sync<const T extends boolean | typeof effortLevels[number]>(value: T): Setting<T>;
+export function sync<const T extends readonly string[]>(value: T[number], choices: T): Setting<T[number]>;
+export function sync(value: boolean | string, choices?: readonly string[]): Setting<boolean | string> {
+  const allowed = choices ?? (typeof value === "boolean" ? [] : effortLevels);
+  if (typeof value === "boolean" ? allowed.length !== 0 : !allowed.includes(value)) {
+    fail("sync() needs a boolean or a default in its list of choices");
+  }
+  return { [SETTING]: "sync", value, choices: allowed };
 }
 
 type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string | number | boolean>;
@@ -462,6 +475,9 @@ function encode(value: unknown, where: string, settings = false): Encoded {
     const setting = value as Setting<Primitive>;
     if (!settings || (setting.value !== null && !["string", "boolean", "number"].includes(typeof setting.value))) {
       fail(where + ": a setting must wrap a scalar JSON or TOML key");
+    }
+    if (setting[SETTING] === "sync") {
+      return { $rig: { mode: "sync", value: encode(setting.value, where), choices: encode(setting.choices, where) } };
     }
     return { $rig: { mode: setting[SETTING], value: encode(setting.value, where) } };
   }

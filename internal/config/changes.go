@@ -274,6 +274,10 @@ func (p Profiles) DescribePlan(repo, name string) (ProfilePlan, error) {
 	if err != nil {
 		return ProfilePlan{}, err
 	}
+	plan := planOf(repo, name, profile, p.files)
+	if err := plan.loadPreferences(); err != nil {
+		return ProfilePlan{}, err
+	}
 	return profile.describe(name)
 }
 

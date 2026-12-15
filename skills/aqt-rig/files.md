@@ -4,6 +4,8 @@
 
 `m.json` and `m.toml` enforce plain scalar settings once adopted. An existing difference needs consent on first adoption, including upgrades. Import `initial` and `track` from `"aqt-rig"`. Use `initial("dark")` to fill a missing key once. Use `track(true)` to accept later profile edits while protecting local edits. Lists have that protection too. Omit keys that belong to the app.
 
+For a public preference that should follow app edits across machines, import `sync` and use `sync(true)`, `sync("high")` for effort, or `sync("dark", ["dark", "light"])`. A saved preference takes precedence over that default. Inspect `aqt-rig why <file> --json` for the key policy and source. Never sync hooks, credentials or arbitrary text.
+
 Show the owner `aqt-rig diff <file>` before taking over a different value. A terminal apply asks for consent to adopt it. Once adopted, a plain scalar follows the declaration even if the app edits it. Removing the declaration ends management and leaves the current value in place.
 
 ## Files written whole

@@ -25,6 +25,7 @@ import (
 )
 
 type Options struct {
+	SettingsOnly bool
 	// DryRun prints the plan and writes nothing.
 	DryRun bool
 	// Unattended is a run nobody watches, such as sync's. It never asks, never replaces a real
@@ -96,6 +97,7 @@ type Env struct {
 
 // Report is how a run ended.
 type Report struct {
+	Preferences []generated.Edit `json:"-"`
 	// Failed names the steps, files, links and skills that failed.
 	Failed []string
 	// HeldBack lists the inputs, not what HEAD holds, that made an unattended run hold back.
@@ -211,6 +213,10 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if err != nil {
 		result.Error = err.Error()
 	}
+	if opts.SettingsOnly {
+		r.report.Saved = result
+		return r.report, err
+	}
 	save := func(st *state.State) {
 		st.SaveApply(result)
 		if r.planned {
@@ -278,6 +284,10 @@ func (r *run) prepare() ([]func() error, error) {
 				why[i] += " and ignored by " + d.IgnoredBy.String()
 			}
 		}
+		if r.opts.SettingsOnly {
+			r.print(Warn, "held", strings.Join(why, ", ")+"; settings unchanged")
+			return nil, nil
+		}
 		r.print(Warn, "held", strings.Join(why, ", ")+"; skills only until each file matches HEAD")
 		return []func() error{r.skillsOnly}, nil
 	case loadErr != nil:
@@ -291,6 +301,9 @@ func (r *run) prepare() ([]func() error, error) {
 	r.runner = steps.Runner{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, Stdout: r.env.Stdout, Stderr: r.env.Stderr, NotChosen: r.env.NotChosen}
 	if r.opts.Unattended {
 		r.runner.Limits = steps.Unattended
+	}
+	if r.opts.SettingsOnly {
+		return []func() error{r.settings}, nil
 	}
 	return []func() error{r.callsPhase, r.skillLinks, r.ownSkills}, nil
 }
@@ -409,4 +422,19 @@ func (r *run) print(level Level, label, text string) {
 
 func (r *run) fail(name string) {
 	r.report.Failed = append(r.report.Failed, name)
+}
+
+func (r *run) settings() error {
+	if err := r.readValues(); err != nil {
+		return err
+	}
+	for _, file := range generated.Files(r.plan) {
+		if _, ok := file.Format.KeyWise(); ok {
+			if err := r.interrupted(); err != nil {
+				return err
+			}
+			r.generated(file)
+		}
+	}
+	return nil
 }

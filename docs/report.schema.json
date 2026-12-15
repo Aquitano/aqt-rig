@@ -546,6 +546,59 @@
       ],
       "type": "string"
     },
+    "PreferenceAction": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/PreferenceDecision"
+        },
+        "key": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/PreferenceReason"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "key",
+        "action"
+      ],
+      "type": "object"
+    },
+    "PreferenceDecision": {
+      "enum": [
+        "keep",
+        "captured",
+        "would-capture"
+      ],
+      "type": "string"
+    },
+    "PreferenceReason": {
+      "enum": [
+        "blocked",
+        "needs-consent",
+        "conflict",
+        "invalid-value",
+        "offline",
+        "no-push",
+        "outgoing-config",
+        "push-failed",
+        "signatures-required",
+        "apply-incomplete",
+        "ignored",
+        "dirty-checkout"
+      ],
+      "type": "string"
+    },
     "ProfileSource": {
       "enum": [
         "assigned",
@@ -866,6 +919,12 @@
             "string",
             "null"
           ]
+        },
+        "preferences": {
+          "items": {
+            "$ref": "#/$defs/PreferenceAction"
+          },
+          "type": "array"
         },
         "push_failing_since": {
           "format": "date-time",

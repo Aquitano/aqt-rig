@@ -120,7 +120,8 @@ type ApplyResult struct {
 	At         time.Time `json:"at"`
 	Unattended bool      `json:"unattended"`
 	// Head is the commit the checkout was on, or empty when it is not a git checkout.
-	Head string `json:"head,omitempty"`
+	Head         string `json:"head,omitempty"`
+	SettingsHead string `json:"settings_head,omitempty"`
 	// Repo is the real path of the checkout when the run started, empty when it could not be
 	// resolved, so a status of another checkout, or of one an alias leads to later, leaves
 	// Changes out.
@@ -339,14 +340,49 @@ const (
 	MergeCommit Update = "merge"
 )
 
+type PreferenceDecision string
+
+const (
+	PreferenceKeep         PreferenceDecision = "keep"
+	PreferenceCaptured     PreferenceDecision = "captured"
+	PreferenceWouldCapture PreferenceDecision = "would-capture"
+)
+
+type PreferenceReason string
+
+const (
+	PreferenceBlocked        PreferenceReason = "blocked"
+	PreferenceNeedsConsent   PreferenceReason = "needs-consent"
+	PreferenceConflict       PreferenceReason = "conflict"
+	PreferenceInvalid        PreferenceReason = "invalid-value"
+	PreferenceOffline        PreferenceReason = "offline"
+	PreferenceNoPush         PreferenceReason = "no-push"
+	PreferenceOutgoingConfig PreferenceReason = "outgoing-config"
+	PreferencePushFailed     PreferenceReason = "push-failed"
+	PreferenceSigned         PreferenceReason = "signatures-required"
+	PreferenceIncomplete     PreferenceReason = "apply-incomplete"
+	PreferenceIgnored        PreferenceReason = "ignored"
+	PreferenceDirty          PreferenceReason = "dirty-checkout"
+)
+
+// PreferenceAction describes a decision without recording a local value.
+type PreferenceAction struct {
+	Target string             `json:"target"`
+	Key    []string           `json:"key"`
+	Action PreferenceDecision `json:"action"`
+	Reason PreferenceReason   `json:"reason,omitempty"`
+}
+
 // SyncResult is one sync run.
 type SyncResult struct {
-	State     SyncState `json:"state"`
-	Reason    *Reason   `json:"reason,omitempty"`
-	At        time.Time `json:"at"`
-	Committed []Commit  `json:"committed,omitempty"`
-	Waiting   []Waiting `json:"waiting,omitempty"`
-	Update    Update    `json:"update,omitempty"`
+	Settings    *ApplyResult       `json:"settings,omitempty"`
+	Preferences []PreferenceAction `json:"preferences,omitempty"`
+	State       SyncState          `json:"state"`
+	Reason      *Reason            `json:"reason,omitempty"`
+	At          time.Time          `json:"at"`
+	Committed   []Commit           `json:"committed,omitempty"`
+	Waiting     []Waiting          `json:"waiting,omitempty"`
+	Update      Update             `json:"update,omitempty"`
 	// Incoming counts the commits the update brought in.
 	Incoming int `json:"incoming,omitempty"`
 	Pushed   int `json:"pushed,omitempty"`
@@ -526,6 +562,7 @@ type StoreRecords struct {
 // found there, each in the typed form of internal/doc, or empty for nothing, and the profile that
 // last declared it.
 type Record struct {
+	Synced   bool            `json:"synced,omitempty"`
 	Enforced bool            `json:"enforced,omitempty"`
 	Address  []string        `json:"address"`
 	Before   json.RawMessage `json:"before,omitempty"`

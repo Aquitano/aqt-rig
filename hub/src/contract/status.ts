@@ -24,6 +24,12 @@ export interface Status {
     readonly error?: string;
   };
   readonly sync: {
+    readonly preferences?: readonly {
+      readonly target: string;
+      readonly key: readonly string[] | null;
+      readonly action: "keep" | "captured" | "would-capture";
+      readonly reason?: "blocked" | "needs-consent" | "conflict" | "invalid-value" | "offline" | "no-push" | "outgoing-config" | "push-failed" | "signatures-required" | "apply-incomplete" | "ignored" | "dirty-checkout";
+    }[];
     readonly state: "ok" | "offline" | "conflict" | "blocked" | "push-failed" | "error" | "never";
     readonly last_attempt_at: string | null;
     readonly last_ok_at: string | null;

@@ -4,10 +4,12 @@
 
 1. Stops as `blocked`, touching nothing, when the checkout is not on `sync.branch`, has a detached HEAD, has a merge, rebase, cherry-pick or revert in progress, or has a remote the branch does not track.
 2. Commits each changed own skill, one commit per skill, once its files have not changed for 10 minutes, the quiet period. An own skill is a folder that holds a `SKILL.md`, directly under the folder that `skills: { from }` of `agents()`, or an `m.skills` call, names in `rig.ts`. It commits a repo file or folder that a link marks with `m.link(target, source, { sync: true })` the same way. Only a link takes `sync`. While `rig.ts` does not build, sync stops here as `config-invalid` and commits, fetches and pushes nothing. Fix what `aqt-rig validate` lists; when the fix is on the remote, tell the owner to take it in with `git pull --ff-only`.
-3. Fetches. When the remote cannot be reached, the run ends `offline` and the next one tries again.
+3. Fetches. When the remote cannot be reached, the run checks settings against an already applied checkout when safe and ends `offline`.
 4. Fast-forwards, or builds a merge commit without touching the working tree. Two machines that changed the same files end as `conflict`, and nothing in the working tree changes. With `signers` in `machine.yaml`, config that no trusted key signed stops it first (see Signed config).
-5. Pushes when the difference to the remote touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.
-6. Applies when the checkout moved, or the last apply failed, held back or waited for values. An unattended apply writes no file and runs no step while an input such as `rig.ts` differs from HEAD: it links skills and waits until each input matches HEAD.
+5. Pushes when every outgoing commit touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.
+6. Checks JSON and TOML each run. Runs the full apply when more than preferences changed, or the last apply failed, held back or waited for values. An unattended apply writes no file and runs no step while an input such as `rig.ts` differs from HEAD: it links skills and waits until each input matches HEAD.
+
+7. Captures eligible app edits to `sync()` settings in `preferences/` after the Git update. Check `sync.preferences` in `sync --json` for decisions and reasons. A conflict keeps the local edit. A dirty checkout, an outgoing config hold, `signers`, `--no-push` or a failed fetch prevents capture. A subsequent eligible sync can still publish the app edit.
 
 A repo without a remote is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`. Until the first commit it commits nothing.
 

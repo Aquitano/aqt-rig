@@ -89,8 +89,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 
 // syncResult is how a sync ended and what its apply did, as status --json says them.
 type syncResult struct {
-	Sync  status.Sync  `json:"sync"`
-	Apply *applyResult `json:"apply,omitempty"`
+	Settings *applyResult `json:"settings,omitempty"`
+	Sync     status.Sync  `json:"sync"`
+	Apply    *applyResult `json:"apply,omitempty"`
 }
 
 // syncResultOf is the result of the sync that ended with last. A dry run saves no record, so only
@@ -106,6 +107,10 @@ func syncResultOf(sys *System, repo string, last state.SyncResult, dryRun bool) 
 		rig = config.DefaultRig()
 	}
 	result := syncResult{Sync: status.SyncOf(record, rig, repo)}
+	if last.Settings != nil {
+		settings := applyResultOf(last.Settings, repo, sys.Home)
+		result.Settings = &settings
+	}
 	if err == nil && last.Apply != nil && st.Apply != nil {
 		applied := applyResultOf(st.Apply, repo, sys.Home)
 		result.Apply = &applied

@@ -117,18 +117,19 @@ type Repo struct {
 }
 
 type Sync struct {
-	State            state.SyncState `json:"state"`
-	LastAttemptAt    *time.Time      `json:"last_attempt_at"`
-	LastOKAt         *time.Time      `json:"last_ok_at"`
-	FirstAttemptAt   *time.Time      `json:"first_attempt_at"`
-	PushFailingSince *time.Time      `json:"push_failing_since"`
-	HeldSince        *time.Time      `json:"held_since"`
-	IntervalSeconds  int64           `json:"interval_seconds"`
-	Reason           *state.Reason   `json:"reason"`
-	Committed        []Commit        `json:"committed"`
-	Pushed           int             `json:"pushed"`
-	Held             int             `json:"held"`
-	Hint             string          `json:"hint,omitempty"`
+	Preferences      []state.PreferenceAction `json:"preferences,omitempty"`
+	State            state.SyncState          `json:"state"`
+	LastAttemptAt    *time.Time               `json:"last_attempt_at"`
+	LastOKAt         *time.Time               `json:"last_ok_at"`
+	FirstAttemptAt   *time.Time               `json:"first_attempt_at"`
+	PushFailingSince *time.Time               `json:"push_failing_since"`
+	HeldSince        *time.Time               `json:"held_since"`
+	IntervalSeconds  int64                    `json:"interval_seconds"`
+	Reason           *state.Reason            `json:"reason"`
+	Committed        []Commit                 `json:"committed"`
+	Pushed           int                      `json:"pushed"`
+	Held             int                      `json:"held"`
+	Hint             string                   `json:"hint,omitempty"`
 }
 
 // Commit is a commit the last sync made, of an own skill or of a file a call marks with sync: true.
@@ -411,6 +412,7 @@ func SyncOf(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 		return s
 	}
 	last := record.Last
+	s.Preferences = last.Preferences
 	s.State, s.Pushed, s.Held = last.State, last.Pushed, last.Held
 	if r := last.Reason; r != nil {
 		s.Reason = &state.Reason{Code: r.Code, Message: r.Message, Files: absolute(repo, r.Files)}

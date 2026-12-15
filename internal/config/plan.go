@@ -236,7 +236,11 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	return planOf(repo, profile, spec, profiles.files), nil
+	plan := planOf(repo, profile, spec, profiles.files)
+	if err := plan.loadPreferences(); err != nil {
+		return plan, err
+	}
+	return plan, nil
 }
 
 func (p Profiles) checked(repo, profile string, os OS) (Profile, error) {
@@ -544,7 +548,7 @@ func checkLeaves(repo string, parts []Call, list *Errors) {
 // a leaf where the other sets keys inside it, by the format's rule for which paths name one leaf.
 func clashes(format doc.Format, a, b Leaf) bool {
 	if doc.SameLeaf(format, a.Path, b.Path) {
-		return a.Value.SettingMode() != b.Value.SettingMode() || a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
+		return !slices.Equal(a.Value.Choices, b.Value.Choices) || a.Value.SettingMode() != b.Value.SettingMode() || a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
 	}
 	return doc.Overlaps(format, a.Path, b.Path)
 }

@@ -27,12 +27,14 @@ const (
 // Value is what a file's data, a command or a condition holds: JSON, where an object with the one
 // key $rig is a value of the machine. Objects keep the order of their keys.
 type Value struct {
-	Mode    SettingMode `json:",omitempty"`
-	Kind    ValueKind
-	Raw     jsontext.Value
-	Items   []Value
-	Members []Member
-	Ref     *Ref
+	Choices    []string    `json:",omitempty"`
+	Preference string      `json:",omitempty"`
+	Mode       SettingMode `json:",omitempty"`
+	Kind       ValueKind
+	Raw        jsontext.Value
+	Items      []Value
+	Members    []Member
+	Ref        *Ref
 }
 
 type Member struct {
@@ -238,6 +240,9 @@ func (r Ref) String() string {
 
 // String is the value as rig.ts wrote it, in short.
 func (v Value) String() string {
+	if v.Preference != "" {
+		return "sync(" + v.JSON() + ") from " + v.Preference
+	}
 	if v.Mode != "" {
 		return string(v.Mode) + "(" + v.JSON() + ")"
 	}
@@ -341,6 +346,7 @@ func (v Value) Shape() *doc.Value {
 type SettingMode string
 
 const (
+	Sync    SettingMode = "sync"
 	Enforce SettingMode = "enforce"
 	Track   SettingMode = "track"
 	Initial SettingMode = "initial"
@@ -386,6 +392,9 @@ func (v Value) Leaves() []Leaf {
 }
 
 func decodeMarker(data Value) (Value, error) {
+	if len(data.Members) == 3 && data.Members[0].Key == "mode" && data.Members[1].Key == "value" && data.Members[2].Key == "choices" {
+		return decodeSync(data.Members)
+	}
 	if len(data.Members) == 2 && data.Members[0].Key == "mode" && data.Members[1].Key == "value" {
 		mode, _ := data.Members[0].Value.Text()
 		item := data.Members[1].Value

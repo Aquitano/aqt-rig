@@ -181,6 +181,10 @@ func describeCall(c config.Call, known config.Known) whyCall {
 			if _, keyWise := c.Format.KeyWise(); keyWise {
 				for i := range items {
 					items[i].Mode = leaf.Value.SettingMode()
+					if leaf.Value.Preference != "" {
+						items[i].Source = "preference"
+						items[i].Name = leaf.Value.Preference
+					}
 				}
 			}
 			call.Leaves = append(call.Leaves, items...)
@@ -283,6 +287,9 @@ func printWhy(w io.Writer, report whyReport) {
 			key, mode := leaf.Key, ""
 			if leaf.Mode != "" {
 				mode = " [" + string(leaf.Mode) + "]"
+				if leaf.Source == "preference" {
+					mode += " from " + leaf.Name
+				}
 			}
 			if key == "" {
 				key = "its content"
@@ -354,7 +361,7 @@ func heldText(h heldState) string {
 func leafText(leaf whyLeaf) string {
 	name := map[string]string{"env": "env.", "fact": "m."}[leaf.Source] + leaf.Name
 	switch {
-	case leaf.Source == "literal":
+	case leaf.Source == "literal" || leaf.Source == "preference":
 		return string(leaf.Value)
 	case leaf.Fallback && leaf.Value != nil:
 		return name + ", not set here, falls back to " + string(leaf.Value)
