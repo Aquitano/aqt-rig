@@ -140,8 +140,8 @@ export default rig({
 	build(t, root)
 	want := []string{
 		"rig.ts:9: default: linux: no profile is called lni; did you mean lin?",
-		"rig.ts:7: skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
 		"rig.ts:9: skills: rig() takes no skills now; pass them to agents(m, { skills }) from the copy aqt-rig module add agents makes, or call m.skills(dir, from, { only, exclude, requires }) in each profile that links them",
+		"rig.ts:7: skills: requires: reviwe is not a skill in common/agents/skills; did you mean review?",
 	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -189,19 +189,31 @@ func TestTheSkillSourceMustBeASyncCommitFolder(t *testing.T) {
 }
 
 // One misspelt name in the exclude of agents() is one problem, though every agent's call holds it.
-func TestANameInOnlyOrExcludeMustBeASkillOfTheSource(t *testing.T) {
+// A sync that commits a deleted skill makes a name in exclude stale on every machine, so only the
+// check reports it, and loading the profile, as apply does, goes on. One misspelt name of agents()
+// is one problem, though each agent's call holds it. A key of requires is a name, never a pattern.
+func TestANameThatIsNoSkillOfTheSourceIsAProblemOnlyForTheCheck(t *testing.T) {
 	root := repo(t)
 	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
 	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
 const agent = (m: Parameters<Parameters<typeof profile>[1]>[0], dir: string) =>
-  m.skills(dir as never, "common/agents/skills", { only: ["review", "rev*"], exclude: ["reviwe", "[x]"] } as never);
+  m.skills(dir as never, "common/agents/skills", { only: ["review", "rev*"], exclude: ["deleted", "[x]"], requires: { "rev*": "gh" } } as never);
 export default rig({ profiles: { lin: profile("linux", (m) => {
   agent(m, "~/.claude/skills");
   agent(m, "~/.agents/skills");
 }) } });
 `)
 	build(t, root)
-	want := []string{"rig.ts:3: skills: exclude: reviwe is not a skill in common/agents/skills; did you mean review?"}
+	if _, err := config.Load(root, "lin", config.Linux); err != nil {
+		t.Errorf("Load = %v", err)
+	}
+	if _, err := config.LoadSkills(root, "lin"); err != nil {
+		t.Errorf("LoadSkills = %v", err)
+	}
+	want := []string{
+		"rig.ts:3: skills: exclude: deleted is not a skill in common/agents/skills",
+		"rig.ts:3: skills: requires: rev* is not a skill in common/agents/skills",
+	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -219,10 +231,18 @@ export default rig({ profiles: {
     m.skills("~/.agents/skills", "mac/skills");
   }),
   mac: profile("mac", (m) => m.skills("~/.claude/skills", "mac/skills")),
+  win: profile("windows", (m) => {
+    agent(m, "~/.claude/skills", "common/agents/skills");
+    agent(m, "~/.agents/skills", "mac/skills");
+  }),
 } });
+const agent = (m: Parameters<Parameters<typeof profile>[1]>[0], dir: string, from: string) => m.skills(dir as never, from as never);
 `)
 	build(t, root)
-	want := []string{"rig.ts:5: skills ~/.agents/skills takes its skills from mac/skills, and skills ~/.claude/skills of the m.skills call at rig.ts:4 from common/agents/skills; every m.skills call of a profile takes them from one folder"}
+	want := []string{
+		"rig.ts:5: skills ~/.agents/skills takes its skills from mac/skills, and skills ~/.claude/skills of the m.skills call at rig.ts:4 from common/agents/skills; every m.skills call of a profile takes them from one folder",
+		"rig.ts:13: two agents() calls of this profile take skills from common/agents/skills and mac/skills; give each the same skills: { from }",
+	}
 	if got := problemsOf(root); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

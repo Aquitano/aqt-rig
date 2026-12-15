@@ -306,8 +306,9 @@ func kindAt(entries []git.TreeEntry, name string) string {
 }
 
 // buildInput says whether the build reads file: rig.yaml, a file rig.ts may import, or what is at
-// .env.schema, whose types the build removes but which fails it when it is not a file. The skill
-// names only give types.
+// .env.schema, whose types the build removes but which fails it when it is not a file. A skill is
+// no input, so a push of skills alone, as sync makes one, is not checked, though a skill it
+// deletes can leave a name in only, exclude or requires that validate reports.
 func buildInput(file string) bool {
 	return file == "rig.yaml" || strings.HasPrefix(file, "rig.yaml/") || file == ".env.schema" || strings.HasPrefix(file, ".env.schema/") ||
 		slices.Contains([]string{".ts", ".mts", ".js", ".mjs"}, path.Ext(file))
