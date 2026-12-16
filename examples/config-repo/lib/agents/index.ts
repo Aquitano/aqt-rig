@@ -60,7 +60,7 @@ export interface AgentsOptions<Name extends string = keyof ShippedOptions> {
 }
 
 // A profile can call agents() separately for agents with different instructions.
-type SkillRequest = { agent: string; selection: string };
+type SkillRequest = { agent: string; selection: string; options: SkillsOptions };
 const skillFolders = new WeakMap<Machine, Map<HomePath, SkillRequest>>();
 
 function linkSkills(m: Machine, agent: string, dir: HomePath, from: SkillSource, options: SkillsOptions) {
@@ -69,14 +69,12 @@ function linkSkills(m: Machine, agent: string, dir: HomePath, from: SkillSource,
   const requires = Object.entries(options.requires ?? {}).sort();
   const selection = JSON.stringify([from, patterns(options.only), patterns(options.exclude), requires]);
   const previous = folders.get(dir);
-  if (previous) {
-    if (previous.selection !== selection) {
-      throw new Error(`agents(): ${previous.agent} and ${agent} share ${dir} but request different skills. Use the same from, only, exclude and requires or set skills: false on one agent.`);
-    }
-    return;
+  if (previous && previous.selection !== selection) {
+    throw new Error(`agents(): ${previous.agent} and ${agent} share ${dir} but request different skills. Use the same from, only, exclude and requires or set skills: false on one agent.`);
   }
-  m.skills(dir, from, options);
-  folders.set(dir, { agent, selection });
+  const request = previous ?? { agent, selection, options };
+  m.skills(dir, from, request.options);
+  folders.set(dir, request);
   skillFolders.set(m, folders);
 }
 

@@ -160,6 +160,7 @@ func TestAgentsSharesSkillsAcrossCallsWithDifferentInstructions(t *testing.T) {
 func TestAgentsRefusesWhatAnAgentCannotDo(t *testing.T) {
 	for _, c := range []struct{ name, os, options, want string }{
 		{"different filters for the same folder", "linux", `{ instructions: "AGENTS.md", for: { codex: { skills: { exclude: ["private-*"] } }, opencode: {} }, skills: { from: "skills" } }`, "codex and opencode share ~/.agents/skills but request different skills"},
+		{"a folder another agent shares, inside m.when", "linux", `{ instructions: "AGENTS.md", for: { codex: {} }, skills: { from: "skills" } }); m.when(env.X.is("1"), () => agents(m, { instructions: "AGENTS.md", for: { opencode: {} }, skills: { from: "skills" } })`, "m.skills() cannot be inside m.when()"},
 		{"an unknown agent without instructions", "linux", `{ instructions: "AGENTS.md", for: { cursor: {} }, skills: false }`, "agents(): aqt-rig knows no agent cursor; give it instructionsFile"},
 		{"skills for an agent without a skills folder", "linux", `{ instructions: "AGENTS.md", for: { claude: { skillsDir: undefined, skills: { only: ["review"] } } }, skills: { from: "skills" } }`, "agents(): claude has no skills folder"},
 		{"a token Codex cannot read on Windows", "windows", `{ instructions: "AGENTS.md", for: { codex: {} }, skills: false, mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } } }`, "agents(): Codex on Windows cannot read the token of the MCP server docs"},
