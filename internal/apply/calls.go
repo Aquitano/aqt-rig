@@ -353,7 +353,9 @@ func (r *run) fileCall(c config.Call, files []generated.File) {
 				r.gap(GapRecordsUnread)
 			}
 			r.callItem(c, ActionSkip, ReasonConditionFalse, nil)
-			r.print(Info, "file", file.Target+": skipped, since no part of it holds here")
+			if !r.opts.SettingsOnly {
+				r.print(Info, "file", file.Target+": skipped, since no part of it holds here")
+			}
 			return
 		}
 	}

@@ -8,6 +8,7 @@
 4. Fast-forwards, or builds a merge commit without touching the working tree. Two machines that changed the same files end as `conflict`, and nothing in the working tree changes. With `signers` in `machine.yaml`, config that no trusted key signed stops it first (see Signed config).
 5. Pushes when the difference to the remote touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.
 6. Applies when the checkout moved, or the last apply failed, held back or waited for values. An unattended apply writes no file and runs no step while an input such as `rig.ts` differs from HEAD: it links skills and waits until each input matches HEAD.
+7. Otherwise checks the settings: it writes only the `m.json` and `m.toml` files, so an enforced key an app changed is put back within one sync interval, with no new commit. It runs no step, makes no link and saves no apply result, so `apply` in `status --json` still describes the last full apply. `sync --json` reports it under `result.settings`, and a file that fails there makes sync exit 1. When one of those files' targets still holds a link or a file of another kind that aqt-rig recorded, as after an apply of a draft, sync runs a full apply instead, which settles it.
 
 A repo without a remote is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`. Until the first commit it commits nothing.
 

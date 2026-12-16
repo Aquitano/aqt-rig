@@ -117,7 +117,7 @@ Findings come worst first. Start with the first one.
 
 | Difference | Means | What you do |
 |---|---|---|
-| `differs` | The file holds something other than what the profile wants. | Run `aqt-rig diff <file>`. The next apply puts back an enforced key someone changed. When apply keeps a key or file someone changed, show the owner and leave it. |
+| `differs` | The file holds something other than what the profile wants. | Run `aqt-rig diff <file>`. The next apply or sync puts back an enforced key someone changed. When apply keeps a key or file someone changed, show the owner and leave it. |
 | `not-generated` | aqt-rig has not written the file yet. | Run `aqt-rig apply --dry-run`, then `aqt-rig apply`. |
 | `waits-for-values` | A value the file needs is missing or invalid. | Follow `values.md`. |
 | `cannot-render` | What the profile wants for the file cannot be written. | Run `aqt-rig apply --dry-run` for the reason, and fix the call in the TypeScript. |

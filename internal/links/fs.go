@@ -39,7 +39,7 @@ func Target(path string) (string, bool) {
 	}
 	// Resolving the parent makes targets comparable with resolved repo paths, also when the
 	// target itself is gone.
-	return located(target), true
+	return Located(target), true
 }
 
 // SamePath compares two clean absolute paths, ignoring case where the file system does.
@@ -203,9 +203,9 @@ func split(path string) (string, []string) {
 	return volume + string(filepath.Separator), strings.FieldsFunc(path[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator })
 }
 
-// located is path with the links in its folder resolved, the spelling Target gives where a link
+// Located is path with the links in its folder resolved, the spelling Target gives where a link
 // points, so a recorded source compares with it however the checkout was reached then.
-func located(path string) string {
+func Located(path string) string {
 	return filepath.Join(Canonical(filepath.Dir(path)), filepath.Base(path))
 }
 

@@ -195,7 +195,7 @@ func recordedPaths(records []state.Link, skills bool) map[string]bool {
 // StillMade says whether the link at path still points where aqt-rig made it point.
 func StillMade(path string, link state.Link) bool {
 	target, ok := Target(path)
-	return ok && SamePath(target, located(link.Source))
+	return ok && SamePath(target, Located(link.Source))
 }
 
 // Plan decides what to do at every path. It changes nothing.

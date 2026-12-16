@@ -12,6 +12,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/rigtest"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 	"github.com/Aquitano/aqt-rig/internal/validate"
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
@@ -1100,5 +1101,23 @@ func TestMergeDiscardingUpstreamConfigIsHeld(t *testing.T) {
 	mac.git("merge", "-s", "ours", "--no-edit", "@{u}")
 	if result := mac.sync(); result.Pushed != 0 || !slices.Contains(result.HeldBy, "zshrc") {
 		t.Fatalf("merge reverted remote config: %+v", result)
+	}
+}
+
+func Test_s72_sync_puts_enforced_settings_back(t *testing.T) {
+	m := setup(t)
+	pc, dev := m.pc, m.devbox
+	pc.declareTool(map[string]any{"model": "opus", "editor": rigtest.Track("vim")})
+	dev.sync()
+	edited := `{"model": "sonnet", "editor": "emacs"}`
+	dev.writeHome("tool.json", edited)
+	dev.syncWith(sync.Options{DryRun: true})
+	if dev.readHome("tool.json") != edited || !dev.printed("would put back model, which changed outside aqt-rig") {
+		t.Errorf("a dry run says what it would put back and writes nothing: %s\n%s", dev.readHome("tool.json"), strings.Join(dev.lines, "\n"))
+	}
+	result := dev.sync()
+	want := map[string]any{"model": "opus", "editor": "emacs"}
+	if got := dev.homeJSON("tool.json"); !reflect.DeepEqual(got, want) || result.Apply != nil || !dev.printed("kept: editor; put back model") {
+		t.Errorf("with no new commit, sync puts back the enforced key and keeps the tracked one: %v, apply %+v\n%s", got, result.Apply, strings.Join(dev.lines, "\n"))
 	}
 }

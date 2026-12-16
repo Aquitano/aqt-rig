@@ -34,8 +34,8 @@ type Env struct {
 type Options struct {
 	// DryRun fetches, unless the repo is local only, and prints what a run would do. It changes
 	// nothing else and saves nothing: it takes no lock, plans commits instead of making them,
-	// tests the merge in a scratch object store, predicts git's refusal instead of updating, and
-	// neither pushes nor applies.
+	// tests the merge in a scratch object store, predicts git's refusal instead of updating,
+	// neither pushes nor applies, and says what a settings-only apply would put back.
 	DryRun bool
 	// NoPush does everything except pushing.
 	NoPush bool
@@ -53,6 +53,8 @@ func LockFile(store state.Store) string {
 type Result struct {
 	state.SyncResult
 	Report *apply.Report
+	// Settings is the report of the settings-only apply sync ran in place of apply.
+	Settings *apply.Report
 }
 
 // Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the
@@ -616,7 +618,7 @@ func PushScope(ctx context.Context, repo git.Repo, from, to string) (config.Scop
 
 // apply is step 5: apply when the checkout moved, the last apply failed or stopped, the last
 // unattended apply held back, or files waited for values. Otherwise profiles that do not load
-// still stop the run.
+// still stop the run, and a settings-only apply puts back the JSON and TOML keys apps changed.
 func (r *run) apply() error {
 	st, err := r.store.Load()
 	if err != nil {
@@ -636,8 +638,14 @@ func (r *run) apply() error {
 	case len(last.Waiting) > 0:
 		why = "files waited for values last time"
 	default:
-		_, err := config.LoadProfiles(r.env.Apply.Repo)
-		return err
+		if _, err := config.LoadProfiles(r.env.Apply.Repo); err != nil {
+			return err
+		}
+		if err := r.settings(); !errors.Is(err, apply.ErrKindChanged) {
+			return err
+		}
+		r.result.Settings = nil
+		why = "a JSON or TOML file's target held another kind"
 	}
 	if r.opts.DryRun {
 		r.print(apply.Info, "apply", "would run, "+why)
@@ -651,6 +659,13 @@ func (r *run) apply() error {
 		withoutChanges.Changes = state.Changes{}
 		r.result.Apply = &withoutChanges
 	}
+	return err
+}
+
+func (r *run) settings() error {
+	r.print(apply.Info, "settings", would(r.opts.DryRun, "would check", "checks")+" the JSON and TOML settings")
+	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true, SettingsOnly: true, DryRun: r.opts.DryRun})
+	r.result.Settings = &report
 	return err
 }
 
