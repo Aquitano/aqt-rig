@@ -1,5 +1,5 @@
 import type { Catalog } from "../contract/index.ts";
-import { agentName, status, type Device } from "./fleet.ts";
+import { agentsOf, folderLabel, status, type Device } from "./fleet.ts";
 
 export const instructions = "common/agents/AGENTS.md";
 export const skillFolder = "common/agents/skills/";
@@ -17,7 +17,9 @@ export type Alignment = {
 
 function check(m: Device, agent: string, catalog?: Catalog): Alignment {
   const a = m.host.info?.inventory?.find((a) => a.agent === agent);
-  const rule = status(m.host)?.skills.agents?.find((entry) => agentName(entry.name) === agent);
+  const rule = status(m.host)?.skills.agents?.find(
+    (entry) => folderLabel(entry.name) === agent || agentsOf(entry.name).includes(agent),
+  );
   const file = catalog?.files.find((f) => f.path === instructions);
   const files = a && file ? a.instructions === file.sha : null;
   const observations: Array<string> = [];
