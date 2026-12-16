@@ -160,7 +160,7 @@ func claims[V any](held Records[V], decided []Decided[V]) (Records[V], bool) {
 		}
 		if d.Want.declared && d.Writes {
 			record := records[d.Key]
-			record.Pending = &d.Write
+			record.Pending, record.Enforced = &d.Write, d.Enforce
 			records[d.Key] = record
 		}
 	}

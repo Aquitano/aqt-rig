@@ -889,6 +889,27 @@ func TestAResetCutOffStaysEnforced(t *testing.T) {
 	}
 }
 
+// A yes that adopts a key and is cut off after its write still adopts it, so the app's next change
+// is put back.
+func TestAnAdoptionCutOffAfterItsWriteStaysEnforced(t *testing.T) {
+	m := newMachine(t)
+	settings := func(model config.Value) []generated.File {
+		return []generated.File{jsonFile("~/.claude/settings.json", config.Value{Kind: config.Object, Members: []config.Member{{Key: "model", Value: model}}})}
+	}
+	tracked := config.Text("opus")
+	tracked.Mode = config.Track
+	files := settings(config.Text("opus"))
+	m.edit("~/.claude/settings.json", `{"model": "opus"}`)
+	generated.Apply(m.env(), settings(tracked))
+	m.edit("~/.claude/settings.json", `{"model": "sonnet"}`)
+	cutApply(t, m.env().Agree(generated.ValuesInTheWay(m.env(), files)), files, engine.Written)
+	m.edit("~/.claude/settings.json", `{"model": "haiku"}`)
+	o := generated.Apply(m.env(), files)[0]
+	if m.settings()["model"] != "opus" || len(o.Addresses) != 1 || !o.Addresses[0].Reset {
+		t.Errorf("the key was not put back: %+v, %v", o.Addresses, m.settings())
+	}
+}
+
 // A run cut off after the first write into an owner's file leaves the value it wrote pending. The
 // next write reads that value as aqt-rig's own, so it makes no second copy.
 func TestARunCutOffAfterTheFirstWriteMakesNoSecondCopy(t *testing.T) {
