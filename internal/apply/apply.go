@@ -417,25 +417,15 @@ func (r *run) kindChanged() bool {
 	targets := r.generatedPaths()
 	located := map[string]bool{}
 	for path := range targets {
-		located[inRealFolder(path)] = true
+		located[links.Located(path)] = true
 	}
-	if slices.ContainsFunc(r.before.Links, func(l state.Link) bool { return located[inRealFolder(l.Path)] }) {
+	if slices.ContainsFunc(r.before.Links, func(l state.Link) bool { return located[links.Located(l.Path)] }) {
 		return true
 	}
 	released, _ := generated.Released(r.generatedEnv(), generated.Files(r.plan))
 	return slices.ContainsFunc(released, func(f generated.File) bool {
 		return targets[filepath.Clean(config.ExpandHome(f.Target, r.env.Home))]
 	})
-}
-
-// inRealFolder is path with the links on the way to its folder resolved, so a link recorded under
-// another spelling of the home folder is found.
-func inRealFolder(path string) string {
-	dir, err := links.Resolve(filepath.Dir(path))
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	return filepath.Join(dir, filepath.Base(path))
 }
 
 func (r *run) generatedPaths() map[string]bool {
