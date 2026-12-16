@@ -21,7 +21,7 @@ An agent's skills folder that is itself a link, such as `~/.claude/skills` point
 ## How it works
 
 - **The config repository** is a git repository marked by a `rig.yaml`, usually `~/.dotfiles`. Its `rig.ts` declares one profile per kind of machine. A profile calls modules, plain TypeScript functions that link files from the repo into the home folder, write files and keys, run install steps, and link the shared skills into each agent's skills folder. Values, secrets included, come from `.env.schema` through Varlock.
-- **`aqt-rig apply`** runs `rig.ts` and makes this machine match its profile. It records what it wrote in the machine state, so removing a line from `rig.ts` gives back what the file, key or link held before.
+- **`aqt-rig apply`** runs `rig.ts` and makes this machine match its profile. It records what it wrote in the machine state, so removing a line from `rig.ts` gives back what a link or a file written whole held before, and leaves a JSON or TOML key as it is.
 - **`aqt-rig sync`** runs from a timer every hour. It commits edited own skills, takes in the remote's changes, pushes when only own skills changed, and applies. When `upgrade.managers` in `rig.yaml` names a package manager and an upgrade is due, the timer's sync also runs `aqt-rig upgrade`; without that key it upgrades nothing. So a skill edited in place reaches every other machine.
 - **The machine state** is `~/.config/aqt-rig/machine.yaml`, which remembers the repo and the profile, and the state folder, which holds the records, the last results and `sync.log`. `aqt-rig status` reads them.
 

@@ -2,9 +2,15 @@
 
 ## Files written key by key
 
-`m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes, and the app keeps every other key. A TOML file keeps its comments and lines. A JSON file that changes is written again with two-space indentation and its keys in their order.
+Each key that `m.json` and `m.toml` set has a mode. An enforced key, the default for a scalar, is put back by the next apply when an app changes it. A tracked key, the default for a list, keeps the app's change and reports it. `track()` and `enforce()`, imported from `"aqt-rig"`, wrap a value, an `env.NAME`, a list or an object, and an object passes its mode to every key below it unless a nearer wrapper says otherwise:
 
-When apply says it keeps a key, an app or the owner set it to another value. In `apply --dry-run --json`, check `keys[].outcome` even when the file action is `update`. Rig can write one key while keeping another. A value the file held before Rig has the outcome `own-value`. An app's change can give `changed-outside` or `conflict`. Show the owner `aqt-rig diff <file>` and leave it. A key the file already held before aqt-rig is replaced by a yes to the question `aqt-rig apply` asks at a terminal, which keeps the old value to give back. `--overwrite` is the other way to take such a key, and it keeps the old value to give back the same way. A key an app changed after aqt-rig wrote it is taken only with `--overwrite`, and only when the owner asks.
+```ts
+m.json("~/.config/app/settings.json", track({ model: "opus", theme: "dark", telemetry: enforce(false) }));
+```
+
+Track a key the app's own commands change, such as a model or theme picker. A wrapper goes around a whole list, never inside one, and only in `m.json` and `m.toml`. Leave keys that belong to the app out of the profile. `aqt-rig why <file>` names the mode of each key.
+
+A key that differs from the profile before aqt-rig enforces it, such as an app's change from before 0.9.0, is in the way. Show the owner `aqt-rig diff <file>`: a terminal apply asks to take it over, once. In `apply --dry-run --json`, check `keys[].outcome` even when the file action is `update`, since apply can write one key while keeping another. A value the file held before aqt-rig has the outcome `own-value`. A key apply puts back has the outcome `wrote` and the reason `reset`. An app's change to a tracked key gives `changed-outside` or `conflict`.
 
 ## Files written whole
 
@@ -16,19 +22,19 @@ For different Git identities by folder, `aqt-rig module add git` copies `gitIden
 
 To move a repo off a linked `~/.gitconfig`, change `rig.ts` to the layout above. On a machine where the link replaced a real file, the next apply moves that file back and keeps it, since it is in the way of the file `m.gitconfig` writes, so git reads neither the shared file nor the machine's keys. Tell the owner to move the settings worth keeping into `rig.ts` or the shared file, both of which are in the repo, so a credential stays out of them and in a credential helper, then to answer yes to the question `aqt-rig apply` asks at a terminal, which keeps the old file to give back. Check with keys that hold no secret: `git config --show-origin --get user.name` names `~/.gitconfig`, and a key of the shared file, such as `init.defaultBranch`, names that file.
 
-## Removing a line gives back
+## Removing a declaration
 
-Removing a line from `rig.ts` undoes it on the next apply or sync. aqt-rig gives back what the key, text file or link held before it first wrote there: the old value returns, a key or file it created goes, and a real file a link replaced moves back. A value an app changed since aqt-rig wrote it stays. A dry run names what it would give back and why, never the value.
+Removing a JSON or TOML key stops managing it and leaves the current value in place, whatever its mode. The same applies when a condition stops holding or the profile changes. A key declared again later that holds another value is in the way. Whole files and links still give back what they replaced when safe.
 
-To drop a setting from a machine, remove its line. Do not edit the file by hand first, or the app's value counts as changed and stays.
+To delete a released setting, remove it in the app after the next apply.
 
 Skill links work the same way. aqt-rig records each skill link it makes, and removes, replaces or moves only those. Leaving a skill out of an agent removes the link aqt-rig made there and moves back the folder it replaced. A skill the owner added by hand, a folder an app downloads into, such as `~/.claude/skills/synced`, and a link another tool made stay, also when they point nowhere. Never remove or replace one of them to make room for a skill; report it as in the way.
 
-Before its first write into a file the owner already had, apply copies the file as it was to `<file>.pre-aqt-rig`, with its mode, and names the copy. The records give back, and the copy stays for the owner to delete. It matters for a file written whole: once an app edits it, removing the line keeps the app's content, and the copy is the only place the old content is left. Never read a copy: like the file, it may hold a credential.
+Before its first write into a file the owner already had, apply copies the file as it was to `<file>.pre-aqt-rig`, with its mode, and names the copy. The copy stays for the owner to delete. It matters for a file written whole: once an app edits it, removing the line keeps the app's content, and the copy is the only place the old content is left. Never read a copy: like the file, it may hold a credential.
 
 ## `--overwrite`
 
-`aqt-rig apply --overwrite <file>` writes the profile's version of the keys it sets, or of the whole text file, without asking. A value that was there before aqt-rig ever wrote the key is kept to give back. An app's edit to a value aqt-rig already wrote is not kept. Run it only when the owner asks for that file.
+`aqt-rig apply --overwrite <file>` takes the profile's values for the keys it sets, tracked ones included, or replaces a whole text file. It can discard app edits. Run it only when the owner asks for that file.
 
 ## Paths in the way
 

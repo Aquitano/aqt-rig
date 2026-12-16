@@ -37,7 +37,8 @@ type Key struct {
 	Path     string     `json:"path"`
 	Segments []string   `json:"segments,omitempty"`
 	Outcome  KeyOutcome `json:"outcome"`
-	// Reason is why a key the plan no longer declares is given back.
+	// Reason is why a key the plan no longer declares is given back, or reset for a write that
+	// puts the declared value back over an app's change.
 	Reason Reason `json:"reason,omitempty"`
 }
 
@@ -76,6 +77,7 @@ type Reason string
 
 const (
 	ReasonChangedOutside Reason = "changed-outside"
+	ReasonReset          Reason = "reset"
 	ReasonConflict       Reason = "conflict"
 	ReasonOwnValue       Reason = "own-value"
 	ReasonBlocked        Reason = "blocked"
@@ -208,7 +210,15 @@ func (r *run) fileItem(o generated.Outcome) Item {
 		item.Action, item.Reason = ActionRemove, givenWhy(o)
 	}
 	for _, a := range o.Addresses {
-		item.Keys = append(item.Keys, Key{Path: a.Path.String(), Segments: a.Path, Outcome: KeyOutcomeOf(a.Outcome, a.Blocked), Reason: reasonOfWhy(a.Why)})
+		key := Key{Path: a.Path.String(), Segments: a.Path, Outcome: KeyOutcomeOf(a.Outcome, a.Blocked), Reason: reasonOfWhy(a.Why)}
+		if a.Reset {
+			key.Reason = ReasonReset
+		}
+		// A release is done only once the records without it are saved.
+		if o.Err != nil && a.Outcome == engine.Released && !r.opts.DryRun {
+			key.Outcome = KeyFailed
+		}
+		item.Keys = append(item.Keys, key)
 	}
 	if o.Err != nil && item.Action != ActionFail {
 		item.Action, item.Reason = ActionFail, ReasonError

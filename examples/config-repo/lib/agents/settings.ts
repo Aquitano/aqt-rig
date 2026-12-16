@@ -276,8 +276,8 @@ interface CodexConfig {
   [key: string]: Toml | undefined;
 }
 
-/** Keys of ~/.claude/settings.json, as for.claude.settings takes them. */
+/** Keys of ~/.claude/settings.json, as for.claude.settings takes them, any of them or all in track() or enforce(). */
 export type ClaudeKeys = Doc<Hints<ClaudeSettings, OtherJson>>;
 
-/** Keys of ~/.codex/config.toml, as for.codex.settings takes them. */
+/** Keys of ~/.codex/config.toml, as for.codex.settings takes them, any of them or all in track() or enforce(). */
 export type CodexKeys = Doc<Hints<CodexConfig, OtherToml>>;

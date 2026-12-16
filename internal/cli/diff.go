@@ -123,7 +123,8 @@ type diffFile struct {
 }
 
 // diffLeaf is a leaf of a file written key by key. Want and Holds are nil where Hidden says
-// either may be sensitive, and where apply gives back a value of the records.
+// either may be sensitive, and where apply gives back a value of the records. Reason is reset
+// where apply puts the declared value back over an app's change.
 type diffLeaf struct {
 	Path            string           `json:"path"`
 	Segments        []string         `json:"segments"`
@@ -132,6 +133,7 @@ type diffLeaf struct {
 	Hidden          bool             `json:"hidden"`
 	Then            string           `json:"then"`
 	ThenCode        apply.KeyOutcome `json:"then_code"`
+	Reason          apply.Reason     `json:"reason,omitempty"`
 	givesBack, kept bool
 	// wants and holds are Want and Holds as the text shows them.
 	wants, holds string
@@ -208,6 +210,8 @@ func leavesOf(c generated.Comparison) []diffLeaf {
 		switch {
 		case leaf.Outcome == engine.GaveBack:
 			l.Then, l.givesBack = fmt.Sprintf("apply gives back what was there before aqt-rig, since %s", leaf.Why), true
+		case leaf.Reset:
+			l.Then, l.Reason = "apply puts back the declared value", apply.ReasonReset
 		case leaf.Blocked:
 			l.Then = "kept, the file's own keys are in the way; clear them by hand"
 		case leaf.Outcome == engine.ChangedOutside:
@@ -215,7 +219,7 @@ func leavesOf(c generated.Comparison) []diffLeaf {
 		case leaf.Outcome == engine.Conflict:
 			l.Then = "kept, changed outside aqt-rig and in the config"
 		case leaf.Outcome == engine.InTheWay:
-			l.Then = "kept, the file holds its own value; apply in a terminal asks to replace it, and gives it back when the line is removed"
+			l.Then = "kept, the file holds its own value; apply in a terminal asks to replace it, and removing the line later leaves the value in place"
 		}
 		l.kept = leaf.Outcome.Kept() && !leaf.Blocked
 		leaves[i] = l

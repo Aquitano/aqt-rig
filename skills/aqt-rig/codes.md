@@ -117,7 +117,7 @@ Findings come worst first. Start with the first one.
 
 | Difference | Means | What you do |
 |---|---|---|
-| `differs` | The file holds something other than what the profile wants. | Run `aqt-rig diff <file>`. When apply keeps a key or file someone changed, show the owner and leave it. |
+| `differs` | The file holds something other than what the profile wants. | Run `aqt-rig diff <file>`. The next apply puts back an enforced key someone changed. When apply keeps a key or file someone changed, show the owner and leave it. |
 | `not-generated` | aqt-rig has not written the file yet. | Run `aqt-rig apply --dry-run`, then `aqt-rig apply`. |
 | `waits-for-values` | A value the file needs is missing or invalid. | Follow `values.md`. |
 | `cannot-render` | What the profile wants for the file cannot be written. | Run `aqt-rig apply --dry-run` for the reason, and fix the call in the TypeScript. |
@@ -202,13 +202,14 @@ Findings come worst first. Start with the first one.
 
 ## `apply` `items[].reason`
 
-A key given back has its own `reason`: `line-gone`, `condition-false` or `other-profile`. This set is open: a later release can add a reason. A reason not listed here adds nothing, so act on the item's `action` or the key's `outcome`, which stay closed.
+A key given back has its own `reason`: `line-gone`, `condition-false` or `other-profile`. A key apply puts back has `reset`. This set is open: a later release can add a reason. A reason not listed here adds nothing, so act on the item's `action` or the key's `outcome`, which stay closed.
 
 | Reason | Means | What you do |
 |---|---|---|
-| `changed-outside` | An app changed what aqt-rig wrote. | Leave it. `aqt-rig diff <file>` shows it to the owner. |
+| `changed-outside` | An app changed what aqt-rig wrote at a key with the mode `track`. An enforced key never reports it. | Leave it. `aqt-rig diff <file>` shows it to the owner. |
+| `reset` | An app changed an enforced key, and apply puts back the declared value. The key's `outcome` is `wrote`. | Nothing. If the app's value should stay, wrap the key in `track()` (see `files.md`). |
 | `conflict` | Both an app and the config changed the value. | Show the owner `aqt-rig diff <file>`. Only they choose `--overwrite`. |
-| `own-value` | The file held its own value before aqt-rig wrote there. | Leave it. A yes at a terminal, or `--overwrite`, replaces it and keeps it to give back. |
+| `own-value` | The file held its own value before aqt-rig wrote there, or an app changed it before the key was enforced. | Leave it. A yes at a terminal, or `--overwrite`, replaces it. |
 | `blocked` | The shape of the file keeps a key out. | Tell the owner; it is cleared by hand. |
 | `in-the-way` | Something else is at the path. | Leave it, and tell the owner (see `files.md`). |
 | `overwrite` | `--overwrite` named the file. | Nothing. |
@@ -239,13 +240,13 @@ A key given back has its own `reason`: `line-gone`, `condition-false` or `other-
 
 | Outcome | Means |
 |---|---|
-| `wrote` | Apply writes the value. |
+| `wrote` | Apply writes the value, or puts it back when the key's `reason` is `reset`. |
 | `found` | The file already holds the value, which aqt-rig now records. |
 | `settled` | The key is as it should be. |
 | `gave-back` | Apply gives back what was there before aqt-rig wrote. |
 | `released` | The plan no longer declares it, and it stays as it is. |
 | `own-value` | The file holds its own value, which apply keeps. |
-| `changed-outside` | An app changed what aqt-rig wrote, which apply keeps. |
+| `changed-outside` | An app changed what aqt-rig wrote at a tracked key, which apply keeps. |
 | `conflict` | An app and the config changed it, and apply keeps the app's. |
 | `changed-since` | An app changed it since aqt-rig wrote it, and it is the app's from now on. |
 | `failed` | The store could not be written. |

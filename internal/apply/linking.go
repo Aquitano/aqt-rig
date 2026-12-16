@@ -152,6 +152,7 @@ func (r *run) replaceInTheWay(inTheWay []links.Entry, values []generated.Questio
 // and every value a yes replaces, by its key and never its value.
 func question(inTheWay []links.Entry, values []generated.Question) string {
 	var moved, others, kept []string
+	keyed := false
 	for _, e := range inTheWay {
 		if isReal(e.Found) {
 			moved = append(moved, fmt.Sprintf("%s (%s)", e.Target, e.Found))
@@ -164,6 +165,7 @@ func question(inTheWay []links.Entry, values []generated.Question) string {
 			kept = append(kept, q.Target+" (its content)")
 		} else {
 			kept = append(kept, fmt.Sprintf("%s %s", q.Target, q.Path))
+			keyed = true
 		}
 	}
 	n := len(inTheWay) + len(values)
@@ -179,8 +181,8 @@ func question(inTheWay []links.Entry, values []generated.Question) string {
 		// Every real file and folder a yes moves is named, however many there are.
 		text += fmt.Sprintf("Replacing moves %s aside to a .pre-aqt-rig path: %s. ", count(len(moved), "real file or folder", "real files and folders"), strings.Join(moved, ", "))
 	}
-	if len(kept) > 0 {
-		text += "Replacing keeps the old " + plural(len(kept), "value and gives it back when its line is removed: ", "values and gives each back when its line is removed: ") + strings.Join(kept, ", ") + ". "
+	if keyed {
+		text += "Removing a JSON or TOML setting later leaves its current value in place. "
 	}
 	return text + plural(n, "Replace it? [y/N] ", "Replace them all? [y/N] ")
 }
