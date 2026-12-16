@@ -24,6 +24,8 @@ A repo made by `aqt-rig new` sets up the coding agents in `modules/agents.ts` wi
 
 To share a gateway with every machine, declare its addresses in `.env.schema` as values marked `@sensitive=false`, with the address as the value, such as `LLM_GATEWAY_URL=https://llm.example.com`, and commit the schema. Declare the key there too, and ask the owner to make `.env.schema` read it from where their shared secrets live, such as a Varlock plugin. A machine whose Varlock can read it gets the key at its next sync or apply.
 
+`install: true` on `claude`, `codex` or `opencode` in `for` installs the agent when it is missing. If the repo has a step of its own for that, replace it, so only one installs.
+
 ## Library modules
 
 A library module, such as `agents`, is used only as the repo's own copy in `lib/<module>/`, which `lib/modules.json` records. Edit the copy in place; it is the repo's code.

@@ -309,6 +309,8 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { codex: { skills: true } }, skills: false });
   // @ts-expect-error skills names the folder of the shared skills, or is false
   agents(any, { instructions: "base/editorconfig", for: { claude: {} } });
+  // @ts-expect-error install is true, and leaving it out installs nothing
+  agents(any, { instructions: "base/editorconfig", for: { claude: { install: false } }, skills: false });
   // @ts-expect-error a skill that is not in the folder from names
   agents(any, { instructions: "base/editorconfig", for: { claude: {} }, skills: { from: "common/agents/skills", exclude: ["xcode"] } });
   // @ts-expect-error a skill that is not in the folder from names, in requires

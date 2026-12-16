@@ -1,14 +1,15 @@
 import type { HomePath, Machine, RepoPath, Setting, SkillSource, SkillsOptions } from "aqt-rig";
 import { tokenFile, type Adapter, type Gateway, type Keys, type McpServer } from "./adapter.ts";
-import { claude } from "./adapters/claude.ts";
-import { codex } from "./adapters/codex.ts";
-import { opencode, type OpencodeAdapter } from "./adapters/opencode.ts";
+import { claude, installClaude } from "./adapters/claude.ts";
+import { codex, installCodex } from "./adapters/codex.ts";
+import { installOpencode, opencode, type OpencodeAdapter } from "./adapters/opencode.ts";
 import type { ClaudeKeys, CodexKeys } from "./settings.ts";
 
 export type { Adapter, FileKeys, Gateway, Keys, McpServer, Url } from "./adapter.ts";
 export type { ClaudeKeys, CodexKeys } from "./settings.ts";
 
 const shipped: { readonly [name: string]: Adapter | undefined } = { claude, codex, opencode };
+const installers: { readonly [name: string]: ((m: Machine) => void) | undefined } = { claude: installClaude, codex: installCodex, opencode: installOpencode };
 
 /** One agent's options: any field of its adapter replaced, and a part it would get turned off with false. */
 export interface AgentOptions<Settings = Keys | Setting<Keys>> extends Partial<Omit<Adapter, "mcp" | "gateway">> {
@@ -20,6 +21,8 @@ export interface AgentOptions<Settings = Keys | Setting<Keys>> extends Partial<O
   readonly gateway?: Adapter["gateway"] | false;
   /** Keys of its own settings, set in the adapter's settingsFile. track() or enforce() may wrap any of them, or all of them. */
   readonly settings?: Settings;
+  /** true installs the agent in a step named <agent>-install, and never removes it. */
+  readonly install?: true;
 }
 
 /** The options of each agent aqt-rig ships an adapter for, with its settings typed from its app's schema. */
@@ -78,7 +81,7 @@ function linkSkills(m: Machine, agent: string, dir: HomePath, from: SkillSource,
   skillFolders.set(m, folders);
 }
 
-/** Sets up each agent of options.for: its instructions, skills, subagents, settings, MCP servers and gateway. */
+/** Sets up each agent of options.for: its instructions, skills, subagents, settings, MCP servers and gateway, and its install. */
 export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Machine, options: AgentsOptions<Name>): void {
   const shared = options.skills;
   if (shared !== false && typeof shared?.from !== "string") {
@@ -104,6 +107,11 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
     const gateway = options.gateway && a.gateway && a.gateway(options.gateway);
     if (gateway) write(m, gateway);
     if (a.mcp) mcpWriters.push(a.mcp.bind(a));
+    if (entry.install) {
+      const install = installers[name];
+      if (!install) throw new Error(`agents(): aqt-rig cannot install ${name}; install it with a step of your own, or leave out install`);
+      install(m);
+    }
   }
 
   for (const [name, server] of Object.entries(options.mcp ?? {})) {

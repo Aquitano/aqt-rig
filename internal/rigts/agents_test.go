@@ -12,7 +12,7 @@ import (
 )
 
 // agentsPlan builds a repo whose profile of os calls agents(m, options) from its copy of the module
-// and lists what the profile asks for, one line per link, file and skills folder, in the order
+// and lists what the profile asks for, one line per link, file, step and skills folder, in the order
 // made, a link with the line of rig.ts that led to it.
 func agentsPlan(t *testing.T, os string, options ...string) ([]string, error) {
 	t.Helper()
@@ -36,9 +36,10 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
 	var plan struct {
 		Profiles map[string]struct {
 			Calls []struct {
-				Kind, Target, Source, Format string
-				Via                          []string
-				Doc                          json.RawMessage
+				Kind, Target, Source, Format, Name string
+				Via                                []string
+				Doc                                json.RawMessage
+				Env, Check, Run                    map[string]string
 			}
 			Skills []struct {
 				Dir, From, At string
@@ -51,9 +52,12 @@ export default rig({ profiles: { p: profile("`+os+`", (m) => {
 	}
 	var lines []string
 	for _, c := range plan.Profiles["p"].Calls {
-		if c.Kind == "link" {
+		switch c.Kind {
+		case "link":
 			lines = append(lines, fmt.Sprintf("link %s %s via %s", c.Target, c.Source, c.Via[len(c.Via)-1]))
-		} else {
+		case "step":
+			lines = append(lines, fmt.Sprintf("step %s check %v run %v env %v", c.Name, c.Check, c.Run, c.Env))
+		default:
 			lines = append(lines, fmt.Sprintf("%s %s %s", c.Format, c.Target, c.Doc))
 		}
 	}
@@ -127,6 +131,17 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 			},
 		},
 		{
+			"install", "linux", `{ instructions: "AGENTS.md", for: { claude: { install: true }, codex: { install: true }, opencode: { install: true } }, skills: false }`,
+			[]string{
+				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9",
+				"step claude-install check map[exists:~/.local/bin/claude] run map[installer:https://claude.ai/install.sh] env map[]",
+				"link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9",
+				`step codex-install check map[onPath:codex] run map[shell:set -o pipefail; curl -fsSL https://chatgpt.com/codex/install.sh | PATH="$HOME/.local/bin:$PATH" sh] env map[CODEX_NON_INTERACTIVE:1]`,
+				"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9",
+				`step opencode-install check map[onPath:opencode] run map[shell:set -o pipefail; curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode"] env map[]`,
+			},
+		},
+		{
 			"OpenCode's v1 format", "linux", `{ instructions: "AGENTS.md", for: { opencode: { format: "v1" } }, skills: false, mcp: { docs: { url: "https://mcp.example.com" } } }`,
 			[]string{
 				"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9",
@@ -164,6 +179,8 @@ func TestAgentsRefusesWhatAnAgentCannotDo(t *testing.T) {
 		{"an unknown agent without instructions", "linux", `{ instructions: "AGENTS.md", for: { cursor: {} }, skills: false }`, "agents(): aqt-rig knows no agent cursor; give it instructionsFile"},
 		{"skills for an agent without a skills folder", "linux", `{ instructions: "AGENTS.md", for: { claude: { skillsDir: undefined, skills: { only: ["review"] } } }, skills: { from: "skills" } }`, "agents(): claude has no skills folder"},
 		{"a token Codex cannot read on Windows", "windows", `{ instructions: "AGENTS.md", for: { codex: {} }, skills: false, mcp: { docs: { url: "https://mcp.example.com", token: env.DOCS } } }`, "agents(): Codex on Windows cannot read the token of the MCP server docs"},
+		{"install for an agent aqt-rig does not know", "linux", `{ instructions: "AGENTS.md", for: { cursor: { instructionsFile: "~/.cursor/AGENTS.md", install: true } }, skills: false }`, "agents(): aqt-rig cannot install cursor"},
+		{"OpenCode's install on Windows", "windows", `{ instructions: "AGENTS.md", for: { opencode: { install: true } }, skills: false }`, "agents(): aqt-rig installs OpenCode only on macOS and Linux"},
 		{"no word on the shared skills", "linux", `{ instructions: "AGENTS.md", for: { claude: {} } } as never`, `agents(): skills names the folder of the repo that holds the shared skills, as in skills: { from: "common/agents/skills" }, or is false for none`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
