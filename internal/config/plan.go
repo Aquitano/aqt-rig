@@ -533,9 +533,9 @@ func checkLeaves(repo string, parts []Call, list *Errors) {
 				if len(part.When) > 0 {
 					advice = "set it once in this call"
 				}
-				set, earlierSet := leaf.Value.String(), earlier.leaf.Value.String()
+				set, earlierSet := leaf.Value, earlier.leaf.Value
 				if leaf.Mode != earlier.leaf.Mode {
-					set, earlierSet = fmt.Sprintf("%s(%s)", leaf.Mode, set), fmt.Sprintf("%s(%s)", earlier.leaf.Mode, earlierSet)
+					set.Mode, earlierSet.Mode = leaf.Mode, earlier.leaf.Mode
 				}
 				at(repo, list, part.At, "%s: sets %s to %s, which %s sets %sto %s; %s", part.What(), name, set, earlier.call.At.Short(), earlierName, earlierSet, advice)
 			}

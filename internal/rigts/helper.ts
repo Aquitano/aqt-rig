@@ -288,8 +288,15 @@ function fail(message: string): never {
 
 type Mode = "track" | "enforce";
 
-function settingOf(value: unknown): { mode: Mode; value: unknown } | undefined {
-  return typeof value === "object" && value !== null ? (value as { [SETTING]?: { mode: Mode; value: unknown } })[SETTING] : undefined;
+// wrappers are the objects track() and enforce() returned, so a copy of one, made by a spread,
+// fails instead of keeping only the wrapped value.
+const wrappers = new WeakSet<object>();
+
+function settingOf(value: unknown, where: string): { mode: Mode; value: unknown } | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const setting = (value as { [SETTING]?: { mode: Mode; value: unknown } })[SETTING];
+  if (setting && !wrappers.has(value)) fail(`${where} spreads ${setting.mode}() into an object, which would keep only the wrapped value; wrap the whole object instead`);
+  return setting;
 }
 
 function refOf(value: unknown): EncodedRef | undefined {
@@ -380,7 +387,9 @@ export function enforce<const T>(value: T): Setting<T> {
 }
 
 function wrap<T>(mode: Mode, value: T): Setting<T> {
-  return Object.freeze({ [SETTING]: { mode, value } }) as unknown as Setting<T>;
+  const wrapper = Object.freeze({ [SETTING]: { mode, value } });
+  wrappers.add(wrapper);
+  return wrapper as unknown as Setting<T>;
 }
 
 function check(encoded: EncodedObject): object {
@@ -488,9 +497,8 @@ function splitMarks(value: string, where: string): Encoded[] {
 // of the machine and for a mode with the value it wraps. Modes says where track() and enforce()
 // may stand: in the data of m.json and m.toml, but not in a list there.
 function encode(value: unknown, where: string, modes: "taken" | "in-list" | "refused" = "refused"): Encoded {
-  const wrapped = settingOf(value);
+  const wrapped = settingOf(value, where);
   if (wrapped) {
-    if (Object.keys(value as object).length > 0) fail(`${where} spreads ${wrapped.mode}() into an object, which would keep only the wrapped value; wrap the whole object instead`);
     if (modes === "refused") fail(`${where} holds ${wrapped.mode}(), which only m.json and m.toml take`);
     if (modes === "in-list") fail(`${where} holds ${wrapped.mode}() inside a list, which is one value; wrap the whole list instead`);
     return { $rig: { mode: wrapped.mode, value: encode(wrapped.value, where, modes) } };
