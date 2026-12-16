@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/command"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/lock"
 	"github.com/Aquitano/aqt-rig/internal/secrets"
 )
 
@@ -60,6 +63,58 @@ type envelope struct {
 	Lines         []jsonLine `json:"lines"`
 	Result        any        `json:"result,omitempty"`
 	Error         string     `json:"error,omitempty"`
+	ErrorCode     ErrorCode  `json:"error_code,omitempty"`
+}
+
+// ErrorCode names, in the envelope, an error a script can act on without reading its message.
+type ErrorCode string
+
+const (
+	ErrorInvalidConfig  ErrorCode = "config-invalid"
+	ErrorPinned         ErrorCode = "rig-version"
+	ErrorUsage          ErrorCode = "usage"
+	ErrorLockHeld       ErrorCode = "lock-held"
+	ErrorUnknownProfile ErrorCode = "profile-unknown"
+	ErrorUnknownFile    ErrorCode = "unknown-file"
+	ErrorNoRepo         ErrorCode = "no-repo"
+	ErrorNotChosen      ErrorCode = "repo-not-chosen"
+	ErrorInterrupted    ErrorCode = "interrupted"
+)
+
+// notChosenError refuses a repo the user did not choose.
+type notChosenError struct{ error }
+
+func (e notChosenError) Unwrap() error { return e.error }
+
+// errorCodeOf is the code of the error a command ended with, or "" for one that has none, such as
+// a failure its lines already name.
+func errorCodeOf(err error, code int) ErrorCode {
+	_, notChosen := errors.AsType[notChosenError](err)
+	_, missingRig := errors.AsType[config.MissingRigError](err)
+	_, invalid := errors.AsType[*config.Error](err)
+	switch {
+	case errors.Is(err, errPinned):
+		return ErrorPinned
+	case err == nil || errors.Is(err, errQuiet):
+		return ""
+	case errors.Is(err, errRunning) || errors.Is(err, lock.ErrHeld):
+		return ErrorLockHeld
+	case errors.Is(err, config.ErrUnknownProfile):
+		return ErrorUnknownProfile
+	case errors.Is(err, apply.ErrUnknownFile):
+		return ErrorUnknownFile
+	case invalid:
+		return ErrorInvalidConfig
+	case missingRig || errors.Is(err, config.ErrNoRepo):
+		return ErrorNoRepo
+	case notChosen || errors.Is(err, secrets.ErrNotChosen):
+		return ErrorNotChosen
+	case errors.Is(err, context.Canceled):
+		return ErrorInterrupted
+	case code == ExitUsage:
+		return ErrorUsage
+	}
+	return ""
 }
 
 type jsonLine struct {
@@ -82,7 +137,7 @@ func (g *globals) document(v any) error {
 }
 
 // writeEnvelope prints the envelope of cmd, unless it printed a document of its own.
-func (g *globals) writeEnvelope(cmd *cobra.Command, code int, message string) error {
+func (g *globals) writeEnvelope(cmd *cobra.Command, code int, message string, errCode ErrorCode) error {
 	if g.printed {
 		return nil
 	}
@@ -93,7 +148,7 @@ func (g *globals) writeEnvelope(cmd *cobra.Command, code int, message string) er
 			name += " " + args[0]
 		}
 	}
-	return g.document(envelope{envelopeVersion, name, code, append([]jsonLine{}, g.lines...), g.result, message})
+	return g.document(envelope{envelopeVersion, name, code, append([]jsonLine{}, g.lines...), g.result, message, errCode})
 }
 
 // copyable says the paths survive in a command to copy. Output indents the line after a line

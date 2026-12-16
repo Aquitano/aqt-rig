@@ -82,7 +82,7 @@ func initCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			branch, _ := git.Repo{Dir: m.repo}.Branch(ctx)
-			g.result = setupResult{m.repo, branch, m.profile, remembered.ID}
+			g.result = setupResult{Repo: m.repo, Branch: branch, Profile: m.profile, ID: remembered.ID, Apply: applyResultOf(applied, m.repo, sys.Home)}
 			if !noTimer {
 				if err := turnOn(ctx, sys, p, m); err != nil {
 					return fail(ExitFailed, err)
@@ -125,10 +125,11 @@ func initDone(sys *System, p printer, applied apply.Report) error {
 
 // setupResult is the checkout new or init made, and what init chose for this machine.
 type setupResult struct {
-	Repo    string `json:"repo"`
-	Branch  string `json:"branch"`
-	Profile string `json:"profile,omitempty"`
-	ID      string `json:"id,omitempty"`
+	Repo    string       `json:"repo"`
+	Branch  string       `json:"branch"`
+	Profile string       `json:"profile,omitempty"`
+	ID      string       `json:"id,omitempty"`
+	Apply   *applyResult `json:"apply,omitempty"`
 }
 
 // initUsage refuses flags init cannot work with, before it changes anything, and returns how it

@@ -65,7 +65,7 @@ func TestWrongUsagePrintsTheEnvelopeForEverySpellingOfJSON(t *testing.T) {
 		{"apply", "--nope", "--help", "--json=1"},
 		{"apply", "--home", "--json"},
 	} {
-		if usage := document(t, f.expect(2, args...)); usage["exit_code"] != 2.0 || usage["error"] == nil {
+		if usage := document(t, f.expect(2, args...)); usage["exit_code"] != 2.0 || usage["error"] == nil || usage["error_code"] != "usage" {
 			t.Errorf("aqt-rig %s printed %v", strings.Join(args, " "), usage)
 		}
 	}
@@ -125,6 +125,10 @@ func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 	f := setup(t)
 	f.withRemote()
 	repo := []string{"--repo", f.repo, "--json"}
+	preview, _ := document(t, f.expect(0, append(repo, "sync", "--dry-run")...))["result"].(map[string]any)
+	if preview["dry_run"] != true || preview["apply"] != nil {
+		t.Errorf("sync --dry-run --json: %v", preview)
+	}
 	synced, _ := document(t, f.expect(0, append(repo, "sync")...))["result"].(map[string]any)
 	status := document(t, f.expect(0, append(repo, "status")...))
 	if sync, _ := synced["sync"].(map[string]any); sync["state"] != "ok" || !reflect.DeepEqual(sync, status["sync"]) {
@@ -134,13 +138,20 @@ func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 	if changes, _ := apply["changes"].(map[string]any); len(changes) == 0 {
 		t.Errorf("sync --json's apply changed nothing: %v", apply)
 	}
-	delete(apply, "waiting")
+	if items, _ := apply["items"].([]any); len(items) == 0 || apply["dry_run"] != false {
+		t.Errorf("sync --json omitted its apply decisions: %v", synced)
+	}
+	for _, decided := range []string{"waiting", "dry_run", "profile", "complete", "incomplete", "items"} {
+		delete(apply, decided)
+	}
 	if !reflect.DeepEqual(apply, status["apply"]) {
 		t.Errorf("sync --json's apply says\n%v\nstatus --json says\n%v", synced["apply"], status["apply"])
 	}
 	f.write(f.home, ".npmrc", "changed\n")
 	applied, _ := document(t, f.expect(0, append(repo, "apply")...))["result"].(map[string]any)
-	delete(applied, "waiting")
+	for _, decided := range []string{"waiting", "dry_run", "profile", "complete", "incomplete", "items"} {
+		delete(applied, decided)
+	}
 	if status := document(t, f.expect(0, append(repo, "status")...)); applied["state"] != "ok" || !reflect.DeepEqual(applied, status["apply"]) {
 		t.Errorf("apply --json says\n%v\nstatus --json says\n%v", applied, status["apply"])
 	}
@@ -229,7 +240,9 @@ func TestNewInitAndTimerSayTheirResult(t *testing.T) {
 	if made := result("new", dir); made["repo"] != dir || made["branch"] == "" {
 		t.Errorf("new --json: %v", made)
 	}
-	if set := result("--repo", f.repo, "init", "--profile", "main", "--id", "pc-1"); set["repo"] != f.repo || set["profile"] != "main" || set["id"] != "pc-1" {
+	set := result("--repo", f.repo, "init", "--profile", "main", "--id", "pc-1")
+	applied, _ := set["apply"].(map[string]any)
+	if items, _ := applied["items"].([]any); len(items) == 0 || applied["profile"] != "main" || set["repo"] != f.repo || set["profile"] != "main" || set["id"] != "pc-1" {
 		t.Errorf("init --json: %v", set)
 	}
 	if timer := result("--repo", f.repo, "timer", "off"); timer["state"] != "off" {
@@ -397,5 +410,173 @@ func TestStatusJSONSaysAFailedApplyIsFailing(t *testing.T) {
 	f.expect(1, "--repo", f.repo, "apply")
 	if h := f.status("--repo", f.repo).Health; h.Verdict != status.VerdictFailing || len(h.Findings) == 0 || h.Findings[0].Code != status.ApplyFailing {
 		t.Errorf("status --json after a failed apply: %+v", h)
+	}
+}
+
+// applyDecisions is apply --json's document as a script reads it, by codes and never by text.
+type applyDecisions struct {
+	ErrorCode string `json:"error_code"`
+	Result    struct {
+		DryRun     bool `json:"dry_run"`
+		Profile    string
+		Complete   bool
+		Incomplete []string
+		Items      []decidedItem
+	}
+}
+
+type decidedItem struct {
+	Kind, Target, Path, Action, Reason string
+	Missing                            []string
+	Keys                               []struct{ Path, Outcome, Reason string }
+}
+
+func (f *fixture) decisions(code int, args ...string) (applyDecisions, string) {
+	f.t.Helper()
+	out := f.expect(code, append(args, "--json")...)
+	var decided applyDecisions
+	if err := json.Unmarshal([]byte(out), &decided); err != nil {
+		f.t.Fatalf("no JSON document: %v\n%s", err, out)
+	}
+	return decided, out
+}
+
+func (d applyDecisions) file(t *testing.T, target string) decidedItem {
+	t.Helper()
+	at := slices.IndexFunc(d.Result.Items, func(item decidedItem) bool { return item.Kind == "file" && item.Target == target })
+	if at < 0 {
+		t.Fatalf("no item for the file %s in %+v", target, d.Result.Items)
+	}
+	return d.Result.Items[at]
+}
+
+// A dry run says what it would write, and on a machine that matches, that it would change nothing.
+func TestApplyDryRunJSONTellsAPlannedWriteFromACleanRun(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	planned, _ := f.decisions(0, "--repo", f.repo, "apply", "--dry-run")
+	npmrc := planned.file(t, "~/.npmrc")
+	if !planned.Result.DryRun || planned.Result.Profile != "main" || !planned.Result.Complete || len(planned.Result.Incomplete) != 0 ||
+		npmrc.Action != "create" || npmrc.Path != filepath.Join(f.home, ".npmrc") || planned.file(t, "~/.gitconfig").Action != "create" {
+		t.Errorf("apply --dry-run --json on a new machine: %+v", planned.Result)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".npmrc")); !os.IsNotExist(err) {
+		t.Errorf("the dry run wrote ~/.npmrc: %v", err)
+	}
+	f.expect(0, "--repo", f.repo, "apply")
+	clean, _ := f.decisions(0, "--repo", f.repo, "apply", "--dry-run")
+	if !clean.Result.Complete || len(clean.Result.Items) == 0 || slices.ContainsFunc(clean.Result.Items, func(item decidedItem) bool { return item.Action != "none" }) {
+		t.Errorf("apply --dry-run --json on a machine that matches: %+v", clean.Result)
+	}
+	f.write(f.home, ".npmrc", "edited-by-hand\n")
+	edited, out := f.decisions(0, "--repo", f.repo, "apply", "--dry-run")
+	if npmrc := edited.file(t, "~/.npmrc"); npmrc.Action != "keep" || npmrc.Reason != "changed-outside" || strings.Contains(out, "edited-by-hand") {
+		t.Errorf("apply --dry-run --json after an edit by hand: %+v\n%s", npmrc, out)
+	}
+}
+
+// A key the file already held with another value is kept, by its path and never its value, and
+// diff --json names the same outcome.
+func TestApplyDryRunJSONNamesAKeptLocalKey(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{"color": "always", "size": 2}})
+	f.write(f.home, ".app.json", `{"color": "local-only-value"}`+"\n")
+	decided, out := f.decisions(0, "--repo", f.repo, "apply", "--dry-run")
+	app := decided.file(t, "~/.app.json")
+	keys := map[string]string{}
+	for _, key := range app.Keys {
+		keys[key.Path] = key.Outcome
+	}
+	if app.Action != "update" || app.Reason != "own-value" || keys["color"] != "own-value" || keys["size"] != "wrote" {
+		t.Errorf("the item of ~/.app.json: %+v", app)
+	}
+	if strings.Contains(out, "local-only-value") {
+		t.Errorf("apply --dry-run --json showed the file's own value:\n%s", out)
+	}
+	local, _ := f.decisions(0, "--repo", f.repo, "apply")
+	if actual := local.file(t, "~/.app.json"); actual.Action != app.Action || actual.Reason != app.Reason {
+		t.Errorf("apply disagrees with its preview: %+v and %+v", actual, app)
+	}
+	kept, _ := f.decisions(0, "--repo", f.repo, "apply", "--dry-run")
+	if next := kept.file(t, "~/.app.json"); next.Action != "keep" || next.Reason != "own-value" {
+		t.Errorf("expected only the local key on the next run: %+v", next)
+	}
+	type leaf struct {
+		Path     string
+		ThenCode string `json:"then_code"`
+	}
+	var diff struct {
+		Result struct{ Files []struct{ Leaves []leaf } }
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "diff", "~/.app.json", "--json")), &diff); err != nil {
+		t.Fatal(err)
+	}
+	if files := diff.Result.Files; len(files) != 1 || !slices.ContainsFunc(files[0].Leaves, func(l leaf) bool { return l.Path == "color" && l.ThenCode == "own-value" }) {
+		t.Errorf("diff --json: %+v", diff.Result.Files)
+	}
+}
+
+// A file that waits for a value names the value. When Varlock ran, the dry run is complete, and no
+// value it read is in the document.
+func TestApplyDryRunJSONNamesWhatAFileWaitsFor(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	needVarlock(t)
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\nAPP_TOKEN=\n")
+	f.write(f.repo, ".env.local", "APP_TOKEN=s3cr3t-value\n")
+	f.setFile(npmrcWithToken)
+	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{"token": rigtest.Env("APP_TOKEN")}})
+	decided, out := f.decisions(0, "--repo", f.repo, "apply", "--dry-run")
+	npmrc := decided.file(t, "~/.npmrc")
+	if npmrc.Action != "wait" || npmrc.Reason != "waits-for-values" || !slices.Equal(npmrc.Missing, []string{"NPM_AUTH_TOKEN"}) ||
+		decided.file(t, "~/.app.json").Action != "create" || !decided.Result.Complete {
+		t.Errorf("apply --dry-run --json: %+v", decided.Result)
+	}
+	if strings.Contains(out, "s3cr3t-value") {
+		t.Errorf("apply --dry-run --json showed a value:\n%s", out)
+	}
+}
+
+// In a repo the user did not choose, Varlock does not run, so a file that reads a value waits and
+// the dry run says it is not complete.
+func TestApplyDryRunJSONIsIncompleteWithoutVarlock(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, ".env.schema", "NPM_AUTH_TOKEN=\n")
+	f.setFile(npmrcWithToken)
+	f.dir = f.repo
+	decided, _ := f.decisions(0, "apply", "--dry-run")
+	if npmrc := decided.file(t, "~/.npmrc"); npmrc.Action != "wait" || decided.Result.Complete || !slices.Contains(decided.Result.Incomplete, "values-unread") {
+		t.Errorf("apply --dry-run --json in a repo that was not chosen: %+v", decided.Result)
+	}
+	if refused, _ := f.decisions(3, "apply"); refused.ErrorCode != "repo-not-chosen" || refused.Result.DryRun || !slices.Equal(refused.Result.Incomplete, []string{"stopped"}) {
+		t.Errorf("apply --json in a repo that was not chosen: %+v", refused)
+	}
+}
+
+// A dry run that stops still gives its result, marked as not complete, and the envelope names the
+// error by its code.
+func TestApplyDryRunJSONThatStopsSaysWhy(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if stopped, _ := f.decisions(2, "--repo", f.repo, "apply", "--overwrite", "~/.nope"); stopped.ErrorCode != "unknown-file" || stopped.Result.DryRun || !slices.Equal(stopped.Result.Incomplete, []string{"stopped"}) {
+		t.Errorf("apply --overwrite of no file: %+v", stopped)
+	}
+	if missing, _ := f.decisions(1, "--repo", f.home, "apply", "--dry-run"); missing.ErrorCode != "no-repo" || missing.Result.Complete {
+		t.Errorf("apply --dry-run outside a checkout: %+v", missing)
+	}
+	decided, _ := f.decisions(2, "--repo", f.repo, "apply", "--dry-run", "--overwrite", "~/.nope")
+	if decided.ErrorCode != "unknown-file" || decided.Result.Complete || !slices.Equal(decided.Result.Incomplete, []string{"stopped"}) {
+		t.Errorf("apply --dry-run --overwrite of no file: %+v", decided)
+	}
+	f.write(f.repo, "rig.yaml", "rig: \"0.7.0\"\n")
+	if pinned, _ := f.decisions(3, "--repo", f.repo, "apply", "--dry-run"); pinned.ErrorCode != "rig-version" || pinned.Result.Complete {
+		t.Errorf("apply --dry-run on a pinned checkout: %+v", pinned)
+	}
+	f.write(f.repo, "rig.yaml", "")
+	f.write(f.repo, "rig.ts", "throw new Error(\"broken\");\n")
+	if broken, _ := f.decisions(1, "--repo", f.repo, "apply", "--dry-run"); broken.ErrorCode != "config-invalid" || !broken.Result.DryRun || broken.Result.Complete || !slices.Equal(broken.Result.Incomplete, []string{"stopped"}) {
+		t.Errorf("apply --dry-run of a rig.ts that does not build: %+v", broken)
 	}
 }

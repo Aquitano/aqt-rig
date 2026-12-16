@@ -15,27 +15,50 @@ It never fetches and changes nothing, and exits 0 whenever it can read the state
 - `upgrade.state`.
 - `machine.profile`, `machine.aqt_rig_version`, `machine.aqt_rig_pin` and `machine.aqt_rig_pin_verdict`.
 
-Every state, code and `why` is a closed set that `codes.md` lists. A `hint` or `message` is for people.
+Every state, code and `why` is a set that `codes.md` lists. Most are closed. The few that are open say so there, with what an unknown value means. A `hint` or `message` is for people.
 
 ## Every other command
 
-`validate --json` prints a list of problems, each with `file`, `line` and `message`. `why --json` prints its own document. Every other command prints one envelope:
+`validate --json` prints a list of problems, each with `file`, `line` and `message`. `why --json` prints its own document. Every other command prints one envelope. This example includes one display line.
 
 ```json
 {
   "schema_version": 1,
   "command": "apply",
   "exit_code": 0,
-  "lines": [{ "level": "ok", "label": "link", "text": "~/.gitconfig: created" }],
-  "result": {},
-  "error": "the message of the error the command failed with"
+  "lines": [{ "level": "warn", "label": "file", "text": "~/.app.json: kept a local setting" }],
+  "result": {
+    "dry_run": true,
+    "profile": "devbox",
+    "complete": true,
+    "incomplete": [],
+    "items": [{
+      "kind": "file", "target": "~/.app.json", "path": "/home/user/.app.json",
+      "action": "keep", "reason": "own-value",
+      "keys": [{ "path": "effortLevel", "segments": ["effortLevel"], "outcome": "own-value" }]
+    }],
+    "waiting": null
+  }
 }
 ```
 
 - `lines` are what the command prints for people, in order. `level` is `info`, `ok`, `warn` or `fail`. Act on `level` and `label`; `text` may change between releases.
-- `result` is there for `apply`, `sync`, `upgrade`, `timer`, `diff`, `new`, `init`, `profiles`, `plan`, `pin`, `skill install`, `skill print` and the `module` commands. For `apply` it holds the keys of the `apply` part of `status --json` plus `waiting`, the files that wait for values; a dry run of `apply` has no `result`. For `sync` it holds `sync`, as in `status --json`, and `apply` when sync applied. For `--help` and `--version` it holds `text`.
+- `result` is there for `apply`, `sync`, `upgrade`, `timer`, `diff`, `new`, `init`, `profiles`, `plan`, `pin`, `skill install`, `skill print` and the `module` commands. For `apply`, a dry run included, read the section below. For `sync`, check `dry_run`. A sync dry run never runs apply. When `init` or `sync` runs apply, read its decisions under `result.apply`. For `--help` and `--version` it holds `text`.
 - For `plan`, read `result.calls` for the declarations. Use `kind` to distinguish `link`, `file`, `step`, `clean` and `skills`. Each call lists the schema names it uses in `env`, when present. A link has a `source` and a `target`, and `sync` when true. With `--from`, read `result.changes` for the calls the target profile added, changed, removed or moved. The helper exports `ProfilePlan`, `PlannedCall` and `PlanComparison` for those results.
-- `error` is there only when the command failed with an error.
+- `error` is there only when the command failed with an error. Check `error_code` independently. A version pin can block the command without an `error` string.
 - Output of the programs a command runs, such as install steps and extensions, goes to standard error.
 
 `exit_code` is the process's exit code; `codes.md` lists them.
+
+## `aqt-rig apply --dry-run --json`
+
+Check `exit_code` and `result.complete` first. A stopped run can have an empty list of items, and a real apply refused before it starts has the same keys as a dry run refused there, with `dry_run` false and `incomplete` `["stopped"]`.
+
+- `result.items` lists each target the run decided, with `kind`, `target`, `path`, `action` and an optional `reason`. A target already as the profile wants has `action` `none`, so a dry run where every item is `none` changes nothing.
+- A file that waits for values has `action` `wait`, `reason` `waits-for-values` and the names in `missing`.
+- A file can keep a local key and still have `action` `update` for another key. Check each `keys[].outcome` and use `segments` to distinguish a literal dot from nesting.
+- `result.complete` is false when a part was not evaluated, which `result.incomplete` names, such as `values-unread` in a repo that was not chosen. Then the items do not say all a real apply would do.
+- A real `apply --json` gives the same keys and adds the `apply` part of `status --json`. Read what each target did from `items` either way.
+- A codes list can grow. Act on the `action` or `outcome` beside an unknown `reason`, read an unknown key `outcome` as `failed`, and an unknown gap still makes `complete` false.
+
+`codes.md` lists every `kind`, `action`, `reason`, key `outcome` and `incomplete` value.

@@ -632,6 +632,8 @@ func (z *fz) apply(yes bool) string {
 		return fmt.Sprintf("apply reported failures %v\n%s", report.Failed, output)
 	case tokenRe.MatchString(output):
 		return "the output shows a value:\n" + output
+	case len(unitemized(report)) > 0:
+		return fmt.Sprintf("apply reported %v with no item\n%s", unitemized(report), output)
 	}
 	if diff := diffMaps(before, z.snapshot(true), ""); diff != "" {
 		return "apply changed what the profile never named:\n" + diff + "\n" + output
@@ -653,6 +655,18 @@ func (z *fz) apply(yes bool) string {
 		return fmt.Sprintf("apply lost %v\n%s", lost, output)
 	}
 	return ""
+}
+
+// unitemized are the targets an apply reports as waiting, kept or in the way that no item of
+// --json names, so a script reading only the items would miss them.
+func unitemized(report apply.Report) []string {
+	var missing []string
+	for _, target := range slices.Concat(report.Waiting, report.Kept, report.InTheWay) {
+		if !slices.ContainsFunc(report.Items, func(item apply.Item) bool { return item.Target == target || item.Path == target }) {
+			missing = append(missing, target)
+		}
+	}
+	return missing
 }
 
 // presentDeclared lists the targets and leaves the profile declares, where m.when holds, that

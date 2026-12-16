@@ -49,10 +49,16 @@ func LockFile(store state.Store) string {
 	return filepath.Join(store.Dir(), "sync.lock")
 }
 
+// Result keeps the current run's decisions out of the saved sync history.
+type Result struct {
+	state.SyncResult
+	Report *apply.Report
+}
+
 // Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the
 // lock, or a failure to read or save the state; everything else that goes wrong is in the
 // result.
-func Run(ctx context.Context, env Env, opts Options) (state.SyncResult, error) {
+func Run(ctx context.Context, env Env, opts Options) (Result, error) {
 	r := &run{ctx: ctx, env: env, opts: opts, repo: git.Repo{Dir: env.Apply.Repo}, store: state.Open(env.Apply.Home)}
 	r.result.At = env.Apply.Now()
 	if opts.DryRun {
@@ -62,7 +68,7 @@ func Run(ctx context.Context, env Env, opts Options) (state.SyncResult, error) {
 		// The merge test writes objects; a dry run sends them to a folder it removes.
 		scratch, err := os.MkdirTemp("", "aqt-rig-dry-run-")
 		if err != nil {
-			return state.SyncResult{}, err
+			return Result{}, err
 		}
 		defer func() { _ = os.RemoveAll(scratch) }()
 		r.scratch = scratch
@@ -70,7 +76,7 @@ func Run(ctx context.Context, env Env, opts Options) (state.SyncResult, error) {
 	}
 	held, err := lock.Take(LockFile(r.store))
 	if err != nil {
-		return state.SyncResult{}, err
+		return Result{}, err
 	}
 	defer func() { _ = held.Release() }()
 	if err := r.store.Update(func(st *state.State) {
@@ -80,14 +86,14 @@ func Run(ctx context.Context, env Env, opts Options) (state.SyncResult, error) {
 		st.Sync.Start(r.result.At)
 		r.result.WantedRelease = st.Sync.Last.WantedRelease
 	}); err != nil {
-		return state.SyncResult{}, fmt.Errorf("save the state: %w", err)
+		return Result{}, fmt.Errorf("save the state: %w", err)
 	}
 	result := r.sync()
 	if err := r.store.Update(func(st *state.State) {
 		if st.Sync == nil {
 			st.Sync = &state.SyncRecord{}
 		}
-		st.Sync.Record(result)
+		st.Sync.Record(result.SyncResult)
 	}); err != nil {
 		return result, fmt.Errorf("save the state: %w", err)
 	}
@@ -104,7 +110,7 @@ type run struct {
 	upstream git.Upstream
 	// checkout is what step 0 read.
 	checkout git.Checkout
-	result   state.SyncResult
+	result   Result
 	// planned is what a dry run would commit: a skill's folder with a slash at its end, and a
 	// marked file's path. Push and apply count them as commits.
 	planned []string
@@ -126,7 +132,7 @@ func stop(s state.SyncState, code state.ReasonCode, message string, files ...str
 	return &stopError{s, state.Reason{Code: code, Message: message, Files: files}}
 }
 
-func (r *run) sync() state.SyncResult {
+func (r *run) sync() Result {
 	err := r.steps()
 	var stopped *stopError
 	switch {
@@ -629,8 +635,7 @@ func (r *run) apply() error {
 		why = "it held back last time"
 	case len(last.Waiting) > 0:
 		why = "files waited for values last time"
-	}
-	if why == "" {
+	default:
 		_, err := config.LoadProfiles(r.env.Apply.Repo)
 		return err
 	}
@@ -640,6 +645,7 @@ func (r *run) apply() error {
 	}
 	r.print(apply.Info, "apply", "runs, "+why)
 	report, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true})
+	r.result.Report = &report
 	if saved := report.Saved; saved != nil {
 		withoutChanges := *saved
 		withoutChanges.Changes = state.Changes{}

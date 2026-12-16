@@ -22,6 +22,7 @@ import (
 func (r *run) heldSkillRecords(plan skills.Plan) (decided, held []state.Link) {
 	decided, held, out := plan.Hold(r.skillRecords, r.env.Home)
 	for _, dir := range out {
+		r.item(Item{Kind: KindSkillsFolder, Target: links.Display(dir, r.env.Home), Path: dir, Action: ActionFail, Reason: ReasonOutsideHome})
 		r.print(Fail, "skills", links.Display(dir, r.env.Home)+": leads out of the home folder through a link, so aqt-rig changes nothing in it; make the link on its way lead into the home folder, or remove by hand the skill links aqt-rig made there and move back what they replaced")
 		r.fail("skills")
 	}
@@ -54,6 +55,7 @@ func (r *run) claimSkillLinks(asked, others []links.Entry) (claimed, rest []link
 	}
 	if err := r.claimLinks(func(st *state.State) *[]state.Link { return &st.SkillLinks }, claims...); err != nil {
 		for _, e := range claims {
+			r.item(Item{Kind: KindSkill, Target: e.Target, Path: e.Path, Action: ActionFail, Reason: ReasonError})
 			r.print(Fail, "skills", fmt.Sprintf("%s: nothing linked or replaced, the record of the link could not be saved: %v", e.Target, err))
 			r.fail(e.Target)
 		}
@@ -66,6 +68,7 @@ func (r *run) claimSkillLinks(asked, others []links.Entry) (claimed, rest []link
 func (r *run) loadSkills() *skills.Plan {
 	plan, err := skills.Load(r.env.Home, r.env.Repo, r.env.Profile, r.env.Getenv)
 	if err != nil {
+		r.gap(GapSkillsUnread)
 		r.print(Fail, "skills", err.Error())
 		r.fail("skills")
 		return nil
@@ -192,6 +195,7 @@ func (r *run) reportLink(result links.Result) {
 	if result.Action == links.InPlace || changed && change.Action == state.LinkMade && !r.opts.DryRun {
 		r.inPlace++
 	}
+	r.item(linkItem(KindLink, result))
 	if result.Action == links.InPlace {
 		return
 	}
@@ -332,6 +336,7 @@ func (r *run) reportSkills(plan skills.Plan, results []links.Result) {
 // a line when more happened than its removal, and says whether it was, or would be, removed.
 func (r *run) reportReleasedSkill(agent string, result links.Result) bool {
 	r.skillChanged(agent, filepath.Base(result.Path), result)
+	r.skillItem(agent, result)
 	if result.Action != links.RemoveStale || result.Restore != "" || result.Err != nil {
 		level, text := r.linkLine(result)
 		if result.Failed() {
@@ -366,6 +371,7 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 	for _, s := range agent.Skills {
 		switch s.Status {
 		case skills.CommandMissing:
+			r.item(Item{Kind: KindSkill, Target: links.Display(s.Path, r.env.Home), Path: s.Path, Agent: agent.Name, Action: ActionSkip, Reason: ReasonCommandMissing})
 			c.notLinked = append(c.notLinked, fmt.Sprintf("%s (command %s not on the tool path)", s.Name, s.Command))
 			continue
 		case skills.Excluded:
@@ -377,6 +383,7 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 			continue
 		}
 		r.skillChanged(agent.Name, s.Name, result)
+		r.skillItem(agent.Name, result)
 		switch {
 		case result.Err != nil:
 			r.print(Fail, "skills", fmt.Sprintf("%s/%s: %v", agent.Name, s.Name, result.Err))
@@ -404,6 +411,7 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 
 func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result, unlinked int) {
 	if agent.Blocked {
+		r.item(Item{Kind: KindSkillsFolder, Target: links.Display(agent.Dir, r.env.Home), Path: agent.Dir, Agent: agent.Name, Action: ActionFail, Reason: ReasonFolderIsLink})
 		r.print(Fail, "skills", fmt.Sprintf("%s: %s is a link to %s, not a folder; no skill linked", agent.Name, agent.Dir, agent.LinkTarget))
 		r.fail("skills")
 		return
@@ -426,6 +434,12 @@ func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result, u
 	if len(c.notLinked) > 0 {
 		r.print(Info, "skills", agent.Name+": not linked: "+names.List(c.notLinked))
 	}
+}
+
+func (r *run) skillItem(agent string, result links.Result) {
+	item := linkItem(KindSkill, result)
+	item.Agent = agent
+	r.item(item)
 }
 
 // isReal says whether what was found is a real file or folder, which a yes moves aside. Lists name

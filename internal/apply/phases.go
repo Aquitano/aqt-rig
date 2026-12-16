@@ -20,6 +20,7 @@ import (
 
 // stepResult prints what became of a step, with why it runs.
 func (r *run) stepResult(result steps.Result) {
+	r.item(stepItem(result))
 	name := result.Step.Name
 	switch result.Outcome {
 	case steps.Present:
@@ -31,6 +32,7 @@ func (r *run) stepResult(result steps.Result) {
 		r.print(Warn, "step", name+": would run, since "+result.Why)
 		r.printCommand(result.Step.Run)
 	case steps.Unchecked:
+		r.gap(GapChecksNotRun)
 		r.print(Warn, "step", name+": unchecked, since its check runs a command of a repo aqt-rig only found in the current folder; it runs this when the check fails:")
 		r.printCommand(result.Step.Run)
 	case steps.Failed:
@@ -97,6 +99,7 @@ func (r *run) generated(file generated.File) (failed bool) {
 			level, text = Fail, failText(text, o.Err)
 		}
 		r.reportWaiting(o)
+		r.item(r.fileItem(o))
 		r.print(level, "file", o.Target+": "+text)
 		if level == Fail {
 			r.fail(o.Target)

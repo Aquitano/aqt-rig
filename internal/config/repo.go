@@ -107,13 +107,17 @@ func folderSource(dir string, machine Machine, home string) RepoSource {
 	return FromFolder
 }
 
+// MissingRigError means an explicitly named checkout has no rig.yaml.
+// ErrNoRepo is reserved for discovery, where module list can still use the bundled library.
+type MissingRigError struct{ error }
+
 func explicitRepo(path string, source RepoSource, by, home string) (Repo, error) {
 	abs, err := filepath.Abs(ExpandHome(path, home))
 	if err != nil {
 		return Repo{}, err
 	}
 	if !HasRig(abs) {
-		return Repo{}, fmt.Errorf("%s names %s, which has no %s", by, abs, rigFile)
+		return Repo{}, MissingRigError{fmt.Errorf("%s names %s, which has no %s", by, abs, rigFile)}
 	}
 	return Repo{Path: abs, Source: source}, nil
 }

@@ -68,6 +68,12 @@ func Load(ctx context.Context, tools secrets.Tools, plan config.Plan, facts map[
 	return m, nil
 }
 
+// Unread is why Varlock gave no values, such as in a repo the user did not choose, or nil when it
+// did or the plan reads none.
+func (m Machine) Unread() error {
+	return m.loaded.Unread
+}
+
 // load runs Varlock, unless .env.schema still says @currentEnv=$RIG_PROFILE. Varlock would then
 // require RIG_PROFILE, and an answer saved to .env.local would have it layer .env.<profile> again on
 // this machine alone, so every value waits until the line goes.

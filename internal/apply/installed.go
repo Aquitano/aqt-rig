@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/generated"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/steps"
 )
@@ -48,7 +49,8 @@ func (r *run) undoReleased() error {
 		if released && r.opts.Unattended {
 			r.installed[i] = recorded
 			r.undoWaiting = append(r.undoWaiting, step.Name)
-			r.print(Warn, "step", step.Name+": undo waits for aqt-rig apply run by hand, since "+why)
+			r.print(Warn, "step", step.Name+": undo waits for aqt-rig apply run by hand, since "+why.String())
+			r.item(Item{Kind: KindStep, Target: step.Name, Action: ActionWait, Reason: ReasonUndoByHand})
 			continue
 		}
 		if step.Profile != recorded.Profile {
@@ -68,7 +70,7 @@ func (r *run) undoReleased() error {
 
 // undoAt runs the undo of the record at i and drops the record once it is undone. An undo that an
 // interrupt cut short keeps the name it waited under.
-func (r *run) undoAt(i int, why string, before []string) {
+func (r *run) undoAt(i int, why generated.Why, before []string) {
 	if r.undo(r.installed[i], why) {
 		r.installed = slices.Delete(r.installed, i, i+1)
 	} else if r.interrupted() != nil {
@@ -94,16 +96,16 @@ func (r *run) stepAt(name string) int {
 
 // releasedSince says whether a record is released, and why: the plan does not declare its step for
 // this machine. The step at is the one of its name, or -1.
-func (r *run) releasedSince(step state.InstalledStep, at int) (why string, released bool) {
+func (r *run) releasedSince(step state.InstalledStep, at int) (why generated.Why, released bool) {
 	switch {
 	case step.Profile != r.plan.Profile:
-		return "the machine took another profile", true
+		return generated.OtherProfile, true
 	case at < 0:
-		return "the line that set it is gone", true
+		return generated.LineGone, true
 	case r.verdicts[at].decision == config.DoesNotHold:
-		return "its m.when no longer holds", true
+		return generated.WhenFalse, true
 	}
-	return "", false
+	return 0, false
 }
 
 // rename is the step at a record was renamed to, and whether that step waits for a value of its
@@ -216,10 +218,12 @@ func sameCommand(c config.Call, recorded state.InstalledStep) bool {
 }
 
 // undo runs the undo of a released step, and says whether it succeeded.
-func (r *run) undo(step state.InstalledStep, why string) bool {
+func (r *run) undo(step state.InstalledStep, why generated.Why) bool {
 	command := steps.Action{Kind: config.ActionKind(step.Undo.Kind), Arg: step.Undo.Arg, Env: step.Env}
+	undone := Item{Kind: KindStep, Target: step.Name, Action: ActionUndo, Reason: reasonOfWhy(why)}
 	if r.opts.DryRun {
-		r.print(Warn, "step", step.Name+": would be undone, since "+why)
+		r.item(undone)
+		r.print(Warn, "step", step.Name+": would be undone, since "+why.String())
 		r.printCommand(command)
 		return false
 	}
@@ -227,11 +231,12 @@ func (r *run) undo(step state.InstalledStep, why string) bool {
 	change := state.StepChange{Name: step.Name, Outcome: state.StepUndone, DurationMS: took.Milliseconds()}
 	switch {
 	case err == nil:
-		r.print(OK, "step", step.Name+": undone, since "+why)
+		r.print(OK, "step", step.Name+": undone, since "+why.String())
 	case started && r.gone(step):
 		r.print(OK, "step", step.Name+": undo failed, but it was already gone, so its record goes")
 	default:
 		r.print(Fail, "step", fmt.Sprintf("%s: undo failed, the next run tries again: %v", step.Name, err))
+		r.item(Item{Kind: KindStep, Target: step.Name, Action: ActionFail, Reason: ReasonError})
 		r.fail(step.Name)
 		if started {
 			change.Outcome = state.StepFailed
@@ -239,6 +244,7 @@ func (r *run) undo(step state.InstalledStep, why string) bool {
 		}
 		return false
 	}
+	r.item(undone)
 	delete(r.before.Unchanged, step.Name)
 	r.unchanged[step.Name] = ""
 	r.changes.Steps = append(r.changes.Steps, change)

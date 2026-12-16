@@ -4,7 +4,7 @@
 
 `m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes, and the app keeps every other key. A TOML file keeps its comments and lines. A JSON file that changes is written again with two-space indentation and its keys in their order.
 
-When apply says it keeps a key, an app or the owner set it to another value. Show the owner `aqt-rig diff <file>` and leave it. A key the file already held before aqt-rig is replaced by a yes to the question `aqt-rig apply` asks at a terminal, which keeps the old value to give back. `--overwrite` is the other way to take such a key, and it keeps the old value to give back the same way. A key an app changed after aqt-rig wrote it is taken only with `--overwrite`, and only when the owner asks.
+When apply says it keeps a key, an app or the owner set it to another value. In `apply --dry-run --json`, check `keys[].outcome` even when the file action is `update`. Rig can write one key while keeping another. A value the file held before Rig has the outcome `own-value`. An app's change can give `changed-outside` or `conflict`. Show the owner `aqt-rig diff <file>` and leave it. A key the file already held before aqt-rig is replaced by a yes to the question `aqt-rig apply` asks at a terminal, which keeps the old value to give back. `--overwrite` is the other way to take such a key, and it keeps the old value to give back the same way. A key an app changed after aqt-rig wrote it is taken only with `--overwrite`, and only when the owner asks.
 
 ## Files written whole
 

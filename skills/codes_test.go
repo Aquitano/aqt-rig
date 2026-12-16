@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/cli"
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -49,6 +51,12 @@ func TestTheCodesFileHasARowForEveryValue(t *testing.T) {
 	documents[status.UpgradeState](t, sections, "`upgrade.state`")
 	documents[config.PinVerdict](t, sections, "`machine.aqt_rig_pin_verdict`")
 	documents[rigts.ModuleState](t, sections, "`aqt-rig module outdated` state")
+	documents[cli.ErrorCode](t, sections, "`error_code`")
+	documents[apply.ItemKind](t, sections, "`apply` `items[].kind`")
+	documents[apply.Action](t, sections, "`apply` `items[].action`")
+	documents[apply.Reason](t, sections, "`apply` `items[].reason`")
+	documents[apply.KeyOutcome](t, sections, "`apply` `items[].keys[].outcome`")
+	documents[apply.Gap](t, sections, "`apply` `incomplete[]`")
 }
 
 // documents checks that the section has a row for each string constant of type T.
