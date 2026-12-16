@@ -17,7 +17,6 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/rigts"
 	"github.com/Aquitano/aqt-rig/internal/state"
 	"github.com/Aquitano/aqt-rig/internal/status"
-	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 const module = "github.com/Aquitano/aqt-rig/"
@@ -52,7 +51,6 @@ func TestTheCodesFileHasARowForEveryValue(t *testing.T) {
 	documents[status.UpgradeState](t, sections, "`upgrade.state`")
 	documents[config.PinVerdict](t, sections, "`machine.aqt_rig_pin_verdict`")
 	documents[rigts.ModuleState](t, sections, "`aqt-rig module outdated` state")
-	documents[sync.ApplyReason](t, sections, "`sync` `apply_reason`")
 	documents[cli.ErrorCode](t, sections, "`error_code`")
 	documents[apply.ItemKind](t, sections, "`apply` `items[].kind`")
 	documents[apply.Action](t, sections, "`apply` `items[].action`")

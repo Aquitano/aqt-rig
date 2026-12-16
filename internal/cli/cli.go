@@ -474,8 +474,8 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			p := g.printer(sys)
 			var found config.Repo
 			var remembered config.Machine
+			g.result = unsavedResult{decisions: decisionsOf(apply.Report{Incomplete: []apply.Gap{apply.GapStopped}}, opts.DryRun)}
 			if opts.DryRun {
-				g.result = unsavedResult{decisions: decisionsOf(apply.Report{Incomplete: []apply.Gap{apply.GapStopped}}, true)}
 				var err error
 				if found, remembered, err = g.readRepo(sys); err != nil {
 					return fail(ExitFailed, err)
@@ -513,7 +513,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 			case report.Saved != nil:
 				g.result = applyResultOf(report, m.repo, sys.Home)
 			default:
-				g.result = unsavedResult{decisionsOf(report, opts.DryRun), report.Waiting, report.Kept, report.InTheWay, report.Failed}
+				g.result = unsavedResult{decisionsOf(report, opts.DryRun), report.Waiting}
 			}
 			switch {
 			case errors.Is(err, apply.ErrUnknownFile):
@@ -597,10 +597,7 @@ func decisionsOf(report apply.Report, dryRun bool) decisions {
 // An unsavedResult covers previews and runs that stopped without saving their state.
 type unsavedResult struct {
 	decisions
-	Waiting  []string `json:"waiting"`
-	Kept     []string `json:"kept"`
-	InTheWay []string `json:"in_the_way"`
-	Failed   []string `json:"failed"`
+	Waiting []string `json:"waiting"`
 }
 
 // exceptions says what keeps the machine from matching the checkout after an apply that did not

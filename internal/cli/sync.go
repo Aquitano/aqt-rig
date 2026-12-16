@@ -89,10 +89,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 
 // syncResult is how a sync ended and what its apply did, as status --json says them.
 type syncResult struct {
-	Sync        status.Sync      `json:"sync"`
-	DryRun      bool             `json:"dry_run"`
-	ApplyReason sync.ApplyReason `json:"apply_reason,omitempty"`
-	Apply       *applyResult     `json:"apply,omitempty"`
+	Sync   status.Sync  `json:"sync"`
+	DryRun bool         `json:"dry_run"`
+	Apply  *applyResult `json:"apply,omitempty"`
 }
 
 // The saved sync record has the history. Only this run's report has the apply decisions.
@@ -106,7 +105,7 @@ func syncResultOf(sys *System, repo string, run sync.Result, dryRun bool) syncRe
 	if rigErr != nil {
 		rig = config.DefaultRig()
 	}
-	result := syncResult{Sync: status.SyncOf(record, rig, repo), DryRun: dryRun, ApplyReason: run.ApplyReason}
+	result := syncResult{Sync: status.SyncOf(record, rig, repo), DryRun: dryRun}
 	if run.Report != nil {
 		result.Apply = applyResultOf(*run.Report, repo, sys.Home)
 	}

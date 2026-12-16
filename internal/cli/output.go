@@ -74,7 +74,7 @@ const (
 	ErrorPinned         ErrorCode = "rig-version"
 	ErrorUsage          ErrorCode = "usage"
 	ErrorLockHeld       ErrorCode = "lock-held"
-	ErrorUnknownProfile ErrorCode = "unknown-profile"
+	ErrorUnknownProfile ErrorCode = "profile-unknown"
 	ErrorUnknownFile    ErrorCode = "unknown-file"
 	ErrorNoRepo         ErrorCode = "no-repo"
 	ErrorNotChosen      ErrorCode = "repo-not-chosen"

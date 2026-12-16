@@ -37,8 +37,8 @@ type Key struct {
 	Path     string     `json:"path"`
 	Segments []string   `json:"segments,omitempty"`
 	Outcome  KeyOutcome `json:"outcome"`
-	// Why is why a key the plan no longer declares is given back.
-	Why Reason `json:"why,omitempty"`
+	// Reason is why a key the plan no longer declares is given back.
+	Reason Reason `json:"reason,omitempty"`
 }
 
 type ItemKind string
@@ -47,8 +47,10 @@ const (
 	KindFile  ItemKind = "file"
 	KindLink  ItemKind = "link"
 	KindSkill ItemKind = "skill"
-	KindStep  ItemKind = "step"
-	KindClean ItemKind = "clean"
+	// KindSkillsFolder is a skills folder as a whole, which fails before any of its skill links.
+	KindSkillsFolder ItemKind = "skills-folder"
+	KindStep         ItemKind = "step"
+	KindClean        ItemKind = "clean"
 )
 
 // Action is what a run does, or would do, with one target.
@@ -91,7 +93,6 @@ const (
 	ReasonRaced          Reason = "raced"
 	ReasonNotApplied     Reason = "not-applied"
 	ReasonLineGone       Reason = "line-gone"
-	ReasonWhenFalse      Reason = "when-false"
 	ReasonOtherProfile   Reason = "other-profile"
 	ReasonNotDeclared    Reason = "not-declared"
 	ReasonDeadLink       Reason = "dead-link"
@@ -112,7 +113,7 @@ const (
 	KeySettled        KeyOutcome = "settled"
 	KeyGaveBack       KeyOutcome = "gave-back"
 	KeyReleased       KeyOutcome = "released"
-	KeyInTheWay       KeyOutcome = "in-the-way"
+	KeyOwnValue       KeyOutcome = "own-value"
 	KeyChangedOutside KeyOutcome = "changed-outside"
 	KeyConflict       KeyOutcome = "conflict"
 	KeyChangedSince   KeyOutcome = "changed-since"
@@ -155,7 +156,7 @@ func KeyOutcomeOf(outcome engine.Outcome, blocked bool) KeyOutcome {
 	case engine.Released:
 		return KeyReleased
 	case engine.InTheWay:
-		return KeyInTheWay
+		return KeyOwnValue
 	case engine.ChangedOutside:
 		return KeyChangedOutside
 	case engine.Conflict:
@@ -175,7 +176,7 @@ func reasonOfWhy(why generated.Why) Reason {
 	case generated.LineGone:
 		return ReasonLineGone
 	case generated.WhenFalse:
-		return ReasonWhenFalse
+		return ReasonConditionFalse
 	case generated.OtherProfile:
 		return ReasonOtherProfile
 	}
@@ -207,7 +208,7 @@ func (r *run) fileItem(o generated.Outcome) Item {
 		item.Action, item.Reason = ActionRemove, givenWhy(o)
 	}
 	for _, a := range o.Addresses {
-		item.Keys = append(item.Keys, Key{Path: a.Path.String(), Segments: a.Path, Outcome: KeyOutcomeOf(a.Outcome, a.Blocked), Why: reasonOfWhy(a.Why)})
+		item.Keys = append(item.Keys, Key{Path: a.Path.String(), Segments: a.Path, Outcome: KeyOutcomeOf(a.Outcome, a.Blocked), Reason: reasonOfWhy(a.Why)})
 	}
 	if o.Err != nil && item.Action != ActionFail {
 		item.Action, item.Reason = ActionFail, ReasonError

@@ -126,7 +126,7 @@ func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 	f.withRemote()
 	repo := []string{"--repo", f.repo, "--json"}
 	preview, _ := document(t, f.expect(0, append(repo, "sync", "--dry-run")...))["result"].(map[string]any)
-	if preview["dry_run"] != true || preview["apply_reason"] != "first-run" || preview["apply"] != nil {
+	if preview["dry_run"] != true || preview["apply"] != nil {
 		t.Errorf("sync --dry-run --json: %v", preview)
 	}
 	synced, _ := document(t, f.expect(0, append(repo, "sync")...))["result"].(map[string]any)
@@ -138,7 +138,7 @@ func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 	if changes, _ := apply["changes"].(map[string]any); len(changes) == 0 {
 		t.Errorf("sync --json's apply changed nothing: %v", apply)
 	}
-	if items, _ := apply["items"].([]any); len(items) == 0 || synced["apply_reason"] != "first-run" || apply["dry_run"] != false {
+	if items, _ := apply["items"].([]any); len(items) == 0 || apply["dry_run"] != false {
 		t.Errorf("sync --json omitted its apply decisions: %v", synced)
 	}
 	for _, decided := range []string{"waiting", "dry_run", "profile", "complete", "incomplete", "items"} {
@@ -428,7 +428,7 @@ type applyDecisions struct {
 type decidedItem struct {
 	Kind, Target, Path, Action, Reason string
 	Missing                            []string
-	Keys                               []struct{ Path, Outcome, Why string }
+	Keys                               []struct{ Path, Outcome, Reason string }
 }
 
 func (f *fixture) decisions(code int, args ...string) (applyDecisions, string) {
@@ -488,7 +488,7 @@ func TestApplyDryRunJSONNamesAKeptLocalKey(t *testing.T) {
 	for _, key := range app.Keys {
 		keys[key.Path] = key.Outcome
 	}
-	if app.Action != "update" || app.Reason != "own-value" || keys["color"] != "in-the-way" || keys["size"] != "wrote" {
+	if app.Action != "update" || app.Reason != "own-value" || keys["color"] != "own-value" || keys["size"] != "wrote" {
 		t.Errorf("the item of ~/.app.json: %+v", app)
 	}
 	if strings.Contains(out, "local-only-value") {
@@ -512,7 +512,7 @@ func TestApplyDryRunJSONNamesAKeptLocalKey(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "diff", "~/.app.json", "--json")), &diff); err != nil {
 		t.Fatal(err)
 	}
-	if files := diff.Result.Files; len(files) != 1 || !slices.ContainsFunc(files[0].Leaves, func(l leaf) bool { return l.Path == "color" && l.ThenCode == "in-the-way" }) {
+	if files := diff.Result.Files; len(files) != 1 || !slices.ContainsFunc(files[0].Leaves, func(l leaf) bool { return l.Path == "color" && l.ThenCode == "own-value" }) {
 		t.Errorf("diff --json: %+v", diff.Result.Files)
 	}
 }
@@ -550,7 +550,7 @@ func TestApplyDryRunJSONIsIncompleteWithoutVarlock(t *testing.T) {
 	if npmrc := decided.file(t, "~/.npmrc"); npmrc.Action != "wait" || decided.Result.Complete || !slices.Contains(decided.Result.Incomplete, "values-unread") {
 		t.Errorf("apply --dry-run --json in a repo that was not chosen: %+v", decided.Result)
 	}
-	if refused, _ := f.decisions(3, "apply"); refused.ErrorCode != "repo-not-chosen" {
+	if refused, _ := f.decisions(3, "apply"); refused.ErrorCode != "repo-not-chosen" || refused.Result.DryRun || !slices.Equal(refused.Result.Incomplete, []string{"stopped"}) {
 		t.Errorf("apply --json in a repo that was not chosen: %+v", refused)
 	}
 }

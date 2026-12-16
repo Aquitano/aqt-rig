@@ -52,21 +52,8 @@ func LockFile(store state.Store) string {
 // Result keeps the current run's decisions out of the saved sync history.
 type Result struct {
 	state.SyncResult
-	ApplyReason ApplyReason
-	Report      *apply.Report
+	Report *apply.Report
 }
-
-// ApplyReason says why sync runs or skips apply, including in a dry run.
-type ApplyReason string
-
-const (
-	FirstRun         ApplyReason = "first-run"
-	CheckoutChanged  ApplyReason = "checkout-changed"
-	PreviousFailure  ApplyReason = "previous-failure"
-	PreviousHeldBack ApplyReason = "previous-held-back"
-	WaitingForValues ApplyReason = "waiting-for-values"
-	Unchanged        ApplyReason = "unchanged"
-)
 
 // Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the
 // lock, or a failure to read or save the state; everything else that goes wrong is in the
@@ -639,17 +626,16 @@ func (r *run) apply() error {
 	var why string
 	switch {
 	case last == nil:
-		r.result.ApplyReason, why = FirstRun, "it never ran here"
+		why = "it never ran here"
 	case last.Head != r.target || len(r.planned) > 0:
-		r.result.ApplyReason, why = CheckoutChanged, "the checkout moved"
+		why = "the checkout moved"
 	case last.Error != "" || len(last.Failed) > 0:
-		r.result.ApplyReason, why = PreviousFailure, "it failed last time"
+		why = "it failed last time"
 	case len(last.HeldBack) > 0:
-		r.result.ApplyReason, why = PreviousHeldBack, "it held back last time"
+		why = "it held back last time"
 	case len(last.Waiting) > 0:
-		r.result.ApplyReason, why = WaitingForValues, "files waited for values last time"
+		why = "files waited for values last time"
 	default:
-		r.result.ApplyReason = Unchanged
 		_, err := config.LoadProfiles(r.env.Apply.Repo)
 		return err
 	}

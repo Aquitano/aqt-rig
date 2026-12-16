@@ -22,7 +22,7 @@ import (
 func (r *run) heldSkillRecords(plan skills.Plan) (decided, held []state.Link) {
 	decided, held, out := plan.Hold(r.skillRecords, r.env.Home)
 	for _, dir := range out {
-		r.item(Item{Kind: KindSkill, Target: links.Display(dir, r.env.Home), Path: dir, Action: ActionFail, Reason: ReasonOutsideHome})
+		r.item(Item{Kind: KindSkillsFolder, Target: links.Display(dir, r.env.Home), Path: dir, Action: ActionFail, Reason: ReasonOutsideHome})
 		r.print(Fail, "skills", links.Display(dir, r.env.Home)+": leads out of the home folder through a link, so aqt-rig changes nothing in it; make the link on its way lead into the home folder, or remove by hand the skill links aqt-rig made there and move back what they replaced")
 		r.fail("skills")
 	}
@@ -411,7 +411,7 @@ func (r *run) countAgent(agent skills.Agent, results map[string]links.Result) ag
 
 func (r *run) reportAgent(agent skills.Agent, results map[string]links.Result, unlinked int) {
 	if agent.Blocked {
-		r.item(Item{Kind: KindSkill, Target: links.Display(agent.Dir, r.env.Home), Path: agent.Dir, Agent: agent.Name, Action: ActionFail, Reason: ReasonFolderIsLink})
+		r.item(Item{Kind: KindSkillsFolder, Target: links.Display(agent.Dir, r.env.Home), Path: agent.Dir, Agent: agent.Name, Action: ActionFail, Reason: ReasonFolderIsLink})
 		r.print(Fail, "skills", fmt.Sprintf("%s: %s is a link to %s, not a folder; no skill linked", agent.Name, agent.Dir, agent.LinkTarget))
 		r.fail("skills")
 		return

@@ -1,6 +1,6 @@
 # Codes and states
 
-Every value below is stable and closed: act on it. A `message`, `hint` or line `text` beside it is for people and may change between releases.
+Every value below is stable: act on it. Each set is closed unless its section says it is open, and an open section says what a value it does not list means. A `message`, `hint` or line `text` beside it is for people and may change between releases.
 
 ## Exit codes
 
@@ -13,13 +13,13 @@ Every value below is stable and closed: act on it. A `message`, `hint` or line `
 
 ## `error_code`
 
-Read `error_code` when present. A release pin can set it even when the command explained the refusal in `lines` and omitted `error`. Other failures can omit the code.
+Read `error_code` when present. A release pin can set it even when the command explained the refusal in `lines` and omitted `error`. Other failures can omit the code. This set is open: a later release can add a code, and a code not listed here means the same as no code.
 
 | Code | Means | What you do |
 |---|---|---|
 | `usage` | Wrong usage, exit code 2. | Read `aqt-rig <command> --help` and pass the flags it needs. |
 | `lock-held` | Another aqt-rig run holds the lock. | Run the command again when that run ends. |
-| `unknown-profile` | The repo does not declare the profile this machine uses. | Tell the owner. Only `aqt-rig init --profile <name>` gives the machine another profile. |
+| `profile-unknown` | The repo does not declare the profile this machine uses. | Tell the owner. Only `aqt-rig init --profile <name>` gives the machine another profile. |
 | `unknown-file` | `--overwrite` or `diff` named a path that is no generated file. | Name the file by its target, as `~/.gitconfig`, or by its absolute path. |
 | `rig-version` | The checkout requires a different Rig release. | Follow the pin in `rig.yaml`. |
 | `config-invalid` | The configuration could not be loaded. | Run `aqt-rig validate`. |
@@ -74,19 +74,6 @@ Findings come worst first. Start with the first one.
 | `push-failed` | The commits stay local. | Nothing, unless `sync.reason.message` names a rejected credential. Then tell the owner. |
 | `error` | Sync stopped on something it did not expect, or did not finish. | Act on `sync.reason.code` below. |
 | `never` | Sync has not run on this machine. | Run `aqt-rig sync`. When `timer.state` is `off`, tell the owner that `aqt-rig timer on` schedules it. |
-
-## `sync` `apply_reason`
-
-This field appears when sync reaches the apply decision. A dry run reports the same reason and skips execution.
-
-| Code | Why sync runs or skips apply |
-|---|---|
-| `first-run` | This machine has no saved apply. |
-| `checkout-changed` | The checkout moved or sync plans to commit changes. |
-| `previous-failure` | The last apply failed or stopped. |
-| `previous-held-back` | The last apply held back local changes. |
-| `waiting-for-values` | Files waited for machine values on the last apply. |
-| `unchanged` | Sync skips apply because the checkout is unchanged and no retry is due. |
 
 ## `sync.reason.code`
 
@@ -192,6 +179,7 @@ This field appears when sync reaches the apply decision. A dry run reports the s
 | `file` | A generated file. `target` is as `rig.ts` writes it, `path` absolute. |
 | `link` | A link from the home folder into the repo. |
 | `skill` | A skill link, with the `agent` whose folder holds it. |
+| `skills-folder` | An agent's skills folder as a whole, which failed before any of its skill links. |
 | `step` | An install step, by its name in `target`. |
 | `clean` | A `clean` call whose condition kept it from running, with its `folders`. |
 
@@ -214,7 +202,7 @@ This field appears when sync reaches the apply decision. A dry run reports the s
 
 ## `apply` `items[].reason`
 
-A key's `why` holds `line-gone`, `when-false` or `other-profile`.
+A key given back has its own `reason`: `line-gone`, `condition-false` or `other-profile`. This set is open: a later release can add a reason. A reason not listed here adds nothing, so act on the item's `action` or the key's `outcome`, which stay closed.
 
 | Reason | Means | What you do |
 |---|---|---|
@@ -225,7 +213,7 @@ A key's `why` holds `line-gone`, `when-false` or `other-profile`.
 | `in-the-way` | Something else is at the path. | Leave it, and tell the owner (see `files.md`). |
 | `overwrite` | `--overwrite` named the file. | Nothing. |
 | `waits-for-values` | A value the target needs is missing or invalid; `missing` names it. | Follow `values.md`. |
-| `condition-false` | An `m.when` does not hold here. | Nothing. |
+| `condition-false` | An `m.when` does not hold here, or no longer holds for a key apply gives back. | Nothing. |
 | `exposes-value` | A sensitive value would reach a step's env or a condition. | Fix the call in the TypeScript (see `values.md`). |
 | `check-failed` | The step's check fails. | Nothing. |
 | `check-not-run` | The repo was not chosen, so the step's check did not run. | Pass `--repo <path>` when the owner means that repo. |
@@ -236,7 +224,6 @@ A key's `why` holds `line-gone`, `when-false` or `other-profile`.
 | `raced` | The file changed while apply ran. | Nothing. The next run decides it again. |
 | `not-applied` | The file or its records could not be written. | Run `aqt-rig apply` again. |
 | `line-gone` | The line that set it is gone from `rig.ts`. | Nothing. |
-| `when-false` | Its `m.when` no longer holds. | Nothing. |
 | `other-profile` | The machine took another profile, which does not declare it. | Nothing. |
 | `not-declared` | The profile no longer asks for the link. | Nothing. |
 | `dead-link` | A dead link into the repo in a folder `clean` lists. | Nothing. |
@@ -248,7 +235,7 @@ A key's `why` holds `line-gone`, `when-false` or `other-profile`.
 
 ## `apply` `items[].keys[].outcome`
 
-`diff --json` names the same outcome as `then_code` of each leaf.
+`diff --json` names the same outcome as `then_code` of each leaf. This set is open: a later release can add an outcome, and an outcome not listed here means the same as `failed`.
 
 | Outcome | Means |
 |---|---|
@@ -257,7 +244,7 @@ A key's `why` holds `line-gone`, `when-false` or `other-profile`.
 | `settled` | The key is as it should be. |
 | `gave-back` | Apply gives back what was there before aqt-rig wrote. |
 | `released` | The plan no longer declares it, and it stays as it is. |
-| `in-the-way` | The file holds its own value, which apply keeps. |
+| `own-value` | The file holds its own value, which apply keeps. |
 | `changed-outside` | An app changed what aqt-rig wrote, which apply keeps. |
 | `conflict` | An app and the config changed it, and apply keeps the app's. |
 | `changed-since` | An app changed it since aqt-rig wrote it, and it is the app's from now on. |
@@ -267,7 +254,7 @@ A key's `why` holds `line-gone`, `when-false` or `other-profile`.
 
 ## `apply` `incomplete[]`
 
-`result.complete` is false when `result.incomplete` names a part of the run that was not evaluated, so `items` may not say all an apply would do.
+`result.complete` is false when `result.incomplete` names a part of the run that was not evaluated, so `items` may not say all an apply would do. This set is open: a later release can add a gap, which still makes `complete` false.
 
 | Gap | Means | What you do |
 |---|---|---|
