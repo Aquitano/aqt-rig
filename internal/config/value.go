@@ -378,6 +378,7 @@ func (v Value) Leaves() []Leaf {
 					mode = Track
 				}
 			}
+			v.Mode = ""
 			leaves = append(leaves, Leaf{Path: path, Value: v, Mode: mode})
 			return
 		}
