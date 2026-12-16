@@ -490,6 +490,7 @@ function splitMarks(value: string, where: string): Encoded[] {
 function encode(value: unknown, where: string, modes: "taken" | "in-list" | "refused" = "refused"): Encoded {
   const wrapped = settingOf(value);
   if (wrapped) {
+    if (Object.keys(value as object).length > 0) fail(`${where} spreads ${wrapped.mode}() into an object, which would keep only the wrapped value; wrap the whole object instead`);
     if (modes === "refused") fail(`${where} holds ${wrapped.mode}(), which only m.json and m.toml take`);
     if (modes === "in-list") fail(`${where} holds ${wrapped.mode}() inside a list, which is one value; wrap the whole list instead`);
     return { $rig: { mode: wrapped.mode, value: encode(wrapped.value, where, modes) } };

@@ -240,6 +240,11 @@ func (r Ref) String() string {
 
 // String is the value as rig.ts wrote it, in short.
 func (v Value) String() string {
+	if v.Mode != "" {
+		inner := v
+		inner.Mode = ""
+		return string(v.Mode) + "(" + inner.String() + ")"
+	}
 	switch v.Kind {
 	case Reference:
 		return v.Ref.String()
