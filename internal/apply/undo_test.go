@@ -638,7 +638,7 @@ func TestAdoptedKeysFollowTheProfileWhenBothChange(t *testing.T) {
 	}
 }
 
-func TestTheQuestionLeavesOutAFoundKeyOnlyTheAppChanged(t *testing.T) {
+func TestAnAdoptedMachineValueIsPutBackWithoutAQuestion(t *testing.T) {
 	t.Parallel()
 	file := rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"u": rigtest.Fact("user")}}
 	first := newMachine(t)
@@ -656,22 +656,6 @@ func TestTheQuestionLeavesOutAFoundKeyOnlyTheAppChanged(t *testing.T) {
 	}
 	if m.read(".config/app/settings.json") != written {
 		t.Errorf("the app's edit was not reset: %s", m.read(".config/app/settings.json"))
-	}
-}
-
-func TestEnforceAnAdoptedMachineValue(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.write(".env.schema", "# ---\n\n# @sensitive=false\nGIT_EMAIL=\n# @sensitive=false @optional\nOTHER_EMAIL=\n")
-	m.write(".env.local", "GIT_EMAIL=a@example.test\nOTHER_EMAIL=b@example.test\n")
-	m.writeHome(".config/app/settings.json", `{"email": "a@example.test"}`)
-	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Env("GIT_EMAIL")}})
-	m.apply(apply.Options{})
-	m.writeHome(".config/app/settings.json", `{"email": "app@example.test"}`)
-	m.setFile(rigtest.File{Target: "~/.config/app/settings.json", JSON: map[string]any{"email": rigtest.Env("OTHER_EMAIL")}})
-	yes := m.applyAtTerminal("main")
-	if len(yes.asked) != 0 || !strings.Contains(m.read(".config/app/settings.json"), "b@example.test") {
-		t.Errorf("questions: %q, settings %s\n%s", yes.asked, m.read(".config/app/settings.json"), strings.Join(m.lines, "\n"))
 	}
 }
 

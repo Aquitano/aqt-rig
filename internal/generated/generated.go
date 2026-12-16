@@ -979,7 +979,8 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 	}
 	if !keyWise {
 		seen := text(live)
-		if !yesTakes(&textStore{}, held[""], seen, text(rendering.Text)) {
+		a := engine.Address[*doc.Value]{Record: held[""], Want: engine.Declare(text(rendering.Text))}
+		if a.Decide(&textStore{}, seen, engine.Consent{}).Outcome != engine.InTheWay {
 			return nil
 		}
 		return []Question{{Target: file.Target, seen: seen}}
@@ -1003,12 +1004,6 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 		questions = append(questions, Question{Target: file.Target, Path: leaf.Path, key: key, seen: seen})
 	}
 	return questions
-}
-
-// yesTakes says whether the rule keeps the value found at an address as in the way without a
-// yes, and so takes it with one.
-func yesTakes(kind engine.Kind[*doc.Value], record *engine.Record[*doc.Value], seen, want *doc.Value) bool {
-	return engine.Decide(kind, record, seen, engine.Declare(want), engine.Consent{}).Outcome == engine.InTheWay
 }
 
 // Agree is env with a yes to the questions: each covers its address while it holds what the
