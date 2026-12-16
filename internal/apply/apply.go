@@ -124,11 +124,11 @@ type Report struct {
 }
 
 // ErrUnknownFile is a file named to --overwrite or to diff that matches no generated file.
+var ErrUnknownFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
+
 // ErrKindChanged is the error of a settings-only run that found a JSON or TOML target still
 // holding a record of another kind, which only a full apply settles.
 var ErrKindChanged = errors.New("a JSON or TOML target holds a record of another kind")
-
-var ErrUnknownFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
 
 type run struct {
 	ctx    context.Context
