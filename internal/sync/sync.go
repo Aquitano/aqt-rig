@@ -517,7 +517,7 @@ func (r *run) push() error {
 	if ahead == 0 {
 		return nil
 	}
-	touched, err := r.repo.ChangedPaths(r.ctx, upstream, r.target)
+	touched, err := r.repo.OutgoingPaths(r.ctx, upstream, r.target)
 	if err != nil {
 		return err
 	}
