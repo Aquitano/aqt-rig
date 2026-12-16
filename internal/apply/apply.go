@@ -35,6 +35,10 @@ type Options struct {
 	ReplaceInTheWay bool
 	// Overwrite names generated files, by output name or target, that take the profile's version.
 	Overwrite []string
+	// SettingsOnly writes only the files written key by key, JSON and TOML, so a key an app
+	// changed is put back, and saves no apply result: sync's run when there is nothing else to
+	// apply.
+	SettingsOnly bool
 }
 
 // Level says how a printed line reads: as information, as done, as a warning or as a failure.
@@ -109,6 +113,8 @@ type Report struct {
 	InTheWay []string
 	// Saved is what the run saved as the last apply's result; nil when it saved none.
 	Saved *state.ApplyResult
+	// Settings is how a settings-only run ended, a dry run included, which it does not save.
+	Settings *state.ApplyResult
 	// Profile is the profile the run applied, once it chose one.
 	Profile string
 	// Items are what the run decided for each target, in the order it decided them.
@@ -118,6 +124,10 @@ type Report struct {
 }
 
 // ErrUnknownFile is a file named to --overwrite or to diff that matches no generated file.
+// ErrKindChanged is the error of a settings-only run that found a JSON or TOML target still
+// holding a record of another kind, which only a full apply settles.
+var ErrKindChanged = errors.New("a JSON or TOML target holds a record of another kind")
+
 var ErrUnknownFile = errors.New("no generated file is at this path; name the file by its target, as ~/.gitconfig, or by its absolute path with no .. in it")
 
 type run struct {
@@ -210,7 +220,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	if err != nil {
 		r.gap(GapStopped)
 	}
-	if opts.DryRun || errors.Is(err, ErrUnknownFile) {
+	if opts.DryRun && !opts.SettingsOnly || errors.Is(err, ErrUnknownFile) {
 		return r.report, err
 	}
 	result := &state.ApplyResult{
@@ -219,6 +229,11 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	}
 	if err != nil {
 		result.Error = err.Error()
+	}
+	if opts.SettingsOnly {
+		result.UndoWaiting = nil
+		r.report.Settings = result
+		return r.report, err
 	}
 	save := func(st *state.State) {
 		st.SaveApply(result)
@@ -280,21 +295,22 @@ func (r *run) prepare() ([]func() error, error) {
 	case err != nil:
 		return nil, err
 	case len(held) > 0:
-		why := make([]string, len(held))
-		for i, d := range held {
-			r.report.HeldBack = append(r.report.HeldBack, d.File)
-			why[i] = fmt.Sprintf("%s %s", d.File, d.How)
-			if d.IgnoredBy != nil {
-				why[i] += " and ignored by " + d.IgnoredBy.String()
-			}
-		}
-		r.print(Warn, "held", strings.Join(why, ", ")+"; skills only until each file matches HEAD")
-		r.gap(GapHeldBack)
-		return []func() error{r.skillsOnly}, nil
+		return r.holdBack(held), nil
 	case loadErr != nil:
 		return nil, loadErr
 	}
 	r.plan = plan
+	if r.opts.SettingsOnly {
+		// Only these calls, so values are read only when one of these files uses one.
+		r.plan.Calls = slices.DeleteFunc(slices.Clone(plan.Calls), func(c config.Call) bool {
+			_, keyWise := c.Format.KeyWise()
+			return c.Kind != config.FileCall || !keyWise
+		})
+		if r.kindChanged() {
+			return nil, ErrKindChanged
+		}
+		return []func() error{r.settings}, nil
+	}
 	if r.overwrite, err = overwriteNames(plan, r.opts.Overwrite, r.env.Home); err != nil {
 		return nil, err
 	}
@@ -304,6 +320,26 @@ func (r *run) prepare() ([]func() error, error) {
 		r.runner.Limits = steps.Unattended
 	}
 	return []func() error{r.callsPhase, r.skillLinks, r.ownSkills}, nil
+}
+
+// holdBack reports the inputs that hold an unattended run back and returns what it still runs:
+// the skill links, or nothing in a settings-only run.
+func (r *run) holdBack(held []git.Departed) []func() error {
+	why := make([]string, len(held))
+	for i, d := range held {
+		r.report.HeldBack = append(r.report.HeldBack, d.File)
+		why[i] = fmt.Sprintf("%s %s", d.File, d.How)
+		if d.IgnoredBy != nil {
+			why[i] += " and ignored by " + d.IgnoredBy.String()
+		}
+	}
+	r.gap(GapHeldBack)
+	if r.opts.SettingsOnly {
+		r.print(Warn, "held", strings.Join(why, ", ")+"; settings unchanged until each file matches HEAD")
+		return nil
+	}
+	r.print(Warn, "held", strings.Join(why, ", ")+"; skills only until each file matches HEAD")
+	return []func() error{r.skillsOnly}
 }
 
 func (r *run) callsPhase() error {
@@ -355,9 +391,37 @@ func (r *run) skillsOnly() error {
 	return nil
 }
 
+// settings writes the files of a settings-only run, each as the calls phase writes it.
+func (r *run) settings() error {
+	if err := r.readValues(); err != nil {
+		return err
+	}
+	files := generated.Files(r.plan)
+	for _, file := range files {
+		if err := r.interrupted(); err != nil {
+			return err
+		}
+		r.fileCall(file.Parts[0], files)
+	}
+	return nil
+}
+
 func (r *run) ownSkills() error {
 	r.remindOwnSkills()
 	return nil
+}
+
+// kindChanged says whether a target of the plan holds a recorded link, or records of a file of
+// another format.
+func (r *run) kindChanged() bool {
+	targets := r.generatedPaths()
+	if slices.ContainsFunc(r.before.Links, func(l state.Link) bool { return targets[filepath.Clean(l.Path)] }) {
+		return true
+	}
+	released, _ := generated.Released(r.generatedEnv(), generated.Files(r.plan))
+	return slices.ContainsFunc(released, func(f generated.File) bool {
+		return targets[filepath.Clean(config.ExpandHome(f.Target, r.env.Home))]
+	})
 }
 
 func (r *run) generatedPaths() map[string]bool {

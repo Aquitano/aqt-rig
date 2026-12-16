@@ -2,7 +2,7 @@
 
 ## Files written key by key
 
-Each key that `m.json` and `m.toml` set has a mode. An enforced key, the default for a scalar, is put back by the next apply when an app changes it. A tracked key, the default for a list, keeps the app's change and reports it. `track()` and `enforce()`, imported from `"aqt-rig"`, wrap a value, an `env.NAME`, a list or an object, and an object passes its mode to every key below it unless a nearer wrapper says otherwise:
+Each key that `m.json` and `m.toml` set has a mode. An enforced key, the default for a scalar, is put back by the next apply or sync when an app changes it. A tracked key, the default for a list, keeps the app's change and reports it. `track()` and `enforce()`, imported from `"aqt-rig"`, wrap a value, an `env.NAME`, a list or an object, and an object passes its mode to every key below it unless a nearer wrapper says otherwise:
 
 ```ts
 m.json("~/.config/app/settings.json", track({ model: "opus", theme: "dark", telemetry: enforce(false) }));

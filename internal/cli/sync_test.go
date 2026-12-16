@@ -339,3 +339,37 @@ func TestSignersInMachineYAMLHoldASyncThatCannotCheckSignatures(t *testing.T) {
 		t.Errorf("a sync whose signers file is missing: %+v", s.Sync)
 	}
 }
+
+func TestSettingsOnlySyncReportsParseFailure(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.writeBase(`m.json("~/prefs.json", { flag: true });`)
+	f.committed()
+	f.expect(0, "--repo", f.repo, "sync")
+	f.write(f.home, "prefs.json", "{")
+	if out := f.expect(1, "--repo", f.repo, "sync"); !strings.Contains(out, "the settings check failed: ~/prefs.json") {
+		t.Errorf("a settings file that does not parse fails the sync:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status", "--json"); !strings.Contains(out, `"code": "file-failing"`) {
+		t.Errorf("status shows the file the sync failed on:\n%s", out)
+	}
+}
+
+// A JSON target that still holds a text file's records, from an apply of a draft, is settled by a
+// full apply, which the settings check hands over to.
+func TestSettingsCheckLeavesAChangeOfKindToAFullApply(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.writeBase(`m.json("~/prefs.json", { flag: true });`)
+	f.committed()
+	f.expect(0, "--repo", f.repo, "sync")
+	f.writeBase(`m.text("~/prefs.json", "draft");`)
+	f.expect(0, "--repo", f.repo, "apply", "--overwrite", "~/prefs.json")
+	f.writeBase(`m.json("~/prefs.json", { flag: true });`)
+	if out := f.expect(0, "--repo", f.repo, "sync"); !strings.Contains(out, "runs, a JSON or TOML file's target held another kind") {
+		t.Errorf("sync does not run a full apply:\n%s", out)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.home, "prefs.json")); err != nil || !strings.Contains(string(data), `"flag": true`) {
+		t.Errorf("prefs.json = %q, %v", data, err)
+	}
+}

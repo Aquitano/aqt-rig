@@ -71,7 +71,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
-			end := syncEnd(say, result.SyncResult, opts)
+			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
 				if upgradeWhenDue(cmd.Context(), sys, m, result.SyncResult, say, opts.DryRun) {
 					events = append(events, report.Upgrade)
@@ -89,9 +89,10 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 
 // syncResult is how a sync ended and what its apply did, as status --json says them.
 type syncResult struct {
-	Sync   status.Sync  `json:"sync"`
-	DryRun bool         `json:"dry_run"`
-	Apply  *applyResult `json:"apply,omitempty"`
+	Sync     status.Sync  `json:"sync"`
+	DryRun   bool         `json:"dry_run"`
+	Apply    *applyResult `json:"apply,omitempty"`
+	Settings *applyResult `json:"settings,omitempty"`
 }
 
 // The saved sync record has the history. Only this run's report has the apply decisions.
@@ -109,12 +110,16 @@ func syncResultOf(sys *System, repo string, run sync.Result, dryRun bool) syncRe
 	if run.Report != nil {
 		result.Apply = applyResultOf(*run.Report, repo, sys.Home)
 	}
+	if s := run.Settings; s != nil && s.Settings != nil {
+		result.Settings = &applyResult{decisionsOf(*s, dryRun), status.ApplyOf(s.Settings, repo, sys.Home), s.Settings.Waiting}
+	}
 	return result
 }
 
 // syncEnd prints how the run ended and picks the exit code: 3 when sync stopped safely and
 // needs the owner, 1 when something failed, 0 otherwise, offline included.
-func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) error {
+func syncEnd(say apply.Printer, run sync.Result, opts sync.Options) error {
+	result := run.SyncResult
 	message := ""
 	if result.Reason != nil {
 		message = ": " + result.Reason.Message
@@ -133,6 +138,10 @@ func syncEnd(say apply.Printer, result state.SyncResult, opts sync.Options) erro
 	}
 	if a := result.Apply; a != nil && len(a.Failed) > 0 {
 		say(apply.Fail, "failed", "apply failed: "+joinNames(a.Failed))
+		return fail(ExitFailed, errQuiet)
+	}
+	if s := run.Settings; s != nil && len(s.Failed) > 0 {
+		say(apply.Fail, "failed", "the settings check failed: "+joinNames(s.Failed))
 		return fail(ExitFailed, errQuiet)
 	}
 	switch {

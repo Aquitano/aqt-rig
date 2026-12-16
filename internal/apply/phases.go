@@ -100,7 +100,7 @@ func (r *run) generated(file generated.File) (failed bool) {
 		}
 		r.reportWaiting(o)
 		r.item(r.fileItem(o))
-		r.print(level, "file", o.Target+": "+text)
+		r.printFile(level, o.Target, text)
 		if level == Fail {
 			r.fail(o.Target)
 			failed = true
@@ -110,6 +110,14 @@ func (r *run) generated(file generated.File) (failed bool) {
 		}
 	}
 	return failed
+}
+
+// printFile prints what became of a file, unless a settings-only run found it up to date.
+func (r *run) printFile(level Level, target, text string) {
+	if r.opts.SettingsOnly && text == upToDate {
+		return
+	}
+	r.print(level, "file", target+": "+text)
 }
 
 // reportWaiting names in the report a file that waits for values or is in the way, and one that
@@ -126,6 +134,8 @@ func (r *run) reportWaiting(o generated.Outcome) {
 		generated.Overwritten, generated.BrokenLive, generated.Unreadable, generated.BrokenRendering:
 	}
 }
+
+const upToDate = "up to date"
 
 func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Level, string) {
 	level, text := describeState(o, dryRun, machine)
@@ -179,7 +189,7 @@ func describeState(o generated.Outcome, dryRun bool, machine values.Machine) (Le
 	case generated.Created:
 		return OK, would(dryRun, "would be created", "created")
 	case generated.InStep:
-		return OK, "up to date"
+		return OK, upToDate
 	case generated.Updated:
 		return OK, would(dryRun, "would be updated", "updated")
 	case generated.GaveBack:

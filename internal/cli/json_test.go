@@ -123,6 +123,7 @@ func document(t *testing.T, out string) map[string]any {
 func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
+	f.writeBase(`m.json("~/prefs.json", { flag: true });`)
 	f.withRemote()
 	repo := []string{"--repo", f.repo, "--json"}
 	preview, _ := document(t, f.expect(0, append(repo, "sync", "--dry-run")...))["result"].(map[string]any)
@@ -147,7 +148,18 @@ func TestSyncAndApplyResultsAreWhatStatusSays(t *testing.T) {
 	if !reflect.DeepEqual(apply, status["apply"]) {
 		t.Errorf("sync --json's apply says\n%v\nstatus --json says\n%v", synced["apply"], status["apply"])
 	}
-	f.write(f.home, ".npmrc", "changed\n")
+	f.write(f.home, "prefs.json", `{"flag": false}`)
+	checked, _ := document(t, f.expect(0, append(repo, "sync")...))["result"].(map[string]any)
+	settings, _ := checked["settings"].(map[string]any)
+	items, _ := settings["items"].([]any)
+	if checked["apply"] != nil || settings["dry_run"] != false || settings["state"] != "ok" || len(items) != 1 {
+		t.Fatalf("a sync with nothing new to apply reports its settings check under settings, not apply: %v", checked)
+	}
+	key := map[string]any{"path": "flag", "segments": []any{"flag"}, "outcome": "wrote", "reason": "reset"}
+	if item, _ := items[0].(map[string]any); item["action"] != "update" || !reflect.DeepEqual(item["keys"], []any{key}) {
+		t.Errorf("sync --json's settings name the key it put back: %v", items)
+	}
+	f.write(f.home, "prefs.json", `{"flag": false}`)
 	applied, _ := document(t, f.expect(0, append(repo, "apply")...))["result"].(map[string]any)
 	for _, decided := range []string{"waiting", "dry_run", "profile", "complete", "incomplete", "items"} {
 		delete(applied, decided)
