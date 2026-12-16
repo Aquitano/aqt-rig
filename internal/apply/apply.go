@@ -431,7 +431,7 @@ func (r *run) kindChanged() bool {
 // inRealFolder is path with the links on the way to its folder resolved, so a link recorded under
 // another spelling of the home folder is found.
 func inRealFolder(path string) string {
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	dir, err := links.Resolve(filepath.Dir(path))
 	if err != nil {
 		return filepath.Clean(path)
 	}
