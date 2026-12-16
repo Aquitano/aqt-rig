@@ -111,7 +111,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 | `aqt-rig upgrade [--dry-run]` | Upgrades the mise tools and Homebrew formulae `upgrade.managers` names, or both when `rig.yaml` leaves the key out, within the versions their files allow. |
 | `aqt-rig timer on\|off` | Registers or removes the `aqt-rig-sync` job on systemd, launchd, or Task Scheduler. |
 | `aqt-rig validate` | Lists problems with their file and line, writes the editor types and checks the project with TypeScript. |
-| `aqt-rig env add <NAME> [--public]` | Declares one variable. It is sensitive unless you pass `--public`. Enter its value when `apply` asks at a terminal. |
+| `aqt-rig env add <NAME> [--public] [--from op://<vault>/<item>/<field>]` | Declares one variable. It is sensitive unless you pass `--public`. Enter its value when `apply` asks at a terminal, or pass `--from` to read it from 1Password on every machine. |
 | `aqt-rig profiles` | Lists the profiles `rig.ts` declares and the default for each OS. |
 | `aqt-rig plan <profile> [--from <profile>]` | Lists the calls and their source lines or compares two profiles. Add `--exit-code` to a comparison to exit with 3 when the calls differ. |
 | `aqt-rig pin [--min] [<version>] [--dry-run]` | Writes the aqt-rig release every machine applies the repo with into `rig.yaml`, or with `--min` the lowest one, after checking that GitHub has that release. A machine on a release the pin does not allow holds its sync and apply until it has one that it allows. |
@@ -124,7 +124,7 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 
 Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 
-aqt-rig reads every value through [Varlock](https://varlock.dev). `.env.schema` declares each value, and each machine keeps its own values in `.env.local`, which git ignores. Secrets come from wherever `.env.schema` tells Varlock to read them: one of Varlock's plugins, such as 1Password, or a command such as `sops` through `exec()`. You run `sops`, `age-keygen` or `op` yourself. For 1Password, the timer's runs need a service-account token they can read without a person. See [Values](docs/spec.md#values).
+aqt-rig reads every value through [Varlock](https://varlock.dev). `.env.schema` declares each value, and each machine keeps its own values in `.env.local`, which git ignores. Secrets come from wherever `.env.schema` tells Varlock to read them: one of Varlock's plugins, such as 1Password, or a command such as `sops` through `exec()`. You run `sops` and `age-keygen` yourself. For 1Password, `aqt-rig env add MODELS_KEY --from op://Machines/Models/key` sets up the plugin and the value. A laptop unlocks it with the 1Password app and its `op` command. The timer's runs have nobody to unlock the app, so they need a service account token in `.env.local`, as `OP_TOKEN`. See [Values](docs/spec.md#values).
 
 ## Setup with a coding agent
 

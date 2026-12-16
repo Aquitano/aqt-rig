@@ -22,7 +22,7 @@ A repo made by `aqt-rig new` sets up the coding agents in `modules/agents.ts` wi
 - Removing `gateway`, or `gateway: false` on one agent, writes no gateway keys from then on and leaves those an earlier run wrote, the key included. Ask the owner whether to delete them from the agent's file.
 - Without `key`, each agent keeps its own login and only the address changes; Codex then gets `requires_openai_auth = true`.
 
-To share a gateway with every machine, declare its addresses in `.env.schema` as values marked `@sensitive=false`, with the address as the value, such as `LLM_GATEWAY_URL=https://llm.example.com`, and commit the schema. Declare the key there too, and ask the owner to make `.env.schema` read it from where their shared secrets live, such as a Varlock plugin. A machine whose Varlock can read it gets the key at its next sync or apply.
+To share a gateway with every machine, declare its addresses in `.env.schema` as values marked `@sensitive=false`, with the address as the value, such as `LLM_GATEWAY_URL=https://llm.example.com`, and commit the schema. Declare the key there too, and have `.env.schema` read it from where the owner's shared secrets live, such as 1Password (see `values.md`). A machine whose Varlock can read it gets the key at its next sync or apply.
 
 ## Library modules
 

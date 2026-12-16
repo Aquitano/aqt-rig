@@ -40,6 +40,15 @@ func (v Value) Missing() bool { return v.Problem == required }
 // Invalid says whether Varlock has an error for the value other than that it is missing.
 func (v Value) Invalid() bool { return v.Problem != "" && !v.Missing() }
 
+// OnePasswordProblem stands in for what Varlock's 1Password plugin said, which may name the item.
+const OnePasswordProblem = "could not be read from 1Password; unlock its app, which needs the op command and its CLI integration turned on, or set OP_TOKEN in " + Local + ", and check the op:// reference in " + Schema
+
+// FromOnePassword says whether op() of the 1Password plugin gave no value, as while its app is locked.
+// A failure of the op command itself comes without the function's name.
+func (v Value) FromOnePassword() bool {
+	return strings.HasPrefix(v.Problem, "op(): ") || strings.HasPrefix(v.Problem, "error resolving value: Error: 1Password CLI error")
+}
+
 // Values are what Varlock made of .env.schema and .env.local on this machine.
 type Values struct {
 	// Items are the declared names, and the names .env.local adds.

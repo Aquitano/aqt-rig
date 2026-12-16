@@ -224,6 +224,8 @@ func problem(name string, item secrets.Value) string {
 	switch {
 	case item.Missing():
 		return name + " is required and has no value"
+	case item.FromOnePassword():
+		return name + " " + secrets.OnePasswordProblem
 	case item.Sensitive:
 		return name + " " + secrets.SensitiveProblem
 	}
@@ -263,6 +265,7 @@ func (m Machine) Hint(missing []string) string {
 	if m.loaded.Unread != nil && !m.loaded.NoSchema {
 		return "see the values warning"
 	}
+	locked := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].FromOnePassword() })
 	invalid := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].Invalid() })
 	inLocal := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.local, name) })
 	var undeclared []string
@@ -278,6 +281,8 @@ func (m Machine) Hint(missing []string) string {
 			hint += ". Then run aqt-rig apply in a terminal"
 		}
 		return hint
+	case locked:
+		return "see the values warning"
 	case invalid:
 		return "see the values warning, then fix them where aqt-rig validate names the file and line that set them"
 	case inLocal:
