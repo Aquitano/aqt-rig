@@ -14,9 +14,9 @@ const shipped: { readonly [name: string]: Adapter | undefined } = { claude, code
 export interface AgentOptions<Settings = Keys | Setting<Keys>> extends Partial<Omit<Adapter, "mcp" | "gateway">> {
   /** Agents sharing a folder must agree on only and exclude. false skips this agent's request for links. */
   readonly skills?: false | Pick<SkillsOptions, "only" | "exclude">;
-  /** How it declares an MCP server, or false for no MCP servers. */
+  /** How it declares an MCP server, or false to write none; servers an earlier run wrote stay. */
   readonly mcp?: Adapter["mcp"] | false;
-  /** How it uses the gateway, or false to keep it off the gateway. */
+  /** How it uses the gateway, or false to write no gateway keys; keys an earlier run wrote stay. */
   readonly gateway?: Adapter["gateway"] | false;
   /** Keys of its own settings, set in the adapter's settingsFile. track() or enforce() may wrap any of them, or all of them. */
   readonly settings?: Settings;
