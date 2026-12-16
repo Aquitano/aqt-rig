@@ -502,7 +502,7 @@ func (r *run) blockedBy(overlap []string) error {
 }
 
 // push is step 4: push only when everything the remote lacks is own skills and marked files,
-// judged by the tree difference, by the folders of skills and the marks of what rig.ts built at
+// judged by every outgoing commit and the tree difference, by the folders of skills and the marks of what rig.ts built at
 // the start, and by the manifest as the checkout has it after the update.
 func (r *run) push() error {
 	upstream, err := r.repo.Resolve(r.ctx, r.upstream.Tracking)
@@ -517,7 +517,7 @@ func (r *run) push() error {
 	if ahead == 0 {
 		return nil
 	}
-	touched, err := r.repo.ChangedPaths(r.ctx, upstream, r.target)
+	touched, err := r.repo.OutgoingPaths(r.ctx, upstream, r.target)
 	if err != nil {
 		return err
 	}

@@ -1074,3 +1074,31 @@ func Test_s64_step_renamed(t *testing.T) {
 		t.Errorf("apply run by hand undoes nothing for it:\n%s", strings.Join(mac.lines, "\n"))
 	}
 }
+
+func TestRevertedConfigStillHoldsOutgoingHistory(t *testing.T) {
+	pc := setup(t).pc
+	original := pc.read("zshrc")
+	pc.write("zshrc", "private draft")
+	pc.commitAll("edit shell")
+	pc.write("zshrc", original)
+	pc.commitAll("restore shell")
+	pc.write(ownA, "publish this skill")
+	if result := pc.sync(); result.Held != 3 || result.Pushed != 0 {
+		t.Fatalf("sync leaked history: %s", reason(result))
+	}
+}
+
+func TestMergeDiscardingUpstreamConfigIsHeld(t *testing.T) {
+	w := setup(t)
+	w.pc.write("zshrc", "remote config\n")
+	w.pc.commitAll("change shell config")
+	w.pc.git("push", "-q", "origin", "main")
+	mac := w.mac
+	mac.write(ownB, "edit skill\n")
+	mac.commitAll("change skill")
+	mac.git("fetch", "-q")
+	mac.git("merge", "-s", "ours", "--no-edit", "@{u}")
+	if result := mac.sync(); result.Pushed != 0 || !slices.Contains(result.HeldBy, "zshrc") {
+		t.Fatalf("merge reverted remote config: %+v", result)
+	}
+}
