@@ -87,6 +87,9 @@ type Env struct {
 	Stderr io.Writer
 	// Prompter asks questions at a terminal. It is nil when there is none.
 	Prompter values.Prompter
+	// Terminal is standard input when it is a terminal, which an interactive step's command reads.
+	// It is nil when there is none, and such a step waits.
+	Terminal io.Reader
 	Print    Printer
 	Now      func() time.Time
 	// Build runs the repo's rig.ts, so that what it gives is the plan this process reads. An
@@ -106,6 +109,8 @@ type Report struct {
 	HeldBack []string
 	// Waiting names the generated files that wait for values.
 	Waiting []string
+	// StepsWaiting names the interactive steps this run left for a run at a terminal.
+	StepsWaiting []string
 	// Kept names the generated files that keep values of their own: leaves or an edit of an app
 	// that differ from what the profile wants.
 	Kept []string
@@ -226,6 +231,7 @@ func Run(ctx context.Context, env Env, opts Options) (Report, error) {
 	result := &state.ApplyResult{
 		StartedAt: started, At: env.Now(), Unattended: opts.Unattended, Head: r.head, Repo: checkout, Changes: r.changes,
 		Failed: r.report.Failed, HeldBack: r.report.HeldBack, Waiting: r.report.Waiting, InTheWay: r.report.InTheWay, UndoWaiting: r.undoWaiting,
+		StepsWaiting: r.report.StepsWaiting,
 	}
 	if err != nil {
 		result.Error = err.Error()
@@ -318,6 +324,8 @@ func (r *run) prepare() ([]func() error, error) {
 	r.runner = steps.Runner{Home: r.env.Home, Repo: r.env.Repo, Getenv: r.env.Getenv, Environ: r.env.Environ, Stdout: r.env.Stdout, Stderr: r.env.Stderr, NotChosen: r.env.NotChosen}
 	if r.opts.Unattended {
 		r.runner.Limits = steps.Unattended
+	} else {
+		r.runner.Terminal = r.env.Terminal
 	}
 	return []func() error{r.callsPhase, r.skillLinks, r.ownSkills}, nil
 }

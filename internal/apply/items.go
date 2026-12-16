@@ -76,33 +76,34 @@ const (
 type Reason string
 
 const (
-	ReasonChangedOutside Reason = "changed-outside"
-	ReasonReset          Reason = "reset"
-	ReasonConflict       Reason = "conflict"
-	ReasonOwnValue       Reason = "own-value"
-	ReasonBlocked        Reason = "blocked"
-	ReasonInTheWay       Reason = "in-the-way"
-	ReasonOverwrite      Reason = "overwrite"
-	ReasonWaitsForValues Reason = "waits-for-values"
-	ReasonConditionFalse Reason = "condition-false"
-	ReasonExposesValue   Reason = "exposes-value"
-	ReasonCheckFailed    Reason = "check-failed"
-	ReasonCheckNotRun    Reason = "check-not-run"
-	ReasonUndoByHand     Reason = "undo-by-hand"
-	ReasonSourceMissing  Reason = "source-missing"
-	ReasonCannotRender   Reason = "cannot-render"
-	ReasonUnreadable     Reason = "unreadable"
-	ReasonRaced          Reason = "raced"
-	ReasonNotApplied     Reason = "not-applied"
-	ReasonLineGone       Reason = "line-gone"
-	ReasonOtherProfile   Reason = "other-profile"
-	ReasonNotDeclared    Reason = "not-declared"
-	ReasonDeadLink       Reason = "dead-link"
-	ReasonOutsideHome    Reason = "outside-home"
-	ReasonKindUnsettled  Reason = "kind-unsettled"
-	ReasonCommandMissing Reason = "command-missing"
-	ReasonFolderIsLink   Reason = "folder-is-link"
-	ReasonError          Reason = "error"
+	ReasonChangedOutside   Reason = "changed-outside"
+	ReasonReset            Reason = "reset"
+	ReasonConflict         Reason = "conflict"
+	ReasonOwnValue         Reason = "own-value"
+	ReasonBlocked          Reason = "blocked"
+	ReasonInTheWay         Reason = "in-the-way"
+	ReasonOverwrite        Reason = "overwrite"
+	ReasonWaitsForValues   Reason = "waits-for-values"
+	ReasonConditionFalse   Reason = "condition-false"
+	ReasonExposesValue     Reason = "exposes-value"
+	ReasonCheckFailed      Reason = "check-failed"
+	ReasonCheckNotRun      Reason = "check-not-run"
+	ReasonUndoByHand       Reason = "undo-by-hand"
+	ReasonWaitsForTerminal Reason = "waits-for-terminal"
+	ReasonSourceMissing    Reason = "source-missing"
+	ReasonCannotRender     Reason = "cannot-render"
+	ReasonUnreadable       Reason = "unreadable"
+	ReasonRaced            Reason = "raced"
+	ReasonNotApplied       Reason = "not-applied"
+	ReasonLineGone         Reason = "line-gone"
+	ReasonOtherProfile     Reason = "other-profile"
+	ReasonNotDeclared      Reason = "not-declared"
+	ReasonDeadLink         Reason = "dead-link"
+	ReasonOutsideHome      Reason = "outside-home"
+	ReasonKindUnsettled    Reason = "kind-unsettled"
+	ReasonCommandMissing   Reason = "command-missing"
+	ReasonFolderIsLink     Reason = "folder-is-link"
+	ReasonError            Reason = "error"
 )
 
 // KeyOutcome is what the rule decided for one address of a file, as diff --json's then_code also
@@ -338,6 +339,8 @@ func stepItem(result steps.Result) Item {
 		item.Action, item.Reason = ActionRun, ReasonCheckFailed
 	case steps.Unchecked:
 		item.Action, item.Reason = ActionSkip, ReasonCheckNotRun
+	case steps.WaitsForTerminal:
+		item.Action, item.Reason = ActionWait, ReasonWaitsForTerminal
 	case steps.Failed:
 		item.Action, item.Reason = ActionFail, ReasonError
 	}

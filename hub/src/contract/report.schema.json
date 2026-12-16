@@ -106,6 +106,12 @@
         "state": {
           "$ref": "#/$defs/ApplyState"
         },
+        "steps_waiting": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "unattended": {
           "type": "boolean"
         },

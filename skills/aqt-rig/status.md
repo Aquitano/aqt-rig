@@ -8,7 +8,7 @@ It never fetches and changes nothing, and exits 0 whenever it can read the state
 - `sync.state` and `sync.reason` (`code`, `message`, `files`): how the last sync ended and why it stopped.
 - `repo.unpushed`, `repo.behind` and `repo.unpushed_own_skills_only`: the checkout compared with the remote as of the last fetch. `repo.local_only` is true when the repo has no remote, which is no fault.
 - `waiting.files`: changed files sync leaves alone, each with `path` and `why`.
-- `apply.state`, `apply.failed`, `apply.in_the_way` and `apply.undo_waiting`. `apply.changes` is what the last apply changed, as `steps`, `links`, `skills` and `files`. It covers that one run, and only when it applied this checkout, so a quiet run after a busy one, or a run of another checkout, shows none.
+- `apply.state`, `apply.failed`, `apply.in_the_way`, `apply.undo_waiting` and `apply.steps_waiting`, the steps that need the owner at a terminal. `apply.changes` is what the last apply changed, as `steps`, `links`, `skills` and `files`. It covers that one run, and only when it applied this checkout, so a quiet run after a busy one, or a run of another checkout, shows none.
 - `files.differ`: the generated files that differ from what the profile wants, each with `difference`.
 - `skills.agents`: per agent folder, how many skills are linked and `not_linked`, each with `why`.
 - `timer.state`, and on Linux `timer.linger`.
@@ -56,6 +56,7 @@ Check `exit_code` and `result.complete` first. A stopped run can have an empty l
 
 - `result.items` lists each target the run decided, with `kind`, `target`, `path`, `action` and an optional `reason`. A target already as the profile wants has `action` `none`, so a dry run where every item is `none` changes nothing.
 - A file that waits for values has `action` `wait`, `reason` `waits-for-values` and the names in `missing`.
+- A step that needs a person, such as a sign-in, has `action` `wait` and `reason` `waits-for-terminal`. Ask the owner to run `aqt-rig apply` at a terminal on that machine.
 - A file can keep a local key and still have `action` `update` for another key. Check each `keys[].outcome` and use `segments` to distinguish a literal dot from nesting.
 - `result.complete` is false when a part was not evaluated, which `result.incomplete` names, such as `values-unread` in a repo that was not chosen. Then the items do not say all a real apply would do.
 - A real `apply --json` gives the same keys and adds the `apply` part of `status --json`. Read what each target did from `items` either way.

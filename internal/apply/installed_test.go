@@ -529,3 +529,38 @@ func TestAnUndoThatWaitsStaysNamedAfterARunInterruptedDuringItsUndo(t *testing.T
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// login is an interactive step that reads an answer from the terminal.
+var login = rigtest.Step{Name: "login", Check: `test -e "$HOME/answer"`, Run: `read -r x && echo "$x" > "$HOME/answer"`, Interactive: true}
+
+func TestAnInteractiveStepWaitsInARunWithoutATerminal(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.setSteps("common", login, tool)
+	m.commitAll()
+	report := m.apply(apply.Options{Unattended: true})
+	waits := slices.ContainsFunc(report.Items, func(item apply.Item) bool {
+		return item.Target == "login" && item.Action == apply.ActionWait && item.Reason == apply.ReasonWaitsForTerminal
+	})
+	if !waits || fileExists(filepath.Join(m.home, "answer")) || !m.printed("step login: waits for a terminal; run aqt-rig apply at one") {
+		t.Fatalf("items %+v\n%s", report.Items, strings.Join(m.lines, "\n"))
+	}
+	if !slices.Equal(report.Saved.StepsWaiting, []string{"login"}) || len(report.Saved.Waiting) > 0 || len(report.Failed) > 0 || !m.hasTool() {
+		t.Errorf("steps waiting %v, waiting %v, failed %v, the step after it ran %v", report.Saved.StepsWaiting, report.Saved.Waiting, report.Failed, m.hasTool())
+	}
+}
+
+func TestAnInteractiveStepReadsTheTerminalAndNoLongerWaits(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.setSteps("common", login)
+	if report := m.apply(apply.Options{}); !slices.Equal(report.Saved.StepsWaiting, []string{"login"}) {
+		t.Fatalf("steps waiting %v\n%s", report.Saved.StepsWaiting, strings.Join(m.lines, "\n"))
+	}
+	env := m.env("main")
+	env.Terminal = strings.NewReader("yes\n")
+	report, err := apply.Run(context.Background(), env, apply.Options{})
+	if err != nil || m.read("answer") != "yes\n" || len(report.Saved.StepsWaiting) > 0 || !m.printed("step login: installed") {
+		t.Errorf("err %v, answer %q, steps waiting %v\n%s", err, m.read("answer"), report.Saved.StepsWaiting, strings.Join(m.lines, "\n"))
+	}
+}

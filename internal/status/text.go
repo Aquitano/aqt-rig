@@ -234,6 +234,9 @@ func (t text) apply(a Apply) string {
 	if n := len(a.UndoWaiting); n > 0 {
 		line += fmt.Sprintf("; %s %s for aqt-rig apply run by hand", count(n, "undo"), pick(n == 1, "waits", "wait"))
 	}
+	if n := len(a.StepsWaiting); n > 0 {
+		line += fmt.Sprintf("; %s %s for aqt-rig apply run at a terminal: %s", count(n, "step"), pick(n == 1, "waits", "wait"), names.List(a.StepsWaiting))
+	}
 	return line
 }
 

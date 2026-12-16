@@ -79,6 +79,8 @@ export interface Step<O extends OS> {
   readonly undo?: Inline<ShellOf<O>>;
   /** Keep the last successful install's undo and environment until another install succeeds. Only a successful undo confirms removal. */
   readonly strictUndo?: boolean;
+  /** `run` needs a person at the terminal, such as for a browser sign-in. Without a terminal, as in sync or with --json, the step waits for aqt-rig apply run at one. */
+  readonly interactive?: boolean;
 }
 
 type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
@@ -631,15 +633,16 @@ function machine(recorder: Recorder): Machine {
     ini: file("ini"),
     gitconfig: file("gitconfig"),
     text: file("text"),
-    step(name: unknown, step: { env?: unknown; check?: unknown; run?: unknown; undo?: unknown; strictUndo?: unknown }) {
+    step(name: unknown, step: { env?: unknown; check?: unknown; run?: unknown; undo?: unknown; strictUndo?: unknown; interactive?: unknown }) {
       const where = `m.step(${JSON.stringify(name)})`;
       for (const key of typeof step === "object" && step !== null ? Object.keys(step) : []) {
-        if (!["env", "check", "run", "undo", "strictUndo"].includes(key)) fail(`${where} takes env, check, run, undo and strictUndo, not ${key}`);
+        if (!["env", "check", "run", "undo", "strictUndo", "interactive"].includes(key)) fail(`${where} takes env, check, run, undo, strictUndo and interactive, not ${key}`);
       }
       const run = checkOf(step?.run, `${where}: run`, os);
       if (predicates.some((kind) => kind in run)) fail(`${where}: run takes a command, not a check`);
       const undo = step.undo === undefined ? undefined : checkOf(step.undo, `${where}: undo`, os);
       if (step.strictUndo !== undefined && (typeof step.strictUndo !== "boolean" || !undo)) fail(`${where}: strictUndo needs a boolean and an undo command`);
+      if (step.interactive !== undefined && typeof step.interactive !== "boolean") fail(`${where}: interactive takes a boolean`);
       if (undo && !("shell" in undo) && !("pwsh" in undo)) fail(`${where}: undo takes shell\`...\` or pwsh\`...\`, whose text aqt-rig keeps on the machine, not ${Object.keys(undo)[0]}()`);
       const key = text(name, "m.step()");
       record(recorder, `step:${key}`, {
@@ -650,6 +653,7 @@ function machine(recorder: Recorder): Machine {
         run,
         ...(undo && { undo }),
         ...(step.strictUndo && { strictUndo: true }),
+        ...(step.interactive && { interactive: true }),
       });
     },
     when(condition: unknown, body: unknown) {

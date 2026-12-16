@@ -189,12 +189,14 @@ type Call struct {
 
 	// Name, Env, Check, Run and Undo belong to a step. Env names the public values of the machine
 	// its check and commands get in their environment. Undo is a shell or pwsh command, or nil.
-	Name       string
-	Env        map[string]Value
-	Check      Action
-	Run        Action
-	Undo       *Action
-	StrictUndo bool `json:",omitempty"`
+	// Interactive is a step whose Run needs a person at the terminal.
+	Name        string
+	Env         map[string]Value
+	Check       Action
+	Run         Action
+	Undo        *Action
+	StrictUndo  bool `json:",omitempty"`
+	Interactive bool `json:",omitempty"`
 
 	Folders []string
 }
@@ -242,23 +244,24 @@ func (c Call) OutsideContent() []Ref {
 }
 
 type rawCall struct {
-	ID         string                     `json:"id"`
-	Kind       CallKind                   `json:"kind"`
-	At         Site                       `json:"at"`
-	Via        []Site                     `json:"via"`
-	When       []json.RawMessage          `json:"when"`
-	Target     string                     `json:"target"`
-	Source     string                     `json:"source"`
-	Format     FileFormat                 `json:"format"`
-	Doc        json.RawMessage            `json:"doc"`
-	Sync       bool                       `json:"sync"`
-	Name       string                     `json:"name"`
-	Env        map[string]json.RawMessage `json:"env"`
-	Check      json.RawMessage            `json:"check"`
-	Run        json.RawMessage            `json:"run"`
-	Undo       json.RawMessage            `json:"undo"`
-	StrictUndo bool                       `json:"strictUndo"`
-	Folders    []string                   `json:"folders"`
+	ID          string                     `json:"id"`
+	Kind        CallKind                   `json:"kind"`
+	At          Site                       `json:"at"`
+	Via         []Site                     `json:"via"`
+	When        []json.RawMessage          `json:"when"`
+	Target      string                     `json:"target"`
+	Source      string                     `json:"source"`
+	Format      FileFormat                 `json:"format"`
+	Doc         json.RawMessage            `json:"doc"`
+	Sync        bool                       `json:"sync"`
+	Name        string                     `json:"name"`
+	Env         map[string]json.RawMessage `json:"env"`
+	Check       json.RawMessage            `json:"check"`
+	Run         json.RawMessage            `json:"run"`
+	Undo        json.RawMessage            `json:"undo"`
+	StrictUndo  bool                       `json:"strictUndo"`
+	Interactive bool                       `json:"interactive"`
+	Folders     []string                   `json:"folders"`
 }
 
 func (raw rawCall) call() (Call, error) {
@@ -341,6 +344,7 @@ func (c *Call) parseStep(raw rawCall) error {
 	if c.Run, err = parseAction(raw.Run); err != nil {
 		return err
 	}
+	c.Interactive = raw.Interactive
 	if raw.Undo != nil {
 		c.StrictUndo = raw.StrictUndo
 		if c.Undo, err = parseUndo(raw.Undo); err != nil {

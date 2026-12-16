@@ -190,7 +190,10 @@ type Apply struct {
 	// UndoWaiting names the released steps whose undo an unattended apply left for apply run by
 	// hand.
 	UndoWaiting []string `json:"undo_waiting"`
-	Error       string   `json:"error,omitempty"`
+	// StepsWaiting names the interactive steps the last apply left for aqt-rig apply run at a
+	// terminal.
+	StepsWaiting []string `json:"steps_waiting,omitempty"`
+	Error        string   `json:"error,omitempty"`
 	// Changes is what the apply changed on the machine. A run that changed nothing, and an apply
 	// of another checkout, have none.
 	Changes state.Changes `json:"changes"`
@@ -472,7 +475,7 @@ func ApplyOf(last *state.ApplyResult, repo, home string) Apply {
 	a := Apply{
 		State: ApplyOK, StartedAt: timeOrNil(last.StartedAt), At: timeOrNil(last.At), Unattended: last.Unattended, Head: last.Head,
 		Failed: last.Failed, HeldBack: absolute(repo, last.HeldBack), HeldBackSince: timeOrNil(last.HeldBackSince), InTheWay: last.InTheWay,
-		UndoWaiting: last.UndoWaiting, Error: last.Error,
+		UndoWaiting: last.UndoWaiting, StepsWaiting: last.StepsWaiting, Error: last.Error,
 	}
 	if resolved, err := links.Real(repo); err == nil && last.Repo != "" && links.SamePath(last.Repo, resolved) {
 		a.Changes = last.Changes

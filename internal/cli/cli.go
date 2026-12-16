@@ -601,8 +601,8 @@ type unsavedResult struct {
 }
 
 // exceptions says what keeps the machine from matching the checkout after an apply that did not
-// fail: what is in the way, files that wait for values, and files that keep values of their own,
-// or "" when nothing does.
+// fail: what is in the way, files that wait for values, steps that wait for a terminal, and files
+// that keep values of their own, or "" when nothing does.
 func exceptions(sys *System, done apply.Report) string {
 	var parts []string
 	if len(done.InTheWay) > 0 {
@@ -614,6 +614,9 @@ func exceptions(sys *System, done apply.Report) string {
 	}
 	if len(done.Waiting) > 0 {
 		parts = append(parts, "what waits for values: "+joinNames(done.Waiting))
+	}
+	if len(done.StepsWaiting) > 0 {
+		parts = append(parts, "what waits for a terminal: "+joinNames(done.StepsWaiting))
 	}
 	switch len(done.Kept) {
 	case 0:

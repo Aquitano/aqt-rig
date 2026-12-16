@@ -197,7 +197,7 @@ Findings come worst first. Start with the first one.
 | `run` | A step's check fails, so its command runs. | Read the step's check and command before a run. |
 | `undo` | A step the plan no longer declares is undone. | Nothing. |
 | `skip` | Apply leaves the target out, for the `reason`. | See the reason. |
-| `wait` | The target needs values or a manual undo. | Check `reason`. |
+| `wait` | The target needs values, a terminal or a manual undo. | Check `reason`. |
 | `fail` | The target fails, for the `reason`. | Run `aqt-rig apply --dry-run` and read its `fail` lines. |
 
 ## `apply` `items[].reason`
@@ -219,6 +219,7 @@ A key given back has its own `reason`: `line-gone`, `condition-false` or `other-
 | `check-failed` | The step's check fails. | Nothing. |
 | `check-not-run` | The repo was not chosen, so the step's check did not run. | Pass `--repo <path>` when the owner means that repo. |
 | `undo-by-hand` | An unattended run leaves the undo for `aqt-rig apply` run by hand. | Tell the owner. |
+| `waits-for-terminal` | The step's command needs a person at a terminal, such as for a sign-in. | Ask the owner to run `aqt-rig apply` at a terminal on that machine. |
 | `source-missing` | The link's source is not in the repo. | Fix the call or add the file. |
 | `cannot-render` | What the profile wants cannot be written into the file. | Fix the call in the TypeScript. |
 | `unreadable` | The file or its records cannot be read, or the file does not parse. | Report the file to the owner. |

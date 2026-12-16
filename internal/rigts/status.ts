@@ -73,6 +73,7 @@ export interface Status {
     readonly held_back_since: string | null;
     readonly in_the_way: readonly string[] | null;
     readonly undo_waiting: readonly string[] | null;
+    readonly steps_waiting?: readonly string[];
     readonly error?: string;
     readonly changes: {
       readonly steps?: readonly {

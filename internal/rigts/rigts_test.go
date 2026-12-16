@@ -201,7 +201,7 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "m.skills without its source, as earlier versions took it", want: `aqt-rig: m.skills() takes the folder of the repo that holds the skills second, as in m.skills("~/.claude/skills", "common/agents/skills", { exclude }), since rig.yaml no longer names it; when the call is in a copy of agents(), add skills: { from: "common/agents/skills" } to each agents() call, then run aqt-rig module update agents at rig.ts:3:`, extra: []string{
 			"rig.ts", "import { profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.skills(\"~/.claude/skills\", { exclude: [\"old\"] } as never);\n}) } });\n",
 		}},
-		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check, run, undo and strictUndo, not after at rig.ts:3:", extra: []string{
+		{name: "a key a step does not take", want: "aqt-rig: m.step(\"s\") takes env, check, run, undo, strictUndo and interactive, not after at rig.ts:3:", extra: []string{
 			"rig.ts", "import { onPath, profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { after: [\"links\"], check: onPath(\"x\"), run: shell`true` } as never);\n}) } });\n",
 		}},
 		{name: "an undo that is a script", want: "aqt-rig: m.step(\"s\"): undo takes shell`...` or pwsh`...`, whose text aqt-rig keeps on the machine, not script() at rig.ts:3:", extra: []string{

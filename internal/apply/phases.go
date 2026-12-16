@@ -29,8 +29,15 @@ func (r *run) stepResult(result steps.Result) {
 		r.print(OK, "step", name+": installed, since "+result.Why)
 		r.stepRan(result, state.StepInstalled)
 	case steps.WouldRun:
-		r.print(Warn, "step", name+": would run, since "+result.Why)
+		line := name + ": would run, since " + result.Why
+		if result.Step.Interactive {
+			line += "; it needs a terminal"
+		}
+		r.print(Warn, "step", line)
 		r.printCommand(result.Step.Run)
+	case steps.WaitsForTerminal:
+		r.print(Warn, "step", name+": waits for a terminal; run aqt-rig apply at one")
+		r.report.StepsWaiting = append(r.report.StepsWaiting, name)
 	case steps.Unchecked:
 		r.gap(GapChecksNotRun)
 		r.print(Warn, "step", name+": unchecked, since its check runs a command of a repo aqt-rig only found in the current folder; it runs this when the check fails:")

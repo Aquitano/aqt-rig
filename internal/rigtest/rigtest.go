@@ -62,14 +62,15 @@ type Paths [][2]string
 // runs, unless Unchanged names the repo file its check is unchanged() of. Undo, when set, is the
 // step's undo. Env holds literals and Refs.
 type Step struct {
-	Name       string
-	Run        string
-	Check      string
-	Unchanged  string
-	Undo       string
-	StrictUndo bool
-	Env        map[string]any
-	When       *Cond
+	Name        string
+	Run         string
+	Check       string
+	Unchanged   string
+	Undo        string
+	StrictUndo  bool
+	Interactive bool
+	Env         map[string]any
+	When        *Cond
 }
 
 // File is m.json when JSON is set, or the call Format names with JSON as its data, else m.text
@@ -322,6 +323,16 @@ func (b *builder) skills(s Skills) []any {
 	return calls
 }
 
+func stepEnv(env map[string]any) (string, ordered) {
+	var plan ordered
+	var entries []string
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		plan = append(plan, pair{name, encode(env[name])})
+		entries = append(entries, name+": "+source(env[name]))
+	}
+	return strings.Join(entries, ", "), plan
+}
+
 func (b *builder) module(m Module) {
 	t := &text{name: file(m.Dir)}
 	b.modules[m.Dir] = t
@@ -362,26 +373,25 @@ func (b *builder) module(m Module) {
 		plan := ordered{{"id", "step:" + s.Name}, {"kind", "step"}, {"name", s.Name}}
 		env := ""
 		if len(s.Env) > 0 {
-			var envPlan ordered
-			var envSource []string
-			for _, name := range slices.Sorted(maps.Keys(s.Env)) {
-				envPlan = append(envPlan, pair{name, encode(s.Env[name])})
-				envSource = append(envSource, name+": "+source(s.Env[name]))
-			}
+			envSource, envPlan := stepEnv(s.Env)
 			plan = append(plan, pair{"env", envPlan})
-			env = "env: { " + strings.Join(envSource, ", ") + " }, "
+			env = "env: { " + envSource + " }, "
 		}
 		plan = append(plan, pair{"check", checkPlan}, pair{"run", command(s.Run)})
-		undo := ""
+		after := ""
 		if s.Undo != "" {
-			undo = fmt.Sprintf(", undo: shell`%s`", commandText(s.Undo))
+			after = fmt.Sprintf(", undo: shell`%s`", commandText(s.Undo))
 			plan = append(plan, pair{"undo", command(s.Undo)})
 			if s.StrictUndo {
-				undo += ", strictUndo: true"
+				after += ", strictUndo: true"
 				plan = append(plan, pair{"strictUndo", true})
 			}
 		}
-		args := fmt.Sprintf("%s, { %scheck: %s, run: shell`%s`%s }", js(s.Name), env, checkSource, commandText(s.Run), undo)
+		if s.Interactive {
+			after += ", interactive: true"
+			plan = append(plan, pair{"interactive", true})
+		}
+		args := fmt.Sprintf("%s, { %scheck: %s, run: shell`%s`%s }", js(s.Name), env, checkSource, commandText(s.Run), after)
 		add(s.When, "m.step", args, plan)
 	}
 	for _, s := range m.Install {

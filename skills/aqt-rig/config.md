@@ -6,7 +6,7 @@
 
 - `m.link(target, source)` links a file or folder of the repo into the home folder.
 - `m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes. `m.ini`, `m.gitconfig` and `m.text` write a whole file. See `files.md`.
-- `m.step(name, { env, check, run, undo })` runs `run` when `check` fails. See `files.md`.
+- `m.step(name, { env, check, run, undo, interactive })` runs `run` when `check` fails. See `files.md`.
 - `m.skills(dir, from, { only, exclude, requires })` links the skills in `from`, a folder of the repo, into an agent's folder, usually through `agents()` (see `agents.md`).
 - `m.clean(...folders)` removes dead links into the repo from those folders.
 - `m.when(env.NAME.is(value), () => { ... })` makes calls only when a value holds.

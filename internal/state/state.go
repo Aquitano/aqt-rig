@@ -140,6 +140,9 @@ type ApplyResult struct {
 	// UndoWaiting names the released steps whose undo an unattended run left for apply run by
 	// hand. It is not a reason for sync to apply again.
 	UndoWaiting []string `json:"undo_waiting,omitempty"`
+	// StepsWaiting names the interactive steps whose check failed in this run without a terminal.
+	// It is not a reason for sync to apply again.
+	StepsWaiting []string `json:"steps_waiting,omitempty"`
 	// Error is why the run stopped before it finished.
 	Error string `json:"error,omitempty"`
 }

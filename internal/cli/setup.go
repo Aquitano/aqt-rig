@@ -364,7 +364,7 @@ func runApply(ctx context.Context, sys *System, m machine, p printer, opts apply
 	}
 	env := m.applyEnv(sys, p.line)
 	if sys.Terminal && !opts.DryRun {
-		env.Prompter = sys.Prompter
+		env.Prompter, env.Terminal = sys.Prompter, sys.Stdin
 	}
 	return apply.Run(ctx, env, opts)
 }

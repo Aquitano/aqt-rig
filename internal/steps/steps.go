@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -37,6 +38,9 @@ const (
 	WouldRun
 	// Unchecked is a step whose check would start a program in a repo the user did not choose.
 	Unchecked
+	// WaitsForTerminal is an interactive step whose check fails in a run without a terminal, so
+	// its command did not start.
+	WaitsForTerminal
 )
 
 // Step is a step of the plan with every value of the machine filled in.
@@ -47,6 +51,8 @@ type Step struct {
 	// Unchanged is the hash an unchanged() check compares with: the one saved when the step last
 	// succeeded, or empty.
 	Unchanged string
+	// Interactive is a step whose command needs a person at the terminal.
+	Interactive bool
 }
 
 // Action is a check or a command. Arg is the path, command name or URL, or the text of a shell
@@ -88,6 +94,11 @@ type Runner struct {
 	HTTP     *http.Client
 	// NotChosen is set for a repo the user did not choose, whose steps run no command.
 	NotChosen bool
+	// Terminal is the standard input of a run at a terminal, which an interactive step's command
+	// reads; nil when there is none, and such a step waits.
+	Terminal io.Reader
+	// attached is Terminal while an interactive step's command runs.
+	attached io.Reader
 }
 
 // Limits are how long a check and a step may run; zero is no limit.
@@ -95,6 +106,9 @@ type Limits struct {
 	Check time.Duration
 	Step  time.Duration
 }
+
+// interactiveGrace is how long an interactive command has to clean up once the run is stopped.
+const interactiveGrace = 5 * time.Second
 
 // Unattended are the limits of a run nobody watches, who could stop a step that hangs.
 var Unattended = Limits{Check: 2 * time.Minute, Step: 30 * time.Minute}
@@ -112,9 +126,15 @@ func (r Runner) Run(ctx context.Context, step Step, dryRun bool) Result {
 		return Result{Step: step, Outcome: Present}
 	case dryRun:
 		return Result{Step: step, Outcome: WouldRun, Why: why, Hash: hash}
+	case step.Interactive && r.Terminal == nil:
+		return Result{Step: step, Outcome: WaitsForTerminal, Why: why}
 	}
 	start := time.Now()
-	started, err := r.command(ctx, r.Limits.Step, step.Run, r.Stdout, r.Stderr)
+	run, limit := r, r.Limits.Step
+	if step.Interactive {
+		run.attached, limit = r.Terminal, 0
+	}
+	started, err := run.command(ctx, limit, step.Run, r.Stdout, r.Stderr)
 	if err != nil {
 		return Result{Step: step, Outcome: Failed, Why: why, Err: err, Started: started, Took: time.Since(start)}
 	}
@@ -241,7 +261,11 @@ func (r Runner) command(ctx context.Context, limit time.Duration, a Action, stdo
 		if !found {
 			return false, errors.New("PowerShell is required to run pwsh commands")
 		}
-		return r.start(ctx, limit, a.Env, stdout, stderr, shell, "-NoProfile", "-NonInteractive", "-Command", a.Arg)
+		args := []string{"-NoProfile", "-NonInteractive", "-Command", a.Arg}
+		if r.attached != nil {
+			args = []string{"-NoProfile", "-Command", a.Arg}
+		}
+		return r.start(ctx, limit, a.Env, stdout, stderr, shell, args...)
 	case config.IsLink, config.Exists, config.OnPath, config.Unchanged:
 	}
 	return false, fmt.Errorf("%s is a check, not a command", a.Kind)
@@ -354,7 +378,17 @@ func (r Runner) start(ctx context.Context, limit time.Duration, env map[string]s
 	}
 	maps.Copy(vars, map[string]string{"PATH": command.ToolPath(r.Home, r.Getenv), "DOTFILES": r.Repo, "HOME": r.Home})
 	cmd.Env = command.WithEnv(r.Environ, vars)
-	err = command.Exec(ctx, cmd)
+	if r.attached != nil {
+		// In a process group of its own, as Exec may start it, a command that reads the terminal
+		// is stopped by SIGTTIN.
+		cmd.Stdin = r.attached
+		// Ctrl-C reaches the whole group, so the shell gets time to run its EXIT trap.
+		cmd.Cancel = func() error { _ = cmd.Process.Signal(syscall.SIGTERM); return nil }
+		cmd.WaitDelay = interactiveGrace
+		err = cmd.Run()
+	} else {
+		err = command.Exec(ctx, cmd)
+	}
 	started = cmd.Process != nil
 	if err != nil && limit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return started, fmt.Errorf("stopped after %s: %w", limit, ctx.Err())

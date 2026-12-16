@@ -57,6 +57,7 @@ On Windows, `undo: pwsh\`winget uninstall --id JesseDuffield.lazygit --exact\``.
 - The undo runs once when the step is no longer declared for the machine (line removed, `m.when` no longer holds, another profile), and only where aqt-rig ran `run` itself.
 - Renaming a step undoes nothing when the renamed step keeps its `run` or its `undo`, and its `env`.
 - A committed removal reaches every machine at its next sync, but sync and the timer run no undo. It waits for `aqt-rig apply` run by hand, and `status --json` lists it in `apply.undo_waiting`.
+- `interactive: true` is for a `run` that needs a person, such as a sign-in. It runs only in `aqt-rig apply` or `init` at a terminal, and waits in every other run. Give it a check that says whether the sign-in is there.
 - Add an `undo` only for what should go from every machine that ran the step.
 - A failed undo fails the run and is tried again on the next one, unless the step's check fails too: then the thing is already gone and the undo counts as done. A step whose check is `unchanged()` or `script()` has no such fallback, so make its undo succeed when the thing is already gone.
 

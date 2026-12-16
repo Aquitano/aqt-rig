@@ -339,6 +339,9 @@ func (c Call) describeStep() string {
 			parts = append(parts, "strictUndo")
 		}
 	}
+	if c.Interactive {
+		parts = append(parts, "interactive")
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Env)) {
 		parts = append(parts, "env "+name+"="+c.Env[name].String())
 	}
