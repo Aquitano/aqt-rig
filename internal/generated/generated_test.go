@@ -60,6 +60,11 @@ func (m *machine) files() []generated.File {
 	if err != nil {
 		m.t.Fatal(err)
 	}
+	for i := range settings.Members {
+		if settings.Members[i].Value.Kind == config.Literal {
+			settings.Members[i].Value.Mode = config.Track
+		}
+	}
 	return []generated.File{
 		jsonFile("~/.claude/settings.json", settings),
 		textFile("~/.gitconfig", config.Text(m.parts["gitconfig.template"])),
@@ -828,7 +833,7 @@ func TestALinkReplacedByAnotherLinkDuringTheRunStays(t *testing.T) {
 
 // A run cut off after each of its three saves, on a real file that held another value where the
 // owner said yes: the next run converges, before stays what the file held, and removing the line
-// then gives that value back.
+// then keeps the current value.
 func TestARunCutOffOnARealFileConverges(t *testing.T) {
 	for name, point := range map[string]engine.Point{"after before is saved": engine.Claimed, "after the write": engine.Written, "after base is saved": engine.Based} {
 		t.Run(name, func(t *testing.T) {
@@ -846,34 +851,62 @@ func TestARunCutOffOnARealFileConverges(t *testing.T) {
 			if before, err := doc.UnmarshalTyped(stored.Records[i].Before); err != nil || !doc.Equal(before, &doc.Value{Kind: doc.String, Text: "sonnet"}) {
 				t.Errorf("before = %s, %v", stored.Records[i].Before, err)
 			}
+			beforeRelease := m.settings()
 			applyReleased(t, m.env())
-			if got := m.settings(); !reflect.DeepEqual(got, map[string]any{"model": "sonnet", "app": 1.0}) {
-				t.Errorf("removing the line gave back %v", got)
+			if got := m.settings(); !reflect.DeepEqual(got, beforeRelease) {
+				t.Errorf("removing the line changed settings to %v", got)
 			}
 		})
 	}
 }
 
-// A file aqt-rig created goes when its last key is given back, also after an editor put a byte
-// order mark at its start.
-func TestACreatedFileWithAByteOrderMarkGoesWithItsLastKey(t *testing.T) {
-	for _, format := range []config.FileFormat{config.JSONFile, config.TOMLFile} {
-		t.Run(string(format), func(t *testing.T) {
-			m := newMachine(t)
-			file := fileOf("~/app.conf", format, []config.Value{{Kind: config.Object, Members: []config.Member{{Key: "model", Value: config.Text("opus")}}}})
-			generated.Apply(m.env(), []generated.File{file})
-			path := filepath.Join(m.home, "app.conf")
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeLive(t, path, "\xef\xbb\xbf"+string(data))
-			o := applyReleased(t, m.env())[0]
-			if _, err := os.Stat(path); !o.Removed || !errors.Is(err, os.ErrNotExist) {
-				left, _ := os.ReadFile(path)
-				t.Errorf("removed %v, left %q", o.Removed, left)
-			}
-		})
+// A write a run made but could not record as its base is aqt-rig's own once the key is adopted, so
+// a new value of the profile replaces it without a yes.
+func TestAWriteCutOffBeforeItsBaseIsAdoptedWithoutAQuestion(t *testing.T) {
+	m := newMachine(t)
+	settings := func(model string) []generated.File {
+		return []generated.File{jsonFile("~/.claude/settings.json", config.Value{Kind: config.Object, Members: []config.Member{{Key: "model", Value: config.Text(model)}}})}
+	}
+	cutApply(t, m.env(), settings("opus"), engine.Written)
+	if o := generated.Apply(m.env(), settings("sonnet"))[0]; o.State != generated.Updated || m.settings()["model"] != "sonnet" {
+		t.Errorf("the new value was not written: %v, %v", o.State, m.settings())
+	}
+}
+
+// A run cut off after it recorded that it puts a key back leaves the key enforced, so the next
+// run puts it back although the app changed it again, without a yes.
+func TestAResetCutOffStaysEnforced(t *testing.T) {
+	m := newMachine(t)
+	files := []generated.File{jsonFile("~/.claude/settings.json", config.Value{Kind: config.Object, Members: []config.Member{{Key: "model", Value: config.Text("opus")}}})}
+	m.edit("~/.claude/settings.json", `{"model": "opus"}`)
+	generated.Apply(m.env(), files)
+	m.edit("~/.claude/settings.json", `{"model": "sonnet"}`)
+	cutApply(t, m.env(), files, engine.Claimed)
+	m.edit("~/.claude/settings.json", `{"model": "haiku"}`)
+	o := generated.Apply(m.env(), files)[0]
+	if m.settings()["model"] != "opus" || len(o.Addresses) != 1 || !o.Addresses[0].Reset {
+		t.Errorf("the key was not put back: %+v, %v", o.Addresses, m.settings())
+	}
+}
+
+// A yes that adopts a key and is cut off after its write still adopts it, so the app's next change
+// is put back.
+func TestAnAdoptionCutOffAfterItsWriteStaysEnforced(t *testing.T) {
+	m := newMachine(t)
+	settings := func(model config.Value) []generated.File {
+		return []generated.File{jsonFile("~/.claude/settings.json", config.Value{Kind: config.Object, Members: []config.Member{{Key: "model", Value: model}}})}
+	}
+	tracked := config.Text("opus")
+	tracked.Mode = config.Track
+	files := settings(config.Text("opus"))
+	m.edit("~/.claude/settings.json", `{"model": "opus"}`)
+	generated.Apply(m.env(), settings(tracked))
+	m.edit("~/.claude/settings.json", `{"model": "sonnet"}`)
+	cutApply(t, m.env().Agree(generated.ValuesInTheWay(m.env(), files)), files, engine.Written)
+	m.edit("~/.claude/settings.json", `{"model": "haiku"}`)
+	o := generated.Apply(m.env(), files)[0]
+	if m.settings()["model"] != "opus" || len(o.Addresses) != 1 || !o.Addresses[0].Reset {
+		t.Errorf("the key was not put back: %+v, %v", o.Addresses, m.settings())
 	}
 }
 

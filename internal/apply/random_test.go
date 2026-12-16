@@ -28,10 +28,11 @@ import (
 
 // TestRandomApply drives the real apply on real files with random profiles, and random edits by
 // an app and by the owner between runs. Every value anyone but the profile writes is a unique
-// token, and the checks after each run are: no token is lost, nothing the profile never named
-// changed, nothing declared went missing, a second run changes nothing, no output shows a value,
-// and removing every line gives back what was there at the first run. A failure prints the
-// shortest sequence of steps that still fails.
+// token, and the checks after each run are: no token is lost but one apply names as put back at
+// an enforced key, nothing the profile never named changed, nothing declared went missing, a
+// second run changes nothing, no output shows a value, and removing every line keeps the current
+// settings and restores whole files. A failure prints the shortest sequence of steps that still
+// fails.
 //
 //	AQT_RANDOM_SEEDS=2000 go test ./internal/apply -run TestRandomApply
 //	AQT_RANDOM_SEED=1234 go test ./internal/apply -run TestRandomApply -v
@@ -310,6 +311,17 @@ func replay(t *testing.T, ops []op) (failure string) {
 		}
 	}
 	z.garbled = nil
+	if z.start != nil {
+		current := z.snapshot(false)
+		for target := range z.everTargets {
+			if keyed(target) {
+				delete(z.start, target)
+				if live, ok := current[target]; ok {
+					z.start[target] = live
+				}
+			}
+		}
+	}
 	z.declare(nil)
 	if failure = z.apply(false); failure != "" {
 		return "removing every line: " + failure
@@ -430,6 +442,18 @@ func hasPath(doc map[string]any, key string) bool {
 	}
 	_, ok := doc[parts[len(parts)-1]]
 	return ok
+}
+
+func valueAt(doc map[string]any, key string) any {
+	parts := strings.Split(key, ".")
+	for _, part := range parts[:len(parts)-1] {
+		next, ok := doc[part].(map[string]any)
+		if !ok {
+			return nil
+		}
+		doc = next
+	}
+	return doc[parts[len(parts)-1]]
 }
 
 func deletePath(doc map[string]any, key string) {
@@ -623,6 +647,17 @@ func (z *fz) apply(yes bool) string {
 	}
 	before := z.snapshot(true)
 	present := z.presentDeclared()
+	docs := map[string]map[string]any{}
+	records := map[string]state.StoreRecords{}
+	for target := range z.everTargets {
+		data, _ := os.ReadFile(z.path(target))
+		if doc, ok := parse(z.path(target), data); ok {
+			docs[target] = doc
+		}
+		if found, ok, _ := state.Open(z.home).Records(target); ok {
+			records[target] = found
+		}
+	}
 	report, err := apply.Run(context.Background(), env, apply.Options{})
 	output := strings.Join(z.lines, "\n")
 	switch {
@@ -641,6 +676,25 @@ func (z *fz) apply(yes bool) string {
 	for _, what := range present {
 		if !slices.Contains(z.presentDeclared(), what) {
 			return fmt.Sprintf("apply removed %s, which the profile declares\n%s", what, output)
+		}
+	}
+	// An app's value at an enforced key is what apply puts back, and only where it says so. A
+	// released key keeps its value, so what aqt-rig wrote over there is not given back.
+	for _, item := range report.Items {
+		for _, key := range item.Keys {
+			if token, ok := valueAt(docs[item.Target], key.Path).(string); ok && key.Reason == apply.ReasonReset {
+				delete(z.alive, token)
+			}
+			if key.Outcome != apply.KeyReleased {
+				continue
+			}
+			for _, r := range records[item.Target].Records {
+				if strings.Join(r.Address, ".") == key.Path {
+					for _, token := range tokenRe.FindAllString(string(r.Before), -1) {
+						delete(z.alive, token)
+					}
+				}
+			}
 		}
 	}
 	var lost []string

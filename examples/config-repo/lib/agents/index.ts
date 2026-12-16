@@ -1,4 +1,4 @@
-import type { HomePath, Machine, RepoPath, SkillSource, SkillsOptions } from "aqt-rig";
+import type { HomePath, Machine, RepoPath, Setting, SkillSource, SkillsOptions } from "aqt-rig";
 import { tokenFile, type Adapter, type Gateway, type Keys, type McpServer } from "./adapter.ts";
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
@@ -11,14 +11,14 @@ export type { ClaudeKeys, CodexKeys } from "./settings.ts";
 const shipped: { readonly [name: string]: Adapter | undefined } = { claude, codex, opencode };
 
 /** One agent's options: any field of its adapter replaced, and a part it would get turned off with false. */
-export interface AgentOptions<Settings = Keys> extends Partial<Omit<Adapter, "mcp" | "gateway">> {
+export interface AgentOptions<Settings = Keys | Setting<Keys>> extends Partial<Omit<Adapter, "mcp" | "gateway">> {
   /** Agents sharing a folder must agree on only and exclude. false skips this agent's request for links. */
   readonly skills?: false | Pick<SkillsOptions, "only" | "exclude">;
-  /** How it declares an MCP server, or false for no MCP servers. */
+  /** How it declares an MCP server, or false to write none; servers an earlier run wrote stay. */
   readonly mcp?: Adapter["mcp"] | false;
-  /** How it uses the gateway, or false to keep it off the gateway. */
+  /** How it uses the gateway, or false to write no gateway keys; keys an earlier run wrote stay. */
   readonly gateway?: Adapter["gateway"] | false;
-  /** Keys of its own settings, set in the adapter's settingsFile. */
+  /** Keys of its own settings, set in the adapter's settingsFile. track() or enforce() may wrap any of them, or all of them. */
   readonly settings?: Settings;
 }
 
@@ -114,8 +114,8 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
   }
 }
 
-function write(m: Machine, { file, keys }: { readonly file: HomePath; readonly keys: Keys | ClaudeKeys }) {
+function write(m: Machine, { file, keys }: { readonly file: HomePath; readonly keys: Keys | Setting<Keys> | ClaudeKeys }) {
   // Claude's settings may hold null, which aqt-rig refuses in a TOML file with an error of its own.
-  if (file.endsWith(".toml")) m.toml(file, keys as Keys);
+  if (file.endsWith(".toml")) m.toml(file, keys as Keys | Setting<Keys>);
   else m.json(file, keys);
 }

@@ -111,6 +111,18 @@ func (m *machine) declare(settings, gitconfig string, more ...rigtest.File) {
 	m.declareAged(2*quiet, settings, gitconfig, more...)
 }
 
+// declareTracked is declare with the settings in track(), so an app's change to them is kept.
+func (m *machine) declareTracked(settings, gitconfig string) {
+	m.w.t.Helper()
+	declared := worldConfig(m.w.t, settings, gitconfig)
+	declared.Modules[0].Files[0].JSON = rigtest.Track(declared.Modules[0].Files[0].JSON)
+	files, _, err := rigtest.Files(declared)
+	if err != nil {
+		m.w.t.Fatal(err)
+	}
+	m.writeAged(module, string(files[module]), 2*quiet)
+}
+
 func (m *machine) declareAged(age time.Duration, settings, gitconfig string, more ...rigtest.File) {
 	m.w.t.Helper()
 	files, _, err := rigtest.Files(worldConfig(m.w.t, settings, gitconfig, more...))

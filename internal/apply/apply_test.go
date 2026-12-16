@@ -362,7 +362,7 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	if err != nil || len(report.Failed) > 0 {
 		t.Fatalf("%v, failed %v:\n%s", err, report.Failed, strings.Join(m.lines, "\n"))
 	}
-	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "3 paths are in the way") {
+	if len(yes.asked) != 1 || !strings.Contains(yes.asked[0], "4 paths and values are in the way") || !strings.Contains(yes.asked[0], "settings.json theme") {
 		t.Errorf("questions: %q", yes.asked)
 	}
 	if m.read(".gitconfig") != "[user]\n  name = old\n" || m.read(".tool.conf") != "tool\n" || m.read(".claude/skills/alpha/SKILL.md") != "# alpha\n" {
@@ -371,10 +371,10 @@ func TestTheCutoverFromAnOldCheckoutAndFromOut(t *testing.T) {
 	if _, isLink := links.Target(filepath.Join(m.home, ".gitconfig")); isLink || !m.printed("gitconfig: holds content aqt-rig did not write, kept; apply in a terminal asks to replace it") {
 		t.Errorf("the link into the old checkout did not become a real file with its content:\n%s", strings.Join(m.lines, "\n"))
 	}
-	if _, isLink := links.Target(settingsPath); isLink || m.read(".config/app/settings.json") != `{"model": "opus", "theme": "light"}` {
+	if _, isLink := links.Target(settingsPath); isLink || !strings.Contains(m.read(".config/app/settings.json"), `"theme": "dark"`) {
 		t.Errorf("the link into out/ did not become the app's file: %q", m.read(".config/app/settings.json"))
 	}
-	if !m.printed("~/.config/app/settings.json: changed by an app, kept: theme; replaced the link to ") {
+	if !m.printed("~/.config/app/settings.json: updated; replaced the link to ") {
 		t.Errorf("output:\n%s", strings.Join(m.lines, "\n"))
 	}
 	if st, _ := store.Load(); st.LinkPaths()[settingsPath] || !st.LinkPaths()[filepath.Join(m.home, ".tool.conf")] {
@@ -1437,7 +1437,7 @@ func TestALaterApplyRecordsWhatItRemovedMergedAndRanInVain(t *testing.T) {
 	})
 	m.apply(apply.Options{})
 	want := []string{
-		"file merged ~/.config/app/settings.json .config/app/settings.json",
+		"file updated ~/.config/app/settings.json .config/app/settings.json",
 		"link removed .extra.conf",
 		"skill unlinked ~/.claude/skills/alpha .claude/skills/alpha",
 		"step broken failed",

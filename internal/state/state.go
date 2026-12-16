@@ -526,11 +526,12 @@ type StoreRecords struct {
 // found there, each in the typed form of internal/doc, or empty for nothing, and the profile that
 // last declared it.
 type Record struct {
-	Address []string        `json:"address"`
-	Before  json.RawMessage `json:"before,omitempty"`
-	Base    json.RawMessage `json:"base,omitempty"`
-	Pending json.RawMessage `json:"pending,omitempty"`
-	Profile string          `json:"profile"`
+	Enforced bool            `json:"enforced,omitempty"`
+	Address  []string        `json:"address"`
+	Before   json.RawMessage `json:"before,omitempty"`
+	Base     json.RawMessage `json:"base,omitempty"`
+	Pending  json.RawMessage `json:"pending,omitempty"`
+	Profile  string          `json:"profile"`
 }
 
 // Records reads the records of the store at a target, and whether there are any. A file that

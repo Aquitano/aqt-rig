@@ -25,6 +25,10 @@ type Address[V any] struct {
 	Key    string
 	Want   Want[V]
 	Record *Record[V]
+	// Enforce says an adopted record takes the wanted value back after an app changes it.
+	// KeepOnRelease says a release leaves the value and drops the record, unless MakeRoom says a
+	// declared address needs its place and it still holds what aqt-rig created there.
+	Enforce, KeepOnRelease, MakeRoom bool
 	// Yes is the value the owner agreed to replace here. It covers the address only while the
 	// address holds that value.
 	Yes *V
@@ -156,7 +160,7 @@ func claims[V any](held Records[V], decided []Decided[V]) (Records[V], bool) {
 		}
 		if d.Want.declared && d.Writes {
 			record := records[d.Key]
-			record.Pending = &d.Write
+			record.Pending, record.Enforced = &d.Write, d.Enforce
 			records[d.Key] = record
 		}
 	}
@@ -175,6 +179,10 @@ func based[V any](kind Kind[V], records Records[V], decided []Decided[V]) bool {
 		record, ok := records[d.Key]
 		if !ok {
 			continue
+		}
+		if d.Want.declared && (d.Writes || d.Outcome == FoundAsDeclared || d.Outcome == Settled || !d.Enforce) && record.Enforced != d.Enforce {
+			record.Enforced = d.Enforce
+			changed = true
 		}
 		if record.Pending != nil {
 			record.Pending = nil
@@ -206,7 +214,7 @@ func decideAll[V any](store Store[V], addresses []Address[V], opts Options) []De
 				continue
 			}
 			consent := Consent{Yes: a.Yes != nil && store.Equal(*a.Yes, live), Overwrite: opts.Overwrite || opts.Gone, Gone: opts.Gone}
-			d.Decision = Decide(Kind[V](store), a.Record, live, a.Want, consent)
+			d.Decision = a.Decide(store, live, consent)
 			if d.Writes {
 				store.Stage(a.Key, d.Write)
 			}
@@ -214,6 +222,27 @@ func decideAll[V any](store Store[V], addresses []Address[V], opts Options) []De
 		}
 	}
 	return decided
+}
+
+// Decide is the one rule for this address, with its mode.
+func (a Address[V]) Decide(kind Kind[V], live V, consent Consent) Decision[V] {
+	if a.Want.Released() && a.KeepOnRelease && !a.makesRoom(kind, live) {
+		return Decision[V]{Outcome: Released, Drop: true}
+	}
+	if a.Enforce && a.Record != nil {
+		return a.enforced(kind, live, consent)
+	}
+	return Decide(kind, a.Record, live, a.Want, consent)
+}
+
+// makesRoom says a release gives back nothing in place of the value aqt-rig created, so the
+// declared address that needs its place is written in the same run.
+func (a Address[V]) makesRoom(kind Kind[V], live V) bool {
+	if !a.MakeRoom || a.Record == nil {
+		return false
+	}
+	record := settle(kind, a.Record, live)
+	return kind.Equal(live, record.Base) && kind.Equal(record.Before, kind.Nothing())
 }
 
 // write writes the store when any address has something to write.
@@ -236,4 +265,25 @@ func failed[V any](decided []Decided[V], outcome Outcome, err error) Result[V] {
 		out[i] = d
 	}
 	return Result[V]{Decided: out, Err: err}
+}
+
+// enforced decides an address whose record must be adopted before an app's change is undone: a
+// value that differs from base and the wanted value waits for a yes or --overwrite until then.
+func (a Address[V]) enforced(kind Kind[V], live V, consent Consent) Decision[V] {
+	if consent.Yes && !a.Record.Enforced {
+		return Decide(kind, nil, live, a.Want, consent)
+	}
+	changed := !kind.Equal(live, settle(kind, a.Record, live).Base)
+	if !a.Record.Enforced {
+		if changed && !kind.Equal(live, a.Want.value) && !consent.Overwrite {
+			return Decision[V]{Outcome: InTheWay}
+		}
+		return Decide(kind, a.Record, live, a.Want, consent)
+	}
+	d := Decide(kind, a.Record, live, a.Want, Consent{Overwrite: true, Gone: consent.Gone})
+	d.Reset = d.Writes && changed && !consent.Gone
+	if d.Claim != nil {
+		d.Claim.Enforced = true
+	}
+	return d
 }

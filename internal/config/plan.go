@@ -504,7 +504,7 @@ func envName(name string) error {
 }
 
 // checkLeaves reports two parts of one file that hold on every machine and set one leaf to
-// different values, or a leaf where the other sets keys. Two calls from one line, as in a loop,
+// different values or modes, or a leaf where the other sets keys. Two calls from one line, as in a loop,
 // are two parts. A part under m.when may differ from the others, and is checked against itself.
 func checkLeaves(repo string, parts []Call, list *Errors) {
 	type set struct {
@@ -533,18 +533,23 @@ func checkLeaves(repo string, parts []Call, list *Errors) {
 				if len(part.When) > 0 {
 					advice = "set it once in this call"
 				}
-				at(repo, list, part.At, "%s: sets %s to %s, which %s sets %sto %s; %s", part.What(), name, leaf.Value.String(), earlier.call.At.Short(), earlierName, earlier.leaf.Value.String(), advice)
+				set, earlierSet := leaf.Value, earlier.leaf.Value
+				if leaf.Mode != earlier.leaf.Mode {
+					set.Mode, earlierSet.Mode = leaf.Mode, earlier.leaf.Mode
+				}
+				at(repo, list, part.At, "%s: sets %s to %s, which %s sets %sto %s; %s", part.What(), name, set, earlier.call.At.Short(), earlierName, earlierSet, advice)
 			}
 			*seen = append(*seen, set{leaf, part})
 		}
 	}
 }
 
-// clashes says whether two parts that set these leaves disagree: one leaf set to two values, or
-// a leaf where the other sets keys inside it, by the format's rule for which paths name one leaf.
+// clashes says whether two parts that set these leaves disagree: one leaf set to two values or
+// with two modes, or a leaf where the other sets keys inside it, by the format's rule for which
+// paths name one leaf.
 func clashes(format doc.Format, a, b Leaf) bool {
 	if doc.SameLeaf(format, a.Path, b.Path) {
-		return a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
+		return a.Mode != b.Mode || a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
 	}
 	return doc.Overlaps(format, a.Path, b.Path)
 }

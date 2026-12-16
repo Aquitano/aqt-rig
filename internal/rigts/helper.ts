@@ -83,13 +83,25 @@ export interface Step<O extends OS> {
 
 type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
 
+declare const setting: unique symbol;
+
+/** A value of m.json or m.toml that track() or enforce() wrapped: each leaf below it follows that mode, unless a nearer one says otherwise. */
+export interface Setting<T> {
+  readonly [setting]: T;
+}
+
 type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string | number | boolean>;
 
-/** What a file aqt-rig writes may hold: literals, and values of the machine. A key whose value is undefined is left out, as JSON.stringify leaves it out. */
-export type DocValue = Scalar | null | readonly DocValue[] | { readonly [key: string]: DocValue | undefined };
+/** What a file aqt-rig writes may hold: literals, and values of the machine. A key whose value is undefined is left out, as JSON.stringify leaves it out. track() and enforce() may wrap any value but an item of a list. */
+export type DocValue = Scalar | null | readonly ListItem[] | { readonly [key: string]: DocValue | undefined } | Setting<DocValue>;
 
-/** T, with a value of the machine allowed wherever T has a string, a number or a boolean. */
-export type Doc<T> = T extends string | number | boolean
+/** What a list in a file may hold: a list is one leaf, so nothing in it takes track() or enforce(). */
+type ListItem = Scalar | null | readonly ListItem[] | { readonly [key: string]: ListItem | undefined };
+
+/** T, with a value of the machine allowed wherever T has a string, a number or a boolean, and track() or enforce() around any value but an item of a list. */
+export type Doc<T> = Wrappable<T> | Setting<Wrappable<Exclude<T, undefined>>>;
+
+type Wrappable<T> = T extends string | number | boolean
   ? Val<T> | Secret<T>
   : T extends null | undefined
     ? T
@@ -97,23 +109,32 @@ export type Doc<T> = T extends string | number | boolean
       ? DocArray<T>
       : T extends object ? { readonly [K in keyof T]: Doc<T[K]> } : never;
 
+/** T as an item of a list holds it: as Doc, without track() and enforce(). */
+type Plain<T> = T extends string | number | boolean
+  ? Val<T> | Secret<T>
+  : T extends null | undefined
+    ? T
+    : T extends readonly unknown[]
+      ? DocArray<T>
+      : T extends object ? { readonly [K in keyof T]: Plain<T[K]> } : never;
+
 type DocArray<T extends readonly unknown[], Parents = T> = {
   readonly [K in keyof T]: DocItem<T[K], Parents>;
 };
 
 type DocItem<T, Parents> = T extends readonly (infer E)[]
-  ? E[] extends T ? readonly Doc<E>[]
+  ? E[] extends T ? readonly Plain<E>[]
     : T extends Parents ? RecursiveTuple<T> : DocArray<T, Parents | T>
-  : Doc<T>;
+  : Plain<T>;
 
 // TypeScript expands mapped tuples eagerly. Defer the named indices only when a tuple recurs,
 // so ordinary rest elements keep their positions. The optional index gives array literals tuple context.
-type RecursiveTuple<T extends readonly unknown[]> = readonly Doc<T[number]>[]
-  & { readonly 0?: Doc<T[number]> }
+type RecursiveTuple<T extends readonly unknown[]> = readonly Plain<T[number]>[]
+  & { readonly 0?: Plain<T[number]> }
   & { readonly [K in keyof T]: TupleSlot<T[K]> }
-  & { readonly [K in keyof T as K extends `${number}` ? K : never]: Doc<T[K]> };
+  & { readonly [K in keyof T as K extends `${number}` ? K : never]: Plain<T[K]> };
 
-type TupleSlot<T> = T extends readonly (infer E)[] ? readonly Doc<E>[] : Doc<T>;
+type TupleSlot<T> = T extends readonly (infer E)[] ? readonly Plain<E>[] : Plain<T>;
 
 /**
  * The type of a JSON file by its path. A repo adds its own:
@@ -125,7 +146,9 @@ export interface JsonFiles {}
 export interface TomlFiles {}
 
 /** What a TOML file may hold: what JSON may, but null. A list, a list of tables included, is one value. */
-export type TomlValue = Scalar | readonly TomlValue[] | { readonly [key: string]: TomlValue | undefined };
+export type TomlValue = Scalar | readonly TomlItem[] | { readonly [key: string]: TomlValue | undefined } | Setting<TomlValue>;
+
+type TomlItem = Scalar | readonly TomlItem[] | { readonly [key: string]: TomlItem | undefined };
 
 /** An INI file in the shape of .npmrc: keys at the top, and [section]s of keys. */
 export type IniDoc = { readonly [key: string]: Scalar | undefined | { readonly [key: string]: Scalar | undefined } };
@@ -138,7 +161,7 @@ export type GitConfigDoc = {
   readonly [section: string]: { readonly [name: string]: GitVariable | undefined | { readonly [name: string]: GitVariable | undefined } } | undefined;
 };
 
-type FileDoc<P, Own, Rest> = P extends keyof Own ? Doc<Own[P]> : Rest;
+type FileDoc<P, Own, Rest> = P extends keyof Own ? Doc<Own[P]> : Rest | Setting<Rest>;
 
 /** A link whose source sync commits by itself when it changes. */
 export interface LinkOptions {
@@ -161,9 +184,9 @@ interface Common<O extends OS> {
   clean(...folders: ("~" | HomePath)[]): void;
   /** Links each skill in `from`, a folder of the repo, into `dir`, one link per skill, and leaves every other entry of `dir` alone. */
   skills<F extends SkillSource>(dir: HomePath, from: F, options?: SkillsOptions<F>): void;
-  /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets; the app keeps every other key. */
+  /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets and puts each back after an app changes it, but a list and what track() wraps; the app keeps every other key. */
   json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
-  /** Sets these keys in a TOML file, keeping its comments and layout. The app keeps every other key. */
+  /** Sets these keys in a TOML file, keeping its comments and layout, as m.json sets them in a JSON file. The app keeps every other key. */
   toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
   /** Writes a whole INI file such as ~/.npmrc from these keys. aqt-rig owns the file, as with m.text. */
   ini(target: HomePath, doc: IniDoc): void;
@@ -247,6 +270,7 @@ type EncodedObject = { [key: string]: Encoded };
 type EncodedRef = { env: string; or?: Encoded } | { fact: string } | { fmt: readonly Encoded[] };
 
 const REF = Symbol("aqt-rig.ref");
+const SETTING = Symbol("aqt-rig.setting");
 const CONDITION = Symbol("aqt-rig.condition");
 const CHECK = Symbol("aqt-rig.check");
 const PROFILE = Symbol("aqt-rig.profile");
@@ -260,6 +284,19 @@ const marked: EncodedRef[] = [];
 
 function fail(message: string): never {
   throw new Error(`aqt-rig: ${message}`);
+}
+
+type Mode = "track" | "enforce";
+
+// wrappers are the objects track() and enforce() returned, so a copy of one, made by a spread,
+// fails instead of keeping only the wrapped value.
+const wrappers = new WeakSet<object>();
+
+function settingOf(value: unknown, where: string): { mode: Mode; value: unknown } | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const setting = (value as { [SETTING]?: { mode: Mode; value: unknown } })[SETTING];
+  if (setting && !wrappers.has(value)) fail(`${where} spreads ${setting.mode}() into an object, which would keep only the wrapped value; wrap the whole object instead`);
+  return setting;
 }
 
 function refOf(value: unknown): EncodedRef | undefined {
@@ -337,6 +374,22 @@ export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknow
     }
   });
   return makeRef(where, { fmt: parts });
+}
+
+/** Keeps an app's change to each leaf of value and reports it, and writes a change of the profile only while the leaf still holds what aqt-rig wrote. Only m.json and m.toml take it, and not inside a list. */
+export function track<const T>(value: T): Setting<T> {
+  return wrap("track", value);
+}
+
+/** Writes the declared value of each leaf of value back once an app changes it. A leaf without a mode is enforced, but for a list, so it matters inside track() and around a list. Only m.json and m.toml take it, and not inside a list. */
+export function enforce<const T>(value: T): Setting<T> {
+  return wrap("enforce", value);
+}
+
+function wrap<T>(mode: Mode, value: T): Setting<T> {
+  const wrapper = Object.freeze({ [SETTING]: { mode, value } });
+  wrappers.add(wrapper);
+  return wrapper as unknown as Setting<T>;
 }
 
 function check(encoded: EncodedObject): object {
@@ -441,8 +494,15 @@ function splitMarks(value: string, where: string): Encoded[] {
 }
 
 // encode turns what rig.ts passed into what the plan holds: JSON, with {"$rig": ...} for a value
-// of the machine.
-function encode(value: unknown, where: string): Encoded {
+// of the machine and for a mode with the value it wraps. Modes says where track() and enforce()
+// may stand: in the data of m.json and m.toml, but not in a list there.
+function encode(value: unknown, where: string, modes: "taken" | "in-list" | "refused" = "refused"): Encoded {
+  const wrapped = settingOf(value, where);
+  if (wrapped) {
+    if (modes === "refused") fail(`${where} holds ${wrapped.mode}(), which only m.json and m.toml take`);
+    if (modes === "in-list") fail(`${where} holds ${wrapped.mode}() inside a list, which is one value; wrap the whole list instead`);
+    return { $rig: { mode: wrapped.mode, value: encode(wrapped.value, where, modes) } };
+  }
   const ref = refOf(value);
   if (ref) return { $rig: ref };
   switch (typeof value) {
@@ -457,7 +517,7 @@ function encode(value: unknown, where: string): Encoded {
       return value;
     case "object": {
       if (value === null) return null;
-      if (Array.isArray(value)) return value.map((item, i) => encode(item, `${where}[${i}]`));
+      if (Array.isArray(value)) return value.map((item, i) => encode(item, `${where}[${i}]`, modes === "taken" ? "in-list" : modes));
       const proto = Object.getPrototypeOf(value);
       if (proto !== Object.prototype && proto !== null) fail(`${where} holds an object that is not plain data`);
       const out: EncodedObject = Object.create(null);
@@ -465,7 +525,7 @@ function encode(value: unknown, where: string): Encoded {
         if (key === "$rig") fail(`${where} has a key named $rig, which aqt-rig keeps for itself`);
         if (key.includes(OPEN) || key.includes(CLOSE)) fail(`${where} has a key that holds a value of the machine, which only apply knows; a key is text the build knows`);
         if (item === undefined) continue;
-        out[key] = encode(item, `${where}.${key}`);
+        out[key] = encode(item, `${where}.${key}`, modes);
       }
       return out;
     }
@@ -531,7 +591,7 @@ function machine(recorder: Recorder): Machine {
   const file = (format: PlanDetails["file"]["format"]) => (target: unknown, doc: unknown) => {
     const where = `m.${format}()`;
     const path = homePath(target, where);
-    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path) });
+    record(recorder, `file:${path}`, { kind: "file", format, target: path, doc: encode(doc, path, format === "json" || format === "toml" ? "taken" : "refused") });
   };
   const m = {
     ...(os === "linux" ? { os, wsl: fact("wsl") } : { os }),

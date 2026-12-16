@@ -129,22 +129,49 @@ func (r *run) reportWaiting(o generated.Outcome) {
 
 func describeFile(o generated.Outcome, dryRun bool, machine values.Machine) (Level, string) {
 	level, text := describeState(o, dryRun, machine)
+	text = withPutBack(o, dryRun, text)
 	if given := o.Given(); len(given) > 0 && o.State != generated.GaveBack {
 		text += "; " + givenBack(given, dryRun)
 	}
 	if o.Removed || dryRun && o.Removes {
 		text += "; " + would(dryRun, "would remove the file, which aqt-rig created", "removed the file, which aqt-rig created")
 	}
-	var since []string
+	var since, released []string
 	for _, a := range o.Addresses {
+		if a.Outcome == engine.Released && len(a.Path) > 0 {
+			released = append(released, addressName(a))
+		}
 		if a.Outcome == engine.ChangedSince {
 			since = append(since, addressName(a))
 		}
+	}
+	// A release is done only once the records without it are saved.
+	if len(released) > 0 && (dryRun || o.Err == nil) {
+		text += "; " + would(dryRun, "would stop managing ", "stopped managing ") + names.List(released) + ", kept in place"
 	}
 	if len(since) > 0 {
 		text += fmt.Sprintf("; %s %s, changed since aqt-rig wrote it, which is the app's from now on", would(dryRun, "would keep", "kept"), names.List(since))
 	}
 	return level, text
+}
+
+// withPutBack names the keys apply puts back after an app changed them, in place of "updated"
+// when that is all the run writes.
+func withPutBack(o generated.Outcome, dryRun bool, text string) string {
+	var reset []string
+	for _, a := range o.Addresses {
+		if a.Reset {
+			reset = append(reset, addressName(a))
+		}
+	}
+	if len(reset) == 0 {
+		return text
+	}
+	putBack := would(dryRun, "would put back ", "put back ") + names.List(reset) + ", which changed outside aqt-rig"
+	if o.State == generated.Updated && !slices.ContainsFunc(o.Addresses, func(a generated.Address) bool { return a.Writes && !a.Reset }) {
+		return putBack
+	}
+	return text + "; " + putBack
 }
 
 func describeState(o generated.Outcome, dryRun bool, machine values.Machine) (Level, string) {
@@ -240,7 +267,7 @@ func keptLeaves(o generated.Outcome, dryRun bool) (Level, string) {
 	}
 	if len(own) > 0 {
 		level = Warn
-		parts = append(parts, "keeps the file's own "+names.List(own)+"; apply in a terminal asks to replace "+plural(len(own), "it, and keeps the old value", "them, and keeps the old values")+" to give back")
+		parts = append(parts, "keeps the file's own "+names.List(own)+"; apply in a terminal asks to replace "+plural(len(own), "it", "them"))
 	}
 	if len(conflict) > 0 {
 		level = Warn
@@ -250,7 +277,7 @@ func keptLeaves(o generated.Outcome, dryRun bool) (Level, string) {
 		level = Warn
 		parts = append(parts, "keeps what is in the way of "+names.List(blocked)+"; clear it by hand")
 	}
-	if slices.ContainsFunc(o.Addresses, func(a generated.Address) bool { return a.Writes && a.Outcome != engine.GaveBack }) {
+	if slices.ContainsFunc(o.Addresses, func(a generated.Address) bool { return a.Writes && a.Outcome != engine.GaveBack && !a.Reset }) {
 		parts = append(parts, would(dryRun, "would write the other keys", "wrote the other keys"))
 	}
 	return level, strings.Join(parts, "; ")

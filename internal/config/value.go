@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -25,8 +26,10 @@ const (
 )
 
 // Value is what a file's data, a command or a condition holds: JSON, where an object with the one
-// key $rig is a value of the machine. Objects keep the order of their keys.
+// key $rig is a value of the machine, or a value that track() or enforce() wrapped, which Mode
+// names. Objects keep the order of their keys.
 type Value struct {
+	Mode    SettingMode `json:",omitempty"`
 	Kind    ValueKind
 	Raw     jsontext.Value
 	Items   []Value
@@ -130,8 +133,7 @@ func decodeValue(dec *jsontext.Decoder) (Value, error) {
 			return Value{}, err
 		}
 		if len(v.Members) == 1 && v.Members[0].Key == "$rig" {
-			ref, err := readRef(v.Members[0].Value)
-			return Value{Kind: Reference, Ref: ref}, err
+			return decodeMarker(v.Members[0].Value)
 		}
 		return v, nil
 	case jsontext.KindInvalid, jsontext.KindNull, jsontext.KindFalse, jsontext.KindTrue, jsontext.KindString, jsontext.KindNumber,
@@ -238,6 +240,11 @@ func (r Ref) String() string {
 
 // String is the value as rig.ts wrote it, in short.
 func (v Value) String() string {
+	if v.Mode != "" {
+		inner := v
+		inner.Mode = ""
+		return string(v.Mode) + "(" + inner.String() + ")"
+	}
 	switch v.Kind {
 	case Reference:
 		return v.Ref.String()
@@ -334,11 +341,23 @@ func (v Value) Shape() *doc.Value {
 	return literal
 }
 
-// Leaf is a value a file's part sets, by the keys that lead to it. Objects merge key by key;
-// anything else is a leaf.
+// SettingMode is how a leaf of m.json or m.toml takes an app's edit: enforce writes the declared
+// value back, and track keeps the app's value and reports it.
+type SettingMode string
+
+const (
+	Enforce SettingMode = "enforce"
+	Track   SettingMode = "track"
+)
+
+// Leaf is a value a file's part sets, by the keys that lead to it, with the mode it follows.
+// Objects merge key by key; anything else is a leaf.
 type Leaf struct {
 	Path  []string
 	Value Value
+	// Mode is the mode of the nearest track() or enforce() around the leaf, or without one track
+	// for a list and enforce for anything else.
+	Mode SettingMode
 }
 
 // Key is the path of the leaf as text, its keys joined by dots, or "" for the whole content.
@@ -349,16 +368,40 @@ func (l Leaf) Key() string {
 // Leaves lists the leaves of a part's data, in order.
 func (v Value) Leaves() []Leaf {
 	var leaves []Leaf
-	var walk func(path []string, v Value)
-	walk = func(path []string, v Value) {
+	var walk func(path []string, v Value, mode SettingMode)
+	walk = func(path []string, v Value, mode SettingMode) {
+		mode = cmp.Or(v.Mode, mode)
 		if v.Kind != Object {
-			leaves = append(leaves, Leaf{Path: path, Value: v})
+			if mode == "" {
+				mode = Enforce
+				if v.Kind == List {
+					mode = Track
+				}
+			}
+			v.Mode = ""
+			leaves = append(leaves, Leaf{Path: path, Value: v, Mode: mode})
 			return
 		}
 		for _, m := range v.Members {
-			walk(append(slices.Clone(path), m.Key), m.Value)
+			walk(append(slices.Clone(path), m.Key), m.Value, mode)
 		}
 	}
-	walk(nil, v)
+	walk(nil, v, "")
 	return leaves
+}
+
+// decodeMarker reads what $rig holds: a value of the machine, or a mode and the value it wraps.
+// A wrapper inside keeps its own mode, since the nearest one wins.
+func decodeMarker(data Value) (Value, error) {
+	if len(data.Members) != 2 || data.Members[0].Key != "mode" || data.Members[1].Key != "value" {
+		ref, err := readRef(data)
+		return Value{Kind: Reference, Ref: ref}, err
+	}
+	text, _ := data.Members[0].Value.Text()
+	if mode := SettingMode(text); mode != Enforce && mode != Track {
+		return Value{}, fmt.Errorf("a $rig value with the mode %q, which is neither enforce nor track", text)
+	}
+	wrapped := data.Members[1].Value
+	wrapped.Mode = cmp.Or(wrapped.Mode, SettingMode(text))
+	return wrapped, nil
 }

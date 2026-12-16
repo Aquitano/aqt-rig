@@ -584,6 +584,23 @@ func TestTargetsThatDifferOnlyInCaseAreOneTargetOnMacAndWindows(t *testing.T) {
 	}
 }
 
+// Two parts that set one leaf to one value with two modes, the mode of a part's wrapper included,
+// disagree; a part under m.when may set its own.
+func TestTwoPartsSetALeafWithOneMode(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	files := []rigtest.File{
+		{Target: "~/.app.json", JSON: map[string]any{"a": 1, "b": 1, "c": rigtest.Track(1)}},
+		{Target: "~/.app.json", JSON: map[string]any{"a": rigtest.Track(1), "b": 1}},
+		{Target: "~/.app.json", JSON: map[string]any{"c": 1}, When: &rigtest.Cond{Env: "MODE", Is: "x"}},
+	}
+	rigtest.Write(t, root, rigtest.Config{Profiles: map[string]rigtest.Profile{"p": {OS: config.Linux, Use: []string{"base"}}}, Modules: []rigtest.Module{{Dir: "base", Files: files}}})
+	want := []string{"base/rig.ts:5: file ~/.app.json: sets a to track(1), which base/rig.ts:4 sets to enforce(1); set it once, or inside m.when"}
+	if got := problemsOf(root); !slices.Equal(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // Git compares section and variable names without case, so Core.AutoCRLF and core.autocrlf are
 // one leaf that two parts set to two values, while a variable and a subsection of one name are
 // two leaves.

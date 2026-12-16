@@ -50,6 +50,8 @@ type Leaf struct {
 	// Outcome is what apply does there. A value given back is never shown: it is a value of the
 	// records, and Why says why the plan no longer declares it.
 	Outcome engine.Outcome
+	// Reset says apply puts the declared value back over an app's change.
+	Reset   bool
 	Blocked bool
 	Why     Why
 	// Recorded says aqt-rig holds a record for the leaf.
@@ -85,7 +87,7 @@ func compare(env Env, file File, hidden []string) Comparison {
 		return c
 	case Created, InStep, Updated, GaveBack, AppEdited, KeptLeaves, Waiting, Overwritten, Raced, NotApplied:
 	}
-	if !d.hasLive && !d.rendering.None {
+	if !d.hasLive && !d.rendering.None && writes(d.decisions) {
 		c.Difference = NotGenerated
 		return c
 	}
@@ -122,7 +124,7 @@ func (d *decided) leaves(hidden []string) []Leaf {
 			continue
 		}
 		m := d.meta[x.Key]
-		l := Leaf{Path: m.path, Outcome: x.Outcome, Blocked: x.Blocked, Why: m.why, Recorded: x.Record != nil, Hidden: d.marked}
+		l := Leaf{Path: m.path, Outcome: x.Outcome, Reset: x.Reset, Blocked: x.Blocked, Why: m.why, Recorded: x.Record != nil, Hidden: d.marked}
 		if want, ok := x.Want.Declared(); ok {
 			l.Want = want
 			if d.tree != nil {

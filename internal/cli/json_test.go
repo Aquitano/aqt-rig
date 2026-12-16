@@ -517,6 +517,43 @@ func TestApplyDryRunJSONNamesAKeptLocalKey(t *testing.T) {
 	}
 }
 
+// An enforced key an app changed is a write with the reason reset, in apply and in diff alike.
+func TestApplyAndDiffJSONNameAReset(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.setFile(rigtest.File{Target: "~/.app.json", JSON: map[string]any{"color": "always", "size": 2}})
+	f.expect(0, "--repo", f.repo, "apply")
+	f.write(f.home, ".app.json", `{"color": "never", "size": 2}`+"\n")
+	decided, out := f.decisions(0, "--repo", f.repo, "apply", "--dry-run")
+	app := decided.file(t, "~/.app.json")
+	if app.Action != "update" || len(app.Keys) != 1 || app.Keys[0].Path != "color" || app.Keys[0].Outcome != "wrote" || app.Keys[0].Reason != "reset" {
+		t.Errorf("the item of ~/.app.json: %+v", app)
+	}
+	if !strings.Contains(out, "~/.app.json: would put back color, which changed outside aqt-rig") {
+		t.Errorf("the line does not name the key:\n%s", out)
+	}
+	var diff struct {
+		Result struct {
+			Files []struct {
+				Leaves []struct {
+					Path     string
+					ThenCode string `json:"then_code"`
+					Reason   string
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(f.expect(0, "--repo", f.repo, "diff", "~/.app.json", "--json")), &diff); err != nil {
+		t.Fatal(err)
+	}
+	if files := diff.Result.Files; len(files) != 1 || len(files[0].Leaves) != 1 || files[0].Leaves[0].ThenCode != "wrote" || files[0].Leaves[0].Reason != "reset" {
+		t.Errorf("diff --json: %+v", diff.Result.Files)
+	}
+	if text := f.expect(0, "--repo", f.repo, "diff", "~/.app.json"); !strings.Contains(text, "color: the profile wants \"always\", the file holds \"never\"; apply puts back the declared value") {
+		t.Errorf("diff:\n%s", text)
+	}
+}
+
 // A file that waits for a value names the value. When Varlock ran, the dry run is complete, and no
 // value it read is in the document.
 func TestApplyDryRunJSONNamesWhatAFileWaitsFor(t *testing.T) {

@@ -133,9 +133,11 @@ func (w Why) String() string {
 type Address struct {
 	Path    doc.Path
 	Outcome engine.Outcome
-	// Writes says the decision writes or gives back a value, Blocked that the shape of the file
-	// keeps the leaf out, and Why why an address no longer declared is given back.
+	// Writes says the decision writes or gives back a value, Reset that the write puts the
+	// declared value back over an app's change, Blocked that the shape of the file keeps the leaf
+	// out, and Why why an address no longer declared is given back.
 	Writes  bool
+	Reset   bool
 	Blocked bool
 	Why     Why
 }
@@ -699,7 +701,7 @@ func (d *decided) summarize(hasLive, keyWise bool) {
 		seen[x.Outcome] = true
 		if !x.Outcome.Quiet() {
 			m := d.meta[x.Key]
-			d.Addresses = append(d.Addresses, Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Blocked: x.Blocked, Why: m.why})
+			d.Addresses = append(d.Addresses, Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Reset: x.Reset, Blocked: x.Blocked, Why: m.why})
 		}
 	}
 	seen[engine.Raced] = seen[engine.Raced] || d.raced
@@ -802,7 +804,13 @@ func addressesOf(env Env, file File, format doc.Format, keyWise bool, rendering 
 			return
 		}
 		metas[key] = meta{path: path, why: why}
-		a := engine.Address[*doc.Value]{Key: key, Want: want, Record: held[key]}
+		a := engine.Address[*doc.Value]{Key: key, Want: want, Record: held[key], KeepOnRelease: keyWise}
+		if keyWise && !want.Released() {
+			a.Enforce = rendering.Modes[key] == config.Enforce
+		}
+		if keyWise && want.Released() {
+			a.MakeRoom = slices.ContainsFunc(rendering.Leaves, func(l doc.Leaf) bool { return doc.Overlaps(format, l.Path, path) })
+		}
 		if seen, ok := env.Yes[file.Target][key]; ok {
 			a.Yes = &seen
 		}
@@ -848,7 +856,7 @@ func recordOf(r state.Record) (*engine.Record[*doc.Value], error) {
 	if err != nil {
 		return nil, err
 	}
-	record := &engine.Record[*doc.Value]{Before: before, Base: base}
+	record := &engine.Record[*doc.Value]{Before: before, Base: base, Enforced: r.Enforced}
 	if len(r.Pending) > 0 {
 		pending, err := valueOf(r.Pending)
 		if err != nil {
@@ -910,7 +918,7 @@ func saver(env Env, file File, addresses []engine.Address[*doc.Value], metas map
 			if a.Want.Released() {
 				profile = profiles[doc.Key(metas[a.Key].path)]
 			}
-			out.Records = append(out.Records, state.Record{Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
+			out.Records = append(out.Records, state.Record{Enforced: record.Enforced, Address: metas[a.Key].path, Before: before, Base: base, Pending: pending, Profile: profile})
 		}
 		if err := env.Store.SaveRecords(out); err != nil || stored.Target == "" || stored.Target == file.Target {
 			return err
@@ -971,7 +979,8 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 	}
 	if !keyWise {
 		seen := text(live)
-		if !yesTakes(&textStore{}, held[""], seen, text(rendering.Text)) {
+		a := engine.Address[*doc.Value]{Record: held[""], Want: engine.Declare(text(rendering.Text))}
+		if a.Decide(&textStore{}, seen, engine.Consent{}).Outcome != engine.InTheWay {
 			return nil
 		}
 		return []Question{{Target: file.Target, seen: seen}}
@@ -984,18 +993,17 @@ func questionsOf(file File, rendering Rendering, live string, stored state.Store
 	for _, leaf := range rendering.Leaves {
 		key := doc.Key(leaf.Path)
 		seen, blocked := doc.Look(tree, leaf.Path)
-		if seen == nil || blocked || !yesTakes(&keyStore{}, held[key], seen, doc.InFormat(format, leaf.Value)) {
+		if blocked {
+			continue
+		}
+		want := doc.InFormat(format, leaf.Value)
+		a := engine.Address[*doc.Value]{Record: held[key], Want: engine.Declare(want), Enforce: rendering.Modes[key] == config.Enforce}
+		if a.Decide(&keyStore{}, seen, engine.Consent{}).Outcome != engine.InTheWay {
 			continue
 		}
 		questions = append(questions, Question{Target: file.Target, Path: leaf.Path, key: key, seen: seen})
 	}
 	return questions
-}
-
-// yesTakes says whether the rule keeps the value found at an address as in the way without a
-// yes, and so takes it with one.
-func yesTakes(kind engine.Kind[*doc.Value], record *engine.Record[*doc.Value], seen, want *doc.Value) bool {
-	return engine.Decide(kind, record, seen, engine.Declare(want), engine.Consent{}).Outcome == engine.InTheWay
 }
 
 // Agree is env with a yes to the questions: each covers its address while it holds what the
@@ -1096,6 +1104,8 @@ func approved(env Env, path string, found links.Found) bool {
 // Rendering is what a file's parts want on this machine: its parts that hold, folded in order,
 // with every value of the machine filled in.
 type Rendering struct {
+	// Modes are the modes of the leaves of a file written key by key, by their key.
+	Modes map[string]config.SettingMode
 	// Text is the content of a file written whole, and Leaves the leaves of a file written key by
 	// key, or of the object an INI or git config file is written from.
 	Text   string
@@ -1168,7 +1178,11 @@ func (out *Rendering) writeWhole(format config.FileFormat) {
 
 // addLeaves folds the leaves of a part into what a file written key by key wants.
 func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, resolved config.Value) {
+	if out.Modes == nil {
+		out.Modes = make(map[string]config.SettingMode)
+	}
 	for _, leaf := range part.Leaves() {
+		out.Modes[doc.Key(leaf.Path)] = leaf.Mode
 		if len(known.Resolve(leaf.Value).Sensitive) > 0 {
 			out.SecretLeaves = append(out.SecretLeaves, leaf.Path)
 		}

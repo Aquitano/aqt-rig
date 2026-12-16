@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -271,5 +272,36 @@ func TestWhyShowsTheOrFallbackWhenAnOptionalValueIsUnset(t *testing.T) {
 	}
 	if got := report.Declared[0].Leaves[0]; got.Key != "gpg.format" || got.Value != "openpgp" || got.Available || !got.Fallback {
 		t.Errorf("fallback leaf in --json = %+v", got)
+	}
+}
+
+// The nearest track() or enforce() decides the mode of a leaf, and a list without one is tracked.
+func TestWhyNamesTheModeOfEachLeaf(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.write(f.repo, "base/rig.ts", `import { enforce, track, type Machine } from "aqt-rig";
+export function base(m: Machine) {
+  m.json("~/.app.json", { model: "opus", allow: ["read"], ui: track({ theme: "dark", telemetry: enforce(false), recent: enforce(["a"]) }) });
+}
+`)
+	raw := f.expect(0, "--repo", f.repo, "why", "--json", "~/.app.json")
+	var report struct {
+		Declared []struct {
+			Leaves []struct {
+				Key  string `json:"key"`
+				Mode string `json:"mode"`
+			} `json:"leaves"`
+		} `json:"declared"`
+	}
+	if err := json.Unmarshal([]byte(raw), &report); err != nil || len(report.Declared) != 1 {
+		t.Fatalf("why --json: %v\n%s", err, raw)
+	}
+	modes := map[string]string{}
+	for _, leaf := range report.Declared[0].Leaves {
+		modes[leaf.Key] = leaf.Mode
+	}
+	want := map[string]string{"model": "enforce", "allow": "track", "ui.theme": "track", "ui.telemetry": "enforce", "ui.recent": "enforce"}
+	if !reflect.DeepEqual(modes, want) {
+		t.Errorf("modes = %v, want %v", modes, want)
 	}
 }

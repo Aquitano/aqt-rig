@@ -180,6 +180,18 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "a value of the machine as a key", want: "aqt-rig: ~/.k.json has a key that holds a value of the machine, which only apply knows; a key is text the build knows at rig.ts:3:", extra: []string{
 			"rig.ts", "import { env, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { [`${env.GIT_EMAIL}`]: 1 });\n}) } });\n",
 		}},
+		{name: "a mode inside a list", want: "aqt-rig: ~/.k.json.allow[0] holds track() inside a list, which is one value; wrap the whole list instead at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, track } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { allow: [track(\"read\")] } as never);\n}) } });\n",
+		}},
+		{name: "a mode spread into an object", want: "aqt-rig: ~/.k.json spreads track() into an object, which would keep only the wrapped value; wrap the whole object instead at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, track } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { ...track({ model: \"opus\" }), theme: \"dark\" } as never);\n}) } });\n",
+		}},
+		{name: "two modes spread into an object", want: "aqt-rig: ~/.k.json spreads enforce() into an object, which would keep only the wrapped value; wrap the whole object instead at rig.ts:3:", extra: []string{
+			"rig.ts", "import { enforce, profile, rig, track } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { ...track({ a: 1 }), ...enforce({ b: 2 }) } as never);\n}) } });\n",
+		}},
+		{name: "a mode outside m.json and m.toml", want: "aqt-rig: ~/.npmrc.color holds enforce(), which only m.json and m.toml take at rig.ts:3:", extra: []string{
+			"rig.ts", "import { enforce, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.ini(\"~/.npmrc\", { color: enforce(true) } as never);\n}) } });\n",
+		}},
 		{name: "a value of the machine in a command", want: "aqt-rig: shell`...` cannot hold a value of the machine, which only apply knows: name it in the step's env, as env: { NAME: env.NAME }, and read \"$NAME\" at rig.ts:3:", extra: []string{
 			"rig.ts", "import { profile, rig, shell } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.step(\"s\", { check: shell`false`, run: shell`echo ${m.user}` });\n}) } });\n",
 		}},

@@ -14,8 +14,10 @@ type Kind[V any] interface {
 // Record is what aqt-rig remembers of an address: what it held before aqt-rig first changed it,
 // and what aqt-rig last wrote there or found there already as wanted. Pending is the value a run
 // was about to write, saved before the write and cleared with the base after it, so an address
-// that holds it after a run was cut off is known as aqt-rig's own write.
+// that holds it after a run was cut off is known as aqt-rig's own write. Enforced says the address
+// was adopted: it held the wanted value, or aqt-rig wrote it, while its mode was enforce.
 type Record[V any] struct {
+	Enforced     bool
 	Before, Base V
 	Pending      *V
 }
@@ -111,7 +113,8 @@ func (o Outcome) Kept() bool {
 
 // Decision is the outcome, the value to write when Writes is set, the record to save before the
 // write when Claim is set, the base to save after it when Rebase is set, and whether the record
-// goes.
+// goes. Reset says the write puts the wanted value back over an app's change to an enforced
+// address.
 type Decision[V any] struct {
 	Outcome Outcome
 	Write   V
@@ -120,6 +123,7 @@ type Decision[V any] struct {
 	Base    V
 	Rebase  bool
 	Drop    bool
+	Reset   bool
 }
 
 // Decide is the one rule: what to do at one address, from its record (nil for none), the value it
@@ -173,7 +177,7 @@ func settle[V any](kind Kind[V], record *Record[V], live V) *Record[V] {
 	if record == nil || record.Pending == nil {
 		return record
 	}
-	settled := Record[V]{Before: record.Before, Base: record.Base}
+	settled := Record[V]{Before: record.Before, Base: record.Base, Enforced: record.Enforced}
 	if kind.Equal(live, *record.Pending) {
 		settled.Base = *record.Pending
 	}
