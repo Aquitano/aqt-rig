@@ -3,6 +3,7 @@ import test from "node:test";
 import { Schema } from "effect";
 import { report, type Host, type Job } from "../src/contract/index.ts";
 import { device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
+import { inspect } from "../src/domain/inventory.ts";
 import { work } from "../src/domain/work.ts";
 
 const now = 10 * 3_600_000;
@@ -171,4 +172,29 @@ await test("an unresolved rejection outranks an accepted, failed or stale report
       ["Status collection failed", false],
     ],
   );
+});
+
+await test("a machine that links the folder Codex and OpenCode share shows both and checks that folder", () => {
+  const host = liveHost({
+    report: Schema.decodeUnknownSync(report)({
+      schema_version: 8,
+      machine: { id: "atlas", aqt_rig_version: "0.9.0", profile: "lin", os: "linux", aqt_rig_pin: "", aqt_rig_pin_verdict: "unpinned" },
+      repo: { head: "a".repeat(40), branch: "main", unpushed: 0, behind: 0 },
+      sync: { state: "ok", last_attempt_at: null, reason: null },
+      waiting: { files: null },
+      apply: { state: "ok", head: "a".repeat(40) },
+      files: { differ: null },
+      skills: { agents: [{ name: "~/.agents/skills", dir: "/home/atlas/.agents/skills", linked: 3, not_linked: null, blocked: true }] },
+      upgrade: { state: "never", managers: null },
+      timer: { state: "on" },
+      extensions: { failed: null },
+      health: { verdict: "ok", findings: null },
+    }),
+  });
+  const { profiles, label } = inspect(device(host, now));
+  assert.deepEqual(
+    profiles.map((p) => [p.agent, p.skills]),
+    [["Codex / OpenCode", false]],
+  );
+  assert.equal(label, "Skills differ");
 });

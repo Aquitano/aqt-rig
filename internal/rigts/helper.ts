@@ -555,7 +555,10 @@ function machine(recorder: Recorder): Machine {
         fail("m.skills() cannot be inside m.when(), since which skills a folder gets is decided when rig.ts runs; agents() calls it for each agent with a skills folder, so call agents() outside m.when, or set skills: false on each agent there");
       }
       const [at = ""] = sites();
-      recorder.skills.push({ at, dir: path, from: source, ...(options !== undefined && { options: encode(options, "m.skills()") }) });
+      const declared = { dir: path, from: source, ...(options !== undefined && { options: encode(options, "m.skills()") }) };
+      // agents() repeats the call for agents that share a folder. Dropping it only after the m.when check keeps that check on every call.
+      if (recorder.skills.some(({ at: _, ...earlier }) => JSON.stringify(earlier) === JSON.stringify(declared))) return;
+      recorder.skills.push({ at, ...declared });
     },
     clean(...folders: unknown[]) {
       record(recorder, `clean:${recorder.calls.length}`, {

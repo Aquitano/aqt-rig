@@ -9,14 +9,14 @@ import {
 import { autoBadge, badgeOf, colors } from "./identity.ts";
 
 const skillFolders = {
-  "~/.agents/skills": "Codex",
-  "~/.claude/skills": "Claude",
-  "~/.config/opencode/skills": "OpenCode",
-  "~/.cursor/skills": "Cursor",
-  "~/.pi/agent/skills": "Pi",
+  "~/.agents/skills": ["Codex", "OpenCode"],
+  "~/.claude/skills": ["Claude"],
+  "~/.config/opencode/skills": ["OpenCode"],
+  "~/.cursor/skills": ["Cursor"],
+  "~/.pi/agent/skills": ["Pi"],
 } as const;
-export type Agent = (typeof skillFolders)[keyof typeof skillFolders];
-const agentByFolder = new Map<string, Agent>(Object.entries(skillFolders));
+export type Agent = (typeof skillFolders)[keyof typeof skillFolders][number];
+const agentsByFolder = new Map<string, ReadonlyArray<Agent>>(Object.entries(skillFolders));
 
 export type OS = Status["machine"]["os"] | "unknown";
 export const osName = { linux: "Linux", mac: "macOS", windows: "Windows", unknown: "Unknown" } satisfies Record<
@@ -67,7 +67,11 @@ export const status = (host: Host) => (host.report && "health" in host.report ? 
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
 /** A machine has profile, sync and apply values only from a full status. */
 export const reported = (machine: Device) => status(machine.host) !== null;
-export const agentName = (folder: string) => agentByFolder.get(folder.replaceAll("\\", "/")) ?? folder;
+/** The agents that read a skills folder, or the folder itself when no known agent does. */
+export const agentsOf = (folder: string): ReadonlyArray<string> =>
+  agentsByFolder.get(folder.replaceAll("\\", "/")) ?? [folder];
+/** How a machine card names a skills folder no inventory entry covers, such as "Codex / OpenCode". */
+export const folderLabel = (folder: string) => agentsOf(folder).join(" / ");
 
 export function io(machine: Device, now = Date.now()) {
   const readings = new Map(machine.host.readings.map((reading) => [reading.at, reading]));
@@ -83,9 +87,12 @@ export function device(host: Host, now: number) {
   const reading = info?.sample;
   const os: OS = reading?.os ?? s?.machine.os ?? "unknown";
   const badge = badgeOf(host.id, host.badge);
-  const names = new Set<string>(info?.inventory?.map((a) => a.agent));
-  for (const agent of s?.skills.agents ?? []) {
-    names.add(agentName(agent.name));
+  const inventory = new Set<string>(info?.inventory?.map((a) => a.agent));
+  const names = new Set(inventory);
+  for (const folder of s?.skills.agents ?? []) {
+    if (!agentsOf(folder.name).some((reader) => inventory.has(reader))) {
+      names.add(folderLabel(folder.name));
+    }
   }
   return {
     host,

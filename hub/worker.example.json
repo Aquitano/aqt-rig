@@ -8,7 +8,7 @@
   "agents": {
     "Claude": { "instructions": "~/.claude/CLAUDE.md", "skills": "~/.claude/skills" },
     "Codex": { "instructions": "~/.codex/AGENTS.md", "skills": "~/.agents/skills" },
-    "OpenCode": { "instructions": "~/.config/opencode/AGENTS.md", "skills": "~/.config/opencode/skills" }
+    "OpenCode": { "instructions": "~/.config/opencode/AGENTS.md", "skills": "~/.agents/skills" }
   },
   "projects": {
     "aqt-rig": {

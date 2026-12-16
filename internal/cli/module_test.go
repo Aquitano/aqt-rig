@@ -127,7 +127,7 @@ func TestAddCopiesTheModuleRecordsItAndPointsTheImportsAtIt(t *testing.T) {
 	if strings.HasPrefix(index, "//") || !strings.Contains(index, "export function agents<") {
 		t.Errorf("lib/agents/index.ts is not the module as aqt-rig ships it:\n%.300s", index)
 	}
-	want := copiedModule{Name: "agents", Path: "lib/agents", Version: "1.2.3", Requires: "0.8.0", Hash: moduleHash(t, filepath.Join(f.repo, "lib", "agents"))}
+	want := copiedModule{Name: "agents", Path: "lib/agents", Version: "1.2.3", Requires: "0.9.0", Hash: moduleHash(t, filepath.Join(f.repo, "lib", "agents"))}
 	if got := readManifest(t, f.repo); len(got) != 1 || got[0] != want {
 		t.Errorf("lib/modules.json lists %+v, want %+v", got, want)
 	}
@@ -455,8 +455,8 @@ func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
 		{"does not parse", "{", rig, "lib/modules.json: does not parse"},
 		{"has no list of modules", `{"modules": null}`, rig, "lib/modules.json: has no list of modules"},
 		{"lists a module twice", `{"modules": [{"name": "agents", "path": "lib/agents"}, {"name": "agents", "path": "lib/other"}]}`, rig, "lib/modules.json: lists the module agents twice"},
-		{"needs a later release than the floor", manifest, rig + "rig: \">=0.4.0\"\n", "lib/modules.json:4: module agents: needs aqt-rig 0.8.0 or later, and rig.yaml lets 0.4.0 apply the repo"},
-		{"needs a later release than the pin", manifest, rig + "rig: \"0.4.9\"\n", "needs aqt-rig 0.8.0 or later, and rig.yaml lets 0.4.9 apply the repo"},
+		{"needs a later release than the floor", manifest, rig + "rig: \">=0.4.0\"\n", "lib/modules.json:4: module agents: needs aqt-rig 0.9.0 or later, and rig.yaml lets 0.4.0 apply the repo"},
+		{"needs a later release than the pin", manifest, rig + "rig: \"0.4.9\"\n", "needs aqt-rig 0.9.0 or later, and rig.yaml lets 0.4.9 apply the repo"},
 		{"names a folder that is gone", strings.Replace(manifest, `"lib/agents"`, `"lib/gone"`, 1), rig, "module agents: lib/gone is missing; put the copy back there, or set its path to lib/agents if that is the copy"},
 	} {
 		f.write(f.repo, "lib/modules.json", tc.manifest)
@@ -466,6 +466,6 @@ func TestValidateReportsAManifestItCannotTrust(t *testing.T) {
 		}
 	}
 	f.write(f.repo, "lib/modules.json", manifest)
-	f.write(f.repo, "rig.yaml", rig+"rig: \">=0.8.0\"\n")
+	f.write(f.repo, "rig.yaml", rig+"rig: \">=0.9.0\"\n")
 	f.expect(0, "--repo", f.repo, "validate")
 }

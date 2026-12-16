@@ -11,7 +11,7 @@ const config = "~/.config/opencode/opencode.json";
 export const opencode: OpencodeAdapter = {
   format: "v2",
   instructionsFile: "~/.config/opencode/AGENTS.md",
-  skillsDir: "~/.config/opencode/skills",
+  skillsDir: "~/.agents/skills",
   subagentsDir: "~/.config/opencode/agent",
   settingsFile: config,
   mcp(name, { url, token }) {

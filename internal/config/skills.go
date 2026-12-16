@@ -40,10 +40,8 @@ type SkillAgent struct {
 // claude, codex and opencode, else ~/.<agent>/skills.
 func SkillFolder(agent string) string {
 	switch agent {
-	case "codex":
+	case "codex", "opencode":
 		return "~/.agents/skills"
-	case "opencode":
-		return "~/.config/opencode/skills"
 	}
 	return "~/." + agent + "/skills"
 }

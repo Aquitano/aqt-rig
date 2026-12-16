@@ -14,7 +14,7 @@
 
 Import the core helpers and types from `"aqt-rig"`. Import modules from the files in the repo, including copies in `lib/`. Calls run in the order the code makes them. Targets start with `~/`. Link sources and the paths of `script()` and `unchanged()` are slash paths from the repository root. A file's content reads every name `.env.schema` declares as `env.NAME`, inside `` fmt`...` `` for text, and facts of the machine such as `m.user` and `m.home`. See `values.md` for where a value may go.
 
-`only` and `exclude` of `m.skills` take skill names of `from` or glob patterns. OpenCode also reads `~/.claude/skills` and `~/.agents/skills`, so `only` and `exclude` on `opencode` cannot hide a skill `claude` or `codex` gets.
+`only` and `exclude` of `m.skills` take skill names of `from` or glob patterns. OpenCode shares `~/.agents/skills` with Codex and also reads `~/.claude/skills`. Excluding a skill from one folder cannot hide it from OpenCode while the other folder contains it.
 
 `rig.yaml` holds only `rig`, `sync` and `upgrade`. `validate` names any other key there and where it goes in `rig.ts`. A `skills` key there moves into `rig.ts` as `skills: { from }` of `agents()`.
 
