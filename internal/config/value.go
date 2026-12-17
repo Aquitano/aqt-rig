@@ -26,10 +26,12 @@ const (
 )
 
 // Value is what a file's data, a command or a condition holds: JSON, where an object with the one
-// key $rig is a value of the machine, or a value that local() or enforce() wrapped, which Mode
-// names. Objects keep the order of their keys.
+// key $rig is a value of the machine, or a value that local(), enforce() or sync() wrapped, which
+// Mode names. Objects keep the order of their keys.
 type Value struct {
-	Mode    SettingMode `json:",omitempty"`
+	Mode SettingMode `json:",omitempty"`
+	// Choices are the strings a string that sync() wraps may be.
+	Choices []string `json:",omitempty"`
 	Kind    ValueKind
 	Raw     jsontext.Value
 	Items   []Value
@@ -348,6 +350,8 @@ type SettingMode string
 const (
 	Enforce SettingMode = "enforce"
 	Local   SettingMode = "local"
+	// Sync keeps the app's change, and sync commits it to the repo for every machine.
+	Sync SettingMode = "sync"
 )
 
 // Leaf is a value a file's part sets, by the keys that lead to it, with the mode it follows.
@@ -355,8 +359,8 @@ const (
 type Leaf struct {
 	Path  []string
 	Value Value
-	// Mode is the mode of the nearest local() or enforce() around the leaf, or without one local
-	// for a list and enforce for anything else.
+	// Mode is the mode of the nearest local(), enforce() or sync() around the leaf, or without one
+	// local for a list and enforce for anything else.
 	Mode SettingMode
 }
 
@@ -393,6 +397,9 @@ func (v Value) Leaves() []Leaf {
 // decodeMarker reads what $rig holds: a value of the machine, or a mode and the value it wraps.
 // A wrapper inside keeps its own mode, since the nearest one wins.
 func decodeMarker(data Value) (Value, error) {
+	if len(data.Members) == 3 && data.Members[0].Key == "mode" && data.Members[1].Key == "value" && data.Members[2].Key == "choices" {
+		return decodeSync(data.Members[1].Value, data.Members[2].Value)
+	}
 	if len(data.Members) != 2 || data.Members[0].Key != "mode" || data.Members[1].Key != "value" {
 		ref, err := readRef(data)
 		return Value{Kind: Reference, Ref: ref}, err
@@ -404,4 +411,36 @@ func decodeMarker(data Value) (Value, error) {
 	wrapped := data.Members[1].Value
 	wrapped.Mode = cmp.Or(wrapped.Mode, SettingMode(text))
 	return wrapped, nil
+}
+
+// decodeSync reads what sync() wraps: a boolean, or a string that one of choices is.
+func decodeSync(value, choices Value) (Value, error) {
+	shape := value.Shape()
+	if value.Kind != Literal || choices.Kind != List || shape.Kind != doc.Bool && shape.Kind != doc.String {
+		return Value{}, errors.New("sync() takes a boolean, or a string and the strings it may be")
+	}
+	value.Mode = Sync
+	for _, choice := range choices.Items {
+		text, ok := choice.Text()
+		if !ok || choice.Kind != Literal {
+			return Value{}, errors.New("sync() takes choices that are strings")
+		}
+		value.Choices = append(value.Choices, text)
+	}
+	if !value.Allows(shape) {
+		return Value{}, fmt.Errorf("sync(%s) is not one of its choices", value.JSON())
+	}
+	return value, nil
+}
+
+// Allows says whether a key that sync() wraps may hold v: a boolean for a boolean, and for a
+// string one of its choices.
+func (v Value) Allows(other *doc.Value) bool {
+	switch {
+	case other == nil || v.Mode != Sync:
+		return false
+	case len(v.Choices) == 0:
+		return other.Kind == doc.Bool
+	}
+	return other.Kind == doc.String && slices.Contains(v.Choices, other.Text)
 }

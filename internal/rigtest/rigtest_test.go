@@ -36,7 +36,7 @@ func TestThePlanIsWhatTheBuildGives(t *testing.T) {
 					{Target: "~/.npmrc", Text: []any{"registry=", rigtest.Env("REGISTRY").Or("https://registry.example.test"), "\n//x/:_authToken=", rigtest.Env("TOKEN")}},
 					{Target: "~/.config/app.json", JSON: map[string]any{"n": 600000, "on": true, "none": nil, "home": rigtest.Fact("home"), "list": []any{"a", rigtest.Env("FLAG")}}, When: &rigtest.Cond{Env: "MODE", Is: "work"}},
 					{Target: "~/.tool.toml", Format: "toml", JSON: map[string]any{"name": rigtest.Env("NAME"), "port": 8080}, When: &rigtest.Cond{On: rigtest.Env("SIDE").Or("left"), Is: "right"}},
-					{Target: "~/.modes.json", JSON: rigtest.Local(map[string]any{"model": rigtest.Env("MODEL"), "inner": rigtest.Enforce(map[string]any{"on": true}), "list": rigtest.Enforce([]any{"a"})})},
+					{Target: "~/.modes.json", JSON: rigtest.Local(map[string]any{"model": rigtest.Env("MODEL"), "inner": rigtest.Enforce(map[string]any{"on": true}), "list": rigtest.Enforce([]any{"a"}), "theme": rigtest.Sync("dark", "dark", "light"), "voice": rigtest.Sync(true)})},
 					{Target: "~/.plain", Text: []any{"just text\n"}},
 					{Target: "~/.one", Text: []any{rigtest.Env("ONE")}},
 				}},
