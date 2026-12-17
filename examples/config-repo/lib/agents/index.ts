@@ -18,7 +18,7 @@ export interface AgentOptions<Settings = Keys | Setting<Keys>> extends Partial<O
   readonly mcp?: Adapter["mcp"] | false;
   /** How it uses the gateway, or false to write no gateway keys; keys an earlier run wrote stay. */
   readonly gateway?: Adapter["gateway"] | false;
-  /** Keys of its own settings, set in the adapter's settingsFile. track() or enforce() may wrap any of them, or all of them. */
+  /** Keys of its own settings, set in the adapter's settingsFile. local() or enforce() may wrap any of them, or all of them. */
   readonly settings?: Settings;
 }
 

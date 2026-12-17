@@ -91,13 +91,13 @@ type Ref struct {
 func Env(name string) Ref  { return Ref{kind: "env", name: name} }
 func Fact(name string) Ref { return Ref{kind: "fact", name: name} }
 
-// Setting is a value of a file that track() or enforce() wraps, as Track and Enforce make it.
+// Setting is a value of a file that local() or enforce() wraps, as Local and Enforce make it.
 type Setting struct {
 	mode  string
 	value any
 }
 
-func Track(value any) Setting   { return Setting{mode: "track", value: value} }
+func Local(value any) Setting   { return Setting{mode: "local", value: value} }
 func Enforce(value any) Setting { return Setting{mode: "enforce", value: value} }
 
 // Or is env.NAME.or(fallback).
@@ -325,7 +325,7 @@ func (b *builder) skills(s Skills) []any {
 func (b *builder) module(m Module) {
 	t := &text{name: file(m.Dir)}
 	b.modules[m.Dir] = t
-	t.add(`import { enforce, env, fmt, shell, track, unchanged, type Machine } from "aqt-rig";`)
+	t.add(`import { enforce, env, fmt, local, shell, unchanged, type Machine } from "aqt-rig";`)
 	t.add("")
 	t.add("export function %s(m: Machine) {", export(m.Dir))
 	var calls []moduleCall

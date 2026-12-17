@@ -38,11 +38,11 @@ For each of them it keeps a record with two values: `before`, what was there bef
 | Nothing, or what aqt-rig wrote | Writes the new value |
 | Something you had before | Keeps it and reports it as **in the way**. One question at a terminal offers to replace everything in the way |
 | An app changed an **enforced** key | Puts it back |
-| An app changed a **tracked** key, or you edited a whole file | Keeps the change and reports it |
+| An app changed a **local** key, or you edited a whole file | Keeps the change and reports it |
 | A dead link, or a link into the config repo, where a link or file should go | Replaces it without asking, except for a skill link |
 | A key the profile does not declare | Never writes, removes or reports it |
 
-- In `m.json` and `m.toml` a scalar is enforced and a list is tracked, unless `enforce()` or `track()` says otherwise.
+- In `m.json` and `m.toml` a scalar is enforced and a list is local, unless `enforce()` or `local()` says otherwise.
 - A key that an app changed before aqt-rig first enforced it is in the way once.
 - A value that a yes replaces becomes `before`. A real file or folder that a link replaces moves to `<path>.pre-aqt-rig`. The first write into a file you already had copies it there too. A yes removes a link in the way without touching what it points to.
 - `apply --overwrite <file>` also takes the profile's value where an app's change was kept. Nothing keeps that change.

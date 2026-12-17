@@ -659,7 +659,7 @@ func TestAnAdoptedMachineValueIsPutBackWithoutAQuestion(t *testing.T) {
 	}
 }
 
-// The nearest track() or enforce() decides whether an app's change to a leaf stays.
+// The nearest local() or enforce() decides whether an app's change to a leaf stays.
 func TestTheModeOfALeafDecidesWhetherAnAppsChangeStays(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -667,18 +667,18 @@ func TestTheModeOfALeafDecidesWhetherAnAppsChangeStays(t *testing.T) {
 		edit, line string
 		want       map[string]any
 	}{
-		"track around a value of the machine": {
-			declared: map[string]any{"email": rigtest.Track(rigtest.Env("GIT_EMAIL"))},
+		"local around a value of the machine": {
+			declared: map[string]any{"email": rigtest.Local(rigtest.Env("GIT_EMAIL"))},
 			edit:     `{"email": "app@example.test"}`, line: "changed by an app, kept: email",
 			want: map[string]any{"email": "app@example.test"},
 		},
-		"enforce inside a tracked object": {
-			declared: map[string]any{"ui": rigtest.Track(map[string]any{"theme": "dark", "telemetry": rigtest.Enforce(false)})},
+		"enforce inside a local object": {
+			declared: map[string]any{"ui": rigtest.Local(map[string]any{"theme": "dark", "telemetry": rigtest.Enforce(false)})},
 			edit:     `{"ui": {"theme": "light", "telemetry": true}}`, line: "changed by an app, kept: ui.theme; put back ui.telemetry, which changed outside aqt-rig",
 			want: map[string]any{"ui": map[string]any{"theme": "light", "telemetry": false}},
 		},
-		"track around the whole file": {
-			declared: rigtest.Track(map[string]any{"model": "opus"}),
+		"local around the whole file": {
+			declared: rigtest.Local(map[string]any{"model": "opus"}),
 			edit:     `{"model": "sonnet"}`, line: "changed by an app, kept: model",
 			want: map[string]any{"model": "sonnet"},
 		},

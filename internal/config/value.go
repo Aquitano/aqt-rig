@@ -26,7 +26,7 @@ const (
 )
 
 // Value is what a file's data, a command or a condition holds: JSON, where an object with the one
-// key $rig is a value of the machine, or a value that track() or enforce() wrapped, which Mode
+// key $rig is a value of the machine, or a value that local() or enforce() wrapped, which Mode
 // names. Objects keep the order of their keys.
 type Value struct {
 	Mode    SettingMode `json:",omitempty"`
@@ -342,12 +342,12 @@ func (v Value) Shape() *doc.Value {
 }
 
 // SettingMode is how a leaf of m.json or m.toml takes an app's edit: enforce writes the declared
-// value back, and track keeps the app's value and reports it.
+// value back, and local keeps the app's value on this machine and reports it.
 type SettingMode string
 
 const (
 	Enforce SettingMode = "enforce"
-	Track   SettingMode = "track"
+	Local   SettingMode = "local"
 )
 
 // Leaf is a value a file's part sets, by the keys that lead to it, with the mode it follows.
@@ -355,7 +355,7 @@ const (
 type Leaf struct {
 	Path  []string
 	Value Value
-	// Mode is the mode of the nearest track() or enforce() around the leaf, or without one track
+	// Mode is the mode of the nearest local() or enforce() around the leaf, or without one local
 	// for a list and enforce for anything else.
 	Mode SettingMode
 }
@@ -375,7 +375,7 @@ func (v Value) Leaves() []Leaf {
 			if mode == "" {
 				mode = Enforce
 				if v.Kind == List {
-					mode = Track
+					mode = Local
 				}
 			}
 			v.Mode = ""
@@ -398,8 +398,8 @@ func decodeMarker(data Value) (Value, error) {
 		return Value{Kind: Reference, Ref: ref}, err
 	}
 	text, _ := data.Members[0].Value.Text()
-	if mode := SettingMode(text); mode != Enforce && mode != Track {
-		return Value{}, fmt.Errorf("a $rig value with the mode %q, which is neither enforce nor track", text)
+	if mode := SettingMode(text); mode != Enforce && mode != Local {
+		return Value{}, fmt.Errorf("a $rig value with the mode %q, which is neither enforce nor local", text)
 	}
 	wrapped := data.Members[1].Value
 	wrapped.Mode = cmp.Or(wrapped.Mode, SettingMode(text))

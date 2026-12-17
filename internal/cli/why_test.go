@@ -275,13 +275,14 @@ func TestWhyShowsTheOrFallbackWhenAnOptionalValueIsUnset(t *testing.T) {
 	}
 }
 
-// The nearest track() or enforce() decides the mode of a leaf, and a list without one is tracked.
+// The nearest local() or enforce() decides the mode of a leaf, and a list without one is local.
+// track(), the earlier name of local(), still gives the mode local.
 func TestWhyNamesTheModeOfEachLeaf(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.write(f.repo, "base/rig.ts", `import { enforce, track, type Machine } from "aqt-rig";
+	f.write(f.repo, "base/rig.ts", `import { enforce, local, track, type Machine } from "aqt-rig";
 export function base(m: Machine) {
-  m.json("~/.app.json", { model: "opus", allow: ["read"], ui: track({ theme: "dark", telemetry: enforce(false), recent: enforce(["a"]) }) });
+  m.json("~/.app.json", { model: "opus", allow: ["read"], editor: track("vim"), ui: local({ theme: "dark", telemetry: enforce(false), recent: enforce(["a"]) }) });
 }
 `)
 	raw := f.expect(0, "--repo", f.repo, "why", "--json", "~/.app.json")
@@ -300,7 +301,7 @@ export function base(m: Machine) {
 	for _, leaf := range report.Declared[0].Leaves {
 		modes[leaf.Key] = leaf.Mode
 	}
-	want := map[string]string{"model": "enforce", "allow": "track", "ui.theme": "track", "ui.telemetry": "enforce", "ui.recent": "enforce"}
+	want := map[string]string{"model": "enforce", "allow": "local", "editor": "local", "ui.theme": "local", "ui.telemetry": "enforce", "ui.recent": "enforce"}
 	if !reflect.DeepEqual(modes, want) {
 		t.Errorf("modes = %v, want %v", modes, want)
 	}
