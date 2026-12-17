@@ -7,6 +7,7 @@ import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
 import { argus } from "aqt-rig/argus";
 import { cliproxy } from "aqt-rig/cliproxy";
+import { t3code } from "aqt-rig/t3code";
 
 declare const any: Machine;
 declare const mac: Mac;
@@ -25,6 +26,9 @@ cliproxy(lin, { key: env.NPM_AUTH_TOKEN, managementKey: env.NPM_AUTH_TOKEN });
 cliproxy(mac, { key: env.NPM_AUTH_TOKEN });
 // @ts-expect-error a key is a value of the machine, never a literal in the repo
 cliproxy(lin, { key: "sk-123" });
+t3code(any, { agents: ["claude", "opencode"], limits: { url: "https://models.example.ts.net", managementKey: env.NPM_AUTH_TOKEN } });
+// @ts-expect-error T3 Code offers claude, codex and opencode
+t3code(mac, { agents: ["cursor"] });
 
 type Expr = number | ["+", Expr, Expr];
 type Row = [[string], ...[number, boolean][]];

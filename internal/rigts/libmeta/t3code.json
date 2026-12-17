@@ -1,0 +1,4 @@
+{
+  "requires": "0.9.0",
+  "purpose": "t3code() sets which coding agents T3 Code offers and where it reads the usage limits of a CLIProxyAPI"
+}
