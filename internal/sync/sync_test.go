@@ -201,6 +201,12 @@ func TestNoPushCommitsAndKeepsTheCommitsLocal(t *testing.T) {
 	if strings.Contains(pc.git("show", "origin/main:"+ownA), "own-a PC") || pc.git("rev-list", "--count", "@{u}..HEAD") != "1" {
 		t.Error("--no-push pushed")
 	}
+	if preview := pc.syncWith(sync.Options{DryRun: true, NoPush: true}); preview.Pushed != 0 || !pc.printed("not pushed (--no-push)") {
+		t.Errorf("a preview with --no-push predicts a push: %+v", preview)
+	}
+	if preview := pc.syncWith(sync.Options{DryRun: true}); preview.Pushed != 1 {
+		t.Errorf("a preview without --no-push: %+v", preview)
+	}
 	if pc.sync().Pushed != 1 {
 		t.Error("the next run without --no-push does not push")
 	}

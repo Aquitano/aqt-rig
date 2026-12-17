@@ -536,11 +536,11 @@ func (r *run) push() error {
 	}
 	what := ownWhat(scope, touched)
 	switch {
+	case r.opts.NoPush:
+		r.print(apply.Info, "push", commits(ahead)+" of "+what+" not pushed (--no-push)")
 	case r.opts.DryRun:
 		r.result.Pushed = ahead
 		r.print(apply.OK, "push", "would push "+commits(ahead)+" of "+what)
-	case r.opts.NoPush:
-		r.print(apply.Info, "push", commits(ahead)+" of "+what+" not pushed (--no-push)")
 	default:
 		if err := r.repo.Push(r.ctx, r.upstream.Remote, r.target, r.upstream.Merge); err != nil {
 			message := oneLine(git.Message(err))
