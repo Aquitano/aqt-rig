@@ -335,7 +335,7 @@ func replay(t *testing.T, ops []op) (failure string) {
 	if z.start != nil && !z.impolite {
 		now := z.snapshot(false)
 		for path := range now {
-			// The spec: the copy of a file aqt-rig first wrote into stays until the owner removes it.
+			// The copy of a file aqt-rig first wrote into stays until the owner removes it.
 			if _, was := z.start[path]; !was && z.setAside(path) {
 				delete(now, path)
 			}
@@ -598,7 +598,7 @@ func isRegular(path string) bool {
 }
 
 // forgetRecorded drops the tokens a record keeps as before for what o changes: a value an app
-// changes after aqt-rig wrote over it is, by the spec, kept and its before dropped.
+// changes after aqt-rig wrote over it is kept and its before dropped.
 func (z *fz) forgetRecorded(o op) {
 	records, ok, _ := state.Open(z.home).Records(o.target)
 	if !ok {

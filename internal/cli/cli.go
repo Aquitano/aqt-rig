@@ -31,7 +31,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/values"
 )
 
-// Exit codes, as the design's table gives them.
+// Exit codes, as the spec's table gives them.
 const (
 	ExitOK        = 0
 	ExitFailed    = 1
