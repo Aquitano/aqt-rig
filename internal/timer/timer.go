@@ -80,6 +80,8 @@ type backend interface {
 	unregister(ctx context.Context, job string, loaded bool) error
 	// removed runs after the files of a job are gone.
 	removed(ctx context.Context) error
+	// binary reads the binary the job's files on disk run, or "" when they name none.
+	binary(job string) string
 }
 
 // Scheduler turns the job on and off and reads whether it is on.
@@ -276,6 +278,24 @@ func (s *Scheduler) State(ctx context.Context, want *Spec) (status.TimerState, e
 		return status.TimerOutdated, nil
 	}
 	return status.TimerOn, nil
+}
+
+// OtherBinary is the binary the job runs when the job is on and its files differ from what
+// On(want) would write only in that binary, and "" otherwise, also for a job the owner edited.
+func (s *Scheduler) OtherBinary(ctx context.Context, want Spec) (string, error) {
+	if s.job == "" {
+		return "", nil
+	}
+	loaded, err := s.backend.registered(ctx, s.job)
+	if err != nil || !loaded {
+		return "", err
+	}
+	found := want
+	found.Binary = s.backend.binary(s.job)
+	if found.Binary == "" || found.Binary == want.Binary || !written(s.backend.files(s.job, found)) {
+		return "", nil
+	}
+	return found.Binary, nil
 }
 
 // Linger says whether systemd starts the user's timers at boot, so the job runs without a
