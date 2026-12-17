@@ -16,7 +16,7 @@ import (
 	"github.com/Aquitano/aqt-rig/examples"
 )
 
-//go:embed lib/git lib/argus
+//go:embed lib/argus lib/cliproxy lib/git
 var modules embed.FS
 
 // The example must work as a checkout, so its agents module is the copy we ship.
@@ -24,9 +24,10 @@ var library = map[string]struct {
 	root fs.FS
 	dir  string
 }{
-	"agents": {examples.ConfigRepo, "config-repo/lib"},
-	"argus":  {modules, "lib"},
-	"git":    {modules, "lib"},
+	"agents":   {examples.ConfigRepo, "config-repo/lib"},
+	"argus":    {modules, "lib"},
+	"cliproxy": {modules, "lib"},
+	"git":      {modules, "lib"},
 }
 
 func libNames() string {

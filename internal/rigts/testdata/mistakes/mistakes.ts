@@ -6,6 +6,7 @@ import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
 import { argus } from "aqt-rig/argus";
+import { cliproxy } from "aqt-rig/cliproxy";
 
 declare const any: Machine;
 declare const mac: Mac;
@@ -17,6 +18,13 @@ argus(win, { url: "https://hub.example", slots: 2 });
 argus(mac, { url: "http://hub.example" });
 // @ts-expect-error a local job has a program and arguments
 argus(lin, { url: "https://hub.example", projects: { example: { repo: "~/work", jobs: { test: { command: [] } } } } });
+
+export const oneAddress: AgentsOptions["gateway"] = { url: "https://models.example.ts.net", key: env.NPM_AUTH_TOKEN };
+cliproxy(lin, { key: env.NPM_AUTH_TOKEN, managementKey: env.NPM_AUTH_TOKEN });
+// @ts-expect-error the proxy runs as a systemd service
+cliproxy(mac, { key: env.NPM_AUTH_TOKEN });
+// @ts-expect-error a key is a value of the machine, never a literal in the repo
+cliproxy(lin, { key: "sk-123" });
 
 type Expr = number | ["+", Expr, Expr];
 type Row = [[string], ...[number, boolean][]];

@@ -1,10 +1,13 @@
 package cli_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -15,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
 )
@@ -242,6 +247,106 @@ export default rig({ profiles: { main: profile("OS", (m) => {
 	}
 }
 
+// withCliproxy copies the cliproxy module into the repo, gives the steps a systemctl that writes down
+// what it was asked.
+func withCliproxy(t *testing.T, f *fixture) {
+	t.Helper()
+	f.expect(0, "--repo", f.repo, "module", "add", "cliproxy")
+	const systemctl = `#!/bin/sh
+echo "$2" >> "$HOME/calls"
+case "$2" in
+  is-active) test -f "$HOME/active" ;;
+  restart) touch "$HOME/active" ;;
+  stop) rm "$HOME/active" ;;
+esac
+`
+	f.write(f.home, ".local/bin/systemctl", systemctl)
+	if err := os.Chmod(filepath.Join(f.home, ".local", "bin", "systemctl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pinCliproxy pins the copy to a release whose proxy is program, with its archive downloaded.
+func pinCliproxy(t *testing.T, f *fixture, version, program string) {
+	t.Helper()
+	var archive bytes.Buffer
+	zipped := gzip.NewWriter(&archive)
+	files := tar.NewWriter(zipped)
+	if err := files.WriteHeader(&tar.Header{Name: "cli-proxy-api", Mode: 0o755, Size: int64(len(program))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := files.Write([]byte(program)); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(files.Close(), zipped.Close()); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(archive.Bytes())
+	digest := hex.EncodeToString(sum[:])
+	f.write(f.home, ".local/share/cliproxyapi/"+version+".tar.gz", archive.String())
+	asset := `{ url: "https://example.test/proxy.tar.gz", sha256: "` + digest + `" }`
+	f.write(f.repo, "lib/cliproxy/release.ts", "export const release = { version: \""+version+"\", amd64: "+asset+", arm64: "+asset+" } as const;\n")
+}
+
+// The service restarts only when its release, its config or its unit changed, and removing the call
+// stops it. The owner's logins stay.
+func TestCliproxyRestartsTheServiceOnAChangeAndStopsItOnceItsCallIsGone(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("the proxy runs as a systemd service")
+	}
+	f := setup(t)
+	withCliproxy(t, f)
+	pinCliproxy(t, f, "1", "first")
+	const entry = `import { profile, rig } from "aqt-rig";
+import { cliproxy } from "./lib/cliproxy/index.ts";
+export default rig({ profiles: { main: profile("linux", (m) => {
+  cliproxy(m, { key: "client", managementKey: "manage" });
+}) }, default: { linux: "main" } });`
+	restarts := func() int {
+		return strings.Count(mustRead(t, filepath.Join(f.home, "calls")), "restart\n")
+	}
+	config := filepath.Join(f.home, ".config", "cliproxyapi", "rig.yaml")
+	f.write(f.home, ".cli-proxy-api/claude-me@example.com.json", "{}")
+
+	f.write(f.repo, "rig.ts", entry)
+	f.expect(0, "--repo", f.repo, "apply")
+	f.expect(0, "--repo", f.repo, "apply")
+	if got := restarts(); got != 1 {
+		t.Fatalf("two applies of one config restarted the service %d times", got)
+	}
+	pinCliproxy(t, f, "2", "second")
+	f.expect(0, "--repo", f.repo, "apply")
+	if got := mustRead(t, filepath.Join(f.home, ".local", "share", "cliproxyapi", "cli-proxy-api")); restarts() != 2 || got != "second" {
+		t.Errorf("with another release, the service restarted %d times, want 2, on the program %q", restarts(), got)
+	}
+	var written struct {
+		Server     struct{ Host string }
+		Access     map[string][]string
+		Management map[string]any
+	}
+	if err := yaml.Unmarshal([]byte(mustRead(t, config)), &written); err != nil {
+		t.Fatal(err)
+	}
+	if written.Server.Host != "127.0.0.1" || !slices.Equal(written.Access["api-keys"], []string{"client"}) || written.Management["secret-key"] != "manage" {
+		t.Errorf("config = %+v", written)
+	}
+
+	f.write(f.repo, "rig.ts", strings.Replace(entry, `key: "client", managementKey: "manage"`, `key: "rotated"`, 1))
+	f.expect(0, "--repo", f.repo, "apply")
+	if got := mustRead(t, config); restarts() != 3 || strings.Contains(got, "'client'") || strings.Contains(got, "'manage'") {
+		t.Errorf("with other keys, the service restarted %d times, want 3, on:\n%s", restarts(), got)
+	}
+	f.write(f.repo, "rig.ts", strings.Replace(entry, `cliproxy(m, { key: "client", managementKey: "manage" });`, "", 1))
+	f.expect(0, "--repo", f.repo, "apply")
+	for _, gone := range []string{"active", ".local/share/cliproxyapi/cli-proxy-api", ".config/cliproxyapi/rig.yaml", ".config/systemd/user/cliproxyapi.service"} {
+		if _, err := os.Stat(filepath.Join(f.home, filepath.FromSlash(gone))); err == nil {
+			t.Errorf("%s is still there after its call is gone", gone)
+		}
+	}
+	mustRead(t, filepath.Join(f.home, ".cli-proxy-api", "claude-me@example.com.json"))
+}
+
 func TestGitUsesTheIdentityForTheMostSpecificRepositoryFolder(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -286,7 +391,7 @@ export default rig({ profiles: {
 func TestModuleListSaysWhatEachModuleDoesAndHowTheRepoCopyStands(t *testing.T) {
 	t.Parallel()
 	out := setup(t).expect(0, "module", "list")
-	for _, want := range []string{"agents   agents() sets up each coding agent", "argus    argus() installs", "git      gitIdentities() chooses"} {
+	for _, want := range []string{"agents   agents() sets up each coding agent", "argus    argus() installs", "cliproxy cliproxy() runs", "git      gitIdentities() chooses"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("module list without a repo does not say %q:\n%s", want, out)
 		}
@@ -327,7 +432,7 @@ func TestModuleListSaysWhatEachModuleDoesAndHowTheRepoCopyStands(t *testing.T) {
 		}
 		got = append(got, m.Name+": "+state)
 	}
-	if want := []string{"agents: current", "argus: no copy", "git: no copy", "old: unknown"}; result.Result.Repo != f.repo || !slices.Equal(got, want) {
+	if want := []string{"agents: current", "argus: no copy", "cliproxy: no copy", "git: no copy", "old: unknown"}; result.Result.Repo != f.repo || !slices.Equal(got, want) {
 		t.Errorf("module list --json gives the repo %s and %v, want %s and %v", result.Result.Repo, got, f.repo, want)
 	}
 }

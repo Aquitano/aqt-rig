@@ -22,7 +22,15 @@ A repo made by `aqt-rig new` sets up the coding agents in `modules/agents.ts` wi
 - Removing `gateway`, or `gateway: false` on one agent, writes no gateway keys from then on and leaves those an earlier run wrote, the key included. Ask the owner whether to delete them from the agent's file.
 - Without `key`, each agent keeps its own login and only the address changes; Codex then gets `requires_openai_auth = true`.
 
+`gateway: { url, key }` is short for a gateway that serves both APIs at one address, as CLIProxyAPI does.
+
 To share a gateway with every machine, declare its addresses in `.env.schema` as values marked `@sensitive=false`, with the address as the value, such as `LLM_GATEWAY_URL=https://llm.example.com`, and commit the schema. Declare the key there too, and ask the owner to make `.env.schema` read it from where their shared secrets live, such as a Varlock plugin. A machine whose Varlock can read it gets the key at its next sync or apply.
+
+### Running CLIProxyAPI on a machine of the repo
+
+`aqt-rig module add cliproxy` copies `cliproxy(m, { key, managementKey })` into `lib/cliproxy/`. Call it in the profile of the one Linux machine that runs the proxy, with the `key` the `gateway` of `agents()` has. It listens on `127.0.0.1:8317`, so ask the owner for the TLS address in front of it, such as one of `tailscale serve`, and use that as the gateway's `url`. If a proxy runs already, leave this module out.
+
+The owner signs in on that machine, in `~/.local/share/cliproxyapi`, with `./cli-proxy-api --config config.yaml --claude-login` or `--codex-device-login`. Before that, tell them that Anthropic's terms allow a plan's login for its own applications only. Never sign in for them, and never read or copy `~/.cli-proxy-api`, which holds their logins.
 
 ## Library modules
 
