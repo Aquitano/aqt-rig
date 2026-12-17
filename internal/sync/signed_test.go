@@ -211,3 +211,27 @@ func Test_s71_skill_renamed_in_case(t *testing.T) {
 		t.Errorf("an unsigned rename of a skill that changes only case: %s %s", result.State, reason(result))
 	}
 }
+
+// The mac takes in the signed tool and the unsigned marker in one sync, so only the signed commit
+// shows that the folder held config.
+func Test_s74_marker_in_group_makes_no_skill(t *testing.T) {
+	w := setup(t)
+	k := newKeys(t)
+	w.mac.signers = k.signers
+	tool := skills + "/tstack/tools/run.sh"
+	w.pc.write(tool, "echo signed\n")
+	w.pc.commitSigned(k.trusted, "feat: a tool in a group")
+	marker := skills + "/tstack/tools/SKILL.md"
+	w.pc.write(marker, "now a skill\n")
+	w.pc.write(tool, "echo unsigned\n")
+	w.pc.commitAll("feat: make tools a skill")
+	w.pc.git("push", "-q", "origin", "main")
+	before := w.mac.head()
+	result := w.mac.sync()
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !slices.Contains(result.Reason.Files, tool) {
+		t.Errorf("an unsigned SKILL.md in a folder of a group that holds config: %s %s", result.State, reason(result))
+	}
+	if w.mac.head() != before || w.mac.exists(tool) {
+		t.Error("mac took in the unsigned change")
+	}
+}

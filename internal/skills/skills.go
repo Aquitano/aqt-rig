@@ -87,9 +87,12 @@ func (p Plan) Wants(home string) []links.Want {
 // nothing.
 func MakePlan(home, repo string, settings config.Skills, found func(command string) bool) (Plan, error) {
 	source := links.Canonical(filepath.Join(repo, filepath.FromSlash(settings.Source)))
-	names, err := Names(source)
-	if err != nil {
+	if _, err := os.ReadDir(source); err != nil {
 		return Plan{}, fmt.Errorf("skills: from: %s is no folder of the repo: %w", settings.Source, err)
+	}
+	folders := config.SkillFolders(source)
+	if a, b, clash := config.SkillNamesClash(folders); clash {
+		return Plan{}, fmt.Errorf("skills: %s and %s in %s would both be linked as %s; rename one", a, b, settings.Source, path.Base(b))
 	}
 	if err := sameRealFolder(home, settings.Agents); err != nil {
 		return Plan{}, err
@@ -107,24 +110,9 @@ func MakePlan(home, repo string, settings config.Skills, found func(command stri
 				missing[skill] = command
 			}
 		}
-		plan.Agents = append(plan.Agents, planAgent(agent, agent.Path(home), settings.Source, names, missing))
+		plan.Agents = append(plan.Agents, planAgent(agent, agent.Path(home), settings.Source, folders, missing))
 	}
 	return plan, nil
-}
-
-// Names lists the skills in a skills folder: the folders in it that hold a regular SKILL.md.
-func Names(source string) ([]string, error) {
-	entries, err := os.ReadDir(source)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, entry := range entries {
-		if isSkill(filepath.Join(source, entry.Name())) {
-			names = append(names, entry.Name())
-		}
-	}
-	return names, nil
 }
 
 // isSkill says whether folder holds a regular SKILL.md.
@@ -133,16 +121,17 @@ func isSkill(folder string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func planAgent(settings config.SkillAgent, dir, source string, skills []string, missing map[string]string) Agent {
+func planAgent(settings config.SkillAgent, dir, source string, folders []string, missing map[string]string) Agent {
 	agent := Agent{Name: settings.Dir, Dir: dir}
 	if target, ok := links.Target(dir); ok {
 		agent.Blocked, agent.LinkTarget = true, target
 		return agent
 	}
-	for _, skill := range skills {
-		entry := Skill{Name: skill, Path: filepath.Join(dir, skill), Source: path.Join(source, skill)}
+	for _, folder := range folders {
+		skill := path.Base(folder)
+		entry := Skill{Name: skill, Path: filepath.Join(dir, skill), Source: path.Join(source, folder)}
 		switch command, gone := missing[skill]; {
-		case !settings.Gets(skill):
+		case !settings.Gets(folder):
 			entry.Status = Excluded
 		case gone:
 			entry.Status, entry.Command = CommandMissing, command

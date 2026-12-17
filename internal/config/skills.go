@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -29,7 +28,7 @@ type SkillAgent struct {
 	Dir string
 	// From is the folder of the repo the skills come from, as a clean slash path.
 	From string
-	// Only and Exclude are glob patterns of skill names.
+	// Only and Exclude are glob patterns of skill names, or of skill folders in a group.
 	Only, Exclude []string
 	// Requires maps a skill to the command that must be on the tool path before the folder gets it.
 	Requires map[string]string
@@ -49,15 +48,18 @@ func SkillFolder(agent string) string {
 // Path is the agent's skills folder in the home folder.
 func (a SkillAgent) Path(home string) string { return ExpandHome(a.Dir, home) }
 
-// Gets says whether the agent gets a skill: when only is empty or matches it, and exclude does not.
-func (a SkillAgent) Gets(skill string) bool {
-	return (len(a.Only) == 0 || matchesAny(skill, a.Only)) && !matchesAny(skill, a.Exclude)
+// Gets says whether the agent gets the skill in folder, a slash path from the source: when only
+// is empty or matches it, and exclude does not. A pattern matches the skill's name, or its folder,
+// so pstack/* names every skill of the group pstack.
+func (a SkillAgent) Gets(folder string) bool {
+	return (len(a.Only) == 0 || matchesAny(folder, a.Only)) && !matchesAny(folder, a.Exclude)
 }
 
-func matchesAny(skill string, patterns []string) bool {
+func matchesAny(folder string, patterns []string) bool {
 	return slices.ContainsFunc(patterns, func(pattern string) bool {
-		ok, _ := path.Match(pattern, skill)
-		return ok
+		byName, _ := path.Match(pattern, path.Base(folder))
+		byFolder, _ := path.Match(pattern, folder)
+		return byName || byFolder
 	})
 }
 
@@ -179,19 +181,23 @@ func patterns(p problems, node *yaml.Node) []string {
 	return list
 }
 
-// SkillNames lists the skills in a folder: the folders in it that hold a regular SKILL.md.
-func SkillNames(dir string) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var names []string
-	for _, entry := range entries {
-		if info, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md")); err == nil && info.Mode().IsRegular() {
-			names = append(names, entry.Name())
+// SkillFolders lists the skills in a folder of skills, as slash paths from it: a folder that
+// holds a regular SKILL.md, directly in dir or in a group, a folder of dir that holds none. A
+// skill's link is named after its last name, so the groups never reach the agents.
+func SkillFolders(dir string) []string { return tree{}.skillFolders(dir) }
+
+// SkillNamesClash finds two skill folders, as SkillFolders lists them, whose links would have
+// the same name, ignoring case as macOS and Windows do.
+func SkillNamesClash(folders []string) (a, b string, ok bool) {
+	seen := map[string]string{}
+	for _, folder := range folders {
+		key := strings.ToLower(path.Base(folder))
+		if first, found := seen[key]; found {
+			return first, folder, true
 		}
+		seen[key] = folder
 	}
-	return names
+	return "", "", false
 }
 
 // checkSkills reports what only the whole config shows: a skills folder of a profile that the
@@ -232,10 +238,10 @@ func sourceFolderProblem(files tree, from string) string {
 	return ""
 }
 
-// checkSkillNames reports a key of requires, and a name of only or exclude that is no pattern,
-// that is no skill in the source of its call. A sync that commits a deleted skill makes such a
-// name stale on every machine, so it is a problem for validate and the pre-push hook only, and
-// no apply stops on it.
+// checkSkillNames reports two skills of a source whose links would have the same name, and a key
+// of requires, or a name of only or exclude that is no pattern, that is no skill in the source of
+// its call. A sync that commits a deleted skill makes such a name stale on every machine, so it
+// is a problem for validate and the pre-push hook only, and no apply stops on it.
 func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 	known := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(profiles.Named)) {
@@ -243,14 +249,21 @@ func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 			if agent.From == "" || sourceProblem(files.repo, agent.From) != "" || !files.isDir(filepath.Join(files.repo, filepath.FromSlash(agent.From))) {
 				continue
 			}
-			skills, ok := known[agent.From]
+			folders, ok := known[agent.From]
 			if !ok {
-				skills = files.skillNames(filepath.Join(files.repo, filepath.FromSlash(agent.From)))
-				known[agent.From] = skills
+				folders = files.skillFolders(filepath.Join(files.repo, filepath.FromSlash(agent.From)))
+				known[agent.From] = folders
+				if a, b, clash := SkillNamesClash(folders); clash {
+					at(files.repo, list, agent.At, "skills: %s and %s in %s would both be linked as %s; rename one", a, b, agent.From, path.Base(b))
+				}
 			}
-			unknown := func(key, skill string) {
-				if !slices.Contains(skills, skill) {
-					at(files.repo, list, agent.At, "skills: %s: %s is not a skill in %s%s", key, skill, agent.From, Suggest(skill, skills))
+			names := make([]string, len(folders))
+			for i, folder := range folders {
+				names[i] = path.Base(folder)
+			}
+			unknown := func(key, skill string, also []string) {
+				if !slices.Contains(names, skill) && !slices.Contains(also, skill) {
+					at(files.repo, list, agent.At, "skills: %s: %s is not a skill in %s%s", key, skill, agent.From, Suggest(skill, names))
 				}
 			}
 			for _, patterns := range []struct {
@@ -259,12 +272,12 @@ func checkSkillNames(files tree, profiles Profiles, list *Errors) {
 			}{{"only", agent.Only}, {"exclude", agent.Exclude}} {
 				for _, skill := range patterns.names {
 					if !strings.ContainsAny(skill, "*?[") {
-						unknown(patterns.key, skill)
+						unknown(patterns.key, skill, folders)
 					}
 				}
 			}
 			for _, skill := range slices.Sorted(maps.Keys(agent.Requires)) {
-				unknown("requires", skill)
+				unknown("requires", skill, nil)
 			}
 		}
 	}

@@ -176,16 +176,21 @@ func (t tree) names(dir string) []string {
 	return names
 }
 
-// skillNames is SkillNames of the folder dir.
-func (t tree) skillNames(dir string) []string {
-	if t.listed == nil {
-		return SkillNames(dir)
-	}
-	var names []string
+// skillFolders is SkillFolders of the folder dir.
+func (t tree) skillFolders(dir string) []string {
+	var folders []string
 	for _, name := range t.names(dir) {
-		if t.isFile(filepath.Join(dir, name, SkillFile)) {
-			names = append(names, name)
+		folder := filepath.Join(dir, name)
+		switch {
+		case t.isFile(filepath.Join(folder, SkillFile)):
+			folders = append(folders, name)
+		case t.isDir(folder):
+			for _, inner := range t.names(folder) {
+				if t.isFile(filepath.Join(folder, inner, SkillFile)) {
+					folders = append(folders, name+"/"+inner)
+				}
+			}
 		}
 	}
-	return names
+	return folders
 }

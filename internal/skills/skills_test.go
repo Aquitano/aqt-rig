@@ -220,6 +220,54 @@ func TestAnAgentGetsTheSkillsItsOnlyMatchesAndItsExcludeDoesNot(t *testing.T) {
 	}
 }
 
+// A skill in a group is linked under its own name, and moving a skill into a group points its link
+// at the new folder.
+func TestASkillInAGroupIsLinkedUnderItsName(t *testing.T) {
+	f := setup(t)
+	f.apply(t)
+	mkdir(t, filepath.Join(f.source, "tstack"))
+	if err := os.Rename(filepath.Join(f.source, "alpha"), filepath.Join(f.source, "tstack", "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	f.skill(t, "tstack/gamma")
+	f.apply(t)
+	for _, skill := range []string{"alpha", "gamma"} {
+		if !linksTo(f.link("claude", skill), filepath.Join(f.source, "tstack", skill)) {
+			t.Errorf("%s is not linked to its folder in the group", skill)
+		}
+	}
+	if links.Exists(f.link("claude", "tstack")) {
+		t.Error("the group is linked as a skill")
+	}
+}
+
+func TestAPatternWithTheGroupNamesEverySkillOfIt(t *testing.T) {
+	f := setup(t)
+	f.skill(t, "pstack/gamma")
+	f.skill(t, "pstack/delta")
+	f.profiles.Agents[0].Exclude = []string{"pstack/*"}
+	f.profiles.Agents[1].Only = []string{"pstack/*", "alpha"}
+	plan := f.plan(t)
+	for skill, want := range map[string][2]skills.Status{
+		"alpha": {skills.Link, skills.Link},
+		"beta":  {skills.Link, skills.Excluded},
+		"gamma": {skills.Excluded, skills.Link},
+		"delta": {skills.Excluded, skills.Link},
+	} {
+		if got := [2]skills.Status{status(plan, "agents", skill), status(plan, "claude", skill)}; got != want {
+			t.Errorf("%s for agents and claude: %v, want %v", skill, got, want)
+		}
+	}
+}
+
+func TestTwoSkillsWithOneNameAreRefused(t *testing.T) {
+	f := setup(t)
+	f.skill(t, "tstack/Alpha")
+	if _, err := skills.MakePlan(f.home, f.repo, f.profiles, func(string) bool { return false }); err == nil || !strings.Contains(err.Error(), "tstack/Alpha") {
+		t.Errorf("MakePlan: %v, want an error that names tstack/Alpha", err)
+	}
+}
+
 func TestAnExcludedSkillLosesALinkAnEarlierVersionMadeBelowAJunction(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("junctions exist only on Windows")
