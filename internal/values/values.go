@@ -224,6 +224,8 @@ func problem(name string, item secrets.Value) string {
 	switch {
 	case item.Missing():
 		return name + " is required and has no value"
+	case item.Sensitive && item.Unresolved():
+		return name + " " + secrets.UnresolvedProblem
 	case item.Sensitive:
 		return name + " " + secrets.SensitiveProblem
 	}
@@ -263,7 +265,11 @@ func (m Machine) Hint(missing []string) string {
 	if m.loaded.Unread != nil && !m.loaded.NoSchema {
 		return "see the values warning"
 	}
-	invalid := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].Invalid() })
+	unresolved := slices.ContainsFunc(missing, func(name string) bool { return m.loaded.Items[name].Unresolved() })
+	invalid := slices.ContainsFunc(missing, func(name string) bool {
+		item := m.loaded.Items[name]
+		return item.Invalid() && !item.Unresolved()
+	})
 	inLocal := slices.ContainsFunc(missing, func(name string) bool { return slices.Contains(m.local, name) })
 	var undeclared []string
 	for _, name := range missing {
@@ -280,6 +286,8 @@ func (m Machine) Hint(missing []string) string {
 		return hint
 	case invalid:
 		return "see the values warning, then fix them where aqt-rig validate names the file and line that set them"
+	case unresolved:
+		return "see the values warning"
 	case inLocal:
 		return "see the values warning, then fix them in " + Local
 	}
