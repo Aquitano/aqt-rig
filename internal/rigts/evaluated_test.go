@@ -59,8 +59,8 @@ func TestAnEmptyRepoHasNoLinkSources(t *testing.T) {
 	}
 }
 
-// The skill names the types allow come from every folder of the repo that holds skills, as the
-// linker finds them, and from no dot folder.
+// The skill names the types allow come from every folder of the repo that holds skills, directly
+// or in a group, as the linker finds them, and from no dot folder.
 func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -69,6 +69,7 @@ func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 		"shared/review/SKILL.md":        "# review\n",
 		"shared/pdf/SKILL.md":           "# pdf\n",
 		"shared/notes/README.md":        "# notes\n",
+		"shared/tstack/lint/SKILL.md":   "# lint\n",
 		"mac/skills/xcode/SKILL.md":     "# xcode\n",
 		".claude/skills/local/SKILL.md": "# local\n",
 		"node_modules/x/skill/SKILL.md": "# x\n",
@@ -83,7 +84,7 @@ func TestSkillFoldersMapsEachFolderOfSkillsToItsSkills(t *testing.T) {
 		}
 	}
 	text, err := Helper(t.Context(), repo, ValueTypes{})
-	want := "export type SkillFolders = {\n  readonly \"mac/skills\": \"xcode\";\n  readonly \"shared\": \"pdf\" | \"review\";\n};\n"
+	want := "export type SkillFolders = {\n  readonly \"mac\": \"xcode\" | \"skills/xcode\";\n  readonly \"mac/skills\": \"xcode\";\n  readonly \"shared\": \"pdf\" | \"review\" | \"lint\" | \"tstack/lint\";\n  readonly \"shared/tstack\": \"lint\";\n};\n"
 	if err != nil || !strings.Contains(text, want) {
 		t.Errorf("Helper: %v\n%s", err, text[strings.LastIndex(text, "export type SkillFolders"):])
 	}

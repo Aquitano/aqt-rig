@@ -586,8 +586,9 @@ func (r Repo) Show(ctx context.Context, rev, file string) (data []byte, ok bool,
 	return nil, false, err
 }
 
-// FoldersWith lists, as slash paths, the folders directly under dirs that hold a regular file
-// called name at rev. An empty rev, which Head gives before the first commit, has none.
+// FoldersWith lists, as slash paths, the folders directly under dirs, or one folder further
+// down, that hold a regular file called name at rev, leaving out a folder in a folder that holds
+// one. An empty rev, which Head gives before the first commit, has none.
 func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) ([]string, error) {
 	if rev == "" || len(dirs) == 0 {
 		return nil, nil
@@ -596,20 +597,25 @@ func (r Repo) FoldersWith(ctx context.Context, rev, name string, dirs []string) 
 	if err != nil {
 		return nil, err
 	}
-	var folders []string
+	holding := map[string]bool{}
 	for _, e := range entries {
-		if !e.Regular() || path.Base(e.Path) != name {
-			continue
+		if e.Regular() && path.Base(e.Path) == name {
+			holding[path.Dir(e.Path)] = true
 		}
-		folder := path.Dir(e.Path)
-		if slices.Contains(dirs, path.Dir(folder)) {
+	}
+	var folders []string
+	for folder := range holding {
+		parent := path.Dir(folder)
+		if slices.Contains(dirs, parent) || slices.Contains(dirs, path.Dir(parent)) && !holding[parent] {
 			folders = append(folders, folder)
 		}
 	}
+	slices.Sort(folders)
 	return folders, nil
 }
 
-// Folders lists, as slash paths, the folders directly under dirs that hold a file at rev.
+// Folders lists, as slash paths, the folders directly under dirs, and those one folder further
+// down, that hold a file at rev.
 func (r Repo) Folders(ctx context.Context, rev string, dirs []string) ([]string, error) {
 	if rev == "" || len(dirs) == 0 {
 		return nil, nil
@@ -622,9 +628,19 @@ func (r Repo) Folders(ctx context.Context, rev string, dirs []string) ([]string,
 	for _, e := range entries {
 		for _, dir := range dirs {
 			rest, inDir := strings.CutPrefix(e.Path, dir+"/")
-			name, _, nested := strings.Cut(rest, "/")
-			if folder := dir + "/" + name; inDir && nested && !slices.Contains(folders, folder) {
-				folders = append(folders, folder)
+			if !inDir {
+				continue
+			}
+			folder := dir
+			for range 2 {
+				name, after, nested := strings.Cut(rest, "/")
+				if !nested {
+					break
+				}
+				folder, rest = folder+"/"+name, after
+				if !slices.Contains(folders, folder) {
+					folders = append(folders, folder)
+				}
 			}
 		}
 	}

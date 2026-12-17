@@ -249,6 +249,8 @@ export function skills() {
   any.skills("~/.claude/skills", "common/agents/skills", { requires: { reveiw: "git" } });
   // @ts-expect-error a skill of another folder
   any.skills("~/.claude/skills", "common/agents/skills", { exclude: ["xcode"] });
+  // @ts-expect-error requires takes a skill's name, not its folder in a group
+  any.skills("~/.claude/skills", "common/agents/skills", { requires: { "tstack/lint": "git" } });
   // @ts-expect-error a folder that holds no skill yet has no names
   any.skills("~/.claude/skills", "empty/skills", { exclude: ["review"] });
   // @ts-expect-error the folder of the skills comes second, since rig.yaml no longer names it
@@ -283,6 +285,7 @@ export function fine() {
   any.toml("~/.x.toml", { retries: env.NPM_RETRIES, strict: [env.NPM_STRICT] });
   any.ini("~/.npmrc", { retries: env.NPM_RETRIES, sec: { strict: env.NPM_STRICT } });
   any.skills("~/.agents/skills", "common/agents/skills", { only: ["review", "pdf-*"], exclude: ["re?iew", "[a-z]*"] });
+  any.skills("~/.codex/skills", "common/agents/skills", { only: ["lint", "tstack/lint", "tstack/*"], requires: { lint: "git" } });
   any.skills("~/.cursor/skills", "mac/skills", { only: ["xcode"] });
   any.skills("~/.windsurf/skills", "empty/skills", { exclude: ["draft-*"] });
   // A key whose value is undefined is left out, as JSON.stringify leaves it out.

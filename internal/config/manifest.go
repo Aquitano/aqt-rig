@@ -10,7 +10,8 @@ import (
 	"strings"
 )
 
-// SkillFile is the file that makes a folder directly under a folder of skills a skill.
+// SkillFile is the file that makes a folder a skill, directly under a folder of skills or in a
+// group there.
 const SkillFile = "SKILL.md"
 
 // ManifestFile lists the skills copied from other repos, which sync never commits.
@@ -68,7 +69,13 @@ func (s Scope) addWorkingTreeSkills(repo, dir string) error {
 	case !info.IsDir():
 		return &Error{Path: dir, Message: "is a file, where an m.skills call names a folder of skills; aqt-rig validate names the call"}
 	}
-	entries, err := os.ReadDir(folder)
+	return s.addSkillsIn(repo, dir, 2)
+}
+
+// addSkillsIn adds the folders in dir that hold SkillFile, and looks for more in the others while
+// depth allows, so that a skill is directly in a folder of skills or in a group in it.
+func (s Scope) addSkillsIn(repo, dir string, depth int) error {
+	entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(dir)))
 	if err != nil {
 		return err
 	}
@@ -78,11 +85,15 @@ func (s Scope) addWorkingTreeSkills(repo, dir string) error {
 		}
 		folder := dir + "/" + entry.Name()
 		ok, err := holdsSkillFile(filepath.Join(repo, filepath.FromSlash(folder)))
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		if ok {
+		case ok:
 			s.Skills[folder] = true
+		case depth > 1:
+			if err := s.addSkillsIn(repo, folder, depth-1); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -120,18 +131,30 @@ type Skill struct {
 	Folder string
 }
 
-// SkillOf finds the skill folder a slash path is in. ok is false for a path outside every
-// skill folder, which includes a folder under a folder of skills that holds no SkillFile.
+// SkillOf finds the skill folder a slash path is in, directly in a folder of skills or in a group
+// in it. ok is false for a path outside every skill folder, which includes a file of a group. The
+// deepest skill folder wins, so a skill that became a group at another revision, or a skill of
+// another folder of skills, does not take in the skills in it.
 func (s Scope) SkillOf(file string) (Skill, bool) {
+	var found Skill
 	for _, dir := range s.Dirs {
 		rest, inDir := strings.CutPrefix(file, dir+"/")
-		name, _, inFolder := strings.Cut(rest, "/")
-		folder := dir + "/" + name
-		if inDir && inFolder && s.Skills[folder] {
-			return Skill{Name: name, Folder: folder}, true
+		if !inDir {
+			continue
+		}
+		folder := dir
+		for range 2 {
+			name, after, inFolder := strings.Cut(rest, "/")
+			if !inFolder {
+				break
+			}
+			folder, rest = folder+"/"+name, after
+			if s.Skills[folder] && len(folder) > len(found.Folder) {
+				found = Skill{Name: name, Folder: folder}
+			}
 		}
 	}
-	return Skill{}, false
+	return found, found.Folder != ""
 }
 
 // MarkOf finds the marked file or folder a slash path is.

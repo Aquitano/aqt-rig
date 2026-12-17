@@ -104,7 +104,7 @@ func Helper(ctx context.Context, repo string, types ValueTypes) (string, error) 
 	tail.WriteString("\n// ---- Written for this repo: from .env.schema, the repo's files and the skills. ----\n")
 	tail.WriteString(types.declarations())
 	tail.WriteString("\n/** The files and folders of the repo. */\nexport type RepoPath = " + sourceUnion(files) + ";\n")
-	tail.WriteString("\n/** The folders of the repo that hold skills, each with the names of its skills. */\nexport type SkillFolders = " + skillFolders(repo, files) + ";\n")
+	tail.WriteString("\n/** The folders of the repo that hold skills, each with the names of its skills and the folders of those in a group. */\nexport type SkillFolders = " + skillFolders(repo, files) + ";\n")
 	return helperHeader + served + tail.String(), nil
 }
 
@@ -187,21 +187,32 @@ func (v ValueTypes) declarations() string {
 	return "\n/** The repo has no .env.schema, so it declares no value. */\ntype Env = {};\n"
 }
 
-// skillFolders maps each folder of the repo with a skill directly in it to the union of the names
-// of its skills, and any folder to any name when the repo has no skill. A folder in a dot folder
-// is left out, as are the folders repoFiles skips.
+// skillFolders maps each folder of the repo with a skill in it, directly or in a group, to the
+// union of the names of its skills and the folders of those in a group, and any folder to any name when the repo has no skill. A
+// folder in a dot folder is left out, as are the folders repoFiles skips.
 func skillFolders(repo string, files []string) string {
 	folders := map[string]bool{}
 	for _, file := range files {
-		folder := path.Dir(path.Dir(file))
-		dotted := slices.ContainsFunc(strings.Split(folder, "/"), func(name string) bool { return strings.HasPrefix(name, ".") })
-		if path.Base(file) == config.SkillFile && folder != "." && !dotted && utf8.ValidString(folder) {
-			folders[folder] = true
+		if path.Base(file) != config.SkillFile {
+			continue
+		}
+		for _, folder := range []string{path.Dir(path.Dir(file)), path.Dir(path.Dir(path.Dir(file)))} {
+			dotted := slices.ContainsFunc(strings.Split(folder, "/"), func(name string) bool { return strings.HasPrefix(name, ".") })
+			if folder != "." && !dotted && utf8.ValidString(folder) {
+				folders[folder] = true
+			}
 		}
 	}
 	var entries strings.Builder
 	for _, folder := range slices.Sorted(maps.Keys(folders)) {
-		if names := config.SkillNames(filepath.Join(repo, filepath.FromSlash(folder))); len(names) > 0 {
+		var names, grouped []string
+		for _, skill := range config.SkillFolders(filepath.Join(repo, filepath.FromSlash(folder))) {
+			names = append(names, path.Base(skill))
+			if path.Base(skill) != skill {
+				grouped = append(grouped, skill)
+			}
+		}
+		if names = append(names, grouped...); len(names) > 0 {
 			key, _ := json.Marshal(folder)
 			fmt.Fprintf(&entries, "  readonly %s: %s;\n", key, stringUnion(names))
 		}

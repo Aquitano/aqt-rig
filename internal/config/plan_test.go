@@ -219,6 +219,28 @@ export default rig({ profiles: { lin: profile("linux", (m) => {
 	}
 }
 
+// A skill in a group is named by its name or by its folder, and two skills whose links would have
+// one name are one problem, though two agents take skills from their source.
+func TestTheCheckKnowsSkillsInGroupsAndTwoWithOneName(t *testing.T) {
+	root := repo(t)
+	write(t, root, "common/agents/skills/review/SKILL.md", "# review\n")
+	write(t, root, "common/agents/skills/tstack/lint/SKILL.md", "# lint\n")
+	write(t, root, "common/agents/skills/pstack/Review/SKILL.md", "# review\n")
+	write(t, root, "rig.ts", `import { profile, rig } from "aqt-rig";
+const agent = (m: Parameters<Parameters<typeof profile>[1]>[0], dir: string) =>
+  m.skills(dir as never, "common/agents/skills", { only: ["lint", "tstack/lint"], exclude: ["pstack/*"], requires: { lint: "gh" } } as never);
+export default rig({ profiles: { lin: profile("linux", (m) => {
+  agent(m, "~/.claude/skills");
+  agent(m, "~/.agents/skills");
+}) } });
+`)
+	build(t, root)
+	want := []string{"rig.ts:3: skills: pstack/Review and review in common/agents/skills would both be linked as review; rename one"}
+	if got := problemsOf(root); !slices.Equal(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // A machine records one source of skills, so the calls of a profile name one; another profile may
 // name another.
 func TestTheSkillsCallsOfAProfileTakeOneSource(t *testing.T) {

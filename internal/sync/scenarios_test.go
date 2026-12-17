@@ -1121,3 +1121,16 @@ func Test_s72_sync_puts_enforced_settings_back(t *testing.T) {
 		t.Errorf("with no new commit, sync puts back the enforced key and keeps the tracked one: %v, apply %+v\n%s", got, result.Apply, strings.Join(dev.lines, "\n"))
 	}
 }
+
+func Test_s73_skill_in_group_travels(t *testing.T) {
+	m := setup(t)
+	grouped := skills + "/tstack/own-c/SKILL.md"
+	m.pc.write(grouped, "# own-c\n")
+	if result := m.pc.sync(); !reflect.DeepEqual(skillNames(result.Committed), []string{"own-c"}) || result.Pushed == 0 {
+		t.Errorf("a new skill in a group is committed and pushed as an own skill: %+v", result)
+	}
+	m.devbox.sync()
+	if m.devbox.read(grouped) != "# own-c\n" || !m.devbox.linked("own-c") || m.devbox.linked("tstack") {
+		t.Error("the devbox takes in the skill and links it under its own name, not the group's")
+	}
+}

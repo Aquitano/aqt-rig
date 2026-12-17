@@ -70,7 +70,7 @@ A step runs when its check fails. It runs again on the next apply when it failed
 
 ## Skills
 
-A skill is a folder with a `SKILL.md` directly in the folder that `m.skills` or `agents()` names. All calls of a profile name the same folder.
+A skill is a folder with a `SKILL.md` directly in the folder that `m.skills` or `agents()` names, or in a group there: a folder without a `SKILL.md`. Nothing deeper is a skill, and nothing in a skill is searched for more. A skill is linked under its own name, so the agents see no group, and while two skills have one name, ignoring case, apply links no skill. A pattern in `only` or `exclude` matches a skill's name or its folder, so `pstack/*` names every skill of the group `pstack`. All calls of a profile name the same folder.
 
 aqt-rig removes, replaces or moves only the skill links it recorded. A skill you added by hand, a folder an app downloads into and a link another tool made stay. An agent's skills folder that is itself a link gets nothing linked into it.
 
@@ -102,7 +102,7 @@ Everyone who can push to the repo can run programs on every machine. `signers` i
 signers: ~/.config/aqt-rig/allowed_signers
 ```
 
-- Config is every file outside the skill folders. A change to it comes in only as the tree of a signed commit. Otherwise sync stops as `blocked` with the code `update-refused`.
+- Config is every file outside the skill folders, a file directly in a group included. A change to it comes in only as the tree of a signed commit. Otherwise sync stops as `blocked` with the code `update-refused`.
 - It fails closed: a signers file that cannot be read, git before 2.34 or a missing `ssh-keygen` stops the sync.
 - The setting is not in the repo, so no commit can turn it off.
 - Files in a skill folder are not checked, so the config must not link, import or run one. A skill is also text that an agent follows. `init` trusts the first clone. `git pull` by hand is not checked.
