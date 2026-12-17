@@ -10,6 +10,8 @@ m.json("~/.config/app/settings.json", local({ model: "opus", theme: "dark", tele
 
 Wrap a key the app's own commands change, such as a model or theme picker, in `local()`. `track()` is its earlier name and still works. A wrapper goes around a whole list, never inside one, and only in `m.json` and `m.toml`. Leave keys that belong to the app out of the profile. `aqt-rig why <file>` names the mode of each key.
 
+`sync()` shares an app's change with every machine: sync commits it to a file in `preferences/` and pushes it, and the next sync elsewhere writes it. It wraps a boolean, `sync(true)`, or a string and the strings it may be, `sync("dark", ["dark", "light"])`, and nothing else. Use it for a choice the owner makes in the app and wants on every machine, such as a theme. When two machines change one key between syncs, the second keeps its own value and reports `conflict` in `sync.shared_settings` (see `codes.md`).
+
 A key that differs from the profile before aqt-rig enforces it, such as an app's change from before 0.9.0, is in the way. Show the owner `aqt-rig diff <file>`: a terminal apply asks to take it over, once. In `apply --dry-run --json`, check `keys[].outcome` even when the file action is `update`, since apply can write one key while keeping another. A value the file held before aqt-rig has the outcome `own-value`. A key apply puts back has the outcome `wrote` and the reason `reset`. An app's change to a local key gives `changed-outside` or `conflict`.
 
 ## Files written whole

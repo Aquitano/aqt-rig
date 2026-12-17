@@ -42,7 +42,7 @@ For each of them it keeps a record with two values: `before`, what was there bef
 | A dead link, or a link into the config repo, where a link or file should go | Replaces it without asking, except for a skill link |
 | A key the profile does not declare | Never writes, removes or reports it |
 
-- In `m.json` and `m.toml` a scalar is enforced and a list is local, unless `enforce()` or `local()` says otherwise.
+- In `m.json` and `m.toml` a scalar is enforced and a list is local, unless `enforce()`, `local()` or `sync()` says otherwise. The nearest wrapper wins.
 - A key that an app changed before aqt-rig first enforced it is in the way once.
 - A value that a yes replaces becomes `before`. A real file or folder that a link replaces moves to `<path>.pre-aqt-rig`. The first write into a file you already had copies it there too. A yes removes a link in the way without touching what it points to.
 - `apply --overwrite <file>` also takes the profile's value where an app's change was kept. Nothing keeps that change.
@@ -53,6 +53,18 @@ When a line goes from `rig.ts`, its `m.when` stops holding, or the machine takes
 
 - A whole file and a link give back what was there before, as long as they still hold what aqt-rig wrote. Otherwise your change stays.
 - A JSON or TOML key keeps its current value, and aqt-rig stops managing it. It removes such a key only when it created it and a key the profile still declares needs its place.
+
+The wrapper of a JSON or TOML key decides what becomes of an app's change to it:
+
+| Wrapper | An app changes the key on one machine |
+|---|---|
+| `enforce()` | apply puts the profile's value back |
+| `local()` | the change stays on that machine |
+| `sync()` | sync commits the change to `preferences/`, and every machine takes it |
+
+- `sync()` takes a boolean, or a string and the strings it may be, as `sync("dark", ["dark", "light"])`. It takes no object, list or value of the machine. Sync shares nothing else of the file.
+- Sync shares a change only after every config commit of this machine is pushed, and with `--no-push` it shares none. `status` and `sync --json` name each held key and why.
+- When the repo's value changed too, the app's value stays on that machine, and sync reports the key as a conflict. No output shows the value. `apply --overwrite <file>` takes the repo's.
 
 A call that needs a value the machine does not have **waits**. Nothing of that file is written or given back, and the run does not fail.
 
@@ -84,6 +96,7 @@ The timer runs `aqt-rig sync` every `sync.every`, an hour in the example. One ru
 4. Moves the checkout forward, or merges when both sides have commits. It tests the merge outside the working tree first. On a conflict, or when git would overwrite a local file, nothing changes and the run stops.
 5. Pushes, but only when every outgoing commit touches nothing except own skills and marked files. Your other commits wait for your own push.
 6. Runs `apply` when the commit changed, or the last apply failed, held back or waits for values. Otherwise it only puts enforced keys back.
+7. Shares what apps changed at keys that `sync()` wraps, in one commit that it pushes before the checkout moves to it.
 
 Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there. A repo without a remote only commits and applies.
 
@@ -105,6 +118,7 @@ signers: ~/.config/aqt-rig/allowed_signers
 - Config is every file outside the skill folders, a file directly in a group included. A change to it comes in only as the tree of a signed commit. Otherwise sync stops as `blocked` with the code `update-refused`.
 - It fails closed: a signers file that cannot be read, git before 2.34 or a missing `ssh-keygen` stops the sync.
 - The setting is not in the repo, so no commit can turn it off.
+- A value that `sync()` shares is config, and sync commits it unsigned. A machine with `signers` stops as `blocked` on it until you sign a commit that holds it.
 - Files in a skill folder are not checked, so the config must not link, import or run one. A skill is also text that an agent follows. `init` trusts the first clone. `git pull` by hand is not checked.
 
 To turn it on, sign your commits with an SSH key (`git config --global gpg.format ssh`, `user.signingkey` and `commit.gpgsign true`), write one line per trusted key into the file, such as `me@example.com ssh-ed25519 AAAA...`, and copy it to each machine outside the repo.

@@ -93,6 +93,26 @@ Findings come worst first. Start with the first one.
 | `profile-unknown` | The profile this machine should use is not declared in `rig.ts`. | Run `aqt-rig profiles` and tell the owner which profile is missing. |
 | `unexpected` | A failure nobody planned for, such as git being busy. | Run `aqt-rig sync` once more. If it fails the same way, report `sync.reason.message` to the owner. |
 
+## `sync.shared_settings[].state`
+
+Each entry is a key that `sync()` wraps whose value an app changed on this machine, as `file` and `key`. No entry holds the value.
+
+| State | Means | What you do |
+|---|---|---|
+| `shared` | The last sync committed and pushed the app's value, and every machine takes it on its next sync. | Nothing. |
+| `conflict` | The repo's value changed too, so the app's value stays on this machine only. | Tell the owner. `aqt-rig apply --overwrite <file>` takes the repo's value, and only the owner decides that. |
+| `held` | The last sync did not share the value, for the `reason` below. | Act on the reason. |
+
+## `sync.shared_settings[].reason`
+
+| Reason | Means | What you do |
+|---|---|---|
+| `config-unpushed` | This machine has config commits that sync does not push, and a shared value goes out only after them. | Tell the owner that those commits wait for their own `git push`. |
+| `no-push` | The sync ran with `--no-push`. | Nothing. The next sync without it shares the value. |
+| `push-failed` | The push of the value failed. | Nothing. The next sync tries again. |
+| `not-allowed` | The app's value is not one that `sync()` allows at that key. | Tell the owner. Add the value to the choices in `rig.ts`, or set the app back. |
+| `no-commit` | The repo has no commit yet. | Nothing until the owner's first commit. |
+
 ## `waiting.files[].why`
 
 | Why | Means | What you do |
