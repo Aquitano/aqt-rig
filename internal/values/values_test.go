@@ -205,6 +205,30 @@ func TestAnInvalidValueIsReportedAndNeverAskedFor(t *testing.T) {
 	}
 }
 
+// A locked password manager breaks no rule, so apply does not send anyone to correct the value. A
+// call that fails on every machine is for validate, which names its line.
+func TestAValueItsSourceDoesNotGiveIsNotCalledWrong(t *testing.T) {
+	tools, plan := repo(t, "API_KEY", "MISUSED")
+	write(t, tools.Repo, secrets.Schema, "# @sensitive\nAPI_KEY=exec(\"exit 3\")\n# @sensitive\nMISUSED=exec()\n")
+	m, err := values.Load(context.Background(), tools, plan, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"API_KEY got no value from the source .env.schema names, such as a password manager that is locked; run varlock load in the repo to see why",
+		"MISUSED breaks its rule in .env.schema; the value is sensitive, so Varlock's message is not shown",
+	}
+	if !slices.Equal(m.Problems, want) {
+		t.Errorf("problems %q", m.Problems)
+	}
+	if hint := m.Hint([]string{"MISUSED"}); !strings.Contains(hint, "where aqt-rig validate names the file and line") {
+		t.Errorf("hint for a misused function %q", hint)
+	}
+	if hint := m.Hint([]string{"API_KEY"}); hint != "see the values warning" {
+		t.Errorf("hint %q", hint)
+	}
+}
+
 // A name .env.schema does not declare is declared there, not answered or added to .env.local.
 func TestANameTheSchemaDoesNotDeclareIsNeverAskedFor(t *testing.T) {
 	tools, plan := repo(t, "GIT_SIGNING_FORMAT", "UNDECLARED", "PORT")

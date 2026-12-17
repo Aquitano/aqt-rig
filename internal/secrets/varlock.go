@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -33,6 +34,35 @@ const required = "Value is required but is currently empty"
 
 // SensitiveProblem stands in for Varlock's message about a value that is not public.
 const SensitiveProblem = "breaks its rule in " + Schema + "; the value is sensitive, so Varlock's message is not shown"
+
+// UnresolvedProblem stands in for Varlock's message about a value that is not public and that its
+// source did not give.
+const UnresolvedProblem = "got no value from the source " + Schema + " names, such as a password manager that is locked" + seeWhy
+
+var (
+	// unresolved is Varlock's problem for a function, such as exec() or a plugin's, that failed.
+	unresolved = regexp.MustCompile(`^(?:\w+\(\): |error resolving value: )`)
+	// misused is Varlock's problem for a function called in a way that fails on every machine: a
+	// reference to a name the schema does not have, the wrong number or kind of arguments, an
+	// argument that has to be written out or is out of range, or forEnv(), since aqt-rig sets no
+	// current environment. An unknown function is not one,
+	// since a plugin's function is unknown only where the plugin did not load.
+	misused = regexp.MustCompile(`^(?:` + strings.Join([]string{
+		`\w+\(\): expects (?:exactly|at least|at most) \d+ `,
+		`\w+\(\): Resolver (?:does not support|expects only) key-value args`,
+		`After switching to key-value function args`,
+		`\w+\(\): (?:\w+\(\) )?[\w ]*(?:must be|expects) a (?:single )?static `,
+		`(?:forEnv|ref|regex|randomNum|randomHex|randomString)\(\): `,
+		`generateOtp\(\): (?:digits|period|algorithm|encoding) `,
+		`cache\(\): cannot cache `,
+	}, "|") + `)`)
+)
+
+// Misused says whether .env.schema calls a function in a way that fails on every machine.
+func (v Value) Misused() bool { return misused.MatchString(v.Problem) }
+
+// Unresolved says whether the value's source gave none here, so there is no line to correct.
+func (v Value) Unresolved() bool { return unresolved.MatchString(v.Problem) && !v.Misused() }
 
 // Missing says whether the value is required and has none.
 func (v Value) Missing() bool { return v.Problem == required }

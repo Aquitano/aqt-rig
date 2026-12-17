@@ -49,6 +49,6 @@ A constant that every machine of a profile shares and that is not secret is no v
 
 1. Run `aqt-rig env add NAME` once per name and commit `.env.schema`. Pass only the name. The command creates the schema and downloads Varlock if needed. A new variable is sensitive by default. A step environment or condition needs a public value. Use `--public` only for a value the owner allows output to show. The flag leaves an existing declaration unchanged.
 2. For a machine's own value, ask the owner to run `aqt-rig apply` at a terminal, which asks for each missing value and appends the answer to `.env.local`. It does not ask for a name `.env.local` already has a line for, even an empty one; then the owner fixes that line, as apply's hint says.
-3. For a secret every machine shares, ask the owner to add it where `.env.schema` tells Varlock to read shared values, such as a Varlock plugin for a password manager. The owner sets that up and runs those tools.
+3. For a secret every machine shares, ask the owner to add it where `.env.schema` tells Varlock to read shared values, such as a Varlock plugin for a password manager. For 1Password, the lines to put in `.env.schema` are under Values in aqt-rig's `docs/spec.md`. The owner sets that up and runs those tools.
 
 An invalid value is fixed by the owner in the file `aqt-rig validate` names.
