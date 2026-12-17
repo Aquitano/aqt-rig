@@ -437,7 +437,7 @@ func decodeSync(value, choices Value) (Value, error) {
 // string one of its choices.
 func (v Value) Allows(other *doc.Value) bool {
 	switch {
-	case other == nil || v.Mode != Sync:
+	case other == nil:
 		return false
 	case len(v.Choices) == 0:
 		return other.Kind == doc.Bool

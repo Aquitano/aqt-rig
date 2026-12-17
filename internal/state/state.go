@@ -362,6 +362,44 @@ type SyncResult struct {
 	WantedRelease string `json:"wanted_release,omitempty"`
 	// Apply is what apply reported, when it ran.
 	Apply *ApplyResult `json:"apply,omitempty"`
+	// Shared are the keys sync() wraps that an app changed here, and what the run did with each.
+	Shared []SharedSetting `json:"shared_settings,omitempty"`
+}
+
+// SharedState is what a sync did with a key sync() wraps whose value an app changed.
+type SharedState string
+
+const (
+	// Shared is a value sync committed and pushed for every machine.
+	Shared SharedState = "shared"
+	// SharedConflict is a value the repo changed too, so the app's value stays on this machine.
+	SharedConflict SharedState = "conflict"
+	// SharedHeld is a value sync did not share in this run, for the reason HeldReason gives.
+	SharedHeld SharedState = "held"
+)
+
+// HeldReason says why sync did not share a value an app changed.
+type HeldReason string
+
+const (
+	// HeldByUnpushed is a config commit of this machine that sync does not push, which a shared
+	// value would have to go out after.
+	HeldByUnpushed HeldReason = "config-unpushed"
+	HeldByNoPush   HeldReason = "no-push"
+	HeldByPush     HeldReason = "push-failed"
+	// HeldNotAllowed is a value that sync() does not allow at that key.
+	HeldNotAllowed HeldReason = "not-allowed"
+	// HeldNoCommit is a repo without a commit yet, which a shared value would follow.
+	HeldNoCommit HeldReason = "no-commit"
+)
+
+// SharedSetting is a key sync() wraps whose value an app changed here: its file, its key and
+// what sync did with it. It never holds the value.
+type SharedSetting struct {
+	File   string      `json:"file"`
+	Key    string      `json:"key"`
+	State  SharedState `json:"state"`
+	Reason HeldReason  `json:"reason,omitempty"`
 }
 
 // SyncRecord is the last sync and the times status needs to judge it.

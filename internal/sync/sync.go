@@ -181,9 +181,9 @@ func (r *run) steps() error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply}
+	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply, r.share}
 	if r.result.LocalOnly {
-		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply}
+		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply, r.share}
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {

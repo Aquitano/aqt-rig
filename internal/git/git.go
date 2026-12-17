@@ -703,6 +703,34 @@ func (r Repo) CommitTree(ctx context.Context, tree, message string, parents ...s
 	return r.text(ctx, append(args, tree)...)
 }
 
+// CommitFiles makes a commit on parent of its tree with files, by their slash paths, set to their
+// content, without signing it. It touches no branch, no working tree and not the index.
+func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte) (commit string, err error) {
+	dir, err := os.MkdirTemp("", "aqt-rig-index-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	if _, err := r.runWith(ctx, timeout, index, nil, "read-tree", parent); err != nil {
+		return "", err
+	}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		blob, err := r.runWith(ctx, timeout, nil, bytes.NewReader(files[path]), "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		if _, err := r.runWith(ctx, timeout, index, nil, "update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(blob))+","+path); err != nil {
+			return "", err
+		}
+	}
+	tree, err := r.runWith(ctx, timeout, index, nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return r.CommitTree(ctx, strings.TrimSpace(string(tree)), message, parent)
+}
+
 // FastForward moves the branch and the working tree to commit, which must descend from HEAD.
 // Git refuses when a local change or an ignored file is in the way; nothing is stashed and no
 // merge is opened.

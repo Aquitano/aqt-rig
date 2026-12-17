@@ -128,7 +128,10 @@ type Sync struct {
 	Committed        []Commit        `json:"committed"`
 	Pushed           int             `json:"pushed"`
 	Held             int             `json:"held"`
-	Hint             string          `json:"hint,omitempty"`
+	// Shared are the keys sync() wraps that an app changed here, and what the last sync did with
+	// each. It is optional, so a hub that reads schema 8 takes reports with and without it.
+	Shared []state.SharedSetting `json:"shared_settings,omitempty"`
+	Hint   string                `json:"hint,omitempty"`
 }
 
 // Commit is a commit the last sync made, of an own skill or of a file a call marks with sync: true.
@@ -421,6 +424,7 @@ func SyncOf(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 	for _, c := range last.Committed {
 		s.Committed = append(s.Committed, Commit(c))
 	}
+	s.Shared = last.Shared
 	s.Hint = syncHint(last)
 	return s
 }

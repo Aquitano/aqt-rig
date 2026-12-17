@@ -1,0 +1,107 @@
+package sync_test
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/rigtest"
+	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
+)
+
+// shareTheme declares ~/tool.json with an enforced model and a theme that sync() shares, and
+// brings it to every machine.
+func shareTheme(w *world) {
+	w.t.Helper()
+	w.pc.declareTool(map[string]any{"model": "opus", "theme": rigtest.Sync("dark", "dark", "light", "dim")})
+	for _, m := range w.all() {
+		m.sync()
+	}
+}
+
+func Test_s76_shared_setting_reaches_every_machine(t *testing.T) {
+	w := setup(t)
+	pc, mac := w.pc, w.mac
+	shareTheme(w)
+	pc.writeHome("tool.json", `{"model": "opus", "theme": "light"}`)
+	result := pc.sync()
+	want := []state.SharedSetting{{File: "~/tool.json", Key: "theme", State: state.Shared}}
+	if !reflect.DeepEqual(result.Shared, want) || result.State != state.SyncOK {
+		t.Fatalf("the app's change is shared: %+v %s\n%s", result.Shared, reason(result), strings.Join(pc.lines, "\n"))
+	}
+	if got := pc.git("log", "-1", "--format=%s", "origin/main"); got != "chore(settings): sync theme in ~/tool.json from pc" || pc.head() != pc.git("rev-parse", "origin/main") {
+		t.Errorf("one commit goes out and the checkout moves to it: %s", got)
+	}
+	mac.sync()
+	if mac.homeJSON("tool.json")["theme"] != "light" {
+		t.Errorf("the next sync of another machine takes the shared value: %s", mac.readHome("tool.json"))
+	}
+	head := pc.head()
+	if again := pc.sync(); len(again.Shared) != 0 || pc.head() != head {
+		t.Errorf("a value already shared is not shared again: %+v", again.Shared)
+	}
+}
+
+func Test_s77_shared_setting_conflict_keeps_both_apps(t *testing.T) {
+	w := setup(t)
+	pc, mac := w.pc, w.mac
+	shareTheme(w)
+	pc.writeHome("tool.json", `{"model": "opus", "theme": "light"}`)
+	mac.writeHome("tool.json", `{"model": "opus", "theme": "dim"}`)
+	pc.sync()
+	result := mac.sync()
+	want := []state.SharedSetting{{File: "~/tool.json", Key: "theme", State: state.SharedConflict}}
+	if !reflect.DeepEqual(result.Shared, want) || result.State != state.SyncOK || mac.homeJSON("tool.json")["theme"] != "dim" {
+		t.Fatalf("the mac keeps its app's value and says so: %+v %s, %s", result.Shared, reason(result), mac.readHome("tool.json"))
+	}
+	if !mac.printed("theme in ~/tool.json: kept here, the repo's value changed too") || mac.printed(`"dim"`) {
+		t.Errorf("the conflict names the key and never the value:\n%s", strings.Join(mac.lines, "\n"))
+	}
+	pc.sync()
+	if pc.homeJSON("tool.json")["theme"] != "light" {
+		t.Errorf("the pc's value stays too: %s", pc.readHome("tool.json"))
+	}
+}
+
+func Test_s78_only_shared_keys_are_committed(t *testing.T) {
+	w := setup(t)
+	pc := w.pc
+	shareTheme(w)
+	pc.writeHome("tool.json", `{"model": "sonnet", "theme": "light", "app": "mine"}`)
+	pc.sync()
+	changed := strings.Fields(pc.git("show", "--format=", "--name-only", "origin/main"))
+	if want := []string{config.PreferenceFile("~/tool.json", []string{"theme"})}; !reflect.DeepEqual(changed, want) {
+		t.Errorf("the commit holds the shared key alone: %v", changed)
+	}
+	for _, m := range []*machine{w.mac, w.devbox} {
+		m.sync()
+		want := map[string]any{"model": "opus", "theme": "light"}
+		if got := m.homeJSON("tool.json"); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s takes the theme and none of the pc's other keys: %v", m.name, got)
+		}
+	}
+}
+
+func Test_s79_unpushed_config_holds_shared_settings(t *testing.T) {
+	w := setup(t)
+	pc := w.pc
+	shareTheme(w)
+	pc.write("zshrc", "alias v2\n")
+	pc.commitAll("feat: zshrc v2")
+	pc.writeHome("tool.json", `{"model": "opus", "theme": "light"}`)
+	remote := pc.git("rev-parse", "origin/main")
+	result := pc.sync()
+	want := []state.SharedSetting{{File: "~/tool.json", Key: "theme", State: state.SharedHeld, Reason: state.HeldByUnpushed}}
+	if !reflect.DeepEqual(result.Shared, want) || pc.git("rev-parse", "origin/main") != remote || !reflect.DeepEqual(pc.state().Sync.Last.Shared, want) {
+		t.Fatalf("an unpushed config commit holds the shared value, and the state says why: %+v\n%s", result.Shared, strings.Join(pc.lines, "\n"))
+	}
+	if preview := pc.syncWith(sync.Options{DryRun: true}); !reflect.DeepEqual(preview.Shared, want) {
+		t.Errorf("a dry run says the same: %+v", preview.Shared)
+	}
+	pc.git("push", "-q", "origin", "main")
+	if again := pc.sync(); len(again.Shared) != 1 || again.Shared[0].State != state.Shared {
+		t.Errorf("once the owner pushed, the next sync shares it: %+v\n%s", again.Shared, strings.Join(pc.lines, "\n"))
+	}
+}

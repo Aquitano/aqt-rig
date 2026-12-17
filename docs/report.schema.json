@@ -399,6 +399,16 @@
       ],
       "type": "object"
     },
+    "HeldReason": {
+      "enum": [
+        "config-unpushed",
+        "no-push",
+        "push-failed",
+        "not-allowed",
+        "no-commit"
+      ],
+      "type": "string"
+    },
     "LinkAction": {
       "enum": [
         "made",
@@ -677,6 +687,36 @@
       ],
       "type": "string"
     },
+    "SharedSetting": {
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/HeldReason"
+        },
+        "state": {
+          "$ref": "#/$defs/SharedState"
+        }
+      },
+      "required": [
+        "file",
+        "key",
+        "state"
+      ],
+      "type": "object"
+    },
+    "SharedState": {
+      "enum": [
+        "shared",
+        "conflict",
+        "held"
+      ],
+      "type": "string"
+    },
     "SkillAction": {
       "enum": [
         "linked",
@@ -886,6 +926,12 @@
               "type": "null"
             }
           ]
+        },
+        "shared_settings": {
+          "items": {
+            "$ref": "#/$defs/SharedSetting"
+          },
+          "type": "array"
         },
         "state": {
           "$ref": "#/$defs/SyncState"

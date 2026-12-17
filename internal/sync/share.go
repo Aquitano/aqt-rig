@@ -1,0 +1,138 @@
+package sync
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+
+	"github.com/Aquitano/aqt-rig/internal/apply"
+	"github.com/Aquitano/aqt-rig/internal/config"
+	"github.com/Aquitano/aqt-rig/internal/generated"
+	"github.com/Aquitano/aqt-rig/internal/git"
+	"github.com/Aquitano/aqt-rig/internal/names"
+	"github.com/Aquitano/aqt-rig/internal/state"
+)
+
+// share is the last step: it commits each value an app changed at a key sync() wraps to the
+// key's file in preferences/, all in one commit, and pushes that commit before the checkout moves
+// to it, so a refused push leaves nothing behind and the next run tries again. A key the repo
+// changed too keeps the app's value on this machine.
+func (r *run) share() error {
+	report := cmp.Or(r.result.Report, r.result.Settings)
+	if report == nil || len(report.AppChanged) == 0 {
+		return nil
+	}
+	files, shared, err := r.sharedFiles(report.AppChanged)
+	if err != nil || len(shared) == 0 {
+		return err
+	}
+	if r.opts.DryRun {
+		r.print(apply.OK, "shared", "would share "+names.List(shared))
+		return nil
+	}
+	message := fmt.Sprintf("chore(settings): sync %s from %s", names.List(shared), r.env.Machine)
+	commit, err := r.repo.CommitFiles(r.ctx, r.target, message, files)
+	if err != nil {
+		return err
+	}
+	if !r.result.LocalOnly {
+		if err := r.repo.Push(r.ctx, r.upstream.Remote, commit, r.upstream.Merge); err != nil {
+			r.sharePushFailed(oneLine(git.Message(err)))
+			return nil
+		}
+	}
+	if err := r.moveTo(r.target, commit); err != nil {
+		return err
+	}
+	r.target = commit
+	r.print(apply.OK, "shared", "shared "+names.List(shared))
+	return nil
+}
+
+// sharedFiles records what the run does with each key an app changed, and returns the content of
+// the files of the keys it shares, by path, with their names.
+func (r *run) sharedFiles(changes []generated.AppChanged) (map[string][]byte, []string, error) {
+	held := r.sharingHeld()
+	files := map[string][]byte{}
+	var shared, kept []string
+	for _, changed := range changes {
+		setting := state.SharedSetting{File: changed.Target, Key: changed.Path.String(), State: state.Shared}
+		name := setting.Key + " in " + setting.File
+		switch {
+		case changed.Conflict:
+			setting.State = state.SharedConflict
+			kept = append(kept, name)
+		case !changed.Allowed:
+			setting.State, setting.Reason = state.SharedHeld, state.HeldNotAllowed
+			r.print(apply.Warn, "shared", name+": not shared, the app's value is not one sync() allows there")
+		case held != "":
+			setting.State, setting.Reason = state.SharedHeld, held
+		default:
+			value, err := json.Marshal(changed.Value)
+			if err != nil {
+				return nil, nil, err
+			}
+			data, err := config.Preference{Target: changed.Target, Key: changed.Path, Value: value}.Encode()
+			if err != nil {
+				return nil, nil, err
+			}
+			files[config.PreferenceFile(changed.Target, changed.Path)] = data
+			shared = append(shared, name)
+		}
+		r.result.Shared = append(r.result.Shared, setting)
+	}
+	if len(kept) > 0 {
+		r.print(apply.Warn, "shared", names.List(kept)+": kept here, the repo's value changed too")
+	}
+	if held != "" && len(r.result.Shared) > len(kept) {
+		r.print(apply.Info, "shared", "nothing shared: "+HeldText(held))
+	}
+	return files, shared, nil
+}
+
+// sharePushFailed holds the values the push of the share commit would have shared.
+func (r *run) sharePushFailed(message string) {
+	r.result.State = state.SyncPushFailed
+	r.result.Reason = &state.Reason{Code: state.ReasonPushFailed, Message: message}
+	for i := range r.result.Shared {
+		if r.result.Shared[i].State == state.Shared {
+			r.result.Shared[i].State, r.result.Shared[i].Reason = state.SharedHeld, state.HeldByPush
+		}
+	}
+	r.print(apply.Fail, "shared", "push failed, retried next run: "+message)
+}
+
+// sharingHeld says why this run shares nothing, or "" when it may: a shared value goes out only
+// after every config commit of this machine, which sync does not push.
+func (r *run) sharingHeld() state.HeldReason {
+	switch {
+	case r.target == "":
+		return state.HeldNoCommit
+	case r.result.Held > 0:
+		return state.HeldByUnpushed
+	case r.result.LocalOnly:
+		return ""
+	case r.opts.NoPush:
+		return state.HeldByNoPush
+	case r.result.State == state.SyncPushFailed:
+		return state.HeldByPush
+	}
+	return ""
+}
+
+// HeldText says for people why sync did not share a value an app changed.
+func HeldText(reason state.HeldReason) string {
+	switch reason {
+	case state.HeldByUnpushed:
+		return "this machine has config commits that sync does not push, and a shared value goes out after them"
+	case state.HeldByNoPush:
+		return "--no-push"
+	case state.HeldByPush:
+		return "the push failed"
+	case state.HeldNoCommit:
+		return "the repo has no commit yet"
+	case state.HeldNotAllowed:
+		return "the app's value is not one sync() allows"
+	}
+	return string(reason)
+}
