@@ -2,7 +2,7 @@
 
 ## The shape of the config
 
-`rig.ts` declares profiles. `aqt-rig profiles` lists them and the default for each OS. A profile calls its modules on one machine in order, as in `profile("linux", base, codingAgents)`. A module is an ordinary function that takes the machine `m`. Pass `(m) => base(m, options)` to supply options. A `Module` accepts any OS and a `Module<"linux">` can use `m.wsl`. Keep the single callback form until every machine that applies the repo runs at least 0.6.0.
+`rig.ts` declares profiles. `aqt-rig profiles` lists them and the default for each OS. A profile calls its modules on one machine in order, as in `profile("linux", base, codingAgents)`. A module is an ordinary function that takes the machine `m`. Pass `(m) => base(m, options)` to supply options. A `Module` accepts any OS and a `Module<"linux">` can use `m.wsl`.
 
 - `m.link(target, source)` links a file or folder of the repo into the home folder.
 - `m.json(target, data)` and `m.toml(target, data)` set single keys in a file an app also writes. `m.ini`, `m.gitconfig` and `m.text` write a whole file. See `files.md`.
