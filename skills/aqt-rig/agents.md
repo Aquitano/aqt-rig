@@ -32,6 +32,10 @@ To share a gateway with every machine, declare its addresses in `.env.schema` as
 
 The owner signs in on that machine, in `~/.local/share/cliproxyapi`, with `./cli-proxy-api --config config.yaml --claude-login` or `--codex-device-login`. Before that, tell them that Anthropic's terms allow a plan's login for its own applications only. Never sign in for them, and never read or copy `~/.cli-proxy-api`, which holds their logins.
 
+## T3 Code
+
+`aqt-rig module add t3code` copies `t3code(m, { agents, limits })` into `lib/t3code/`. It sets which of Claude, Codex and OpenCode T3 Code offers, and connects a CLIProxyAPI's usage limits. The owner installs T3 Code.
+
 ## Library modules
 
 A library module, such as `agents`, is used only as the repo's own copy in `lib/<module>/`, which `lib/modules.json` records. Edit the copy in place; it is the repo's code.

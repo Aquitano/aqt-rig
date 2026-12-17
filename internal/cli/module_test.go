@@ -347,6 +347,55 @@ export default rig({ profiles: { main: profile("linux", (m) => {
 	mustRead(t, filepath.Join(f.home, ".cli-proxy-api", "claude-me@example.com.json"))
 }
 
+// T3 Code reads the management key from a file of its own, byte for byte, and adds keys of its own
+// to settings.json, which a later apply leaves alone.
+func TestT3codeWritesTheKeyWhereT3CodeReadsItAndKeepsWhatT3CodeAdds(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.expect(0, "--repo", f.repo, "module", "add", "t3code")
+	f.write(f.repo, "rig.ts", `import { profile, rig } from "aqt-rig";
+import { t3code } from "./lib/t3code/index.ts";
+export default rig({ profiles: { main: profile("`+string(f.config.Profiles["main"].OS)+`", (m) => {
+  t3code(m, { agents: ["claude", "opencode"], limits: { url: "https://models.example.test", managementKey: "s3cret" } });
+}) }, default: { `+string(f.config.Profiles["main"].OS)+`: "main" } });`)
+	settings := filepath.Join(f.home, ".t3", "userdata", "settings.json")
+	secret := filepath.Join(f.home, ".t3", "userdata", "secrets", "usage-limit-source-Y2xpcHJveHk.bin")
+
+	f.expect(0, "--repo", f.repo, "apply")
+	var written struct {
+		ProviderInstances map[string]struct {
+			Driver  string
+			Enabled bool
+		}
+		UsageLimitSources map[string]map[string]string
+	}
+	if err := json.Unmarshal([]byte(mustRead(t, settings)), &written); err != nil {
+		t.Fatal(err)
+	}
+	enabled := map[string]bool{}
+	for name, instance := range written.ProviderInstances {
+		enabled[name] = instance.Enabled && instance.Driver == name
+	}
+	source := map[string]string{"kind": "cliproxy", "label": "CLIProxyAPI", "url": "https://models.example.test", "managementKey": "••••••"}
+	if !maps.Equal(enabled, map[string]bool{"claudeAgent": true, "codex": false, "opencode": true}) || !maps.Equal(written.UsageLimitSources["cliproxy"], source) {
+		t.Errorf("settings.json:\n%s", mustRead(t, settings))
+	}
+	if got := mustRead(t, secret); got != "s3cret" {
+		t.Errorf("the key file holds %q", got)
+	}
+	if info, err := os.Stat(filepath.Dir(secret)); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm()&0o077 != 0) {
+		t.Errorf("the folder of the key is %v, %v", info.Mode(), err)
+	}
+
+	byT3 := strings.Replace(mustRead(t, settings), `"cliproxy": {`, `"cliproxy": {"enabled": true, `, 1)
+	byT3 = strings.Replace(byT3, "{", `{"providerDisplayNamesMigrated": true, `, 1)
+	f.write(f.home, ".t3/userdata/settings.json", byT3)
+	f.expect(0, "--repo", f.repo, "apply")
+	if got := mustRead(t, settings); got != byT3 || mustRead(t, secret) != "s3cret" {
+		t.Errorf("a second apply changed settings.json to:\n%s", got)
+	}
+}
+
 func TestGitUsesTheIdentityForTheMostSpecificRepositoryFolder(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -391,7 +440,7 @@ export default rig({ profiles: {
 func TestModuleListSaysWhatEachModuleDoesAndHowTheRepoCopyStands(t *testing.T) {
 	t.Parallel()
 	out := setup(t).expect(0, "module", "list")
-	for _, want := range []string{"agents   agents() sets up each coding agent", "argus    argus() installs", "cliproxy cliproxy() runs", "git      gitIdentities() chooses"} {
+	for _, want := range []string{"agents   agents() sets up each coding agent", "argus    argus() installs", "cliproxy cliproxy() runs", "git      gitIdentities() chooses", "t3code   t3code() sets"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("module list without a repo does not say %q:\n%s", want, out)
 		}
@@ -432,7 +481,7 @@ func TestModuleListSaysWhatEachModuleDoesAndHowTheRepoCopyStands(t *testing.T) {
 		}
 		got = append(got, m.Name+": "+state)
 	}
-	if want := []string{"agents: current", "argus: no copy", "cliproxy: no copy", "git: no copy", "old: unknown"}; result.Result.Repo != f.repo || !slices.Equal(got, want) {
+	if want := []string{"agents: current", "argus: no copy", "cliproxy: no copy", "git: no copy", "t3code: no copy", "old: unknown"}; result.Result.Repo != f.repo || !slices.Equal(got, want) {
 		t.Errorf("module list --json gives the repo %s and %v, want %s and %v", result.Result.Repo, got, f.repo, want)
 	}
 }

@@ -51,7 +51,7 @@ porting my old setup file by file, and give me a reason for each shell step.
 - **Write the config in TypeScript.** A module is a function that takes a machine. In `rig.ts`, `profile("linux", base, codingAgents)` calls both functions on the same machine, in order. The editor knows which files you can link, which variables you declared and which calls your OS supports. The built-in engine runs the config without Node. `aqt-rig validate` checks the types with a pinned compiler when you have a `tsconfig.json` and the compiler is installed.
 - **Set up every machine from one git repository.** Each profile picks an OS and an ordered list of modules. `aqt-rig` runs install steps, sets keys in JSON and TOML files, writes INI, git config and text files whole, with values from a [Varlock](https://varlock.dev) schema, links dotfiles into your home folder, and links skills into `~/.claude/skills`, `~/.agents/skills`, or any other folder a profile declares with `m.skills`.
 - **Set up your coding agents in one call.** `agents(m, { instructions, for: { claude: {}, codex: {} }, skills: { from }, mcp, gateway })` links each agent's instructions and skills and writes its MCP servers, gateway and settings into its own files. The module is one record per agent, and the repo holds it as its own copy in `lib/agents/`: `aqt-rig new` writes it, `aqt-rig module add agents` copies it into an older repo, and `aqt-rig module outdated` and `aqt-rig module update` keep it in step with later releases. A release never changes a repo's copy.
-- **Send every agent through one model proxy.** `gateway: { url, key }` points all your agents at a proxy such as CLIProxyAPI, and the [`cliproxy` module](docs/modules/cliproxy.md) runs one on a Linux machine.
+- **Send every agent through one model proxy.** `gateway: { url, key }` points all your agents at a proxy such as CLIProxyAPI, and the [`cliproxy` module](docs/modules/cliproxy.md) runs one on a Linux machine. See [Your coding stack in one file](#your-coding-stack-in-one-file).
 - **Edit a skill once and get it on every machine.** Every hour, `aqt-rig sync` commits own skills untouched for 10 minutes, fetches remote changes, pushes when only own skills changed, and applies updates.
 - **Set the keys you care about, and let apps keep the rest.** Apps rewrite their own settings files. `m.json` and `m.toml` set single keys, and `aqt-rig apply` decides each key on its own: it writes a key the file does not hold, keeps one an app changed and says so, and never touches the app's other keys. A TOML file keeps its comments and layout. JSON has no comments, so a JSON file that changes is written again with two-space indentation and its keys in their order. On a machine where the file already exists, the first apply only adds the profile's keys. `aqt-rig diff` shows key by key what apply would write and what it keeps. `m.ini` and `m.gitconfig` write the whole file from their keys, as `m.text` does: on a machine that already has a `~/.npmrc`, `apply` and `init` keep it and ask at a terminal whether to replace it. A yes keeps the old one to give back when the line goes, and copies it to `~/.npmrc.pre-aqt-rig` first.
 - **Change a linked file on one machine and get it on the others.** `m.link("~/.config/starship.toml", "base/starship.toml", { sync: true })` makes sync commit an edit of the linked file once it has been quiet for 10 minutes, and push it. When two machines change the same lines, sync stops at the conflict and overwrites nothing.
@@ -126,6 +126,45 @@ After `apply`, Git uses the work email for repositories under `~/work`. Other re
 Every command takes `--json` and then prints one JSON document for programs: `status`, `validate` and `why` their own, every other command its lines, its exit code and, where it has one, its result. See [JSON output](docs/spec.md#json-output).
 
 aqt-rig reads every value through [Varlock](https://varlock.dev). `.env.schema` declares each value, and each machine keeps its own values in `.env.local`, which git ignores. Secrets come from wherever `.env.schema` tells Varlock to read them: one of Varlock's plugins, such as 1Password, or a command such as `sops` through `exec()`. You run `sops`, `age-keygen` or `op` yourself. 1Password takes [three lines](docs/spec.md#values) at the top of `.env.schema`, and the timer's runs need a service-account token they can read without a person. See [Values](docs/spec.md#values).
+
+## Your coding stack in one file
+
+```sh
+aqt-rig module add cliproxy
+aqt-rig module add t3code
+aqt-rig env add MODELS_KEY
+```
+
+```ts
+// rig.ts
+import { env, profile, rig, type Linux, type Machine } from "aqt-rig";
+import { agents } from "./lib/agents/index.ts";
+import { cliproxy } from "./lib/cliproxy/index.ts";
+import { t3code } from "./lib/t3code/index.ts";
+
+const proxy = { url: "https://models.example.ts.net", key: env.MODELS_KEY } as const;
+
+const codingAgents = (m: Machine) =>
+  agents(m, {
+    instructions: "common/agents/AGENTS.md",
+    skills: { from: "common/agents/skills" },
+    for: { claude: {}, codex: {} },
+    gateway: proxy,
+  });
+
+const runsProxy = (m: Linux) => cliproxy(m, { key: proxy.key });
+const t3 = (m: Machine) => t3code(m, { agents: ["claude", "codex"] });
+
+export default rig({
+  profiles: {
+    server: profile("linux", codingAgents, runsProxy),
+    macbook: profile("mac", codingAgents, t3),
+  },
+  default: { linux: "server", mac: "macbook" },
+});
+```
+
+Run `aqt-rig apply` at a terminal on each machine. It asks for the key, which is the same on every machine. On the server, sign the proxy in to your accounts once and put TLS in front of it, as [the `cliproxy` page](docs/modules/cliproxy.md) shows. The [`t3code` module](docs/modules/t3code.md) sets T3 Code's options. You install the agents and T3 Code yourself. If you have a proxy already, leave out `cliproxy`. A Claude plan behind a proxy can cost you the account, since [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) mean it for its own applications.
 
 ## Setup with a coding agent
 
