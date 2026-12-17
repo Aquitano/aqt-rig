@@ -1,6 +1,6 @@
 # aqt-rig
 
-A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) is the specification. Read it before changing behaviour.
+A Go command-line tool that makes a machine match a private config repository and keeps agent skills in step across machines. [docs/spec.md](docs/spec.md) holds what it promises its users. Read it before changing behaviour.
 
 ## Commands
 
@@ -55,7 +55,8 @@ skills/aqt-rig     the skill that teaches a coding agent to operate aqt-rig
 
 ## Rules
 
-- The design decides behaviour. When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
+- When code and `docs/spec.md` disagree, one of them is wrong: fix it or say so, never work around it.
+- Keep `docs/spec.md` short. Add a rule only when a user could lose data, a secret or a working machine without it, or when other programs rely on it. Everything else belongs in the code, a test, `--help`, the README or `skills/aqt-rig`. A library module has its own page, `docs/modules/<name>.md`, or `hub/rig/README.md` for Argus.
 - Keep the `Test_sNN_<name>` names of the sync and apply scenarios so `mise run sim` runs them.
 - Errors are values. Wrap them with `%w` and the operation that failed. No panics outside tests.
 - A closed set of states is a named type with constants, switched exhaustively. The `exhaustive` linter checks it.

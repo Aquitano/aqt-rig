@@ -270,7 +270,7 @@ func TestRigTSHasOnlyTheGlobalsOfTheLanguage(t *testing.T) {
 		"TypeError,URIError,Uint16Array,Uint32Array,Uint8Array,Uint8ClampedArray,WeakMap,WeakSet,console,decodeURI,decodeURIComponent," +
 		"encodeURI,encodeURIComponent,escape,eval,globalThis,isFinite,isNaN,parseFloat,parseInt,undefined,unescape" + `"`
 	if plan := indented(t, built); !strings.Contains(plan, want) {
-		t.Errorf("the globals differ from the spec's list:\n%s", plan)
+		t.Errorf("the globals differ from the allowed list:\n%s", plan)
 	}
 }
 

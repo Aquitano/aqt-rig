@@ -80,7 +80,7 @@ func checkDecision(t *testing.T, kind fakeKind, record *Record[string], live str
 	}
 }
 
-// readAsSpec is the record as the spec says a run reads it: pending lasts one run, and an address
+// readAsSpec is the record as a run reads it: pending lasts one run, and an address
 // that holds its pending value is read as if that value were base.
 func readAsSpec(record *Record[string], live string) *Record[string] {
 	if record == nil {
