@@ -38,6 +38,10 @@ func Test_s76_shared_setting_reaches_every_machine(t *testing.T) {
 	if mac.homeJSON("tool.json")["theme"] != "light" {
 		t.Errorf("the next sync of another machine takes the shared value: %s", mac.readHome("tool.json"))
 	}
+	pc.writeHome("tool.json", `{"model": "opus", "theme": "dim"}`)
+	if again := pc.sync(); len(again.Shared) != 1 || again.Shared[0].State != state.Shared {
+		t.Errorf("the app's next change is shared too: %+v\n%s", again.Shared, strings.Join(pc.lines, "\n"))
+	}
 	head := pc.head()
 	if again := pc.sync(); len(again.Shared) != 0 || pc.head() != head {
 		t.Errorf("a value already shared is not shared again: %+v", again.Shared)
@@ -103,5 +107,29 @@ func Test_s79_unpushed_config_holds_shared_settings(t *testing.T) {
 	pc.git("push", "-q", "origin", "main")
 	if again := pc.sync(); len(again.Shared) != 1 || again.Shared[0].State != state.Shared {
 		t.Errorf("once the owner pushed, the next sync shares it: %+v\n%s", again.Shared, strings.Join(pc.lines, "\n"))
+	}
+}
+
+func Test_s80_signers_hold_an_unsigned_shared_setting(t *testing.T) {
+	w := setup(t)
+	pc, mac := w.pc, w.mac
+	k := newKeys(t)
+	mac.signers = k.signers
+	pc.declare(settings, gitconfig, rigtest.File{Target: "~/tool.json", JSON: map[string]any{"theme": rigtest.Sync("dark", "dark", "light")}})
+	pc.commitSigned(k.trusted, "feat: share the theme")
+	pc.git("push", "-q", "origin", "main")
+	pc.sync()
+	mac.sync()
+	pc.writeHome("tool.json", `{"theme": "light"}`)
+	pc.sync()
+	result := mac.sync()
+	file := config.PreferenceFile("~/tool.json", []string{"theme"})
+	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !strings.Contains(result.Reason.Message, file) || mac.homeJSON("tool.json")["theme"] != "dark" {
+		t.Fatalf("a machine with signers refuses the unsigned shared value: %s %s", result.State, reason(result))
+	}
+	pc.commitSigned(k.trusted, "chore: sign off the theme")
+	pc.git("push", "-q", "origin", "main")
+	if result := mac.sync(); result.State != state.SyncOK || mac.homeJSON("tool.json")["theme"] != "light" {
+		t.Errorf("a signed commit on top brings it in: %s %s", result.State, reason(result))
 	}
 }

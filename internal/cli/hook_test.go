@@ -212,6 +212,17 @@ func TestThePrePushHookRefuses(t *testing.T) {
 			w.f.write(w.pc, "mods/a.ts", moduleA)
 			return []string{"does not build"}
 		}},
+		{"a shared value that sync() does not allow, alone in its commit", func(w *pushWorld) []string {
+			w.f.write(w.pc, "mods/a.ts", strings.Replace(moduleWith(`m.link("~/a.conf", "mods/a.conf");`, `m.json("~/app.json", { theme: sync("dark", ["dark", "light"]) });`), "import type { Machine }", "import { sync, type Machine }", 1))
+			w.commit(w.pc, "feat: share the theme")
+			if !w.push(w.pc) {
+				w.t.Fatalf("the module that shares the theme is refused:\n%s", w.lastPush)
+			}
+			file := config.PreferenceFile("~/app.json", []string{"theme"})
+			w.f.write(w.pc, file, `{"target": "~/app.json", "key": ["theme"], "value": "dim"}`)
+			w.commit(w.pc, "chore(settings): a theme sync() does not allow")
+			return []string{file + `: is the shared value of theme in file ~/app.json at mods/a.ts:5, and holds "dim", which sync() there does not allow`}
+		}},
 		{"a rig.yaml that does not parse, which stops every machine that pulls it", func(w *pushWorld) []string {
 			w.f.write(w.pc, "rig.yaml", "sync: [\n")
 			w.commit(w.pc, "chore: a rig.yaml that does not parse")
