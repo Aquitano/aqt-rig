@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Aquitano/aqt-rig/internal/state"
@@ -23,7 +24,8 @@ const (
 	// InPlace is a link that already points at its source.
 	InPlace
 	// Relink replaces a link aqt-rig recorded, a dead link, or a link into the repo; of skill
-	// links, only a recorded one that still points at its recorded source.
+	// links, only a recorded one that still points at its recorded source, or one that points at
+	// the skill of its own name in the shared skills folder (see Want).
 	Relink
 	// InTheWay is anything else where a link should go: a link to somewhere else, a real file
 	// or a real folder. It is replaced only when someone says so, and a real file or folder
@@ -50,12 +52,16 @@ const (
 // Backup is where a real file or folder in the way moves; empty means Path with .pre-aqt-rig added.
 // From is the folder below which a link on the way to Path refuses it; empty means the home folder.
 // A skill link has its agent's folder, whose own way the skills phase checks.
+// Skills is, for a skill link, the canonical folder of shared skills. An unrecorded link there to
+// <Skills>/<name> or <Skills>/<group>/<name>, where name is the link's own, is replaced without a
+// question, since it pointed at this skill before the skill moved into, out of or between groups.
 type Want struct {
 	Target string
 	Path   string
 	Source string
 	Backup string
 	From   string
+	Skills string
 }
 
 type Entry struct {
@@ -175,8 +181,8 @@ type Input struct {
 	// Recorded are the links apply made before.
 	Recorded []state.Link
 	// Skills plans skill links, which only their records make aqt-rig's: at a wanted path only a
-	// recorded link that still points at its recorded source is replaced without a question, and
-	// a link found in place stays unrecorded. A recorded one the plan no longer wants is checked
+	// recorded link that still points at its recorded source, or one to the skill of its own name
+	// in Want.Skills, is replaced without a question, and a link found in place stays unrecorded. A recorded one the plan no longer wants is checked
 	// for links on its way from the folder that holds its agent's folder, as its want was.
 	Skills bool
 }
@@ -240,12 +246,26 @@ func Plan(in Input) []Entry {
 			e.Backup = e.Path + ".pre-aqt-rig"
 		}
 		e.Action, e.Found = decide(want, e.Source, repo, recorded)
-		if in.Skills && e.Action == Relink && !recorded[e.Path] {
+		if in.Skills && e.Action == Relink && !recorded[e.Path] && !movedSkill(want, e.Found.Target) {
 			e.Action, e.Found.Kind = InTheWay, OtherLink
 		}
 		add(e)
 	}
 	return entries
+}
+
+// movedSkill says whether target is where the skill of want's name was in the shared skills folder:
+// directly in it or in a group.
+func movedSkill(want Want, target string) bool {
+	if want.Skills == "" {
+		return false
+	}
+	rel, err := filepath.Rel(want.Skills, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	depth := len(strings.Split(rel, string(filepath.Separator)))
+	return depth <= 2 && SamePath(filepath.Base(rel), filepath.Base(want.Path))
 }
 
 // released is what happens to a link aqt-rig made that the profile no longer asks for.

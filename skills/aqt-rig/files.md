@@ -28,7 +28,7 @@ Removing a JSON or TOML key stops managing it and leaves the current value in pl
 
 To delete a released setting, remove it in the app after the next apply.
 
-Skill links work the same way. aqt-rig records each skill link it makes, and removes, replaces or moves only those. Leaving a skill out of an agent removes the link aqt-rig made there and moves back the folder it replaced. A skill the owner added by hand, a folder an app downloads into, such as `~/.claude/skills/synced`, and a link another tool made stay, also when they point nowhere. Never remove or replace one of them to make room for a skill; report it as in the way.
+Skill links work the same way. aqt-rig records each skill link it makes, and removes, replaces or moves only those. Leaving a skill out of an agent removes the link aqt-rig made there and moves back the folder it replaced. A skill the owner added by hand, a folder an app downloads into, such as `~/.claude/skills/synced`, and a link another tool made stay, also when they point nowhere. Never remove or replace one of them to make room for a skill; report it as in the way. One exception: a link aqt-rig did not record that points at the skill of its own name in the shared skills folder, directly or in a group, is repointed and recorded when that skill moves into, out of or between groups.
 
 Before its first write into a file the owner already had, apply copies the file as it was to `<file>.pre-aqt-rig`, with its mode, and names the copy. The copy stays for the owner to delete. It matters for a file written whole: once an app edits it, removing the line keeps the app's content, and the copy is the only place the old content is left. Never read a copy: like the file, it may hold a credential.
 
@@ -38,7 +38,7 @@ Before its first write into a file the owner already had, apply copies the file 
 
 ## Paths in the way
 
-When apply reports a path as in the way (a link into another folder, a real file or a real folder, or at a skill's path any link aqt-rig did not record, also one that points nowhere or into the repo), leave it. Only the owner can replace it, by answering the question `aqt-rig apply` or `aqt-rig init` asks at a terminal, or by running `aqt-rig init --replace-in-the-way`, which replaces without asking. Each moves real files and folders aside to a `.pre-aqt-rig` path. Without a terminal and without that flag, `init` keeps what is in the way, as apply does. For a generated file, the report says what a yes would do with the content the link points to.
+When apply reports a path as in the way (a link into another folder, a real file or a real folder, or at a skill's path any link aqt-rig did not record, also one that points nowhere or into the repo, except one to the skill of its own name in the shared skills folder), leave it. Only the owner can replace it, by answering the question `aqt-rig apply` or `aqt-rig init` asks at a terminal, or by running `aqt-rig init --replace-in-the-way`, which replaces without asking. Each moves real files and folders aside to a `.pre-aqt-rig` path. Without a terminal and without that flag, `init` keeps what is in the way, as apply does. For a generated file, the report says what a yes would do with the content the link points to.
 
 ## Steps and undo
 

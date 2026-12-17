@@ -67,6 +67,9 @@ type Agent struct {
 
 type Plan struct {
 	Agents []Agent
+	// Folder is the canonical folder of shared skills, where a link aqt-rig did not record is
+	// replaced when it points at the skill of its own name. A plan that holds back has none.
+	Folder string
 }
 
 // Wants are the links the plan asks for, as package links takes them.
@@ -76,7 +79,7 @@ func (p Plan) Wants(home string) []links.Want {
 		for _, skill := range agent.Skills {
 			if skill.Status == Link {
 				backup := filepath.Join(agent.Dir+".pre-aqt-rig", skill.Name)
-				wants = append(wants, links.Want{Target: links.Display(skill.Path, home), Path: skill.Path, Source: skill.Source, Backup: backup, From: agent.Dir})
+				wants = append(wants, links.Want{Target: links.Display(skill.Path, home), Path: skill.Path, Source: skill.Source, Backup: backup, From: agent.Dir, Skills: p.Folder})
 			}
 		}
 	}
@@ -102,7 +105,7 @@ func MakePlan(home, repo string, settings config.Skills, found func(command stri
 			return Plan{}, fmt.Errorf("skills: %s leads out of the home folder through a link", agent.Dir)
 		}
 	}
-	var plan Plan
+	plan := Plan{Folder: source}
 	for _, agent := range settings.Agents {
 		missing := map[string]string{}
 		for skill, command := range agent.Requires {
