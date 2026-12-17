@@ -1,0 +1,4 @@
+{
+  "requires": "0.9.0",
+  "purpose": "cliproxy() runs CLIProxyAPI on a Linux machine as a service of the user, the model gateway agents() on every machine can use"
+}

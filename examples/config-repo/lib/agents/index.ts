@@ -1,5 +1,5 @@
 import type { HomePath, Machine, RepoPath, Setting, SkillSource, SkillsOptions } from "aqt-rig";
-import { tokenFile, type Adapter, type Gateway, type Keys, type McpServer } from "./adapter.ts";
+import { tokenFile, type Adapter, type Gateway, type Keys, type McpServer, type Url } from "./adapter.ts";
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
 import { opencode, type OpencodeAdapter } from "./adapters/opencode.ts";
@@ -85,6 +85,8 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
     throw new Error('agents(): skills names the folder of the repo that holds the shared skills, as in skills: { from: "common/agents/skills" }, or is false for none');
   }
   const { exclude = [], requires } = shared || {};
+  const { url, ...apis } = options.gateway ?? {};
+  const gatewayOfAll: Gateway = { ...(url && { anthropic: url, openai: `${url}/v1` as Url }), ...apis };
   const mcpWriters: NonNullable<Adapter["mcp"]>[] = [];
   const entries: { readonly [name: string]: ShippedOptions[keyof ShippedOptions] | AgentOptions | undefined } = options.for;
   for (const [name, entry] of Object.entries(entries)) {
@@ -101,7 +103,7 @@ export function agents<Name extends keyof ShippedOptions | (string & {})>(m: Mac
     }
     if (options.subagents && a.subagentsDir) m.link(a.subagentsDir, options.subagents);
     if (a.settings && a.settingsFile) write(m, { file: a.settingsFile, keys: a.settings });
-    const gateway = options.gateway && a.gateway && a.gateway(options.gateway);
+    const gateway = options.gateway && a.gateway && a.gateway(gatewayOfAll);
     if (gateway) write(m, gateway);
     if (a.mcp) mcpWriters.push(a.mcp.bind(a));
   }

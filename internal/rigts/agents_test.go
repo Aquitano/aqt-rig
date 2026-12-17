@@ -127,6 +127,16 @@ func TestAgentsSetsUpEachAgentFromItsAdapter(t *testing.T) {
 			},
 		},
 		{
+			"a gateway with one address from the schema, for all agents but one", "linux", `{ instructions: "AGENTS.md", for: { claude: {}, codex: {}, opencode: { gateway: false } }, skills: false, gateway: { url: env.GW, key: env.KEY } }`,
+			[]string{
+				"link ~/.claude/CLAUDE.md AGENTS.md via rig.ts:6:9",
+				`json ~/.claude/settings.json {"env":{"ANTHROPIC_BASE_URL":{"$rig":{"env":"GW"}},"ANTHROPIC_AUTH_TOKEN":{"$rig":{"env":"KEY"}}}}`,
+				"link ~/.codex/AGENTS.md AGENTS.md via rig.ts:6:9",
+				`toml ~/.codex/config.toml {"model_provider":"gateway","model_providers":{"gateway":{"name":"gateway","base_url":{"$rig":{"fmt":[{"$rig":{"env":"GW"}},"/v1"]}},"experimental_bearer_token":{"$rig":{"env":"KEY"}}}}}`,
+				"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9",
+			},
+		},
+		{
 			"OpenCode's v1 format", "linux", `{ instructions: "AGENTS.md", for: { opencode: { format: "v1" } }, skills: false, mcp: { docs: { url: "https://mcp.example.com" } } }`,
 			[]string{
 				"link ~/.config/opencode/AGENTS.md AGENTS.md via rig.ts:6:9",

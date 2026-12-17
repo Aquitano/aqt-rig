@@ -15,6 +15,11 @@ export interface McpServer {
 
 export interface Gateway {
   /**
+   * The address of a gateway that serves both APIs there, as CLIProxyAPI does, without a slash at the end. Short for
+   * anthropic with this address and openai with it and /v1.
+   */
+  readonly url?: Url | Var<string>;
+  /**
    * The root of the gateway's Anthropic Messages API, without /v1 and without a slash at the end, since a value of the
    * machine cannot be changed here and OpenCode would get //v1. Claude and OpenCode's anthropic provider use it.
    */
