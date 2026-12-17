@@ -191,7 +191,7 @@ func SkillFolders(dir string) []string { return tree{}.skillFolders(dir) }
 func SkillNamesClash(folders []string) (a, b string, ok bool) {
 	seen := map[string]string{}
 	for _, folder := range folders {
-		key := strings.ToLower(path.Base(folder))
+		key := foldCase(path.Base(folder))
 		if first, found := seen[key]; found {
 			return first, folder, true
 		}

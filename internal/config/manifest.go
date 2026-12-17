@@ -132,16 +132,16 @@ type Skill struct {
 }
 
 // SkillOf finds the skill folder a slash path is in, directly in a folder of skills or in a group
-// in it. ok is false for a path outside every skill folder, which includes a file of a group. A
-// skill in a group wins over a skill of the group's name at another revision, so a skill that
-// became a group does not take in the skills now in it.
+// in it. ok is false for a path outside every skill folder, which includes a file of a group. The
+// deepest skill folder wins, so a skill that became a group at another revision, or a skill of
+// another folder of skills, does not take in the skills in it.
 func (s Scope) SkillOf(file string) (Skill, bool) {
+	var found Skill
 	for _, dir := range s.Dirs {
 		rest, inDir := strings.CutPrefix(file, dir+"/")
 		if !inDir {
 			continue
 		}
-		var found Skill
 		folder := dir
 		for range 2 {
 			name, after, inFolder := strings.Cut(rest, "/")
@@ -149,15 +149,12 @@ func (s Scope) SkillOf(file string) (Skill, bool) {
 				break
 			}
 			folder, rest = folder+"/"+name, after
-			if s.Skills[folder] {
+			if s.Skills[folder] && len(folder) > len(found.Folder) {
 				found = Skill{Name: name, Folder: folder}
 			}
 		}
-		if found.Folder != "" {
-			return found, true
-		}
 	}
-	return Skill{}, false
+	return found, found.Folder != ""
 }
 
 // MarkOf finds the marked file or folder a slash path is.
