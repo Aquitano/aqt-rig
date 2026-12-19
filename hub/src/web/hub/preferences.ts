@@ -82,7 +82,19 @@ export function usePreference<T>(
 }
 
 export type Theme = "dark" | "light";
-const isTheme = (value: unknown): value is Theme => value === "dark" || value === "light";
+const isPicked = (value: unknown): value is Theme | null => value === "dark" || value === "light" || value === null;
 
-/** The one choice that outlives the tab. */
-export const useTheme = () => useStored<Theme>("localStorage", "theme", "dark", isTheme);
+const lightSystem = () => window.matchMedia("(prefers-color-scheme: light)");
+const watchSystem = (listener: () => void) => {
+  const query = lightSystem();
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+const systemTheme = (): Theme => (lightSystem().matches ? "light" : "dark");
+
+/** The one choice that outlives the tab. Until the operator picks a theme, it follows the system. */
+export function useTheme(): [Theme, (theme: Theme) => void] {
+  const [picked, pick] = useStored<Theme | null>("localStorage", "theme", null, isPicked);
+  const system = useSyncExternalStore(watchSystem, systemTheme);
+  return [picked ?? system, pick];
+}
