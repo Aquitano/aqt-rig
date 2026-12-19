@@ -337,12 +337,12 @@ export function jobQueue(sql: Statements, clock: Clock) {
   function finish(worker: string, id: string, result: Completion) {
     const now = clock();
     const row = sql(
-      `UPDATE jobs SET state=CASE WHEN state='cancelling' THEN 'cancelled' ELSE ? END, patch=NULL,
-      exitCode=?, error=?, finished=? WHERE id=? AND worker=? AND state IN ${busy} AND lease>=?`,
+      `UPDATE jobs SET state=?, patch=NULL, exitCode=?, error=?, finished=?
+      WHERE id=? AND worker=? AND state IN ${busy} AND lease>=?`,
     ).run(result.state, result.exitCode, result.error, now, id, worker, now);
     if (!row.changes) {
       const recorded = sql(
-        "SELECT 1 FROM jobs WHERE id=? AND worker=? AND state IN (?, 'cancelled') AND exitCode=? AND error IS ?",
+        "SELECT 1 FROM jobs WHERE id=? AND worker=? AND state=? AND exitCode=? AND error IS ?",
       ).get(id, worker, result.state, result.exitCode, result.error);
       if (recorded) {
         return;

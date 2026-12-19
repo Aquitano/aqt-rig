@@ -632,6 +632,29 @@ await test("a queued job ends after a day without a worker, and the sweep remove
   assert.throws(() => store.getJob(waiting), /Unknown job/);
 });
 
+await test("a cancel that races the end of a command keeps the result the worker reports", (t) => {
+  const { store, enroll } = hub(t);
+  enroll("build");
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 2 }));
+  const done = store.submit(input()).id;
+  const stopped = store.submit(input()).id;
+  store.claim("build", crypto.randomUUID());
+  store.claim("build", crypto.randomUUID());
+  store.heartbeat("build", beat(commit, ["demo"], { slots: 2, active: [done, stopped] }));
+  store.cancel(done);
+  store.cancel(stopped);
+  const cancelled = { state: "cancelled", exitCode: -1, error: "Cancelled" } as const;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    store.finish("build", done, succeeded);
+    store.finish("build", stopped, cancelled);
+  }
+  const result = (id: string) => {
+    const { state, exitCode, error } = store.getJob(id);
+    return { state, exitCode, error };
+  };
+  assert.deepEqual([result(done), result(stopped)], [succeeded, cancelled]);
+});
+
 await test("withdrawing a project ends its unacknowledged jobs and lets acknowledged ones finish", (t) => {
   const { store, enroll } = hub(t);
   enroll("build");
