@@ -33,7 +33,7 @@ func TestOnlyPhysicalNetworkAdaptersCount(t *testing.T) {
 		}
 	}
 	// Bit 0 is HardwareInterface, bit 1 FilterInterface and bit 2 ConnectorPresent.
-	for flags, want := range map[uint8]bool{0b101: true, 0b100: true, 0b001: false, 0b011: false, 0: false} {
+	for flags, want := range map[uint8]bool{0b101: true, 0b100: true, 0b001: false, 0b011: false, 0b110: false, 0: false} {
 		if got := physicalWindows(flags); got != want {
 			t.Errorf("Windows flags %03b count: %v, want %v", flags, got, want)
 		}

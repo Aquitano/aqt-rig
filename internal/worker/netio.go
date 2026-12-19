@@ -20,8 +20,9 @@ func physicalMac(name string) bool {
 	return strings.HasPrefix(name, "en")
 }
 
-// physicalWindows reads ConnectorPresent, the third bit of InterfaceAndOperStatusFlags in MIB_IF_ROW2, which
-// Windows sets for a physical network adapter.
+// physicalWindows reads InterfaceAndOperStatusFlags in MIB_IF_ROW2: ConnectorPresent, the third bit, which
+// Windows sets for a physical network adapter, without FilterInterface, the second bit, which a filter driver's
+// copy of that adapter carries with the same counters.
 func physicalWindows(flags uint8) bool {
-	return flags&4 != 0
+	return flags&4 != 0 && flags&2 == 0
 }
