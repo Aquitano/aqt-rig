@@ -65,6 +65,9 @@ const action =
 // The longest end of `before` that `after` starts with. The prefix function of `after` keeps the search linear, also on
 // repetitive output.
 function overlap(before: string, after: string) {
+  if (after.startsWith(before)) {
+    return before.length;
+  }
   const border = new Int32Array(after.length);
   for (let i = 1, k = 0; i < after.length; i++) {
     while (k > 0 && after[i] !== after[k]) {
