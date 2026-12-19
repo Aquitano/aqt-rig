@@ -70,11 +70,17 @@ export function jobHistory(sql: Statements, clock: Clock) {
         .all()
         .map((row) => ({ project: String(row.project), count: Number(row.count) })),
       queuedByProject: sql(
-        `SELECT project, count(*) AS count, json_group_array(DISTINCT pin) FILTER (WHERE pin IS NOT NULL) AS pins
+        `SELECT project, count(*) AS count, count(pin) AS pinned,
+        json_group_array(DISTINCT pin) FILTER (WHERE pin IS NOT NULL) AS pins
         FROM jobs WHERE state='queued' GROUP BY project ORDER BY project`,
       )
         .all()
-        .map((row) => ({ project: String(row.project), count: Number(row.count), pins: decodePins(row.pins) })),
+        .map((row) => ({
+          project: String(row.project),
+          count: Number(row.count),
+          pinned: Number(row.pinned),
+          pins: decodePins(row.pins),
+        })),
       ...occupancy(spans(open), now),
     };
   }

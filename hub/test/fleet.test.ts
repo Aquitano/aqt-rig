@@ -147,10 +147,11 @@ await test("the fleet lists every busy job, the 30 newest queued and finished on
   }
   const backlog = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json());
   assert.equal(backlog.jobs.filter((job) => job.state === "queued").length, 30);
+  assert.equal(backlog.jobs.filter((job) => job.state === "queued" && job.pin).length, 15);
   assert.ok(backlog.jobs.some((job) => job.id === running.id));
   assert.deepEqual(backlog.jobStats?.queuedByProject, [
-    { project: "demo", count: 40, pins: ["build"] },
-    { project: "site", count: 1, pins: [] },
+    { project: "demo", count: 40, pinned: 20, pins: ["build"] },
+    { project: "site", count: 1, pinned: 0, pins: [] },
   ]);
 });
 

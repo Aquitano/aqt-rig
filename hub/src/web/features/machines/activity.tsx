@@ -198,7 +198,7 @@ export function Activity() {
             <summary>Coordinator details</summary>
             <Detail name="Available slots">{total(takers, (w) => w.free)}</Detail>
             <Detail name="Waiting for a specific machine">
-              {jobs.filter((j) => j.pin && j.state === "queued").length}
+              {total(stats?.queuedByProject ?? [], (queue) => queue.pinned)}
             </Detail>
             <Detail name="Publishing">{workload.publishing}</Detail>
           </details>

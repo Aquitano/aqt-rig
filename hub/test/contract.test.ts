@@ -184,7 +184,7 @@ await test("the fleet keeps hub codes closed and a machine's report checks the f
     submitters: [],
     jobStats: {
       finishedByProject: [{ project: "rig", count: 2 }],
-      queuedByProject: [{ project: "rig", count: 1, pins: [] }],
+      queuedByProject: [{ project: "rig", count: 1, pinned: 0, pins: [] }],
       running: [0],
       queued: [1],
     },

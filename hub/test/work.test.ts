@@ -58,7 +58,7 @@ const finished = (created: number) => ({ ...job("Atlas", created, "succeeded"), 
 
 const stats = (finishedByProject: Array<{ project: string; count: number }> = []) => ({
   finishedByProject,
-  queuedByProject: [{ project: "aqt-rig", count: 1, pins: ["Atlas"] }],
+  queuedByProject: [{ project: "aqt-rig", count: 1, pinned: 1, pins: ["Atlas"] }],
   running: [],
   queued: [],
 });

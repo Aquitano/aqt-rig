@@ -181,7 +181,7 @@ export const hubData = record({
   jobStats: Schema.optional(
     record({
       finishedByProject: list(record({ project: Schema.String, count })),
-      queuedByProject: list(record({ project: Schema.String, count, pins: list(Schema.String) })),
+      queuedByProject: list(record({ project: Schema.String, count, pinned: count, pins: list(Schema.String) })),
       running: buckets,
       queued: buckets,
     }),
