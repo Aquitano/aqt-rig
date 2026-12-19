@@ -632,6 +632,18 @@ func TestARelinkWhoseNewLinkFailsKeepsTheOldLink(t *testing.T) {
 	}
 }
 
+func TestARelinkWhoseOldLinkStaysAsideRecordsTheNewLink(t *testing.T) {
+	f := setup(t)
+	path := filepath.Join(f.home, "elsewhere")
+	symlink(t, filepath.Join(f.repo, "b"), path)
+	links.FailCleanup(t, errors.New("no permission"))
+	results := links.Execute(f.plan([]links.Want{f.want("elsewhere", "a")}, nil, nil), false)
+	change, ok := results[0].Change()
+	if target, _ := links.Target(path); results[0].Err != nil || results[0].Cleanup == nil || !links.SamePath(target, filepath.Join(f.repo, "a")) || !ok || change.Action != state.LinkMade {
+		t.Errorf("error %v, cleanup %v, link points at %s, change %+v (%v); want the new link made and recorded, and the cleanup failure apart", results[0].Err, results[0].Cleanup, target, change, ok)
+	}
+}
+
 func TestARelinkWhoseSourceWentMissingAfterThePlanRemovesNothing(t *testing.T) {
 	f := setup(t)
 	path := filepath.Join(f.home, "elsewhere")

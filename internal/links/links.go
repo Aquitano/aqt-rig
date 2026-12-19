@@ -353,7 +353,8 @@ func Display(path, home string) string {
 // Result is an entry after execution. Replaced is set when someone agreed to replace what was
 // in the way, Moved to where a real file or folder that was in the way went, and Removed when
 // the link at the path was removed or replaced, also when giving back its copy then failed. Restored says a removed
-// link's Restore moved back, and CopyGone that it was no longer there to move back.
+// link's Restore moved back, and CopyGone that it was no longer there to move back. Cleanup is
+// the failure to remove the old link a relink moved aside, after the new link took its place.
 type Result struct {
 	Entry
 	Replaced bool
@@ -362,6 +363,7 @@ type Result struct {
 	Restored bool
 	CopyGone bool
 	Err      error
+	Cleanup  error
 }
 
 // Change is what executing the entry changed at its path, if anything.
@@ -428,7 +430,8 @@ func execute(result Result, replace bool) Result {
 	case Create:
 		result.Err = link(e)
 	case Relink:
-		result.Removed, result.Err = relink(e)
+		result.Cleanup, result.Err = relink(e)
+		result.Removed = result.Err == nil
 	case InTheWay:
 		if !replace || e.changed {
 			break
@@ -577,22 +580,23 @@ func replaceWithLink(e Entry) (string, error) {
 }
 
 // relink makes the new link beside the old one and moves the old one aside before renaming the new
-// one into place, so a link that cannot be made or moved there leaves the old link as it was.
-func relink(e Entry) (bool, error) {
+// one into place, so a link that cannot be made or moved there leaves the old link as it was. Once
+// the new link is in place, failing to remove the old one is cleanup, not err.
+func relink(e Entry) (cleanup, err error) {
 	if !Exists(e.Source) {
-		return false, fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+		return nil, fmt.Errorf("%s: %w", e.Source, errSourceMissing)
 	}
 	staged, aside := stagedBeside(e.Path, "new"), stagedBeside(e.Path, "old")
 	if err := Make(staged, e.Source); err != nil {
-		return false, err
+		return nil, err
 	}
 	if err := os.Rename(e.Path, aside); err != nil {
-		return false, errors.Join(err, os.Remove(staged))
+		return nil, errors.Join(err, os.Remove(staged))
 	}
 	if err := os.Rename(staged, e.Path); err != nil {
-		return false, errors.Join(err, os.Rename(aside, e.Path), os.Remove(staged))
+		return nil, errors.Join(err, os.Rename(aside, e.Path), os.Remove(staged))
 	}
-	return true, os.Remove(aside)
+	return removeAside(aside), nil
 }
 
 func stagedBeside(path, what string) string {
