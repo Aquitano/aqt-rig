@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Wrench } from "lucide-react";
 import type { Timeline as Page, Traffic } from "../../../contract";
 import { message, requests } from "../../hub";
 import { Detail } from "../../ui";
+import { Pulse, Wrench } from "../../ui/icons";
 import type { Session } from "./format";
 
 type Step = { cursor: string; expectedVersion: string };
@@ -42,7 +42,7 @@ function Event({ item }: { item: Page["items"][number] }) {
       {tool ? (
         <Wrench size={14} className={item.toolStatus === "error" ? "amber" : "muted"} />
       ) : (
-        <Activity size={14} className="blue" />
+        <Pulse size={14} className="blue" />
       )}
       <span>
         {tool ? (item.toolName ?? "Tool") : (item.modelId ?? "Model request")}

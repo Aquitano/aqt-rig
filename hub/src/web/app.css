@@ -13,6 +13,7 @@
   --color-track: var(--track);
   --color-text: var(--text);
   --color-muted: var(--muted);
+  --color-rig: var(--rig);
   --color-blue: var(--blue);
   --color-bar-blue: var(--bar-blue);
   --color-green: var(--green);
@@ -20,7 +21,6 @@
   --color-amber: var(--amber);
   --color-red: var(--red);
   --color-badge-ink: var(--badge-ink);
-  --color-art: var(--art);
   --font-sans: Plex, sans-serif;
   --font-mono: var(--mono);
   /* One step above each max-width the app layer uses, so tw:max-md: means "760px and narrower". */
@@ -43,28 +43,34 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Ioskeley Mono";
+  src: url("./fonts/ioskeley-mono/IoskeleyMono-Regular.woff2") format("woff2");
+  font-display: swap;
+}
+
 * { box-sizing: border-box }
-body { margin: 0; background: #111; font: 15px/1.45 Plex, sans-serif; font-variant-numeric: tabular-nums }
-body:has(.app.light) { background: #fdfdfc }
+body { margin: 0; background: #111110; font: 15px/1.45 Plex, sans-serif; font-variant-numeric: tabular-nums }
+body:has(.app.light) { background: #f8f6f0 }
 body:has(dialog[open]) { overflow: hidden }
 .app {
-  --bg: #111;
-  --surface: #181818;
-  --hover: #1c1c1c;
-  --current: #232323;
-  --line: #2e2e2e;
-  --track: #303030;
-  --text: #efefef;
-  --muted: #a4a4a4;
+  --bg: #111110;
+  --rig: #ff895f;
+  --surface: #191917;
+  --hover: #1f1f1c;
+  --current: #262622;
+  --line: #353530;
+  --track: #3b3b35;
+  --text: #f8f6f0;
+  --muted: #b5b4ac;
   --blue: #98bcfa;
   --bar-blue: #8db4fb;
   --green: #8ad5a9;
   --bar-green: #80cea2;
   --amber: #ebbd6c;
   --red: #f29589;
-  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --mono: "Ioskeley Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --badge-ink: #17191c;
-  --art: #6381a7;
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   color-scheme: dark;
   color: var(--text);
@@ -74,21 +80,21 @@ body:has(dialog[open]) { overflow: hidden }
 }
 .app.light {
   color-scheme: light;
-  --bg: #fdfdfc;
-  --surface: #f5f6f7;
-  --hover: #efefef;
-  --current: #e6eaef;
-  --line: #dcdee1;
-  --track: #dee0e2;
-  --text: #1d232b;
-  --muted: #5e646c;
+  --bg: #f8f6f0;
+  --rig: #c64515;
+  --surface: #fffefa;
+  --hover: #f0eee7;
+  --current: #e8e5dc;
+  --line: #cfcdc6;
+  --track: #d9d7ce;
+  --text: #111110;
+  --muted: #585750;
   --blue: #366197;
   --bar-blue: #749ce4;
   --green: #207346;
   --bar-green: #4aa278;
   --amber: #895817;
   --red: #b24b44;
-  --art: #8ca5c3;
 }
 button, input, select, textarea { font: inherit; color: inherit; background: none; border: 0; padding: 0 }
 button, a { cursor: pointer; touch-action: manipulation; text-decoration: none; color: inherit }
@@ -105,7 +111,8 @@ strong, b { font-weight: 550 }
 small { font-size: 13px; color: var(--muted) }
 code, pre, .numeric { font: 13px/1.55 var(--mono) }
 code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
-.lucide { stroke-width: 1.7; flex: none; vertical-align: middle }
+.lucide, .pixel { flex: none; vertical-align: middle }
+.lucide { stroke-width: 1.7 }
 .green { color: var(--green) }
 .blue { color: var(--blue) }
 .amber { color: var(--amber) }
@@ -123,26 +130,7 @@ code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
 @media (prefers-reduced-motion: no-preference) {
   :is(.action, .icon-btn, .pressable, .tabs button):not(:disabled):active { transform: scale(.97) }
 }
-.mark { width: 30px; height: 32px; flex-shrink: 0; color: var(--blue) }
 nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
-.stacks {
-  container-type: inline-size; display: flex; align-items: center; justify-content: center;
-  justify-self: end; width: min(100%, 630px); height: 100%; color: var(--art); pointer-events: none;
-  background: radial-gradient(circle, color-mix(in srgb, currentColor 32%, transparent) .65px, transparent .85px) center / 12px 12px;
-  mask-image: linear-gradient(transparent, black 14%, #000c 57%, transparent 98%),
-    linear-gradient(to right, transparent, black 22%, black 78%, transparent);
-  mask-composite: intersect;
-}
-.stacks svg { width: 126px; min-width: 0; height: 100% }
-@container (width < 440px) {
-  .stacks svg:is(:first-child, :last-child) { display: none }
-}
-@container (width < 236px) {
-  .stacks svg:not(:nth-child(3)) { display: none }
-}
-@media (min-width: 761px) {
-  .stacks { grid-area: 1 / 2 / 2 / -1 }
-}
 .turn { animation: turn .5s ease-out }
 @keyframes turn { to { transform: rotate(360deg) } }
 .metrics {
@@ -151,7 +139,8 @@ nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
 }
 .metric { display: flex; flex-direction: column; justify-content: center; gap: 7px; min-width: 0 }
 .metric-name { display: flex; align-items: center; gap: 9px; color: var(--muted); font-weight: 430 }
-.metric-note { color: var(--muted); font: 13px/1.45 var(--mono); letter-spacing: -.025em }
+.metric-note { color: var(--muted); font-size: 13px }
+.overview-metrics .readout, .overview-columns .legend b, .service b { font-family: var(--mono) }
 .readout { width: 100%; display: flex; gap: 8px; align-items: baseline; font-size: 24px; color: var(--muted); line-height: 1.1; letter-spacing: -.035em; white-space: nowrap }
 .readout b { font-size: 44px; font-weight: 590; letter-spacing: -.047em; color: var(--text) }
 button.metric:hover :is(.metric-name, b) { color: var(--blue) }
@@ -189,8 +178,8 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .link-row svg:last-child { color: var(--muted); margin-left: auto }
 .link-row:hover, .service:hover, .forge-strip:hover, .row:hover { background: var(--hover) }
 .forge-strip { border-block: 1px solid var(--line); min-height: 54px; display: flex; align-items: center; gap: 16px; color: var(--blue) }
-.forge-strip span { font: 13px var(--mono); color: var(--muted) }
-.forge-strip span:last-of-type { color: var(--text) }
+.forge-strip > span { font-size: 13px; color: var(--muted) }
+.forge-strip > span:last-of-type { color: var(--text) }
 progress { appearance: none; display: block; min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 8px; background: var(--track); overflow: hidden; color: var(--fill, var(--bar-blue)) }
 progress::-webkit-progress-bar { background: var(--track) }
 progress::-webkit-progress-value { background: var(--fill, var(--bar-blue)); border-radius: inherit }
@@ -219,10 +208,22 @@ dialog::backdrop { background: rgb(0 0 0 / 63%); backdrop-filter: blur(3px) }
 .actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 20px }
 .badge, .sigil { display: inline-grid; place-items: center; flex-shrink: 0 }
 .sigil { width: 20px; height: 20px }
-.badge { position: relative; isolation: isolate; overflow: hidden; width: 62px; height: 42px; border-radius: 5px; border: 1px solid color-mix(in srgb, currentColor 22%, var(--badge-ink)); background-color: color-mix(in srgb, currentColor 11%, var(--badge-ink)) }
+.badge {
+  position: relative; isolation: isolate; width: 62px; height: 42px;
+  border: 1px solid transparent; background-color: color-mix(in srgb, currentColor 22%, var(--badge-ink));
+  clip-path: polygon(
+    0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0,
+    calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px,
+    100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px),
+    2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px)
+  );
+}
+.badge::before, .badge .engraving { position: absolute; inset: 0; z-index: -1; clip-path: inherit }
+.badge::before { content: ""; background-color: color-mix(in srgb, currentColor 11%, var(--badge-ink)) }
+.badge .engraving { width: 100%; height: 100%; pointer-events: none }
 .sigil svg { width: 100% }
 .light .sigil { filter: brightness(.63) saturate(1.25) }
-.badge .engraving { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; opacity: .29; pointer-events: none }
 .badge svg:last-child { width: 26px; filter: drop-shadow(0 1px 2px var(--badge-ink)) }
 .grid-scroll { overflow-x: auto }
 table { border-collapse: collapse; width: 100%; text-align: left; font-size: 14px; white-space: nowrap }
@@ -261,7 +262,6 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
   .service { gap: 12px; font-size: 13px; grid-template-columns: 1.2fr .66fr 1.3fr 1.2fr auto 14px }
 }
 @media (max-width: 760px) {
-  .mark { width: 25px; height: 28px }
   h1 { font-size: 28px }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 21px 30px }
   .overview-columns { display: flex; flex-direction: column; gap: 24px }
@@ -273,8 +273,8 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
   .link-row { font-size: 14px; gap: 10px }
   .forge-strip { gap: 9px }
   .forge-strip progress { margin: 0 7px }
-  .forge-strip span { font-size: 11px }
-  .forge-strip span:first-of-type { display: none }
+  .forge-strip > span { font-size: 11px }
+  .forge-strip > span:first-of-type { display: none }
   .services { margin-top: 24px }
   .service { grid-template-columns: 1fr auto 16px; row-gap: 3px; padding-block: 11px }
   .service > span:nth-child(2) { grid-row: 2; padding-left: 25px; font-size: 12px }
@@ -284,9 +284,6 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
   .service > small, .service > .blue svg { display: none }
   .service b, .service strong { font-size: 14px }
   .modal-body { padding: 16px }
-}
-@media (max-width: 540px) {
-  .stacks { grid-area: 1 / 2 / -1 / 3 }
 }
 @media (max-width: 470px) {
   h1 { font-size: 24px }

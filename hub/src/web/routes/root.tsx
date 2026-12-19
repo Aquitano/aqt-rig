@@ -1,6 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { Grid2X2, Moon, RefreshCw, Sun } from "lucide-react";
+import { Menu, Moon, Refresh, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { QuickView } from "../features/quick-view/quick-view";
 import {
@@ -16,7 +16,7 @@ import {
   type Connection,
 } from "../hub";
 import { Navigation } from "../navigation";
-import { Mark, Stacks } from "../ui";
+import layers from "../ui/layers.svg?inline";
 import { unsaved, useDrafts } from "./drafts";
 
 const shell =
@@ -36,7 +36,7 @@ const states: Record<Connection, { label: string; tone: string }> = {
 function Clock() {
   const now = new Date(useNow());
   return (
-    <time dateTime={now.toISOString()} className="tw:min-w-[92px] tw:text-right tw:max-md:hidden">
+    <time dateTime={now.toISOString()} className="tw:min-w-[92px] tw:font-mono tw:text-right tw:max-md:hidden">
       {now.toLocaleTimeString("en-US")}
     </time>
   );
@@ -95,7 +95,7 @@ function Frame() {
             aria-label="Argus home"
             className="tw:flex tw:items-center tw:gap-[11px] tw:whitespace-nowrap tw:text-[22px] tw:font-semibold tw:tracking-[-.04em] tw:max-2xl:gap-[7px] tw:max-2xl:text-[20px] tw:max-md:text-[19px]"
           >
-            <Mark />
+            <img src={layers} width="24" height="24" alt="" />
             Argus
           </Link>
           <Navigation page={page} />
@@ -105,15 +105,14 @@ function Frame() {
             onClick={() => open("Guide")}
             aria-label="Open hub menu"
           >
-            <Grid2X2 size={18} />
+            <Menu />
           </button>
         </div>
       </header>
       <main id="content" tabIndex={-1} className={`${shell} tw:outline-none`}>
-        <div className="tw:grid tw:h-[114px] tw:grid-cols-[auto_minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[auto_minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
-          <h1 className="tw:min-w-[6.25em] tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
-          <Stacks />
-          <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:font-mono tw:text-[12.5px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents tw:md:relative tw:md:isolate tw:md:col-start-3 tw:md:row-start-1 tw:md:before:absolute tw:md:before:inset-[-10px_0_-10px_-32px] tw:md:before:-z-1 tw:md:before:bg-[radial-gradient(ellipse_68%_50%_at_58%_50%,var(--bg)_10%,transparent_100%)] tw:md:before:content-['']">
+        <div className="tw:grid tw:h-[114px] tw:grid-cols-[minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
+          <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
+          <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents">
             <button
               type="button"
               className={`pressable tw:flex tw:items-center tw:gap-[9px] tw:rounded-[5px] tw:p-[7px] tw:transition-colors tw:duration-300 tw:hover:bg-hover tw:max-md:gap-1.5 tw:max-md:text-[12px] tw:max-sm:col-start-1 tw:max-sm:row-start-2 tw:max-sm:self-start tw:max-sm:justify-self-start tw:max-sm:px-0 tw:max-sm:py-1.5 ${state.tone}`}
@@ -130,7 +129,7 @@ function Frame() {
               className={tool}
               onClick={refresh}
             >
-              <RefreshCw key={revision} className={revision ? "turn" : ""} size={16} />
+              <Refresh key={revision} className={revision ? "turn" : ""} />
             </button>
             <button
               type="button"
@@ -138,7 +137,7 @@ function Frame() {
               className={tool}
               onClick={() => setTheme(light ? "dark" : "light")}
             >
-              {light ? <Moon size={18} /> : <Sun size={18} />}
+              {light ? <Moon /> : <Sun />}
             </button>
           </div>
         </div>

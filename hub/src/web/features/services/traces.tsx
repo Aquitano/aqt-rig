@@ -1,7 +1,8 @@
-import { ArrowUpRight, ChevronRight, Clock3, GitBranch, MessagesSquare, Monitor } from "lucide-react";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { count, total } from "../../../domain/fleet";
 import { useHub, usePreference } from "../../hub";
 import { Detail, Metric, Modal } from "../../ui";
+import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { Records } from "../records";
 import { ago, Search } from "../shared";
 import { duration, usd, type Session } from "./format";
@@ -34,13 +35,13 @@ export function Traces() {
     <>
       <div className="metrics compact">
         <Metric
-          icon={MessagesSquare}
+          icon={Messages}
           label="Sessions"
           value={sessions.length}
           sub={`${data.sessions.length} recent records`}
         />
         <Metric
-          icon={GitBranch}
+          icon={Branch}
           label="Projects"
           value={new Set(sessions.map((s) => s.projectKey).filter(Boolean)).size}
           sub="Across these sessions"
@@ -52,7 +53,7 @@ export function Traces() {
           sub="Seen by Turnstash"
         />
         <Metric
-          icon={Clock3}
+          icon={Clock}
           label="Requests"
           value={count(total(sessions, (s) => s.requestCount))}
           sub={`${usd(total(sessions, (s) => s.costUsd))} API estimate`}

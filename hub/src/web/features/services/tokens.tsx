@@ -1,8 +1,9 @@
-import { ArrowDown, ArrowUp, ChartNoAxesColumn, ChevronRight, Coins } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { Turnstash } from "../../../contract";
 import { count } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
+import { Bars, Coin, Down, Up } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { Records, type Column } from "../records";
 import { ago, turnstashId, useChoice } from "../shared";
@@ -111,25 +112,25 @@ export function Tokens() {
     <>
       <div className="metrics compact">
         <Metric
-          icon={ArrowDown}
+          icon={Down}
           label="Input tokens"
           value={count(overall.inputTokens)}
           sub={`${count(overall.cacheReadTokens)} cache reads`}
         />
         <Metric
-          icon={ArrowUp}
+          icon={Up}
           label="Output tokens"
           value={count(overall.outputTokens)}
           sub={`${count(overall.reasoningTokens)} reasoning`}
         />
         <Metric
-          icon={ChartNoAxesColumn}
+          icon={Bars}
           label="Requests"
           value={count(overall.requests)}
           sub={`${count(overall.conversations)} sessions`}
         />
         <Metric
-          icon={Coins}
+          icon={Coin}
           label="API estimate"
           value={usd(overall.costUsd)}
           sub={`${overall.unpricedRequests} unpriced requests`}

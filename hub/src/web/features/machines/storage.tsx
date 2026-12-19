@@ -1,9 +1,9 @@
-import { Activity as Pulse, Database, HardDrive, TriangleAlert } from "lucide-react";
 import { age, capacity, total } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Traffic } from "../../ui/chart";
 import { Badge, Metric } from "../../ui";
+import { Database, HardDrive, Pulse, Warning } from "../../ui/icons";
 import { Records } from "../records";
 import { MachineName } from "../shared";
 
@@ -31,7 +31,7 @@ export function Storage() {
         <Metric icon={Database} label="Capacity" value={size} unit={measure} sub="Monitored volumes" />
         <Metric icon={Pulse} label="Free space" value={free} unit={unit} sub="Available to workers" />
         <Metric
-          icon={TriangleAlert}
+          icon={Warning}
           label="Below reserve"
           value={low.length}
           sub="New jobs paused"
