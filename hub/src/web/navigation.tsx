@@ -1,14 +1,14 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { Anvil, LayoutGrid, Monitor, Stack, Wrench } from "./ui/icons";
-import { paths, useHub } from "./hub";
+import { pageAt, paths, sectionOf, useHub } from "./hub";
 import { modelViews } from "./features/services/models";
 
 const sections = [
-  { name: "Overview", icon: LayoutGrid, to: paths.Overview },
-  { name: "Machines", icon: Monitor, to: paths.Telemetry },
-  { name: "Forge", icon: Anvil, to: paths.Forge },
-  { name: "Models", icon: Stack, to: "/models" },
-  { name: "Settings", icon: Wrench, to: paths.Settings },
+  { name: "Overview", icon: LayoutGrid },
+  { name: "Machines", icon: Monitor },
+  { name: "Forge", icon: Anvil },
+  { name: "Models", icon: Stack },
+  { name: "Settings", icon: Wrench },
 ] as const;
 
 const link =
@@ -19,20 +19,39 @@ const link =
 
 export function Navigation() {
   const { sources } = useHub();
-  const linked = modelViews(sources).length > 0;
+  const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
+  const section = sectionOf[page];
+  // With no service linked, Models stays only while one of its views is open, so that view keeps its place.
+  const models = modelViews(sources)[0] ?? (section === "Models" ? page : undefined);
+  const targets = {
+    Overview: paths.Overview,
+    Machines: paths.Telemetry,
+    Forge: paths.Forge,
+    Models: models && paths[models],
+    Settings: paths.Settings,
+  };
   return (
     <nav
       aria-label="Pages"
       className="tw:flex tw:h-full tw:min-w-0 tw:flex-1 tw:gap-[clamp(20px,2.2vw,34px)] tw:max-md:order-3 tw:max-md:h-11 tw:max-md:w-full tw:max-md:flex-none tw:max-md:justify-between tw:max-md:gap-2"
     >
-      {sections.map(({ name, icon: Icon, to }) =>
-        name === "Models" && !linked ? null : (
-          <Link key={name} to={to} className={link} activeOptions={{ includeSearch: false }}>
-            <Icon />
-            {name}
-          </Link>
-        ),
-      )}
+      {sections.map(({ name, icon: Icon }) => {
+        const to = targets[name];
+        return (
+          to && (
+            <Link
+              key={name}
+              to={to}
+              className={link}
+              activeOptions={{ includeSearch: false }}
+              aria-current={section === name ? "page" : undefined}
+            >
+              <Icon />
+              {name}
+            </Link>
+          )
+        );
+      })}
     </nav>
   );
 }
