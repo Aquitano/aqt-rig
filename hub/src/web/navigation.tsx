@@ -35,8 +35,8 @@ const edge =
 const link =
   "tw:flex tw:items-center tw:gap-[7px] tw:whitespace-nowrap tw:pt-0.5 tw:text-[14.5px] tw:font-[430] tw:text-muted " +
   "tw:transition-colors tw:duration-150 tw:not-aria-[current=page]:hover:text-blue tw:focus-visible:outline-offset-[-2px] " +
-  "tw:aria-[current=page]:text-text tw:aria-[current=page]:shadow-[inset_0_-2px_var(--blue)] " +
-  "tw:aria-[current=page]:[&_svg]:text-blue tw:max-2xl:gap-[5px] tw:max-2xl:text-[13.5px]";
+  "tw:aria-[current=page]:text-text tw:aria-[current=page]:shadow-[inset_0_-2px_var(--rig)] " +
+  "tw:aria-[current=page]:[&_svg]:text-rig tw:max-2xl:gap-[5px] tw:max-2xl:text-[13.5px]";
 
 function reveal(strip: HTMLElement, item: HTMLElement) {
   const start = item.offsetLeft;

@@ -174,7 +174,7 @@ export function Overview() {
   ] as const;
   return (
     <>
-      <div className="metrics">
+      <div className="metrics overview-metrics">
         <Metric
           icon={Monitor}
           label="Machines"
@@ -200,7 +200,7 @@ export function Overview() {
               key={m.name}
               icon={i ? Database : TreePine}
               color={i ? "var(--blue)" : "var(--green)"}
-              label={`${m.name} free`}
+              label={`Free on ${m.name}`}
               value={value}
               unit={unit}
               sub={i ? `${capacity(m.total)} total` : `${m.reserve} GiB target reserve`}
@@ -242,7 +242,7 @@ export function Overview() {
         <span>Capacity</span>
         <progress value={used} max={slots || 1} />
         <span>
-          {used} / {slots} slots in use
+          <span className="tw:font-mono">{used} / {slots}</span> slots in use
         </span>
         <ChevronRight size={17} />
       </Link>
