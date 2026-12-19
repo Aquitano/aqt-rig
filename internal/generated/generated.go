@@ -140,6 +140,10 @@ type Address struct {
 	Reset   bool
 	Blocked bool
 	Why     Why
+	// Live is what an app holds at a key that sync() wraps and the app changed, and Allowed says
+	// sync() allows it there. Only sync reads them, and no output shows them.
+	Live    *doc.Value
+	Allowed bool
 }
 
 // Outcome is what apply does, or would do, with one file.
@@ -185,6 +189,28 @@ func (o Outcome) Kept() []Address {
 		}
 	}
 	return kept
+}
+
+// AppChanged is a key that sync() wraps whose value an app changed on this machine.
+type AppChanged struct {
+	Target string
+	Path   doc.Path
+	// Value is what the app holds there, and Allowed says sync() allows it.
+	Value   *doc.Value
+	Allowed bool
+	// Conflict says the repo's value changed too, so the app's value stays here only.
+	Conflict bool
+}
+
+// AppChanged are the keys that sync() wraps whose value an app changed.
+func (o Outcome) AppChanged() []AppChanged {
+	var changed []AppChanged
+	for _, a := range o.Addresses {
+		if a.Live != nil {
+			changed = append(changed, AppChanged{Target: o.Target, Path: a.Path, Value: a.Live, Allowed: a.Allowed, Conflict: a.Outcome == engine.Conflict})
+		}
+	}
+	return changed
 }
 
 // Given are the addresses the run gives back, or would.
@@ -701,7 +727,11 @@ func (d *decided) summarize(hasLive, keyWise bool) {
 		seen[x.Outcome] = true
 		if !x.Outcome.Quiet() {
 			m := d.meta[x.Key]
-			d.Addresses = append(d.Addresses, Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Reset: x.Reset, Blocked: x.Blocked, Why: m.why})
+			a := Address{Path: m.path, Outcome: x.Outcome, Writes: x.Writes, Reset: x.Reset, Blocked: x.Blocked, Why: m.why}
+			if wrapped, ok := d.rendering.Synced[x.Key]; ok && (x.Outcome == engine.ChangedOutside || x.Outcome == engine.Conflict) {
+				a.Live, a.Allowed = x.Live, wrapped.Allows(x.Live)
+			}
+			d.Addresses = append(d.Addresses, a)
 		}
 	}
 	seen[engine.Raced] = seen[engine.Raced] || d.raced
@@ -1104,8 +1134,10 @@ func approved(env Env, path string, found links.Found) bool {
 // Rendering is what a file's parts want on this machine: its parts that hold, folded in order,
 // with every value of the machine filled in.
 type Rendering struct {
-	// Modes are the modes of the leaves of a file written key by key, by their key.
-	Modes map[string]config.SettingMode
+	// Modes are the modes of the leaves of a file written key by key, by their key, and Synced
+	// the leaves that sync() wraps.
+	Modes  map[string]config.SettingMode
+	Synced map[string]config.Value
 	// Text is the content of a file written whole, and Leaves the leaves of a file written key by
 	// key, or of the object an INI or git config file is written from.
 	Text   string
@@ -1179,10 +1211,15 @@ func (out *Rendering) writeWhole(format config.FileFormat) {
 // addLeaves folds the leaves of a part into what a file written key by key wants.
 func (out *Rendering) addLeaves(known config.Known, format doc.Format, part, resolved config.Value) {
 	if out.Modes == nil {
-		out.Modes = make(map[string]config.SettingMode)
+		out.Modes, out.Synced = make(map[string]config.SettingMode), make(map[string]config.Value)
 	}
 	for _, leaf := range part.Leaves() {
-		out.Modes[doc.Key(leaf.Path)] = leaf.Mode
+		key := doc.Key(leaf.Path)
+		out.Modes[key] = leaf.Mode
+		delete(out.Synced, key)
+		if leaf.Mode == config.Sync {
+			out.Synced[key] = leaf.Value
+		}
 		if len(known.Resolve(leaf.Value).Sensitive) > 0 {
 			out.SecretLeaves = append(out.SecretLeaves, leaf.Path)
 		}

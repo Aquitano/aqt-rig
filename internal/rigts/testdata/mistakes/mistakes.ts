@@ -1,7 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the library modules into lib/ with aqt-rig module add, which points the imports below at them.
-import { enforce, env, exists, fmt, installer, isLink, onPath, profile, pwsh, rig, script, shell, track, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
+import { enforce, env, exists, fmt, installer, isLink, local, onPath, profile, pwsh, rig, script, shell, sync, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
@@ -110,28 +110,40 @@ export function formats() {
 }
 
 export function modes() {
-  any.json("~/.x.json", { model: track(env.GIT_EMAIL), ui: track({ theme: "dark", telemetry: enforce(false) }), allow: enforce(["read"]), none: track(null) });
-  any.json("~/.x.json", track({ model: "opus" }));
+  any.json("~/.x.json", { model: local(env.GIT_EMAIL), ui: local({ theme: "dark", telemetry: enforce(false) }), allow: enforce(["read"]), none: local(null) });
+  any.json("~/.x.json", local({ model: "opus" }));
   const app: AppSettings = { model: "opus", theme: "dark" };
-  any.json("~/.app.json", track(app));
+  any.json("~/.app.json", local(app));
   any.json("~/.app.json", { ...app, model: enforce(app.model) });
-  any.toml("~/.x.toml", track({ a: 1, t: { b: enforce(true), list: [1, 2] } }));
-  lin.json("~/.build.json", track({ signing: "ssh", target: ["amd64", false] }));
-  lin.json("~/.build.json", { signing: track(env.GIT_SIGNING_FORMAT), target: enforce(["arm64", lin.wsl]) });
+  any.toml("~/.x.toml", local({ a: 1, t: { b: enforce(true), list: [1, 2] } }));
+  lin.json("~/.build.json", local({ signing: "ssh", target: ["amd64", false] }));
+  lin.json("~/.build.json", { signing: local(env.GIT_SIGNING_FORMAT), target: enforce(["arm64", lin.wsl]) });
   // @ts-expect-error a list is one leaf, so nothing in it takes a mode
-  any.json("~/.x.json", { allow: [track("read")] });
+  any.json("~/.x.json", { allow: [local("read")] });
   // @ts-expect-error not deeper in a list either
   any.toml("~/.x.toml", { rules: [{ a: enforce(1) }] });
   // @ts-expect-error nor in a list of a typed file
-  lin.json("~/.build.json", { target: [track("arm64"), false] });
+  lin.json("~/.build.json", { target: [local("arm64"), false] });
   // @ts-expect-error a typed list keeps its type inside a mode
-  lin.json("~/.build.json", { target: track(["arm64"]) });
+  lin.json("~/.build.json", { target: local(["arm64"]) });
   // @ts-expect-error TOML has no null, wrapped or not
-  any.toml("~/.x.toml", { a: track(null) });
+  any.toml("~/.x.toml", { a: local(null) });
   // @ts-expect-error only m.json and m.toml take a mode
-  any.ini("~/.npmrc", { color: track(true) });
+  any.ini("~/.npmrc", { color: local(true) });
   // @ts-expect-error a mode is for the data of a file, not its content
-  any.text("~/.x", track("x"));
+  any.text("~/.x", local("x"));
+  any.json("~/.app.json", { model: "opus", theme: sync("dark", ["dark", "light"]) });
+  any.json("~/.x.json", { ui: local({ voice: sync(true), theme: sync("dark", ["dark", "dim"]) }) });
+  // @ts-expect-error sync() shares one value, so it takes no value of the machine
+  any.json("~/.x.json", { theme: sync(env.GIT_EMAIL, ["a"]) });
+  // @ts-expect-error a string needs the list of strings it may be
+  any.json("~/.x.json", { theme: sync("dark") });
+  // @ts-expect-error the starting value is one of the choices
+  any.json("~/.x.json", { theme: sync("dim", ["dark", "light"]) });
+  // @ts-expect-error sync() takes no number, list or object
+  any.json("~/.x.json", { size: sync(12) });
+  // @ts-expect-error a typed key keeps its type inside sync()
+  any.json("~/.app.json", { model: "opus", theme: sync(true) });
 }
 
 export function steps() {
@@ -348,8 +360,8 @@ export function agentOptions() {
   agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { model: "opus", advisorModel: undefined, includeGitInstructions: lin.wsl, cleanupPeriodDays: env.BASH_TIMEOUT_MS, permissions: { defaultMode: "an option the app added", future: 1 }, autoUpdatesChannel: env.NPM_AUTH_TOKEN, env: { TOKEN: env.NPM_AUTH_TOKEN, DEBUG: 1 }, unknown: { a: [null] } } } }, skills: false });
   agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { attribution: false, spinnerTipsOverride: { tips: [{ id: "a", text: "b" }, "c"] }, includeGitInstructions: "yes" } }, codex: { settings: { model: 5, sandbox_mode: "an option the app added" } } }, skills: false });
   // A mode may wrap any key of an agent's settings, or all of them.
-  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: track({ model: env.EDITOR_PATH, teammateDefaultModel: null, permissions: { allow: enforce(["Bash(ls)"]) }, cleanupPeriodDays: enforce(30) }) }, codex: { settings: { model: track("gpt"), tui: track({ theme: "dark" }) } }, opencode: { settings: track({ theme: "dark" }) } }, skills: false });
-  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { teammateDefaultModel: track(null), enabledPlugins: track({ "x@y": true }) } } }, skills: false });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: local({ model: env.EDITOR_PATH, teammateDefaultModel: null, permissions: { allow: enforce(["Bash(ls)"]) }, cleanupPeriodDays: enforce(30) }) }, codex: { settings: { model: local("gpt"), tui: local({ theme: "dark" }) } }, opencode: { settings: local({ theme: "dark" }) } }, skills: false });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { teammateDefaultModel: local(null), enabledPlugins: local({ "x@y": true }) } } }, skills: false });
   // @ts-expect-error a mode wraps a key of the settings, not an item of a list
-  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { permissions: { allow: [track("Bash(ls)")] } } } }, skills: false });
+  agents(any, { instructions: "base/editorconfig", for: { claude: { settings: { permissions: { allow: [local("Bash(ls)")] } } } }, skills: false });
 }

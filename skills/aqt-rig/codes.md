@@ -93,6 +93,28 @@ Findings come worst first. Start with the first one.
 | `profile-unknown` | The profile this machine should use is not declared in `rig.ts`. | Run `aqt-rig profiles` and tell the owner which profile is missing. |
 | `unexpected` | A failure nobody planned for, such as git being busy. | Run `aqt-rig sync` once more. If it fails the same way, report `sync.reason.message` to the owner. |
 
+## `sync.shared_settings[].state`
+
+Each entry is a key that `sync()` wraps whose value an app changed on this machine, as `file` and `key`. No entry holds the value.
+
+| State | Means | What you do |
+|---|---|---|
+| `shared` | The last sync committed and pushed the app's value, and every machine takes it on its next sync. | Nothing. |
+| `conflict` | The repo's value changed too, so the app's value stays on this machine only. | Tell the owner. `aqt-rig apply --overwrite <file>` takes the repo's value, and only the owner decides that. |
+| `held` | The last sync did not share the value, for the `reason` below. | Act on the reason. |
+
+## `sync.shared_settings[].reason`
+
+| Reason | Means | What you do |
+|---|---|---|
+| `config-unpushed` | This machine has config commits that sync does not push, and a shared value goes out only after them. | Tell the owner that those commits wait for their own `git push`. |
+| `no-push` | The sync ran with `--no-push`. | Nothing. The next sync without it shares the value. |
+| `push-failed` | The push of the value failed. | Nothing. The next sync tries again. |
+| `not-allowed` | The app's value is not one that `sync()` allows at that key. | Tell the owner. Add the value to the choices in `rig.ts`, or set the app back. |
+| `no-commit` | The repo has no commit yet. | Nothing until the owner's first commit. |
+| `sign-by-hand` | git config sets `commit.gpgSign`, and the timer signs only through git's own `ssh-keygen` from a key file without a passphrase or agent: here git config names OpenPGP or X.509, a `gpg.ssh.program` or `gpg.ssh.defaultKeyCommand`, or a key that needs a passphrase or the agent, or the machine runs Windows. | Tell the owner. `aqt-rig sync` that the owner starts at a terminal signs and shares it. Do not run it yourself: without a terminal the signature fails as `sign-failed`, and with one the signer may wait for a passphrase. |
+| `sign-failed` | git config sets `commit.gpgSign`, and git could not sign the commit, as when the key needs a passphrase and no agent holds it. Sync never shares the value unsigned instead. | Tell the owner. The next sync tries again once git can sign without asking. |
+
 ## `waiting.files[].why`
 
 | Why | Means | What you do |
@@ -206,8 +228,8 @@ A key given back has its own `reason`: `line-gone`, `condition-false` or `other-
 
 | Reason | Means | What you do |
 |---|---|---|
-| `changed-outside` | An app changed what aqt-rig wrote at a key with the mode `track`. An enforced key never reports it. | Leave it. `aqt-rig diff <file>` shows it to the owner. |
-| `reset` | An app changed an enforced key, and apply puts back the declared value. The key's `outcome` is `wrote`. | Nothing. If the app's value should stay, wrap the key in `track()` (see `files.md`). |
+| `changed-outside` | An app changed what aqt-rig wrote at a key with the mode `local`. An enforced key never reports it. | Leave it. `aqt-rig diff <file>` shows it to the owner. |
+| `reset` | An app changed an enforced key, and apply puts back the declared value. The key's `outcome` is `wrote`. | Nothing. If the app's value should stay, wrap the key in `local()` (see `files.md`). |
 | `conflict` | Both an app and the config changed the value. | Show the owner `aqt-rig diff <file>`. Only they choose `--overwrite`. |
 | `own-value` | The file held its own value before aqt-rig wrote there, or an app changed it before the key was enforced. | Leave it. A yes at a terminal, or `--overwrite`, replaces it. |
 | `blocked` | The shape of the file keeps a key out. | Tell the owner; it is cleared by hand. |
@@ -246,7 +268,7 @@ A key given back has its own `reason`: `line-gone`, `condition-false` or `other-
 | `gave-back` | Apply gives back what was there before aqt-rig wrote. |
 | `released` | The plan no longer declares it, and it stays as it is. |
 | `own-value` | The file holds its own value, which apply keeps. |
-| `changed-outside` | An app changed what aqt-rig wrote at a tracked key, which apply keeps. |
+| `changed-outside` | An app changed what aqt-rig wrote at a local key, which apply keeps. |
 | `conflict` | An app and the config changed it, and apply keeps the app's. |
 | `changed-since` | An app changed it since aqt-rig wrote it, and it is the app's from now on. |
 | `failed` | The store could not be written. |

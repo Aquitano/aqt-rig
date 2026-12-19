@@ -236,7 +236,12 @@ func Load(repo, profile string, os OS) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	return planOf(repo, profile, spec, profiles.files), nil
+	var list Errors
+	plan := planOf(tree{repo: repo}, profile, spec, profiles.files, &list)
+	if len(list) > 0 {
+		return Plan{}, list.InRepo(repo)
+	}
+	return plan, nil
 }
 
 func (p Profiles) checked(repo, profile string, os OS) (Profile, error) {
@@ -263,8 +268,15 @@ func (p Profiles) checked(repo, profile string, os OS) (Profile, error) {
 	return spec, nil
 }
 
-func planOf(repo, name string, profile Profile, loaded []string) Plan {
-	inputs := slices.Concat([]string{rigFile}, loaded)
+// planOf is the plan of a profile, with the values the repo holds for the keys sync() wraps.
+func planOf(files tree, name string, profile Profile, loaded []string, list *Errors) Plan {
+	calls, shared, problems := withPreferences(files, profile.Calls)
+	for _, problem := range problems {
+		if !slices.ContainsFunc(*list, func(e *Error) bool { return *e == *problem }) {
+			*list = append(*list, problem)
+		}
+	}
+	inputs := slices.Concat([]string{rigFile}, loaded, shared)
 	for _, c := range profile.Calls {
 		for _, action := range []Action{c.Check, c.Run} {
 			if (action.Kind == Script || action.Kind == Unchanged) && !slices.Contains(inputs, action.Arg) {
@@ -272,7 +284,7 @@ func planOf(repo, name string, profile Profile, loaded []string) Plan {
 			}
 		}
 	}
-	return Plan{Profile: name, OS: profile.OS, Calls: profile.Calls, Inputs: inputs, repo: repo}
+	return Plan{Profile: name, OS: profile.OS, Calls: calls, Inputs: inputs, repo: files.repo}
 }
 
 // checkSources finds the files of the repo a profile's calls name that do not exist. Apply
@@ -544,12 +556,12 @@ func checkLeaves(repo string, parts []Call, list *Errors) {
 	}
 }
 
-// clashes says whether two parts that set these leaves disagree: one leaf set to two values or
-// with two modes, or a leaf where the other sets keys inside it, by the format's rule for which
+// clashes says whether two parts that set these leaves disagree: one leaf set to two values, with
+// two modes or with two lists of choices, or a leaf where the other sets keys inside it, by the format's rule for which
 // paths name one leaf.
 func clashes(format doc.Format, a, b Leaf) bool {
 	if doc.SameLeaf(format, a.Path, b.Path) {
-		return a.Mode != b.Mode || a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
+		return a.Mode != b.Mode || !slices.Equal(a.Value.Choices, b.Value.Choices) || a.Value.canonical() != b.Value.canonical() && !sameInFile(format, a.Value, b.Value)
 	}
 	return doc.Overlaps(format, a.Path, b.Path)
 }

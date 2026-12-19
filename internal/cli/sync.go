@@ -61,6 +61,8 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			// with the update.
 			env := sync.Env{Apply: m.applyEnv(sys, say), Machine: sys.Hostname, Version: sys.Version}
 			env.Apply.Machine = remembered
+			opts.Scheduled = scheduled
+			opts.Terminal = sys.Terminal
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
@@ -149,9 +151,11 @@ func syncEnd(say apply.Printer, run sync.Result, opts sync.Options) error {
 		say(apply.Fail, "failed", "apply failed: "+joinNames(a.Failed))
 		return fail(ExitFailed, errQuiet)
 	}
-	if s := run.Settings; s != nil && len(s.Failed) > 0 {
-		say(apply.Fail, "failed", "the settings check failed: "+joinNames(s.Failed))
-		return fail(ExitFailed, errQuiet)
+	for _, s := range []*apply.Report{run.Settings, run.AfterShare} {
+		if s != nil && len(s.Failed) > 0 {
+			say(apply.Fail, "failed", "the settings check failed: "+joinNames(s.Failed))
+			return fail(ExitFailed, errQuiet)
+		}
 	}
 	switch {
 	case opts.DryRun && result.LocalOnly:

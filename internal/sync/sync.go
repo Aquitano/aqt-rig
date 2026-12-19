@@ -39,6 +39,12 @@ type Options struct {
 	DryRun bool
 	// NoPush does everything except pushing.
 	NoPush bool
+	// Scheduled is a run the timer started, which signs a share commit only where git can sign
+	// without a prompt, and otherwise leaves it to a run someone starts.
+	Scheduled bool
+	// Terminal is a run with a terminal on standard input. Unless it is Scheduled, the program
+	// that signs a share commit may ask for a passphrase there.
+	Terminal bool
 }
 
 // ErrBusy is another sync holding the lock.
@@ -55,6 +61,9 @@ type Result struct {
 	Report *apply.Report
 	// Settings is the report of the settings-only apply sync ran in place of apply.
 	Settings *apply.Report
+	// AfterShare is the report of the settings-only apply after the share commit, which sets the
+	// records to the shared values.
+	AfterShare *apply.Report
 }
 
 // Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the
@@ -181,9 +190,9 @@ func (r *run) steps() error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply}
+	steps := []func() error{r.commit, r.fetch, r.useScratch, r.update, r.ensureHook, r.push, r.apply, r.share}
 	if r.result.LocalOnly {
-		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply}
+		steps = []func() error{r.commit, r.stayLocal, r.ensureHook, r.apply, r.share}
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {

@@ -91,14 +91,20 @@ type Ref struct {
 func Env(name string) Ref  { return Ref{kind: "env", name: name} }
 func Fact(name string) Ref { return Ref{kind: "fact", name: name} }
 
-// Setting is a value of a file that track() or enforce() wraps, as Track and Enforce make it.
+// Setting is a value of a file that local() or enforce() wraps, as Local and Enforce make it.
 type Setting struct {
-	mode  string
-	value any
+	mode    string
+	value   any
+	choices []string
 }
 
-func Track(value any) Setting   { return Setting{mode: "track", value: value} }
+func Local(value any) Setting   { return Setting{mode: "local", value: value} }
 func Enforce(value any) Setting { return Setting{mode: "enforce", value: value} }
+
+// Sync is a value that sync() wraps: a boolean, or a string and the strings it may be.
+func Sync(value any, choices ...string) Setting {
+	return Setting{mode: "sync", value: value, choices: choices}
+}
 
 // Or is env.NAME.or(fallback).
 func (r Ref) Or(fallback any) Ref {
@@ -325,7 +331,7 @@ func (b *builder) skills(s Skills) []any {
 func (b *builder) module(m Module) {
 	t := &text{name: file(m.Dir)}
 	b.modules[m.Dir] = t
-	t.add(`import { enforce, env, fmt, shell, track, unchanged, type Machine } from "aqt-rig";`)
+	t.add(`import { enforce, env, fmt, local, shell, sync, unchanged, type Machine } from "aqt-rig";`)
 	t.add("")
 	t.add("export function %s(m: Machine) {", export(m.Dir))
 	var calls []moduleCall
@@ -480,6 +486,9 @@ func source(value any) string {
 	case Ref:
 		return v.source()
 	case Setting:
+		if len(v.choices) > 0 {
+			return v.mode + "(" + source(v.value) + ", " + js(v.choices) + ")"
+		}
 		return v.mode + "(" + source(v.value) + ")"
 	case []any:
 		items := make([]string, len(v))
@@ -513,6 +522,9 @@ func encode(value any) any {
 	case Ref:
 		return v.encode()
 	case Setting:
+		if v.mode == "sync" {
+			return ordered{{"$rig", ordered{{"mode", v.mode}, {"value", v.value}, {"choices", append([]string{}, v.choices...)}}}}
+		}
 		return ordered{{"$rig", ordered{{"mode", v.mode}, {"value", encode(v.value)}}}}
 	case []any:
 		items := make([]any, len(v))

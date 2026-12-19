@@ -111,6 +111,9 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
 	cmd.Env = slices.Concat(inherited(), quietEnv, magicPathspecs, r.env, extra)
 	cmd.WaitDelay = command.OutputWait
+	if ctx.Value(signing{}) != nil {
+		withoutTerminal(cmd)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr
 	err := cmd.Run()
@@ -701,6 +704,117 @@ func (r Repo) CommitTree(ctx context.Context, tree, message string, parents ...s
 		args = append(args, "-p", p)
 	}
 	return r.text(ctx, append(args, tree)...)
+}
+
+// SignsCommits says whether git config here sets commit.gpgSign, read as git reads it, includes
+// and an explicit false among them. A value git cannot read as a boolean is an error.
+func (r Repo) SignsCommits(ctx context.Context) (bool, error) {
+	out, err := r.text(ctx, "config", "--type=bool", "--get", "commit.gpgSign")
+	if ExitCode(err) == 1 {
+		return false, nil
+	}
+	return out == "true", err
+}
+
+// SigningFormat is the format git signs commits in here when commit.gpgSign is on: gpg.format,
+// or openpgp, git's default, without it. It is "" when commit.gpgSign is off.
+func (r Repo) SigningFormat(ctx context.Context) (string, error) {
+	sign, err := r.SignsCommits(ctx)
+	if err != nil || !sign {
+		return "", err
+	}
+	format, err := r.text(ctx, "config", "--get", "gpg.format")
+	switch {
+	case ExitCode(err) == 1:
+		return "openpgp", nil
+	case err == nil && format == "":
+		return "", errors.New("gpg.format is empty, so git cannot sign")
+	}
+	return format, err
+}
+
+// SignsWithoutPrompt says whether git signs in format with no program able to ask for a
+// passphrase: SSH through git's own ssh-keygen, with no gpg.ssh.program and no key command, where
+// git runs without a terminal, askpass or agent. gpg asks through gpg-agent, a program that
+// gpg.ssh.program names may be a password manager's with a window of its own, and an agent may
+// ask to confirm a key.
+func (r Repo) SignsWithoutPrompt(ctx context.Context, format string) (bool, error) {
+	if format != "ssh" || !signerWithoutTerminal {
+		return false, nil
+	}
+	for _, key := range []string{"gpg.ssh.program", "gpg.ssh.defaultKeyCommand"} {
+		_, err := r.text(ctx, "config", "--get", key)
+		switch {
+		case ExitCode(err) == 1:
+		case err != nil:
+			return false, err
+		default:
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// ErrNotSigned is a commit that commit.gpgSign asks git to sign and that git could not sign.
+var ErrNotSigned = errors.New("git could not sign the commit, which commit.gpgSign asks for")
+
+// signing marks a git command that may start the signing program, which must find no terminal
+// and no askpass program to ask for a passphrase with.
+type signing struct{}
+
+// Sign says whether and how CommitFiles signs.
+type Sign int
+
+const (
+	// Unsigned makes no signature.
+	Unsigned Sign = iota
+	// SignQuietly signs where the signing program finds no terminal, no askpass program and no
+	// SSH agent, so a key that needs any of them fails to sign.
+	SignQuietly
+	// SignAtTerminal signs where the signing program may ask for a passphrase at the terminal
+	// aqt-rig runs in, for a run a person started there.
+	SignAtTerminal
+)
+
+// CommitFiles makes a commit on parent of its tree with files, by their slash paths, set to their
+// content. It touches no branch, no working tree and not the index. Unless sign is Unsigned, git
+// signs it with the key and format its config names, and a signature that fails fails the commit.
+func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte, sign Sign) (commit string, err error) {
+	dir, err := os.MkdirTemp("", "aqt-rig-index-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	if _, err := r.runWith(ctx, timeout, index, nil, "read-tree", parent); err != nil {
+		return "", err
+	}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		blob, err := r.runWith(ctx, timeout, nil, bytes.NewReader(files[path]), "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		if _, err := r.runWith(ctx, timeout, index, nil, "update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(blob))+","+path); err != nil {
+			return "", err
+		}
+	}
+	tree, err := r.runWith(ctx, timeout, index, nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	var extra []string
+	switch sign {
+	case Unsigned:
+		return r.CommitTree(ctx, strings.TrimSpace(string(tree)), message, parent)
+	case SignQuietly:
+		ctx, extra = context.WithValue(ctx, signing{}, true), []string{"SSH_ASKPASS_REQUIRE=never", "SSH_AUTH_SOCK="}
+	case SignAtTerminal:
+	}
+	out, err := r.runWith(ctx, timeout, extra, nil, "commit-tree", "-S", "-m", message, "-p", parent, strings.TrimSpace(string(tree)))
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotSigned, err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // FastForward moves the branch and the working tree to commit, which must descend from HEAD.

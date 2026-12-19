@@ -443,7 +443,7 @@ func Test_s26_json_types(t *testing.T) {
 	pc.commitAll("feat: value 1")
 	pc.sync()
 	pc.writeHome("settings.json", `{"value": true}`)
-	pc.declareTracked(`{"value": 2}`, gitconfig)
+	pc.declareLocal(`{"value": 2}`, gitconfig)
 	pc.commitAll("feat: value 2")
 	pc.sync()
 	if pc.setting("value") != true {
@@ -695,7 +695,7 @@ func Test_s42_app_changes_owned_leaf(t *testing.T) {
 	m := setup(t)
 	pc, dev := m.pc, m.devbox
 	dev.writeHome("settings.json", `{"model": "opus", "env": {"TIMEOUT": "1"}, "theme": "dark", "app": "mine"}`)
-	pc.declareTracked(`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dim"}`, gitconfig)
+	pc.declareLocal(`{"model": "opus", "env": {"TIMEOUT": "120000"}, "theme": "dim"}`, gitconfig)
 	pc.commitAll("feat: dim theme")
 	pc.git("push", "-q", "origin", "main")
 	dev.sync()
@@ -732,7 +732,7 @@ func Test_s43_removed_line(t *testing.T) {
 func Test_s44_overwrite(t *testing.T) {
 	pc := setup(t).pc
 	pc.writeHome("settings.json", `{"model": "sonnet", "env": {"TIMEOUT": "120000"}, "theme": "light", "app": "mine"}`)
-	pc.declareTracked(`{"model": "opus", "env": {"TIMEOUT": "120000"}}`, gitconfig)
+	pc.declareLocal(`{"model": "opus", "env": {"TIMEOUT": "120000"}}`, gitconfig)
 	pc.apply()
 	if pc.setting("model") != "sonnet" {
 		t.Error("without --overwrite the app's values stay")
@@ -1108,7 +1108,7 @@ func TestMergeDiscardingUpstreamConfigIsHeld(t *testing.T) {
 func Test_s72_sync_puts_enforced_settings_back(t *testing.T) {
 	m := setup(t)
 	pc, dev := m.pc, m.devbox
-	pc.declareTool(map[string]any{"model": "opus", "editor": rigtest.Track("vim")})
+	pc.declareTool(map[string]any{"model": "opus", "editor": rigtest.Local("vim")})
 	dev.sync()
 	edited := `{"model": "sonnet", "editor": "emacs"}`
 	dev.writeHome("tool.json", edited)
@@ -1119,7 +1119,7 @@ func Test_s72_sync_puts_enforced_settings_back(t *testing.T) {
 	result := dev.sync()
 	want := map[string]any{"model": "opus", "editor": "emacs"}
 	if got := dev.homeJSON("tool.json"); !reflect.DeepEqual(got, want) || result.Apply != nil || !dev.printed("kept: editor; put back model") {
-		t.Errorf("with no new commit, sync puts back the enforced key and keeps the tracked one: %v, apply %+v\n%s", got, result.Apply, strings.Join(dev.lines, "\n"))
+		t.Errorf("with no new commit, sync puts back the enforced key and keeps the local one: %v, apply %+v\n%s", got, result.Apply, strings.Join(dev.lines, "\n"))
 	}
 }
 
