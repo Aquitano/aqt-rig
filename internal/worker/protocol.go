@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 )
 
 type heartbeat struct {
@@ -24,6 +27,24 @@ type heartbeat struct {
 	InventoryError  string       `json:"inventoryError,omitempty"`
 	InventoryDigest string       `json:"inventoryDigest,omitempty"`
 	Version         string       `json:"workerVersion,omitempty"`
+}
+
+// label fits text to the hub's rule for a label: 1 to 200 UTF-16 code units once JavaScript's trim has removed
+// the white space around it. It returns the text as the hub stores it, clipped to fit, and whether it fit unclipped.
+func label(text string) (string, bool) {
+	text = strings.TrimFunc(text, jsSpace)
+	units := 0
+	for i, r := range text {
+		if units += utf16.RuneLen(r); units > 200 {
+			return strings.TrimRightFunc(text[:i], jsSpace), false
+		}
+	}
+	return text, text != ""
+}
+
+// JavaScript's trim removes U+FEFF and keeps U+0085, the reverse of unicode.IsSpace.
+func jsSpace(r rune) bool {
+	return r == '\uFEFF' || r != '\u0085' && unicode.IsSpace(r)
 }
 
 type reply struct {
@@ -116,7 +137,12 @@ func (c client) send(ctx context.Context, path string, data []byte, result any) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if code := resp.StatusCode; code < 200 || code >= 300 {
-		return code == 429 || code >= 500, fmt.Errorf("%s: %s", path, resp.Status)
+		err := fmt.Errorf("%s: %s", path, resp.Status)
+		var failure struct{ Error string }
+		if raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)); json.Unmarshal(raw, &failure) == nil && failure.Error != "" {
+			err = fmt.Errorf("%w: %s", err, failure.Error)
+		}
+		return code == 429 || code >= 500, err
 	}
 	if result == nil {
 		return false, nil

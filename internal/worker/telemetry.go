@@ -72,8 +72,10 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 			c.OS = "mac"
 		}
 		c.System = runtime.GOOS + " " + runtime.GOARCH
-		if chips, err := cpu.InfoWithContext(ctx); err == nil && len(chips) > 0 && strings.TrimSpace(chips[0].ModelName) != "" {
-			c.Chip = strings.TrimSpace(chips[0].ModelName)
+		if chips, err := cpu.InfoWithContext(ctx); err == nil && len(chips) > 0 {
+			if chip, _ := label(chips[0].ModelName); chip != "" {
+				c.Chip = chip
+			}
 		}
 	}
 	space, err := disk.UsageWithContext(ctx, volume)
@@ -86,7 +88,7 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 	}
 	// Free space rounds down and capacity up, so the hub never sees more room than the disk reserve allows,
 	// nor a capacity of zero.
-	c.Volume = volume
+	c.Volume, _ = label(volume)
 	c.Total, c.Free = math.Ceil(float64(space.Total)/gib*100)/100, math.Floor(float64(space.Free)/gib*100)/100
 	c.Memory, c.RAM = hundredths(float64(ram.Total)/gib), tenths(ram.UsedPercent)
 	c.CPU = nil
