@@ -664,16 +664,12 @@ func TestAClaimWaitsOnlyForTheWholeSecondsLeftBeforeTheNextHeartbeat(t *testing.
 				t.Error(err)
 			}
 			waits = append(waits, body.Wait)
-			switch len(waits) {
-			case 1:
-				time.Sleep(time.Second)
-			case 2:
-				time.Sleep(750 * time.Millisecond)
-			default:
-				<-r.Context().Done()
+			if len(waits) > 1 {
+				_, _ = io.WriteString(rw, "null")
 				return
 			}
-			fmt.Fprintf(rw, `{"id":"00000000-0000-4000-8000-00000000000%d","project":"demo","task":"test","commit":%q}`, len(waits), strings.Repeat("a", 40))
+			time.Sleep(time.Second)
+			_, _ = io.WriteString(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"test","commit":"`+strings.Repeat("a", 40)+`"}`)
 		case "output":
 			_, _ = io.WriteString(rw, `{"cancel":false}`)
 		case "finish":
@@ -681,14 +677,34 @@ func TestAClaimWaitsOnlyForTheWholeSecondsLeftBeforeTheNextHeartbeat(t *testing.
 		}
 	}))
 	defer server.Close()
-	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 3}, active: map[string]activeJob{}, done: make(chan string, 2), nextBeat: time.Now().Add(3 * time.Second)}
-	if err := w.claim(t.Context(), reply{ClaimWait: 4}); err == nil {
-		t.Fatal("a claim the hub never answered succeeded")
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 1), nextBeat: time.Now().Add(3 * time.Second)}
+	if err := w.claim(t.Context(), reply{ClaimWait: 4}); err != nil {
+		t.Fatal(err)
 	}
 	w.completed(<-w.done)
-	w.completed(<-w.done)
-	if !slices.Equal(waits, []int{2, 1, 0}) || time.Now().After(w.nextBeat.Add(500*time.Millisecond)) {
-		t.Fatalf("claims waited %v s, want 2 s, the 1 s left and then none, all ending by the next heartbeat", waits)
+	if !slices.Equal(waits, []int{2, 1}) || time.Now().After(w.nextBeat) {
+		t.Fatalf("claims waited %v s, want 2 s and then the 1 s left before the next heartbeat", waits)
+	}
+}
+
+func TestAClaimThatCannotWaitStillEndsByTheNextHeartbeat(t *testing.T) {
+	var waits []int
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var body claimRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		waits = append(waits, body.Wait)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 1}, active: map[string]activeJob{}, nextBeat: time.Now().Add(1200 * time.Millisecond)}
+	err := w.claim(t.Context(), reply{ClaimWait: 4})
+	if !errors.Is(err, context.DeadlineExceeded) || !slices.Equal(waits, []int{0}) {
+		t.Fatalf("a stalled claim sent with waits %v ended with %v, want one claim without a wait that ends at the deadline", waits, err)
+	}
+	if late := time.Since(w.nextBeat); late > time.Second {
+		t.Fatalf("the stalled claim ended %v after the next heartbeat was due", late)
 	}
 }
 
