@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Heartbeat, Host, Job, Rig, Sample } from "../src/contract/index.ts";
-import { agentLabels, device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
+import type { Heartbeat, Host, Job, ReportEvent, Rig, Sample } from "../src/contract/index.ts";
+import { agentLabels, device, eventful, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { work } from "../src/domain/work.ts";
 
@@ -248,6 +248,22 @@ await test("an unresolved rejection outranks an accepted, failed or stale report
     findings(rejected, 8).map((f) => f.code),
     ["report-rejected", "status-failed"],
   );
+});
+
+const report = (id: string, head: string, over: Partial<ReportEvent> = {}) => ({ ...event, id, head, ...over });
+
+await test("the report log shows what changed or found a problem and sets the quiet reports apart", () => {
+  const log = [
+    report("atlas", "b"),
+    report("haven", "a"),
+    report("atlas", "a", { verdict: "attention" }),
+    report("atlas", "a", { event: "init" }),
+    report("haven", "a", { event: "apply" }),
+    report("haven", "a"),
+  ];
+  const { shown, quiet } = eventful(log);
+  assert.deepEqual(shown, [log[0], log[2], log[3]]);
+  assert.deepEqual(quiet, [log[1], log[4], log[5]]);
 });
 
 await test("partial agent data says whether the worker or the config repo is missing", () => {

@@ -191,8 +191,9 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .fleet-strip small { font-size: 12px }
 .fleet .metrics { margin-top: 24px }
 .link-row { display: flex; width: 100%; align-items: center; gap: 12px; border-top: 1px solid var(--line); min-height: 48px; padding-block: 9px; font-size: 14.5px }
-.link-row svg:first-child { color: var(--amber) }
-.link-row svg:last-child { color: var(--muted); margin-left: auto }
+.link-row > svg:first-child { color: var(--amber) }
+.link-row > svg:last-child { color: var(--muted); margin-left: auto }
+.report small { color: var(--muted) }
 .link-row:hover, .service:hover, .issue:hover, .fleet-strip button:hover, .row:hover { background: var(--hover) }
 progress { appearance: none; display: block; min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 8px; background: var(--track); overflow: hidden; color: var(--fill, var(--bar-blue)) }
 progress::-webkit-progress-bar { background: var(--track) }

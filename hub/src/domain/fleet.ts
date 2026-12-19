@@ -5,6 +5,7 @@ import {
   type Finding,
   type HubCode,
   type Host,
+  type ReportEvent,
   type ReportRejection,
   type Status,
 } from "../contract/index.ts";
@@ -62,6 +63,20 @@ export const lastHour = (now: number) =>
 /** The newest accepted report's summary, unless its collection failed. */
 export const rigStatus = ({ rig }: Pick<Host, "rig">) => (rig && !("failed" in rig) ? rig : null);
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
+/**
+ * Splits a report log, newest first, into the reports worth reading and the quiet ones: syncs and applies that
+ * found nothing and left the config where the machine's previous report in the log had it.
+ */
+export function eventful<R extends Pick<ReportEvent, "event" | "verdict" | "head"> & { id: string }>(
+  log: ReadonlyArray<R>,
+) {
+  const isQuiet = (report: R, i: number) => {
+    const previous = log.slice(i + 1).find((older) => older.id === report.id);
+    const routine = report.event === "sync" || report.event === "apply";
+    return routine && report.verdict === "ok" && (!previous || previous.head === report.head);
+  };
+  return { shown: log.filter((report, i) => !isQuiet(report, i)), quiet: log.filter(isQuiet) };
+}
 /** A machine has profile, sync and apply values only from a full status. */
 export const reported = (machine: Device) => rigStatus(machine.host) !== null;
 /** The agents that read a skills folder, or the folder itself when no known agent does. */

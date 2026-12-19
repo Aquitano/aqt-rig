@@ -1,13 +1,24 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus } from "../../ui/icons";
-import { absent, reportState, rigStatus, type Device } from "../../../domain/fleet";
+import { absent, eventful, reportState, rigStatus, type Device } from "../../../domain/fleet";
 import { requests, useHub } from "../../hub";
 import { Attention } from "../overview/overview";
 import { Credentials } from "../quick-view/credentials";
 import { Badge } from "../../ui";
 import { Records } from "../records";
 import { ago, MachineName, reportLine } from "../shared";
-import { applyStates, named, reportStates, syncStates, timerStates, upgradeStates, type Word } from "../words";
+import {
+  applyStates,
+  named,
+  reportEvents,
+  reportSources,
+  reportStates,
+  syncStates,
+  timerStates,
+  upgradeStates,
+  verdicts,
+  type Word,
+} from "../words";
 
 type Status = NonNullable<ReturnType<typeof rigStatus>>;
 
@@ -30,10 +41,23 @@ export function Maintenance() {
     placeholderData: keepPreviousData,
   });
   const machines = new Map(devices.map((m) => [m.name, m]));
-  const reports = (log.data?.reports ?? []).flatMap((r) => {
-    const machine = machines.get(r.id);
-    return machine ? [{ ...r, machine }] : [];
-  });
+  const reports = eventful(
+    (log.data?.reports ?? []).flatMap((r) => {
+      const machine = machines.get(r.id);
+      return machine ? [{ ...r, machine }] : [];
+    }),
+  );
+  const row = (r: (typeof reports.shown)[number], i: number) => (
+    <button type="button" key={i} className="link-row report tw:max-md:flex-wrap" onClick={() => open(r.machine)}>
+      <Badge small machine={r.machine} />
+      <span>
+        <b>{r.machine.name}</b> · {reportEvents[r.event].label} · {reportSources[r.source].label} ·{" "}
+        <span className={verdicts[r.verdict].tone}>{verdicts[r.verdict].label}</span>
+        <small className="tw:block">{r.summary}</small>
+      </span>
+      <small className="tw:ml-auto">{ago(now, r.at)}</small>
+    </button>
+  );
   return (
     <>
       <section>
@@ -83,19 +107,18 @@ export function Maintenance() {
           ))}
         </section>
       </div>
-      {reports.length > 0 && (
+      {reports.shown.length + reports.quiet.length > 0 && (
         <section>
           <h2>Recent reports</h2>
-          {reports.slice(0, 20).map((r, i) => (
-            <button type="button" key={i} className="link-row tw:max-md:flex-wrap" onClick={() => open(r.machine)}>
-              <Badge small machine={r.machine} />
-              <span className="tw:line-clamp-2" title={r.machine.name}>
-                {r.machine.name} · {r.event} · {r.source} · {r.verdict}
-              </span>
-              <small>{r.summary}</small>
-              <small className="tw:ml-auto">{ago(now, r.at)}</small>
-            </button>
-          ))}
+          {reports.shown.slice(0, 20).map(row)}
+          {reports.quiet.length > 0 && (
+            <details>
+              <summary>
+                {reports.quiet.length} uneventful {reports.quiet.length === 1 ? "report" : "reports"}
+              </summary>
+              {reports.quiet.map(row)}
+            </details>
+          )}
         </section>
       )}
     </>
