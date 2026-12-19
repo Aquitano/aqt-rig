@@ -160,10 +160,13 @@ func cpuTemperature(readings []sensors.TemperatureStat) *float64 {
 	return new(tenths(hottest))
 }
 
-// cpuSensor ranks a lowercase sensor key: 2 for the package, 1 for another CPU sensor and 0 for the rest. Apple
-// Silicon names its CPU cluster sensors pACC and eACC.
+// cpuSensor ranks a lowercase sensor key: 3 for the die, 2 for the package, 1 for another CPU sensor and 0 for the
+// rest. AMD reports Tdie only where Tctl carries an offset above the real temperature. Apple Silicon names its CPU
+// cluster sensors pACC and eACC.
 func cpuSensor(key string) int {
 	switch {
+	case strings.Contains(key, "tdie"):
+		return 3
 	case strings.Contains(key, "package"), strings.Contains(key, "x86_pkg"), strings.Contains(key, "tctl"), key == "tc0d":
 		return 2
 	case strings.Contains(key, "cpu"), strings.Contains(key, "coretemp"), strings.Contains(key, "k10temp"),
