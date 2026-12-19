@@ -107,7 +107,8 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .spark { height: 30px; width: 36%; max-width: 100px; min-width: 0; align-self: center; margin-left: auto }
 .activity { grid-template-columns: minmax(0, 1.9fr) minmax(310px, 1fr); align-items: start; padding-top: 30px }
 .activity > section > .section-title { margin-bottom: 10px }
-.activity small, .heat-index, .heat > span:last-child { font: 13px var(--mono) }
+.activity small, .last-hour .key, .heat-index, .heat > span:last-child { font: 13px var(--mono) }
+.last-hour .key { margin-top: 14px; color: var(--muted) }
 .heat {
   display: grid; align-items: center; width: 100%; grid-template-columns: minmax(105px, 18%) 1fr 56px;
   gap: 15px; min-height: 48px; border-top: 1px solid var(--line); font-size: 15px;
@@ -169,6 +170,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .heat, .heat > span:last-child { font-size: 12px }
   .ticks { gap: 1px }
   .activity small { font-size: 12px }
+  .last-hour .key { font-size: 12px }
   .volumes { grid-template-columns: minmax(0, 1.3fr) minmax(306px, 1fr) }
 }
 @media (max-width: 760px) {
