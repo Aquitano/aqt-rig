@@ -1,6 +1,9 @@
-<p align="center">
-  <img src="docs/assets/banner.svg" alt="aqt-rig. Machines as code. Dotfiles, tools and agent skills for Linux, macOS and Windows. A ginger cat sleeps in the corner." width="100%">
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/assets/banner-compact-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/banner-compact-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <img src="docs/assets/banner.svg" alt="aqt-rig. machines as code. dotfiles, tools and agent skills for Linux, macOS and Windows." width="100%">
+</picture>
 
 <p align="center">
   <a href="https://github.com/Aquitano/aqt-rig/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/Aquitano/aqt-rig/check.yml?branch=main&style=flat-square&label=check" alt="Check on Linux, macOS and Windows"></a>
@@ -10,15 +13,34 @@
 </p>
 
 <p align="center">
+  <a href="#commands">Commands</a> ·
   <a href="docs/spec.md">Spec</a> ·
-  <a href="examples/config-repo">Example config</a> ·
+  <a href="examples/config-repo">Example</a> ·
   <a href="hub">Argus</a> ·
-  <a href="skills/aqt-rig/SKILL.md">Agent skill</a>
+  <a href="skills/aqt-rig/SKILL.md">Skill</a>
 </p>
 
----
+`aqt-rig` sets up all your machines from one Git repo. The hourly [sync](skills/aqt-rig/sync.md) pulls config changes and can send your local skill edits back to the repo.
 
-Start a config repository from the [example](examples/config-repo), push it to a private remote, and set the machine up:
+## Install
+
+With Go 1.27 or later, install from source.
+
+```sh
+go install github.com/Aquitano/aqt-rig/cmd/aqt-rig@latest
+```
+
+To install a prebuilt release on Linux, macOS or Windows (amd64 or arm64), use mise.
+
+```sh
+mise use -g --pin github:Aquitano/aqt-rig@latest
+```
+
+## Set up your first machine
+
+Start with the [example config](examples/config-repo). The `plan` command below previews the Linux profile (`lin`). Use `mac` for macOS or `win` for Windows.
+
+For a single machine, skip the `git remote` line. To sync across machines, replace `<git-url>` with the URL of an empty private repository.
 
 ```sh
 aqt-rig new ~/.dotfiles
@@ -30,23 +52,15 @@ git remote add origin <git-url> && git push -u origin main
 aqt-rig init
 ```
 
-Inside the repo's folder, or any folder below it, every command reads that repo, and `--repo` or `AQT_RIG_REPO` names another. Until `init` or `--repo` [chooses a repo](docs/spec.md#which-repo-a-command-works-on), aqt-rig starts no program that repo names, such as Varlock or a step check, so a stray `rig.yaml` cannot take over. On a single machine the remote can wait: sync then commits own skills and applies without fetching or pushing. Every other machine runs `init`, which clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and turns on an hourly timer. A file or link you already have where the profile puts one is in the way. `init` asks about it at a terminal and keeps it otherwise, and a setup script passes `--replace-in-the-way`.
+Run commands from the config repository or one of its subdirectories. Use `--repo` or `AQT_RIG_REPO` to select another repository. Until `init` or `--repo` [chooses a repo](docs/spec.md#which-repo-a-command-works-on), aqt-rig starts no program that repo names, such as Varlock or a step check, so a stray `rig.yaml` cannot take over.
 
-After `aqt-rig new ~/.dotfiles`, paste this prompt to let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts. For a repo in another folder, paste the prompt `new` prints, which names that folder:
+Without a remote, sync commits your own skills and applies the config locally.
 
-```text
-Set up my config with aqt-rig in ~/.dotfiles.
-If I have dotfiles already, migrate them. First read the aqt-rig skill
-(`aqt-rig skill print`) and run `aqt-rig --repo ~/.dotfiles module list`.
-Build the config from the modules and m.* calls aqt-rig ships instead of
-porting my old setup file by file, and give me a reason for each shell step.
-```
+On each additional machine, run `aqt-rig init <git-url>`. It clones the repo, runs install steps, writes generated files, links dotfiles and agent skills, and turns on an hourly timer. A file or link you already have where the profile puts one is in the way. `init` asks about it at a terminal and keeps it otherwise, and a setup script passes `--replace-in-the-way`.
 
-<p align="center">
-  <img src="docs/assets/commands.svg" alt="The main aqt-rig commands: new starts a config repo from the example, init clones the repo and sets the machine up, apply installs tools, writes generated files and links dotfiles and skills, sync pulls, pushes your skills and applies every hour, status shows what the machine is missing or stuck on, diff compares generated files with what the profile wants, upgrade updates mise and Homebrew tools within their pins, and validate lists every problem in the config with its line." width="100%">
-</p>
+For help migrating existing dotfiles, use the [setup prompt for a coding agent](#setup-with-a-coding-agent).
 
----
+## What goes in the config
 
 - **Write the config in TypeScript.** A module is a function that takes a machine. In `rig.ts`, `profile("linux", base, codingAgents)` calls both functions on the same machine, in order. The editor knows which files you can link, which variables you declared and which calls your OS supports. The built-in engine runs the config without Node. `aqt-rig validate` checks the types with a pinned compiler when you have a `tsconfig.json` and the compiler is installed.
 - **Set up every machine from one git repository.** Each profile picks an OS and an ordered list of modules. `aqt-rig` runs install steps, sets keys in JSON and TOML files, writes INI, git config and text files whole, with values from a [Varlock](https://varlock.dev) schema, links dotfiles into your home folder, and links skills into `~/.claude/skills`, `~/.agents/skills`, or any other folder a profile declares with `m.skills`.
@@ -59,12 +73,6 @@ porting my old setup file by file, and give me a reason for each shell step.
 - **Never wake up to a broken git tree.** `aqt-rig sync` tests merges in memory with `git merge-tree --write-tree`, never stashes, and never resolves conflicts for you. When two machines edit the same skill, sync leaves the tree alone, records the files, and exits 3.
 - **Run one aqt-rig release on every machine.** `rig: "0.9.0"` in `rig.yaml` names the release that applies the repo, and `rig: ">=0.9.0"` the lowest one. A machine on a release the pin does not allow holds sync and apply, keeps its skill commits local, and says which release to install. `aqt-rig pin` writes the key, and `aqt-rig new` pins the release that ran it.
 - **Upgrade tools on a schedule instead of by memory.** With `upgrade: { managers: [mise, brew-formulae] }` in `rig.yaml`, the scheduled sync runs `mise upgrade --yes` and `brew upgrade --formula` once a week within their declared version bounds. Without it the timer upgrades nothing, and `aqt-rig new` asks which you want. Pin a full version in mise or run `brew pin` to hold a tool.
-
-```sh
-go install github.com/Aquitano/aqt-rig/cmd/aqt-rig@latest
-```
-
-Installing from source requires Go 1.27 or later. Release archives for Linux, macOS, and Windows on amd64 and arm64 will also install with `mise use -g --pin github:Aquitano/aqt-rig@latest`.
 
 ## Try a change across machines
 
@@ -170,7 +178,17 @@ Run `aqt-rig apply` at a terminal on each machine. It asks for the key, which is
 
 Install the embedded agent skill globally with `aqt-rig skill install --global`, or into your config repository with `aqt-rig skill install --local` (`aqt-rig new` does the local install by default). An agent can also read the skill without installing by running `aqt-rig skill print`.
 
-To set up or migrate a config, give the agent the prompt above. When a sync stopped, ask it to run `aqt-rig status --json` and follow the skill, which resolves a conflict without rebasing or force-pushing.
+After `aqt-rig new ~/.dotfiles`, paste this prompt to let a coding agent set up the config, or migrate one from Dotbot, chezmoi, stow or shell scripts. For a repo in another folder, paste the prompt `new` prints, which names that folder:
+
+```text
+Set up my config with aqt-rig in ~/.dotfiles.
+If I have dotfiles already, migrate them. First read the aqt-rig skill
+(`aqt-rig skill print`) and run `aqt-rig --repo ~/.dotfiles module list`.
+Build the config from the modules and m.* calls aqt-rig ships instead of
+porting my old setup file by file, and give me a reason for each shell step.
+```
+
+If a sync stops, ask it to run `aqt-rig status --json` and follow the skill, which resolves a conflict without rebasing or force-pushing.
 
 ## Learn more
 

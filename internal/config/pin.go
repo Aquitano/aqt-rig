@@ -52,7 +52,7 @@ func CheckPin(pin Pin, versionLine string) PinCheck {
 		c.Verdict = Unpinned
 	case c.Have == "":
 		c.Verdict = PinDev
-	case isMinimum && compareReleases(c.Have, minimum) >= 0:
+	case isMinimum && CompareReleases(c.Have, minimum) >= 0:
 		c.Verdict = PinSatisfied
 	case isMinimum:
 		c.Verdict = PinTooOld
@@ -137,8 +137,8 @@ func (p Pin) Allows(release string) bool {
 	return !CheckPin(p, release).Verdict.Holds()
 }
 
-// compareReleases orders two releases written as MAJOR.MINOR.PATCH by their numbers.
-func compareReleases(a, b string) int {
+// CompareReleases orders two releases written as MAJOR.MINOR.PATCH by their numbers.
+func CompareReleases(a, b string) int {
 	as, bs := strings.Split(a, "."), strings.Split(b, ".")
 	for i := range as {
 		x, _ := strconv.Atoi(as[i])

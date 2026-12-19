@@ -71,6 +71,9 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
+			if !scheduled {
+				followUpgrade(cmd.Context(), sys, say, m, opts.DryRun)
+			}
 			end := syncEnd(say, result, opts)
 			if (scheduled || opts.DryRun) && cmd.Context().Err() == nil {
 				if upgradeWhenDue(cmd.Context(), sys, m, result.SyncResult, say, opts.DryRun) {

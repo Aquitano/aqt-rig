@@ -39,7 +39,7 @@ For each of them it keeps a record with two values: `before`, what was there bef
 | Something you had before | Keeps it and reports it as **in the way**. One question at a terminal offers to replace everything in the way |
 | An app changed an **enforced** key | Puts it back |
 | An app changed a **local** key, or you edited a whole file | Keeps the change and reports it |
-| A dead link, or a link into the config repo, where a link or file should go | Replaces it without asking, except for a skill link |
+| A dead link, or a link into the config repo, where a link or file should go | Replaces it without asking, except for a skill link it did not record (see Skills) |
 | A key the profile does not declare | Never writes, removes or reports it |
 
 - In `m.json` and `m.toml` a scalar is enforced and a list is local, unless `enforce()`, `local()` or `sync()` says otherwise. The nearest wrapper wins.
@@ -84,7 +84,7 @@ A step runs when its check fails. It runs again on the next apply when it failed
 
 A skill is a folder with a `SKILL.md` directly in the folder that `m.skills` or `agents()` names, or in a group there: a folder without a `SKILL.md`. Nothing deeper is a skill, and nothing in a skill is searched for more. A skill is linked under its own name, so the agents see no group, and while two skills have one name, ignoring case, apply links no skill. A pattern in `only` or `exclude` matches a skill's name or its folder, so `pstack/*` names every skill of the group `pstack`. All calls of a profile name the same folder.
 
-aqt-rig removes, replaces or moves only the skill links it recorded. A skill you added by hand, a folder an app downloads into and a link another tool made stay. An agent's skills folder that is itself a link gets nothing linked into it.
+aqt-rig removes, replaces or moves only the skill links it recorded. A skill you added by hand, a folder an app downloads into and a link another tool made stay. One exception: a link it did not record that points at `<from>/<name>` or `<from>/<group>/<name>`, where `<from>` is the folder of shared skills and `<name>` is the link's own name, is replaced without asking and recorded once that skill moved into, out of or between groups. An agent's skills folder that is itself a link gets nothing linked into it.
 
 ## Sync
 
@@ -156,7 +156,7 @@ A machine with nobody there to unlock 1Password needs a service account token un
 
 ## Upgrades and the timer
 
-The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on, so run `aqt-rig timer on` after you install a new release.
+The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on. An `apply` or `sync` you start yourself moves the job to its own binary, and says so, when the job differs from what `timer on` would schedule only in its binary, the job's binary is an older release, and the repo's pin allows the running one. The timer's own sync, a dev build and a dry run never move it, and a job that is off or that you changed stays as it is. Otherwise `status` says `outdated`, and `aqt-rig timer on` schedules it again.
 
 The timer's sync upgrades only what `upgrade.managers` in `rig.yaml` names, `mise` or `brew-formulae`, and nothing without that key. A sync you run yourself never upgrades. `aqt-rig upgrade` upgrades both when the key is missing. Every upgrade stays within the versions your files pin. `aqt-rig` never turns on lingering on Linux and says when it is off.
 
