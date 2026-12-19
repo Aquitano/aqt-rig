@@ -328,14 +328,14 @@ await test("the CLI reports a broken client config as one JSON error", async (t)
   assert.deepEqual([run.status, run.stderr, JSON.parse(run.stdout)], [1, "", { error: 'Missing key\n  at ["url"]' }]);
 });
 
-await test("rig-hub watch prints the output once, from a hub with logEnd and from one without, and outlasts a failed poll", async (t) => {
+await test("rig-hub watch prints the output once from any hub, outlasts a failed poll and fails with its job", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   await writeFile(join(temp, "token"), "submitter");
   const id = crypto.randomUUID();
   const running = { id, project: "demo", task: "check", commit: "a".repeat(40), pin: null, worker: "build" };
   const times = { state: "running" as const, created: 1, started: 2, finished: null, exitCode: null, error: null, bytes: 0 };
-  const failed = { state: "failed", finished: 3, exitCode: 1 } satisfies Partial<JobDetail>;
+  const failed = { state: "failed", finished: 3, exitCode: 256 } satisfies Partial<JobDetail>;
   const watch = async (replies: Array<Partial<JobDetail> | 503>) => {
     const asked: Array<string | null> = [];
     const hub = createServer((request, response) => {

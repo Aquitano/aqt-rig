@@ -38,7 +38,8 @@ function display(job: JobDetail) {
     }
   }
   if (job.finished !== null && job.state !== "succeeded") {
-    process.exitCode = job.exitCode && job.exitCode > 0 ? job.exitCode : 1;
+    // POSIX keeps only the low byte of an exit status, so 256 would read as success.
+    process.exitCode = job.exitCode !== null && job.exitCode > 0 ? job.exitCode % 256 || 1 : 1;
   }
 }
 
