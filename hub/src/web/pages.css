@@ -115,7 +115,6 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .queue-item { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-block: 17px }
 .queue-item strong, .queue-item small { overflow-wrap: anywhere }
 .queue-item svg { margin-left: auto }
-.queue-item progress { grid-column: span 2 }
 .activity .more { color: var(--muted) }
 .activity .more:hover { color: var(--blue) }
 .service-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; padding-block: 25px; border-block: 1px solid var(--line) }

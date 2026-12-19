@@ -85,7 +85,6 @@ export function work(
 
   const recipes = offered(devices);
 
-  const finished = jobStats && new Map(jobStats.finishedByProject.map((p) => [p.project, p.count]));
   // The snapshot holds only the newest queued jobs, so the queues come from the hub's counts.
   const queues = jobStats?.queuedByProject ?? [];
   const waiting = new Map(queues.map((queue) => [queue.project, queue]));
@@ -97,16 +96,11 @@ export function work(
   const projects = Array.from(names, (name) => {
     const mine = byProject.get(name) ?? [];
     const queued = waiting.get(name);
-    const count = queued?.count ?? 0;
-    const active = mine.filter(busy).length;
-    // The snapshot holds only the latest finished jobs, so the hub's count wins when it is there.
-    const ended = Math.max(mine.filter((job) => job.finished !== null).length, finished?.get(name) ?? 0);
     return {
       name,
-      waiting: count,
-      active,
+      waiting: queued?.count ?? 0,
+      active: mine.filter(busy).length,
       pins: queued?.pins ?? [],
-      progress: Math.round((100 * ended) / (ended + active + count || 1)),
     };
   });
 

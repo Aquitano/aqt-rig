@@ -186,8 +186,6 @@ export function Activity() {
                     ? active[0] + (active.length > 1 ? ` +${active.length - 1}` : "")
                     : `${p.waiting} waiting`}
                 </small>
-                <small className="blue">{p.progress}% finished</small>
-                <progress value={p.progress} max={100} aria-label="Jobs finished" />
               </Link>
             );
           })}

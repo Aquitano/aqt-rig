@@ -45,7 +45,6 @@
 .forge-project > span, .forge-worker-name { min-width: 0; flex: 1 }
 :is(.forge-project, .forge-worker) :is(small, strong) { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
 :is(.forge-project, .forge-worker) small { margin-top: 3px; font-size: 13.5px }
-.forge-project progress { height: 3px; margin-top: 5px }
 .forge-project > i, .forge-worker > i { position: absolute; width: 6px; height: 6px; top: calc(50% - 3px) }
 .forge-project > i { right: -4px }
 .forge-worker > i { left: -3px }

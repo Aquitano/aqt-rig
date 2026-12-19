@@ -382,7 +382,6 @@ export function Flow({
                 {p.active ? `${p.active} active · ` : ""}
                 {p.waiting} waiting
               </small>
-              <progress value={p.progress} max={100} aria-label={`${p.progress}% of jobs finished`} />
             </span>
             <i className="dot" style={{ color: colors[i % colors.length] }} />
           </button>
