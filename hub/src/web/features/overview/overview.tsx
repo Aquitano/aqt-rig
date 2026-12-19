@@ -313,8 +313,8 @@ export function Overview() {
   if (!devices.length) {
     return (
       <>
-        <Onboarding />
         <Attention />
+        <Onboarding />
         <Services />
       </>
     );
