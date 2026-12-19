@@ -4,8 +4,9 @@ import { ChevronRight } from "lucide-react";
 import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { message, requests, useHub } from "../../hub";
-import { Detail, Modal, Tabs } from "../../ui";
+import { CopyButton, Detail, Modal, Tabs } from "../../ui";
 import { jobStates } from "../words";
+import { elapsed, minuteOf } from "../time";
 
 export const sections = jobSections;
 export type Section = JobQuery["section"];
@@ -33,6 +34,7 @@ function inSection(job: Job, section: Section) {
 }
 
 const since = (at: number, now: number) => age(Math.max(0, now - at) / 1000);
+const ran = ({ started, finished }: Job, now: number) => elapsed(started, finished ?? now);
 
 // The hub stamps a snapshot with its own clock, so a row changes only with a snapshot.
 function Ago({ at }: { at: number }) {
@@ -50,7 +52,7 @@ export function Jobs({
   footer?: ReactNode;
   empty?: ReactNode;
 }) {
-  const { setJobId } = useHub();
+  const { setJobId, now } = useHub();
   if (!list.length) {
     return (
       <>
@@ -69,6 +71,7 @@ export function Jobs({
               <th>Commit</th>
               <th>Worker</th>
               <th>State</th>
+              <th className="numeric">Duration</th>
               <th>Submitted</th>
             </tr>
           </thead>
@@ -88,6 +91,7 @@ export function Jobs({
                 </td>
                 <td>{j.worker || j.pin || "Automatic"}</td>
                 <td className={jobStates[j.state].tone}>{jobStates[j.state].label}</td>
+                <td className="numeric">{ran(j, now)}</td>
                 <td>
                   <Ago at={j.created} /> <ChevronRight size={14} />
                 </td>
@@ -270,7 +274,11 @@ export function JobDialog({ id }: { id: string }) {
 
   const problem = stopping.isError ? stopping.error : detail.isError ? detail.error : null;
   return (
-    <Modal title={job ? job.project + " · " + job.task : "Job details"} close={close} wide>
+    <Modal
+      title={job ? `${job.project} · ${job.task} · ${jobStates[job.state].label}` : "Job details"}
+      close={close}
+      wide
+    >
       {problem && (
         <p role="alert">
           {message(problem)}{" "}
@@ -284,17 +292,7 @@ export function JobDialog({ id }: { id: string }) {
       {!job && !problem && <p role="status">Loading output…</p>}
       {job && (
         <>
-          <p>
-            {job.id} · Submitted <Ago at={job.created} />
-          </p>
-          <Detail name="Worker">{job.worker ?? (job.pin ? "Waiting for " + job.pin : "Automatic")}</Detail>
-          <Detail name="Source">
-            <code>{job.commit}</code> · {job.bytes ? `${job.bytes.toLocaleString()} byte patch` : "clean commit"}
-          </Detail>
-          <Detail name="State">
-            <span className={jobStates[job.state].tone}>{jobStates[job.state].label}</span>
-            {job.exitCode !== null && ` · Exit ${job.exitCode}`}
-          </Detail>
+          <JobSummary job={job} />
           {job.error && <p role="alert">{job.error}</p>}
           {job.trimmed && <p className="tw:text-muted">Earlier output was trimmed.</p>}
           <pre
@@ -310,6 +308,7 @@ export function JobDialog({ id }: { id: string }) {
             {job.log || (job.state === "queued" ? "Waiting for an eligible worker." : "No output yet.")}
           </pre>
           <div className="actions">
+            <CopyButton text={job.log} label="Copy log" shown className="action" />
             {job.finished === null && (
               <button
                 type="button"
@@ -320,12 +319,95 @@ export function JobDialog({ id }: { id: string }) {
                 Cancel job
               </button>
             )}
-            <button type="button" className="action primary" onClick={close}>
-              {job.finished !== null ? "Done" : "View on map"}
+            <RunAgain job={job} />
+            <button type="button" className="action" onClick={close}>
+              Close
             </button>
           </div>
         </>
       )}
     </Modal>
+  );
+}
+
+/** Where and how long the job ran, in one sentence, then what it ran. */
+function JobSummary({ job }: { job: Job }) {
+  const { devices, now, setMachineId } = useHub();
+  const worker = job.worker ?? job.pin;
+  const machine = worker && devices.some((m) => m.name === worker) && (
+    <button type="button" className="blue" onClick={() => setMachineId(worker)}>
+      {worker}
+    </button>
+  );
+  const at = machine || worker;
+  let sentence;
+  if (job.started === null) {
+    sentence =
+      job.finished === null ? (
+        <>
+          Queued <Ago at={job.created} />, waiting for {at || "a worker that offers it"}
+        </>
+      ) : (
+        <>Ended at {minuteOf(job.finished)} before a worker took it</>
+      );
+  } else if (job.finished === null) {
+    sentence = (
+      <>
+        {jobStates[job.state].label} on {at} for {ran(job, now)}
+      </>
+    );
+  } else {
+    sentence = (
+      <>
+        Ran {ran(job, now)} on {at}, finished {minuteOf(job.finished)}
+        {job.exitCode !== null && ` · exit ${job.exitCode}`}
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="job-summary">{sentence}</p>
+      <Detail name="Source">
+        <code>{job.commit.slice(0, 8)}</code> <CopyButton text={job.commit} label="Copy commit" />
+        {job.bytes > 0 && ` + ${job.bytes.toLocaleString()} byte patch`}
+      </Detail>
+      <Detail name="Job ID">
+        <code>{job.id}</code> <CopyButton text={job.id} label="Copy job ID" />
+      </Detail>
+    </>
+  );
+}
+
+/** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
+function RunAgain({ job }: { job: Job }) {
+  const {
+    submit,
+    workload: { recipes },
+  } = useHub();
+  const again = useMutation({
+    mutationFn: () => submit({ project: job.project, label: job.task, commit: job.commit }, job.pin ?? undefined),
+  });
+  if (job.finished === null) {
+    return null;
+  }
+  const offered = recipes.some((r) => r.project === job.project && r.label === job.task);
+  const reason = job.bytes
+    ? "This job carried a patch. Send it again from the CLI."
+    : offered
+      ? null
+      : "No worker offers this job now.";
+  return (
+    <>
+      {again.isError && <small role="alert">{message(again.error)}</small>}
+      {reason && <small>{reason}</small>}
+      <button
+        type="button"
+        className="action primary"
+        disabled={reason !== null || again.isPending}
+        onClick={() => again.mutate()}
+      >
+        Run again
+      </button>
+    </>
   );
 }

@@ -70,6 +70,10 @@
 .forge-log { max-height: 46vh; min-height: 110px; overflow-y: auto }
 .jobs td, .jobs button { font-size: 14px }
 .jobs td:last-child { color: var(--muted) }
+.modal-body p.job-summary { color: var(--text); font-size: 15px }
+.detail .icon-btn { display: inline-grid; vertical-align: middle; width: 28px; height: 28px; margin-left: 2px }
+.forge-map { margin-bottom: 30px }
+.forge-map > .section-title small { color: var(--muted) }
 
 @media (max-width: 1000px) {
   .forge-flow { grid-template-columns: minmax(0, 29fr) minmax(0, 35fr) minmax(0, 36fr) }
@@ -110,7 +114,7 @@
   }
   .grid-scroll table.jobs td { display: block; min-width: 0; padding: 0; border: 0; font-size: 12px }
   .grid-scroll table.jobs td:first-child { position: static; min-width: 0; max-width: none; background: none; box-shadow: none }
-  .grid-scroll table.jobs td:nth-child(2) { display: none }
+  .grid-scroll table.jobs td:is(:nth-child(2), :nth-child(5)) { display: none }
   .grid-scroll table.jobs td:nth-child(3) { grid-area: 2 / 1; color: var(--muted); overflow-wrap: anywhere }
   .grid-scroll table.jobs td:nth-child(4) { grid-area: 2 / 2; text-align: right }
   .grid-scroll table.jobs td:last-child { display: block; grid-area: 1 / 2; padding: 0; white-space: nowrap; text-align: right }

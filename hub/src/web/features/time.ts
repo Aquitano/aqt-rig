@@ -1,3 +1,5 @@
+import { absent } from "../../domain/fleet";
+
 // Every time and date on the page goes through here, in the browser's locale and time zone.
 
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -26,3 +28,6 @@ export function span(ms: number) {
   }
   return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`;
 }
+
+/** How long something ran from `start` to `end`. Something that never started has no duration. */
+export const elapsed = (start: number | null, end: number) => (start === null ? absent : span(end - start));

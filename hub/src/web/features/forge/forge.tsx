@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight, ChevronRight, CircleDashed } from "lucide-react";
+import { ChevronRight, CircleDashed, Plus } from "lucide-react";
 import { useHub } from "../../hub";
 import { Metric } from "../../ui";
 import { accepting, useChoice } from "../shared";
@@ -42,25 +42,8 @@ export function Forge() {
       setProject(null);
     }
   };
-  return (
+  const workerMap = (
     <>
-      <div className="forge-totals tw:grid tw:min-h-[108px] tw:grid-cols-[repeat(4,minmax(0,1fr))_auto] tw:items-center tw:gap-5 tw:border-y tw:border-line tw:py-[18px] tw:max-[760px]:grid-cols-4 tw:max-[760px]:gap-x-2.5 tw:max-[760px]:gap-y-3.5 tw:max-[760px]:py-[15px] tw:max-[365px]:grid-cols-2">
-        <Metric label="Running jobs" value={running} onClick={() => queue("Running")} />
-        <Metric label="Queued jobs" value={queued} onClick={() => queue("Queued")} />
-        <Metric label="Publishing" value={publishing} onClick={() => queue("Publishing")} />
-        <Metric label="Slots in use" value={used} unit={`/ ${slots}`} onClick={() => open("Activity")} />
-        <button
-          type="button"
-          className="tw:text-right tw:text-sm tw:font-medium tw:text-blue tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:items-center tw:max-[760px]:gap-[5px] tw:max-[760px]:py-1"
-          onClick={() => setSending({})}
-          disabled={!recipes.length}
-        >
-          Send job <ArrowUpRight size={16} />
-          <small className="tw:mt-1.5 tw:block tw:text-xs tw:max-[760px]:mt-0 tw:max-[760px]:ml-auto">
-            {`${recipes.length} ${recipes.length === 1 ? "offer" : "offers"}`}
-          </small>
-        </button>
-      </div>
       <Filters workers={workers} filter={filter} setFilter={setFilter} order={order} setOrder={setOrder} />
       <Legend low={low.length} inspectLow={() => open(low[0])} />
       {visible.length > 0 ? (
@@ -86,19 +69,52 @@ export function Forge() {
           )}
         </div>
       )}
-      <div className="tw:flex tw:items-center tw:justify-between tw:gap-5 tw:border-y tw:border-line tw:py-4 tw:text-[13px] tw:text-muted tw:max-[760px]:text-xs">
-        <span>
-          <i className={`dot tw:mr-[5px] ${takers ? "green" : "amber"}`} /> {takers} {takers === 1 ? "worker" : "workers"}{" "}
-          accepting jobs
-        </span>
-        <button type="button" className="tw:text-blue tw:hover:underline" onClick={() => queue("All")}>
-          View job queue <ChevronRight size={15} />
-        </button>
+    </>
+  );
+  const takerLine = `${takers} of ${workers.length} ${workers.length === 1 ? "worker" : "workers"} accepting jobs`;
+  return (
+    <>
+      <div className="forge-totals tw:grid tw:min-h-[108px] tw:grid-cols-[repeat(4,minmax(0,1fr))_auto] tw:items-center tw:gap-5 tw:border-y tw:border-line tw:py-[18px] tw:max-[760px]:grid-cols-4 tw:max-[760px]:gap-x-2.5 tw:max-[760px]:gap-y-3.5 tw:max-[760px]:py-[15px] tw:max-[365px]:grid-cols-2">
+        <Metric label="Running jobs" value={running} onClick={() => queue("Running")} />
+        <Metric label="Queued jobs" value={queued} onClick={() => queue("Queued")} />
+        <Metric label="Publishing" value={publishing} onClick={() => queue("Publishing")} />
+        <Metric label="Slots in use" value={used} unit={`/ ${slots}`} onClick={() => open("Activity")} />
+        <div className="tw:grid tw:justify-items-end tw:gap-1.5 tw:max-[760px]:col-span-full tw:max-[760px]:flex tw:max-[760px]:flex-row-reverse tw:max-[760px]:items-center tw:max-[760px]:justify-between">
+          <button type="button" className="action primary" onClick={() => setSending({})} disabled={!recipes.length}>
+            <Plus size={16} /> Send job
+          </button>
+          <small className="tw:text-xs tw:text-muted">
+            {recipes.length} {recipes.length === 1 ? "job" : "jobs"} offered
+          </small>
+        </div>
       </div>
       <section className="tw:my-[30px]">
-        <h2>Recent jobs</h2>
+        <div className="section-title">
+          <h2>Recent jobs</h2>
+          <button type="button" className="tw:text-blue tw:text-sm tw:hover:underline" onClick={() => queue("All")}>
+            View job queue <ChevronRight size={15} />
+          </button>
+        </div>
         <Jobs list={latest} />
       </section>
+      {workers.length > 0 && !running && !publishing ? (
+        <details className="forge-map">
+          <summary>
+            Workers and projects · {takerLine}. Nothing runs now.
+          </summary>
+          {workerMap}
+        </details>
+      ) : (
+        <section className="forge-map">
+          <div className="section-title">
+            <h2>Workers and projects</h2>
+            <small>
+              <i className={`dot tw:mr-[5px] ${takers ? "green" : "amber"}`} /> {takerLine}
+            </small>
+          </div>
+          {workerMap}
+        </section>
+      )}
       {(listing || linked) && (
         <QueueDialog
           project={linked}

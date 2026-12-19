@@ -196,8 +196,19 @@ export function LinkRow({
   );
 }
 
-/** A command or config block to paste elsewhere, with a button that copies it. */
-export function Code({ children, className = "" }: { children: string; className?: string }) {
+/** Copies `text` and says so for two seconds. A page the browser keeps from the clipboard shows no button. */
+export function CopyButton({
+  text,
+  label,
+  shown = false,
+  className = "icon-btn",
+}: {
+  text: string;
+  label: string;
+  /** Write the label next to the icon instead of only naming the button with it. */
+  shown?: boolean;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) {
@@ -206,19 +217,29 @@ export function Code({ children, className = "" }: { children: string; className
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
+  if (!navigator.clipboard) {
+    return null;
+  }
+  const name = copied ? "Copied" : label;
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-label={shown ? undefined : name}
+      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+    >
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+      {shown && name}
+    </button>
+  );
+}
+
+/** A command or config block to paste elsewhere, with a button that copies it. */
+export function Code({ children, className = "" }: { children: string; className?: string }) {
   return (
     <div className={`code ${className}`}>
       <pre>{children}</pre>
-      {navigator.clipboard && (
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={copied ? "Copied" : "Copy"}
-          onClick={() => void navigator.clipboard.writeText(children).then(() => setCopied(true))}
-        >
-          {copied ? <Check size={15} /> : <Copy size={15} />}
-        </button>
-      )}
+      <CopyButton text={children} label="Copy" />
     </div>
   );
 }
