@@ -1,17 +1,21 @@
 import { strict as assert } from "node:assert";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { assignment, jobDetail, type Heartbeat } from "../src/contract/index.ts";
+import { assignment, jobDetail, type Heartbeat, type JobDetail } from "../src/contract/index.ts";
 import { capture } from "../src/client/git.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
 
+const cli = fileURLToPath(new URL("../src/client/main.ts", import.meta.url));
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", args, { cwd, encoding: "utf8" });
 const bearer = (app: ReturnType<typeof createApp>, token: string) => (path: string, body: unknown) =>
   app.request(path, {
@@ -155,7 +159,7 @@ await test("a heartbeat or an output part leaves every later write with a full f
   assert.equal(synchronous(), 2);
 });
 
-const text = (sequence: number) => String(sequence).repeat(60_000);
+const text = (sequence: number) => String(sequence % 10).repeat(60_000);
 
 await test("the hub stores each output part once and drops whole parts from the front past 524,288 units", (t) => {
   const store = openStore(":memory:");
@@ -171,6 +175,36 @@ await test("the hub stores each output part once and drops whole parts from the 
   store.cancel(id);
   assert.deepEqual(part(9, "repeated"), { cancel: true });
   assert.equal(store.getJob(id).log, kept);
+});
+
+await test("a reader asks for the output after the last logEnd it got and learns what the trim took", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const app = createApp({ store, html: "" });
+  const token = store.issue("submitter", "tester");
+  const { id } = runningJob(store);
+  const read = async (query = "") => {
+    const response = await app.request(`/api/submit/jobs/${id}${query}`, { headers: { authorization: `Bearer ${token}` } });
+    return response.ok ? Schema.decodeUnknownSync(jobDetail)(await response.json()) : response.status;
+  };
+  const write = (from: number, to: number) => {
+    for (let sequence = from; sequence <= to; sequence++) {
+      store.output("build", id, text(sequence), false, sequence);
+    }
+  };
+  write(1, 1);
+  const early = await read("?after=0");
+  assert.ok(typeof early === "object" && early.logEnd === 60_000);
+  write(2, 10);
+  const whole = await read();
+  assert.ok(typeof whole === "object");
+  assert.equal(whole.log, [3, 4, 5, 6, 7, 8, 9, 10].map((sequence) => text(sequence)).join(""));
+  assert.deepEqual([whole.logStart, whole.logEnd], [120_000, 600_000]);
+  assert.deepEqual(await read(`?after=${early.logEnd}`), whole);
+  const idle = await read(`?after=${whole.logEnd}`);
+  assert.ok(typeof idle === "object");
+  assert.deepEqual([idle.log, idle.logStart, idle.logEnd], ["", 600_000, 600_000]);
+  assert.equal(await read("?after=1e3"), 400);
 });
 
 await test("a job's output goes with the job, and output stored before job_log reads the same after each open", async (t) => {
@@ -290,7 +324,46 @@ await test("the CLI reports a broken client config as one JSON error", async (t)
   t.after(() => rm(temp, { recursive: true, force: true }));
   const config = join(temp, "client.json");
   await writeFile(config, "{}");
-  const cli = fileURLToPath(new URL("../src/client/main.ts", import.meta.url));
   const run = spawnSync(process.execPath, [cli, "--config", config, "--json", "offers"], { encoding: "utf8" });
   assert.deepEqual([run.status, run.stderr, JSON.parse(run.stdout)], [1, "", { error: 'Missing key\n  at ["url"]' }]);
+});
+
+await test("rig-hub watch prints the output once, from a hub with logEnd and from one without", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  await writeFile(join(temp, "token"), "submitter");
+  const id = crypto.randomUUID();
+  const running = { id, project: "demo", task: "check", commit: "a".repeat(40), pin: null, worker: "build" };
+  const times = { state: "running" as const, created: 1, started: 2, finished: null, exitCode: null, error: null, bytes: 0 };
+  const failed = { state: "failed", finished: 3, exitCode: 1 } satisfies Partial<JobDetail>;
+  const watch = async (replies: Array<Partial<JobDetail>>) => {
+    const asked: Array<string | null> = [];
+    const hub = createServer((request, response) => {
+      asked.push(new URL(request.url ?? "", "http://hub").searchParams.get("after"));
+      const reply = replies.length > 1 ? replies.shift() : replies[0];
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ ...running, ...times, ...reply }));
+    });
+    hub.listen(0, "127.0.0.1");
+    await once(hub, "listening");
+    const config = join(temp, "client.json");
+    await writeFile(config, JSON.stringify({ url: `http://127.0.0.1:${(hub.address() as AddressInfo).port}`, tokenFile: "token" }));
+    const child = spawn(process.execPath, [cli, "--config", config, "watch", id], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const [code] = await once(child, "close");
+    hub.close();
+    return { code, stdout, stderr, asked };
+  };
+  const summary = `${id} · demo check · failed on build\n`;
+  const old = await watch([{ log: "a\nb\n" }, { log: "b\nc\n" }, { log: "x\n", ...failed }]);
+  assert.deepEqual(old, { code: 1, stdout: `a\nb\nc\nx\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "0", "0"] });
+  const current = await watch([
+    { log: "a\n", logStart: 0, logEnd: 2 },
+    { log: "", logStart: 2, logEnd: 2 },
+    { log: "c\n", logStart: 4, logEnd: 6, ...failed },
+  ]);
+  assert.deepEqual(current, { code: 1, stdout: `a\nc\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "2", "2"] });
 });

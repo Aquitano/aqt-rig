@@ -1,5 +1,5 @@
-import { Effect, Schema } from "effect";
-import { commit, list, machineId, name, record, strict, uuid } from "./core.ts";
+import { Effect, Schema, SchemaTransformation } from "effect";
+import { commit, count, list, machineId, name, record, strict, uuid } from "./core.ts";
 
 export const maxPatch = 4 * 1024 * 1024;
 export const maxLog = 512 * 1024;
@@ -51,7 +51,13 @@ const jobFields = {
 };
 export const job = record(jobFields);
 export type Job = typeof job.Type;
-export const jobDetail = record({ ...jobFields, log: Schema.String });
+export const jobDetail = record({
+  ...jobFields,
+  log: Schema.String,
+  // Offsets in UTF-16 code units of the job's whole output. A logStart past the requested offset means trimmed output.
+  logStart: Schema.optional(count),
+  logEnd: Schema.optional(count),
+});
 export type JobDetail = typeof jobDetail.Type;
 export const jobPage = record({ jobs: list(job), nextCursor: Schema.NullOr(Schema.String) });
 export type JobPage = typeof jobPage.Type;
@@ -63,3 +69,13 @@ export const jobQuery = record({
   cursor: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,16}-\d{1,16}$/))),
 });
 export type JobQuery = typeof jobQuery.Type;
+
+const offset = count.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
+/** The output a job reply carries: what ends after the `logEnd` of an earlier reply, or all of it. */
+export const logQuery = record({
+  after: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^\d{1,16}$/)).pipe(
+      Schema.decodeTo(offset, SchemaTransformation.numberFromString),
+    ),
+  ),
+});

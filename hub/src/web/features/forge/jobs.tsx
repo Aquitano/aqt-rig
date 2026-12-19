@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { jobSections, type Job, type JobPage, type JobQuery } from "../../../contract";
+import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQuery } from "../../../contract";
 import { age } from "../../../domain/fleet";
 import { message, requests, useHub } from "../../hub";
 import { Detail, Modal, Tabs } from "../../ui";
@@ -244,11 +244,26 @@ export function QueueDialog({
   );
 }
 
+type Output = JobDetail & { trimmed: boolean };
+
+// Each poll asks only for the output after the last one. A reply that starts past it follows a trim on the hub.
+function append(shown: Output | undefined, next: JobDetail): Output {
+  if (!shown || (next.logStart ?? 0) > (shown.logEnd ?? 0)) {
+    return { ...next, trimmed: (next.logStart ?? 0) > 0 };
+  }
+  const log = shown.log + next.log;
+  return { ...next, log: log.slice(-maxLog), trimmed: shown.trimmed || log.length > maxLog };
+}
+
 export function JobDialog({ id }: { id: string }) {
   const { setJobId, cancel, refresh } = useHub();
+  const client = useQueryClient();
   const detail = useQuery({
     queryKey: jobKeys.job(id),
-    queryFn: ({ signal }) => requests.job(id, signal),
+    queryFn: async ({ signal }) => {
+      const shown = client.getQueryData<Output>(jobKeys.job(id));
+      return append(shown, await requests.job(id, shown?.logEnd, signal));
+    },
     // Output only moves while the job does. A job that cannot be read at all stops until someone asks again.
     refetchInterval: ({ state }) =>
       state.data ? (state.data.finished === null ? 1000 : false) : state.status === "error" ? false : 1000,
@@ -302,6 +317,7 @@ export function JobDialog({ id }: { id: string }) {
             {job.exitCode !== null && ` · Exit ${job.exitCode}`}
           </Detail>
           {job.error && <p role="alert">{job.error}</p>}
+          {job.trimmed && <p className="tw:text-muted">Earlier output was trimmed.</p>}
           <pre
             ref={log}
             className="forge-log"

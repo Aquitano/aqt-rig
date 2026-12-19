@@ -61,19 +61,51 @@ const action =
     await Effect.runPromise(Effect.suspend(() => command(...args)));
   };
 
+// The longest end of `before` that `after` starts with.
+function overlap(before: string, after: string) {
+  if (after.startsWith(before)) {
+    return before.length;
+  }
+  for (let at = before.indexOf(after.charAt(0)); after && at !== -1; at = before.indexOf(after.charAt(0), at + 1)) {
+    if (after.startsWith(before.slice(at))) {
+      return before.length - at;
+    }
+  }
+  return 0;
+}
+
 function follow(api: Client, id: string) {
-  let log = "";
-  return request(api, `/api/submit/jobs/${id}`, jobDetail).pipe(
+  let after = 0;
+  let last = "";
+  // A hub without logEnd sends all the output it kept every time, and drops its start past 524,288 characters.
+  const fresh = (job: JobDetail) => {
+    if (job.logEnd === undefined) {
+      const known = overlap(last, job.log);
+      const missed = last !== "" && known === 0;
+      last = job.log;
+      return { missed, text: job.log.slice(known) };
+    }
+    const missed = (job.logStart ?? 0) > after;
+    after = job.logEnd;
+    return { missed, text: job.log };
+  };
+  return Effect.suspend(() => request(api, `/api/submit/jobs/${id}?after=${after}`, jobDetail)).pipe(
     Effect.tap((job) =>
       Effect.sync(() => {
+        const { missed, text } = fresh(job);
         if (!json()) {
-          process.stdout.write(job.log.startsWith(log) ? job.log.slice(log.length) : job.log);
+          if (missed) {
+            line("[earlier output trimmed]", process.stderr);
+          }
+          process.stdout.write(text);
         }
-        log = job.log;
       }),
     ),
     Effect.repeat({ schedule: Schedule.spaced("900 millis"), until: (job) => job.finished !== null }),
-    Effect.map((job) => display(json() ? job : { ...job, log: "" })),
+    Effect.flatMap((job) =>
+      json() ? request(api, `/api/submit/jobs/${id}`, jobDetail) : Effect.succeed({ ...job, log: "" }),
+    ),
+    Effect.map(display),
   );
 }
 

@@ -15,6 +15,7 @@ import {
   heartbeat,
   inventory,
   jobQuery,
+  logQuery,
   maxPatch,
   registration,
   reportSource,
@@ -309,7 +310,7 @@ export function createApp({
       }
       return c.json(store.submit(input), 201);
     })
-    .get("/jobs/:job", (c) => c.json(store.getJob(c.req.param("job"))))
+    .get("/jobs/:job", (c) => c.json(store.getJob(c.req.param("job"), parse(logQuery, c.req.query()).after)))
     .post("/jobs/:job/cancel", (c) => c.json(store.cancel(c.req.param("job"))));
   app.route("/api", jobs);
   app.route("/api/submit", jobs);

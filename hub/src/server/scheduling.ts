@@ -177,14 +177,22 @@ export function jobQueue(sql: Statements, clock: Clock) {
     return available();
   }
 
-  function getJob(id: string) {
+  function getJob(id: string, after = 0) {
     expire();
     const row = sql(`SELECT ${jobFields} FROM jobs WHERE id=?`).get(id);
     if (!row) {
       throw new NotFound({ message: "Unknown job" });
     }
-    const parts = sql("SELECT text FROM job_log WHERE job=? ORDER BY seq").all(id);
-    return detail({ ...row, log: parts.map((part) => String(part.text)).join("") });
+    const parts = sql("SELECT start, stop, text FROM job_log WHERE job=? AND stop>? ORDER BY seq").all(id, after);
+    const logEnd = Number(
+      parts.at(-1)?.stop ?? sql("SELECT stop FROM job_log WHERE job=? ORDER BY seq DESC LIMIT 1").get(id)?.stop ?? 0,
+    );
+    return detail({
+      ...row,
+      log: parts.map((part) => String(part.text)).join(""),
+      logStart: Number(parts[0]?.start ?? logEnd),
+      logEnd,
+    });
   }
 
   function submit(input: Submission) {
