@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronRight, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronRight, Copy, X } from "lucide-react";
 import type { Icon } from "./icons";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
@@ -193,6 +193,33 @@ export function LinkRow({
       <span>{children}</span>
       <ChevronRight size={14} />
     </button>
+  );
+}
+
+/** A command or config block to paste elsewhere, with a button that copies it. */
+export function Code({ children, className = "" }: { children: string; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) {
+      return;
+    }
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className={`code ${className}`}>
+      <pre>{children}</pre>
+      {navigator.clipboard && (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={copied ? "Copied" : "Copy"}
+          onClick={() => void navigator.clipboard.writeText(children).then(() => setCopied(true))}
+        >
+          {copied ? <Check size={15} /> : <Copy size={15} />}
+        </button>
+      )}
+    </div>
   );
 }
 

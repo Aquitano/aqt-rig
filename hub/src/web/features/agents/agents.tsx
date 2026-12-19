@@ -3,7 +3,7 @@ import { ArrowUpRight } from "lucide-react";
 import { offline } from "../../../domain/fleet";
 import { group, inspect, type Category } from "../../../domain/inventory";
 import { message, useHub } from "../../hub";
-import { Detail, Metric, Modal } from "../../ui";
+import { Code, Detail, Metric, Modal } from "../../ui";
 import { Bot, Database, Monitor, Refresh, Tick } from "../../ui/icons";
 import { useAgentHosts, useCatalog } from "./catalog";
 import { Editor, type DraftProps } from "./editor";
@@ -109,13 +109,13 @@ export function Agents(props: DraftProps) {
           <section className="unavailable">
             <h2>Connect a config repository</h2>
             <p>Set the GitHub repository and token file in the hub settings to review and propose changes.</p>
-            <pre>
+            <Code>
               {JSON.stringify(
                 { github: { repo: "owner/config", branch: "main", tokenFile: "/run/secrets/github" } },
                 null,
                 2,
               )}
-            </pre>
+            </Code>
           </section>
         ))
       )}

@@ -1,3 +1,5 @@
+import { Code } from "../../ui";
+
 export function Unavailable({ name, error }: { name: "Turnstash" | "CLIProxyAPI"; error?: string }) {
   const turnstash = name === "Turnstash";
   return (
@@ -9,7 +11,7 @@ export function Unavailable({ name, error }: { name: "Turnstash" | "CLIProxyAPI"
         {error ??
           `Set the ${turnstash ? "turnstash" : "router"} section of the hub settings and restart the service.`}
       </p>
-      <pre>
+      <Code>
         {JSON.stringify(
           turnstash
             ? { turnstash: { url: "https://turnstash.example", tokenFile: "/run/secrets/turnstash" } }
@@ -17,7 +19,7 @@ export function Unavailable({ name, error }: { name: "Turnstash" | "CLIProxyAPI"
           null,
           2,
         )}
-      </pre>
+      </Code>
       <p>
         {turnstash
           ? "The hub reads aggregated usage and session metadata, excluding titles and message content."

@@ -8,7 +8,7 @@ import { message, requests, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
 import { reportStates, type Tone } from "../words";
-import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
+import { BadgeChooser, Code, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
 type Role = (typeof roles)[number];
@@ -58,7 +58,7 @@ function ReportWarning({ report, id, findings }: { report: ReportState; id: stri
       return (
         <>
           <p>{cause}</p>
-          <pre>aqt-rig status --json</pre>
+          <Code>aqt-rig status --json</Code>
         </>
       );
     }
@@ -70,7 +70,7 @@ function ReportWarning({ report, id, findings }: { report: ReportState; id: stri
             <p className="amber tw:mb-1">{presentation(advice).label}</p>
             <p>{advice.message}</p>
             {advice.guide && <GuideLink href={advice.guide} />}
-            {advice.check && <pre>{advice.check}</pre>}
+            {advice.check && <Code>{advice.check}</Code>}
           </>
         )
       );
@@ -205,11 +205,11 @@ function Issued({
           >
             {managed ? (
               <>
-                <pre className="tw:mt-0">aqt-rig --repo . module add argus</pre>
+                <Code className="tw:mt-0">aqt-rig --repo . module add argus</Code>
                 <p>Run once from the folder containing rig.yaml. Import the module in rig.ts.</p>
-                <pre>{'import { argus } from "./lib/argus/index.ts";'}</pre>
+                <Code>{'import { argus } from "./lib/argus/index.ts";'}</Code>
                 <p>Call it inside the chosen profile and commit the changes.</p>
-                <pre>{`argus(m, { url: "${location.origin}" });`}</pre>
+                <Code>{`argus(m, { url: "${location.origin}" });`}</Code>
               </>
             ) : (
               <>
@@ -225,7 +225,7 @@ function Issued({
                   . Put it on your PATH as <code>argus-worker.exe</code> on Windows. On Linux and macOS, name it <code>argus-worker</code> and give it execute permission.
                 </p>
                 <p>Run it from the folder containing worker.json and worker.token.</p>
-                <pre>argus-worker --config worker.json run</pre>
+                <Code>argus-worker --config worker.json run</Code>
               </>
             )}
             {location.protocol !== "https:" && (
@@ -244,9 +244,9 @@ function Issued({
                 ? "Add these flags to your usual init command. Rig installs the worker and both use the same local token file."
                 : "To send reports too, add these flags to your usual init command."}
             </p>
-            <pre>
-              aqt-rig init --id {id} --report-url {location.origin}/api/worker/report --report-token-file worker.token
-            </pre>
+            <Code>
+              {`aqt-rig init --id ${id} --report-url ${location.origin}/api/worker/report --report-token-file worker.token`}
+            </Code>
           </Step>
           <Step
             optional
@@ -262,7 +262,7 @@ function Issued({
       ) : (
         <>
           <h3>Run with Node 26</h3>
-          <pre>node rig-hub.cjs -c submitter.json offers --json</pre>
+          <Code>node rig-hub.cjs -c submitter.json offers --json</Code>
         </>
       )}
       {leaving ? (

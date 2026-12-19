@@ -21,7 +21,7 @@ import { ago, GuideLink, reportLine } from "../shared";
 import { stamp } from "../time";
 import { reportEvents, reportSources, reportStates, verdicts, workerWord } from "../words";
 import { Traffic } from "../../ui/chart";
-import { BadgeChooser, Detail, Glyph } from "../../ui";
+import { BadgeChooser, Code, Detail, Glyph } from "../../ui";
 
 /** The heartbeat and the rig reports arrive separately, so a worker can be online while its reports are refused. */
 function Delivery({ host, offline, now }: { host: Host; offline: boolean; now: number }) {
@@ -161,7 +161,7 @@ export function Machine({ m }: { m: Device }) {
             {f.since !== undefined && <small> · {ago(now, f.since)}</small>}
           </p>
           {f.guide && <GuideLink href={f.guide} />}
-          {f.check && <pre>{f.check}</pre>}
+          {f.check && <Code>{f.check}</Code>}
         </div>
       ))}
       <Delivery host={m.host} offline={offline(m)} now={now} />

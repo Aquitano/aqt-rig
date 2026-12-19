@@ -11,6 +11,9 @@ details { border-top: 1px solid var(--line) }
 summary { cursor: pointer; color: var(--muted); padding-block: 15px; font-size: 14px }
 summary:hover { color: var(--blue) }
 details pre { max-height: 45vh; overflow-y: auto }
+.code { position: relative; margin: 10px 0 16px }
+.code pre { margin: 0; padding-right: 44px }
+.code .icon-btn { position: absolute; top: 5px; right: 5px }
 .detail + details { margin-top: 12px }
 .detail strong, .link-row, .metric-name, .metric-note, .axis, .detail, .inline, .more, .modal-body h2, .modal-body p { overflow-wrap: anywhere }
 .more { min-height: 49px; padding: 13px 0; border-top: 1px solid var(--line); font-size: 14px }
