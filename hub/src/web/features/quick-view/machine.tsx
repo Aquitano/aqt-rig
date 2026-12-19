@@ -231,7 +231,8 @@ function Rig({ m }: { m: Device }) {
             <summary>Rig history ({detail.data.history.length})</summary>
             {detail.data.history.map((entry, i) => (
               <Detail key={i} name={stamp(entry.at)}>
-                {reportEvents[entry.event].label} · {reportSources[entry.source].label} · {verdicts[entry.verdict].label}
+                {reportEvents[entry.event].label} · {reportSources[entry.source].label} ·{" "}
+                <span className={verdicts[entry.verdict].tone}>{verdicts[entry.verdict].label}</span>
                 <br />
                 {entry.summary}
               </Detail>
