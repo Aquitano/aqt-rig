@@ -12,7 +12,6 @@ import (
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/mem"
-	network "github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/sensors"
 
 	"github.com/Aquitano/aqt-rig/internal/command"
@@ -114,8 +113,8 @@ func (c *collector) collect(ctx context.Context, volume string, checkPower bool)
 
 func (c *collector) readIO(ctx context.Context, now time.Time) {
 	c.Received, c.Sent, c.Read, c.Write = nil, nil, nil, nil
-	if net, err := network.IOCountersWithContext(ctx, false); err == nil && len(net) != 0 {
-		c.Received, c.Sent = c.net.rates(now, net[0].BytesRecv, net[0].BytesSent)
+	if received, sent, ok := networkIO(ctx); ok {
+		c.Received, c.Sent = c.net.rates(now, received, sent)
 	}
 	if read, written, ok := diskIO(ctx); ok {
 		c.Read, c.Write = c.disk.rates(now, read, written)
