@@ -446,6 +446,48 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 	return nil
 }
 
+// versionWait bounds the wait for the --version of the binary the job runs.
+const versionWait = 10 * time.Second
+
+// followUpgrade moves the job to this binary when it runs an older release of aqt-rig, this
+// release may apply the repo, and nothing else in the job differs from what timer on would
+// schedule now. A dev build moves nothing. A dry run only says what it would move.
+func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machine, dryRun bool) {
+	running := config.ReleaseVersion(sys.Version)
+	if running == "" || sys.Runner == nil {
+		return
+	}
+	spec, rig, err := jobSpec(sys, m)
+	if err != nil || config.CheckPin(rig.Pin, sys.Version).Verdict.Holds() {
+		return
+	}
+	s, err := scheduler(sys, m)
+	if err != nil {
+		return
+	}
+	old, err := s.OtherBinary(ctx, spec)
+	if err != nil || old == "" {
+		return
+	}
+	asked, cancel := context.WithTimeout(ctx, versionWait)
+	defer cancel()
+	out, err := sys.Runner(sys.Home)(asked, old, "--version")
+	from := config.ReleaseVersion(strings.TrimPrefix(strings.TrimSpace(string(out)), "aqt-rig version "))
+	if err != nil || from == "" || config.CompareReleases(running, from) <= 0 {
+		return
+	}
+	moved := fmt.Sprintf("%s from release %s to %s", s.Job(), from, running)
+	if dryRun {
+		say(apply.Info, "timer", "would move "+moved)
+		return
+	}
+	if err := s.On(ctx, spec); err != nil {
+		say(apply.Warn, "timer", "could not move "+moved+": "+err.Error())
+		return
+	}
+	say(apply.OK, "timer", "moved "+moved)
+}
+
 func interval(d time.Duration) string {
 	if d%time.Hour == 0 {
 		return fmt.Sprintf("%dh", d/time.Hour)

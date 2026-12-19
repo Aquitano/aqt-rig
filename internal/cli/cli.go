@@ -509,6 +509,7 @@ func applyCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			report, err := runApply(cmd.Context(), sys, m, p, opts)
+			followUpgrade(cmd.Context(), sys, p.line, m, opts.DryRun)
 			switch {
 			case report.Saved != nil:
 				g.result = applyResultOf(report, m.repo, sys.Home)
