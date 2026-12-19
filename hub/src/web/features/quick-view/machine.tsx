@@ -221,7 +221,7 @@ function Rig({ m }: { m: Device }) {
           </details>
           <details>
             <summary>{m.host.reportRejection ? "Last accepted rig report" : "Latest rig report"}</summary>
-            <pre>{JSON.stringify(report, null, 2)}</pre>
+            <Code>{JSON.stringify(report, null, 2)}</Code>
           </details>
         </>
       )}
