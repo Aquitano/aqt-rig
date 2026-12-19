@@ -213,7 +213,7 @@ await test("a job's output goes with the job, and output stored before job_log r
   t.after(() => rm(temp, { recursive: true, force: true }));
   let now = Date.now();
   const store = openStore(join(temp, "hub.sqlite"), () => now);
-  const { id, beat } = runningJob(store);
+  const { id } = runningJob(store);
   store.output("build", id, "first\n", false, 1);
   store.finish("build", id, { state: "succeeded", exitCode: 0, error: null });
   store.db.prepare("UPDATE jobs SET log='stored before job_log\n', logSeq=4 WHERE id=?").run(id);
@@ -227,10 +227,7 @@ await test("a job's output goes with the job, and output stored before job_log r
   const later = openStore(join(temp, "hub.sqlite"), () => now);
   t.after(() => later.db.close());
   now += 15 * 86_400_000;
-  later.heartbeat("build", beat);
-  const next = later.submit({ project: "demo", task: "check", commit: beat.offers[0].head, patch: "" });
-  later.claim("build", crypto.randomUUID());
-  later.finish("build", next.id, { state: "succeeded", exitCode: 0, error: null });
+  later.sweep();
   assert.throws(() => later.getJob(id), /Unknown job/);
   assert.equal(later.db.prepare("SELECT count(*) AS parts FROM job_log WHERE job=?").get(id)?.parts, 0);
 });
