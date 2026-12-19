@@ -1,5 +1,6 @@
-import { ChevronRight, Layers } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useHub, usePreference } from "../../hub";
+import { Stack } from "../../ui/icons";
 import { Pilot } from "./pilot";
 import { RouterCalls } from "./router-calls";
 import { RouterReadings } from "./router-readings";
@@ -58,7 +59,7 @@ export function Router() {
                 <summary>
                   <span className="inline">
                     <span className="disc" style={{ color: palette[i % palette.length] }}>
-                      <Layers size={18} />
+                      <Stack />
                     </span>
                     <b>{name}</b>
                   </span>

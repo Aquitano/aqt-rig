@@ -1,18 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import {
-  ArrowUpRight,
-  Bot,
-  ChartNoAxesColumn,
-  ChevronRight,
-  Database,
-  GitBranch,
-  Layers,
-  Monitor,
-  Network,
-  Plus,
-  TreePine,
-  Wrench,
-} from "lucide-react";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
 import {
   age,
   capacity,
@@ -27,8 +14,9 @@ import { paths, useHub } from "../../hub";
 import { Traffic } from "../../ui/chart";
 import { routerHealth } from "../../../domain/traffic";
 import { Gauge, LinkRow, Meter, Metric } from "../../ui";
+import { Anvil, Bars, Bot, Branch, Database, HardDrive, Monitor, Network, Plus, Wrench } from "../../ui/icons";
 
-const issueIcons = { sync: GitBranch, disk: Database, upgrade: Wrench, timer: Wrench, agent: Bot };
+const issueIcons = { sync: Branch, disk: Database, upgrade: Wrench, timer: Wrench, agent: Bot };
 const rigStates = {
   none: "Waiting",
   accepted: "Reporting",
@@ -51,7 +39,7 @@ export function Attention({ all = false }: { all?: boolean }) {
   const services = [
     { name: "CLIProxyAPI", issue, icon: Network, page: "Router" },
     { name: "Observer", issue: traffic?.dropped && `${traffic.dropped} events dropped`, icon: Network, page: "Router" },
-    { name: "Turnstash", issue: sources.turnstash?.error, icon: ChartNoAxesColumn, page: "Tokens" },
+    { name: "Turnstash", issue: sources.turnstash?.error, icon: Bars, page: "Tokens" },
     { name: "Traces", issue: sources.traces?.error, icon: Network, page: "Traces" },
   ] as const;
   const links = [
@@ -129,7 +117,7 @@ export function Overview() {
   const services = [
     {
       name: "Forge",
-      icon: Layers,
+      icon: Anvil,
       value: running,
       unit: "running",
       info: `${queued} queued`,
@@ -151,7 +139,7 @@ export function Overview() {
     },
     {
       name: "Turnstash",
-      icon: ChartNoAxesColumn,
+      icon: Bars,
       value: usage ? count(usage.inputTokens + usage.outputTokens) : "N/A",
       unit: "tokens · 24h",
       info: "Usage by model",
@@ -185,7 +173,7 @@ export function Overview() {
           onClick={() => open("Machines")}
         />
         <Metric
-          icon={Layers}
+          icon={Anvil}
           label="Forge workers"
           value={online}
           unit={`/ ${workers.length}`}
@@ -198,7 +186,7 @@ export function Overview() {
           return (
             <Metric
               key={m.name}
-              icon={i ? Database : TreePine}
+              icon={HardDrive}
               color={i ? "var(--blue)" : "var(--green)"}
               label={`Free on ${m.name}`}
               value={value}
@@ -237,7 +225,7 @@ export function Overview() {
         </div>
       )}
       <Link className="forge-strip" to={paths.Forge}>
-        <Layers size={17} />
+        <Anvil />
         <b>Forge</b>
         <span>Capacity</span>
         <progress value={used} max={slots || 1} />
@@ -251,7 +239,7 @@ export function Overview() {
         {services.map(({ name, icon: Icon, value, unit, info, time, page, state, tone }) => (
           <button type="button" key={name} className="service" onClick={() => open(page)}>
             <span>
-              <Icon size={17} />
+              <Icon />
               <strong>{name}</strong>
               <ArrowUpRight size={15} />
             </span>

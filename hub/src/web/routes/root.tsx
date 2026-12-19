@@ -1,6 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { Grid2X2, Moon, RefreshCw, Sun } from "lucide-react";
+import { Menu, Moon, Refresh, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { QuickView } from "../features/quick-view/quick-view";
 import {
@@ -16,7 +16,6 @@ import {
   type Connection,
 } from "../hub";
 import { Navigation } from "../navigation";
-import { Stacks } from "../ui";
 import layers from "../ui/layers.svg?inline";
 import { unsaved, useDrafts } from "./drafts";
 
@@ -106,14 +105,13 @@ function Frame() {
             onClick={() => open("Guide")}
             aria-label="Open hub menu"
           >
-            <Grid2X2 size={18} />
+            <Menu />
           </button>
         </div>
       </header>
       <main id="content" tabIndex={-1} className={`${shell} tw:outline-none`}>
-        <div className="tw:grid tw:h-[114px] tw:grid-cols-[auto_minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[auto_minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
-          <h1 className="tw:min-w-[6.25em] tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
-          <Stacks />
+        <div className="tw:grid tw:h-[114px] tw:grid-cols-[minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
+          <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
           <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents">
             <button
               type="button"
@@ -131,7 +129,7 @@ function Frame() {
               className={tool}
               onClick={refresh}
             >
-              <RefreshCw key={revision} className={revision ? "turn" : ""} size={16} />
+              <Refresh key={revision} className={revision ? "turn" : ""} />
             </button>
             <button
               type="button"
@@ -139,7 +137,7 @@ function Frame() {
               className={tool}
               onClick={() => setTheme(light ? "dark" : "light")}
             >
-              {light ? <Moon size={18} /> : <Sun size={18} />}
+              {light ? <Moon /> : <Sun />}
             </button>
           </div>
         </div>

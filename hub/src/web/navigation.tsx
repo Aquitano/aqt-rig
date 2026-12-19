@@ -1,30 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import {
-  Activity,
-  Bot,
-  ChartNoAxesColumn,
-  ChevronLeft,
-  ChevronRight,
-  Database,
-  Layers,
-  LayoutGrid,
-  Monitor,
-  Route,
-  Waypoints,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Anvil, Bars, Bot, Database, LayoutGrid, Monitor, Network, Pulse, Route, Wrench, type Icon } from "./ui/icons";
 import { paths, type Page } from "./hub";
 
-const views: Array<[Page, LucideIcon]> = [
+const views: Array<[Page, Icon]> = [
   ["Overview", LayoutGrid],
   ["Machines", Monitor],
-  ["Activity", Activity],
-  ["Forge", Layers],
+  ["Activity", Pulse],
+  ["Forge", Anvil],
   ["Storage", Database],
-  ["Tokens", ChartNoAxesColumn],
-  ["Router", Waypoints],
+  ["Tokens", Bars],
+  ["Router", Network],
   ["Traces", Route],
   ["Agents", Bot],
   ["Maintenance", Wrench],
@@ -116,7 +103,7 @@ export function Navigation({ page }: { page: Page }) {
               }
             }}
           >
-            <Icon size={15} />
+            <Icon />
             {name}
           </Link>
         ))}

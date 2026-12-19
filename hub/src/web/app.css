@@ -21,7 +21,6 @@
   --color-amber: var(--amber);
   --color-red: var(--red);
   --color-badge-ink: var(--badge-ink);
-  --color-art: var(--art);
   --font-sans: Plex, sans-serif;
   --font-mono: var(--mono);
   /* One step above each max-width the app layer uses, so tw:max-md: means "760px and narrower". */
@@ -72,7 +71,6 @@ body:has(dialog[open]) { overflow: hidden }
   --red: #f29589;
   --mono: "Ioskeley Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --badge-ink: #17191c;
-  --art: #85847a;
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   color-scheme: dark;
   color: var(--text);
@@ -97,7 +95,6 @@ body:has(dialog[open]) { overflow: hidden }
   --bar-green: #4aa278;
   --amber: #895817;
   --red: #b24b44;
-  --art: #969385;
 }
 button, input, select, textarea { font: inherit; color: inherit; background: none; border: 0; padding: 0 }
 button, a { cursor: pointer; touch-action: manipulation; text-decoration: none; color: inherit }
@@ -114,7 +111,8 @@ strong, b { font-weight: 550 }
 small { font-size: 13px; color: var(--muted) }
 code, pre, .numeric { font: 13px/1.55 var(--mono) }
 code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
-.lucide { stroke-width: 1.7; flex: none; vertical-align: middle }
+.lucide, .pixel { flex: none; vertical-align: middle }
+.lucide { stroke-width: 1.7 }
 .green { color: var(--green) }
 .blue { color: var(--blue) }
 .amber { color: var(--amber) }
@@ -133,21 +131,6 @@ code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
   :is(.action, .icon-btn, .pressable, .tabs button):not(:disabled):active { transform: scale(.97) }
 }
 nav::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none }
-.stacks {
-  container-type: inline-size; display: flex; align-items: center; justify-content: center;
-  justify-self: end; width: min(100%, 630px); height: 100%; color: var(--art); pointer-events: none;
-  background: radial-gradient(circle, color-mix(in srgb, currentColor 32%, transparent) .65px, transparent .85px) center / 12px 12px;
-  mask-image: linear-gradient(transparent, black 14%, #000c 57%, transparent 98%),
-    linear-gradient(to right, transparent, black 22%, black 78%, transparent);
-  mask-composite: intersect;
-}
-.stacks svg { width: 126px; min-width: 0; height: 100% }
-@container (width < 440px) {
-  .stacks svg:is(:first-child, :last-child) { display: none }
-}
-@container (width < 236px) {
-  .stacks svg:not(:nth-child(3)) { display: none }
-}
 .turn { animation: turn .5s ease-out }
 @keyframes turn { to { transform: rotate(360deg) } }
 .metrics {
@@ -289,9 +272,6 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
   .service > small, .service > .blue svg { display: none }
   .service b, .service strong { font-size: 14px }
   .modal-body { padding: 16px }
-}
-@media (max-width: 540px) {
-  .stacks { grid-area: 1 / 2 / -1 / 3; visibility: hidden }
 }
 @media (max-width: 470px) {
   h1 { font-size: 24px }

@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ArrowUpRight, Bot, Check, Database, Monitor, RefreshCw } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { offline } from "../../../domain/fleet";
 import { group, inspect, type Category } from "../../../domain/inventory";
 import { message, useHub } from "../../hub";
 import { Detail, Metric, Modal } from "../../ui";
+import { Bot, Database, Monitor, Refresh, Tick } from "../../ui/icons";
 import { useCatalog } from "./catalog";
 import { Editor, type DraftProps } from "./editor";
 import { Inventory } from "./inventory";
@@ -36,7 +37,7 @@ export function Agents(props: DraftProps) {
         <Metric icon={Monitor} label="Reporting" value={`${reporting} / ${devices.length}`} sub="Managed machines" />
         <Metric icon={Bot} label="Profiles" value={profiles.length} sub="Configured agents" />
         <Metric icon={Database} label="Managed files" value={aligned("files")} sub={alignmentNote("files")} />
-        <Metric icon={Check} label="Skills" value={aligned("skills")} sub={alignmentNote("skills")} />
+        <Metric icon={Tick} label="Skills" value={aligned("skills")} sub={alignmentNote("skills")} />
       </div>
       <Inventory rows={rows} compared={!!catalog} />
       {error && (
@@ -72,7 +73,7 @@ export function Agents(props: DraftProps) {
             </button>
             <small className="tw:ml-auto tw:max-[760px]:ml-0">
               <button type="button" className="inline" disabled={refreshing} onClick={refresh}>
-                <RefreshCw size={13} className={refreshing ? "tw:motion-safe:animate-spin" : ""} />
+                <Refresh size={13} className={refreshing ? "tw:motion-safe:animate-spin" : ""} />
                 Refresh baseline
               </button>
             </small>

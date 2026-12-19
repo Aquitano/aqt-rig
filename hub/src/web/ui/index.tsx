@@ -1,29 +1,8 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronRight, X, type LucideIcon } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
+import type { Icon } from "./icons";
 
 export { Badge, BadgeChooser, Glyph } from "./badge";
-
-export function Stacks() {
-  return (
-    <div className="stacks" aria-hidden="true">
-      {[0.32, 0.68, 0.48, 0.68, 0.32].map((opacity, i) => (
-        <svg key={i} viewBox="0 0 126 114" fill="none" opacity={opacity}>
-          <g transform={`translate(63 ${i % 2 ? 33 : 51})`} stroke="currentColor">
-            <path d="M-60-30 0 0l60-30 M-60 30 0 0l60 30" strokeOpacity=".27" />
-            {Array.from({ length: 8 }, (_, layer) => (
-              <path
-                key={layer}
-                d={`M-44 ${layer * 4.5}l44-22 44 22-44 22z`}
-                strokeOpacity={0.95 - layer * 0.095}
-              />
-            ))}
-            <path d="M-10 0 0-5 10 0 0 5z" fill="var(--rig)" stroke="none" />
-          </g>
-        </svg>
-      ))}
-    </div>
-  );
-}
 
 export function Meter({ value, max }: { value: number; max: number }) {
   return (
@@ -63,7 +42,7 @@ export function Metric({
   onClick,
   color,
 }: {
-  icon?: LucideIcon;
+  icon?: Icon;
   label: string;
   value: ReactNode;
   unit?: string;
@@ -204,13 +183,13 @@ export function LinkRow({
   children,
   onClick,
 }: {
-  icon: LucideIcon;
+  icon: Icon;
   children: ReactNode;
   onClick: () => void;
 }) {
   return (
     <button type="button" className="link-row" onClick={onClick}>
-      <Icon size={15} />
+      <Icon size={16} />
       <span>{children}</span>
       <ChevronRight size={14} />
     </button>

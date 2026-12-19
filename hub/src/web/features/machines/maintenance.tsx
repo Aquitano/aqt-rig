@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Plus } from "../../ui/icons";
 import { reported, reportState, reportTone, status, type Device } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Attention } from "../overview/overview";
