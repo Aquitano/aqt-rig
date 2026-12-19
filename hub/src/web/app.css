@@ -202,6 +202,7 @@ dialog::backdrop { background: rgb(0 0 0 / 63%); backdrop-filter: blur(3px) }
 .modal-body p { font-size: 14px; line-height: 1.6; margin-bottom: 15px; color: var(--muted) }
 .detail { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 43px; border-top: 1px solid var(--line); font-size: 14px; padding-block: 7px; overflow-wrap: anywhere }
 .detail > span { color: var(--muted) }
+.detail > span:first-child { flex: none; max-width: 50% }
 .detail > strong { text-align: right; font-weight: 470 }
 .action { border-radius: 6px; background: var(--current); font-weight: 500; font-size: 14px; padding: 8px 13px; display: inline-flex; gap: 7px; align-items: center; justify-content: center; border: 1px solid var(--track); white-space: nowrap }
 .action.primary { background: var(--blue); border-color: var(--blue); color: var(--bg) }

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Menu, Moon, Refresh, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { QuickView } from "../features/quick-view/quick-view";
+import { MachineDialog } from "../features/quick-view/machine";
 import {
   HubProvider,
   pageAt,
@@ -47,10 +48,12 @@ function Clock() {
 function Dialogs() {
   const [panel, setPanel] = usePanel();
   const jobId = useRouterState({ select: (state): string | undefined => state.location.search.job });
+  const machineId = useRouterState({ select: (state): string | undefined => state.location.search.machine });
   return (
     <>
       {panel && <QuickView view={panel} close={() => setPanel(null)} />}
       {jobId && <JobDialog key={jobId} id={jobId} />}
+      {machineId && <MachineDialog key={machineId} id={machineId} />}
     </>
   );
 }

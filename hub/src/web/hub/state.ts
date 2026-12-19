@@ -1,11 +1,11 @@
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import type { BadgeChoice } from "../../contract";
-import { device, type Device } from "../../domain/fleet";
+import { device } from "../../domain/fleet";
 import { message, requests } from "./client";
 import { pilot, trial } from "./mode";
 
-export type Panel = "Guide" | "Connect" | Device;
+export type Panel = "Guide" | "Connect";
 export type Connection = "pilot" | "trial" | "connecting" | "live" | "reconnecting" | "offline";
 
 type Session = {

@@ -15,14 +15,14 @@ export const stamp = (at: number) => stampFormat.format(at);
 /** A calendar day such as 2026-12-06, written the way the browser's locale writes it. */
 export const day = (date: string) => dayFormat.format(Date.parse(`${date}T00:00:00Z`));
 
-/** How long something took, such as 42s, 3m 12s or 2h 5m. */
+/** How long something took, such as 42s, 3m 12s, 15m or 2h 5m. */
 export function span(ms: number) {
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) {
     return `${seconds}s`;
   }
   if (seconds < 3600) {
-    return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    return seconds % 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds / 60}m`;
   }
   return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`;
 }

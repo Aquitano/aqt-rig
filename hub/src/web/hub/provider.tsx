@@ -9,7 +9,7 @@ import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
 import { fleetQuery, inTurn, queryClient, sourcesQuery, useSession, type Panel } from "./state";
 
-export type Open = (view: Page | Panel) => void;
+export type Open = (view: Page | Panel | Device) => void;
 /** A finding with the machine it belongs to. */
 export type MachineFinding = Finding & { id: string };
 
@@ -30,6 +30,7 @@ export type Hub = {
   refresh: () => void;
   open: Open;
   setJobId: (id: string | null) => void;
+  setMachineId: (id: string | null) => void;
   setTraceId: (id: string | null) => void;
   setProject: (name: string | null) => void;
   submit: (recipe: Recipe, pin?: string) => Promise<void>;
@@ -76,8 +77,11 @@ function useHubValue(): Hub {
       void queryClient.invalidateQueries();
     };
     const setJobId = (id: string | null) => move({ job: id });
+    const setMachineId = (id: string | null) => move({ machine: id });
     const open: Open = (view) => {
-      if (typeof view === "object" || view === "Connect" || view === "Guide") {
+      if (typeof view === "object") {
+        setMachineId(view.name);
+      } else if (view === "Connect" || view === "Guide") {
         useSession.setState({ panel: view });
       } else {
         move({ page: view });
@@ -87,6 +91,7 @@ function useHubValue(): Hub {
       refresh,
       open,
       setJobId,
+      setMachineId,
       setTraceId: (id: string | null) => move({ session: id }),
       setProject: (name: string | null) => move({ project: name }),
       async submit(recipe: Recipe, pin?: string) {

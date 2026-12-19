@@ -3,8 +3,14 @@ import { useCallback, useEffect, useRef } from "react";
 import { pageAt, paths, type Page } from "./mode";
 import { leaveView } from "./state";
 
-export type Search = { job?: string; session?: string; project?: string };
-export type Move = { page?: Page; job?: string | null; session?: string | null; project?: string | null };
+export type Search = { job?: string; machine?: string; session?: string; project?: string };
+export type Move = {
+  page?: Page;
+  job?: string | null;
+  machine?: string | null;
+  session?: string | null;
+  project?: string | null;
+};
 
 declare module "@tanstack/history" {
   interface HistoryState {
@@ -13,7 +19,7 @@ declare module "@tanstack/history" {
   }
 }
 
-const keys = ["job", "session", "project"] as const;
+const keys = ["job", "machine", "session", "project"] as const;
 const same = (a: Search, b: Search) => keys.every((key) => a[key] === b[key]);
 
 /** What the address names for the views, and the one way to change it. */
@@ -47,6 +53,7 @@ export function useNavigation() {
         };
         const next: Search = {
           job: pick("job", true),
+          machine: pick("machine", true),
           session: pick("session", page === "Traces"),
           project: pick("project", page === "Forge"),
         };
