@@ -38,7 +38,7 @@ dialog .traffic .cursor b { font-size: 12px }
 .machines [data-mode="Resources"] th:nth-child(3) { width: 22% }
 .machines td { padding-block: 10px; text-wrap: balance }
 .machines td, .machines button { white-space: normal; overflow-wrap: anywhere }
-.machines .badge { width: 45px; height: 31px; border-radius: 4px }
+.machines .badge { width: 45px; height: 31px }
 .machines .badge svg:last-child { width: 21px }
 .machines .row button { max-width: 100%; line-height: 1.34 }
 @media (max-width: 960px) {

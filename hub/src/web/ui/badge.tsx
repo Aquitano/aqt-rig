@@ -70,48 +70,97 @@ function Shape({ name }: { name: Sigil }) {
   }
 }
 
-const tenth = (n: number) => Math.round(n * 10) / 10;
-const repeat = (count: number, draw: (i: number) => string) =>
-  Array.from({ length: count }, (_, i) => draw(i)).join("");
-const around = (radius: number, degrees: number) => {
-  const angle = (degrees * Math.PI) / 180;
-  return `${tenth(32 + radius * Math.cos(angle))} ${tenth(21 + radius * Math.sin(angle))}`;
-};
-const ring = (sides: number, radius: number, turn = 0) =>
-  `M${Array.from({ length: sides }, (_, i) => around(radius, turn + (i * 360) / sides)).join("L")}Z`;
+type Plot = (x: number, y: number) => void;
 
-/** The lines behind each icon, drawn on the 64 by 42 tile around its center (32, 21). */
-const engravings: Record<Sigil, string> = {
-  Peak: repeat(20, (i) => `M-8 ${tenth(4.5 * i - 2)}l40-30 40 30`),
-  Tide: repeat(15, (i) => `M-4 ${tenth(3.9 * i - 2)}q7-6 18-3t18-1 18 2 20-3`),
-  Pine: repeat(18, (i) => `M-5 ${tenth(4.1 * i - 3)}l37-19 37 19M${5 * i - 15} -3l-10 48`),
-  Dome: repeat(13, (i) => `M-2 ${3.5 * i + 2}q19 1 32-2t36 2`),
-  Flare: repeat(40, (i) => `M32 21L${around(40, 9 * i)}`),
-  Hex: repeat(11, (i) => ring(6, 3.6 * i + 5, 30)),
-  Crescent: repeat(11, (i) => {
-    const width = tenth(3.7 * i + 6);
-    const arc = `a${width} ${tenth(1.6 * i + 2)} -32 1 0 `;
-    return `M${tenth(30 - width)} 26${arc}${tenth(2 * width)} -11${arc}${tenth(-2 * width)} 11`;
+/** Plot once around the center of the machine list's 43 × 29 pixel interior. */
+function engraving(opacity: number, draw: (plot: Plot) => void) {
+  const pixels = new Set<string>();
+  draw((x, y) => {
+    const col = Math.round(x) + 21;
+    const row = Math.round(y) + 14;
+    if (col >= 0 && col < 43 && row >= 0 && row < 29) {
+      pixels.add(`M${col} ${row}h1v1h-1Z`);
+    }
+  });
+  return { opacity, d: [...pixels].join("") };
+}
+
+function pattern(opacity: number, filled: (x: number, y: number) => boolean) {
+  return engraving(opacity, (plot) => {
+    for (let y = -14; y <= 14; y++) {
+      for (let x = -21; x <= 21; x++) {
+        if (filled(x, y)) {
+          plot(x, y);
+        }
+      }
+    }
+  });
+}
+
+const engravings: Record<Sigil, ReturnType<typeof engraving>> = {
+  Peak: pattern(0.195, (x, y) => (y - Math.floor(Math.abs(x) * 0.75)) % 5 === 0),
+  Tide: pattern(0.18, (x, y) => (y - Math.round(1.7 * Math.sin(x / 3.5))) % 5 === 0),
+  Pine: pattern(0.154, (x, y) => (y - Math.floor(Math.abs(x) / 2)) % 4 === 0 || (x + Math.round(y / 5)) % 8 === 0),
+  Dome: pattern(0.188, (x, y) => {
+    const horizon = x < -10 ? 1 : x < -1 ? 0 : x < 13 ? -1 : 0;
+    return (y - horizon) % 4 === 0;
   }),
-  Grid: repeat(22, (i) => `M${5 * i - 22} -2l-29 46M${5 * i - 22} -2l29 46`),
-  Diamond: repeat(12, (i) => ring(4, 4 * i + 4)),
-  Steps: repeat(20, (i) => `M${5 * i - 19} 43V${tenth(35 - 1.8 * i)}l4-3v-40`),
+  Flare: engraving(0.22, (plot) => {
+    for (let i = 0; i < 28; i++) {
+      const angle = (Math.PI * i) / 14;
+      const x = Math.cos(angle);
+      const y = Math.sin(angle);
+      for (let step = 0; step <= 21; step++) {
+        const radius = step / Math.max(Math.abs(x), Math.abs(y));
+        plot(x * radius, y * radius);
+      }
+    }
+  }),
+  Hex: pattern(0.2, (x, y) => {
+    const side = Math.abs(x);
+    const height = Math.abs(y);
+    return [5, 9, 13, 17, 21].some((r) =>
+      side === r ? height <= Math.floor(r / 2) : side < r && height === r - Math.floor(side / 2),
+    );
+  }),
+  Crescent: engraving(0.155, (plot) => {
+    for (let radius = 3; radius <= 36; radius += 4.5) {
+      for (let i = 0; i < 700; i++) {
+        const angle = (i / 350) * Math.PI;
+        const x = 1.5 * radius * Math.cos(angle);
+        const y = 0.63 * radius * Math.sin(angle);
+        plot(0.847 * x + 0.53 * y, -0.53 * x + 0.847 * y);
+      }
+    }
+  }),
+  Grid: pattern(0.2, (x, y) => {
+    const offset = Math.round(Math.abs(y) * 0.75);
+    return (x + offset) % 6 === 0 || (x - offset) % 6 === 0;
+  }),
+  Diamond: pattern(0.19, (x, y) => (Math.abs(x) + Math.abs(y)) % 4 === 0),
+  Steps: engraving(0.21, (plot) => {
+    for (let i = -4; i <= 4; i++) {
+      for (let y = -14; y <= 14; y++) {
+        plot(5 * i + 1 - Math.max(0, Math.min(3, y + 2 * i + 1)), y);
+      }
+    }
+  }),
 };
 
 export function Glyph({ choice, small = false }: { choice: BadgeChoice; small?: boolean }) {
   const name = sigils[choice.icon];
+  const { opacity, d } = engravings[name];
   return (
     <span aria-hidden="true" className={small ? "sigil" : "badge"} style={{ color: colors[choice.color].value }}>
       {!small && (
         <svg
           className="engraving"
-          viewBox="0 0 64 42"
+          viewBox="0 0 43 29"
           preserveAspectRatio="xMidYMid slice"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth=".85"
+          shapeRendering="crispEdges"
+          opacity={opacity}
         >
-          <path d={engravings[name]} />
+          <path fill="currentColor" d={d} />
         </svg>
       )}
       <svg viewBox="0 0 24 24" fill="none">

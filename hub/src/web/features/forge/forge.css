@@ -50,14 +50,14 @@
 .forge-project > i { right: -4px }
 .forge-worker > i { left: -3px }
 .forge-worker { min-height: 58px }
-.forge-worker .badge { height: 45px; width: 66px; transition: border-color .12s ease }
-.forge-worker:focus-visible .badge { border-color: currentColor }
+.forge-worker .badge { height: 45px; width: 66px; transition: background-color .12s ease }
+.forge-worker:focus-visible .badge { background-color: currentColor }
 .forge-worker-load { text-align: right; min-width: max-content; font-size: 13px }
 .forge-worker-load i { width: 6px; height: 6px; margin-right: 8px; vertical-align: 2px }
 .forge-worker-load small { font-size: 12.5px }
 @media (hover: hover) and (pointer: fine) {
   .forge-project:hover { background: var(--hover); border-color: var(--muted) }
-  .forge-worker:hover .badge { border-color: currentColor }
+  .forge-worker:hover .badge { background-color: currentColor }
 }
 
 .forge-targets label { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); padding-block: 12px; cursor: pointer }
