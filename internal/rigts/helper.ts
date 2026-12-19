@@ -85,7 +85,7 @@ type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
 
 declare const setting: unique symbol;
 
-/** A value of m.json or m.toml that local() or enforce() wrapped: each leaf below it follows that mode, unless a nearer one says otherwise. */
+/** A value of m.json or m.toml that local(), enforce() or sync() wrapped: each leaf below it follows that mode, unless a nearer one says otherwise. */
 export interface Setting<T> {
   readonly [setting]: T;
 }
@@ -289,15 +289,16 @@ function fail(message: string): never {
   throw new Error(`aqt-rig: ${message}`);
 }
 
-type Mode = "local" | "enforce";
+type Mode = "local" | "enforce" | "sync";
+type Wrapped = { mode: Mode; value: unknown; choices?: readonly string[] };
 
 // wrappers are the objects local() and enforce() returned, so a copy of one, made by a spread,
 // fails instead of keeping only the wrapped value.
 const wrappers = new WeakSet<object>();
 
-function settingOf(value: unknown, where: string): { mode: Mode; value: unknown } | undefined {
+function settingOf(value: unknown, where: string): Wrapped | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const setting = (value as { [SETTING]?: { mode: Mode; value: unknown } })[SETTING];
+  const setting = (value as { [SETTING]?: Wrapped })[SETTING];
   if (setting && !wrappers.has(value)) fail(`${where} spreads ${setting.mode}() into an object, which would keep only the wrapped value; wrap the whole object instead`);
   return setting;
 }
@@ -392,8 +393,34 @@ export function enforce<const T>(value: T): Setting<T> {
   return wrap("enforce", value);
 }
 
-function wrap<T>(mode: Mode, value: T): Setting<T> {
-  const wrapper = Object.freeze({ [SETTING]: { mode, value } });
+/**
+ * Shares an app's change to this key with every machine: sync commits it to the repo and pushes it, and the other machines take it in. value is where every machine starts: a boolean, or a string that choices lists. Only m.json and m.toml take it, and not inside a list.
+ * sync("dark", ["dark", "light"])
+ */
+export function sync(value: boolean): Setting<boolean>;
+export function sync<const C extends readonly [string, ...string[]]>(value: C[number], choices: C): Setting<C[number]>;
+export function sync(value: unknown, choices?: unknown): unknown {
+  if (refOf(value)) fail("sync() takes a literal, not a value of the machine: every machine shares one value, which the repo holds");
+  if (typeof value === "boolean") {
+    if (choices !== undefined) fail("sync() takes choices only for a string");
+    return wrap("sync", value);
+  }
+  if (typeof value !== "string") {
+    const what = Array.isArray(value) ? "a list" : value === null ? "null" : typeof value === "object" ? "an object" : `a ${typeof value}`;
+    fail(`sync() takes a boolean, or a string and the strings it may be, not ${what}`);
+  }
+  if (!Array.isArray(choices) || choices.length === 0 || !choices.every((choice) => typeof choice === "string")) {
+    fail(`sync(${JSON.stringify(value)}) takes the list of strings it may be, as in sync("dark", ["dark", "light"])`);
+  }
+  for (const text of [value, ...choices]) {
+    if (splitMarks(text, "sync()").some((part) => typeof part !== "string")) fail("sync() takes a literal, not a value of the machine: every machine shares one value, which the repo holds");
+  }
+  if (!choices.includes(value)) fail(`sync(${JSON.stringify(value)}) is not one of its choices ${JSON.stringify(choices)}`);
+  return wrap("sync", value, [...choices]);
+}
+
+function wrap<T>(mode: Mode, value: T, choices?: readonly string[]): Setting<T> {
+  const wrapper = Object.freeze({ [SETTING]: choices ? { mode, value, choices } : { mode, value } });
   wrappers.add(wrapper);
   return wrapper as unknown as Setting<T>;
 }
@@ -507,6 +534,7 @@ function encode(value: unknown, where: string, modes: "taken" | "in-list" | "ref
   if (wrapped) {
     if (modes === "refused") fail(`${where} holds ${wrapped.mode}(), which only m.json and m.toml take`);
     if (modes === "in-list") fail(`${where} holds ${wrapped.mode}() inside a list, which is one value; wrap the whole list instead`);
+    if (wrapped.mode === "sync") return { $rig: { mode: "sync", value: wrapped.value as boolean | string, choices: [...(wrapped.choices ?? [])] } };
     return { $rig: { mode: wrapped.mode, value: encode(wrapped.value, where, modes) } };
   }
   const ref = refOf(value);

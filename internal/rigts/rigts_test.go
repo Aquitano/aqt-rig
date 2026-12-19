@@ -189,6 +189,18 @@ func TestBuildRefuses(t *testing.T) {
 		{name: "two modes spread into an object", want: "aqt-rig: ~/.k.json spreads enforce() into an object, which would keep only the wrapped value; wrap the whole object instead at rig.ts:3:", extra: []string{
 			"rig.ts", "import { enforce, local, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { ...local({ a: 1 }), ...enforce({ b: 2 }) } as never);\n}) } });\n",
 		}},
+		{name: "sync() around a value of the machine", want: "aqt-rig: sync() takes a literal, not a value of the machine: every machine shares one value, which the repo holds at rig.ts:3:", extra: []string{
+			"rig.ts", "import { env, profile, rig, sync } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { theme: sync(env.THEME as never, [\"dark\"]) });\n}) } });\n",
+		}},
+		{name: "sync() around text with a value of the machine", want: "aqt-rig: sync() takes a literal, not a value of the machine: every machine shares one value, which the repo holds at rig.ts:3:", extra: []string{
+			"rig.ts", "import { env, profile, rig, sync } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { theme: sync(`${env.THEME}`, [`${env.THEME}`]) });\n}) } });\n",
+		}},
+		{name: "sync() around an object", want: "aqt-rig: sync() takes a boolean, or a string and the strings it may be, not an object at rig.ts:3:", extra: []string{
+			"rig.ts", "import { profile, rig, sync } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { ui: sync({ theme: \"dark\" } as never) });\n}) } });\n",
+		}},
+		{name: "sync() whose value is not one of its choices", want: `aqt-rig: sync("dim") is not one of its choices ["dark","light"] at rig.ts:3:`, extra: []string{
+			"rig.ts", "import { profile, rig, sync } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.json(\"~/.k.json\", { theme: sync(\"dim\" as never, [\"dark\", \"light\"]) });\n}) } });\n",
+		}},
 		{name: "a mode outside m.json and m.toml", want: "aqt-rig: ~/.npmrc.color holds enforce(), which only m.json and m.toml take at rig.ts:3:", extra: []string{
 			"rig.ts", "import { enforce, profile, rig } from \"aqt-rig\";\nexport default rig({ profiles: { lin: profile(\"linux\", (m) => {\n  m.ini(\"~/.npmrc\", { color: enforce(true) } as never);\n}) } });\n",
 		}},

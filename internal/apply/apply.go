@@ -111,6 +111,8 @@ type Report struct {
 	Kept []string
 	// InTheWay lists the absolute paths of links and generated files left in the way.
 	InTheWay []string
+	// AppChanged are the keys sync() wraps whose value an app changed, which sync shares.
+	AppChanged []generated.AppChanged
 	// Saved is what the run saved as the last apply's result; nil when it saved none.
 	Saved *state.ApplyResult
 	// Settings is how a settings-only run ended, a dry run included, which it does not save.

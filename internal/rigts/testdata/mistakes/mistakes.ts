@@ -1,7 +1,7 @@
 // Mistakes the types refuse. tsc passes only while every @ts-expect-error line is an error. The
 // test writes .rig/aqt-rig.ts for this folder, from its .env.schema, files and skills, first, and
 // copies the library modules into lib/ with aqt-rig module add, which points the imports below at them.
-import { enforce, env, exists, fmt, installer, isLink, local, onPath, profile, pwsh, rig, script, shell, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
+import { enforce, env, exists, fmt, installer, isLink, local, onPath, profile, pwsh, rig, script, shell, sync, type Linux, type Mac, type Machine, type Module, type ProfilePlan, type Windows } from "aqt-rig";
 import { agents, type AgentsOptions } from "aqt-rig/agents";
 import { opencode } from "aqt-rig/agents/adapters/opencode";
 import { gitIdentities } from "aqt-rig/git";
@@ -132,6 +132,18 @@ export function modes() {
   any.ini("~/.npmrc", { color: local(true) });
   // @ts-expect-error a mode is for the data of a file, not its content
   any.text("~/.x", local("x"));
+  any.json("~/.app.json", { model: "opus", theme: sync("dark", ["dark", "light"]) });
+  any.json("~/.x.json", { ui: local({ voice: sync(true), theme: sync("dark", ["dark", "dim"]) }) });
+  // @ts-expect-error sync() shares one value, so it takes no value of the machine
+  any.json("~/.x.json", { theme: sync(env.GIT_EMAIL, ["a"]) });
+  // @ts-expect-error a string needs the list of strings it may be
+  any.json("~/.x.json", { theme: sync("dark") });
+  // @ts-expect-error the starting value is one of the choices
+  any.json("~/.x.json", { theme: sync("dim", ["dark", "light"]) });
+  // @ts-expect-error sync() takes no number, list or object
+  any.json("~/.x.json", { size: sync(12) });
+  // @ts-expect-error a typed key keeps its type inside sync()
+  any.json("~/.app.json", { model: "opus", theme: sync(true) });
 }
 
 export function steps() {
