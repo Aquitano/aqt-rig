@@ -7,6 +7,7 @@ import { RouterReadings } from "./router-readings";
 import { Search } from "../shared";
 import { Unavailable } from "./unavailable";
 import { count } from "../../../domain/fleet";
+import { reportedModels } from "../../../domain/traffic";
 import { success, successTone } from "./format";
 
 const palette = ["var(--bar-blue)", "var(--bar-green)", "#ad9ad8", "#e7b874", "#de9086", "#66b6c8"];
@@ -26,6 +27,7 @@ export function Router() {
     );
   }
   const calls = new Map(traffic?.models.map((m) => [m.name, m]));
+  const truncated = (traffic?.models.length ?? 0) >= reportedModels;
   const listed = new Set(catalog?.models.map((m) => m.id));
   const models = [
     ...(catalog?.models ?? []).map((m) => ({ id: m.id, owner: m.owned_by || "Unspecified" })),
@@ -53,7 +55,12 @@ export function Router() {
             <h2>Models</h2>
             <Search label="Filter models" value={query} onChange={setQuery} />
           </div>
-          {owners.map(({ name, shown, calls: used }, i) =>
+          {truncated && (
+            <p className="explain">
+              The hub reports calls for the {reportedModels} busiest models only, so the totals leave out the rest.
+            </p>
+          )}
+          {owners.map(({ name, list, shown, calls: used }, i) =>
             shown.length ? (
               <details className="owner" key={name + needle} open={!!needle}>
                 <summary>
@@ -66,7 +73,9 @@ export function Router() {
                   <span>
                     {shown.length} <small>{shown.length === 1 ? "model" : "models"}</small>
                   </span>
-                  <span className={used ? "" : "muted"}>{traffic ? `${count(used)} calls · 1h` : ""}</span>
+                  <span className={used ? "" : "muted"}>
+                    {!traffic ? "" : truncated && !list.some((m) => m.calls) ? "Not reported" : `${count(used)} calls · 1h`}
+                  </span>
                   <ChevronRight size={15} />
                 </summary>
                 <div className="model-list">
@@ -75,7 +84,11 @@ export function Router() {
                       <code>{m.id}</code>
                       {traffic && (
                         <small className={m.calls ? successTone(m.calls) : "muted"}>
-                          {m.calls ? `${count(m.calls.count)} calls · ${success(m.calls)} ok` : "No calls"}
+                          {m.calls
+                            ? `${count(m.calls.count)} calls · ${success(m.calls)} ok`
+                            : truncated
+                              ? "Calls not reported"
+                              : "No calls"}
                         </small>
                       )}
                     </span>

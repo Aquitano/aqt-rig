@@ -43,6 +43,9 @@ function group(calls: ReadonlyArray<Call>, key: (c: Call) => string) {
   );
 }
 
+/** How many models, busiest first, the traffic summary lists. */
+export const reportedModels = 50;
+
 export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped: number, limited = false): Traffic {
   return {
     seen,
@@ -53,7 +56,7 @@ export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped
     providers: group(calls, (c) => c.provider).toSorted((a, b) => b.count - a.count),
     models: group(calls, (c) => c.model)
       .toSorted((a, b) => b.count - a.count)
-      .slice(0, 50),
+      .slice(0, reportedModels),
     sessions: group(
       calls.filter((c) => c.sessionId),
       (c) => c.sessionId ?? "",
