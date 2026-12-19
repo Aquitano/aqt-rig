@@ -1,30 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import {
-  Activity,
-  Bot,
-  ChartNoAxesColumn,
-  ChevronLeft,
-  ChevronRight,
-  Database,
-  Layers,
-  LayoutGrid,
-  Monitor,
-  Route,
-  Waypoints,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Anvil, Bars, Bot, Database, LayoutGrid, Monitor, Network, Pulse, Route, Wrench, type Icon } from "./ui/icons";
 import { paths, type Page } from "./hub";
 
-const views: Array<[Page, LucideIcon]> = [
+const views: Array<[Page, Icon]> = [
   ["Overview", LayoutGrid],
   ["Machines", Monitor],
-  ["Activity", Activity],
-  ["Forge", Layers],
+  ["Activity", Pulse],
+  ["Forge", Anvil],
   ["Storage", Database],
-  ["Tokens", ChartNoAxesColumn],
-  ["Router", Waypoints],
+  ["Tokens", Bars],
+  ["Router", Network],
   ["Traces", Route],
   ["Agents", Bot],
   ["Maintenance", Wrench],
@@ -35,8 +22,8 @@ const edge =
 const link =
   "tw:flex tw:items-center tw:gap-[7px] tw:whitespace-nowrap tw:pt-0.5 tw:text-[14.5px] tw:font-[430] tw:text-muted " +
   "tw:transition-colors tw:duration-150 tw:not-aria-[current=page]:hover:text-blue tw:focus-visible:outline-offset-[-2px] " +
-  "tw:aria-[current=page]:text-text tw:aria-[current=page]:shadow-[inset_0_-2px_var(--blue)] " +
-  "tw:aria-[current=page]:[&_svg]:text-blue tw:max-2xl:gap-[5px] tw:max-2xl:text-[13.5px]";
+  "tw:aria-[current=page]:text-text tw:aria-[current=page]:shadow-[inset_0_-2px_var(--rig)] " +
+  "tw:aria-[current=page]:[&_svg]:text-rig tw:max-2xl:gap-[5px] tw:max-2xl:text-[13.5px]";
 
 function reveal(strip: HTMLElement, item: HTMLElement) {
   const start = item.offsetLeft;
@@ -116,7 +103,7 @@ export function Navigation({ page }: { page: Page }) {
               }
             }}
           >
-            <Icon size={15} />
+            <Icon />
             {name}
           </Link>
         ))}

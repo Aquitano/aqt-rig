@@ -1,6 +1,7 @@
-import { Bot, Download, Layers, LayoutGrid, Plus, Settings2 } from "lucide-react";
+import { Download } from "lucide-react";
 import { useHub } from "../../hub";
 import { download, LinkRow } from "../../ui";
+import { Anvil, Bot, LayoutGrid, Plus, Wrench } from "../../ui/icons";
 import skill from "../../../../skills/rig-hub/SKILL.md?raw";
 
 export function Guide() {
@@ -17,13 +18,13 @@ export function Guide() {
       <LinkRow icon={LayoutGrid} onClick={() => open("Overview")}>
         Overview · Inspect fleet health
       </LinkRow>
-      <LinkRow icon={Layers} onClick={() => open("Forge")}>
+      <LinkRow icon={Anvil} onClick={() => open("Forge")}>
         Forge · Send a job
       </LinkRow>
       <LinkRow icon={Bot} onClick={() => open("Agents")}>
         Agents · Review a config change
       </LinkRow>
-      <LinkRow icon={Settings2} onClick={() => open("Maintenance")}>
+      <LinkRow icon={Wrench} onClick={() => open("Maintenance")}>
         Maintenance · Review reports and access
       </LinkRow>
       <div className="actions">

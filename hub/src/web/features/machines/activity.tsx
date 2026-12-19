@@ -1,23 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
-import {
-  Activity as Pulse,
-  Bot,
-  Check,
-  ChevronRight,
-  CircleCheck,
-  CircleDashed,
-  Clock3,
-  Layers,
-  Monitor,
-  Network,
-  Route,
-} from "lucide-react";
+import { Check, ChevronRight, CircleCheck, CircleDashed } from "lucide-react";
 import { lastHour, total } from "../../../domain/fleet";
 import { occupancy } from "../../../domain/job-history";
 import { routerHealth } from "../../../domain/traffic";
 import { paths, useHub } from "../../hub";
 import { Badge, Detail, Meter, Metric } from "../../ui";
+import { Anvil, Bot, Clock, Monitor, Network, Pulse, Route } from "../../ui/icons";
 import { accepting } from "../shared";
 
 function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
@@ -74,7 +63,7 @@ export function Activity() {
     <>
       <div className="metrics activity-metrics">
         <Metric
-          icon={Layers}
+          icon={Anvil}
           label="Forge"
           value={running}
           unit="running"
@@ -82,7 +71,7 @@ export function Activity() {
           onClick={() => open("Forge")}
         />
         <Metric
-          icon={Clock3}
+          icon={Clock}
           label="Queue"
           value={queued}
           unit="waiting"
@@ -179,7 +168,7 @@ export function Activity() {
               </Link>
             </h2>
             <small className="inline">
-              {takers.length ? <Check size={16} className="green" /> : <Clock3 size={15} />}
+              {takers.length ? <Check size={16} className="green" /> : <Clock />}
               {takers.length ? "Accepting jobs" : "Waiting for capacity"}
             </small>
           </div>

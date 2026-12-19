@@ -1,8 +1,9 @@
-import { ArrowUpRight, Waypoints } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { count, lastHour, total } from "../../../domain/fleet";
 import { routerHealth } from "../../../domain/traffic";
 import { useHub } from "../../hub";
 import { Detail, Metric, Tabs } from "../../ui";
+import { Network } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { ago, useChoice } from "../shared";
 import { ms, success } from "./format";
@@ -101,7 +102,7 @@ export function RouterReadings() {
           </div>
           <div className="provider-title section-title">
             <h2 className="inline">
-              <Waypoints size={20} className="blue" /> CLIProxyAPI
+              <Network size={20} className="blue" /> CLIProxyAPI
             </h2>
             <span className={`status ${tone}`}>
               <i className="dot" />

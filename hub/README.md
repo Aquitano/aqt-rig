@@ -248,3 +248,5 @@ The dashboard uses TanStack Router with hash history. A page address looks like 
 Tailwind utilities carry the `tw:` prefix, as in `tw:flex`. Rules in the feature CSS files sit in a lower cascade layer, so a `tw:` utility on the same element wins.
 
 Vite inlines all scripts, styles and fonts into `dist/index.html`. The service serves that one file. The cost is that the browser downloads the whole dashboard on every visit, because the hub sends `Cache-Control: no-store` and there are no separate assets to cache. `bun run size` therefore fails when `index.html` exceeds 260 KiB gzipped. It runs as part of `bun run check`, after the build. CI runs that check. The Docker build skips it.
+
+The header and favicon share the Layers icon from AQT Pixelserife 08. The dashboard embeds [Ioskeley Mono Regular](src/web/fonts/ioskeley-mono/LICENSE) for measurements and code. To stay within the size limit, the font contains printable ASCII and the degree sign. The subset comes from [AQT's UI package](https://github.com/Aquitano/aqt/tree/fe8b7e0b2433ff669e9cf29e234ff599eca1437a/packages/ts/ui/src/fonts/ioskeley-mono).
