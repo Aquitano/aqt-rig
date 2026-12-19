@@ -126,12 +126,9 @@ func (c *collector) readSensors(ctx context.Context) {
 	// Windows reports ACPI thermal zones via WMI, with no reliable mapping to a CPU or GPU.
 	if runtime.GOOS != "windows" {
 		temperatures, _ := sensors.TemperaturesWithContext(ctx)
+		c.CPUTemp = cpuTemperature(temperatures)
 		for _, sensor := range temperatures {
-			key := strings.ToLower(sensor.SensorKey)
-			switch {
-			case strings.Contains(key, "cpu"), strings.Contains(key, "coretemp"), strings.Contains(key, "k10temp"):
-				c.CPUTemp = new(tenths(sensor.Temperature))
-			case strings.Contains(key, "gpu"):
+			if strings.Contains(strings.ToLower(sensor.SensorKey), "gpu") {
 				c.GPUTemp = new(tenths(sensor.Temperature))
 			}
 		}
@@ -144,6 +141,36 @@ func (c *collector) readSensors(ctx context.Context) {
 	if fields := strings.Split(first, ","); len(fields) == 3 {
 		c.GPU, c.GPUTemp, c.GPUFan = reading(fields[0]), reading(fields[1]), reading(fields[2])
 	}
+}
+
+// cpuTemperature takes the hottest sensor of the best kind present: one for the whole package, such as coretemp's
+// package sensor, AMD's Tctl or an Intel Mac's CPU die diode, else one for a core or near the CPU. Intel Macs read 0
+// from a sensor they lack.
+func cpuTemperature(readings []sensors.TemperatureStat) *float64 {
+	hottest, best := 0.0, 0
+	for _, r := range readings {
+		if rank := cpuSensor(strings.ToLower(r.SensorKey)); r.Temperature > 0 && rank > 0 &&
+			(rank > best || rank == best && r.Temperature > hottest) {
+			hottest, best = r.Temperature, rank
+		}
+	}
+	if best == 0 {
+		return nil
+	}
+	return new(tenths(hottest))
+}
+
+// cpuSensor ranks a lowercase sensor key: 2 for the package, 1 for another CPU sensor and 0 for the rest. Apple
+// Silicon names its CPU cluster sensors pACC and eACC.
+func cpuSensor(key string) int {
+	switch {
+	case strings.Contains(key, "package"), strings.Contains(key, "x86_pkg"), strings.Contains(key, "tctl"), key == "tc0d":
+		return 2
+	case strings.Contains(key, "cpu"), strings.Contains(key, "coretemp"), strings.Contains(key, "k10temp"),
+		strings.HasPrefix(key, "pacc"), strings.HasPrefix(key, "eacc"), key == "tc0p":
+		return 1
+	}
+	return 0
 }
 
 // The hub shows a tenth at most, and each extra digit is sent every five seconds.
