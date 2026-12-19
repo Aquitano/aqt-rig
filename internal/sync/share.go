@@ -59,10 +59,14 @@ func (r *run) share() error {
 func (r *run) shareCommit(message string, files map[string][]byte) (string, error) {
 	var commit string
 	format, err := r.repo.SigningFormat(r.ctx)
+	quiet := false
+	if err == nil && format != "" && r.opts.Scheduled {
+		quiet, err = r.repo.SignsWithoutPrompt(r.ctx, format)
+	}
 	switch {
 	case err != nil:
 		err = fmt.Errorf("%w: read the signing config: %w", git.ErrNotSigned, err)
-	case format != "" && r.opts.Scheduled && !git.SignsWithoutPrompt(format):
+	case format != "" && r.opts.Scheduled && !quiet:
 		r.holdShared(state.HeldForSigningByHand)
 		r.print(apply.Info, "shared", "not shared, "+HeldText(state.HeldForSigningByHand))
 		return "", nil

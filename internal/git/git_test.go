@@ -166,6 +166,32 @@ func TestCommitFilesSignsAsCommitGpgSignSaysAndNeverFallsBackToUnsigned(t *testi
 	if _, err := repo.SignsCommits(ctx); err == nil {
 		t.Error("commit.gpgSign = maybe read as a boolean")
 	}
+	repo = newRepo(t, "unused", "[commit]\n gpgSign = true\n[gpg]\n format =")
+	if format, err := repo.SigningFormat(ctx); err == nil {
+		t.Errorf("an empty gpg.format read as %q", format)
+	}
+}
+
+// Only ssh-keygen itself, with no key command, signs where nothing can ask for a passphrase: gpg
+// and other SSH signers ask through programs that run apart from git.
+func TestOnlySSHKeygenSignsWithoutPrompt(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		format, config string
+		quiet          bool
+	}{
+		{"ssh", "", runtime.GOOS != "windows"},
+		{"ssh", "[gpg \"ssh\"]\n program = /usr/bin/ssh-keygen", runtime.GOOS != "windows"},
+		{"ssh", "[gpg \"ssh\"]\n program = op-ssh-sign", false},
+		{"ssh", "[gpg \"ssh\"]\n defaultKeyCommand = ssh-add -L", false},
+		{"openpgp", "", false},
+		{"x509", "", false},
+	} {
+		repo := newRepo(t, "unused", c.config)
+		if quiet, err := repo.SignsWithoutPrompt(ctx, c.format); err != nil || quiet != c.quiet {
+			t.Errorf("%s %q: SignsWithoutPrompt = %v, %v", c.format, c.config, quiet, err)
+		}
+	}
 }
 
 func TestSSHRunsInBatchModeWithTheOwnersCommand(t *testing.T) {

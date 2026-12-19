@@ -394,9 +394,8 @@ const (
 	// HeldBySigning is a share commit that commit.gpgSign asks git to sign and that git could
 	// not sign. It is never made unsigned instead.
 	HeldBySigning HeldReason = "sign-failed"
-	// HeldForSigningByHand is a share commit that a scheduled sync would have to sign where a
-	// signing program could ask for a passphrase: OpenPGP and X.509, and any format on Windows.
-	// A sync someone starts signs it.
+	// HeldForSigningByHand is a share commit that a scheduled sync would have to sign through a
+	// program that could ask for a passphrase. A sync someone starts signs it.
 	HeldForSigningByHand HeldReason = "sign-by-hand"
 )
 

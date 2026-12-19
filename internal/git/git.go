@@ -724,17 +724,34 @@ func (r Repo) SigningFormat(ctx context.Context) (string, error) {
 		return "", err
 	}
 	format, err := r.text(ctx, "config", "--get", "gpg.format")
-	if ExitCode(err) == 1 {
+	switch {
+	case ExitCode(err) == 1:
 		return "openpgp", nil
+	case err == nil && format == "":
+		return "", errors.New("gpg.format is empty, so git cannot sign")
 	}
 	return format, err
 }
 
 // SignsWithoutPrompt says whether git signs in format with no program able to ask for a
-// passphrase: SSH where git runs without a terminal and askpass. gpg asks through gpg-agent,
-// which runs apart from git and can always show its pinentry.
-func SignsWithoutPrompt(format string) bool {
-	return format == "ssh" && signerWithoutTerminal
+// passphrase: SSH through ssh-keygen itself, with no key command, where git runs without a
+// terminal and askpass. gpg asks through gpg-agent, and another SSH signer, such as a password
+// manager's, through a window of its own; both run apart from git.
+func (r Repo) SignsWithoutPrompt(ctx context.Context, format string) (bool, error) {
+	if format != "ssh" || !signerWithoutTerminal {
+		return false, nil
+	}
+	for _, key := range []string{"gpg.ssh.program", "gpg.ssh.defaultKeyCommand"} {
+		value, err := r.text(ctx, "config", "--get", key)
+		switch {
+		case ExitCode(err) == 1:
+		case err != nil:
+			return false, err
+		case key == "gpg.ssh.defaultKeyCommand" || filepath.Base(value) != "ssh-keygen":
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // ErrNotSigned is a commit that commit.gpgSign asks git to sign and that git could not sign.

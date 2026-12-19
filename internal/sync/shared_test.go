@@ -191,6 +191,7 @@ func Test_s81_scheduled_sync_signs_only_without_a_prompt(t *testing.T) {
 		t.Fatalf("a sync someone starts signs as git config says, and a signature that fails holds the value: %+v", result.Shared)
 	}
 	k := newKeys(t)
+	mac.signers = k.signers
 	pc.git("config", "gpg.format", "ssh")
 	pc.git("config", "user.signingKey", k.trusted)
 	result := pc.syncWith(sync.Options{Scheduled: true})
@@ -203,7 +204,7 @@ func Test_s81_scheduled_sync_signs_only_without_a_prompt(t *testing.T) {
 	if len(result.Shared) != 1 || result.Shared[0].State != state.Shared || !strings.Contains(pc.git("cat-file", "commit", "origin/main"), "BEGIN SSH SIGNATURE") {
 		t.Fatalf("the timer signs with SSH: %+v\n%s", result.Shared, strings.Join(pc.lines, "\n"))
 	}
-	if mac.sync(); mac.homeJSON("tool.json")["theme"] != "light" {
-		t.Errorf("the signed value reaches the mac: %s", mac.readHome("tool.json"))
+	if result := mac.sync(); result.State != state.SyncOK || mac.homeJSON("tool.json")["theme"] != "light" {
+		t.Errorf("a machine with signers takes the value the timer signed: %s %s", result.State, reason(result))
 	}
 }
