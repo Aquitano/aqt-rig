@@ -74,8 +74,6 @@ const reportEventFields = {
   verdict,
   summary: Schema.String,
   head: Schema.String,
-  // Files, links, skills and steps the run changed, and commits it made or pushed. Events stored before it lack it.
-  changes: Schema.optional(count),
 };
 export const reportEvent = record(reportEventFields);
 export type ReportEvent = typeof reportEvent.Type;

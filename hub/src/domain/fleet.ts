@@ -64,17 +64,22 @@ export const lastHour = (now: number) =>
 export const rigStatus = ({ rig }: Pick<Host, "rig">) => (rig && !("failed" in rig) ? rig : null);
 export const offline = (machine: Device) => machine.age >= staleAfter / 1000;
 /**
- * Splits a report log, newest first, into the reports worth reading and the quiet ones: syncs and applies that
- * found nothing, changed nothing and left the config where the machine's previous report in the log had it. A
- * report that does not say what it changed, or has no previous report to compare with, stays in sight.
+ * Splits a report log, newest first, into the reports worth reading and the repeats: an ok sync or apply with the
+ * same event, verdict, config head and summary as the machine's previous report in the log. A report says nothing
+ * about what its own run changed, so a repeat is only the same result, and a first report always stays in sight.
  */
-export function eventful<R extends Pick<ReportEvent, "event" | "verdict" | "head" | "changes"> & { id: string }>(
+export function eventful<R extends Pick<ReportEvent, "event" | "verdict" | "head" | "summary"> & { id: string }>(
   log: ReadonlyArray<R>,
 ) {
   const isQuiet = (report: R, i: number) => {
     const previous = log.slice(i + 1).find((older) => older.id === report.id);
     const routine = report.event === "sync" || report.event === "apply";
-    return routine && report.verdict === "ok" && report.changes === 0 && previous?.head === report.head;
+    return (
+      routine &&
+      report.verdict === "ok" &&
+      previous !== undefined &&
+      (["event", "verdict", "head", "summary"] as const).every((key) => previous[key] === report[key])
+    );
   };
   return { shown: log.filter((report, i) => !isQuiet(report, i)), quiet: log.filter(isQuiet) };
 }

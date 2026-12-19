@@ -252,20 +252,21 @@ await test("an unresolved rejection outranks an accepted, failed or stale report
 
 const report = (id: string, head: string, over: Partial<ReportEvent> = {}) => ({ ...event, id, head, ...over });
 
-await test("the report log sets apart only reports that say they changed nothing on an unchanged config", () => {
+await test("the report log folds an ok sync or apply that repeats its machine's previous result", () => {
   const log = [
-    report("atlas", "b", { changes: 0 }),
-    report("haven", "a", { changes: 0 }),
-    report("haven", "a", { event: "apply", changes: 3 }),
-    report("atlas", "a", { verdict: "attention", changes: 0 }),
-    report("atlas", "a", { event: "init", changes: 0 }),
-    report("haven", "a", { event: "apply", changes: 0 }),
+    report("atlas", "a"),
+    report("atlas", "a"),
+    report("haven", "b"),
+    report("atlas", "a", { verdict: "attention" }),
     report("haven", "a"),
-    report("haven", "a", { changes: 0 }),
+    report("haven", "a", { summary: "Pulled 2 commits" }),
+    report("haven", "a", { summary: "Pulled 2 commits" }),
+    report("haven", "a", { event: "apply", summary: "Pulled 2 commits" }),
+    report("atlas", "a"),
   ];
   const { shown, quiet } = eventful(log);
-  assert.deepEqual(shown, [log[0], log[2], log[3], log[4], log[6], log[7]]);
-  assert.deepEqual(quiet, [log[1], log[5]]);
+  assert.deepEqual(shown, [log[1], log[2], log[3], log[4], log[6], log[7], log[8]]);
+  assert.deepEqual(quiet, [log[0], log[5]]);
 });
 
 await test("partial agent data says whether the worker or the config repo is missing", () => {
