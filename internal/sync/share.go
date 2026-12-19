@@ -91,7 +91,7 @@ func (r *run) sign(format string) git.Sign {
 	switch {
 	case format == "":
 		return git.Unsigned
-	case r.opts.Terminal:
+	case r.opts.Terminal && !r.opts.Scheduled:
 		return git.SignAtTerminal
 	default:
 		return git.SignQuietly
