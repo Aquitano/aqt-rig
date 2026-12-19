@@ -482,6 +482,30 @@ await test("a worker's inventory stays until it sends another, and only its dige
   assert.deepEqual(stored(), { inventory: [], error: undefined, observed: time.now - minute });
 });
 
+await test("an inventory the hub refuses keeps the heartbeat and settles its digest until the inventory changes", async (t) => {
+  const { time, store, post, enroll } = hub(t);
+  const worker = { authorization: `Bearer ${enroll("atlas")}` };
+  const blank = [{ ...inventory[0], skills: [{ name: "  ", hash: other }] }];
+  const refused = "Invalid inventory.0.skills.0.name: Expected a value with a length of at least 1";
+  const send = async (extra: Partial<Heartbeat>) => {
+    time.now += minute;
+    const reply = await post("/api/worker/heartbeat", beat(commit, [], extra), worker);
+    const { seen, observed, info } = store.hosts()[0];
+    assert.deepEqual([reply.status, seen], [200, time.now]);
+    return { digest: (await reply.json()).inventoryDigest, observed, inventory: info?.inventory, error: info?.inventoryError };
+  };
+  const { observed } = await send({ inventory, inventoryDigest: "a1" });
+  const held = (digest?: string, error = refused) => ({ digest, observed, inventory: undefined, error });
+  assert.deepEqual(await send({ inventory: blank, inventoryDigest: "b2" }), held("b2"));
+  assert.deepEqual(await send({}), held(undefined));
+  assert.deepEqual(await send({ inventoryDigest: "b2" }), held("b2"));
+  assert.deepEqual(await send({ inventory: blank, inventoryDigest: "c3" }), held("c3"));
+  const failed = "Could not read agent files.";
+  assert.deepEqual(await send({ inventoryError: failed }), held(undefined, failed));
+  assert.deepEqual(await send({ inventoryDigest: "c3" }), held(undefined, failed), "the next scan sends the inventory again");
+  assert.deepEqual(await send({ inventory, inventoryDigest: "a1" }), { digest: "a1", observed: time.now, inventory, error: undefined });
+});
+
 await test("an existing hub keeps each worker's inventory when it moves it out of the heartbeat it rewrites", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "rig-inventory-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

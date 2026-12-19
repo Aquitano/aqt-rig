@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { Effect, Option, Predicate, Result, Schema, SchemaIssue } from "effect";
+import { Effect, Option, Predicate, Result, Schema, SchemaIssue, Struct } from "effect";
 import { Hono, type Context } from "hono";
 import { accepts } from "hono/accepts";
 import { bodyLimit } from "hono/body-limit";
@@ -13,6 +13,7 @@ import {
   edit,
   events,
   heartbeat,
+  inventory,
   jobQuery,
   maxPatch,
   registration,
@@ -38,6 +39,8 @@ const outputPart = Schema.Struct({
   publishing: Schema.Boolean,
   sequence: Schema.Int.check(Schema.isGreaterThan(0)),
 });
+// An inventory the hub refuses costs the worker only that inventory, not its heartbeat.
+const rawInventoryHeartbeat = heartbeat.mapFields(Struct.assign({ inventory: Schema.optional(Schema.Unknown) }));
 const event = Schema.decodeUnknownOption(events);
 const source = Schema.decodeUnknownOption(reportSource);
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
@@ -47,14 +50,17 @@ const client = (path: string): ClientRef["kind"] | undefined =>
 const bearerToken = (c: Context) => c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
 
 type Decoder = Schema.ConstraintDecoder<unknown>;
+function problem(issue: SchemaIssue.Issue, ...at: Array<string>) {
+  const { path = [], message } = issues(issue).issues[0];
+  const field = [...at, ...path.map((part) => String(typeof part === "object" ? part.key : part))].join(".");
+  return `Invalid ${field || "request"}: ${message}`;
+}
 function parse<S extends Decoder>(schema: S, input: unknown): S["Type"] {
   const result = Schema.decodeUnknownResult(schema)(input);
   if (Result.isSuccess(result)) {
     return result.success;
   }
-  const { path = [], message } = issues(result.failure.issue).issues[0];
-  const field = path.map((part) => String(typeof part === "object" ? part.key : part)).join(".");
-  throw new Invalid({ message: `Invalid ${field || "request"}: ${message}` });
+  throw new Invalid({ message: problem(result.failure.issue) });
 }
 
 const loopback = /^(localhost|127\.0\.0\.1|\[::1\])$/i;
@@ -258,8 +264,16 @@ export function createApp({
     throw rejected.reason === "identity" ? new Forbidden({ message }) : new Invalid({ message });
   });
   app.post("/api/worker/heartbeat", async (c) => {
-    const beat = await body(c, heartbeat);
-    return c.json(store.heartbeat(c.get("id"), beat));
+    const { inventory: sent, ...beat } = await body(c, rawInventoryHeartbeat);
+    if (sent === undefined) {
+      return c.json(store.heartbeat(c.get("id"), beat));
+    }
+    const checked = Schema.decodeUnknownResult(inventory)(sent);
+    return c.json(
+      Result.isSuccess(checked)
+        ? store.heartbeat(c.get("id"), { ...beat, inventory: checked.success })
+        : store.heartbeat(c.get("id"), beat, problem(checked.failure.issue, "inventory")),
+    );
   });
   app.post("/api/worker/claim", async (c) => {
     const { requestId } = await body(c, claimRequest);
