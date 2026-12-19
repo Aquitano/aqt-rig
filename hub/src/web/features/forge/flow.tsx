@@ -16,7 +16,7 @@ import { percent } from "../../../domain/fleet";
 import { blocked, groupBy, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Badge } from "../../ui";
-import { workerWord } from "../words";
+import { holdOf, workerWord } from "../words";
 
 const colors = ["#d9d087", "#7ed5c4", "#91c5fb", "#c79eea"];
 // Curves are laid out on a square of this size and stretched over the measured column, so the fan keeps its proportions.
@@ -396,6 +396,7 @@ export function Flow({
         {workers.map((w) => {
           const { machine: m, assigned, state } = w;
           const { label, tone } = workerWord(w);
+          const hold = holdOf(w);
           const names = [...new Set(assigned.map((r) => r.project))].join(", ");
           return (
             <button
@@ -417,6 +418,7 @@ export function Flow({
                 <span>
                   <i className={`dot ${tone}`} />
                   {state === "Busy" ? `${assigned.length} / ${m.slots} busy` : label}
+                  {state === "Busy" && hold && <span className={hold.tone}> · {hold.label}</span>}
                 </span>
                 <small>{m.gpu !== null ? `Graphics ${percent(m.gpu)}` : `Cores ${percent(m.cpu)}`}</small>
               </span>

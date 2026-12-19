@@ -45,6 +45,14 @@ export function workerWord({ state, pause }: Pick<Worker, "state" | "pause">): W
   return state === "Paused" && pause ? word(blocks[pause], tone) : word(label, tone);
 }
 
+/** What keeps a busy worker from new jobs once its current ones end, such as "Paused · on battery". */
+export function holdOf({ machine, pause }: Pick<Worker, "machine" | "pause">): Word | null {
+  if (machine.host.reserved) {
+    return workerStates.Reserved;
+  }
+  return pause ? word(blocks[pause], workerStates.Paused.tone) : null;
+}
+
 export const severities = {
   failing: word("Failing", "red"),
   attention: word("Attention", "amber"),

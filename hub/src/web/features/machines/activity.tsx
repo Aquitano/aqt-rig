@@ -9,7 +9,7 @@ import { Badge, Detail, Meter, Metric } from "../../ui";
 import { Anvil, Bot, Clock, Monitor, Network, Pulse, Route } from "../../ui/icons";
 import { Onboarding } from "../overview/overview";
 import { accepting } from "../shared";
-import { workerWord } from "../words";
+import { holdOf, workerWord } from "../words";
 
 function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
   const max = Math.max(...values, 1);
@@ -132,6 +132,7 @@ export function Activity() {
           {workers.map((w) => {
             const { machine: m, assigned, state } = w;
             const { label, tone } = workerWord(w);
+            const hold = state === "Busy" && holdOf(w);
             const data = minutes(m.host, now).map((reading) => reading?.busy);
             return (
               <button type="button" key={m.name} className="heat" onClick={() => open(m)}>
@@ -159,6 +160,7 @@ export function Activity() {
                 ) : (
                   <span className="blue">
                     {assigned.length} / {m.slots}
+                    {hold && <small className={`tw:block ${hold.tone}`}>{hold.label}</small>}
                   </span>
                 )}
               </button>
