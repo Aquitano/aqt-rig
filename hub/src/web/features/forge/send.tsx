@@ -4,6 +4,7 @@ import { Send } from "lucide-react";
 import { osName, percent } from "../../../domain/fleet";
 import { blocked } from "../../../domain/work";
 import { message, useHub } from "../../hub";
+import { blocks } from "../words";
 import { Badge, Modal } from "../../ui";
 
 export function SendTask({ project, close }: { project?: string; close: () => void }) {
@@ -79,7 +80,7 @@ export function SendTask({ project, close }: { project?: string; close: () => vo
                   <small>
                     {!offered
                       ? "Commit or job unavailable"
-                      : (reason ?? `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`)}
+                      : reason ? blocks[reason] : `${osName[m.os]} · ${w.free} free · ${percent(m.cpu)} CPU`}
                   </small>
                 </label>
               );

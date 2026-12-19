@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Heartbeat, Host, Job, Rig } from "../src/contract/index.ts";
+import type { Heartbeat, Host, Job, Rig, Sample } from "../src/contract/index.ts";
 import { agentLabels, device, fleetReport, issues, rejectionAdvice, reportState } from "../src/domain/fleet.ts";
 import { inspect } from "../src/domain/inventory.ts";
 import { work } from "../src/domain/work.ts";
@@ -69,6 +69,54 @@ await test("a project counts every queued job the hub reports, not only the ones
   assert.deepEqual(
     { active: counted?.active, waiting: counted?.waiting, pins: counted?.pins },
     { active: 1, waiting: 1, pins: ["Atlas"] },
+  );
+});
+
+await test("a worker that takes no new job says whether the operator reserved it or why it paused", () => {
+  const sample: Sample = {
+    os: "linux",
+    system: "Linux",
+    arch: "amd64",
+    chip: "",
+    cores: 4,
+    cpu: 10,
+    memory: 16,
+    ram: 20,
+    gpu: null,
+    cpuTemp: null,
+    gpuTemp: null,
+    power: null,
+    battery: null,
+    read: null,
+    write: null,
+    received: null,
+    sent: null,
+    volume: "/",
+    free: 100,
+    total: 200,
+  };
+  const info = (over: Partial<Sample>, onBattery = false) => ({
+    slots: 2,
+    reserve: 20,
+    onBattery,
+    active: [],
+    offers: [{ project: "aqt-rig", task: "test", head: "a".repeat(40), timeout: 900, fetch: true }],
+    sample: { ...sample, ...over },
+  });
+  const states = [
+    liveHost({ id: "reserved", reserved: true, info: info({}) }),
+    liveHost({ id: "battery", info: info({ battery: true }) }),
+    liveHost({ id: "allowed", info: info({ battery: true }, true) }),
+    liveHost({ id: "disk", info: info({ free: 5 }) }),
+  ].map((host) => work([device(host, now)], [], stats()).workers[0]);
+  assert.deepEqual(
+    states.map((w) => [w.machine.name, w.state, w.pause]),
+    [
+      ["reserved", "Reserved", null],
+      ["battery", "Paused", "battery"],
+      ["allowed", "Ready", null],
+      ["disk", "Paused", "disk"],
+    ],
   );
 });
 

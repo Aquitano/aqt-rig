@@ -16,9 +16,9 @@ import { percent } from "../../../domain/fleet";
 import { blocked, groupBy, type ProjectQueue, type Recipe, type Worker } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Badge } from "../../ui";
+import { workerWord } from "../words";
 
 const colors = ["#d9d087", "#7ed5c4", "#91c5fb", "#c79eea"];
-const workerTone = { Busy: "blue", Ready: "green", Reserved: "amber", Offline: "muted" };
 // Curves are laid out on a square of this size and stretched over the measured column, so the fan keeps its proportions.
 const frame = 480;
 const steps = 16;
@@ -395,6 +395,7 @@ export function Flow({
       <div className="forge-nodes">
         {workers.map((w) => {
           const { machine: m, assigned, state } = w;
+          const { label, tone } = workerWord(w);
           const names = [...new Set(assigned.map((r) => r.project))].join(", ");
           return (
             <button
@@ -414,8 +415,8 @@ export function Flow({
               </span>
               <span className="forge-worker-load">
                 <span>
-                  <i className={`dot ${workerTone[state]}`} />
-                  {state === "Busy" ? `${assigned.length} / ${m.slots} busy` : state}
+                  <i className={`dot ${tone}`} />
+                  {state === "Busy" ? `${assigned.length} / ${m.slots} busy` : label}
                 </span>
                 <small>{m.gpu !== null ? `Graphics ${percent(m.gpu)}` : `Cores ${percent(m.cpu)}`}</small>
               </span>

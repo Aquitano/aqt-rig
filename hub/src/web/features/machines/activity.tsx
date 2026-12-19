@@ -8,6 +8,7 @@ import { paths, useHub } from "../../hub";
 import { Badge, Detail, Meter, Metric } from "../../ui";
 import { Anvil, Bot, Clock, Monitor, Network, Pulse, Route } from "../../ui/icons";
 import { accepting } from "../shared";
+import { workerWord } from "../words";
 
 function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
   const max = Math.max(...values, 1);
@@ -115,7 +116,9 @@ export function Activity() {
             <span>Slots</span>
           </div>
           {!workers.length && <p className="empty">No workers have advertised named jobs.</p>}
-          {workers.map(({ machine: m, assigned, state }) => {
+          {workers.map((w) => {
+            const { machine: m, assigned, state } = w;
+            const { label, tone } = workerWord(w);
             const data = minutes(m.host, now).map((reading) => reading?.busy);
             return (
               <button type="button" key={m.name} className="heat" onClick={() => open(m)}>
@@ -137,8 +140,8 @@ export function Activity() {
                     />
                   ))}
                 </span>
-                {state === "Reserved" || state === "Offline" ? (
-                  <span className="amber">{state === "Reserved" ? "Held" : "Offline"}</span>
+                {state !== "Busy" && state !== "Ready" ? (
+                  <span className={tone}>{label}</span>
                 ) : (
                   <span className="blue">
                     {assigned.length} / {m.slots}

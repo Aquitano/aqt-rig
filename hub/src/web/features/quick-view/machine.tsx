@@ -19,6 +19,7 @@ import { groupBy } from "../../../domain/work";
 import { message, requests, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
+import { workerWord } from "../words";
 import { Traffic } from "../../ui/chart";
 import { BadgeChooser, Detail, Glyph } from "../../ui";
 
@@ -210,7 +211,7 @@ export function Machine({ m }: { m: Device }) {
       {worker && (
         <>
           <Detail name="Forge">
-            {worker.state} · {worker.assigned.length} / {m.slots} slots
+            {workerWord(worker).label} · {worker.assigned.length} / {m.slots} slots
           </Detail>
           {m.host.info?.offers.map((o) => (
             <Detail key={o.project + "/" + o.task} name={o.project}>

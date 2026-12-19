@@ -6,6 +6,7 @@ import { Badge, Metric } from "../../ui";
 import { Database, HardDrive, Pulse, Warning } from "../../ui/icons";
 import { Records } from "../records";
 import { MachineName } from "../shared";
+import { blocks } from "../words";
 
 export function Storage() {
   const { devices, open } = useHub();
@@ -72,7 +73,7 @@ export function Storage() {
           {
             label: "Worker",
             className: (m) => `tw:max-md:col-span-full ${m.free < m.reserve ? "amber" : "muted"}`,
-            cell: (m) => (m.free < m.reserve ? "Held for disk space" : m.slots ? "Within reserve" : "Telemetry only"),
+            cell: (m) => (m.free < m.reserve ? blocks.disk : m.slots ? "Within reserve" : "Telemetry only"),
           },
           { label: "Observed", className: "aside", cell: (m) => age(m.age) },
         ]}
