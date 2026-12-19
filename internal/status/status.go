@@ -435,7 +435,7 @@ func syncHint(last state.SyncResult) string {
 		return "this machine and the remote changed the same files; merge them with git, then the next sync continues"
 	case state.SyncBlocked:
 		if last.Reason != nil && last.Reason.Code == state.ReasonRigVersion {
-			return "sync took in nothing and applied nothing, and its commits stay local; install the release the repo pins and turn the timer on again, then the next sync continues"
+			return "sync took in nothing and applied nothing, and its commits stay local; install the release the repo pins and start a sync by hand, which continues and can move the timer to it; if status still says the timer is outdated, turn it on again"
 		}
 		return "sync changed nothing; fix what the reason names, then the next sync continues"
 	case state.SyncOffline:

@@ -156,7 +156,7 @@ A machine with nobody there to unlock 1Password needs a service account token un
 
 ## Upgrades and the timer
 
-The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on. An `apply` or `sync` you start yourself moves the job to its own binary, and says so, when the job differs from what `timer on` would schedule only in its binary, the job's binary is an older release, and the repo's pin allows the running one. The timer's own sync, a dev build and a dry run never move it, and a job that is off or that you changed stays as it is. Otherwise `status` says `outdated`, and `aqt-rig timer on` schedules it again.
+The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on. An `apply` or `sync` you start yourself moves the job to its own binary, and says so, when the job differs from what `timer on` would schedule only in its binary, the job's binary is an older release or is gone, and the repo's pin allows the running one. The timer's own sync, a dev build and a dry run never move it, and a job that is off or that you changed stays as it is. Otherwise `status` says `outdated`, and `aqt-rig timer on` schedules it again.
 
 The timer's sync upgrades only what `upgrade.managers` in `rig.yaml` names, `mise` or `brew-formulae`, and nothing without that key. A sync you run yourself never upgrades. `aqt-rig upgrade` upgrades both when the key is missing. Every upgrade stays within the versions your files pin. `aqt-rig` never turns on lingering on Linux and says when it is off.
 

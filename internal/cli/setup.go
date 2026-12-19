@@ -449,9 +449,9 @@ func turnOn(ctx context.Context, sys *System, p printer, m machine) error {
 // versionWait bounds the wait for the --version of the binary the job runs.
 const versionWait = 10 * time.Second
 
-// followUpgrade moves the job to this binary when it runs an older release of aqt-rig, this
-// release may apply the repo, and nothing else in the job differs from what timer on would
-// schedule now. A dev build moves nothing. A dry run only says what it would move.
+// followUpgrade moves the job to this binary when it runs an older release of aqt-rig or a binary
+// that is gone, this release may apply the repo, and nothing else in the job differs from what
+// timer on would schedule now. A dev build moves nothing. A dry run only says what it would move.
 func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machine, dryRun bool) {
 	running := config.ReleaseVersion(sys.Version)
 	if running == "" || sys.Runner == nil {
@@ -469,14 +469,18 @@ func followUpgrade(ctx context.Context, sys *System, say apply.Printer, m machin
 	if err != nil || old == "" {
 		return
 	}
-	asked, cancel := context.WithTimeout(ctx, versionWait)
-	defer cancel()
-	out, err := sys.Runner(sys.Home)(asked, old, "--version")
-	from := config.ReleaseVersion(strings.TrimPrefix(strings.TrimSpace(string(out)), "aqt-rig version "))
-	if err != nil || from == "" || config.CompareReleases(running, from) <= 0 {
-		return
+	from := old + ", which is gone, to release"
+	if _, err := os.Stat(old); !errors.Is(err, fs.ErrNotExist) {
+		asked, cancel := context.WithTimeout(ctx, versionWait)
+		defer cancel()
+		out, err := sys.Runner(sys.Home)(asked, old, "--version")
+		release := config.ReleaseVersion(strings.TrimPrefix(strings.TrimSpace(string(out)), "aqt-rig version "))
+		if err != nil || release == "" || config.CompareReleases(running, release) <= 0 {
+			return
+		}
+		from = "release " + release + " to"
 	}
-	moved := fmt.Sprintf("%s from release %s to %s", s.Job(), from, running)
+	moved := fmt.Sprintf("%s from %s %s", s.Job(), from, running)
 	if dryRun {
 		say(apply.Info, "timer", "would move "+moved)
 		return

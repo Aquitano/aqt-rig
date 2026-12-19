@@ -182,8 +182,9 @@ type Input struct {
 	Recorded []state.Link
 	// Skills plans skill links, which only their records make aqt-rig's: at a wanted path only a
 	// recorded link that still points at its recorded source, or one to the skill of its own name
-	// in Want.Skills, is replaced without a question, and a link found in place stays unrecorded. A recorded one the plan no longer wants is checked
-	// for links on its way from the folder that holds its agent's folder, as its want was.
+	// in Want.Skills, is replaced without a question, and a link found in place stays unrecorded.
+	// A recorded one the plan no longer wants is checked for links on its way from the folder that
+	// holds its agent's folder, as its want was.
 	Skills bool
 }
 
@@ -351,8 +352,9 @@ func Display(path, home string) string {
 
 // Result is an entry after execution. Replaced is set when someone agreed to replace what was
 // in the way, Moved to where a real file or folder that was in the way went, and Removed when
-// the link at the path was removed, also when a new one then failed. Restored says a removed
-// link's Restore moved back, and CopyGone that it was no longer there to move back.
+// the link at the path was removed or replaced, also when giving back its copy then failed. Restored says a removed
+// link's Restore moved back, and CopyGone that it was no longer there to move back. Cleanup is
+// the failure to remove the old link a relink moved aside, after the new link took its place.
 type Result struct {
 	Entry
 	Replaced bool
@@ -361,6 +363,7 @@ type Result struct {
 	Restored bool
 	CopyGone bool
 	Err      error
+	Cleanup  error
 }
 
 // Change is what executing the entry changed at its path, if anything.
@@ -427,9 +430,8 @@ func execute(result Result, replace bool) Result {
 	case Create:
 		result.Err = link(e)
 	case Relink:
-		removeErr := os.Remove(e.Path)
-		result.Removed = removeErr == nil
-		result.Err = errors.Join(removeErr, link(e))
+		result.Cleanup, result.Err = relink(e)
+		result.Removed = result.Err == nil
 	case InTheWay:
 		if !replace || e.changed {
 			break
@@ -560,7 +562,7 @@ func FreeBackup(backup string) string {
 // replaceWithLink makes the link beside what is in the way before setting that aside, so a link
 // that cannot be made leaves what was there in place.
 func replaceWithLink(e Entry) (string, error) {
-	staged := filepath.Join(filepath.Dir(e.Path), fmt.Sprintf(".%s.aqt-rig-%d", filepath.Base(e.Path), time.Now().UnixNano()))
+	staged := stagedBeside(e.Path, "new")
 	if err := Make(staged, e.Source); err != nil {
 		return "", err
 	}
@@ -575,6 +577,30 @@ func replaceWithLink(e Entry) (string, error) {
 		return "", errors.Join(err, os.Remove(staged))
 	}
 	return moved, nil
+}
+
+// relink makes the new link beside the old one and moves the old one aside before renaming the new
+// one into place, so a link that cannot be made or moved there leaves the old link as it was. Once
+// the new link is in place, failing to remove the old one is cleanup, not err.
+func relink(e Entry) (cleanup, err error) {
+	if !Exists(e.Source) {
+		return nil, fmt.Errorf("%s: %w", e.Source, errSourceMissing)
+	}
+	staged, aside := stagedBeside(e.Path, "new"), stagedBeside(e.Path, "old")
+	if err := Make(staged, e.Source); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(e.Path, aside); err != nil {
+		return nil, errors.Join(err, os.Remove(staged))
+	}
+	if err := os.Rename(staged, e.Path); err != nil {
+		return nil, errors.Join(err, os.Rename(aside, e.Path), os.Remove(staged))
+	}
+	return removeAside(aside), nil
+}
+
+func stagedBeside(path, what string) string {
+	return filepath.Join(filepath.Dir(path), fmt.Sprintf(".%s.aqt-rig-%s-%d", filepath.Base(path), what, time.Now().UnixNano()))
 }
 
 // Refused is why Execute makes no link, or removes no dead one, for the entry: it is in the repo

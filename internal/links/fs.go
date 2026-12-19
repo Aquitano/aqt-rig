@@ -269,8 +269,9 @@ func Missing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// symlink makes a link; tests make it fail.
-var symlink = os.Symlink
+// symlink makes a link, and removeAside removes the old link a relink moved aside; tests make
+// them fail.
+var symlink, removeAside = os.Symlink, os.Remove
 
 // Exists says whether something, a dead link included, is at path.
 func Exists(path string) bool {

@@ -127,7 +127,13 @@ func (r *run) executeLinks(entries []links.Entry, replace bool) []links.Result {
 		}
 		return results
 	}
-	return links.Execute(entries, replace)
+	results := links.Execute(entries, replace)
+	for _, result := range results {
+		if result.Cleanup != nil {
+			r.print(Warn, "link", result.Target+": linked, but the old link moved aside is left behind: "+result.Cleanup.Error())
+		}
+	}
+	return results
 }
 
 // replaceInTheWay asks once, at a terminal, whether to replace everything in the way.
