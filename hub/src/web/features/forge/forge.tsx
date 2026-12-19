@@ -27,6 +27,7 @@ export function Forge() {
   const [section, setSection] = useChoice("forge.section", sections);
   const [map, setMap] = useChoice(mapKey, maps);
   const [listing, setListing] = useState(false);
+  const [mapShown, showMap] = useState(false);
   const [sending, setSending] = useState<{ project?: string } | null>(null);
 
   const visible = useMemo(() => arrange(workers, filter, order), [workers, filter, order]);
@@ -114,7 +115,11 @@ export function Forge() {
       {!devices.length ? (
         <Onboarding />
       ) : workers.length > 0 && !running && !publishing ? (
-        <details className="forge-map">
+        <details
+          className="forge-map"
+          open={mapShown || map === "Last hour"}
+          onToggle={(e) => showMap(e.currentTarget.open)}
+        >
           <summary>
             Workers and projects · {takerLine}. Nothing runs now.
           </summary>
