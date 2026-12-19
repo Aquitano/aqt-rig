@@ -16,6 +16,7 @@ export function openDatabase(file: string) {
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = FULL;
     PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS clients (
       id TEXT, kind TEXT, hash TEXT UNIQUE, PRIMARY KEY (id,kind)

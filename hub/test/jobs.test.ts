@@ -116,6 +116,39 @@ await test("the hub keeps one copy of a repeated output part or result and shows
   assert.equal((await finish({ state: "failed", exitCode: 1, error: null })).status, 409);
 });
 
+await test("a heartbeat or an output part leaves every later write with a full fsync, also when it fails", (t) => {
+  let failing = false;
+  const store = openStore(":memory:", () => {
+    if (failing) {
+      throw new Error("The clock failed");
+    }
+    return Date.now();
+  });
+  t.after(() => store.db.close());
+  const synchronous = () => store.db.prepare("PRAGMA synchronous").get()?.synchronous;
+  const commit = "a".repeat(40);
+  const beat = {
+    slots: 1,
+    reserve: 0,
+    onBattery: false,
+    sample,
+    active: [],
+    offers: [{ project: "demo", task: "check", head: commit, timeout: 10 }],
+  };
+  store.issue("worker", "build");
+  store.approve("build", "demo", true);
+  store.heartbeat("build", beat);
+  assert.equal(synchronous(), 2);
+  const job = store.submit({ project: "demo", task: "check", commit, patch: "" });
+  store.claim("build", crypto.randomUUID());
+  store.output("build", job.id, "checking\n", false, 1);
+  assert.equal(synchronous(), 2);
+  failing = true;
+  assert.throws(() => store.heartbeat("build", beat), /The clock failed/);
+  failing = false;
+  assert.equal(synchronous(), 2);
+});
+
 await test("workers share work by revision, spare slots and load, while pinned jobs wait for their target", (t) => {
   const store = openStore(":memory:");
   t.after(() => store.db.close());

@@ -73,6 +73,16 @@ export function openStore(file: string, clock: Clock = Date.now) {
     }
   }
 
+  /** Commits without an fsync. Only for writes that a later request repairs after a power cut. */
+  function relaxed<T>(work: () => T) {
+    db.exec("PRAGMA synchronous=NORMAL");
+    try {
+      return transaction(work);
+    } finally {
+      db.exec("PRAGMA synchronous=FULL");
+    }
+  }
+
   function report(data: Report, event: ReportEvent["event"], source: ReportEvent["source"]) {
     const { id } = data.machine;
     const interval = "health" in data && data.sync.interval_seconds > 0 ? data.sync.interval_seconds : null;
@@ -116,7 +126,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
   // written on every heartbeat stays small. One transaction commits the heartbeat's writes together.
   // A refusal says why the hub could not read the inventory the heartbeat carried.
   const heartbeat = (id: string, value: Heartbeat, refusal?: string) =>
-    transaction(() => beat(id, value, refusal?.slice(0, 512)));
+    relaxed(() => beat(id, value, refusal?.slice(0, 512)));
   function beat(id: string, { inventory, inventoryError, inventoryDigest, ...info }: Heartbeat, refusal?: string) {
     const now = clock();
     queue.expire();
@@ -241,6 +251,8 @@ export function openStore(file: string, clock: Clock = Date.now) {
     return history.page(query);
   }
 
+  const output: typeof queue.output = (...part) => relaxed(() => queue.output(...part));
+
   return {
     db,
     issue,
@@ -258,7 +270,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
     claim: queue.claim,
     getJob: queue.getJob,
     cancel: queue.cancel,
-    output: queue.output,
+    output,
     finish: queue.finish,
     jobs,
     snapshot,
