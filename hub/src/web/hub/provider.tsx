@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, use, useMemo, type ReactNode } from "react";
 import { useShallow } from "zustand/shallow";
-import type { BadgeChoice, HubData, Job, Sources, Submission } from "../../contract";
-import { issues, rebadge, type Device, type Finding } from "../../domain/fleet";
+import type { BadgeChoice, Finding, HubData, Job, Sources, Submission } from "../../contract";
+import { rebadge, type Device } from "../../domain/fleet";
 import { work, type Recipe } from "../../domain/work";
 import { requests } from "./client";
 import type { Page } from "./mode";
@@ -10,6 +10,8 @@ import { useNavigation } from "./navigation";
 import { fleetQuery, inTurn, queryClient, sourcesQuery, useSession, type Panel } from "./state";
 
 export type Open = (view: Page | Panel) => void;
+/** A finding with the machine it belongs to. */
+export type MachineFinding = Finding & { id: string };
 
 // Written out, not inferred: the views read this type, and the router's type is built from the views.
 export type Hub = {
@@ -17,7 +19,8 @@ export type Hub = {
   now: number;
   revision: number;
   devices: Array<Device>;
-  findings: ReadonlyArray<Finding>;
+  /** Every machine's findings, the failing ones first. */
+  findings: ReadonlyArray<MachineFinding>;
   sources: Sources;
   jobs: Array<Job>;
   workload: ReturnType<typeof work>;
@@ -61,10 +64,10 @@ function useHubValue(): Hub {
   const sources = feeds.data ?? noSources;
   const now = real?.at ?? started;
   const jobs = real?.jobs ?? noJobs;
-  const findings: ReadonlyArray<Finding> = useMemo(
-    () => devices.flatMap((machine) => issues(machine, now, real?.reportSchema)),
-    [devices, now, real?.reportSchema],
-  );
+  const findings = useMemo(() => {
+    const all = devices.flatMap((machine) => machine.host.findings.map((f) => ({ ...f, id: machine.name })));
+    return [...all.filter((f) => f.severity === "failing"), ...all.filter((f) => f.severity !== "failing")];
+  }, [devices]);
   const workload = useMemo(() => work(devices, jobs, real?.jobStats), [devices, jobs, real?.jobStats]);
 
   const actions = useMemo(() => {

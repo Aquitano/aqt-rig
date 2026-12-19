@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
-import { hubData, jobPage, minute, type Heartbeat, type Job } from "../src/contract/index.ts";
+import { hostDetail, hubCode, hubData, jobPage, minute, type Heartbeat, type Job } from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
 
@@ -375,11 +375,14 @@ await test("a rejected report explains itself on its own worker until a report i
       body,
     });
   };
+  const operator = { headers: { "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator" } };
   const fleet = async () => {
-    const text = await (await app().request("/api/fleet", { headers: { "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator" } })).text();
+    const text = await (await app().request("/api/fleet", operator)).text();
     return { text, data: Schema.decodeUnknownSync(hubData)(JSON.parse(text)) };
   };
   const host = async (id: string) => (await fleet()).data.hosts.find((entry) => entry.id === id);
+  const history = async (id: string) =>
+    Schema.decodeUnknownSync(hostDetail)(await (await app().request(`/api/hosts/${id}`, operator)).json()).history;
 
   assert.equal((await send(uncollected(8, "0.6.1"))).status, 204);
   store.heartbeat("atlas", beat(commit));
@@ -398,8 +401,8 @@ await test("a rejected report explains itself on its own worker until a report i
   store = openStore(file, () => time.now);
   const rejected = await host("atlas");
   assert.deepEqual(rejected?.reportRejection, { at: 6 * minute, reason: "schema", schema: 7, version: "0.5.0" });
-  assert.deepEqual(rejected?.report, accepted?.report);
-  assert.deepEqual(rejected?.history, accepted?.history);
+  assert.deepEqual(rejected?.rig, accepted?.rig);
+  assert.deepEqual(rejected?.lastReport, accepted?.lastReport);
   assert.equal(rejected?.interval, accepted?.interval);
   assert.equal(rejected?.seen, 7 * minute);
 
@@ -433,18 +436,18 @@ await test("a rejected report explains itself on its own worker until a report i
   assert.throws(() => store.report(uncollected(8, "0.6.1"), "sync", "scheduled"), /disk full/);
   store.db.exec("DROP TRIGGER full");
   assert.equal((await host("atlas"))?.reportRejection?.schema, 9);
-  assert.equal((await host("atlas"))?.history.length, 1);
+  assert.equal((await history("atlas")).length, 1);
 
   assert.equal((await send(uncollected(8, "0.6.1"))).status, 204);
   assert.equal((await host("atlas"))?.reportRejection, undefined);
-  assert.equal((await host("atlas"))?.history.length, 2);
+  assert.equal((await history("atlas")).length, 2);
   assert.equal((await send(uncollected(7, "0.5.0"))).status, 400);
   const pending = [send(uncollected(7, "0.5.0")), send(uncollected(8, "0.6.1"))];
   store.revoke("worker", "atlas");
   store.issue("worker", "atlas");
   assert.deepEqual((await Promise.all(pending)).map((reply) => reply.status), [401, 401]);
   assert.equal((await host("atlas"))?.reportRejection, undefined);
-  assert.equal((await host("atlas"))?.history.length, 2);
+  assert.equal((await history("atlas")).length, 2);
 });
 
 await test("a report is limited to 512 KiB and its event keeps at most 300 characters of its message", async (t) => {
@@ -463,10 +466,11 @@ await test("a report is limited to 512 KiB and its event keeps at most 300 chara
       ...halfDuplex,
     });
   const host = async () => Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json()).hosts[0];
+  const history = async () => Schema.decodeUnknownSync(hostDetail)(await (await get("/api/hosts/atlas")).json()).history;
 
   const long = JSON.stringify({ ...uncollected(8, "0.6.1"), error: "x".repeat(400_000) });
   assert.equal((await send(long, long.length)).status, 204);
-  const { summary } = (await host()).history[0];
+  const summary = (await host()).lastReport?.summary ?? "";
   assert.equal(summary.length, 300);
   assert.ok(summary.startsWith("xxx") && summary.endsWith("…"));
 
@@ -475,7 +479,7 @@ await test("a report is limited to 512 KiB and its event keeps at most 300 chara
   assert.deepEqual([refused.status, await refused.json()], [413, { error: "A report is limited to 512 KiB" }]);
   const chunked = new Blob([huge]).stream();
   assert.equal((await send(chunked)).status, 413);
-  assert.equal((await host()).history.length, 1);
+  assert.equal((await history()).length, 1);
   assert.equal((await host()).reportRejection, undefined);
 });
 
@@ -499,6 +503,110 @@ await test("an oversized request and an unknown API route answer with a JSON err
   ]);
   const page = await get("/nope");
   assert.deepEqual([page.status, await page.text()], [404, "404 Not Found"]);
+});
+
+type Health = { verdict: string; findings: Array<{ severity?: string; code: string; message: string }> | null };
+const status = (id: string, health: Health, timer = "on") => ({
+  schema_version: 8,
+  machine: { id, aqt_rig_version: "0.9.0", profile: "lin", os: "linux" },
+  sync: { state: "ok", last_attempt_at: null },
+  apply: { state: "ok", head: commit },
+  timer: { state: timer },
+  upgrade: { state: "ok" },
+  skills: { agents: null },
+  health,
+});
+// A body as the hub stored it, which may predate the current schema. Only the fields the poll reads are set.
+const keep = (store: ReturnType<typeof hub>["store"], id: string, at: number, body: ReturnType<typeof status>) =>
+  store.db
+    .prepare("INSERT INTO reports (id, event, body) VALUES (?,?,?)")
+    .run(id, JSON.stringify({ at, event: "sync", source: "scheduled", verdict: "ok", summary: "", head: "" }), JSON.stringify(body));
+const polled = async (get: ReturnType<typeof hub>["get"]) =>
+  Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json()).hosts;
+
+await test("a Rig finding keeps its own severity next to a different verdict", async (t) => {
+  const { time, store, get, enroll } = hub(t);
+  enroll("atlas");
+  store.heartbeat("atlas", beat(commit));
+  const findings = [
+    { severity: "attention", code: "timer-off", message: "The timer is off." },
+    { code: "linger-off", message: "A report from before severities." },
+    { severity: "failing", code: "sync-stopped", message: "The sync stopped on a conflict." },
+  ];
+  keep(store, "atlas", time.now, status("atlas", { verdict: "failing", findings }));
+  const [atlas] = await polled(get);
+  assert.ok(atlas.rig && !("failed" in atlas.rig));
+  assert.equal(atlas.rig.verdict, "failing");
+  assert.deepEqual(
+    atlas.findings.map((f) => [f.source, f.code, f.severity, f.message]),
+    [
+      ["rig", "sync-stopped", "failing", "The sync stopped on a conflict."],
+      ["rig", "timer-off", "attention", "The timer is off."],
+      ["rig", "linger-off", "attention", "A report from before severities."],
+    ],
+  );
+});
+
+await test("an offline machine whose report is also overdue has one finding", async (t) => {
+  const { time, store, get, enroll } = hub(t);
+  for (const id of ["atlas", "haven"]) {
+    enroll(id);
+    keep(store, id, time.now, status(id, { verdict: "ok", findings: null }));
+    store.heartbeat(id, beat(commit));
+  }
+  const seen = time.now;
+  time.now += 3 * 3_600_000;
+  store.heartbeat("haven", beat(commit));
+  const [atlas, haven] = await polled(get);
+  const raised = (host: typeof atlas) => host.findings.map((f) => [f.code, f.severity, f.since]);
+  assert.deepEqual(raised(atlas), [["offline", "attention", seen]]);
+  assert.deepEqual(raised(haven), [["report-overdue", "attention", seen]]);
+});
+
+await test("a rejected report raises report-rejected with the upgrade guide", async (t) => {
+  const { time, store, app, get, enroll } = hub(t);
+  const token = enroll("atlas");
+  const rejected = await app.request("/api/worker/report", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "X-Aqt-Rig-Event": "sync", "X-Aqt-Rig-Source": "scheduled" },
+    body: JSON.stringify(uncollected(7, "0.5.0")),
+  });
+  assert.equal(rejected.status, 400);
+  store.heartbeat("atlas", beat(commit));
+  const [{ findings }] = await polled(get);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]?.source === "hub" && findings[0].code, "report-rejected");
+  assert.equal(findings[0]?.severity, "failing");
+  assert.equal(findings[0]?.since, time.now);
+  assert.equal(findings[0]?.check, "aqt-rig --version");
+  assert.match(findings[0]?.guide ?? "", /v0\.6\.0\.md#upgrading-from-050$/);
+});
+
+await test("the hub raises each of its finding codes with the severity it has", async (t) => {
+  const { time, store, app, get, enroll } = hub(t);
+  const tokens = Object.fromEntries(["away", "failed", "low", "overdue", "rejected"].map((id) => [id, enroll(id)]));
+  store.heartbeat("away", beat(commit));
+  keep(store, "overdue", time.now, status("overdue", { verdict: "ok", findings: null }));
+  time.now += 3 * 3_600_000;
+  store.report(uncollected(8, "0.9.0", "failed"), "sync", "scheduled");
+  await app.request("/api/worker/report", {
+    method: "POST",
+    headers: { authorization: `Bearer ${tokens.rejected}`, "X-Aqt-Rig-Event": "sync", "X-Aqt-Rig-Source": "scheduled" },
+    body: JSON.stringify(uncollected(7, "0.5.0", "rejected")),
+  });
+  for (const id of ["failed", "overdue", "rejected"]) {
+    store.heartbeat(id, beat(commit));
+  }
+  store.heartbeat("low", beat(commit, [], { reserve: 100, inventoryError: "Could not read agent files." }));
+  const raised = (await polled(get)).flatMap((host) =>
+    host.findings.flatMap((f) => (f.source === "hub" ? [[f.code, f.severity]] : [])),
+  );
+  const failing = new Set(["report-rejected", "status-failed"]);
+  assert.equal(raised.length, hubCode.literals.length);
+  assert.deepEqual(
+    Object.fromEntries(raised),
+    Object.fromEntries(hubCode.literals.map((code) => [code, failing.has(code) ? "failing" : "attention"])),
+  );
 });
 
 const inventory = [{ agent: "Claude",instructions: commit, skills: [{ name: "review", hash: other }] }];
@@ -538,7 +646,8 @@ await test("an inventory the hub refuses keeps the heartbeat and settles its dig
   const send = async (extra: Partial<Heartbeat>) => {
     time.now += minute;
     const reply = await post("/api/worker/heartbeat", beat(commit, [], extra), worker);
-    const { seen, observed, info } = store.hosts()[0];
+    const { observed, info } = store.hosts()[0];
+    const seen = store.db.prepare("SELECT seen FROM machines WHERE id='atlas'").get()?.seen;
     assert.deepEqual([reply.status, seen], [200, time.now]);
     return { digest: (await reply.json()).inventoryDigest, observed, inventory: info?.inventory, error: info?.inventoryError };
   };
@@ -612,7 +721,7 @@ await test("a worker gets jobs only for the projects the operator approved for i
   assert.equal(queued(), false, "the reply does not confirm a guessed project");
   assert.equal(store.claim("guesser", crypto.randomUUID()), null);
   assert.deepEqual(store.runners().find((r) => r.worker === "guesser")?.offers, []);
-  assert.deepEqual(store.hosts().find((h) => h.id === "guesser")?.awaiting, guess.offers);
+  assert.deepEqual(store.snapshot().hosts.find((h) => h.id === "guesser")?.awaiting, guess.offers);
   assert.equal(store.claim("trusted", crypto.randomUUID())?.id, job.id);
 
   const approve = (approved: boolean) => post("/api/approve", { id: "guesser", project: "demo", approved });
@@ -620,7 +729,7 @@ await test("a worker gets jobs only for the projects the operator approved for i
   const next = store.submit(input());
   assert.equal(queued(), true);
   assert.equal(store.claim("guesser", crypto.randomUUID())?.id, next.id);
-  assert.deepEqual(store.hosts().find((h) => h.id === "guesser")?.approved, ["demo"]);
+  assert.deepEqual(store.snapshot().hosts.find((h) => h.id === "guesser")?.approved, ["demo"]);
   assert.equal((await approve(false)).status, 204);
   store.submit(input());
   assert.equal(queued(), false);
@@ -744,7 +853,7 @@ await test("a hub from before approvals leaves every offer waiting and keeps sto
   assert.equal(store.claim("atlas", "second"), null, "a repeated claim does not deliver an unapproved patch");
   assert.equal(store.getJob(unread.id).state, "lost");
   assert.equal(store.getJob(running.id).state, "running");
-  const atlas = () => store.hosts().find((h) => h.id === "atlas");
+  const atlas = () => store.snapshot().hosts.find((h) => h.id === "atlas");
   assert.equal(atlas()?.approved, undefined);
   assert.deepEqual(atlas()?.awaiting?.map((o) => o.project), ["demo", "site"]);
   store.approve("atlas", "site", true);

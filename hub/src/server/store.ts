@@ -3,26 +3,77 @@ import type { SQLOutputValue } from "node:sqlite";
 import { Option, Schema } from "effect";
 import {
   badge as badgeChoice,
+  inventory,
   minute,
+  report as reportBody,
+  reportEvent,
   reportRejection,
+  skillAgents,
+  type AgentHosts,
   type BadgeChoice,
   type Heartbeat,
   type Host,
+  type HostDetail,
   type JobQuery,
   type Report,
   type ReportEvent,
+  type ReportLog,
   type ReportRejection,
+  type Rig,
 } from "../contract/index.ts";
+import { agentLabels, issues } from "../domain/fleet.ts";
 import { Conflict, Invalid, NotFound } from "./errors.ts";
 import { jobHistory } from "./job-history.ts";
 import { openDatabase, type Clock } from "./persistence.ts";
-import { describe } from "./reports.ts";
+import { describe, reportSchema } from "./reports.ts";
 import { jobQueue } from "./scheduling.ts";
 
 const nullable = (value: SQLOutputValue) => (value === null ? null : Number(value));
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const storedBadge = Schema.decodeUnknownOption(Schema.fromJsonString(badgeChoice));
 const storedRejection = Schema.decodeUnknownOption(Schema.fromJsonString(reportRejection));
+const storedEvent = Schema.decodeUnknownOption(Schema.fromJsonString(reportEvent));
+const storedReport = Schema.decodeUnknownOption(Schema.fromJsonString(reportBody));
+const storedInventory = Schema.decodeUnknownOption(Schema.fromJsonString(inventory));
+const storedSkills = Schema.decodeUnknownOption(Schema.fromJsonString(skillAgents));
+const storedNames = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
+const storedFindings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ severity: Schema.Literals(["failing", "attention"]), code: Schema.String, message: Schema.String })),
+  ),
+);
+const names = (value: SQLOutputValue) => Option.getOrElse(storedNames(value), () => []);
+const text = (value: SQLOutputValue, fallback: string) => (value === null ? fallback : String(value));
+const verdicts = ["ok", "attention", "failing"] as const;
+const workers = "m.id IN (SELECT id FROM clients WHERE kind='worker') ORDER BY m.id COLLATE NOCASE";
+const newestReport = "LEFT JOIN reports r ON r.seq=(SELECT max(seq) FROM reports WHERE id=m.id)";
+
+// A stored body can predate the current schema, so a missing state reads as unknown and one old body never fails
+// the decode of the whole poll.
+function summary(row: Record<string, SQLOutputValue>): Rig | null {
+  if (row.lastReport === null) {
+    return null;
+  }
+  const version = text(row.version, "");
+  if (!row.full) {
+    return { version, failed: text(row.failed, "") };
+  }
+  return {
+    version,
+    profile: text(row.profile, ""),
+    os: text(row.os, "unknown"),
+    head: text(row.head, ""),
+    sync: text(row.sync, "unknown"),
+    syncAt: row.syncAt === null ? null : String(row.syncAt),
+    apply: text(row.apply, "unknown"),
+    timer: text(row.timer, "unknown"),
+    upgrade: text(row.upgrade, "unknown"),
+    verdict: verdicts.find((verdict) => verdict === row.verdict) ?? "attention",
+  };
+}
+
+/** A worker's heartbeat with its inventory and its newest accepted report, for checks that need the whole report. */
+export type StoredHost = { id: string; observed: number | null; info: Heartbeat | null; report: Report | null };
 
 export function openStore(file: string, clock: Clock = Date.now) {
   const { db, sql } = openDatabase(file);
@@ -205,14 +256,50 @@ export function openStore(file: string, clock: Clock = Date.now) {
     return byId;
   }
 
-  function hosts(): Array<Host> {
-    const readings = minuteReadings(clock());
+  function hosts(): Array<StoredHost> {
+    return sql(
+      `SELECT m.id, info, i.inventory, i.error, observed, r.body AS report
+      FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,
+    )
+      .all()
+      .map((row) => {
+        const info: Heartbeat | null = row.info ? JSON.parse(String(row.info)) : null;
+        const held = Option.getOrUndefined(storedInventory(row.inventory));
+        return {
+          id: String(row.id),
+          observed: nullable(row.observed),
+          info: info && {
+            ...info,
+            ...(held && { inventory: held }),
+            ...(row.error !== null && { inventoryError: String(row.error) }),
+          },
+          report: Option.getOrNull(storedReport(row.report)),
+        };
+      });
+  }
+
+  // One statement per poll. SQLite reads the summary, the findings and the agent names out of the newest report
+  // and the inventory, so no report or inventory body reaches JavaScript.
+  function fleet(at: number): Array<Host> {
+    const readings = minuteReadings(at);
     const approvals = queue.approvals();
     return sql(
-      `SELECT m.id, reserved, seen, info, i.inventory, i.error, observed, interval, badge, rejection,
-      (SELECT body FROM reports WHERE id=m.id ORDER BY seq DESC LIMIT 1) AS report
-      FROM machines m LEFT JOIN inventories i USING (id)
-      WHERE m.id IN (SELECT id FROM clients WHERE kind='worker') ORDER BY m.id COLLATE NOCASE`,
+      `SELECT m.id, reserved, seen, info, i.error AS inventoryError, observed, interval, badge, rejection,
+      r.event AS lastReport, r.body -> '$.health' IS NOT NULL AS full, r.body ->> '$.error' AS failed,
+      r.body ->> '$.machine.aqt_rig_version' AS version, r.body ->> '$.machine.profile' AS profile,
+      r.body ->> '$.machine.os' AS os, r.body ->> '$.apply.head' AS head, r.body ->> '$.sync.state' AS sync,
+      r.body ->> '$.sync.last_attempt_at' AS syncAt, r.body ->> '$.apply.state' AS apply,
+      r.body ->> '$.timer.state' AS timer, r.body ->> '$.upgrade.state' AS upgrade,
+      r.body ->> '$.health.verdict' AS verdict,
+      (SELECT json_group_array(json_object(
+          'severity', CASE value ->> 'severity' WHEN 'failing' THEN 'failing' ELSE 'attention' END,
+          'code', coalesce(value ->> 'code', ''), 'message', coalesce(value ->> 'message', '')))
+        FROM json_each(r.body, '$.health.findings') WHERE type='object') AS reported,
+      (SELECT json_group_array(value ->> 'agent') FROM json_each(i.inventory)
+        WHERE type='object' AND value ->> 'agent' IS NOT NULL) AS found,
+      (SELECT json_group_array(value ->> 'name') FROM json_each(r.body, '$.skills.agents')
+        WHERE type='object' AND value ->> 'name' IS NOT NULL) AS folders
+      FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,
     )
       .all()
       .map((row) => {
@@ -220,40 +307,83 @@ export function openStore(file: string, clock: Clock = Date.now) {
         const badge = Option.getOrUndefined(storedBadge(row.badge));
         const rejection = Option.getOrUndefined(storedRejection(row.rejection));
         const approved = approvals.get(id) ?? new Set<string>();
-        const info: Heartbeat | null = row.info ? JSON.parse(String(row.info)) : null;
-        const awaiting = info?.offers.filter((o) => !approved.has(o.project)) ?? [];
-        return {
+        const stored: Host["info"] = row.info ? JSON.parse(String(row.info)) : null;
+        const awaiting = stored?.offers.filter((o) => !approved.has(o.project)) ?? [];
+        const facts = {
           id,
+          seen: nullable(row.seen),
           interval: Number(row.interval),
+          info: stored && {
+            ...stored,
+            offers: stored.offers.filter((o) => approved.has(o.project)),
+            ...(row.inventoryError !== null && { inventoryError: String(row.inventoryError) }),
+          },
+          rig: summary(row),
+          lastReport: Option.getOrNull(storedEvent(row.lastReport)),
+          ...(rejection && { reportRejection: rejection }),
+        };
+        const reported = Option.getOrElse(storedFindings(row.reported), () => []);
+        return {
+          ...facts,
           reserved: !!row.reserved,
-          seen: row.seen === null ? null : Number(row.seen),
-          observed: row.observed === null ? null : Number(row.observed),
-          info: info
-            ? {
-                ...info,
-                offers: info.offers.filter((o) => approved.has(o.project)),
-                ...(row.inventory !== null && { inventory: JSON.parse(String(row.inventory)) }),
-                ...(row.error !== null && { inventoryError: String(row.error) }),
-              }
-            : null,
-          report: row.report ? JSON.parse(String(row.report)) : null,
-          history: sql("SELECT event FROM reports WHERE id=? ORDER BY seq DESC")
-            .all(id)
-            .map((r) => JSON.parse(String(r.event))),
+          observed: nullable(row.observed),
+          agents: agentLabels(names(row.found), names(row.folders)),
+          findings: issues({ ...facts, reported }, at, reportSchema),
           readings: readings.get(id) ?? [],
           ...(badge && { badge }),
-          ...(rejection && { reportRejection: rejection }),
           ...(approved.size > 0 && { approved: [...approved] }),
           ...(awaiting.length > 0 && { awaiting }),
         };
       });
   }
 
+  function host(id: string): HostDetail {
+    if (!sql("SELECT 1 FROM clients WHERE kind='worker' AND id=?").get(id)) {
+      throw new NotFound({ message: "Unknown worker" });
+    }
+    const newest = sql("SELECT body FROM reports WHERE id=? ORDER BY seq DESC LIMIT 1").get(id);
+    return {
+      id,
+      report: Option.getOrNull(storedReport(newest?.body)),
+      history: sql("SELECT event FROM reports WHERE id=? ORDER BY seq DESC LIMIT 96")
+        .all(id)
+        .flatMap((row) => Option.toArray(storedEvent(row.event))),
+    };
+  }
+
+  // Report rows outlive a revoke, so the log names only the workers still enrolled.
+  function reports(): ReportLog {
+    return {
+      reports: sql(
+        `SELECT id, event FROM reports WHERE id IN (SELECT id FROM clients WHERE kind='worker')
+        ORDER BY seq DESC LIMIT 100`,
+      )
+        .all()
+        .flatMap((row) => Option.toArray(storedEvent(row.event)).map((event) => ({ ...event, id: String(row.id) }))),
+    };
+  }
+
+  function agents(): AgentHosts {
+    return {
+      hosts: sql(
+        `SELECT m.id, i.inventory, r.body -> '$.skills.agents' AS skills
+        FROM machines m LEFT JOIN inventories i USING (id) ${newestReport} WHERE ${workers}`,
+      )
+        .all()
+        .map((row) => ({
+          id: String(row.id),
+          inventory: Option.getOrNull(storedInventory(row.inventory)),
+          skills: Option.getOrNull(storedSkills(row.skills)),
+        })),
+    };
+  }
+
   function snapshot() {
     queue.expire();
+    const at = clock();
     return {
-      at: clock(),
-      hosts: hosts(),
+      at,
+      hosts: fleet(at),
       jobs: history.recent(),
       jobStats: history.stats(),
       submitters: sql("SELECT id FROM clients WHERE kind='submitter' ORDER BY id")
@@ -281,6 +411,9 @@ export function openStore(file: string, clock: Clock = Date.now) {
     rejectReport,
     heartbeat,
     hosts,
+    host,
+    reports,
+    agents,
     submit: queue.submit,
     runners: queue.runners,
     claim: queue.claim,

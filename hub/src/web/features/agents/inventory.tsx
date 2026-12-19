@@ -72,17 +72,15 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
   const [selected, select] = useState("");
   const names = [...new Set(rows.flatMap((r) => r.machine.agents))];
   const row = rows.find((r) => r.machine.name === selected);
-  const elapsed = (m: Inspection["machine"]) => {
-    const timestamp = m.host.info?.inventory?.length
-      ? (m.host.observed ?? -Infinity)
-      : (m.host.history[0]?.at ?? -Infinity);
+  const elapsed = ({ machine: m, scanned }: Pick<Inspection, "machine" | "scanned">) => {
+    const timestamp = scanned ? (m.host.observed ?? -Infinity) : (m.host.lastReport?.at ?? -Infinity);
     return (now - timestamp) / 1000;
   };
   return (
     <>
       <div className="section-title tw:mt-6.5 tw:mb-4">
         <h2>Agent inventory</h2>
-        <small>{age(Math.min(...devices.map(elapsed)))}</small>
+        <small>{age(Math.min(...rows.map(elapsed)))}</small>
       </div>
       {!devices.length ? (
         <p className="empty">Connect a machine to see the instructions and skills it reports.</p>
@@ -101,7 +99,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ machine: m, profiles, tone, label }) => (
+              {rows.map(({ machine: m, profiles, tone, label, scanned }) => (
                 <tr key={m.name} className="row" onClick={() => select(m.name)}>
                   <td>
                     <button type="button" className="inline" aria-haspopup="dialog">
@@ -124,7 +122,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
                     );
                   })}
                   <td className="numeric" data-label="Observed">
-                    {age(elapsed(m))}
+                    {age(elapsed({ machine: m, scanned }))}
                   </td>
                   <td>
                     <ChevronRight size={15} />

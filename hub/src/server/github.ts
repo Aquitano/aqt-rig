@@ -7,7 +7,6 @@ import {
   type Catalog,
   type Change,
   type Edit,
-  type Host,
   type RepoFile,
 } from "../contract/index.ts";
 import {
@@ -20,7 +19,7 @@ import {
 } from "./errors.ts";
 import { provider, type ProviderError } from "./provider.ts";
 import type { Settings } from "./sources.ts";
-import type { Store } from "./store.ts";
+import type { StoredHost, Store } from "./store.ts";
 
 const reference = Schema.Struct({ sha: commit });
 const tip = Schema.Struct({ sha: commit, commit: Schema.Struct({ tree: reference }) });
@@ -228,7 +227,7 @@ export const github = Effect.fnUntraced(function* (
     return Cache.get(descendants, `${merge}...${head}`).pipe(Effect.orElseSucceed(() => undefined));
   };
 
-  const placement = Effect.fn("GitHub.placement")(function* (merge: string, host: Host) {
+  const placement = Effect.fn("GitHub.placement")(function* (merge: string, host: StoredHost) {
     const report = host.report && "health" in host.report ? host.report : null;
     const applied = yield* contains(merge, report?.apply.state === "ok" ? report.apply.head : null);
     if (applied) {
@@ -241,7 +240,7 @@ export const github = Effect.fnUntraced(function* (
     return present === undefined && applied === undefined ? "unknown" : "behind";
   });
 
-  const rollout = Effect.fn("GitHub.rollout")(function* (change: Change, hosts: () => Array<Host>) {
+  const rollout = Effect.fn("GitHub.rollout")(function* (change: Change, hosts: () => Array<StoredHost>) {
     const { merge } = change;
     const places = merge
       ? yield* Effect.forEach(
@@ -256,7 +255,7 @@ export const github = Effect.fnUntraced(function* (
 
   const catalog = Effect.fn("GitHub.catalog")(function* () {
     const rows = yield* Effect.sync(() => latest.all(repo));
-    let fleet: Array<Host> | undefined;
+    let fleet: Array<StoredHost> | undefined;
     const hosts = () => (fleet ??= store.hosts());
     const [current, changes] = yield* Effect.all(
       [

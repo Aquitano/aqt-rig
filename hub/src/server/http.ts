@@ -5,6 +5,7 @@ import { Hono, type Context } from "hono";
 import { accepts } from "hono/accepts";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
+import { etag } from "hono/etag";
 import { HTTPException } from "hono/http-exception";
 import {
   approval,
@@ -25,9 +26,12 @@ import {
   submission,
   timelineQuery,
   uuid,
+  type AgentHosts,
   type Assignment,
   type ClientRef,
+  type HostDetail,
   type HubData,
+  type ReportLog,
   type Sources,
 } from "../contract/index.ts";
 import { Forbidden, Invalid, isRouteFailure, status, TooLarge, Unauthorized } from "./errors.ts";
@@ -264,6 +268,11 @@ export function createApp({
     );
   }
   app.get("/api/fleet", (c) => c.json({ ...store.snapshot(), config: !!config, reportSchema } satisfies HubData));
+  app.get("/api/hosts/:id", (c) => c.json(store.host(c.req.param("id")) satisfies HostDetail));
+  app.get("/api/reports", (c) => c.json(store.reports() satisfies ReportLog));
+  // The dashboard sends the tag it holds itself, since every reply carries Cache-Control: no-store.
+  app.use("/api/agents", etag());
+  app.get("/api/agents", (c) => c.json(store.agents() satisfies AgentHosts));
   app.get("/api/sources", (c) =>
     c.json({
       ...(feeds ?? { router: null, turnstash: null, traces: null }),

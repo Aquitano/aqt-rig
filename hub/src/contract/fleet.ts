@@ -1,8 +1,8 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import type { Status } from "./status.ts";
 import { count, list, machineId, name, record } from "./core.ts";
 import { job } from "./jobs.ts";
-import { heartbeat, offer } from "./worker.ts";
+import { heartbeat, inventory, offer } from "./worker.ts";
 
 export type { Status };
 export type Report =
@@ -16,11 +16,18 @@ export type Report =
 export const events = Schema.Literals(["init", "sync", "apply", "upgrade"]);
 export const reportSource = Schema.Literals(["scheduled", "manual"]);
 const verdict = Schema.Literals(["ok", "attention", "failing"]);
+const severity = Schema.Literals(["failing", "attention"]);
 
 const machine = { id: Schema.String, aqt_rig_version: Schema.String };
 const failed = Schema.Struct({ schema_version: Schema.Number, machine: Schema.Struct(machine), error: Schema.String });
 const rows = <const Fields extends Schema.Struct.Fields>(fields: Fields) =>
   Schema.NullOr(Schema.Array(Schema.Struct(fields)));
+export const skillAgents = rows({
+  name: Schema.String,
+  linked: Schema.Number,
+  blocked: Schema.Boolean,
+  not_linked: rows({ skill: Schema.String, why: Schema.String, command: Schema.optional(Schema.String) }),
+});
 const displayed = Schema.Struct({
   schema_version: Schema.Number,
   machine: Schema.Struct({
@@ -39,14 +46,7 @@ const displayed = Schema.Struct({
   waiting: Schema.Struct({ files: rows({ path: Schema.String, why: Schema.String }) }),
   apply: Schema.Struct({ state: Schema.String, head: Schema.String }),
   files: Schema.Struct({ differ: rows({ path: Schema.String, difference: Schema.String }) }),
-  skills: Schema.Struct({
-    agents: rows({
-      name: Schema.String,
-      linked: Schema.Number,
-      blocked: Schema.Boolean,
-      not_linked: rows({ skill: Schema.String, why: Schema.String, command: Schema.optional(Schema.String) }),
-    }),
-  }),
+  skills: Schema.Struct({ agents: skillAgents }),
   upgrade: Schema.Struct({
     state: Schema.String,
     managers: rows({ manager: Schema.String, outcome: Schema.String, message: Schema.optional(Schema.String) }),
@@ -55,7 +55,7 @@ const displayed = Schema.Struct({
   extensions: Schema.Struct({ failed: rows({ name: Schema.String, error: Schema.String }) }),
   health: Schema.Struct({
     verdict,
-    findings: rows({ code: Schema.String, message: Schema.String }),
+    findings: rows({ severity, code: Schema.String, message: Schema.String }),
   }),
 });
 const readable = Schema.is(Schema.Union([displayed, failed]));
@@ -66,14 +66,15 @@ export const report = Schema.declare<Report>((value): value is Report => readabl
   expected: "a rig report",
 });
 
-const reportEvent = record({
+const reportEventFields = {
   at: Schema.Finite,
   event: events,
   source: reportSource,
   verdict,
   summary: Schema.String,
   head: Schema.String,
-});
+};
+export const reportEvent = record(reportEventFields);
 export type ReportEvent = typeof reportEvent.Type;
 
 export const schemaVersion = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }));
@@ -99,14 +100,59 @@ export const reservation = record({ id: machineId, reserved: Schema.Boolean });
 export const approval = record({ id: machineId, project: name, approved: Schema.Boolean });
 export const badgeChange = record({ id: machineId, badge: Schema.NullOr(badge) });
 
+export const hubCode = Schema.Literals([
+  "report-rejected",
+  "status-failed",
+  "offline",
+  "report-overdue",
+  "inventory-failed",
+  "disk-below-reserve",
+]);
+export type HubCode = typeof hubCode.Type;
+const findingFields = {
+  severity,
+  message: Schema.String,
+  // When the condition started, if the hub knows it. A message never says how long ago, so a stale reply stays right.
+  since: Schema.optional(Schema.Finite),
+  check: Schema.optional(Schema.String),
+  guide: Schema.optional(Schema.String),
+};
+/** Something on a machine that needs the operator, raised by the hub or carried over from the last rig report. */
+export const finding = Schema.Union([
+  record({ ...findingFields, source: Schema.Literal("hub"), code: hubCode }),
+  record({ ...findingFields, source: Schema.Literal("rig"), code: Schema.String }),
+]);
+export type Finding = typeof finding.Type;
+
+/** The fields of the newest accepted report that the poll carries, or the error a failed collection sent. */
+const rig = Schema.Union([
+  record({ version: Schema.String, failed: Schema.String }),
+  record({
+    version: Schema.String,
+    profile: Schema.String,
+    os: Schema.String,
+    head: Schema.String,
+    sync: Schema.String,
+    syncAt: Schema.NullOr(Schema.String),
+    apply: Schema.String,
+    timer: Schema.String,
+    upgrade: Schema.String,
+    verdict,
+  }),
+]);
+export type Rig = typeof rig.Type;
+
 const host = record({
   id: machineId,
   reserved: Schema.Boolean,
   seen: Schema.NullOr(Schema.Finite),
-  info: Schema.NullOr(heartbeat),
+  // The inventory is fetched from /api/agents. Its error stays here, since it raises a finding.
+  info: Schema.NullOr(heartbeat.mapFields(Struct.omit(["inventory"]))),
   observed: Schema.NullOr(Schema.Finite),
-  history: list(reportEvent),
-  report: Schema.NullOr(report),
+  rig: Schema.NullOr(rig),
+  lastReport: Schema.NullOr(reportEvent),
+  agents: list(Schema.String),
+  findings: list(finding),
   reportRejection: Schema.optional(reportRejection),
   interval: Schema.Finite,
   readings: list(
@@ -142,3 +188,15 @@ export const hubData = record({
   ),
 });
 export type HubData = typeof hubData.Type;
+
+/** A machine's newest accepted report and its history, newest first. Fetched when the machine is opened. */
+export const hostDetail = record({ id: machineId, report: Schema.NullOr(report), history: list(reportEvent) });
+export type HostDetail = typeof hostDetail.Type;
+/** The newest report events across the enrolled workers. */
+export const reportLog = record({ reports: list(record({ ...reportEventFields, id: machineId })) });
+export type ReportLog = typeof reportLog.Type;
+/** What each worker's agents hold and what the newest report says about their skill folders. */
+export const agentHosts = record({
+  hosts: list(record({ id: machineId, inventory: Schema.NullOr(inventory), skills: skillAgents })),
+});
+export type AgentHosts = typeof agentHosts.Type;

@@ -1,8 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { requests, useHub } from "../../hub";
+import type { AgentHosts } from "../../../contract";
+import { requests, useHub, type Tagged } from "../../hub";
 
 const catalogKey = ["config", "catalog"] as const;
+const agentsKey = ["agents"] as const;
 const minute = 60_000;
+
+/** Each machine's inventory and skill folders by machine. A worker scans once a minute, so this asks as often. */
+export function useAgentHosts() {
+  const client = useQueryClient();
+  const { data } = useQuery({
+    queryKey: agentsKey,
+    // The held reply goes with the request, so an unchanged one comes back as a 304 without a body.
+    queryFn: ({ signal }) => requests.agents(client.getQueryData<Tagged<AgentHosts>>(agentsKey), signal),
+    staleTime: minute,
+    refetchInterval: minute,
+  });
+  return new Map(data?.data.hosts.map((host) => [host.id, host]));
+}
 
 export function useCatalog() {
   const { real } = useHub();
