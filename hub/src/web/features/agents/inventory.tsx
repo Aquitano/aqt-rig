@@ -4,6 +4,9 @@ import { age } from "../../../domain/fleet";
 import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
 import { Badge, Detail, Modal } from "../../ui";
+import { alignments } from "../words";
+
+const alignment = (aligned: boolean | null) => (aligned === null ? "unknown" : aligned ? "aligned" : "differs");
 
 type Profile = Inspection["profiles"][number];
 
@@ -25,8 +28,8 @@ function Report({ row, close }: { row: Inspection; close: () => void }) {
       {profiles.map((p) => (
         <div key={p.agent}>
           <h3>{p.agent}</h3>
-          <Detail name="Instructions">{p.files === null ? "Unknown" : p.files ? "Aligned" : "Differs"}</Detail>
-          <Detail name="Skills">{p.skills === null ? "Unknown" : p.skills ? "Aligned" : "Differ"}</Detail>
+          <Detail name="Instructions">{alignments[alignment(p.files)].label}</Detail>
+          <Detail name="Skills">{alignments[alignment(p.skills)].label}</Detail>
           <p>{p.observations.join(" ")}</p>
         </div>
       ))}

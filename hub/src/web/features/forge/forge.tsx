@@ -80,7 +80,7 @@ export function Forge() {
                 when it connects.
               </p>
               <button type="button" className="action" onClick={() => open("Connect")}>
-                Connect worker
+                Connect machine
               </button>
             </>
           )}

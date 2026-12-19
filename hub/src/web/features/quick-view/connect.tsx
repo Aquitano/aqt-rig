@@ -2,11 +2,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ChevronDown, CircleCheck, CircleDashed, Copy, Download } from "lucide-react";
 import type { BadgeChoice, ClientRef, Finding, Registration } from "../../../contract";
-import { reportState, reportTone, type ReportState } from "../../../domain/fleet";
+import { reportState, type ReportState } from "../../../domain/fleet";
 import { autoBadge, rigId } from "../../../domain/identity";
 import { message, requests, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
+import { reportStates, type Tone } from "../words";
 import { BadgeChooser, download, Glyph, Modal, Tabs } from "../../ui";
 
 const roles = ["Worker", "Submitter"] as const;
@@ -22,7 +23,7 @@ function Step({
 }: {
   title: string;
   optional?: boolean;
-  tone: "green" | "amber" | "muted";
+  tone: Tone;
   state: string;
   children?: ReactNode;
 }) {
@@ -234,7 +235,7 @@ function Issued({
           <Step
             optional={!managed}
             title={managed ? "Enroll this machine" : "Rig reports"}
-            tone={report.kind === "accepted" ? "green" : reportTone[report.kind] || "muted"}
+            tone={report.kind === "accepted" ? "green" : reportStates[report.kind].tone}
             state={reportLine(report, now)}
           >
             <ReportWarning report={report} id={id} findings={host?.findings ?? []} />
@@ -422,7 +423,7 @@ export function ConnectModal({ close }: { close: () => void }) {
     return () => removeEventListener("beforeunload", warn);
   }, [held]);
   return (
-    <Modal title="Connect a client" close={requestClose}>
+    <Modal title="Connect a machine or CLI" close={requestClose}>
       {issue.isSuccess ? (
         <Issued
           client={{ ...issue.data, kind: issue.variables.kind }}

@@ -1,3 +1,5 @@
+import type { Change, Finding, Job, ReportEvent, Status, Timeline } from "../../contract";
+import type { ReportState } from "../../domain/fleet";
 import type { Block, Pause, Worker, WorkerState } from "../../domain/work";
 
 /** A CSS class that colours a word by what it means. The empty tone is plain text. */
@@ -5,6 +7,18 @@ export type Tone = "green" | "blue" | "amber" | "red" | "muted" | "";
 export type Word = { label: string; tone: Tone };
 
 const word = (label: string, tone: Tone = ""): Word => ({ label, tone });
+
+export const jobStates = {
+  queued: word("Queued", "muted"),
+  running: word("Running", "blue"),
+  publishing: word("Publishing", "blue"),
+  cancelling: word("Cancelling", "amber"),
+  cancelled: word("Cancelled", "muted"),
+  succeeded: word("Succeeded", "green"),
+  failed: word("Failed", "red"),
+  "timed-out": word("Timed out", "red"),
+  lost: word("Lost", "red"),
+} satisfies Record<Job["state"], Word>;
 
 export const workerStates = {
   Busy: word("Busy", "blue"),
@@ -29,4 +43,103 @@ export const blocks = {
 export function workerWord({ state, pause }: Pick<Worker, "state" | "pause">): Word {
   const { label, tone } = workerStates[state];
   return state === "Paused" && pause ? word(blocks[pause], tone) : word(label, tone);
+}
+
+export const severities = {
+  failing: word("Failing", "red"),
+  attention: word("Attention", "amber"),
+} satisfies Record<Finding["severity"], Word>;
+
+export const verdicts = {
+  ok: word("OK", "green"),
+  ...severities,
+} satisfies Record<Status["health"]["verdict"], Word>;
+
+export const reportStates = {
+  none: word("No report yet", "muted"),
+  accepted: word("Accepted"),
+  stale: word("Overdue", "amber"),
+  failed: word("Collection failed", "red"),
+  rejected: word("Rejected", "red"),
+} satisfies Record<ReportState["kind"], Word>;
+
+export const syncStates = {
+  ok: word("OK"),
+  offline: word("No network", "amber"),
+  conflict: word("Conflict", "red"),
+  blocked: word("Blocked", "amber"),
+  "push-failed": word("Push failed", "amber"),
+  error: word("Error", "red"),
+  never: word("Never run", "muted"),
+} satisfies Record<Status["sync"]["state"], Word>;
+
+export const applyStates = {
+  ok: word("Applied"),
+  failed: word("Failed", "red"),
+  "held-back": word("Held back", "amber"),
+  error: word("Error", "red"),
+  never: word("Never run", "muted"),
+} satisfies Record<Status["apply"]["state"], Word>;
+
+export const timerStates = {
+  on: word("On"),
+  outdated: word("Outdated", "amber"),
+  off: word("Off", "amber"),
+  unknown: word("Unknown", "muted"),
+} satisfies Record<Status["timer"]["state"], Word>;
+
+export const upgradeStates = {
+  ok: word("OK"),
+  failed: word("Failed", "red"),
+  never: word("Never run", "muted"),
+} satisfies Record<Status["upgrade"]["state"], Word>;
+
+export const pinVerdicts = {
+  unpinned: word("Unpinned", "muted"),
+  matches: word("Matches"),
+  mismatch: word("Mismatch", "amber"),
+  satisfied: word("Satisfied"),
+  "too-old": word("Too old", "amber"),
+  dev: word("Development build", "muted"),
+} satisfies Record<Status["machine"]["aqt_rig_pin_verdict"], Word>;
+
+export const reportEvents = {
+  init: word("Init"),
+  sync: word("Sync"),
+  apply: word("Apply"),
+  upgrade: word("Upgrade"),
+} satisfies Record<ReportEvent["event"], Word>;
+
+export const reportSources = {
+  scheduled: word("Scheduled", "muted"),
+  manual: word("Manual"),
+} satisfies Record<ReportEvent["source"], Word>;
+
+export const changeStates = {
+  open: word("Open", "blue"),
+  merged: word("Merged", "green"),
+  closed: word("Closed", "muted"),
+} satisfies Record<Change["state"], Word>;
+
+export const toolStates = {
+  ok: word("OK", "green"),
+  error: word("Error", "amber"),
+  unknown: word("Unknown", "muted"),
+} satisfies Record<NonNullable<Timeline["items"][number]["toolStatus"]>, Word>;
+
+/** Whether an agent's files match the config repository. */
+export const alignments = {
+  aligned: word("Aligned", "green"),
+  differs: word("Differs", "amber"),
+  unknown: word("No data", "muted"),
+  absent: word("Not configured", "muted"),
+} as const satisfies Record<string, Word>;
+
+/**
+ * A value from a set the page reads as a plain string, such as a Rig state from a stored report. A value this page
+ * does not know yet is named after itself.
+ */
+export function named(words: Partial<Record<string, Word>>, value: string): Word {
+  const known = Object.hasOwn(words, value) ? words[value] : undefined;
+  return known ?? word(value.charAt(0).toUpperCase() + value.slice(1).replaceAll("-", " "));
 }

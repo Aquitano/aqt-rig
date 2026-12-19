@@ -4,7 +4,10 @@ import type { Timeline as Page, Traffic } from "../../../contract";
 import { message, requests } from "../../hub";
 import { Detail } from "../../ui";
 import { Pulse, Wrench } from "../../ui/icons";
-import type { Session } from "./format";
+import { absent } from "../../../domain/fleet";
+import { clock } from "../time";
+import { toolStates } from "../words";
+import { ms, type Session } from "./format";
 
 type Step = { cursor: string; expectedVersion: string };
 
@@ -27,8 +30,8 @@ export function MatchedCalls({ calls }: { calls?: Traffic["sessions"][number] })
       <Detail name="Matched calls">
         {calls.count} · {calls.failed} failed
       </Detail>
-      <Detail name="P95 latency">{calls.p95 === null ? "N/A" : `${calls.p95} ms`}</Detail>
-      <Detail name="First token">{calls.first === null ? "N/A" : `${calls.first} ms median`}</Detail>
+      <Detail name="P95 latency">{ms(calls.p95)}</Detail>
+      <Detail name="First token">{calls.first === null ? absent : `${ms(calls.first)} median`}</Detail>
       <p>These calls share the agent session ID. Retries count separately. Usage totals come from Turnstash.</p>
     </>
   );
@@ -38,7 +41,7 @@ function Event({ item }: { item: Page["items"][number] }) {
   const tool = item.kind === "tool";
   return (
     <li className="tw:grid tw:grid-cols-[auto_16px_minmax(0,1fr)_auto] tw:items-center tw:gap-2.5 tw:border-b tw:border-line tw:py-2.5 tw:text-[14px] tw:max-[470px]:gap-1.5 tw:max-[470px]:text-[13px]">
-      <time>{item.timestamp ? new Date(item.timestamp).toLocaleTimeString("en-GB") : "Unknown"}</time>
+      <time>{item.timestamp ? clock(Date.parse(item.timestamp)) : absent}</time>
       {tool ? (
         <Wrench size={14} className={item.toolStatus === "error" ? "amber" : "muted"} />
       ) : (
@@ -51,12 +54,12 @@ function Event({ item }: { item: Page["items"][number] }) {
         )}
       </span>
       {tool ? (
-        <span className={item.toolStatus === "error" ? "amber" : item.toolStatus === "ok" ? "green" : "muted"}>
-          {item.toolStatus ?? "Unknown"}
+        <span className={toolStates[item.toolStatus ?? "unknown"].tone}>
+          {toolStates[item.toolStatus ?? "unknown"].label}
         </span>
       ) : (
         <span title={`Running estimate · $${item.cumulativeCostUsd.toFixed(4)}`}>
-          {item.costUsd === null ? "N/A" : `$${item.costUsd.toFixed(4)}`}
+          {item.costUsd === null ? absent : `$${item.costUsd.toFixed(4)}`}
         </span>
       )}
     </li>

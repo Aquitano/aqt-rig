@@ -5,6 +5,7 @@ import { jobSections, maxLog, type Job, type JobDetail, type JobPage, type JobQu
 import { age } from "../../../domain/fleet";
 import { message, requests, useHub } from "../../hub";
 import { Detail, Modal, Tabs } from "../../ui";
+import { jobStates } from "../words";
 
 export const sections = jobSections;
 export type Section = JobQuery["section"];
@@ -15,33 +16,6 @@ export const jobKeys = {
   queue: (section: Section, project?: string) => [...queues, section, project ?? null] as const,
   job: (id: string) => ["forge", "job", id] as const,
 };
-
-const tones = {
-  green: "tw:text-green",
-  blue: "tw:text-blue",
-  amber: "tw:text-amber",
-  muted: "tw:text-muted",
-  red: "tw:text-red",
-};
-
-function tone(job: Job) {
-  switch (job.state) {
-    case "succeeded":
-      return tones.green;
-    case "running":
-    case "publishing":
-      return tones.blue;
-    case "cancelling":
-      return tones.amber;
-    case "queued":
-    case "cancelled":
-      return tones.muted;
-    case "failed":
-    case "timed-out":
-    case "lost":
-      return tones.red;
-  }
-}
 
 function inSection(job: Job, section: Section) {
   switch (section) {
@@ -113,7 +87,7 @@ export function Jobs({
                   </code>
                 </td>
                 <td>{j.worker || j.pin || "Automatic"}</td>
-                <td className={tone(j)}>{j.state}</td>
+                <td className={jobStates[j.state].tone}>{jobStates[j.state].label}</td>
                 <td>
                   <Ago at={j.created} /> <ChevronRight size={14} />
                 </td>
@@ -318,7 +292,7 @@ export function JobDialog({ id }: { id: string }) {
             <code>{job.commit}</code> · {job.bytes ? `${job.bytes.toLocaleString()} byte patch` : "clean commit"}
           </Detail>
           <Detail name="State">
-            <span className={tone(job)}>{job.state}</span>
+            <span className={jobStates[job.state].tone}>{jobStates[job.state].label}</span>
             {job.exitCode !== null && ` · Exit ${job.exitCode}`}
           </Detail>
           {job.error && <p role="alert">{job.error}</p>}

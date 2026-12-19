@@ -91,7 +91,7 @@ Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interf
 
 ## Enroll a worker
 
-Choose **Connect machine** on Overview or **Connect client** in Maintenance. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
+Choose **Connect machine** on Overview, Forge or Maintenance. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
 
 ### With Rig
 
@@ -145,12 +145,12 @@ A fresh worker sends telemetry only. The worker reloads its JSON. For a managed 
 | `slots`, `reserveGiB` | Maximum parallel jobs and minimum free space. Defaults are one job and 10 GiB. |
 | `volume` | A folder on the filesystem whose free space `reserveGiB` protects. Defaults to the home folder. The worker keeps its job folders in `.argus-jobs` inside it, so the worker account must be able to write there. The worker checks that it can create a folder there when it starts, when its JSON changes and once a minute. While the folder is missing or the worker cannot write there, the worker logs the error, offers no job and claims none. When it can still measure the volume, its heartbeat withdraws the offers it sent before, also while it runs no job. |
 | `onBattery` | Set to `true` to accept jobs while on battery. The default pauses new work when battery use is detected. |
-| `configRepo` | Optional local config checkout. The collector reports its Git HEAD for rollout tracking. |
+| `configRepo` | Optional local config checkout. The worker reports its Git HEAD for rollout tracking. |
 | `turnstashId` | Optional Turnstash machine UUID from **Tokens**, **Machines**. The worker reports this ID so Machines can show when Turnstash last heard from it. |
-| `agents` | Instruction files and skill directories to compare by Git blob hash. The collector sends names and hashes only. |
+| `agents` | Instruction files and skill directories to compare by Git blob hash. The worker sends names and hashes only. |
 | `projects` | A local Git checkout and named commands per project. `fetch: true` allows a missing commit to be fetched from that checkout's `origin`. Fetching defaults to off. |
 
-Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show N/A. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in Maintenance before issuing a replacement. Revoking takes effect at once, also for a request that is still arriving. It cancels the queued jobs pinned to that worker.
+Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show a dash. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in Maintenance before issuing a replacement. Revoking takes effect at once, also for a request that is still arriving. It cancels the queued jobs pinned to that worker.
 
 ### Approve a worker's projects
 

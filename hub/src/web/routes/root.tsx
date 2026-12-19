@@ -16,6 +16,7 @@ import {
   type Connection,
 } from "../hub";
 import { Navigation } from "../navigation";
+import { clock } from "../features/time";
 import layers from "../ui/layers.svg?inline";
 import { unsaved, useDrafts } from "./drafts";
 
@@ -37,7 +38,7 @@ function Clock() {
   const now = new Date(useNow());
   return (
     <time dateTime={now.toISOString()} className="tw:min-w-[92px] tw:font-mono tw:text-right tw:max-md:hidden">
-      {now.toLocaleTimeString("en-US")}
+      {clock(now.getTime())}
     </time>
   );
 }

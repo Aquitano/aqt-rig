@@ -35,9 +35,11 @@ export const total = <T>(list: ReadonlyArray<T>, get: (item: T) => number) =>
 export const count = (n: number) =>
   Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 export const capacity = (gib: number) => (gib >= 1024 ? `${(gib / 1024).toFixed(1)} TiB` : `${+gib.toFixed(1)} GiB`);
+/** How the dashboard writes a value a machine or service did not send. */
+export const absent = "–";
 export const rate = (kib: number | null) =>
-  kib === null ? "N/A" : kib >= 1024 ? `${+(kib / 1024).toFixed(1)} MiB/s` : `${+kib.toFixed(1)} KiB/s`;
-export const percent = (n: number | null) => (n === null ? "N/A" : `${Math.round(n)}%`);
+  kib === null ? absent : kib >= 1024 ? `${+(kib / 1024).toFixed(1)} MiB/s` : `${+kib.toFixed(1)} KiB/s`;
+export const percent = (n: number | null) => (n === null ? absent : `${Math.round(n)}%`);
 
 export function age(seconds: number) {
   if (!Number.isFinite(seconds)) {
@@ -118,14 +120,14 @@ export function device(host: Host, now: number) {
     cpuTemp: reading?.cpuTemp ?? null,
     gpuTemp: reading?.gpuTemp ?? null,
     fan: reading?.gpuFan ?? null,
-    power: reading?.power ?? "N/A",
+    power: reading?.power ?? absent,
     received: reading?.received ?? null,
     sent: reading?.sent ?? null,
     age: host.seen ? (now - host.seen) / 1000 : Infinity,
     syncMinutes: s?.syncAt ? (now - Date.parse(s.syncAt)) / minute : Infinity,
     profile: s?.profile || "Unassigned",
-    revision: s?.head.slice(0, 8) || "Not applied",
-    version: host.rig?.version || "Unknown",
+    revision: s?.head.slice(0, 8) || absent,
+    version: host.rig?.version || absent,
     sync: s?.sync ?? "never",
     timer: s?.timer ?? "unknown",
     upgrade: s?.upgrade ?? "never",
@@ -177,15 +179,6 @@ export function reportState(host: Reporting, now: number): ReportState {
   const overdue = scheduled(host) && now - accepted >= host.interval * 3000;
   return { kind: overdue ? "stale" : "accepted", accepted };
 }
-
-/** An absent report is quiet because reporting is optional. Only an accepted one is healthy. */
-export const reportTone = {
-  none: "muted",
-  accepted: "",
-  stale: "amber",
-  failed: "amber",
-  rejected: "amber",
-} as const satisfies Record<ReportState["kind"], string>;
 
 const reportRank = { none: 0, accepted: 1, stale: 2, failed: 3, rejected: 4 } satisfies Record<
   ReportState["kind"],
@@ -289,7 +282,7 @@ export function issues(facts: Facts, now: number, reportSchema?: number): Array<
   }
   const away = seen !== null && now - seen >= staleAfter;
   if (away) {
-    add("offline", { message: "Check the collector process and its connection to the hub.", since: seen });
+    add("offline", { message: "Check that argus-worker runs on the machine and can reach the hub.", since: seen });
   } else if (report.kind === "stale") {
     add("report-overdue", {
       message: "Three sync intervals have passed since the last rig report.",

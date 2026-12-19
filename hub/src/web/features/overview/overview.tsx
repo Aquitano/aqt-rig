@@ -1,28 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
-import {
-  age,
-  capacity,
-  count,
-  fleetReport,
-  offline,
-  reportTone,
-  total,
-  type ReportState,
-} from "../../../domain/fleet";
+import { absent, age, capacity, count, fleetReport, offline, total } from "../../../domain/fleet";
 import { paths, useHub } from "../../hub";
 import { Traffic } from "../../ui/chart";
 import { routerHealth } from "../../../domain/traffic";
 import { Gauge, LinkRow, Meter, Metric } from "../../ui";
 import { Anvil, Bars, Bot, Database, HardDrive, Monitor, Network, Plus } from "../../ui/icons";
 import { presentation } from "../findings";
-const rigStates = {
-  none: "Waiting",
-  accepted: "Reporting",
-  stale: "Report overdue",
-  failed: "Collection failed",
-  rejected: "Report rejected",
-} satisfies Record<ReportState["kind"], string>;
+import { reportStates } from "../words";
 
 export function Attention({ all = false }: { all?: boolean }) {
   const { open, devices, findings, sources, now } = useHub();
@@ -80,7 +65,7 @@ export function Onboarding() {
       <div>
         <h2>Connect your first machine</h2>
         <p className="tw:mt-3 tw:max-w-[610px] tw:text-sm tw:text-muted">
-          Register the machine under its Rig ID, then start the collector on it. Add named jobs when you want it to
+          Register the machine under its Rig ID, then start argus-worker on it. Add named jobs when you want it to
           take Forge work.
         </p>
       </div>
@@ -127,7 +112,7 @@ export function Overview() {
     {
       name: "CLIProxyAPI",
       icon: Network,
-      value: traffic?.count ?? router?.data?.models.length ?? "N/A",
+      value: traffic?.count ?? router?.data?.models.length ?? absent,
       unit: traffic ? "calls · 1h" : "models",
       info: traffic ? `${traffic.failed} failed` : "Model access",
       time: recent(traffic?.seen ?? router?.at),
@@ -138,7 +123,7 @@ export function Overview() {
     {
       name: "Turnstash",
       icon: Bars,
-      value: usage ? count(usage.inputTokens + usage.outputTokens) : "N/A",
+      value: usage ? count(usage.inputTokens + usage.outputTokens) : absent,
       unit: "tokens · 24h",
       info: "Usage by model",
       time: recent(turnstash?.at),
@@ -154,8 +139,8 @@ export function Overview() {
       info: reportProblem ? "Report details" : "Agent inventory",
       time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.lastReport?.at ?? 0))),
       page: reportProblem ? "Maintenance" : "Agents",
-      state: rigStates[rig],
-      tone: rig === "accepted" ? "green" : reportTone[rig],
+      state: reportStates[rig].label,
+      tone: rig === "accepted" ? "green" : reportStates[rig].tone,
     },
   ] as const;
   return (
@@ -200,7 +185,7 @@ export function Overview() {
             icon={Database}
             label="Volumes"
             value={0}
-            sub="Awaiting telemetry"
+            sub="Waiting for the first reading"
             onClick={() => open("Storage")}
           />
         )}

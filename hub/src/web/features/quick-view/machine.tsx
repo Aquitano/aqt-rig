@@ -10,7 +10,6 @@ import {
   osName,
   reported,
   reportState,
-  reportTone,
   rigStatus,
   type Device,
 } from "../../../domain/fleet";
@@ -19,7 +18,8 @@ import { groupBy } from "../../../domain/work";
 import { message, requests, useHub } from "../../hub";
 import { presentation } from "../findings";
 import { ago, GuideLink, reportLine } from "../shared";
-import { workerWord } from "../words";
+import { stamp } from "../time";
+import { reportEvents, reportSources, reportStates, verdicts, workerWord } from "../words";
 import { Traffic } from "../../ui/chart";
 import { BadgeChooser, Detail, Glyph } from "../../ui";
 
@@ -40,7 +40,7 @@ function Delivery({ host, offline, now }: { host: Host; offline: boolean; now: n
         {host.info?.workerVersion && <small> · argus-worker {host.info.workerVersion}</small>}
       </Detail>
       <Detail name="Rig report">
-        <span className={reportTone[report.kind]}>
+        <span className={reportStates[report.kind].tone}>
           {reportLine(report, now)}
           {report.kind === "rejected" && ` · last accepted ${report.accepted === null ? "never" : since(report.accepted)}`}
         </span>
@@ -244,8 +244,8 @@ export function Machine({ m }: { m: Device }) {
           <details>
             <summary>Rig history ({detail.data.history.length})</summary>
             {detail.data.history.map((entry, i) => (
-              <Detail key={i} name={new Date(entry.at).toLocaleString()}>
-                {entry.event} · {entry.source} · {entry.verdict}
+              <Detail key={i} name={stamp(entry.at)}>
+                {reportEvents[entry.event].label} · {reportSources[entry.source].label} · {verdicts[entry.verdict].label}
                 <br />
                 {entry.summary}
               </Detail>

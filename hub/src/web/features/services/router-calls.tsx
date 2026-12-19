@@ -6,6 +6,7 @@ import { useHub } from "../../hub";
 import { Detail, Modal, Tabs } from "../../ui";
 import { Records } from "../records";
 import { ago, useChoice } from "../shared";
+import { stamp } from "../time";
 import { ms, success } from "./format";
 
 const filters = ["Recent", "Failed"] as const;
@@ -17,7 +18,7 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   const session = call.sessionId ? sources.traces?.data?.sessions.find((s) => s.id === call.sessionId) : null;
   return (
     <Modal title={call.model} close={close}>
-      <Detail name="Received">{new Date(call.at).toLocaleString()}</Detail>
+      <Detail name="Received">{stamp(call.at)}</Detail>
       <Detail name="Requested as">{call.alias ?? call.model}</Detail>
       <Detail name="Provider">{call.provider}</Detail>
       <Detail name="Result">{result(call)}</Detail>

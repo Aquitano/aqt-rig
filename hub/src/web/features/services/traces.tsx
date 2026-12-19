@@ -1,10 +1,11 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
-import { count, total } from "../../../domain/fleet";
+import { absent, count, total } from "../../../domain/fleet";
 import { useHub, usePreference } from "../../hub";
 import { Detail, Metric, Modal } from "../../ui";
 import { Branch, Clock, Messages, Monitor } from "../../ui/icons";
 import { Records } from "../records";
 import { ago, Search } from "../shared";
+import { stamp } from "../time";
 import { duration, usd, type Session } from "./format";
 import { MatchedCalls, Timeline } from "./timeline";
 import { Unavailable } from "./unavailable";
@@ -26,7 +27,7 @@ export function Traces() {
   const selected = data.sessions.find((s) => s.id === traceId);
   const calls = new Map(traffic?.sessions.map((s) => [s.name, s]));
   const names = new Map(turnstash?.data?.byMachine.map((m) => [m.id, m.name]));
-  const machines = (s: Session) => s.machineIds.map((id) => names.get(id) ?? id).join(", ") || "Unknown";
+  const machines = (s: Session) => s.machineIds.map((id) => names.get(id) ?? id).join(", ") || absent;
   const needle = query.trim().toLowerCase();
   const sessions = data.sessions.filter((s) =>
     [s.provider, s.projectKey, s.id, s.gitBranch, machines(s)].join(" ").toLowerCase().includes(needle),
@@ -75,7 +76,7 @@ export function Traces() {
                 <button type="button" aria-haspopup="dialog">
                   {s.projectKey || s.id.slice(0, 10)}
                 </button>
-                <small>{s.gitBranch || s.id.slice(0, 10)}</small>
+                <small>{s.gitBranch || (s.projectKey && s.id.slice(0, 10))}</small>
               </>
             ),
           },
@@ -88,7 +89,7 @@ export function Traces() {
                 {
                   label: "Proxy calls · 1h",
                   className: narrowHidden,
-                  cell: (s: Session) => calls.get(s.id)?.count ?? "N/A",
+                  cell: (s: Session) => calls.get(s.id)?.count ?? absent,
                 },
               ]
             : []),
@@ -113,9 +114,9 @@ export function Traces() {
               <h3>Turnstash</h3>
               <Detail name="Provider">{selected.provider}</Detail>
               <Detail name="Machines">{machines(selected)}</Detail>
-              <Detail name="Branch">{selected.gitBranch ?? "Not recorded"}</Detail>
-              <Detail name="Start">{new Date(selected.startedAt).toLocaleString()}</Detail>
-              <Detail name="Last activity">{new Date(selected.endedAt).toLocaleString()}</Detail>
+              <Detail name="Branch">{selected.gitBranch ?? absent}</Detail>
+              <Detail name="Start">{stamp(Date.parse(selected.startedAt))}</Detail>
+              <Detail name="Last activity">{stamp(Date.parse(selected.endedAt))}</Detail>
               <Detail name="Duration">{duration(selected)}</Detail>
               <Detail name="Messages">{selected.messageCount}</Detail>
               <Detail name="Requests">{selected.requestCount}</Detail>

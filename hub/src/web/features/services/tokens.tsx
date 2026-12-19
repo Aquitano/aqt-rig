@@ -1,12 +1,13 @@
 import { ChevronRight } from "lucide-react";
 import type { Turnstash } from "../../../contract";
-import { count } from "../../../domain/fleet";
+import { absent, count } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
 import { Bars, Coin, Down, Up } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { Records, type Column } from "../records";
 import { ago, turnstashId, useChoice } from "../shared";
+import { day } from "../time";
 import { usd } from "./format";
 import { Unavailable } from "./unavailable";
 
@@ -32,7 +33,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
           ),
         },
         {
-          label: "Rig worker",
+          label: "Argus machine",
           cell: (m) => {
             const worker = workers.get(m.id);
             return worker ? (
@@ -45,10 +46,10 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
           },
         },
         {
-          label: "Collector",
+          label: "Turnstash agent",
           cell: (m) => (
             <>
-              {m.agentVersion ?? "N/A"}
+              {m.agentVersion ?? absent}
               <small className="machine-id">{[m.os, m.arch].filter(Boolean).join(" · ")}</small>
             </>
           ),
@@ -63,7 +64,7 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
 
 const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Model", cell: (m) => <b>{m.modelId}</b> },
-  { label: "Route", cell: (m) => m.route ?? "N/A" },
+  { label: "Route", cell: (m) => m.route ?? absent },
   { label: "Requests", className: "numeric", cell: (m) => number(m.requests) },
   { label: "Input", className: "numeric", cell: (m) => number(m.inputTokens) },
   { label: "Output", className: "numeric", cell: (m) => number(m.outputTokens) },
@@ -89,7 +90,7 @@ const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[
         .map((c) =>
           c.amount.toLocaleString("en-US", { style: "currency", currency: c.currency, currencyDisplay: "code" }),
         )
-        .join(" + ") || "N/A",
+        .join(" + ") || absent,
   },
   { label: "API equivalent", className: "aside", cell: (s) => usd(s.apiUsd) },
 ];
@@ -141,8 +142,8 @@ export function Tokens() {
           title="Daily tokens"
           labels={["Input", "Output"]}
           samples={recent.map((d) => [d.inputTokens, d.outputTokens])}
-          dates={recent.map((d) => d.date.slice(5))}
-          format={(n) => (n === null ? "N/A" : count(n))}
+          dates={recent.map((d) => day(d.date))}
+          format={(n) => (n === null ? absent : count(n))}
           peak={`Peak day · ${count(peak)}`}
           controls={<small>{ago(now, turnstash.at)}</small>}
           caption="Turnstash · Last 14 days"

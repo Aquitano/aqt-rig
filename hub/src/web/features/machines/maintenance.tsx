@@ -1,14 +1,24 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus } from "../../ui/icons";
-import { reported, reportState, reportTone, rigStatus, type Device } from "../../../domain/fleet";
+import { absent, reportState, rigStatus, type Device } from "../../../domain/fleet";
 import { requests, useHub } from "../../hub";
 import { Attention } from "../overview/overview";
 import { Credentials } from "../quick-view/credentials";
 import { Badge } from "../../ui";
 import { Records } from "../records";
 import { ago, MachineName, reportLine } from "../shared";
+import { applyStates, named, reportStates, syncStates, timerStates, upgradeStates, type Word } from "../words";
 
-const known = (m: Device, value: string) => (reported(m) ? value : "Unknown");
+type Status = NonNullable<ReturnType<typeof rigStatus>>;
+
+/** A Rig state column: its word from the machine's last full status, or a dash without one. */
+function state(label: string, read: (rig: Status) => Word) {
+  const word = (m: Device) => {
+    const rig = rigStatus(m.host);
+    return rig ? read(rig) : { label: absent, tone: "muted" as const };
+  };
+  return { label, className: (m: Device) => word(m).tone, cell: (m: Device) => word(m).label };
+}
 
 export function Maintenance() {
   const { devices, real, open, now } = useHub();
@@ -30,7 +40,7 @@ export function Maintenance() {
         <div className="section-title">
           <h2>Rig maintenance</h2>
           <button type="button" className="action" onClick={() => open("Connect")}>
-            <Plus size={15} /> Connect client
+            <Plus size={15} /> Connect machine
           </button>
         </div>
         <Records
@@ -40,22 +50,13 @@ export function Maintenance() {
           columns={[
             { label: "Machine", cell: (m) => <MachineName machine={m} /> },
             { label: "Rig", cell: (m) => m.version },
-            {
-              label: "Sync",
-              className: (m) => {
-                if (!reported(m)) {
-                  return "muted";
-                }
-                return m.sync === "ok" ? "green" : "amber";
-              },
-              cell: (m) => known(m, m.sync),
-            },
-            { label: "Apply", cell: (m) => rigStatus(m.host)?.apply ?? known(m, m.revision) },
-            { label: "Timer", cell: (m) => known(m, m.timer) },
-            { label: "Upgrade", cell: (m) => known(m, m.upgrade) },
+            state("Sync", (rig) => named(syncStates, rig.sync)),
+            state("Apply", (rig) => named(applyStates, rig.apply)),
+            state("Timer", (rig) => named(timerStates, rig.timer)),
+            state("Upgrade", (rig) => named(upgradeStates, rig.upgrade)),
             {
               label: "Last report",
-              className: (m) => `aside ${reportTone[reportState(m.host, now).kind]}`,
+              className: (m) => `aside ${reportStates[reportState(m.host, now).kind].tone}`,
               cell: (m) => reportLine(reportState(m.host, now), now),
             },
           ]}
