@@ -18,7 +18,7 @@ ARGUS_WORKER=<path> node dist/trial.mjs
 
 If the bundles already exist, only the last command is needed. The trial binds a random loopback port and prints its URL. It uses a temporary repository, an in-memory database and one real local worker. Keep the terminal open.
 
-1. Open the printed Forge URL. Once `local-trial` appears, choose **Send job** and **Queue job**. The clean commit prints `From the commit`.
+1. Open the printed Forge URL. Once Forge shows **1 job offered**, choose **Send job** and **Queue job**. The clean commit prints `From the commit`.
 2. Run the exact CLI command printed by the trial in a second terminal. The test should print `From the uncommitted patch`. Open the new job in Forge to compare the revision, patch size, log and exit code.
 3. Stop the trial with Ctrl+C. This removes its temporary files. Use the persistent service below for real client tokens.
 
