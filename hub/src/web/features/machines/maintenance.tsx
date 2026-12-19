@@ -118,7 +118,9 @@ export function Maintenance() {
           {reports.quiet.length > 0 && (
             <details>
               <summary>
-                {reports.quiet.length} {reports.quiet.length === 1 ? "report" : "reports"} with the same result
+                {reports.quiet.length === 1
+                  ? "1 report repeats its machine's previous result"
+                  : `${reports.quiet.length} reports repeat their machine's previous result`}
               </summary>
               {reports.quiet.map(row)}
             </details>
