@@ -2,7 +2,7 @@
   <source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/assets/banner-compact-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/assets/banner-compact-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner.svg" alt="aqt-rig. machines as code. one Git repo for your dotfiles, tools and agent skills." width="100%">
+  <img src="docs/assets/banner.svg" alt="aqt-rig. machines as code. dotfiles, tools and agent skills for Linux, macOS and Windows." width="100%">
 </picture>
 
 <p align="center">
@@ -15,10 +15,12 @@
 <p align="center">
   <a href="#commands">Commands</a> ·
   <a href="docs/spec.md">Spec</a> ·
-  <a href="examples/config-repo">Example config</a> ·
+  <a href="examples/config-repo">Example</a> ·
   <a href="hub">Argus</a> ·
-  <a href="skills/aqt-rig/SKILL.md">Agent skill</a>
+  <a href="skills/aqt-rig/SKILL.md">Skill</a>
 </p>
+
+`aqt-rig` sets up all your machines from one Git repo. The hourly [sync](skills/aqt-rig/sync.md) pulls config changes and can send your local skill edits back to the repo.
 
 ## Install
 
@@ -36,7 +38,9 @@ mise use -g --pin github:Aquitano/aqt-rig@latest
 
 ## Set up your first machine
 
-Start with the [example config](examples/config-repo). For a single machine, skip the line that adds and pushes to the remote. To sync across machines, replace `<git-url>` with the URL of an empty private repository.
+Start with the [example config](examples/config-repo). The `plan` command below previews the Linux profile (`lin`). Use `mac` for macOS or `win` for Windows.
+
+For a single machine, skip the `git remote` line. To sync across machines, replace `<git-url>` with the URL of an empty private repository.
 
 ```sh
 aqt-rig new ~/.dotfiles
