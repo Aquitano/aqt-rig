@@ -91,6 +91,7 @@ export function describe(
     return { at, event, source, verdict: "failing", summary: brief(report.error), head: "" };
   }
   const { sync, health, machine, upgrade, apply } = report;
+  const { files = [], links = [], skills = [], steps = [] } = apply.changes;
   const messages = {
     init: `Profile ${machine.profile || "unassigned"}`,
     sync: sync.reason?.message || `Sync ${sync.state}`,
@@ -104,5 +105,6 @@ export function describe(
     verdict: health.verdict,
     head: report.repo.head,
     summary: brief(health.findings?.[0]?.message || messages[event]),
+    changes: files.length + links.length + skills.length + steps.length + (sync.committed?.length ?? 0) + sync.pushed,
   };
 }
