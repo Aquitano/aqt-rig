@@ -330,6 +330,21 @@ await test("the dashboard is served compressed to a browser that accepts gzip", 
   assert.equal((await get("/", { "Accept-Encoding": "gzip" })).status, 403);
 });
 
+await test("operator replies are compressed, while worker replies and new tokens are not", async (t) => {
+  const { get, post, enroll } = hub(t);
+  const token = enroll("atlas");
+  const gzip = { "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator", "Accept-Encoding": "gzip" };
+  const fleet = await get("/api/fleet", gzip);
+  assert.equal(fleet.headers.get("Content-Encoding"), "gzip");
+  const unpacked = JSON.parse(gunzipSync(Buffer.from(await fleet.arrayBuffer())).toString());
+  assert.equal(Schema.decodeUnknownSync(hubData)(unpacked).hosts[0].id, "atlas");
+  const issued = await post("/api/clients", { id: "haven", kind: "worker" }, gzip);
+  assert.deepEqual([issued.status, issued.headers.get("Content-Encoding")], [201, null]);
+  const worker = { authorization: `Bearer ${token}`, "Accept-Encoding": "gzip" };
+  const reply = await post("/api/worker/heartbeat", beat(commit), worker);
+  assert.deepEqual([reply.status, reply.headers.get("Content-Encoding")], [200, null]);
+});
+
 const uncollected = (schema_version: number, aqt_rig_version: string, id = "atlas") => ({
   schema_version,
   machine: { id, aqt_rig_version },

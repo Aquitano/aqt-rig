@@ -4,6 +4,7 @@ import { Duration, Effect, Option, Predicate, Result, Schema, SchemaIssue, Struc
 import { Hono, type Context } from "hono";
 import { accepts } from "hono/accepts";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { HTTPException } from "hono/http-exception";
 import {
   approval,
@@ -53,6 +54,9 @@ const maxReport = 512 * 1024;
 const client = (path: string): ClientRef["kind"] | undefined =>
   path.startsWith("/api/worker/") ? "worker" : path.startsWith("/api/submit/") ? "submitter" : undefined;
 const bearerToken = (c: Context) => c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+// Worker replies stay as protocol.md describes them. compress() skips a small reply only when it names its
+// length, which c.json does not, so the reply that carries a new token is left out by its path.
+const compressible = (path: string) => !path.startsWith("/api/worker/") && path !== "/api/clients";
 
 type Decoder = Schema.ConstraintDecoder<unknown>;
 function problem(issue: SchemaIssue.Issue, ...at: Array<string>) {
@@ -222,6 +226,8 @@ export function createApp({
       },
     }),
   );
+  const gzip = compress();
+  app.use("/api/*", (c, next) => (compressible(c.req.path) ? gzip(c, next) : next()));
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
