@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createAdaptorServer } from "@hono/node-server";
 import { Console, Effect, Layer, Option, Redacted, Schema } from "effect";
+import { minute } from "../contract/index.ts";
 import { github } from "./github.ts";
 import { createApp } from "./http.ts";
 import {
@@ -57,6 +58,7 @@ const hub = Effect.gen(function* () {
     }).pipe(Effect.catchCause((cause) => Effect.logError(cause))),
   );
   yield* every(30_000, refresh);
+  yield* every(minute, Effect.sync(store.sweep));
 });
 
 runMain(Layer.launch(Layer.effectDiscard(hub).pipe(Layer.provide(fileStore), Layer.provide(environment))));

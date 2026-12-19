@@ -584,6 +584,54 @@ await test("a worker gets jobs only for the projects the operator approved for i
   assert.equal((await post("/api/approve", { id: "nobody", project: "demo", approved: true })).status, 404);
 });
 
+await test("revoking a worker or withdrawing its project cancels the queued jobs pinned to it and drops their patches", (t) => {
+  const { store, enroll } = hub(t);
+  enroll("atlas", ["demo", "site"]);
+  store.heartbeat("atlas", beat(commit, ["demo", "site"]));
+  const patch = Buffer.from("diff").toString("base64");
+  const pinned = (project: string) => store.submit({ ...input(project), patch, pin: "atlas" }).id;
+  const ended = (id: string) => {
+    const { state, error } = store.getJob(id);
+    const row = store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(id);
+    return { state, error, patch: row?.patch === null ? null : "kept" };
+  };
+  const demo = pinned("demo");
+  const site = pinned("site");
+  const anywhere = store.submit({ ...input(), patch }).id;
+  store.approve("atlas", "demo", false);
+  assert.deepEqual(ended(demo), { state: "cancelled", error: "Project withdrawn from the pinned worker", patch: null });
+  assert.deepEqual([ended(site).state, ended(anywhere).state], ["queued", "queued"]);
+
+  store.revoke("worker", "atlas");
+  assert.deepEqual(ended(site), { state: "cancelled", error: "Pinned worker revoked", patch: null });
+  enroll("atlas", ["demo", "site"]);
+  store.heartbeat("atlas", beat(commit, ["demo", "site"]));
+  assert.equal(store.claim("atlas", crypto.randomUUID())?.id, anywhere, "the enrolled worker gets only the unpinned job");
+  assert.equal(store.claim("atlas", crypto.randomUUID()), null);
+});
+
+await test("a queued job ends after a day without a worker, and the sweep removes jobs finished 14 days ago", (t) => {
+  const { time, store, enroll } = hub(t);
+  enroll("atlas");
+  store.heartbeat("atlas", beat(commit));
+  const waiting = store.submit({ ...input(), patch: Buffer.from("diff").toString("base64") }).id;
+  time.now += 24 * 60 * minute;
+  store.sweep();
+  assert.equal(store.getJob(waiting).state, "queued");
+  time.now += 1;
+  store.sweep();
+  const { state, error, finished } = store.getJob(waiting);
+  assert.deepEqual([state, error, finished], ["cancelled", "No worker took the job within a day", time.now]);
+  assert.equal(store.db.prepare("SELECT patch FROM jobs WHERE id=?").get(waiting)?.patch, null);
+
+  time.now += 14 * 24 * 60 * minute;
+  store.sweep();
+  assert.equal(store.getJob(waiting).state, "cancelled");
+  time.now += 1;
+  store.sweep();
+  assert.throws(() => store.getJob(waiting), /Unknown job/);
+});
+
 await test("withdrawing a project ends its unacknowledged jobs and lets acknowledged ones finish", (t) => {
   const { store, enroll } = hub(t);
   enroll("build");
