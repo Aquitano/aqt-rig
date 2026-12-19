@@ -52,11 +52,12 @@ type reply struct {
 	Reserved        bool     `json:"reserved"`
 	Queued          *bool    `json:"queued"`
 	InventoryDigest string   `json:"inventoryDigest"`
+	ClaimWait       int      `json:"claimWait"`
 }
 
-// A hub that leaves out queued expects a claim after every heartbeat.
+// A hub that holds a claim open, or leaves out queued, expects a claim after every heartbeat.
 func (r reply) idle() bool {
-	return r.Reserved || r.Queued != nil && !*r.Queued
+	return r.Reserved || (r.ClaimWait == 0 && r.Queued != nil && !*r.Queued)
 }
 
 type offer struct {
@@ -73,6 +74,11 @@ type assignment struct {
 	Task    string `json:"task"`
 	Commit  string `json:"commit"`
 	Patch   []byte `json:"patch"`
+}
+
+type claimRequest struct {
+	RequestID string `json:"requestId"`
+	Wait      int    `json:"wait,omitempty"`
 }
 
 type part struct {
@@ -157,9 +163,9 @@ func (c client) send(ctx context.Context, path string, data []byte, result any) 
 	return false, nil
 }
 
-func (c client) claim(ctx context.Context, requestID string) (*assignment, error) {
+func (c client) claim(ctx context.Context, requestID string, wait int) (*assignment, error) {
 	var job *assignment
-	if err := c.post(ctx, "claim", map[string]string{"requestId": requestID}, &job, 2); err != nil {
+	if err := c.post(ctx, "claim", claimRequest{RequestID: requestID, Wait: wait}, &job, 2); err != nil {
 		return nil, err
 	}
 	if job != nil && (!jobID.MatchString(job.ID) || !commitID.MatchString(job.Commit) || len(job.Patch) > 4<<20) {

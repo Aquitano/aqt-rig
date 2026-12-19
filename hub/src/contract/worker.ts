@@ -64,6 +64,7 @@ export const workerReply = record({
   reserved: Schema.Boolean,
   queued: Schema.optional(Schema.Boolean),
   inventoryDigest: Schema.optional(digest),
+  claimWait: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
 });
 
 export function held(info: Heartbeat) {

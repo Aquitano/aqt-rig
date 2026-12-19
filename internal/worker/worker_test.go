@@ -83,13 +83,13 @@ func TestADrainingWorkerSettlesItsPendingClaimAndStartsNoOther(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	w := worker{api: client{url: server.URL, token: "machine"}, cfg: settings{Slots: 1}}
-	if err := w.claim(t.Context(), false); err == nil {
+	w := worker{api: client{url: server.URL, token: "machine"}, cfg: settings{Slots: 1}, nextBeat: time.Now().Add(beatInterval)}
+	if err := w.claim(t.Context(), reply{}); err == nil {
 		t.Fatal("expected a lost claim reply")
 	}
 	w.draining = true
 	for range 3 {
-		_ = w.claim(t.Context(), false)
+		_ = w.claim(t.Context(), reply{})
 	}
 	if len(ids) != 5 || ids[0] == "" || len(slices.Compact(ids)) != 1 {
 		t.Fatalf("claim IDs %v, want five requests with one ID", ids)
@@ -384,12 +384,12 @@ func TestAJobHandedOutTwiceStartsOnce(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 2)}
-	if err := w.claim(t.Context(), false); err == nil || !strings.Contains(err.Error(), "already started") {
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 2), nextBeat: time.Now().Add(beatInterval)}
+	if err := w.claim(t.Context(), reply{}); err == nil || !strings.Contains(err.Error(), "already started") {
 		t.Fatalf("second assignment of a running job: %v", err)
 	}
 	w.completed(<-w.done)
-	if err := w.claim(t.Context(), false); err == nil || !strings.Contains(err.Error(), "already started") {
+	if err := w.claim(t.Context(), reply{}); err == nil || !strings.Contains(err.Error(), "already started") {
 		t.Fatalf("second assignment of a finished job: %v", err)
 	}
 	server.Close()
@@ -644,6 +644,60 @@ func TestAWorkerClaimsOnlyWhenItsHubHasQueuedWorkOrDoesNotSay(t *testing.T) {
 	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 3, func(int) {})
 	if want := []string{"heartbeat", "heartbeat", "claim", "heartbeat", "claim"}; !slices.Equal(requests, want) {
 		t.Fatalf("requests %q, want %q", requests, want)
+	}
+}
+
+func TestAWorkerClaimsAfterEveryHeartbeatToAHubThatHoldsClaims(t *testing.T) {
+	repo, _ := gitRepo(t, 0)
+	var requests []string
+	passes(t, func(rw http.ResponseWriter, r *http.Request) {
+		if path.Base(r.URL.Path) != "claim" {
+			requests = append(requests, "heartbeat")
+			_, _ = io.WriteString(rw, `{"cancel":[],"reserved":false,"queued":false,"claimWait":4}`)
+			return
+		}
+		var body claimRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		requests = append(requests, fmt.Sprintf("claim waiting %d s", body.Wait))
+		_, _ = io.WriteString(rw, "null")
+	}, fmt.Sprintf(`,"onBattery":true,"projects":{"demo":{"repo":%q,"jobs":{"test":{"command":["go","test"]}}}}`, repo), 2, func(int) {})
+	if want := []string{"heartbeat", "claim waiting 4 s", "heartbeat", "claim waiting 4 s"}; !slices.Equal(requests, want) {
+		t.Fatalf("requests %q, want %q", requests, want)
+	}
+}
+
+func TestAClaimWaitsOnlyForTheWholeSecondsLeftBeforeTheNextHeartbeat(t *testing.T) {
+	var waits []int
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch path.Base(r.URL.Path) {
+		case "claim":
+			var body claimRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			waits = append(waits, body.Wait)
+			if len(waits) > 1 {
+				_, _ = io.WriteString(rw, "null")
+				return
+			}
+			time.Sleep(time.Second)
+			_, _ = io.WriteString(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"test","commit":"`+strings.Repeat("a", 40)+`"}`)
+		case "output":
+			_, _ = io.WriteString(rw, `{"cancel":false}`)
+		case "finish":
+			rw.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 1), nextBeat: time.Now().Add(3 * time.Second)}
+	if err := w.claim(t.Context(), reply{ClaimWait: 4}); err != nil {
+		t.Fatal(err)
+	}
+	w.completed(<-w.done)
+	if !slices.Equal(waits, []int{2, 1}) || time.Now().After(w.nextBeat) {
+		t.Fatalf("claims waited %v s, want 2 s and then the 1 s left before the next heartbeat", waits)
 	}
 }
 

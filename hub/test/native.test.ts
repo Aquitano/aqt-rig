@@ -6,6 +6,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import { capture } from "../src/client/git.ts";
 import { createApp } from "../src/server/http.ts";
@@ -129,6 +130,74 @@ await test("a native worker whose executable is replaced finishes its job, claim
     const result = store.getJob(first.id);
     assert.equal(result.state, "succeeded", result.error ?? result.log);
     assert.equal(store.getJob(second.id).state, "queued");
+  } finally {
+    child.kill();
+    await closed;
+    if (errors) {
+      t.diagnostic(errors);
+    }
+  }
+});
+
+await test("a job submitted while the native worker holds its claim starts before the next heartbeat", { skip: !binary }, async (t) => {
+  assert.ok(binary);
+  const repo = await mkdtemp(join(tmpdir(), "argus-hold-"));
+  const store = openStore(":memory:");
+  const app = createApp({ store, html: "" });
+  const requests: Array<string | undefined> = [];
+  const server = serve({
+    fetch: (request) => {
+      requests.push(new URL(request.url).pathname.split("/").at(-1));
+      return app.fetch(request);
+    },
+    hostname: "127.0.0.1",
+    port: 0,
+  });
+  t.after(async () => {
+    server.close();
+    store.db.close();
+    await rm(repo, { recursive: true, force: true });
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = `http://127.0.0.1:${address.port}`;
+  const git = (...args: Array<string>) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("init", "-q");
+  git("-c", "user.name=sample", "-c", "user.email=sample@example.org", "commit", "-q", "--allow-empty", "-m", "base");
+  const changes = await capture(repo, []);
+
+  const file = join(repo, "worker.json");
+  const command = [process.execPath, "-e", "console.log('done')"];
+  const config = { url, reserveGiB: 0, onBattery: true, volume: join(repo, ".git"), tokenFile: "worker.token" };
+  await writeFile(join(repo, config.tokenFile), store.issue("worker", "build"));
+  store.approve("build", "demo", true);
+  const submitter = store.issue("submitter", "tester");
+  await writeFile(file, JSON.stringify({ ...config, projects: { demo: { repo, jobs: { check: { command } } } } }));
+  const child = spawn(binary, ["--config", file, "run"], { cwd: repo });
+  const closed = once(child, "close");
+  let errors = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    errors += chunk;
+  });
+  try {
+    const wait = { interval: 20, timeout: 20_000 };
+    await t.waitFor(() => assert.equal(store.hosts()[0]?.info?.offers[0]?.head, changes.commit), wait);
+    const seen = requests.length;
+    await t.waitFor(() => assert.ok(requests.slice(seen).includes("claim")), wait);
+    await sleep(200);
+    const beats = requests.filter((path) => path === "heartbeat").length;
+    const submitted = await fetch(`${url}/api/submit/jobs`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${submitter}`, "content-type": "application/json" },
+      body: JSON.stringify({ project: "demo", task: "check", ...changes }),
+    });
+    const { id } = (await submitted.json()) as { id: string };
+    await t.waitFor(() => assert.notEqual(store.getJob(id).started, null), wait);
+    assert.equal(requests.filter((path) => path === "heartbeat").length, beats);
+    await t.waitFor(() => assert.notEqual(store.getJob(id).finished, null), wait);
+    const result = store.getJob(id);
+    assert.equal(result.state, "succeeded", result.error ?? result.log);
   } finally {
     child.kill();
     await closed;

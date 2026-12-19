@@ -32,12 +32,14 @@ const hub = Effect.gen(function* () {
   const config = options.github && (yield* github(store, options.github));
   const { feeds, refresh, refreshCatalog, measurements, loadTimeline } = sources(store, options);
   const { html, cli } = yield* assets;
+  const shutdown = new AbortController();
   const app = createApp({
     store,
     html,
     cli,
     proxySecret: Option.getOrUndefined(Option.map(proxySecret, Redacted.value)),
     config,
+    shutdown: shutdown.signal,
     feeds,
     measurements,
     loadTimeline,
@@ -45,6 +47,8 @@ const hub = Effect.gen(function* () {
   const proxied = Option.isSome(proxySecret);
   const hostname = proxied ? "0.0.0.0" : "127.0.0.1";
   const address = yield* listen(createAdaptorServer({ fetch: app.fetch, serverOptions }), { hostname, port });
+  // Added after listen, so it runs before the server waits for open requests to end.
+  yield* Effect.addFinalizer(() => Effect.sync(() => shutdown.abort()));
   yield* Console.log(
     `Argus listening on ${hostname}:${address.port}${proxied ? " behind the access proxy" : " (local only)"}`,
   );

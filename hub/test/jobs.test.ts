@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -232,6 +233,64 @@ await test("a job's output goes with the job, and output stored before job_log r
   later.finish("build", next.id, { state: "succeeded", exitCode: 0, error: null });
   assert.throws(() => later.getJob(id), /Unknown job/);
   assert.equal(later.db.prepare("SELECT count(*) AS parts FROM job_log WHERE job=?").get(id)?.parts, 0);
+});
+
+await test("a held claim takes a job submitted meanwhile, unless its request ended or its token was revoked", async (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const app = createApp({ store, html: "" });
+  const submitter = bearer(app, store.issue("submitter", "tester"));
+  const head = "c".repeat(40);
+  const beat: Heartbeat = {
+    slots: 1,
+    reserve: 0,
+    onBattery: false,
+    sample,
+    active: [],
+    offers: [{ project: "demo", task: "check", head, timeout: 10 }],
+  };
+  const enroll = () => {
+    const token = store.issue("worker", "build");
+    store.approve("build", "demo", true);
+    store.heartbeat("build", beat);
+    return token;
+  };
+  const submit = async () => {
+    const response = await submitter("/api/submit/jobs", { project: "demo", task: "check", commit: head, patch: "" });
+    return Schema.decodeUnknownSync(jobDetail)(await response.json()).id;
+  };
+  // Returns once the claim is held, with its reply still to come.
+  const hold = async (token: string, signal?: AbortSignal) => {
+    const reply = app.request("/api/worker/claim", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ requestId: crypto.randomUUID(), wait: 4 }),
+      signal,
+    });
+    await sleep(50);
+    return { reply };
+  };
+
+  const revoked = enroll();
+  const ended = new AbortController();
+  const gone = await hold(revoked, ended.signal);
+  ended.abort();
+  await gone.reply;
+  const first = await submit();
+  assert.equal(store.getJob(first).state, "queued");
+  store.cancel(first);
+
+  const held = await hold(revoked);
+  store.revoke("worker", "build");
+  const token = enroll();
+  const second = await submit();
+  assert.equal((await held.reply).status, 401);
+  assert.equal(store.getJob(second).state, "queued");
+  store.cancel(second);
+
+  const waiting = await hold(token);
+  const third = await submit();
+  assert.equal(Schema.decodeUnknownSync(assignment)(await (await waiting.reply).json()).id, third);
 });
 
 await test("workers share work by revision, spare slots and load, while pinned jobs wait for their target", (t) => {
