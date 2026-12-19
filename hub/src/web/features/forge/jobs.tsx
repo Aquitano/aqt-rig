@@ -381,6 +381,7 @@ function JobSummary({ job }: { job: Job }) {
 /** Sends the same job again. The dashboard cannot resend a patch, so a patched job runs again from its CLI. */
 function RunAgain({ job }: { job: Job }) {
   const {
+    devices,
     submit,
     workload: { recipes },
   } = useHub();
@@ -390,12 +391,18 @@ function RunAgain({ job }: { job: Job }) {
   if (job.finished === null) {
     return null;
   }
-  const offered = recipes.some((r) => r.project === job.project && r.label === job.task);
+  const pinned = devices.find((m) => m.name === job.pin)?.host;
+  const offered = job.pin
+    ? !!pinned?.approved?.includes(job.project) &&
+      !!pinned.info?.offers.some((o) => o.project === job.project && o.task === job.task)
+    : recipes.some((r) => r.project === job.project && r.label === job.task);
   const reason = job.bytes
     ? "This job carried a patch. Send it again from the CLI."
     : offered
       ? null
-      : "No worker offers this job now.";
+      : job.pin
+        ? `${job.pin} does not offer this job now.`
+        : "No worker offers this job now.";
   return (
     <>
       {again.isError && <small role="alert">{message(again.error)}</small>}
