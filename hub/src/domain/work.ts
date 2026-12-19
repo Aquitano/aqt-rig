@@ -73,8 +73,8 @@ export function work(
 
   const workers = devices.flatMap((machine) => {
     const assigned = byWorker.get(machine.name) ?? [];
-    // A worker without approved offers still runs the jobs it took, so it stays with its slots until they end.
-    const slots = machine.slots || (assigned.length ? (machine.host.info?.slots ?? assigned.length) : 0);
+    // A worker without approved offers still runs the jobs it took, so it stays listed, full, until they end.
+    const slots = machine.slots || assigned.length;
     if (slots <= 0) {
       return [];
     }

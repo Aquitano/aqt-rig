@@ -75,7 +75,7 @@ await test("a worker is busy with the running and publishing jobs assigned to it
   assert.equal(haven?.assigned.length, 0);
 });
 
-await test("a worker without approved offers stays listed with its slots while its jobs run, and an offline one fills none", () => {
+await test("a worker without approved offers stays listed and full while its jobs run, and an offline one fills none", () => {
   const sample: Heartbeat["sample"] = {
     os: "linux",
     system: "Linux",
@@ -106,9 +106,9 @@ await test("a worker without approved offers stays listed with its slots while i
 
   assert.deepEqual(
     workers.map((w) => [w.machine.name, w.state, w.machine.slots, w.free]),
-    [["Atlas", "Busy", 2, 1], ["Haven", "Offline", 3, 2]],
+    [["Atlas", "Busy", 1, 0], ["Haven", "Offline", 3, 2]],
   );
-  assert.deepEqual([running, used, slots], [2, 1, 2]);
+  assert.deepEqual([running, used, slots], [2, 1, 1]);
   assert.equal(work([withdrawn], []).workers.length, 0, "a worker with no offers and no jobs is not listed");
 });
 
