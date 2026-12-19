@@ -30,15 +30,15 @@ export function Agents(props: DraftProps) {
   const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
   const alignmentNote = (key: "files" | "skills") => {
     const unknown = profiles.filter((p) => p[key] === null).length;
-    return unknown ? `Profiles aligned · ${unknown} unknown` : "Profiles aligned";
+    return unknown ? `Agent profiles · ${unknown} without data` : "Agent profiles";
   };
   return (
     <>
       <div className="metrics compact">
         <Metric icon={Monitor} label="Reporting" value={`${reporting} / ${devices.length}`} sub="Managed machines" />
         <Metric icon={Bot} label="Profiles" value={profiles.length} sub="Configured agents" />
-        <Metric icon={Database} label="Managed files" value={aligned("files")} sub={alignmentNote("files")} />
-        <Metric icon={Tick} label="Skills" value={aligned("skills")} sub={alignmentNote("skills")} />
+        <Metric icon={Database} label="Instructions aligned" value={aligned("files")} sub={alignmentNote("files")} />
+        <Metric icon={Tick} label="Skills aligned" value={aligned("skills")} sub={alignmentNote("skills")} />
       </div>
       <Inventory rows={rows} compared={!!catalog} />
       {error && (

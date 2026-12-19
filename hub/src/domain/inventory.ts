@@ -72,6 +72,17 @@ export function inspect(machine: Device, held?: AgentHost, catalog?: Catalog) {
   const files = profiles.some((p) => p.files === false);
   const unknown = !profiles.length || profiles.some((p) => p.skills === null || p.files === null);
   const failed = !!machine.host.info?.inventoryError;
+  const scanned = !!held?.inventory?.length;
+  const gap =
+    failed || differs || files || !unknown
+      ? null
+      : !profiles.length
+        ? "worker reports no agent folders"
+        : !catalog
+          ? "no config repo linked"
+          : !scanned
+            ? "worker sent no inventory yet"
+            : "not every file and skill compared";
   const label = failed
     ? "Scan failed"
     : differs
@@ -86,7 +97,8 @@ export function inspect(machine: Device, held?: AgentHost, catalog?: Catalog) {
     profiles,
     label,
     tone: failed || differs || files ? "amber" : unknown ? "muted" : "green",
-    scanned: !!held?.inventory?.length,
+    gap,
+    scanned,
   };
 }
 export type Inspection = ReturnType<typeof inspect>;

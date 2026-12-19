@@ -9,6 +9,9 @@
 .inventory .numeric, .inventory td:nth-child(2) { font-size: 13px }
 .inventory td b { font-size: 17px }
 .inventory .row:has(button:focus-visible) { background: var(--hover) }
+.inventory td small { font-size: 12px }
+.agent-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 0; color: var(--muted); font-size: 13px }
+.agent-legend > span { display: flex; align-items: center; gap: 7px }
 /* On a narrow screen a machine is two lines: its name and status, then one labelled mark per configured agent. */
 @media (max-width: 760px) {
   .inventory, .inventory tbody { display: block }

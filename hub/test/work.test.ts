@@ -250,6 +250,13 @@ await test("an unresolved rejection outranks an accepted, failed or stale report
   );
 });
 
+await test("partial agent data says whether the worker or the config repo is missing", () => {
+  const bare = inspect(device(liveHost({}), now));
+  assert.deepEqual([bare.label, bare.gap], ["Partial data", "worker reports no agent folders"]);
+  const unlinked = inspect(device(liveHost({ agents: ["Claude"] }), now), { id: "atlas", inventory: null, skills: null });
+  assert.deepEqual([unlinked.label, unlinked.gap], ["Partial data", "no config repo linked"]);
+});
+
 await test("a machine that links the folder Codex and OpenCode share shows both and checks that folder", () => {
   const host = liveHost({ agents: agentLabels([], ["~/.agents/skills"]) });
   const skills = [{ name: "~/.agents/skills", linked: 3, not_linked: null, blocked: true }];

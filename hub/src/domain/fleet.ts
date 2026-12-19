@@ -69,6 +69,8 @@ export const agentsOf = (folder: string): ReadonlyArray<string> =>
   agentsByFolder.get(folder.replaceAll("\\", "/")) ?? [folder];
 /** How a machine card names a skills folder no inventory entry covers, such as "Codex / OpenCode". */
 export const folderLabel = (folder: string) => agentsOf(folder).join(" / ");
+/** The agents a name from folderLabel or the inventory stands for. */
+export const agentsIn = (label: string) => label.split(" / ");
 
 /** The agents a machine card names: each one the inventory found, then each skills folder none of them reads. */
 export function agentLabels(found: ReadonlyArray<string>, folders: ReadonlyArray<string>) {
