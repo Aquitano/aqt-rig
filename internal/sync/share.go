@@ -32,11 +32,13 @@ func (r *run) share() error {
 		return nil
 	}
 	message := fmt.Sprintf("chore(settings): sync %s from %s", names.List(shared), r.env.Machine)
+	var commit string
 	sign, err := r.repo.SignsCommits(r.ctx)
 	if err != nil {
-		return fmt.Errorf("read commit.gpgSign: %w", err)
+		err = fmt.Errorf("%w: read commit.gpgSign: %w", git.ErrNotSigned, err)
+	} else {
+		commit, err = r.repo.CommitFiles(r.ctx, r.target, message, files, sign)
 	}
-	commit, err := r.repo.CommitFiles(r.ctx, r.target, message, files, sign)
 	if errors.Is(err, git.ErrNotSigned) {
 		r.holdShared(state.HeldBySigning)
 		r.print(apply.Warn, "shared", "not shared, "+HeldText(state.HeldBySigning)+"; retried next run: "+oneLine(git.Message(err)))
