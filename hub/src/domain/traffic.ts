@@ -63,6 +63,12 @@ export function traffic(calls: ReadonlyArray<Call>, seen: number | null, dropped
   };
 }
 
+// A model API fails a few calls in a normal hour. Only a larger share of failures is worth a look.
+const failureLimit = 0.05;
+/** Whether calls failed often enough to look into. */
+export const failingOften = ({ failed, count }: { failed: number; count: number }) =>
+  count > 0 && failed / count > failureLimit;
+
 export function routerHealth({ router, traffic }: Sources, now: number) {
   if (!router) {
     return { state: "Not linked", tone: "muted" };
@@ -85,7 +91,7 @@ export function routerHealth({ router, traffic }: Sources, now: number) {
   if (!traffic.count) {
     return { state: "No calls", tone: "muted" };
   }
-  if (traffic.failed) {
+  if (failingOften(traffic)) {
     return { state: traffic.failed === traffic.count ? "All failed" : "Some failed", tone: "amber" };
   }
   return { state: "Serving", tone: "green" };

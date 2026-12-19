@@ -396,6 +396,7 @@ await test("the observer accepts only its own metrics, deduplicates delivery and
   };
   assert.equal(routerHealth(feeds, now).state, "Catalog only");
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Some failed");
+  assert.equal(routerHealth({ ...feeds, traffic: { ...traffic, count: 100 } }, now).state, "Serving");
   now += 70_000;
   assert.equal(routerHealth({ ...feeds, traffic }, now).state, "Observer stale");
   now += 3_600_000;

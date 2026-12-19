@@ -153,10 +153,11 @@ dialog::backdrop { transition: opacity .18s ease-out }
 .owner[open] summary > svg { transform: rotate(90deg) }
 .owner summary::-webkit-details-marker { display: none }
 .owner summary .inline { gap: 14px }
-.owner summary .green { justify-self: end; gap: 7px; font-size: 13px }
-.owner summary .dot { width: 5px; height: 5px }
+.owner summary > span:last-of-type { justify-self: end; font-size: 14px }
 .disc { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid color-mix(in srgb, currentColor 50%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); border-radius: 50% }
 .model-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); gap: 14px; color: var(--muted); padding: 4px 0 20px }
+.model-list > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere }
+.model-list small { font-size: 12px }
 .chart.daily > span { flex: 1; padding-inline: .5% }
 .traffic .empty { margin-top: 23px; min-height: 150px }
 @media (max-width: 960px) {
@@ -194,7 +195,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .framed .readout b { font-size: 30px }
   .framed .metric-name { font-size: 13px }
   .owner summary { grid-template-columns: 1.5fr 1fr auto; font-size: 14px; gap: 8px }
-  .owner summary > small, .owner summary .green { display: none }
+  .owner summary > small { display: none }
   .owner summary .inline { gap: 8px }
   .owner .disc { width: 27px; height: 27px }
   .activity-metrics .meter { display: none }

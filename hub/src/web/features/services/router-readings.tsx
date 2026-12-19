@@ -6,7 +6,7 @@ import { Detail, Metric, Tabs } from "../../ui";
 import { Network } from "../../ui/icons";
 import { Chart } from "../../ui/chart";
 import { ago, useChoice } from "../shared";
-import { ms, success } from "./format";
+import { ms, success, successTone } from "./format";
 
 const charts = ["Inference", "Volume", "Catalog"] as const;
 // The empty choice follows the data: inference once calls are observed, the catalog until then.
@@ -42,7 +42,11 @@ export function RouterReadings() {
         {t ? (
           <>
             <Metric label="Calls" value={count(t.count)} sub={t.limited ? "Latest 20,000 calls" : "Last hour"} />
-            <Metric label="Success" value={success(t)} sub={`${t.failed} failed`} />
+            <Metric
+              label="Success"
+              value={<span className={successTone(t)}>{success(t)}</span>}
+              sub={`${t.failed} failed`}
+            />
             <Metric
               label="First token"
               value={ms(t.first)}
