@@ -67,7 +67,7 @@ function hub(t: TestContext, start = 100 * minute + 30_000) {
   return { time, store, app, get, post, enroll };
 }
 
-await test("the fleet lists every open job, the 30 newest finished ones and counts for the rest", async (t) => {
+await test("the fleet lists every busy job, the 30 newest queued and finished ones, and counts for the rest", async (t) => {
   const { time, store, get, enroll } = hub(t);
   enroll("build", ["demo", "site"]);
   store.heartbeat("build", beat(commit, ["demo", "site"]));
@@ -131,6 +131,17 @@ await test("the fleet lists every open job, the 30 newest finished ones and coun
   const submitter = { authorization: `Bearer ${store.issue("submitter", "tester")}` };
   assert.equal((await get("/api/jobs", submitter)).status, 403);
   assert.equal((await get("/api/submit/jobs", submitter)).status, 200);
+
+  for (let i = 0; i < 40; i++) {
+    store.submit({ ...input(), pin: i % 2 ? "build" : undefined });
+  }
+  const backlog = Schema.decodeUnknownSync(hubData)(await (await get("/api/fleet")).json());
+  assert.equal(backlog.jobs.filter((job) => job.state === "queued").length, 30);
+  assert.ok(backlog.jobs.some((job) => job.id === running.id));
+  assert.deepEqual(backlog.jobStats?.queuedByProject, [
+    { project: "demo", count: 40, pins: ["build"] },
+    { project: "site", count: 1, pins: [] },
+  ]);
 });
 
 await test("a held worker at the exact revision does not keep a job from another worker", (t) => {

@@ -2,7 +2,7 @@ import type { SQLOutputValue } from "node:sqlite";
 import { Schema } from "effect";
 import { job, minute, type HubData, type JobPage, type JobQuery } from "../contract/index.ts";
 import { occupancy } from "../domain/job-history.ts";
-import { jobFields, newestFirst, type Clock, type Statements } from "./persistence.ts";
+import { busy, jobFields, newestFirst, type Clock, type Statements } from "./persistence.ts";
 
 const pageSize = 30;
 const sections = {
@@ -14,6 +14,7 @@ const sections = {
 } satisfies Record<JobQuery["section"], string>;
 
 const decode = Schema.decodeUnknownSync(job);
+const decodePins = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.mutable(Schema.Array(Schema.String))));
 const nullable = (value: SQLOutputValue) => (value === null ? null : Number(value));
 
 function* spans(rows: Iterable<Record<string, SQLOutputValue>>) {
@@ -23,10 +24,12 @@ function* spans(rows: Iterable<Record<string, SQLOutputValue>>) {
 }
 
 export function jobHistory(sql: Statements, clock: Clock) {
+  // Busy jobs are bounded by the workers' slots. A backlog is counted in stats() instead of sent whole.
   function recent() {
     return sql(
-      `SELECT ${jobFields} FROM jobs WHERE finished IS NULL OR rowid IN
-      (SELECT rowid FROM jobs WHERE finished IS NOT NULL ${newestFirst} LIMIT ${pageSize}) ${newestFirst}`,
+      `SELECT ${jobFields} FROM jobs WHERE state IN ${busy}
+      OR rowid IN (SELECT rowid FROM jobs WHERE state='queued' ${newestFirst} LIMIT ${pageSize})
+      OR rowid IN (SELECT rowid FROM jobs WHERE finished IS NOT NULL ${newestFirst} LIMIT ${pageSize}) ${newestFirst}`,
     )
       .all()
       .map((row) => decode(row));
@@ -66,6 +69,12 @@ export function jobHistory(sql: Statements, clock: Clock) {
       finishedByProject: sql("SELECT project, count FROM finished_jobs ORDER BY project")
         .all()
         .map((row) => ({ project: String(row.project), count: Number(row.count) })),
+      queuedByProject: sql(
+        `SELECT project, count(*) AS count, json_group_array(DISTINCT pin) FILTER (WHERE pin IS NOT NULL) AS pins
+        FROM jobs WHERE state='queued' GROUP BY project ORDER BY project`,
+      )
+        .all()
+        .map((row) => ({ project: String(row.project), count: Number(row.count), pins: decodePins(row.pins) })),
       ...occupancy(spans(open), now),
     };
   }

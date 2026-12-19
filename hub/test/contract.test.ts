@@ -176,7 +176,12 @@ await test("the fleet response checks the report fields the dashboard reads", ()
     jobs: [],
     config: false,
     submitters: [],
-    jobStats: { finishedByProject: [{ project: "rig", count: 2 }], running: [0], queued: [1] },
+    jobStats: {
+      finishedByProject: [{ project: "rig", count: 2 }],
+      queuedByProject: [{ project: "rig", count: 1, pins: [] }],
+      running: [0],
+      queued: [1],
+    },
   });
   assert.deepEqual(data.hosts[0].badge, { icon: 1, color: 2 });
   const broken = { ...host, report: { ...host.report, error: undefined, health: { verdict: "ok" } } };

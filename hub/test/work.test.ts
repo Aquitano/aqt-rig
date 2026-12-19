@@ -42,18 +42,24 @@ const job = (worker: string, created: number, state: Job["state"]): Job => {
 };
 const finished = (created: number) => ({ ...job("Atlas", created, "succeeded"), finished: created + 1 });
 
-await test("project progress counts every finished job the hub reports, not only the ones in the snapshot", () => {
+const stats = (finishedByProject: Array<{ project: string; count: number }> = []) => ({
+  finishedByProject,
+  queuedByProject: [{ project: "aqt-rig", count: 1, pins: ["Atlas"] }],
+  running: [],
+  queued: [],
+});
+
+await test("project progress counts every finished and queued job the hub reports, not only the ones in the snapshot", () => {
   const jobs = [
     job("Atlas", 4, "running"),
-    job("Atlas", 3, "queued"),
     finished(2),
     finished(1),
   ];
-  const project = (stats?: Parameters<typeof work>[2]) =>
+  const project = (stats: Parameters<typeof work>[2]) =>
     work(machines, jobs, stats).projects.find((p) => p.name === "aqt-rig");
 
-  assert.equal(project()?.progress, 50);
-  const counted = project({ finishedByProject: [{ project: "aqt-rig", count: 18 }], running: [], queued: [] });
+  assert.equal(project(stats())?.progress, 50);
+  const counted = project(stats([{ project: "aqt-rig", count: 18 }]));
   assert.deepEqual(
     { progress: counted?.progress, active: counted?.active, waiting: counted?.waiting, pins: counted?.pins },
     { progress: 90, active: 1, waiting: 1, pins: ["Atlas"] },
@@ -66,7 +72,7 @@ await test("a worker is busy with the running and publishing jobs assigned to it
     job("Atlas", 2, "publishing"),
     job("Haven", 1, "queued"),
   ];
-  const { workers, running, publishing, queued, used } = work(machines, jobs);
+  const { workers, running, publishing, queued, used } = work(machines, jobs, stats());
   const atlas = workers.find((w) => w.machine.name === "Atlas");
   const haven = workers.find((w) => w.machine.name === "Haven");
 
