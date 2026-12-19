@@ -248,7 +248,7 @@ const historyRow = (entry: ReportEvent, i: number) => (
   </Detail>
 );
 
-/** The machine's reports, with the ones that say they changed nothing folded away. */
+/** The machine's reports, with each ok sync or apply that has the same result as the report before it folded away. */
 function History({ log, id }: { log: ReadonlyArray<ReportEvent>; id: string }) {
   const { shown, quiet } = eventful(log.map((entry) => ({ ...entry, id })));
   return (
@@ -260,7 +260,7 @@ function History({ log, id }: { log: ReadonlyArray<ReportEvent>; id: string }) {
       {quiet.length > 0 && (
         <details>
           <summary>
-            {quiet.length} uneventful {quiet.length === 1 ? "report" : "reports"}
+            {quiet.length} {quiet.length === 1 ? "report" : "reports"} with the same result
           </summary>
           {quiet.map(historyRow)}
         </details>
