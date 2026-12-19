@@ -4,7 +4,6 @@ import { Palette } from "lucide-react";
 import type { BadgeChoice, Host } from "../../../contract";
 import {
   absent,
-  age,
   capacity,
   chosenBadge,
   offline,
@@ -141,6 +140,7 @@ function Health({ m }: { m: Device }) {
 }
 
 function Rig({ m }: { m: Device }) {
+  const { now } = useHub();
   // The whole report is fetched when the machine opens, and again only after a new one arrived.
   const detail = useQuery({
     queryKey: ["host", m.name, m.host.lastReport?.at ?? null],
@@ -183,7 +183,7 @@ function Rig({ m }: { m: Device }) {
       {rig && (
         <>
           <Detail name="Last sync">
-            <span className={sync.tone}>{sync.label}</span> · {age(m.syncMinutes * 60)}
+            <span className={sync.tone}>{sync.label}</span> · {ago(now, m.syncAt)}
           </Detail>
           <Detail name="Apply">
             {named(applyStates, rig.apply).label} · <code>{m.revision}</code>

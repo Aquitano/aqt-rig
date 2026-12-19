@@ -5,6 +5,7 @@ import type { BadgeChoice, Finding, HubData, Job, Sources, Submission } from "..
 import { rebadge, type Device } from "../../domain/fleet";
 import { work, type Recipe } from "../../domain/work";
 import { requests } from "./client";
+import { useNow } from "./clock";
 import type { Page } from "./mode";
 import { useNavigation } from "./navigation";
 import { fleetQuery, inTurn, queryClient, sourcesQuery, useSession, type Panel } from "./state";
@@ -15,7 +16,10 @@ export type MachineFinding = Finding & { id: string };
 
 // Written out, not inferred: the views read this type, and the router's type is built from the views.
 export type Hub = {
-  /** When the readings on screen were taken. It moves with each answer from the hub, not with the clock. */
+  /**
+   * The hub's time of the readings on screen. It moves with each answer from the hub, and with the wall clock while
+   * the hub does not answer, so the ages on screen keep counting.
+   */
   now: number;
   revision: number;
   devices: Array<Device>;
@@ -63,7 +67,9 @@ function useHubValue(): Hub {
     [fleet.data, badges],
   );
   const sources = feeds.data ?? noSources;
-  const now = real?.at ?? started;
+  const behind = !!real && (fleet.isError || fleet.failureCount > 0);
+  const wall = useNow(behind);
+  const now = real ? real.at + (behind ? Math.max(0, wall - fleet.dataUpdatedAt) : 0) : started;
   const jobs = real?.jobs ?? noJobs;
   const findings = useMemo(() => {
     const all = devices.flatMap((machine) => machine.host.findings.map((f) => ({ ...f, id: machine.name })));

@@ -1,15 +1,15 @@
-import { age, capacity, total } from "../../../domain/fleet";
+import { capacity, total } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Traffic } from "../../ui/chart";
 import { Badge, Metric } from "../../ui";
 import { Database, HardDrive, Pulse, Warning } from "../../ui/icons";
 import { Records } from "../records";
-import { MachineName } from "../shared";
+import { ago, MachineName } from "../shared";
 import { blocks } from "../words";
 
 export function Storage() {
-  const { devices, open } = useHub();
+  const { devices, open, now } = useHub();
   const disks = devices.filter((m) => m.total > 0);
   const low = disks.filter((m) => m.free < m.reserve);
   if (!devices.length) {
@@ -75,7 +75,7 @@ export function Storage() {
             className: (m) => `tw:max-md:col-span-full ${m.free < m.reserve ? "amber" : "muted"}`,
             cell: (m) => (m.free < m.reserve ? blocks.disk : m.slots ? "Within reserve" : "Telemetry only"),
           },
-          { label: "Observed", className: "aside", cell: (m) => age(m.age) },
+          { label: "Observed", className: "aside", cell: (m) => ago(now, m.host.seen) },
         ]}
       />
     </>

@@ -104,7 +104,7 @@ export function Overview() {
       value: running,
       unit: "running",
       info: `${queued} queued`,
-      time: online ? age(Math.min(...workers.map((w) => w.machine.age))) : "",
+      time: online ? recent(Math.max(...workers.map((w) => w.machine.host.seen ?? 0))) : "",
       page: "Forge",
       state: online ? "Online" : "No workers",
       tone: online ? "green" : "",

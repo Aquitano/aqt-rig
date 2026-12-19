@@ -124,7 +124,7 @@ export function device(host: Host, now: number) {
     received: reading?.received ?? null,
     sent: reading?.sent ?? null,
     age: host.seen ? (now - host.seen) / 1000 : Infinity,
-    syncMinutes: s?.syncAt ? (now - Date.parse(s.syncAt)) / minute : Infinity,
+    syncAt: s?.syncAt ? Date.parse(s.syncAt) : null,
     profile: s?.profile || "Unassigned",
     revision: s?.head.slice(0, 8) || absent,
     version: host.rig?.version || absent,

@@ -10,7 +10,7 @@ export function useChoice<const T extends string>(key: string, choices: readonly
   return usePreference<T>(key, choices[0], (value): value is T => choices.some((choice) => choice === value));
 }
 
-export const ago = (now: number, at: number) => age((now - at) / 1000);
+export const ago = (now: number, at: number | null) => age(at === null ? Infinity : (now - at) / 1000);
 
 /** Where a machine's rig reports stand, with how long ago the hub last heard of one. */
 export function reportLine(report: ReportState, now: number) {

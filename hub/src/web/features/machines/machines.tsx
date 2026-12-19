@@ -1,5 +1,5 @@
 import { Plus } from "../../ui/icons";
-import { absent, age, capacity, io, offline, percent, rate, rigStatus, type Device } from "../../../domain/fleet";
+import { absent, capacity, io, offline, percent, rate, rigStatus, type Device } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Badge, Tabs } from "../../ui";
@@ -72,7 +72,7 @@ export function Machines() {
     <section className="machines">
       <div className="section-title">
         <h2 className="inline">
-          Fleet telemetry <small>{age(Math.min(...devices.map((m) => m.age)))}</small>
+          Fleet telemetry <small>{ago(now, Math.max(...devices.map((m) => m.host.seen ?? -Infinity)))}</small>
         </h2>
         <Tabs label="Telemetry" choices={modes} value={mode} onChange={setMode} />
       </div>
@@ -97,7 +97,7 @@ export function Machines() {
                   <span className="tw:min-w-0">
                     {m.name}
                     <small>
-                      <i className={offline(m) ? "dot amber" : "dot green"} /> {age(m.age)}
+                      <i className={offline(m) ? "dot amber" : "dot green"} /> {ago(now, m.host.seen)}
                     </small>
                   </span>
                 </button>
@@ -117,7 +117,7 @@ export function Machines() {
                 data-label="Rig sync"
                 className={`numeric ${syncTone(m)}`}
               >
-                {age(m.syncMinutes * 60)}
+                {ago(now, m.syncAt)}
               </td>
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}
             </tr>

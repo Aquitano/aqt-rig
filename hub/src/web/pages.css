@@ -28,6 +28,7 @@ details pre { max-height: 45vh; overflow-y: auto }
 .unavailable pre { background: var(--surface) }
 .unavailable p, p.explain { margin: 12px 0 18px; max-width: 610px; font-size: 14px; color: var(--muted) }
 .notice { padding: 12px 0; color: var(--amber); font-size: 14px; border-top: 1px solid var(--line) }
+.snapshot { opacity: .6; transition: opacity .3s }
 dialog .traffic { margin-block: 24px }
 dialog .traffic .chart { height: 95px }
 dialog .traffic h2 { font-size: 17px }

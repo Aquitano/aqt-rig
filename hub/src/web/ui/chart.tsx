@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { age, io, rate, type Device } from "../../domain/fleet";
+import { io, rate, type Device } from "../../domain/fleet";
 import { useHub, usePreference } from "../hub";
 import { Tabs } from ".";
+import { ago } from "../features/shared";
 
 type Pair = readonly [number | null, number | null];
 
@@ -148,7 +149,7 @@ export function Traffic({ choices, memory, initial }: { choices: Array<Device>; 
       detail={detail}
       controls={
         <>
-          <small>{age(machine.age)}</small>
+          <small>{ago(now, machine.host.seen)}</small>
           {choices.length === 2 && (
             <Tabs
               choices={choices.map((c) => c.name)}

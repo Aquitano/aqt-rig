@@ -1,5 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { X } from "lucide-react";
 import { Menu, Moon, Refresh, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
 import { QuickView } from "../features/quick-view/quick-view";
@@ -13,6 +14,7 @@ import {
   useHub,
   useNow,
   usePanel,
+  usePreference,
   useTheme,
   type Connection,
 } from "../hub";
@@ -58,6 +60,22 @@ function Dialogs() {
   );
 }
 
+/** What to check when the hub has not answered once since the page opened. */
+function Unreachable({ error, retry }: { error: string; retry: () => void }) {
+  return (
+    <section className="unavailable" role="alert">
+      <h2>{error}</h2>
+      <p>
+        Check that the hub runs, with <code>node dist/server.mjs</code> or its container, and that the address of this page,{" "}
+        {location.origin}, reaches it. The page asks again every few seconds.
+      </p>
+      <button type="button" className="action" onClick={retry}>
+        <Refresh /> Retry now
+      </button>
+    </section>
+  );
+}
+
 function Frame() {
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const { open, sources, refresh, real, revision } = useHub();
@@ -65,6 +83,7 @@ function Frame() {
   const [theme, setTheme] = useTheme();
   const light = theme === "light";
   const dirty = useDrafts((state) => unsaved(state.drafts));
+  const [trialNote, setTrialNote] = usePreference("trial-note", true);
   const state = states[connection];
   useEffect(() => {
     document.title = `${page} · Argus`;
@@ -145,9 +164,9 @@ function Frame() {
             </button>
           </div>
         </div>
-        {error && (
+        {error && real && (
           <div className="notice" role="alert">
-            {error} {real && "Showing the last snapshot."}{" "}
+            {error} · Showing the snapshot from {clock(real.at)}{" "}
             <button type="button" className="blue" onClick={refresh}>
               Retry
             </button>
@@ -162,20 +181,27 @@ function Frame() {
             </button>
           </div>
         )}
-        {trial && (
-          <div className="notice">
+        {trial && trialNote && (
+          <div className="notice tw:flex tw:items-start tw:justify-between tw:gap-3 tw:text-muted">
             Local trial · This worker runs real tests in a temporary Git repository. The terminal shows how to send a
             patch.
+            <button type="button" className="icon-btn tw:-my-1.5" aria-label="Hide this note" onClick={() => setTrialNote(false)}>
+              <X size={16} />
+            </button>
           </div>
         )}
         {!real ? (
-          !error && (
+          error ? (
+            <Unreachable error={error} retry={refresh} />
+          ) : (
             <p className="empty" role="status">
               Connecting to the hub…
             </p>
           )
         ) : (
-          <Outlet />
+          <div className={error ? "snapshot" : undefined}>
+            <Outlet />
+          </div>
         )}
         <footer className="tw:mt-8 tw:flex tw:justify-between tw:gap-2 tw:border-t tw:border-line tw:pt-[18px] tw:pb-7 tw:text-[12px] tw:text-muted tw:max-md:text-[11px]">
           <button type="button" onClick={() => open("Guide")}>
