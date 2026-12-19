@@ -21,6 +21,7 @@ import { ago, GuideLink, reportLine } from "../shared";
 import { span, stamp } from "../time";
 import {
   applyStates,
+  managerOutcomes,
   named,
   pinVerdicts,
   reportEvents,
@@ -150,13 +151,22 @@ function Rig({ m }: { m: Device }) {
   const report = detail.data?.report ?? null;
   const s = report && "health" in report ? report : null;
   const rig = rigStatus(m.host);
+  const states = rig && {
+    apply: named(applyStates, rig.apply),
+    timer: named(timerStates, rig.timer),
+    upgrade: named(upgradeStates, rig.upgrade),
+  };
   const sync = named(syncStates, m.sync);
+  const pin = s && named(pinVerdicts, s.machine.aqt_rig_pin_verdict);
   const notes = s
     ? [
-        ...(s.files.differ?.map((f) => [f.path, f.difference]) ?? []),
-        ...(s.waiting.files?.map((f) => [f.path, f.why]) ?? []),
-        ...(s.extensions.failed?.map((f) => [f.name, f.error]) ?? []),
-        ...(s.upgrade.managers?.map((g) => [g.manager, g.message || g.outcome]) ?? []),
+        ...(s.files.differ?.map((f) => [f.path, f.difference, "amber"]) ?? []),
+        ...(s.waiting.files?.map((f) => [f.path, f.why, ""]) ?? []),
+        ...(s.extensions.failed?.map((f) => [f.name, f.error, "red"]) ?? []),
+        ...(s.upgrade.managers?.map((g) => {
+          const outcome = named(managerOutcomes, g.outcome);
+          return [g.manager, g.message || outcome.label, outcome.tone];
+        }) ?? []),
       ]
     : [];
   return (
@@ -171,8 +181,12 @@ function Rig({ m }: { m: Device }) {
       {m.host.rig && (
         <Detail name="Rig version">
           {m.version}
-          {s?.machine.aqt_rig_pin &&
-            ` · pin ${s.machine.aqt_rig_pin} · ${named(pinVerdicts, s.machine.aqt_rig_pin_verdict).label}`}
+          {s?.machine.aqt_rig_pin && pin && (
+            <>
+              {` · pin ${s.machine.aqt_rig_pin} · `}
+              <span className={pin.tone}>{pin.label}</span>
+            </>
+          )}
         </Detail>
       )}
       {s && (
@@ -180,13 +194,13 @@ function Rig({ m }: { m: Device }) {
           {s.repo.branch || "Detached"} · {s.repo.unpushed} ahead · {s.repo.behind} behind
         </Detail>
       )}
-      {rig && (
+      {states && (
         <>
           <Detail name="Last sync">
             <span className={sync.tone}>{sync.label}</span> · {ago(now, m.syncAt)}
           </Detail>
           <Detail name="Apply">
-            {named(applyStates, rig.apply).label} · <code>{m.revision}</code>
+            <span className={states.apply.tone}>{states.apply.label}</span> · <code>{m.revision}</code>
           </Detail>
         </>
       )}
@@ -195,15 +209,19 @@ function Rig({ m }: { m: Device }) {
           <code>{m.host.info.configHead.slice(0, 10)}</code>
         </Detail>
       )}
-      {rig && (
+      {states && (
         <>
-          <Detail name="Timer">{named(timerStates, rig.timer).label}</Detail>
-          <Detail name="Last upgrade">{named(upgradeStates, rig.upgrade).label}</Detail>
+          <Detail name="Timer">
+            <span className={states.timer.tone}>{states.timer.label}</span>
+          </Detail>
+          <Detail name="Last upgrade">
+            <span className={states.upgrade.tone}>{states.upgrade.label}</span>
+          </Detail>
         </>
       )}
-      {notes.map(([name, note], i) => (
+      {notes.map(([name, note, tone], i) => (
         <Detail key={i} name={name}>
-          {note}
+          <span className={tone}>{note}</span>
         </Detail>
       ))}
       {detail.isError && <p role="alert">{message(detail.error)}</p>}

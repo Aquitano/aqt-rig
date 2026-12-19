@@ -102,6 +102,12 @@ export const upgradeStates = {
   never: word("Never run", "muted"),
 } satisfies Record<Status["upgrade"]["state"], Word>;
 
+export const managerOutcomes = {
+  ran: word("Ran"),
+  skipped: word("Skipped", "muted"),
+  failed: word("Failed", "red"),
+} satisfies Record<NonNullable<Status["upgrade"]["managers"]>[number]["outcome"], Word>;
+
 export const pinVerdicts = {
   unpinned: word("Unpinned", "muted"),
   matches: word("Matches"),
