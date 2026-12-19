@@ -194,7 +194,7 @@ dialog::backdrop { transition: opacity .18s ease-out }
   .metrics.framed { padding-block: 1px }
   .framed .readout b { font-size: 30px }
   .framed .metric-name { font-size: 13px }
-  .owner summary { grid-template-columns: 1.5fr 1fr auto; font-size: 14px; gap: 8px }
+  .owner summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; font-size: 14px; gap: 8px }
   .owner summary > small { display: none }
   .owner summary .inline { gap: 8px }
   .owner .disc { width: 27px; height: 27px }
