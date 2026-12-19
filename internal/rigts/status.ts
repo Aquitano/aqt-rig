@@ -47,7 +47,7 @@ export interface Status {
       readonly file: string;
       readonly key: string;
       readonly state: "shared" | "conflict" | "held";
-      readonly reason?: "config-unpushed" | "no-push" | "push-failed" | "not-allowed" | "no-commit" | "sign-failed";
+      readonly reason?: "config-unpushed" | "no-push" | "push-failed" | "not-allowed" | "no-commit" | "sign-failed" | "sign-by-hand";
     }[];
     readonly hint?: string;
   };

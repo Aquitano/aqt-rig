@@ -716,6 +716,27 @@ func (r Repo) SignsCommits(ctx context.Context) (bool, error) {
 	return out == "true", err
 }
 
+// SigningFormat is the format git signs commits in here when commit.gpgSign is on: gpg.format,
+// or openpgp, git's default, without it. It is "" when commit.gpgSign is off.
+func (r Repo) SigningFormat(ctx context.Context) (string, error) {
+	sign, err := r.SignsCommits(ctx)
+	if err != nil || !sign {
+		return "", err
+	}
+	format, err := r.text(ctx, "config", "--get", "gpg.format")
+	if ExitCode(err) == 1 {
+		return "openpgp", nil
+	}
+	return format, err
+}
+
+// SignsWithoutPrompt says whether git signs in format with no program able to ask for a
+// passphrase: SSH where git runs without a terminal and askpass. gpg asks through gpg-agent,
+// which runs apart from git and can always show its pinentry.
+func SignsWithoutPrompt(format string) bool {
+	return format == "ssh" && signerWithoutTerminal
+}
+
 // ErrNotSigned is a commit that commit.gpgSign asks git to sign and that git could not sign.
 var ErrNotSigned = errors.New("git could not sign the commit, which commit.gpgSign asks for")
 

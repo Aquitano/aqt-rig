@@ -32,19 +32,8 @@ func (r *run) share() error {
 		return nil
 	}
 	message := fmt.Sprintf("chore(settings): sync %s from %s", names.List(shared), r.env.Machine)
-	var commit string
-	sign, err := r.repo.SignsCommits(r.ctx)
-	if err != nil {
-		err = fmt.Errorf("%w: read commit.gpgSign: %w", git.ErrNotSigned, err)
-	} else {
-		commit, err = r.repo.CommitFiles(r.ctx, r.target, message, files, sign)
-	}
-	if errors.Is(err, git.ErrNotSigned) {
-		r.holdShared(state.HeldBySigning)
-		r.print(apply.Warn, "shared", "not shared, "+HeldText(state.HeldBySigning)+"; retried next run: "+oneLine(git.Message(err)))
-		return nil
-	}
-	if err != nil {
+	commit, err := r.shareCommit(message, files)
+	if err != nil || commit == "" {
 		return err
 	}
 	if !r.result.LocalOnly {
@@ -62,6 +51,30 @@ func (r *run) share() error {
 	// the next run would read as a conflict until they hold the shared one.
 	_, err = apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true, SettingsOnly: true})
 	return err
+}
+
+// shareCommit makes the commit of files, signed as git config says. It holds the values and
+// returns no commit when the timer would sign where a program could ask for a passphrase, or
+// when the signature fails, since the values never go out unsigned instead.
+func (r *run) shareCommit(message string, files map[string][]byte) (string, error) {
+	var commit string
+	format, err := r.repo.SigningFormat(r.ctx)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("%w: read the signing config: %w", git.ErrNotSigned, err)
+	case format != "" && r.opts.Scheduled && !git.SignsWithoutPrompt(format):
+		r.holdShared(state.HeldForSigningByHand)
+		r.print(apply.Info, "shared", "not shared, "+HeldText(state.HeldForSigningByHand))
+		return "", nil
+	default:
+		commit, err = r.repo.CommitFiles(r.ctx, r.target, message, files, format != "")
+	}
+	if errors.Is(err, git.ErrNotSigned) {
+		r.holdShared(state.HeldBySigning)
+		r.print(apply.Warn, "shared", "not shared, "+HeldText(state.HeldBySigning)+"; retried next run: "+oneLine(git.Message(err)))
+		return "", nil
+	}
+	return commit, err
 }
 
 // sharedFiles records what the run does with each key an app changed, and returns the content of
@@ -155,6 +168,8 @@ func HeldText(reason state.HeldReason) string {
 		return "the app's value is not one sync() allows"
 	case state.HeldBySigning:
 		return "git could not sign the commit, which commit.gpgSign asks for"
+	case state.HeldForSigningByHand:
+		return "the timer does not sign it, since gpg or ssh-keygen could ask for a passphrase there; the next sync you start signs it"
 	}
 	return string(reason)
 }

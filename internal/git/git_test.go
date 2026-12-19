@@ -139,16 +139,21 @@ func TestCommitFilesSignsAsCommitGpgSignSaysAndNeverFallsBackToUnsigned(t *testi
 	for _, c := range []struct {
 		config string
 		signs  bool
+		format string
 	}{
-		{"", false},
-		{"[commit]\n gpgSign = false", false},
-		{"[commit]\n gpgSign = yes", true},
+		{"", false, ""},
+		{"[commit]\n gpgSign = false\n[gpg]\n format = ssh", false, ""},
+		{"[commit]\n gpgSign = yes", true, "openpgp"},
+		{"[commit]\n gpgSign = yes\n[gpg]\n format = ssh", true, "ssh"},
 	} {
 		repo := newRepo(t, "unused", c.config, "[gpg]\n program = false")
 		gitIn(t, repo.Dir, "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
 		head := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
 		if signs, err := repo.SignsCommits(ctx); err != nil || signs != c.signs {
 			t.Errorf("%q: SignsCommits = %v, %v", c.config, signs, err)
+		}
+		if format, err := repo.SigningFormat(ctx); err != nil || format != c.format {
+			t.Errorf("%q: SigningFormat = %q, %v", c.config, format, err)
 		}
 		if _, err := repo.CommitFiles(ctx, head, "share", files, false); err != nil {
 			t.Errorf("%q: an unsigned commit: %v", c.config, err)

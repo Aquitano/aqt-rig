@@ -39,6 +39,9 @@ type Options struct {
 	DryRun bool
 	// NoPush does everything except pushing.
 	NoPush bool
+	// Scheduled is a run the timer started, which signs a share commit only where git can sign
+	// without a prompt, and otherwise leaves it to a run someone starts.
+	Scheduled bool
 }
 
 // ErrBusy is another sync holding the lock.

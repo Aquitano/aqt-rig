@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -168,5 +169,41 @@ func Test_s80_signers_take_a_shared_setting_only_with_a_trusted_signature(t *tes
 		if result := mac.sync(); result.State != state.SyncOK || mac.homeJSON("tool.json")["theme"] != c.theme {
 			t.Errorf("%s: a trusted signed commit on top brings it in: %s %s", c.name, result.State, reason(result))
 		}
+	}
+}
+
+// The timer signs a share commit only where no program can ask for a passphrase: SSH, outside
+// Windows. Otherwise it holds the value for a sync someone starts, which signs as git config says.
+func Test_s81_scheduled_sync_signs_only_without_a_prompt(t *testing.T) {
+	w := setup(t)
+	pc, mac := w.pc, w.mac
+	shareTheme(w)
+	pc.git("config", "commit.gpgSign", "true")
+	pc.writeHome("tool.json", `{"model": "opus", "theme": "light"}`)
+	remote := pc.git("rev-parse", "origin/main")
+	held := func(reason state.HeldReason) []state.SharedSetting {
+		return []state.SharedSetting{{File: "~/tool.json", Key: "theme", State: state.SharedHeld, Reason: reason}}
+	}
+	if result := pc.syncWith(sync.Options{Scheduled: true}); !reflect.DeepEqual(result.Shared, held(state.HeldForSigningByHand)) || pc.git("rev-parse", "origin/main") != remote {
+		t.Fatalf("the timer leaves an OpenPGP signature to a sync someone starts: %+v\n%s", result.Shared, strings.Join(pc.lines, "\n"))
+	}
+	if result := pc.sync(); !reflect.DeepEqual(result.Shared, held(state.HeldBySigning)) || pc.git("rev-parse", "origin/main") != remote {
+		t.Fatalf("a sync someone starts signs as git config says, and a signature that fails holds the value: %+v", result.Shared)
+	}
+	k := newKeys(t)
+	pc.git("config", "gpg.format", "ssh")
+	pc.git("config", "user.signingKey", k.trusted)
+	result := pc.syncWith(sync.Options{Scheduled: true})
+	if runtime.GOOS == "windows" {
+		if !reflect.DeepEqual(result.Shared, held(state.HeldForSigningByHand)) {
+			t.Errorf("on Windows the timer leaves an SSH signature to a sync someone starts too: %+v", result.Shared)
+		}
+		return
+	}
+	if len(result.Shared) != 1 || result.Shared[0].State != state.Shared || !strings.Contains(pc.git("cat-file", "commit", "origin/main"), "BEGIN SSH SIGNATURE") {
+		t.Fatalf("the timer signs with SSH: %+v\n%s", result.Shared, strings.Join(pc.lines, "\n"))
+	}
+	if mac.sync(); mac.homeJSON("tool.json")["theme"] != "light" {
+		t.Errorf("the signed value reaches the mac: %s", mac.readHome("tool.json"))
 	}
 }
