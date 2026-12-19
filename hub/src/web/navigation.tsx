@@ -21,8 +21,7 @@ export function Navigation() {
   const { sources } = useHub();
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
   const section = sectionOf[page];
-  // With no service linked, Models stays only while one of its views is open, so that view keeps its place.
-  const models = modelViews(sources)[0] ?? (section === "Models" ? page : undefined);
+  const models = modelViews(sources)[0];
   const targets = {
     Overview: paths.Overview,
     Machines: paths.Telemetry,
