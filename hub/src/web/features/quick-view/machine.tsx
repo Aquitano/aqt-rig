@@ -260,7 +260,9 @@ function History({ log, id }: { log: ReadonlyArray<ReportEvent>; id: string }) {
       {quiet.length > 0 && (
         <details>
           <summary>
-            {quiet.length} {quiet.length === 1 ? "report" : "reports"} with the same result
+            {quiet.length === 1
+              ? "1 report repeats the previous result"
+              : `${quiet.length} reports repeat the previous result`}
           </summary>
           {quiet.map(historyRow)}
         </details>
