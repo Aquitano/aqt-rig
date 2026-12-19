@@ -1,8 +1,28 @@
+import { useMemo } from "react";
 import { minutes } from "../../../domain/fleet";
+import { occupancy } from "../../../domain/job-history";
 import type { Worker } from "../../../domain/work";
 import { useHub } from "../../hub";
 import { Badge } from "../../ui";
 import { holdOf, workerWord } from "../words";
+
+function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; gold?: boolean }) {
+  const max = Math.max(...values, 1);
+  return (
+    <span>
+      <svg className={gold ? "spark amber" : "spark blue"} viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+        <polyline
+          stroke="currentColor"
+          strokeWidth="1.8"
+          vectorEffect="non-scaling-stroke"
+          points={values.map((n, i) => `${2 * i + 1},${29 - (26 * n) / max}`).join(" ")}
+          fill="none"
+        />
+      </svg>
+      <span className="tw:sr-only">At most {Math.max(...values, 0)} in the last hour</span>
+    </span>
+  );
+}
 
 function busySummary(data: ReadonlyArray<number | undefined>) {
   const reported = data.filter((n) => n !== undefined);
@@ -13,11 +33,26 @@ function busySummary(data: ReadonlyArray<number | undefined>) {
   return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a report`;
 }
 
-/** How busy each worker's slots were in each minute of the last hour. */
+/** How many jobs ran and waited, and how busy each worker's slots were, in each minute of the last hour. */
 export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
-  const { now, open } = useHub();
+  const { now, open, jobs, real, workload } = useHub();
+  const stats = real?.jobStats;
+  const history = useMemo(
+    () => (stats?.running.length === 60 && stats.queued.length === 60 ? stats : occupancy(jobs, now)),
+    [stats, jobs, now],
+  );
   return (
     <div className="last-hour">
+      <div className="heat">
+        <span>Running jobs</span>
+        <Sparkline values={history.running} />
+        <span className="blue">{workload.running}</span>
+      </div>
+      <div className="heat">
+        <span>Queued jobs</span>
+        <Sparkline gold values={history.queued} />
+        <span className="amber">{workload.queued}</span>
+      </div>
       <div className="heat heat-index">
         <span>Worker</span>
         <span className="section-title">
