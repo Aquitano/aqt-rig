@@ -55,7 +55,7 @@ export function Forge() {
     return <Onboarding />;
   }
   const mapChoice = <Tabs label="Worker map" choices={maps} value={map} onChange={setMap} />;
-  const workerMap = map === "Last hour" && workers.length > 0 ? (
+  const workerMap = map === "Last hour" ? (
     <LastHour workers={workers} />
   ) : (
     <>
@@ -133,7 +133,7 @@ export function Forge() {
             <small className="tw:mr-auto">
               <i className={`dot tw:mr-[5px] ${takers ? "green" : "amber"}`} /> {takerLine}
             </small>
-            {workers.length > 0 && mapChoice}
+            {mapChoice}
           </div>
           {workerMap}
         </section>

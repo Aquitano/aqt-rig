@@ -54,13 +54,13 @@ export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
         <span className="amber">{workload.queued}</span>
       </div>
       <div className="heat heat-index">
-        <span>Worker</span>
+        <span>{workers.length > 0 && "Worker"}</span>
         <span className="section-title">
           <span>−60m</span>
           <span>−30m</span>
           <span>Now</span>
         </span>
-        <span>Slots</span>
+        <span>{workers.length > 0 && "Slots"}</span>
       </div>
       {workers.map((w) => {
         const { machine: m, assigned, state } = w;
@@ -96,12 +96,14 @@ export function LastHour({ workers }: { workers: ReadonlyArray<Worker> }) {
           </button>
         );
       })}
-      <small className="key">
-        Idle <i />
-        <i />
-        <i />
-        <i /> Busy
-      </small>
+      {workers.length > 0 && (
+        <small className="key">
+          Idle <i />
+          <i />
+          <i />
+          <i /> Busy
+        </small>
+      )}
     </div>
   );
 }
