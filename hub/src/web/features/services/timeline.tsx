@@ -60,6 +60,7 @@ function Event({ item }: { item: Page["items"][number] }) {
       ) : (
         <span title={`Running estimate · $${item.cumulativeCostUsd.toFixed(4)}`}>
           {item.costUsd === null ? absent : `$${item.costUsd.toFixed(4)}`}
+          <span className="tw:sr-only">, running estimate ${item.cumulativeCostUsd.toFixed(4)}</span>
         </span>
       )}
     </li>

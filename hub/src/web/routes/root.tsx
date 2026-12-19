@@ -132,18 +132,17 @@ function Frame() {
           </button>
         </div>
       </header>
-      <main id="content" tabIndex={-1} className={`${shell} tw:outline-none`}>
+      <main id="content" tabIndex={-1} className={`${shell} tw:pb-14 tw:outline-none`}>
         <div className="tw:grid tw:h-[114px] tw:grid-cols-[minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
           <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
           <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents">
-            <button
-              type="button"
-              className={`pressable tw:flex tw:items-center tw:gap-[9px] tw:rounded-[5px] tw:p-[7px] tw:transition-colors tw:duration-300 tw:hover:bg-hover tw:max-md:gap-1.5 tw:max-md:text-[12px] tw:max-sm:col-start-1 tw:max-sm:row-start-2 tw:max-sm:self-start tw:max-sm:justify-self-start tw:max-sm:px-0 tw:max-sm:py-1.5 ${state.tone}`}
-              onClick={() => open("Guide")}
+            <span
+              role="status"
+              className={`tw:flex tw:items-center tw:gap-[9px] tw:p-[7px] tw:transition-colors tw:duration-300 tw:max-md:gap-1.5 tw:max-md:text-[12px] tw:max-sm:col-start-1 tw:max-sm:row-start-2 tw:max-sm:self-start tw:max-sm:justify-self-start tw:max-sm:px-0 tw:max-sm:py-1.5 ${state.tone}`}
             >
               <i className="dot" />
-              <span role="status">{state.label}</span>
-            </button>
+              {state.label}
+            </span>
             <Clock />
             <button
               type="button"
@@ -203,11 +202,6 @@ function Frame() {
             <Outlet />
           </div>
         )}
-        <footer className="tw:mt-8 tw:flex tw:justify-between tw:gap-2 tw:border-t tw:border-line tw:pt-[18px] tw:pb-7 tw:text-[12px] tw:text-muted tw:max-md:text-[11px]">
-          <button type="button" onClick={() => open("Guide")}>
-            Argus · Connections
-          </button>
-        </footer>
       </main>
       <Dialogs />
     </div>

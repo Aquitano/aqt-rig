@@ -172,7 +172,7 @@ Neither `status` nor a dry run sends a report. The next accepted report from a n
 
 ## Submit work from an agent
 
-Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Choose **Argus · Connections** in the page footer, then **Agent skill**, to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
+Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Open the hub menu at the top right of the page, then choose **Agent skill**, to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
 
 ```sh
 node rig-hub.cjs -c submitter.json offers --json

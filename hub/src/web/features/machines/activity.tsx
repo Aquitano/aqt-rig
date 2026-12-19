@@ -25,6 +25,15 @@ function Sparkline({ values, gold = false }: { values: ReadonlyArray<number>; go
   );
 }
 
+function busySummary(data: ReadonlyArray<number | undefined>) {
+  const reported = data.filter((n) => n !== undefined);
+  if (!reported.length) {
+    return "No report in the last hour";
+  }
+  const average = reported.reduce((sum, n) => sum + n, 0) / reported.length;
+  return `${Math.round(average * 100)}% busy on average, ${data.length - reported.length} of ${data.length} minutes without a report`;
+}
+
 export function Activity() {
   const { devices, workload, jobs, sources, now, open, real } = useHub();
   const { running, queued, workers, projects, used, slots } = workload;
@@ -133,6 +142,7 @@ export function Activity() {
                   </span>
                 </span>
                 <span className="ticks">
+                  <span className="tw:sr-only">{busySummary(data)}</span>
                   {data.map((n, i) => (
                     <i
                       key={i}
