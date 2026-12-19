@@ -111,6 +111,7 @@ strong, b { font-weight: 550 }
 small { font-size: 13px; color: var(--muted) }
 code, pre, .numeric { font: 13px/1.55 var(--mono) }
 code, pre { overflow-wrap: anywhere; white-space: pre-wrap }
+:is(th, td).numeric { text-align: right }
 .lucide, .pixel { flex: none; vertical-align: middle }
 .lucide { stroke-width: 1.7 }
 .green { color: var(--green) }

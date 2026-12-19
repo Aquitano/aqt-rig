@@ -16,6 +16,7 @@ export function Chart({
   controls,
   dates,
   summary,
+  period,
 }: {
   title: string;
   labels: [string, string];
@@ -27,6 +28,8 @@ export function Chart({
   controls?: ReactNode;
   dates?: Array<string>;
   summary?: Pair;
+  /** What the summary above the bars covers. Without it the summary reads as the latest sample. */
+  period?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const end = samples.length - 1;
@@ -51,7 +54,10 @@ export function Chart({
         <p className="empty">No readings in this period.</p>
       ) : (
         <>
-          <div className="legend">{legend(summary ?? samples[end])}</div>
+          <div className="legend">
+            {period && <span>{period}</span>}
+            {legend(summary ?? samples[end])}
+          </div>
           <div
             className={dates ? "chart daily" : "chart"}
             role="slider"

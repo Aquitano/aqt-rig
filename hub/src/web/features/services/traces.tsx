@@ -82,18 +82,19 @@ export function Traces() {
           },
           { label: "Agent", cell: (s) => s.provider },
           { label: "Machine", cell: machines },
-          { label: "Duration", className: narrowHidden, cell: duration },
-          { label: "Requests", className: narrowHidden, cell: (s) => s.requestCount },
+          { label: "Duration", numeric: true, className: narrowHidden, cell: duration },
+          { label: "Requests", numeric: true, className: narrowHidden, cell: (s) => s.requestCount },
           ...(traffic
             ? [
                 {
                   label: "Proxy calls · 1h",
+                  numeric: true,
                   className: narrowHidden,
                   cell: (s: Session) => calls.get(s.id)?.count ?? absent,
                 },
               ]
             : []),
-          { label: "API estimate", cell: (s) => usd(s.costUsd) },
+          { label: "API estimate", numeric: true, cell: (s) => usd(s.costUsd) },
           {
             label: "Last activity",
             className: "aside",

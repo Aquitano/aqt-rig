@@ -68,8 +68,8 @@ export function Storage() {
         columns={[
           { label: "Machine", cell: (m) => <MachineName machine={m} /> },
           { label: "Volume", cell: (m) => m.volume },
-          { label: "Reserve", cell: (m) => capacity(m.reserve) },
-          { label: "Above reserve", cell: (m) => capacity(Math.max(0, m.free - m.reserve)) },
+          { label: "Reserve", numeric: true, cell: (m) => capacity(m.reserve) },
+          { label: "Above reserve", numeric: true, cell: (m) => capacity(Math.max(0, m.free - m.reserve)) },
           {
             label: "Worker",
             className: (m) => `tw:max-md:col-span-full ${m.free < m.reserve ? "amber" : "muted"}`,

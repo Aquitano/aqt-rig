@@ -80,12 +80,12 @@ export function RouterCalls({ data }: { data: Traffic }) {
         id={(item) => item.name}
         columns={[
           { label: group, cell: (item) => <b>{item.name}</b> },
-          { label: "Calls", cell: (item) => item.count },
-          { label: "Success", className: (item) => (item.failed ? "amber" : "green"), cell: success },
-          { label: "Median", cell: (item) => ms(item.p50) },
-          { label: "P95", cell: (item) => ms(item.p95) },
-          { label: "First token", cell: (item) => ms(item.first) },
-          { label: "Cache reads", cell: (item) => count(item.cached) },
+          { label: "Calls", numeric: true, cell: (item) => item.count },
+          { label: "Success", numeric: true, className: (item) => (item.failed ? "amber" : "green"), cell: success },
+          { label: "Median", numeric: true, cell: (item) => ms(item.p50) },
+          { label: "P95", numeric: true, cell: (item) => ms(item.p95) },
+          { label: "First token", numeric: true, cell: (item) => ms(item.first) },
+          { label: "Cache reads", numeric: true, cell: (item) => count(item.cached) },
         ]}
       />
       <div className="section-title separated">
@@ -109,8 +109,8 @@ export function RouterCalls({ data }: { data: Traffic }) {
           },
           { label: "Provider", cell: (call) => call.provider },
           { label: "Result", className: (call) => (call.failed ? "amber" : "green"), cell: result },
-          { label: "Latency", cell: (call) => ms(call.ms) },
-          { label: "First token", className: "tw:max-[760px]:hidden", cell: (call) => ms(call.first ?? null) },
+          { label: "Latency", numeric: true, cell: (call) => ms(call.ms) },
+          { label: "First token", numeric: true, className: "tw:max-[760px]:hidden", cell: (call) => ms(call.first ?? null) },
           {
             label: "Received",
             className: "aside",

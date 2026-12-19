@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import type { Turnstash } from "../../../contract";
-import { absent, count } from "../../../domain/fleet";
+import { absent, count, total } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Metric, Tabs } from "../../ui";
 import { Bars, Coin, Down, Up } from "../../ui/icons";
@@ -54,9 +54,9 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
             </>
           ),
         },
-        { label: "Sessions", cell: (m) => m.conversations },
+        { label: "Sessions", numeric: true, cell: (m) => m.conversations },
         { label: "Last seen", cell: (m) => (m.lastSeenAt ? ago(now, Date.parse(m.lastSeenAt)) : "Never") },
-        { label: "API estimate", className: "aside", cell: (m) => usd(m.costUsd) },
+        { label: "API estimate", numeric: true, className: "aside", cell: (m) => usd(m.costUsd) },
       ]}
     />
   );
@@ -65,19 +65,19 @@ function Machines({ machines }: { machines: Turnstash["byMachine"] }) {
 const modelColumns: Array<Column<Turnstash["byModel"][number]>> = [
   { label: "Model", cell: (m) => <b>{m.modelId}</b> },
   { label: "Route", cell: (m) => m.route ?? absent },
-  { label: "Requests", className: "numeric", cell: (m) => number(m.requests) },
-  { label: "Input", className: "numeric", cell: (m) => number(m.inputTokens) },
-  { label: "Output", className: "numeric", cell: (m) => number(m.outputTokens) },
-  { label: "Cache read", className: "numeric", cell: (m) => number(m.cacheReadTokens) },
-  { label: "Cache write", className: "numeric", cell: (m) => number(m.cacheWriteTokens) },
-  { label: "API estimate", className: "numeric aside", cell: (m) => usd(m.costUsd) },
+  { label: "Requests", numeric: true, cell: (m) => number(m.requests) },
+  { label: "Input", numeric: true, cell: (m) => number(m.inputTokens) },
+  { label: "Output", numeric: true, cell: (m) => number(m.outputTokens) },
+  { label: "Cache read", numeric: true, cell: (m) => number(m.cacheReadTokens) },
+  { label: "Cache write", numeric: true, cell: (m) => number(m.cacheWriteTokens) },
+  { label: "API estimate", numeric: true, className: "aside", cell: (m) => usd(m.costUsd) },
 ];
 
 const projectColumns: Array<Column<NonNullable<Turnstash["byProject"]>[number]>> = [
   { label: "Project", cell: (p) => p.projectKey },
-  { label: "Sessions", cell: (p) => p.conversations },
-  { label: "Requests", cell: (p) => number(p.requests) },
-  { label: "API estimate", className: "aside", cell: (p) => usd(p.costUsd) },
+  { label: "Sessions", numeric: true, cell: (p) => p.conversations },
+  { label: "Requests", numeric: true, cell: (p) => number(p.requests) },
+  { label: "API estimate", numeric: true, className: "aside", cell: (p) => usd(p.costUsd) },
 ];
 
 const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[number]>> = [
@@ -85,6 +85,7 @@ const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[
   { label: "Plans", cell: (s) => s.plans.join(", ") || "No plan" },
   {
     label: "Prorated plan cost",
+    numeric: true,
     cell: (s) =>
       s.planCosts
         .map((c) =>
@@ -92,7 +93,7 @@ const subscriptionColumns: Array<Column<NonNullable<Turnstash["subscriptions"]>[
         )
         .join(" + ") || absent,
   },
-  { label: "API equivalent", className: "aside", cell: (s) => usd(s.apiUsd) },
+  { label: "API equivalent", numeric: true, className: "aside", cell: (s) => usd(s.apiUsd) },
 ];
 
 export function Tokens() {
@@ -114,25 +115,25 @@ export function Tokens() {
       <div className="metrics compact">
         <Metric
           icon={Down}
-          label="Input tokens"
+          label="Input tokens · 24h"
           value={count(overall.inputTokens)}
           sub={`${count(overall.cacheReadTokens)} cache reads`}
         />
         <Metric
           icon={Up}
-          label="Output tokens"
+          label="Output tokens · 24h"
           value={count(overall.outputTokens)}
           sub={`${count(overall.reasoningTokens)} reasoning`}
         />
         <Metric
           icon={Bars}
-          label="Requests"
+          label="Requests · 24h"
           value={count(overall.requests)}
           sub={`${count(overall.conversations)} sessions`}
         />
         <Metric
           icon={Coin}
-          label="API estimate"
+          label="API estimate · 24h"
           value={usd(overall.costUsd)}
           sub={`${overall.unpricedRequests} unpriced requests`}
         />
@@ -142,6 +143,8 @@ export function Tokens() {
           title="Daily tokens"
           labels={["Input", "Output"]}
           samples={recent.map((d) => [d.inputTokens, d.outputTokens])}
+          summary={[total(recent, (d) => d.inputTokens), total(recent, (d) => d.outputTokens)]}
+          period={`${recent.length}-day total`}
           dates={recent.map((d) => day(d.date))}
           format={(n) => (n === null ? absent : count(n))}
           peak={`Peak day · ${count(peak)}`}
