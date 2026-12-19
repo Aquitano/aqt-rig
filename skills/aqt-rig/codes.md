@@ -56,7 +56,7 @@ Findings come worst first. Start with the first one.
 | `waiting-for-values` | attention | A generated file waits for values. | Follow `values.md`. |
 | `files-unchecked` | attention | `files.error` is set: status could not compare the files with the config, such as for an unknown profile or values that do not load. | Read `files.error`, then run `aqt-rig validate`. |
 | `timer-off` | attention | Nothing syncs this machine on a schedule. | Tell the owner that `aqt-rig timer on` schedules it. |
-| `timer-outdated` | attention | The scheduled job differs from the one `aqt-rig timer on` would schedule now, such as after an upgrade moved the binary. | Tell the owner that `aqt-rig timer on` schedules it again. |
+| `timer-outdated` | attention | The scheduled job differs from the one `aqt-rig timer on` would schedule now, such as one the owner edited, or one an `apply` or `sync` started by hand did not move after an upgrade. | Tell the owner that `aqt-rig timer on` schedules it again. |
 | `timer-unknown` | attention | The scheduler could not say whether the timer is on. | Report `timer.error` to the owner. |
 | `linger-off` | attention | On Linux, the job runs only while the owner is logged in. | Tell the owner that `sudo loginctl enable-linger <user>` runs it at boot. It needs root, so leave it to them. |
 | `extension-failed` | attention | An extension failed in its last run, as `extensions.failed` lists. | Report its name and error to the owner. |

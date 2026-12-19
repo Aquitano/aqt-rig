@@ -41,6 +41,8 @@ type fakeMachine struct {
 	home string
 	// noScheduler leaves the scheduler's program off the tool path, as in a container.
 	noScheduler bool
+	// versions are what binaries of aqt-rig print for --version.
+	versions map[string]string
 }
 
 func newFakeMachine() *fakeMachine {
@@ -56,6 +58,8 @@ func (m *fakeMachine) run(_ context.Context, name string, args ...string) ([]byt
 	m.ran = append(m.ran, strings.Join(append([]string{name}, args...), " "))
 	job := jobName.FindString(strings.Join(args, " "))
 	switch {
+	case slices.Equal(args, []string{"--version"}) && m.versions[name] != "":
+		return []byte(m.versions[name]), nil
 	case name == "mise" && args[0] == "ls":
 		answer := m.tools[0]
 		if len(m.tools) > 1 {
@@ -357,6 +361,56 @@ func TestStatusSaysTheJobIsOutdatedUntilTimerOnSchedulesThisBinary(t *testing.T)
 	f.expect(0, "--repo", f.repo, "timer", "on")
 	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
 		t.Errorf("status after timer on:\n%s", out)
+	}
+}
+
+// After an upgrade, a sync or apply typed by hand moves the job to the new release. A dry run only
+// says so, and the timer's own sync, an older release, a dev build and a release the pin refuses
+// leave the job outdated.
+func TestARunByHandMovesTheTimerToANewerRelease(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.committed()
+	f.machine = newFakeMachine()
+	old := "/opt/aqt-rig/0.8.0/aqt-rig"
+	f.machine.versions = map[string]string{old: "aqt-rig version 0.8.0 (commit c7a43c18917b)\n"}
+	f.executable, f.version = old, "0.8.0"
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.executable = binary
+	outdated := "timer     outdated: aqt-rig timer on --repo " + printed(f.repo) + "\n"
+	for _, run := range []struct {
+		version string
+		args    []string
+	}{
+		{"0.7.0", []string{"apply"}},
+		{"dev", []string{"apply"}},
+		{"0.9.0", []string{"sync", "--scheduled"}},
+		{"0.9.0", []string{"apply", "--dry-run"}},
+	} {
+		f.version = run.version
+		out := f.expect(0, append([]string{"--repo", f.repo}, run.args...)...)
+		dryRun := run.args[len(run.args)-1] == "--dry-run"
+		if strings.Contains(out, "timer    would move aqt-rig-sync from release 0.8.0 to 0.9.0\n") != dryRun || strings.Contains(out, "timer    moved") {
+			t.Errorf("%s %v:\n%s", run.version, run.args, out)
+		}
+		if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, outdated) {
+			t.Errorf("status after %s %v:\n%s", run.version, run.args, out)
+		}
+	}
+	f.write(f.repo, "rig.yaml", "rig: 0.8.0\n")
+	f.git(f.repo, "commit", "-qam", "pin 0.8.0")
+	if out := f.expect(3, "--repo", f.repo, "sync"); strings.Contains(out, "timer    moved") {
+		t.Errorf("sync by hand on a release the pin refuses:\n%s", out)
+	}
+	f.write(f.repo, "rig.yaml", "rig: \">=0.9.0\"\n")
+	f.git(f.repo, "commit", "-qam", "pin 0.9.0 or later")
+	for _, command := range []string{"sync", "apply"} {
+		if out := f.expect(0, "--repo", f.repo, command); command == "sync" != strings.Contains(out, "timer    moved aqt-rig-sync from release 0.8.0 to 0.9.0\n") {
+			t.Errorf("%s by hand:\n%s", command, out)
+		}
+		if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
+			t.Errorf("status after %s by hand:\n%s", command, out)
+		}
 	}
 }
 

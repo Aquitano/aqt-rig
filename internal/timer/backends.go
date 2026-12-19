@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"fmt"
+	"html"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +64,26 @@ func (b systemd) removed(ctx context.Context) error {
 	return b.systemctl(ctx, "daemon-reload")
 }
 
+func (b systemd) binary(job string) string {
+	data, _ := os.ReadFile(filepath.Join(b.dir, job+".service"))
+	_, line, _ := strings.Cut(string(data), "\nExecStart=")
+	line, _, _ = strings.Cut(line, "\n")
+	var first string
+	if rest, quoted := strings.CutPrefix(line, `"`); quoted {
+		var out strings.Builder
+		for i := 0; i < len(rest) && rest[i] != '"'; i++ {
+			if rest[i] == '\\' && i+1 < len(rest) {
+				i++
+			}
+			out.WriteByte(rest[i])
+		}
+		first = out.String()
+	} else {
+		first, _, _ = strings.Cut(line, " ")
+	}
+	return strings.NewReplacer("%%", "%", "$$", "$").Replace(first)
+}
+
 // systemdCommand quotes each argument for ExecStart, where % and $ are expanded.
 func systemdCommand(args []string) string {
 	quoted := make([]string, 0, len(args))
@@ -101,6 +124,16 @@ func (b launchd) files(job string, spec Spec) []file {
 	fmt.Fprintf(&plist, "\t<key>StartInterval</key>\n\t<integer>%d</integer>\n\t<key>RunAtLoad</key>\n\t<true/>\n", int(spec.SyncEvery/time.Second))
 	plist.WriteString("</dict>\n</plist>\n")
 	return []file{{filepath.Join(b.dir, job+".plist"), []byte(plist.String())}}
+}
+
+var firstProgramArgument = regexp.MustCompile(`<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>`)
+
+func (b launchd) binary(job string) string {
+	data, _ := os.ReadFile(filepath.Join(b.dir, job+".plist"))
+	if found := firstProgramArgument.FindSubmatch(data); found != nil {
+		return html.UnescapeString(string(found[1]))
+	}
+	return ""
 }
 
 func (b launchd) target(job string) string {
@@ -186,6 +219,53 @@ func (b taskScheduler) files(job string, spec Spec) []file {
 </Task>
 `
 	return []file{{filepath.Join(b.dir, job+".xml"), utf16File(strings.ReplaceAll(task, "\n", "\r\n"))}}
+}
+
+var taskArguments = regexp.MustCompile(`<Arguments>--headless ([^<]*)</Arguments>`)
+
+func (b taskScheduler) binary(job string) string {
+	data, _ := os.ReadFile(filepath.Join(b.dir, job+".xml"))
+	if len(data) < 2 {
+		return ""
+	}
+	units := make([]uint16, 0, len(data)/2)
+	for i := 2; i+1 < len(data); i += 2 {
+		units = append(units, binary.LittleEndian.Uint16(data[i:]))
+	}
+	if found := taskArguments.FindStringSubmatch(string(utf16.Decode(units))); found != nil {
+		return firstWindowsArg(html.UnescapeString(found[1]))
+	}
+	return ""
+}
+
+// firstWindowsArg is the first argument of a command line, split the way windowsArg quotes it.
+func firstWindowsArg(line string) string {
+	var out strings.Builder
+	quoted, backslashes := false, 0
+	for _, r := range line {
+		switch r {
+		case '\\':
+			backslashes++
+			continue
+		case '"':
+			out.WriteString(strings.Repeat(`\`, backslashes/2))
+			if backslashes%2 == 1 {
+				out.WriteRune(r)
+			} else {
+				quoted = !quoted
+			}
+			backslashes = 0
+			continue
+		}
+		out.WriteString(strings.Repeat(`\`, backslashes))
+		backslashes = 0
+		if (r == ' ' || r == '\t') && !quoted {
+			return out.String()
+		}
+		out.WriteRune(r)
+	}
+	out.WriteString(strings.Repeat(`\`, backslashes))
+	return out.String()
 }
 
 func (b taskScheduler) registered(ctx context.Context, job string) (bool, error) {

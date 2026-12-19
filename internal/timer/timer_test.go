@@ -293,6 +293,43 @@ func TestAnOnAfterAFailedOneLoadsTheDefinitionOnDisk(t *testing.T) {
 	}
 }
 
+// OtherBinary reads back the binary each scheduler's job runs, quoted as it writes it, and names it
+// only while that binary is all that differs from the job On would write now.
+func TestOtherBinaryNamesTheBinaryOfAJobThatDiffersInNothingElse(t *testing.T) {
+	for _, system := range []config.OS{config.Linux, config.Mac, config.Windows} {
+		w := setup(t, system)
+		ctx := context.Background()
+		want := w.spec
+		other := func() string {
+			found, err := w.timer.OtherBinary(ctx, want)
+			if err != nil {
+				t.Fatalf("%s: %v", system, err)
+			}
+			return found
+		}
+		if found := other(); found != "" {
+			t.Errorf("%s: a job that is off runs %q", system, found)
+		}
+		for _, old := range []string{`/opt/aqt rig/0.8.0/a"q%t$-rig`, `C:\Users\Me Too\mise\0.8.0\aqt-rig.exe`, `C:\odd "dir\\`} {
+			w.spec.Binary = old
+			if err := w.on(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if found := other(); found != old {
+				t.Errorf("%s: the job runs %q, read back as %q", system, old, found)
+			}
+		}
+		want.Binary = w.spec.Binary
+		if found := other(); found != "" {
+			t.Errorf("%s: a job that runs this binary differs in %q", system, found)
+		}
+		want.Binary, want.SyncEvery = "/opt/new/aqt-rig", time.Hour
+		if found := other(); found != "" {
+			t.Errorf("%s: a job with another interval differs only in %q", system, found)
+		}
+	}
+}
+
 func TestASchedulerThatCannotBeAskedIsUnknown(t *testing.T) {
 	noBus := func(_ context.Context, name string, args ...string) ([]byte, error) {
 		return nil, &command.Error{Name: name, Args: args, Code: 1, Stderr: "Failed to connect to bus: No medium found", Err: errors.New("exit status 1")}
