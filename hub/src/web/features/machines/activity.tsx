@@ -138,8 +138,11 @@ export function Activity() {
               <button type="button" key={m.name} className="heat" onClick={() => open(m)}>
                 <span className="inline">
                   <Badge small machine={m} />
-                  <span className="tw:line-clamp-2" title={m.name}>
-                    {m.name}
+                  <span className="tw:min-w-0">
+                    <span className="tw:line-clamp-2" title={m.name}>
+                      {m.name}
+                    </span>
+                    {hold && <small className={`tw:block ${hold.tone}`}>{hold.label}</small>}
                   </span>
                 </span>
                 <span className="ticks">
@@ -160,7 +163,6 @@ export function Activity() {
                 ) : (
                   <span className="blue">
                     {assigned.length} / {m.slots}
-                    {hold && <small className={`tw:block ${hold.tone}`}>{hold.label}</small>}
                   </span>
                 )}
               </button>
