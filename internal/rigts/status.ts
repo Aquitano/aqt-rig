@@ -43,6 +43,12 @@ export interface Status {
     }[] | null;
     readonly pushed: number;
     readonly held: number;
+    readonly shared_settings?: readonly {
+      readonly file: string;
+      readonly key: string;
+      readonly state: "shared" | "conflict" | "held";
+      readonly reason?: "config-unpushed" | "no-push" | "push-failed" | "not-allowed" | "no-commit" | "sign-failed" | "sign-by-hand";
+    }[];
     readonly hint?: string;
   };
   readonly waiting: {

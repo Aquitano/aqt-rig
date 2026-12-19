@@ -85,20 +85,20 @@ type ShellOf<O extends OS> = O extends "windows" ? Shell : "sh";
 
 declare const setting: unique symbol;
 
-/** A value of m.json or m.toml that track() or enforce() wrapped: each leaf below it follows that mode, unless a nearer one says otherwise. */
+/** A value of m.json or m.toml that local(), enforce() or sync() wrapped: each leaf below it follows that mode, unless a nearer one says otherwise. */
 export interface Setting<T> {
   readonly [setting]: T;
 }
 
 type Scalar = Val<string> | Val<number> | Val<boolean> | Secret<string | number | boolean>;
 
-/** What a file aqt-rig writes may hold: literals, and values of the machine. A key whose value is undefined is left out, as JSON.stringify leaves it out. track() and enforce() may wrap any value but an item of a list. */
+/** What a file aqt-rig writes may hold: literals, and values of the machine. A key whose value is undefined is left out, as JSON.stringify leaves it out. local() and enforce() may wrap any value but an item of a list. */
 export type DocValue = Scalar | null | readonly ListItem[] | { readonly [key: string]: DocValue | undefined } | Setting<DocValue>;
 
-/** What a list in a file may hold: a list is one leaf, so nothing in it takes track() or enforce(). */
+/** What a list in a file may hold: a list is one leaf, so nothing in it takes local() or enforce(). */
 type ListItem = Scalar | null | readonly ListItem[] | { readonly [key: string]: ListItem | undefined };
 
-/** T, with a value of the machine allowed wherever T has a string, a number or a boolean, and track() or enforce() around any value but an item of a list. */
+/** T, with a value of the machine allowed wherever T has a string, a number or a boolean, and local() or enforce() around any value but an item of a list. */
 export type Doc<T> = Wrappable<T> | Setting<Wrappable<Exclude<T, undefined>>>;
 
 type Wrappable<T> = T extends string | number | boolean
@@ -109,7 +109,7 @@ type Wrappable<T> = T extends string | number | boolean
       ? DocArray<T>
       : T extends object ? { readonly [K in keyof T]: Doc<T[K]> } : never;
 
-/** T as an item of a list holds it: as Doc, without track() and enforce(). */
+/** T as an item of a list holds it: as Doc, without local() and enforce(). */
 type Plain<T> = T extends string | number | boolean
   ? Val<T> | Secret<T>
   : T extends null | undefined
@@ -184,7 +184,7 @@ interface Common<O extends OS> {
   clean(...folders: ("~" | HomePath)[]): void;
   /** Links each skill in `from`, a folder of the repo, into `dir`, one link per skill, and leaves every other entry of `dir` alone. */
   skills<F extends SkillSource>(dir: HomePath, from: F, options?: SkillsOptions<F>): void;
-  /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets and puts each back after an app changes it, but a list and what track() wraps; the app keeps every other key. */
+  /** Sets these keys in a JSON file. aqt-rig owns the keys a profile sets and puts each back after an app changes it, but a list and what local() wraps; the app keeps every other key. */
   json<P extends HomePath>(target: P, doc: FileDoc<P, JsonFiles, { readonly [key: string]: DocValue | undefined }>): void;
   /** Sets these keys in a TOML file, keeping its comments and layout, as m.json sets them in a JSON file. The app keeps every other key. */
   toml<P extends HomePath>(target: P, doc: FileDoc<P, TomlFiles, { readonly [key: string]: TomlValue | undefined }>): void;
@@ -289,15 +289,16 @@ function fail(message: string): never {
   throw new Error(`aqt-rig: ${message}`);
 }
 
-type Mode = "track" | "enforce";
+type Mode = "local" | "enforce" | "sync";
+type Wrapped = { mode: Mode; value: unknown; choices?: readonly string[] };
 
-// wrappers are the objects track() and enforce() returned, so a copy of one, made by a spread,
+// wrappers are the objects local() and enforce() returned, so a copy of one, made by a spread,
 // fails instead of keeping only the wrapped value.
 const wrappers = new WeakSet<object>();
 
-function settingOf(value: unknown, where: string): { mode: Mode; value: unknown } | undefined {
+function settingOf(value: unknown, where: string): Wrapped | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const setting = (value as { [SETTING]?: { mode: Mode; value: unknown } })[SETTING];
+  const setting = (value as { [SETTING]?: Wrapped })[SETTING];
   if (setting && !wrappers.has(value)) fail(`${where} spreads ${setting.mode}() into an object, which would keep only the wrapped value; wrap the whole object instead`);
   return setting;
 }
@@ -379,18 +380,47 @@ export function fmt(strings: TemplateStringsArray, ...values: unknown[]): unknow
   return makeRef(where, { fmt: parts });
 }
 
-/** Keeps an app's change to each leaf of value and reports it, and writes a change of the profile only while the leaf still holds what aqt-rig wrote. Only m.json and m.toml take it, and not inside a list. */
-export function track<const T>(value: T): Setting<T> {
-  return wrap("track", value);
+/** Keeps an app's change to each leaf of value on this machine and reports it, and writes a change of the profile only while the leaf still holds what aqt-rig wrote. Only m.json and m.toml take it, and not inside a list. */
+export function local<const T>(value: T): Setting<T> {
+  return wrap("local", value);
 }
 
-/** Writes the declared value of each leaf of value back once an app changes it. A leaf without a mode is enforced, but for a list, so it matters inside track() and around a list. Only m.json and m.toml take it, and not inside a list. */
+/** @deprecated The earlier name of local(), which a repo written for 0.9 still calls. */
+export const track = local;
+
+/** Writes the declared value of each leaf of value back once an app changes it. A leaf without a mode is enforced, but for a list, so it matters inside local() and around a list. Only m.json and m.toml take it, and not inside a list. */
 export function enforce<const T>(value: T): Setting<T> {
   return wrap("enforce", value);
 }
 
-function wrap<T>(mode: Mode, value: T): Setting<T> {
-  const wrapper = Object.freeze({ [SETTING]: { mode, value } });
+/**
+ * Shares an app's change to this key with every machine: sync commits it to the repo and pushes it, and the other machines take it in. value is where every machine starts: a boolean, or a string that choices lists. Only m.json and m.toml take it, and not inside a list.
+ * sync("dark", ["dark", "light"])
+ */
+export function sync(value: boolean): Setting<boolean>;
+export function sync<const C extends readonly [string, ...string[]]>(value: C[number], choices: C): Setting<C[number]>;
+export function sync(value: unknown, choices?: unknown): unknown {
+  if (refOf(value)) fail("sync() takes a literal, not a value of the machine: every machine shares one value, which the repo holds");
+  if (typeof value === "boolean") {
+    if (choices !== undefined) fail("sync() takes choices only for a string");
+    return wrap("sync", value);
+  }
+  if (typeof value !== "string") {
+    const what = Array.isArray(value) ? "a list" : value === null ? "null" : typeof value === "object" ? "an object" : `a ${typeof value}`;
+    fail(`sync() takes a boolean, or a string and the strings it may be, not ${what}`);
+  }
+  if (!Array.isArray(choices) || choices.length === 0 || !choices.every((choice) => typeof choice === "string")) {
+    fail(`sync(${JSON.stringify(value)}) takes the list of strings it may be, as in sync("dark", ["dark", "light"])`);
+  }
+  for (const text of [value, ...choices]) {
+    if (splitMarks(text, "sync()").some((part) => typeof part !== "string")) fail("sync() takes a literal, not a value of the machine: every machine shares one value, which the repo holds");
+  }
+  if (!choices.includes(value)) fail(`sync(${JSON.stringify(value)}) is not one of its choices ${JSON.stringify(choices)}`);
+  return wrap("sync", value, [...choices]);
+}
+
+function wrap<T>(mode: Mode, value: T, choices?: readonly string[]): Setting<T> {
+  const wrapper = Object.freeze({ [SETTING]: choices ? { mode, value, choices } : { mode, value } });
   wrappers.add(wrapper);
   return wrapper as unknown as Setting<T>;
 }
@@ -497,13 +527,14 @@ function splitMarks(value: string, where: string): Encoded[] {
 }
 
 // encode turns what rig.ts passed into what the plan holds: JSON, with {"$rig": ...} for a value
-// of the machine and for a mode with the value it wraps. Modes says where track() and enforce()
+// of the machine and for a mode with the value it wraps. Modes says where local() and enforce()
 // may stand: in the data of m.json and m.toml, but not in a list there.
 function encode(value: unknown, where: string, modes: "taken" | "in-list" | "refused" = "refused"): Encoded {
   const wrapped = settingOf(value, where);
   if (wrapped) {
     if (modes === "refused") fail(`${where} holds ${wrapped.mode}(), which only m.json and m.toml take`);
     if (modes === "in-list") fail(`${where} holds ${wrapped.mode}() inside a list, which is one value; wrap the whole list instead`);
+    if (wrapped.mode === "sync") return { $rig: { mode: "sync", value: wrapped.value as boolean | string, choices: [...(wrapped.choices ?? [])] } };
     return { $rig: { mode: wrapped.mode, value: encode(wrapped.value, where, modes) } };
   }
   const ref = refOf(value);

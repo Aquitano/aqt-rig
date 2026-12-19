@@ -9,6 +9,7 @@
 5. Pushes when the difference to the remote touches only own skills and files marked `sync: true`. Any other change waits for the owner's own push.
 6. Applies when the checkout moved, or the last apply failed, held back or waited for values. An unattended apply writes no file and runs no step while an input such as `rig.ts` differs from HEAD: it links skills and waits until each input matches HEAD.
 7. Otherwise checks the settings: it writes only the `m.json` and `m.toml` files, so an enforced key an app changed is put back within one sync interval, with no new commit. It runs no step, makes no link and saves no apply result, so `apply` in `status --json` still describes the last full apply. `sync --json` reports it under `result.settings`, and a file that fails there makes sync exit 1. When one of those files' targets still holds a link or a file of another kind that aqt-rig recorded, as after an apply of a draft, sync runs a full apply instead, which settles it.
+8. Shares what apps changed at keys that `sync()` wraps: one commit to `preferences/`, pushed before the checkout moves to it, so every machine takes the value on its next sync. A config commit of this machine that is not pushed holds it, and so does `--no-push`. With `commit.gpgSign` set in git config, git signs that commit, and a signature that fails holds the value. The timer signs only with SSH through git's own `ssh-keygen` on Linux and macOS, from a key file without a passphrase and without the SSH agent, and holds any other signed share as `sign-by-hand` for a sync someone starts at a terminal. `sync.shared_settings` in `status --json` and `sync --json` names each key and what became of it.
 
 A repo without a remote is local only: sync commits own skills and applies, fetches and pushes nothing, and ends `ok`. Until the first commit it commits nothing.
 
@@ -52,7 +53,7 @@ aqt-rig sync --repo "<repo.path>"
 On `mismatch` or `too-old`, `health` has `rig-version-held`, and sync stops as `blocked` with `sync.reason.code` `rig-version`. `init`, `apply`, `apply --dry-run` and `diff` exit 3 and apply nothing, and no extension runs. Sync's own commits stay local and unpushed until then.
 
 1. Tell the owner to install a release the pin allows, for example `mise use -g github:Aquitano/aqt-rig@<version>`.
-2. Once `machine.aqt_rig_pin_verdict` is `matches` or `satisfied`, run `aqt-rig sync` to take in what the hold kept back. When it runs a newer release than the timer's job, it moves the job to it and prints a `timer` line. If `timer.state` in `status --json` is still `outdated` after that, tell the owner to run `aqt-rig timer on`.
+2. Once `machine.aqt_rig_pin_verdict` is `matches` or `satisfied`, run `aqt-rig sync` to take in what the hold kept back. When it runs a newer release than the timer's job, or the job's binary is gone, it moves the job to it and prints a `timer` line. If `timer.state` in `status --json` is still `outdated` after that, tell the owner to run `aqt-rig timer on`.
 3. Run `aqt-rig skill install --local` (or `--global`) to update an installed copy of this skill to the new release.
 
 Never edit or remove `rig:` to match this machine. Only the owner changes the pin, with `aqt-rig pin <version>` or `aqt-rig pin --min <version>`.

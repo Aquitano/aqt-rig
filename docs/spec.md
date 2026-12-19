@@ -38,11 +38,11 @@ For each of them it keeps a record with two values: `before`, what was there bef
 | Nothing, or what aqt-rig wrote | Writes the new value |
 | Something you had before | Keeps it and reports it as **in the way**. One question at a terminal offers to replace everything in the way |
 | An app changed an **enforced** key | Puts it back |
-| An app changed a **tracked** key, or you edited a whole file | Keeps the change and reports it |
+| An app changed a **local** key, or you edited a whole file | Keeps the change and reports it |
 | A dead link, or a link into the config repo, where a link or file should go | Replaces it without asking, except for a skill link it did not record (see Skills) |
 | A key the profile does not declare | Never writes, removes or reports it |
 
-- In `m.json` and `m.toml` a scalar is enforced and a list is tracked, unless `enforce()` or `track()` says otherwise.
+- In `m.json` and `m.toml` a scalar is enforced and a list is local, unless `enforce()`, `local()` or `sync()` says otherwise. The nearest wrapper wins.
 - A key that an app changed before aqt-rig first enforced it is in the way once.
 - A value that a yes replaces becomes `before`. A real file or folder that a link replaces moves to `<path>.pre-aqt-rig`. The first write into a file you already had copies it there too. A yes removes a link in the way without touching what it points to.
 - `apply --overwrite <file>` also takes the profile's value where an app's change was kept. Nothing keeps that change.
@@ -53,6 +53,18 @@ When a line goes from `rig.ts`, its `m.when` stops holding, or the machine takes
 
 - A whole file and a link give back what was there before, as long as they still hold what aqt-rig wrote. Otherwise your change stays.
 - A JSON or TOML key keeps its current value, and aqt-rig stops managing it. It removes such a key only when it created it and a key the profile still declares needs its place.
+
+The wrapper of a JSON or TOML key decides what becomes of an app's change to it:
+
+| Wrapper | An app changes the key on one machine |
+|---|---|
+| `enforce()` | apply puts the profile's value back |
+| `local()` | the change stays on that machine |
+| `sync()` | sync commits the change to `preferences/`, and every machine takes it |
+
+- `sync()` takes a boolean, or a string and the strings it may be, as `sync("dark", ["dark", "light"])`. It takes no object, list or value of the machine. Sync shares nothing else of the file.
+- Sync shares a change only after every config commit of this machine is pushed, and with `--no-push` it shares none. `status` and `sync --json` name each held key and why.
+- When the repo's value changed too, the app's value stays on that machine, and sync reports the key as a conflict. No output shows the value. `apply --overwrite <file>` takes the repo's.
 
 A call that needs a value the machine does not have **waits**. Nothing of that file is written or given back, and the run does not fail.
 
@@ -84,8 +96,9 @@ The timer runs `aqt-rig sync` every `sync.every`, an hour in the example. One ru
 4. Moves the checkout forward, or merges when both sides have commits. It tests the merge outside the working tree first. On a conflict, or when git would overwrite a local file, nothing changes and the run stops.
 5. Pushes, but only when every outgoing commit touches nothing except own skills and marked files. Your other commits wait for your own push.
 6. Runs `apply` when the commit changed, or the last apply failed, held back or waits for values. Otherwise it only puts enforced keys back.
+7. Shares what apps changed at keys that `sync()` wraps, in one commit that it pushes before the checkout moves to it.
 
-Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there. A repo without a remote only commits and applies.
+Sync never rebases, never force-pushes, never stashes and never resolves a conflict. git never waits for a password there, except that a sync you start yourself at a terminal signs a share commit as git config says, and the signing program may ask for its passphrase there. A repo without a remote only commits and applies.
 
 An unattended apply **holds back** while `rig.yaml`, `rig.ts`, a file it loads, `machines.yaml` or `.env.schema` differs from the last commit, so a draft never reaches the machine on its own. It then only links the skills the last apply linked.
 
@@ -105,6 +118,7 @@ signers: ~/.config/aqt-rig/allowed_signers
 - Config is every file outside the skill folders, a file directly in a group included. A change to it comes in only as the tree of a signed commit. Otherwise sync stops as `blocked` with the code `update-refused`.
 - It fails closed: a signers file that cannot be read, git before 2.34 or a missing `ssh-keygen` stops the sync.
 - The setting is not in the repo, so no commit can turn it off.
+- A value that `sync()` shares is config. Sync signs its commit when git config sets `commit.gpgSign`, with the key and format git config names, and leaves it unsigned when it is unset or false. A signature that fails holds the value, and it is never committed unsigned instead. The timer signs only with SSH through git's own `ssh-keygen` on Linux and macOS, with neither `gpg.ssh.program` nor `gpg.ssh.defaultKeyCommand` set, and gives it no terminal, askpass or SSH agent, so only a key file without a passphrase signs. Otherwise, or when that signature fails, it holds the value as `sign-by-hand`, and a sync you start at a terminal signs it with the agent or a passphrase as usual. A machine with `signers` takes it only when a key in its file made an SSH signature. An unsigned commit, an OpenPGP signature or another SSH key stops that machine as `blocked` until you sign a commit that holds the value.
 - Files in a skill folder are not checked, so the config must not link, import or run one. A skill is also text that an agent follows. `init` trusts the first clone. `git pull` by hand is not checked.
 
 To turn it on, sign your commits with an SSH key (`git config --global gpg.format ssh`, `user.signingkey` and `commit.gpgsign true`), write one line per trusted key into the file, such as `me@example.com ssh-ed25519 AAAA...`, and copy it to each machine outside the repo.
@@ -142,7 +156,7 @@ A machine with nobody there to unlock 1Password needs a service account token un
 
 ## Upgrades and the timer
 
-The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on. An `apply` or `sync` you start yourself moves the job to its own binary, and says so, when the job differs from what `timer on` would schedule only in its binary, the job's binary is an older release, and the repo's pin allows the running one. The timer's own sync, a dev build and a dry run never move it, and a job that is off or that you changed stays as it is. Otherwise `status` says `outdated`, and `aqt-rig timer on` schedules it again.
+The timer is one job that runs `sync`: a systemd user timer, a launchd agent or a scheduled task. It keeps running the binary that turned it on. An `apply` or `sync` you start yourself moves the job to its own binary, and says so, when the job differs from what `timer on` would schedule only in its binary, the job's binary is an older release or is gone, and the repo's pin allows the running one. The timer's own sync, a dev build and a dry run never move it, and a job that is off or that you changed stays as it is. Otherwise `status` says `outdated`, and `aqt-rig timer on` schedules it again.
 
 The timer's sync upgrades only what `upgrade.managers` in `rig.yaml` names, `mise` or `brew-formulae`, and nothing without that key. A sync you run yourself never upgrades. `aqt-rig upgrade` upgrades both when the key is missing. Every upgrade stays within the versions your files pin. `aqt-rig` never turns on lingering on Linux and says when it is off.
 

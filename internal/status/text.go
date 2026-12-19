@@ -11,6 +11,7 @@ import (
 	"github.com/Aquitano/aqt-rig/internal/config"
 	"github.com/Aquitano/aqt-rig/internal/names"
 	"github.com/Aquitano/aqt-rig/internal/state"
+	"github.com/Aquitano/aqt-rig/internal/sync"
 )
 
 // Text writes the status for people, one labelled line per part. user is the account the
@@ -153,6 +154,33 @@ func (t text) syncLines(s Sync) {
 	}
 	if s.Hint != "" {
 		t.more(s.Hint)
+	}
+	t.shared(s.Shared)
+}
+
+// shared names the keys sync() wraps that the last sync did not share, and why, without values.
+func (t text) shared(settings []state.SharedSetting) {
+	var conflicts []string
+	held := map[state.HeldReason][]string{}
+	var reasons []state.HeldReason
+	for _, s := range settings {
+		name := s.Key + " in " + s.File
+		switch s.State {
+		case state.SharedConflict:
+			conflicts = append(conflicts, name)
+		case state.SharedHeld:
+			if _, seen := held[s.Reason]; !seen {
+				reasons = append(reasons, s.Reason)
+			}
+			held[s.Reason] = append(held[s.Reason], name)
+		case state.Shared:
+		}
+	}
+	if len(conflicts) > 0 {
+		t.line("shared", names.List(conflicts)+": kept here, the repo's value changed too; aqt-rig apply --overwrite <file> takes the repo's")
+	}
+	for _, reason := range reasons {
+		t.line("shared", names.List(held[reason])+": not shared yet, "+sync.HeldText(reason))
 	}
 }
 

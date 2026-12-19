@@ -128,7 +128,10 @@ type Sync struct {
 	Committed        []Commit        `json:"committed"`
 	Pushed           int             `json:"pushed"`
 	Held             int             `json:"held"`
-	Hint             string          `json:"hint,omitempty"`
+	// Shared are the keys sync() wraps that an app changed here, and what the last sync did with
+	// each. It is optional, so a hub that reads schema 8 takes reports with and without it.
+	Shared []state.SharedSetting `json:"shared_settings,omitempty"`
+	Hint   string                `json:"hint,omitempty"`
 }
 
 // Commit is a commit the last sync made, of an own skill or of a file a call marks with sync: true.
@@ -421,6 +424,7 @@ func SyncOf(record *state.SyncRecord, rig config.Rig, repo string) Sync {
 	for _, c := range last.Committed {
 		s.Committed = append(s.Committed, Commit(c))
 	}
+	s.Shared = last.Shared
 	s.Hint = syncHint(last)
 	return s
 }
@@ -431,7 +435,7 @@ func syncHint(last state.SyncResult) string {
 		return "this machine and the remote changed the same files; merge them with git, then the next sync continues"
 	case state.SyncBlocked:
 		if last.Reason != nil && last.Reason.Code == state.ReasonRigVersion {
-			return "sync took in nothing and applied nothing, and its commits stay local; install the release the repo pins and turn the timer on again, then the next sync continues"
+			return "sync took in nothing and applied nothing, and its commits stay local; install the release the repo pins and start a sync by hand, which continues and can move the timer to it; if status still says the timer is outdated, turn it on again"
 		}
 		return "sync changed nothing; fix what the reason names, then the next sync continues"
 	case state.SyncOffline:

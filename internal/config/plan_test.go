@@ -357,3 +357,53 @@ func problemsOf(root string) []string {
 	}
 	return problems
 }
+
+// A key that sync() wraps takes the value its file in preferences/ holds, which the plan reads it
+// from, and a file that holds a value sync() does not allow fails the load and validate.
+func TestAKeySyncWrapsTakesTheValueTheRepoShares(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rig.yaml", "")
+	rigtest.Write(t, root, rigtest.Config{
+		Profiles: map[string]rigtest.Profile{"p": {OS: config.Linux, Use: []string{"base"}}},
+		Modules:  []rigtest.Module{{Dir: "base", Files: []rigtest.File{{Target: "~/.app.json", JSON: map[string]any{"ui": map[string]any{"theme": rigtest.Sync("dark", "dark", "light")}}}}}},
+	})
+	key := []string{"ui", "theme"}
+	file := config.PreferenceFile("~/.app.json", key)
+	theme := func() (string, []string, error) {
+		plan, err := config.Load(root, "p", config.Linux)
+		if err != nil {
+			return "", nil, err
+		}
+		return string(plan.Calls[0].Doc.Leaves()[0].Value.Raw), plan.Inputs, nil
+	}
+	if got, inputs, err := theme(); err != nil || got != `"dark"` || !slices.Contains(inputs, file) {
+		t.Fatalf("without a shared value: %s, inputs %v, %v", got, inputs, err)
+	}
+	share := func(value string) {
+		data, err := config.Preference{Target: "~/.app.json", Key: key, Value: []byte(value)}.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, file, string(data))
+	}
+	share(`"light"`)
+	if got, inputs, err := theme(); err != nil || got != `"light"` || !slices.Contains(inputs, file) {
+		t.Errorf("with light shared: %s, inputs %v, %v", got, inputs, err)
+	}
+	write(t, root, file, `{"target": "~/.app.json", "key": ["ui", "theme"], "value": "light"} {}`)
+	if _, _, err := theme(); err == nil || !strings.HasSuffix(err.Error(), "does not name that file and key") {
+		t.Errorf("a file with more after its value: %v", err)
+	}
+	long := `"` + strings.Repeat(`\"`, 2100) + `"`
+	if data, err := (config.Preference{Target: "~/.app.json", Key: key, Value: []byte(long)}).Encode(); err == nil {
+		t.Errorf("encoded a file of %d bytes, longer than any preference file read back", len(data))
+	}
+	share(`"dim"`)
+	want := file + `: is the shared value of ui.theme in file ~/.app.json at base/rig.ts:4, and holds "dim", which sync() there does not allow`
+	if _, _, err := theme(); err == nil || err.Error() != want {
+		t.Errorf("with dim shared: %v\nwant: %s", err, want)
+	}
+	if got := problemsOf(root); !slices.Equal(got, []string{want}) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
+	}
+}

@@ -19,7 +19,7 @@ You install the agents yourself. `lib/agents/adapters/` has one file per agent, 
 - Claude reads `~/.claude/skills`. Codex and OpenCode share `~/.agents/skills`, so both need the same selection, and the build fails when they differ. OpenCode also reads Claude's folder, so a skill you exclude only for OpenCode can still reach it.
 - `mcp` writes a token only into `~/.config/mcp-tokens/`. Codex on Windows cannot read it from there, so the build refuses that.
 - `gateway` writes an address and a key, and never stores or copies an agent's login. Without `key`, each agent sends its own login to that address. `{ url, key }` is for a gateway that serves both APIs at one address, as [CLIProxyAPI](cliproxy.md) does. `{ anthropic, openai, key }` sets each address on its own, the OpenAI one with `/v1`.
-- `settings` sets keys of the agent's own settings file. Put `track()` around a key the agent changes itself, such as the model.
+- `settings` sets keys of the agent's own settings file. Put `local()` around a key the agent changes itself, such as the model.
 
 ## Change what it does
 

@@ -62,7 +62,7 @@ func (m *machine) files() []generated.File {
 	}
 	for i := range settings.Members {
 		if settings.Members[i].Value.Kind == config.Literal {
-			settings.Members[i].Value.Mode = config.Track
+			settings.Members[i].Value.Mode = config.Local
 		}
 	}
 	return []generated.File{
@@ -896,11 +896,11 @@ func TestAnAdoptionCutOffAfterItsWriteStaysEnforced(t *testing.T) {
 	settings := func(model config.Value) []generated.File {
 		return []generated.File{jsonFile("~/.claude/settings.json", config.Value{Kind: config.Object, Members: []config.Member{{Key: "model", Value: model}}})}
 	}
-	tracked := config.Text("opus")
-	tracked.Mode = config.Track
+	kept := config.Text("opus")
+	kept.Mode = config.Local
 	files := settings(config.Text("opus"))
 	m.edit("~/.claude/settings.json", `{"model": "opus"}`)
-	generated.Apply(m.env(), settings(tracked))
+	generated.Apply(m.env(), settings(kept))
 	m.edit("~/.claude/settings.json", `{"model": "sonnet"}`)
 	cutApply(t, m.env().Agree(generated.ValuesInTheWay(m.env(), files)), files, engine.Written)
 	m.edit("~/.claude/settings.json", `{"model": "haiku"}`)

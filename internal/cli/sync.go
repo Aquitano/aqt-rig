@@ -61,6 +61,8 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 			// with the update.
 			env := sync.Env{Apply: m.applyEnv(sys, say), Machine: sys.Hostname, Version: sys.Version}
 			env.Apply.Machine = remembered
+			opts.Scheduled = scheduled
+			opts.Terminal = sys.Terminal
 			result, err := sync.Run(cmd.Context(), env, opts)
 			switch {
 			case errors.Is(err, sync.ErrBusy):
@@ -71,7 +73,7 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 				return fail(ExitFailed, err)
 			}
 			g.result = syncResultOf(sys, m.repo, result, opts.DryRun)
-			if !scheduled {
+			if !scheduled && !heldForPin(result.SyncResult) {
 				followUpgrade(cmd.Context(), sys, say, m, opts.DryRun)
 			}
 			end := syncEnd(say, result, opts)
@@ -88,6 +90,12 @@ func syncCommand(sys *System, g *globals) *cobra.Command {
 	cmd.Flags().BoolVar(&scheduled, timer.ScheduledFlag, false, "run as the timer does: also upgrade when an upgrade is due")
 	_ = cmd.Flags().MarkHidden(timer.ScheduledFlag)
 	return cmd
+}
+
+// heldForPin says the incoming commit's pin held the sync back, so the working tree still has the
+// pin from before, which may allow a release the incoming one refuses.
+func heldForPin(result state.SyncResult) bool {
+	return result.Reason != nil && result.Reason.Code == state.ReasonRigVersion
 }
 
 // syncResult is how a sync ended and what its apply did, as status --json says them.
@@ -143,9 +151,11 @@ func syncEnd(say apply.Printer, run sync.Result, opts sync.Options) error {
 		say(apply.Fail, "failed", "apply failed: "+joinNames(a.Failed))
 		return fail(ExitFailed, errQuiet)
 	}
-	if s := run.Settings; s != nil && len(s.Failed) > 0 {
-		say(apply.Fail, "failed", "the settings check failed: "+joinNames(s.Failed))
-		return fail(ExitFailed, errQuiet)
+	for _, s := range []*apply.Report{run.Settings, run.AfterShare} {
+		if s != nil && len(s.Failed) > 0 {
+			say(apply.Fail, "failed", "the settings check failed: "+joinNames(s.Failed))
+			return fail(ExitFailed, errQuiet)
+		}
 	}
 	switch {
 	case opts.DryRun && result.LocalOnly:

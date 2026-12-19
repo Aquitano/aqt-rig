@@ -99,6 +99,7 @@ func (r *run) generated(file generated.File) (failed bool) {
 			level, text = Fail, failText(text, o.Err)
 		}
 		r.reportWaiting(o)
+		r.report.AppChanged = append(r.report.AppChanged, o.AppChanged()...)
 		r.item(r.fileItem(o))
 		r.printFile(level, o.Target, text)
 		if level == Fail {

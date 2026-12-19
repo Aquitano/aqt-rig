@@ -370,9 +370,10 @@ func TestStatusSaysTheJobIsOutdatedUntilTimerOnSchedulesThisBinary(t *testing.T)
 func TestARunByHandMovesTheTimerToANewerRelease(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.committed()
+	remote := f.withRemote()
 	f.machine = newFakeMachine()
-	old := "/opt/aqt-rig/0.8.0/aqt-rig"
+	old := filepath.Join(t.TempDir(), "0.8.0", "aqt-rig")
+	f.write(filepath.Dir(old), "aqt-rig", "")
 	f.machine.versions = map[string]string{old: "aqt-rig version 0.8.0 (commit c7a43c18917b)\n"}
 	f.executable, f.version = old, "0.8.0"
 	f.expect(0, "--repo", f.repo, "timer", "on")
@@ -397,19 +398,51 @@ func TestARunByHandMovesTheTimerToANewerRelease(t *testing.T) {
 			t.Errorf("status after %s %v:\n%s", run.version, run.args, out)
 		}
 	}
-	f.write(f.repo, "rig.yaml", "rig: 0.8.0\n")
-	f.git(f.repo, "commit", "-qam", "pin 0.8.0")
+	other := filepath.Join(t.TempDir(), "other")
+	f.git(f.repo, "clone", "-q", remote, other)
+	f.write(other, "rig.yaml", "rig: 0.8.0\n")
+	f.git(other, "commit", "-qam", "pin 0.8.0")
+	f.git(other, "push", "-q")
+	if out := f.expect(3, "--repo", f.repo, "sync"); strings.Contains(out, "timer    moved") {
+		t.Errorf("sync by hand that the incoming pin holds back:\n%s", out)
+	}
+	f.git(f.repo, "merge", "-q", "--ff-only", "origin/main")
 	if out := f.expect(3, "--repo", f.repo, "sync"); strings.Contains(out, "timer    moved") {
 		t.Errorf("sync by hand on a release the pin refuses:\n%s", out)
 	}
 	f.write(f.repo, "rig.yaml", "rig: \">=0.9.0\"\n")
 	f.git(f.repo, "commit", "-qam", "pin 0.9.0 or later")
+	f.git(f.repo, "push", "-q")
 	for _, command := range []string{"sync", "apply"} {
 		if out := f.expect(0, "--repo", f.repo, command); command == "sync" != strings.Contains(out, "timer    moved aqt-rig-sync from release 0.8.0 to 0.9.0\n") {
 			t.Errorf("%s by hand:\n%s", command, out)
 		}
 		if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
 			t.Errorf("status after %s by hand:\n%s", command, out)
+		}
+	}
+}
+
+// A job whose binary is gone cannot run at all, so a run by hand moves it without asking that
+// binary for its release.
+func TestARunByHandMovesATimerWhoseBinaryIsGone(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.committed()
+	f.machine = newFakeMachine()
+	gone := filepath.Join(t.TempDir(), "0.8.0", "aqt-rig")
+	f.executable, f.version = gone, "0.8.0"
+	f.expect(0, "--repo", f.repo, "timer", "on")
+	f.executable, f.version = binary, "0.9.0"
+	if out := f.expect(0, "--repo", f.repo, "apply"); !strings.Contains(out, "timer    moved aqt-rig-sync from "+gone+", which is gone, to release 0.9.0\n") {
+		t.Errorf("apply by hand:\n%s", out)
+	}
+	if out := f.expect(0, "--repo", f.repo, "status"); !strings.Contains(out, "timer     on\n") {
+		t.Errorf("status:\n%s", out)
+	}
+	for _, ran := range f.machine.ran {
+		if strings.HasPrefix(ran, gone) {
+			t.Errorf("ran %s", ran)
 		}
 	}
 }

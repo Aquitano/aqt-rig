@@ -2,6 +2,7 @@ package git_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -127,6 +128,139 @@ func TestACommitInterruptedDuringItsHookLeavesNothingStaged(t *testing.T) {
 	}
 	if staged := gitIn(t, repo.Dir, "diff", "--cached", "--name-only"); staged != "" {
 		t.Errorf("staged after the interrupted commit: %q", staged)
+	}
+}
+
+// git commit-tree signs only with -S, whatever commit.gpgSign says, so CommitFiles signs as
+// SignsCommits reads the setting, and a signature that fails fails the commit.
+func TestCommitFilesSignsAsCommitGpgSignSaysAndNeverFallsBackToUnsigned(t *testing.T) {
+	ctx := context.Background()
+	files := map[string][]byte{"preferences/a.json": []byte("{}\n")}
+	for _, c := range []struct {
+		config string
+		signs  bool
+		format string
+	}{
+		{"", false, ""},
+		{"[commit]\n gpgSign = false\n[gpg]\n format = ssh", false, ""},
+		{"[commit]\n gpgSign = yes", true, "openpgp"},
+		{"[commit]\n gpgSign = yes\n[gpg]\n format = ssh", true, "ssh"},
+	} {
+		repo := newRepo(t, "unused", c.config, "[gpg]\n program = false")
+		gitIn(t, repo.Dir, "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
+		head := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
+		if signs, err := repo.SignsCommits(ctx); err != nil || signs != c.signs {
+			t.Errorf("%q: SignsCommits = %v, %v", c.config, signs, err)
+		}
+		if format, err := repo.SigningFormat(ctx); err != nil || format != c.format {
+			t.Errorf("%q: SigningFormat = %q, %v", c.config, format, err)
+		}
+		if _, err := repo.CommitFiles(ctx, head, "share", files, git.Unsigned); err != nil {
+			t.Errorf("%q: an unsigned commit: %v", c.config, err)
+		}
+		if commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignQuietly); !errors.Is(err, git.ErrNotSigned) || commit != "" {
+			t.Errorf("%q: a commit whose signature fails: %q, %v", c.config, commit, err)
+		}
+	}
+	repo := newRepo(t, "unused", "[commit]\n gpgSign = maybe")
+	if _, err := repo.SignsCommits(ctx); err == nil {
+		t.Error("commit.gpgSign = maybe read as a boolean")
+	}
+	repo = newRepo(t, "unused", "[commit]\n gpgSign = true\n[gpg]\n format =")
+	if format, err := repo.SigningFormat(ctx); err == nil {
+		t.Errorf("an empty gpg.format read as %q", format)
+	}
+}
+
+// A sync someone started at a terminal signs as git config says: ssh-keygen may ask for the
+// passphrase of the key or use the agent. The timer's quiet signing reaches neither, so a key
+// that needs one fails to sign.
+func TestOnlySigningAtTheTerminalAsksForThePassphraseOrUsesTheAgent(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs ssh-keygen, ssh-agent and a shell script as askpass")
+	}
+	dir := t.TempDir()
+	withPassphrase, inAgent, askpass := filepath.Join(dir, "passphrase"), filepath.Join(dir, "agent"), filepath.Join(dir, "askpass")
+	for _, key := range []string{withPassphrase, inAgent} {
+		if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "secret", "-C", "test", "-f", key).CombinedOutput(); err != nil {
+			t.Fatalf("ssh-keygen: %v: %s", err, out)
+		}
+	}
+	if err := os.WriteFile(askpass, []byte("#!/bin/sh\necho secret\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSH_ASKPASS", askpass)
+	t.Setenv("SSH_ASKPASS_REQUIRE", "force")
+	t.Setenv("SSH_AUTH_SOCK", startAgent(t))
+	if out, err := exec.Command("ssh-add", "-q", inAgent).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-add: %v: %s", err, out)
+	}
+	if err := os.Remove(inAgent); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	files := map[string][]byte{"preferences/a.json": []byte("{}\n")}
+	for _, key := range []string{withPassphrase, inAgent + ".pub"} {
+		repo := newRepo(t, "unused", "[commit]\n gpgSign = true\n[gpg]\n format = ssh\n[user]\n signingKey = "+key)
+		gitIn(t, repo.Dir, "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
+		head := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
+		if commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignQuietly); !errors.Is(err, git.ErrNotSigned) {
+			t.Errorf("%s: signing quietly reached the passphrase or the agent: %q, %v", filepath.Base(key), commit, err)
+		}
+		commit, err := repo.CommitFiles(ctx, head, "share", files, git.SignAtTerminal)
+		if err != nil {
+			t.Fatalf("%s: signing at the terminal: %v", filepath.Base(key), err)
+		}
+		if body := gitIn(t, repo.Dir, "cat-file", "commit", commit); !strings.Contains(body, "BEGIN SSH SIGNATURE") {
+			t.Errorf("%s: not signed:\n%s", filepath.Base(key), body)
+		}
+	}
+}
+
+// startAgent starts an ssh-agent that the test stops, and returns its socket.
+func startAgent(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "agent") //nolint:usetesting // A socket path has a length limit, and t.TempDir puts the test name in it.
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "s")
+	out, err := exec.Command("ssh-agent", "-s", "-a", socket).CombinedOutput()
+	if err != nil {
+		t.Skipf("ssh-agent: %v: %s", err, out)
+	}
+	_, rest, _ := strings.Cut(string(out), "SSH_AGENT_PID=")
+	pid, _, _ := strings.Cut(rest, ";")
+	t.Cleanup(func() {
+		stop := exec.Command("ssh-agent", "-k")
+		stop.Env = append(os.Environ(), "SSH_AGENT_PID="+pid, "SSH_AUTH_SOCK="+socket)
+		_ = stop.Run()
+		_ = os.RemoveAll(dir)
+	})
+	return socket
+}
+
+// Only git's own ssh-keygen, with no gpg.ssh.program and no key command, signs where nothing can
+// ask for a passphrase: gpg asks through gpg-agent, and a program gpg.ssh.program names, even by
+// the name ssh-keygen, may be a wrapper with a window of its own.
+func TestOnlySSHKeygenSignsWithoutPrompt(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		format, config string
+		quiet          bool
+	}{
+		{"ssh", "", runtime.GOOS != "windows"},
+		{"ssh", "[gpg \"ssh\"]\n program = /usr/bin/ssh-keygen", false},
+		{"ssh", "[gpg \"ssh\"]\n program = op-ssh-sign", false},
+		{"ssh", "[gpg \"ssh\"]\n defaultKeyCommand = ssh-add -L", false},
+		{"openpgp", "", false},
+		{"x509", "", false},
+	} {
+		repo := newRepo(t, "unused", c.config)
+		if quiet, err := repo.SignsWithoutPrompt(ctx, c.format); err != nil || quiet != c.quiet {
+			t.Errorf("%s %q: SignsWithoutPrompt = %v, %v", c.format, c.config, quiet, err)
+		}
 	}
 }
 

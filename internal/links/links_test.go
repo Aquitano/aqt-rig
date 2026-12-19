@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Aquitano/aqt-rig/internal/links"
@@ -614,15 +616,31 @@ func TestInRepoFollowsLinksAsTheSystemDoes(t *testing.T) {
 	}
 }
 
-func TestARelinkWhoseNewLinkFailsStillCountsTheRemovedLink(t *testing.T) {
+func TestARelinkWhoseNewLinkFailsKeepsTheOldLink(t *testing.T) {
 	f := setup(t)
 	path := filepath.Join(f.home, "elsewhere")
-	symlink(t, filepath.Join(f.repo, "b"), path)
+	old := filepath.Join(f.repo, "b")
+	symlink(t, old, path)
 	links.FailLinks(t, errors.New("no symlink privilege"))
 	results := links.Execute(f.plan([]links.Want{f.want("elsewhere", "a")}, nil, nil), false)
 	change, ok := results[0].Change()
-	if results[0].Err == nil || links.Exists(path) || !ok || change != (state.LinkChange{Action: state.LinkRemoved, Path: path}) {
-		t.Errorf("error %v, link left %v, change %+v (%v); want the old link removed and recorded", results[0].Err, links.Exists(path), change, ok)
+	if target, _ := links.Target(path); results[0].Err == nil || !links.SamePath(target, old) || ok {
+		t.Errorf("error %v, link points at %s, change %+v (%v); want the old link kept and no change", results[0].Err, target, change, ok)
+	}
+	if names, _ := os.ReadDir(f.home); slices.ContainsFunc(names, func(e os.DirEntry) bool { return strings.Contains(e.Name(), ".aqt-rig-") }) {
+		t.Errorf("home holds %v", names)
+	}
+}
+
+func TestARelinkWhoseOldLinkStaysAsideRecordsTheNewLink(t *testing.T) {
+	f := setup(t)
+	path := filepath.Join(f.home, "elsewhere")
+	symlink(t, filepath.Join(f.repo, "b"), path)
+	links.FailCleanup(t, errors.New("no permission"))
+	results := links.Execute(f.plan([]links.Want{f.want("elsewhere", "a")}, nil, nil), false)
+	change, ok := results[0].Change()
+	if target, _ := links.Target(path); results[0].Err != nil || results[0].Cleanup == nil || !links.SamePath(target, filepath.Join(f.repo, "a")) || !ok || change.Action != state.LinkMade {
+		t.Errorf("error %v, cleanup %v, link points at %s, change %+v (%v); want the new link made and recorded, and the cleanup failure apart", results[0].Err, results[0].Cleanup, target, change, ok)
 	}
 }
 
@@ -689,6 +707,9 @@ func TestAnUnrecordedLinkToASkillThatMovedIsRepointed(t *testing.T) {
 		repointed := c.want == links.Relink
 		if target, _ := links.Target(path); links.SamePath(target, filepath.Join(f.repo, filepath.FromSlash(c.moved))) != repointed || (len(made) == 1) != repointed {
 			t.Errorf("%s to %s: points at %s with records %+v", c.old, c.moved, target, made)
+		}
+		if names, _ := os.ReadDir(filepath.Dir(path)); len(names) != 1 {
+			t.Errorf("%s to %s: the skills folder holds %v", c.old, c.moved, names)
 		}
 	}
 }
