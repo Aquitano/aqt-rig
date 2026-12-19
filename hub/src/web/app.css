@@ -286,7 +286,7 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
   /* A finger needs a 40px target. A button or link inside a sentence grows its target without moving the line. */
   :where(header, main, dialog) :where(button, select, input:not([type=radio], [type=checkbox]), a[href]) { min-height: 40px }
   :where(header, main, dialog) :where(a[href]) { display: inline-flex; align-items: center }
-  :is(p, .notice) > :is(button, a[href]) { display: inline; min-height: 0; padding-block: 10px; margin-block: -10px }
+  :is(p, .notice) > :is(button, a[href]):not(.icon-btn, .action) { display: inline; min-height: 0; padding-block: 10px; margin-block: -10px }
   .icon-btn { min-width: 40px }
   h1 { font-size: 28px }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 21px 30px }
