@@ -61,6 +61,9 @@ type Result struct {
 	Report *apply.Report
 	// Settings is the report of the settings-only apply sync ran in place of apply.
 	Settings *apply.Report
+	// AfterShare is the report of the settings-only apply after the share commit, which sets the
+	// records to the shared values.
+	AfterShare *apply.Report
 }
 
 // Run runs sync once and saves how it ended. The error is ErrBusy when another run holds the

@@ -145,9 +145,11 @@ func syncEnd(say apply.Printer, run sync.Result, opts sync.Options) error {
 		say(apply.Fail, "failed", "apply failed: "+joinNames(a.Failed))
 		return fail(ExitFailed, errQuiet)
 	}
-	if s := run.Settings; s != nil && len(s.Failed) > 0 {
-		say(apply.Fail, "failed", "the settings check failed: "+joinNames(s.Failed))
-		return fail(ExitFailed, errQuiet)
+	for _, s := range []*apply.Report{run.Settings, run.AfterShare} {
+		if s != nil && len(s.Failed) > 0 {
+			say(apply.Fail, "failed", "the settings check failed: "+joinNames(s.Failed))
+			return fail(ExitFailed, errQuiet)
+		}
 	}
 	switch {
 	case opts.DryRun && result.LocalOnly:

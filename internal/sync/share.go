@@ -59,7 +59,8 @@ func (r *run) share() (err error) {
 	r.print(apply.OK, "shared", "shared "+names.List(shared))
 	// The records still hold the value from before the app's change, so a second change before
 	// the next run would read as a conflict until they hold the shared one.
-	_, err = apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true, SettingsOnly: true})
+	after, err := apply.Run(r.ctx, r.env.Apply, apply.Options{Unattended: true, SettingsOnly: true})
+	r.result.AfterShare = &after
 	return err
 }
 
