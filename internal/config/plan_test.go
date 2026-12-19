@@ -376,7 +376,7 @@ func TestAKeySyncWrapsTakesTheValueTheRepoShares(t *testing.T) {
 		}
 		return string(plan.Calls[0].Doc.Leaves()[0].Value.Raw), plan.Inputs, nil
 	}
-	if got, inputs, err := theme(); err != nil || got != `"dark"` || slices.Contains(inputs, file) {
+	if got, inputs, err := theme(); err != nil || got != `"dark"` || !slices.Contains(inputs, file) {
 		t.Fatalf("without a shared value: %s, inputs %v, %v", got, inputs, err)
 	}
 	share := func(value string) {

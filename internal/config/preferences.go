@@ -54,8 +54,8 @@ func (p Preference) Encode() ([]byte, error) {
 }
 
 // withPreferences is calls with each key that sync() wraps set to the value its file in the repo
-// holds, where there is one, and the files it read. It copies what it changes, so the calls it was
-// given stay as they were.
+// holds, where there is one, and the files of those keys, there or not. It copies what it
+// changes, so the calls it was given stay as they were.
 func withPreferences(files tree, calls []Call) ([]Call, []string, Errors) {
 	out := slices.Clone(calls)
 	var read []string
@@ -98,7 +98,7 @@ func (v Value) withPreferences(key []string, shared func(key []string, v Value) 
 	return v
 }
 
-// preference is v set to the value the file of key holds, and the file's name when it holds one.
+// preference is v set to the value the file of key holds, where there is one, and the file's name.
 // The file has to be a regular file that names this target and key, and holds a value v allows.
 func (t tree) preference(target string, key []string, v Value) (Value, string, error) {
 	name := PreferenceFile(target, key)
@@ -106,7 +106,7 @@ func (t tree) preference(target string, key []string, v Value) (Value, string, e
 	there, regular := t.regular(path)
 	switch {
 	case !there:
-		return v, "", nil
+		return v, name, nil
 	case !regular:
 		return v, name, errors.New("is no file")
 	}

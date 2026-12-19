@@ -93,6 +93,12 @@ func Test_s78_only_shared_keys_are_committed(t *testing.T) {
 			t.Errorf("%s takes the theme and none of the pc's other keys: %v", m.name, got)
 		}
 	}
+	file := config.PreferenceFile("~/tool.json", []string{"theme"})
+	w.mac.remove(file)
+	w.mac.sync()
+	if w.mac.homeJSON("tool.json")["theme"] != "light" || !w.mac.printed(file+" differs from HEAD") {
+		t.Errorf("a shared value's file deleted and not committed holds the timer back:\n%s", strings.Join(w.mac.lines, "\n"))
+	}
 }
 
 func Test_s79_unpushed_config_holds_shared_settings(t *testing.T) {
