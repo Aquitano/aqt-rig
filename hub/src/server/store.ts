@@ -29,6 +29,8 @@ import { describe, reportSchema } from "./reports.ts";
 import { jobQueue } from "./scheduling.ts";
 
 const nullable = (value: SQLOutputValue) => (value === null ? null : Number(value));
+const rounded = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+const average = (sum: SQLOutputValue, count: SQLOutputValue) => (count ? rounded(Number(sum) / Number(count), 1) : null);
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const storedBadge = Schema.decodeUnknownOption(Schema.fromJsonString(badgeChoice));
 const storedRejection = Schema.decodeUnknownOption(Schema.fromJsonString(reportRejection));
@@ -239,19 +241,25 @@ export function openStore(file: string, clock: Clock = Date.now) {
     };
   }
 
-  // The 60 minutes the dashboard draws, the current one included.
+  // The 60 minutes the dashboard draws, the current one included. Rows come back as arrays and are averaged here,
+  // because building 60 row objects per machine was the slowest part of the poll.
   function minuteReadings(now: number) {
-    const rows = sql(
-      `SELECT id, minute, CASE WHEN readN THEN round(read/readN, 1) END AS read,
-      CASE WHEN writeN THEN round(write/writeN, 1) END AS write, round(busy/n, 2) AS busy
-      FROM minute_readings WHERE minute>=? ORDER BY minute`,
-    ).iterate(now - (now % minute) - 59 * minute);
+    const statement = sql(
+      "SELECT id, minute, read, readN, write, writeN, busy, n FROM minute_readings WHERE minute>=? ORDER BY minute",
+    );
+    statement.setReturnArrays(true);
     const byId = new Map<string, Array<Host["readings"][number]>>();
-    for (const row of rows) {
-      const id = String(row.id);
-      const list = byId.get(id) ?? [];
-      list.push({ at: Number(row.minute), read: nullable(row.read), write: nullable(row.write), busy: Number(row.busy) });
-      byId.set(id, list);
+    for (const row of statement.all(now - (now % minute) - 59 * minute)) {
+      const [id, at, read, readN, write, writeN, busy, n] = Object.values(row);
+      const key = String(id);
+      const list = byId.get(key) ?? [];
+      list.push({
+        at: Number(at),
+        read: average(read, readN),
+        write: average(write, writeN),
+        busy: rounded(Number(busy) / Number(n), 2),
+      });
+      byId.set(key, list);
     }
     return byId;
   }
