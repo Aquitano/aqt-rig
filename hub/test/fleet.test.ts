@@ -12,7 +12,6 @@ import {
   hubData,
   jobPage,
   minute,
-  reportLog,
   type Heartbeat,
   type Job,
 } from "../src/contract/index.ts";
@@ -714,19 +713,6 @@ await test("an existing hub names each worker's agents from the inventory it alr
   const reopened = openStore(file, () => 3);
   t.after(() => reopened.db.close());
   assert.deepEqual(reopened.snapshot().hosts[0].agents, ["Claude"], "an older hub rewrote the inventory alone");
-});
-
-await test("the report log leaves out the reports of a revoked worker", async (t) => {
-  const { store, get, post, enroll } = hub(t);
-  for (const id of ["atlas", "haven"]) {
-    const worker = { authorization: `Bearer ${enroll(id)}`, "X-Aqt-Rig-Event": "sync", "X-Aqt-Rig-Source": "scheduled" };
-    assert.equal((await post("/api/worker/report", uncollected(8, "0.6.1", id), worker)).status, 204);
-  }
-  const logged = async () =>
-    Schema.decodeUnknownSync(reportLog)(await (await get("/api/reports")).json()).reports.map((r) => r.id);
-  assert.deepEqual(await logged(), ["haven", "atlas"]);
-  store.revoke("worker", "atlas");
-  assert.deepEqual(await logged(), ["haven"]);
 });
 
 await test("the agents reply answers its own tag with 304 and a changed inventory with the new body", async (t) => {

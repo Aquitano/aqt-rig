@@ -193,9 +193,6 @@ export type HubData = typeof hubData.Type;
 /** A machine's newest accepted report and its history, newest first. Fetched when the machine is opened. */
 export const hostDetail = record({ id: machineId, report: Schema.NullOr(report), history: list(reportEvent) });
 export type HostDetail = typeof hostDetail.Type;
-/** The newest report events across the enrolled workers. */
-export const reportLog = record({ reports: list(record({ ...reportEventFields, id: machineId })) });
-export type ReportLog = typeof reportLog.Type;
 /** What each worker's agents hold and what the newest report says about their skill folders. */
 export const agentHosts = record({
   hosts: list(record({ id: machineId, inventory: Schema.NullOr(inventory), skills: skillAgents })),
