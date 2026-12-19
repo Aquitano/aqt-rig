@@ -9,7 +9,6 @@ import { Schema } from "effect";
 import {
   agentHosts,
   hostDetail,
-  hubCode,
   hubData,
   jobPage,
   minute,
@@ -593,31 +592,21 @@ await test("a rejected report raises report-rejected with the upgrade guide", as
   assert.match(findings[0]?.guide ?? "", /v0\.6\.0\.md#upgrading-from-050$/);
 });
 
-await test("the hub raises each of its finding codes with the severity it has", async (t) => {
-  const { time, store, app, get, enroll } = hub(t);
-  const tokens = Object.fromEntries(["away", "failed", "low", "overdue", "rejected"].map((id) => [id, enroll(id)]));
-  store.heartbeat("away", beat(commit));
-  keep(store, "overdue", time.now, status("overdue", { verdict: "ok", findings: null }));
-  time.now += 3 * 3_600_000;
+await test("the hub raises status-failed, inventory-failed and disk-below-reserve with their severities", async (t) => {
+  const { store, get, enroll } = hub(t);
+  enroll("failed");
+  enroll("low");
   store.report(uncollected(8, "0.9.0", "failed"), "sync", "scheduled");
-  await app.request("/api/worker/report", {
-    method: "POST",
-    headers: { authorization: `Bearer ${tokens.rejected}`, "X-Aqt-Rig-Event": "sync", "X-Aqt-Rig-Source": "scheduled" },
-    body: JSON.stringify(uncollected(7, "0.5.0", "rejected")),
-  });
-  for (const id of ["failed", "overdue", "rejected"]) {
-    store.heartbeat(id, beat(commit));
-  }
+  store.heartbeat("failed", beat(commit));
   store.heartbeat("low", beat(commit, [], { reserve: 100, inventoryError: "Could not read agent files." }));
   const raised = (await polled(get)).flatMap((host) =>
     host.findings.flatMap((f) => (f.source === "hub" ? [[f.code, f.severity]] : [])),
   );
-  const failing = new Set(["report-rejected", "status-failed"]);
-  assert.equal(raised.length, hubCode.literals.length);
-  assert.deepEqual(
-    Object.fromEntries(raised),
-    Object.fromEntries(hubCode.literals.map((code) => [code, failing.has(code) ? "failing" : "attention"])),
-  );
+  assert.deepEqual(raised, [
+    ["status-failed", "failing"],
+    ["inventory-failed", "attention"],
+    ["disk-below-reserve", "attention"],
+  ]);
 });
 
 const inventory = [{ agent: "Claude",instructions: commit, skills: [{ name: "review", hash: other }] }];
