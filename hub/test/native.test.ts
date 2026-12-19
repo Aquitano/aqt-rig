@@ -183,8 +183,7 @@ await test("a job submitted while the native worker holds its claim starts befor
   try {
     const wait = { interval: 20, timeout: 20_000 };
     await t.waitFor(() => assert.equal(store.hosts()[0]?.info?.offers[0]?.head, changes.commit), wait);
-    const seen = requests.length;
-    await t.waitFor(() => assert.ok(requests.slice(seen).includes("claim")), wait);
+    await t.waitFor(() => assert.equal(requests.at(-1), "claim"), wait);
     await sleep(200);
     const beats = requests.filter((path) => path === "heartbeat").length;
     const submitted = await fetch(`${url}/api/submit/jobs`, {
