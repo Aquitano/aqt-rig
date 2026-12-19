@@ -56,7 +56,7 @@ const displayed = Schema.Struct({
   extensions: Schema.Struct({ failed: rows({ name: Schema.String, error: Schema.String }) }),
   health: Schema.Struct({
     verdict,
-    findings: rows({ severity, code: Schema.String, message: Schema.String }),
+    findings: rows({ severity: Schema.optional(severity), code: Schema.String, message: Schema.String }),
   }),
 });
 const readable = Schema.is(Schema.Union([displayed, failed]));
