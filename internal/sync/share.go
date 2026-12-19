@@ -3,6 +3,7 @@ package sync
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
@@ -31,7 +32,16 @@ func (r *run) share() error {
 		return nil
 	}
 	message := fmt.Sprintf("chore(settings): sync %s from %s", names.List(shared), r.env.Machine)
-	commit, err := r.repo.CommitFiles(r.ctx, r.target, message, files)
+	sign, err := r.repo.SignsCommits(r.ctx)
+	if err != nil {
+		return fmt.Errorf("read commit.gpgSign: %w", err)
+	}
+	commit, err := r.repo.CommitFiles(r.ctx, r.target, message, files, sign)
+	if errors.Is(err, git.ErrNotSigned) {
+		r.holdShared(state.HeldBySigning)
+		r.print(apply.Warn, "shared", "not shared, "+HeldText(state.HeldBySigning)+"; retried next run: "+oneLine(git.Message(err)))
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -97,12 +107,17 @@ func (r *run) sharedFiles(changes []generated.AppChanged) (map[string][]byte, []
 func (r *run) sharePushFailed(message string) {
 	r.result.State = state.SyncPushFailed
 	r.result.Reason = &state.Reason{Code: state.ReasonPushFailed, Message: message}
+	r.holdShared(state.HeldByPush)
+	r.print(apply.Fail, "shared", "push failed, retried next run: "+message)
+}
+
+// holdShared holds, for reason, the values this run was about to share.
+func (r *run) holdShared(reason state.HeldReason) {
 	for i := range r.result.Shared {
 		if r.result.Shared[i].State == state.Shared {
-			r.result.Shared[i].State, r.result.Shared[i].Reason = state.SharedHeld, state.HeldByPush
+			r.result.Shared[i].State, r.result.Shared[i].Reason = state.SharedHeld, reason
 		}
 	}
-	r.print(apply.Fail, "shared", "push failed, retried next run: "+message)
 }
 
 // sharingHeld says why this run shares nothing, or "" when it may: a shared value goes out only
@@ -136,6 +151,8 @@ func HeldText(reason state.HeldReason) string {
 		return "the repo has no commit yet"
 	case state.HeldNotAllowed:
 		return "the app's value is not one sync() allows"
+	case state.HeldBySigning:
+		return "git could not sign the commit, which commit.gpgSign asks for"
 	}
 	return string(reason)
 }

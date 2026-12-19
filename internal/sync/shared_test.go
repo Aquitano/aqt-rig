@@ -12,9 +12,13 @@ import (
 )
 
 // shareTheme declares ~/tool.json with an enforced model and a theme that sync() shares, and
-// brings it to every machine.
+// brings it to every machine. Each checkout turns commit.gpgSign off, which the package's git
+// config turns on with a signing program that always fails.
 func shareTheme(w *world) {
 	w.t.Helper()
+	for _, m := range w.all() {
+		m.git("config", "commit.gpgSign", "false")
+	}
 	w.pc.declareTool(map[string]any{"model": "opus", "theme": rigtest.Sync("dark", "dark", "light", "dim")})
 	for _, m := range w.all() {
 		m.sync()
@@ -110,26 +114,59 @@ func Test_s79_unpushed_config_holds_shared_settings(t *testing.T) {
 	}
 }
 
-func Test_s80_signers_hold_an_unsigned_shared_setting(t *testing.T) {
+// A share commit is signed as commit.gpgSign says, or not made. A machine with signers takes it
+// only with an SSH signature of a key its file names, and blocks on any other until a trusted
+// signed commit holds the value.
+func Test_s80_signers_take_a_shared_setting_only_with_a_trusted_signature(t *testing.T) {
 	w := setup(t)
 	pc, mac := w.pc, w.mac
 	k := newKeys(t)
 	mac.signers = k.signers
-	pc.declare(settings, gitconfig, rigtest.File{Target: "~/tool.json", JSON: map[string]any{"theme": rigtest.Sync("dark", "dark", "light")}})
+	pc.declare(settings, gitconfig, rigtest.File{Target: "~/tool.json", JSON: map[string]any{"theme": rigtest.Sync("dark", "dark", "light", "dim")}})
 	pc.commitSigned(k.trusted, "feat: share the theme")
 	pc.git("push", "-q", "origin", "main")
 	pc.sync()
 	mac.sync()
-	pc.writeHome("tool.json", `{"theme": "light"}`)
-	pc.sync()
-	result := mac.sync()
 	file := config.PreferenceFile("~/tool.json", []string{"theme"})
-	if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !strings.Contains(result.Reason.Message, file) || mac.homeJSON("tool.json")["theme"] != "dark" {
-		t.Fatalf("a machine with signers refuses the unsigned shared value: %s %s", result.State, reason(result))
+
+	pc.writeHome("tool.json", `{"theme": "light"}`)
+	remote := pc.git("rev-parse", "origin/main")
+	held := []state.SharedSetting{{File: "~/tool.json", Key: "theme", State: state.SharedHeld, Reason: state.HeldBySigning}}
+	if result := pc.sync(); !reflect.DeepEqual(result.Shared, held) || pc.git("rev-parse", "origin/main") != remote || pc.head() != remote {
+		t.Fatalf("a signature that fails holds the value and commits nothing unsigned: %+v %s", result.Shared, reason(result))
 	}
-	pc.commitSigned(k.trusted, "chore: sign off the theme")
-	pc.git("push", "-q", "origin", "main")
+	if result := mac.sync(); result.State != state.SyncOK || mac.homeJSON("tool.json")["theme"] != "dark" {
+		t.Errorf("the mac is not blocked by a held value: %s %s", result.State, reason(result))
+	}
+
+	pc.git("config", "gpg.format", "ssh")
+	pc.git("config", "user.signingKey", k.trusted)
+	if result := pc.sync(); len(result.Shared) != 1 || result.Shared[0].State != state.Shared {
+		t.Fatalf("a trusted key signs the share commit: %+v\n%s", result.Shared, strings.Join(pc.lines, "\n"))
+	}
 	if result := mac.sync(); result.State != state.SyncOK || mac.homeJSON("tool.json")["theme"] != "light" {
-		t.Errorf("a signed commit on top brings it in: %s %s", result.State, reason(result))
+		t.Errorf("the mac takes a value a trusted key signed: %s %s", result.State, reason(result))
+	}
+
+	for _, c := range []struct {
+		name  string
+		git   []string
+		theme string
+	}{
+		{"another SSH key", []string{"config", "user.signingKey", k.other}, "dim"},
+		{"no signature", []string{"config", "commit.gpgSign", "false"}, "dark"},
+	} {
+		pc.git(c.git...)
+		pc.writeHome("tool.json", `{"theme": "`+c.theme+`"}`)
+		pc.sync()
+		result := mac.sync()
+		if result.State != state.SyncBlocked || result.Reason.Code != state.ReasonRefused || !strings.Contains(result.Reason.Message, file) || mac.homeJSON("tool.json")["theme"] == c.theme {
+			t.Fatalf("%s: a machine with signers refuses the shared value: %s %s", c.name, result.State, reason(result))
+		}
+		pc.commitSigned(k.trusted, "chore: sign off the theme")
+		pc.git("push", "-q", "origin", "main")
+		if result := mac.sync(); result.State != state.SyncOK || mac.homeJSON("tool.json")["theme"] != c.theme {
+			t.Errorf("%s: a trusted signed commit on top brings it in: %s %s", c.name, result.State, reason(result))
+		}
 	}
 }

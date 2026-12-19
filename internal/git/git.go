@@ -111,6 +111,9 @@ func (r Repo) runWith(ctx context.Context, limit time.Duration, extra []string, 
 	cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"-C", r.Dir, "--no-optional-locks"}, scoped(ctx), args)...)
 	cmd.Env = slices.Concat(inherited(), quietEnv, magicPathspecs, r.env, extra)
 	cmd.WaitDelay = command.OutputWait
+	if ctx.Value(signing{}) != nil {
+		withoutTerminal(cmd)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &stdout, &stderr
 	err := cmd.Run()
@@ -703,9 +706,27 @@ func (r Repo) CommitTree(ctx context.Context, tree, message string, parents ...s
 	return r.text(ctx, append(args, tree)...)
 }
 
+// SignsCommits says whether git config here sets commit.gpgSign, read as git reads it, includes
+// and an explicit false among them. A value git cannot read as a boolean is an error.
+func (r Repo) SignsCommits(ctx context.Context) (bool, error) {
+	out, err := r.text(ctx, "config", "--type=bool", "--get", "commit.gpgSign")
+	if ExitCode(err) == 1 {
+		return false, nil
+	}
+	return out == "true", err
+}
+
+// ErrNotSigned is a commit that commit.gpgSign asks git to sign and that git could not sign.
+var ErrNotSigned = errors.New("git could not sign the commit, which commit.gpgSign asks for")
+
+// signing marks a git command that may start the signing program, which must find no terminal
+// and no askpass program to ask for a passphrase with.
+type signing struct{}
+
 // CommitFiles makes a commit on parent of its tree with files, by their slash paths, set to their
-// content, without signing it. It touches no branch, no working tree and not the index.
-func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte) (commit string, err error) {
+// content. It touches no branch, no working tree and not the index. With sign, git signs it with
+// the key and format its config names, and a signature that fails fails the commit.
+func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map[string][]byte, sign bool) (commit string, err error) {
 	dir, err := os.MkdirTemp("", "aqt-rig-index-")
 	if err != nil {
 		return "", err
@@ -728,7 +749,15 @@ func (r Repo) CommitFiles(ctx context.Context, parent, message string, files map
 	if err != nil {
 		return "", err
 	}
-	return r.CommitTree(ctx, strings.TrimSpace(string(tree)), message, parent)
+	if !sign {
+		return r.CommitTree(ctx, strings.TrimSpace(string(tree)), message, parent)
+	}
+	out, err := r.runWith(context.WithValue(ctx, signing{}, true), timeout, []string{"SSH_ASKPASS_REQUIRE=never"}, nil,
+		"commit-tree", "-S", "-m", message, "-p", parent, strings.TrimSpace(string(tree)))
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotSigned, err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // FastForward moves the branch and the working tree to commit, which must descend from HEAD.

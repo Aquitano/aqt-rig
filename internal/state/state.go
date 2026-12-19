@@ -391,6 +391,9 @@ const (
 	HeldNotAllowed HeldReason = "not-allowed"
 	// HeldNoCommit is a repo without a commit yet, which a shared value would follow.
 	HeldNoCommit HeldReason = "no-commit"
+	// HeldBySigning is a share commit that commit.gpgSign asks git to sign and that git could
+	// not sign. It is never made unsigned instead.
+	HeldBySigning HeldReason = "sign-failed"
 )
 
 // SharedSetting is a key sync() wraps whose value an app changed here: its file, its key and

@@ -2,6 +2,7 @@ package git_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -127,6 +128,38 @@ func TestACommitInterruptedDuringItsHookLeavesNothingStaged(t *testing.T) {
 	}
 	if staged := gitIn(t, repo.Dir, "diff", "--cached", "--name-only"); staged != "" {
 		t.Errorf("staged after the interrupted commit: %q", staged)
+	}
+}
+
+// git commit-tree signs only with -S, whatever commit.gpgSign says, so CommitFiles signs as
+// SignsCommits reads the setting, and a signature that fails fails the commit.
+func TestCommitFilesSignsAsCommitGpgSignSaysAndNeverFallsBackToUnsigned(t *testing.T) {
+	ctx := context.Background()
+	files := map[string][]byte{"preferences/a.json": []byte("{}\n")}
+	for _, c := range []struct {
+		config string
+		signs  bool
+	}{
+		{"", false},
+		{"[commit]\n gpgSign = false", false},
+		{"[commit]\n gpgSign = yes", true},
+	} {
+		repo := newRepo(t, "unused", c.config, "[gpg]\n program = false")
+		gitIn(t, repo.Dir, "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
+		head := strings.TrimSpace(gitIn(t, repo.Dir, "rev-parse", "HEAD"))
+		if signs, err := repo.SignsCommits(ctx); err != nil || signs != c.signs {
+			t.Errorf("%q: SignsCommits = %v, %v", c.config, signs, err)
+		}
+		if _, err := repo.CommitFiles(ctx, head, "share", files, false); err != nil {
+			t.Errorf("%q: an unsigned commit: %v", c.config, err)
+		}
+		if commit, err := repo.CommitFiles(ctx, head, "share", files, true); !errors.Is(err, git.ErrNotSigned) || commit != "" {
+			t.Errorf("%q: a commit whose signature fails: %q, %v", c.config, commit, err)
+		}
+	}
+	repo := newRepo(t, "unused", "[commit]\n gpgSign = maybe")
+	if _, err := repo.SignsCommits(ctx); err == nil {
+		t.Error("commit.gpgSign = maybe read as a boolean")
 	}
 }
 

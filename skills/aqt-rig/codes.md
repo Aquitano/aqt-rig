@@ -112,6 +112,7 @@ Each entry is a key that `sync()` wraps whose value an app changed on this machi
 | `push-failed` | The push of the value failed. | Nothing. The next sync tries again. |
 | `not-allowed` | The app's value is not one that `sync()` allows at that key. | Tell the owner. Add the value to the choices in `rig.ts`, or set the app back. |
 | `no-commit` | The repo has no commit yet. | Nothing until the owner's first commit. |
+| `sign-failed` | git config sets `commit.gpgSign`, and git could not sign the commit, as when the key needs a passphrase and no agent holds it. Sync never shares the value unsigned instead. | Tell the owner. The next sync tries again once git can sign without asking. |
 
 ## `waiting.files[].why`
 

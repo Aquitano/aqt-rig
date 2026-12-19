@@ -118,7 +118,7 @@ signers: ~/.config/aqt-rig/allowed_signers
 - Config is every file outside the skill folders, a file directly in a group included. A change to it comes in only as the tree of a signed commit. Otherwise sync stops as `blocked` with the code `update-refused`.
 - It fails closed: a signers file that cannot be read, git before 2.34 or a missing `ssh-keygen` stops the sync.
 - The setting is not in the repo, so no commit can turn it off.
-- A value that `sync()` shares is config, and sync commits it unsigned. A machine with `signers` stops as `blocked` on it until you sign a commit that holds it.
+- A value that `sync()` shares is config. Sync signs its commit when git config sets `commit.gpgSign`, with the key and format git config names, and leaves it unsigned when it is unset or false. A signature that fails holds the value, and it is never committed unsigned instead. A machine with `signers` takes it only when a key in its file made an SSH signature. An unsigned commit, an OpenPGP signature or another SSH key stops that machine as `blocked` until you sign a commit that holds the value.
 - Files in a skill folder are not checked, so the config must not link, import or run one. A skill is also text that an agent follows. `init` trusts the first clone. `git pull` by hand is not checked.
 
 To turn it on, sign your commits with an SSH key (`git config --global gpg.format ssh`, `user.signingkey` and `commit.gpgsign true`), write one line per trusted key into the file, such as `me@example.com ssh-ed25519 AAAA...`, and copy it to each machine outside the repo.
