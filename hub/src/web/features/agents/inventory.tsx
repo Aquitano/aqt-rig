@@ -3,7 +3,9 @@ import { Check, ChevronRight, Minus } from "lucide-react";
 import { age, agentsIn } from "../../../domain/fleet";
 import type { Inspection } from "../../../domain/inventory";
 import { useHub } from "../../hub";
-import { Badge, Detail, Modal } from "../../ui";
+import { Detail, Modal } from "../../ui";
+import { Records } from "../records";
+import { MachineName } from "../shared";
 import { alignments } from "../words";
 
 const alignment = (aligned: boolean | null) => (aligned === null ? "unknown" : aligned ? "aligned" : "differs");
@@ -91,67 +93,56 @@ function Legend() {
   );
 }
 
+const profileOf = (r: Inspection, name: string) => r.profiles.find((p) => agentsIn(p.agent).includes(name));
+
 export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
   const { now } = useHub();
   const [selected, select] = useState("");
   const names = [...new Set(rows.flatMap((r) => r.machine.agents.flatMap(agentsIn)))];
   const row = rows.find((r) => r.machine.name === selected);
-  const elapsed = ({ machine: m, scanned }: Pick<Inspection, "machine" | "scanned">) => {
+  const profiles = rows.flatMap((r) => r.profiles);
+  const aligned = (key: "files" | "skills") => `${profiles.filter((p) => p[key]).length} / ${profiles.length}`;
+  const elapsed = ({ machine: m, scanned }: Inspection) => {
     const timestamp = scanned ? (m.host.observed ?? -Infinity) : (m.host.lastReport?.at ?? -Infinity);
     return (now - timestamp) / 1000;
   };
   return (
-    <>
-      <div className="section-title tw:mt-6.5 tw:mb-4">
-        <h2>Agent inventory</h2>
-        <small>{age(Math.min(...rows.map(elapsed)))}</small>
+    <section>
+      <div className="section-title">
+        <h2 className="inline">
+          Agent inventory <small>{age(Math.min(...rows.map(elapsed)))}</small>
+        </h2>
+        {profiles.length > 0 && (
+          <small>
+            Instructions aligned {aligned("files")} · Skills aligned {aligned("skills")}
+          </small>
+        )}
       </div>
-      <div className="tw:overflow-x-auto">
-          <table className="inventory">
-            <thead>
-              <tr>
-                <th>Machine</th>
-                <th>Status</th>
-                {names.map((n) => (
-                  <th key={n}>{n}</th>
-                ))}
-                <th>Observed</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ machine: m, profiles, tone, label, gap, scanned }) => (
-                <tr key={m.name} className="row" onClick={() => select(m.name)}>
-                  <td>
-                    <button type="button" className="inline" aria-haspopup="dialog">
-                      <Badge machine={m} small />
-                      {m.name}
-                    </button>
-                  </td>
-                  <td className={tone}>
-                    {label}
-                    {gap && <small className="tw:block tw:text-muted">{gap}</small>}
-                  </td>
-                  {names.map((n) => {
-                    const profile = profiles.find((p) => agentsIn(p.agent).includes(n));
-                    return (
-                      <td key={n} data-label={n} className={profile ? "" : "tw:max-[760px]:hidden"}>
-                        <Alignment profile={profile} />
-                      </td>
-                    );
-                  })}
-                  <td className="numeric" data-label="Observed">
-                    {age(elapsed({ machine: m, scanned }))}
-                  </td>
-                  <td>
-                    <ChevronRight size={15} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <Legend />
-        </div>
+      <Records
+        rows={rows}
+        id={(r) => r.machine.name}
+        open={(r) => select(r.machine.name)}
+        columns={[
+          { label: "Machine", cell: (r) => <MachineName machine={r.machine} /> },
+          {
+            label: "Status",
+            className: (r) => r.tone,
+            cell: (r) => (
+              <>
+                {r.label}
+                {r.gap && <small className="tw:block tw:text-muted">{r.gap}</small>}
+              </>
+            ),
+          },
+          ...names.map((name) => ({
+            label: name,
+            className: (r: Inspection) => (profileOf(r, name) ? "" : "tw:max-md:hidden"),
+            cell: (r: Inspection) => <Alignment profile={profileOf(r, name)} />,
+          })),
+          { label: "Observed", className: "aside", cell: (r) => age(elapsed(r)) },
+        ]}
+      />
+      <Legend />
       {row && <Report row={row} close={() => select("")} />}
       {!compared && (
         <p className="explain">
@@ -159,6 +150,6 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
           compare content.
         </p>
       )}
-    </>
+    </section>
   );
 }

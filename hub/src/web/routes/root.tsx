@@ -1,14 +1,15 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { X } from "lucide-react";
-import { Menu, Moon, Refresh, Sun } from "../ui/icons";
+import { Moon, Refresh, Sun } from "../ui/icons";
 import { JobDialog } from "../features/forge/forge";
-import { QuickView } from "../features/quick-view/quick-view";
+import { ConnectModal } from "../features/quick-view/connect";
 import { MachineDialog } from "../features/quick-view/machine";
 import {
   HubProvider,
   pageAt,
   paths,
+  sectionOf,
   trial,
   useConnection,
   useHub,
@@ -53,7 +54,7 @@ function Dialogs() {
   const machineId = useRouterState({ select: (state): string | undefined => state.location.search.machine });
   return (
     <>
-      {panel && <QuickView view={panel} close={() => setPanel(null)} />}
+      {panel && <ConnectModal close={() => setPanel(null)} />}
       {jobId && <JobDialog key={jobId} id={jobId} />}
       {machineId && <MachineDialog key={machineId} id={machineId} />}
     </>
@@ -78,16 +79,17 @@ function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 
 function Frame() {
   const page = pageAt(useRouterState({ select: (state) => state.location.pathname }));
-  const { open, sources, refresh, real, revision } = useHub();
+  const { sources, refresh, real, revision } = useHub();
   const { connection, stale, error, sourcesError } = useConnection();
   const [theme, setTheme] = useTheme();
   const light = theme === "light";
   const dirty = useDrafts((state) => unsaved(state.drafts));
   const [trialNote, setTrialNote] = usePreference("trial-note", true);
   const state = states[connection];
+  const section = sectionOf[page];
   useEffect(() => {
-    document.title = `${page} · Argus`;
-  }, [page]);
+    document.title = section === page ? `${page} · Argus` : `${page} · ${section} · Argus`;
+  }, [page, section]);
   useEffect(() => {
     if (!dirty) {
       return;
@@ -121,20 +123,12 @@ function Frame() {
             <img src={layers} width="24" height="24" alt="" />
             Argus
           </Link>
-          <Navigation page={page} />
-          <button
-            type="button"
-            className="icon-btn tw:-mr-1.5 tw:shrink-0 tw:max-md:mr-0"
-            onClick={() => open("Guide")}
-            aria-label="Open hub menu"
-          >
-            <Menu />
-          </button>
+          <Navigation />
         </div>
       </header>
       <main id="content" tabIndex={-1} className={`${shell} tw:pb-14 tw:outline-none`}>
         <div className="tw:grid tw:h-[114px] tw:grid-cols-[minmax(0,1fr)_auto] tw:grid-rows-[100%] tw:items-center tw:max-lg:h-[91px] tw:max-md:h-[82px] tw:max-sm:grid-cols-[minmax(0,1fr)_40px_40px] tw:max-sm:grid-rows-[1fr_1fr]">
-          <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : page}</h1>
+          <h1 className="tw:max-sm:self-end">{page === "Overview" ? "Fleet overview" : section}</h1>
           <div className="tw:flex tw:items-center tw:gap-[9px] tw:whitespace-nowrap tw:text-[13px] tw:leading-[normal] tw:text-muted tw:max-md:gap-0 tw:max-sm:contents">
             <span
               role="status"

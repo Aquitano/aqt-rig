@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { Agents } from "../features/agents/agents";
 import { Forge } from "../features/forge/forge";
-import { Activity, Machines, Maintenance, Storage } from "../features/machines/machines";
+import { Disk, Rig, Telemetry } from "../features/machines/machines";
 import { Overview } from "../features/overview/overview";
 import { Router, Tokens, Traces } from "../features/services/services";
+import { Settings } from "../features/settings/settings";
 import type { Page } from "../hub";
 import { useDrafts } from "./drafts";
 
@@ -14,13 +15,13 @@ function AgentsPage() {
 
 export const pages = {
   Overview,
-  Machines,
-  Activity,
-  Forge,
-  Storage,
-  Tokens,
-  Router,
-  Traces,
+  Telemetry,
+  Rig,
+  Disk,
   Agents: AgentsPage,
-  Maintenance,
+  Forge,
+  Router,
+  Tokens,
+  Traces,
+  Settings,
 } satisfies Record<Page, () => ReactNode>;

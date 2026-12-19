@@ -163,6 +163,11 @@ button.metric:hover :is(.metric-name, b) { color: var(--blue) }
 .tabs button { border-radius: 5px; color: var(--muted); font-size: 13px; line-height: 1.3; font-weight: 450; padding: 6px 12px; white-space: nowrap }
 .tabs button[aria-pressed=true] { color: var(--text); background: var(--current) }
 .tabs button:focus-visible { outline-offset: -2px }
+.views { display: flex; gap: 26px; margin-bottom: 26px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
+.views a { padding: 4px 0 11px; color: var(--muted); font-size: 14.5px; white-space: nowrap; transition: color .15s }
+.views a:not([aria-current=page]):hover { color: var(--blue) }
+.views a[aria-current=page] { color: var(--text); box-shadow: inset 0 -2px var(--rig) }
+.views a:focus-visible { outline-offset: -2px }
 .legend { gap: 24px; color: var(--muted); margin: 17px 0 20px }
 .legend > span { gap: 7px; white-space: nowrap }
 .legend b { font-size: 17px; color: var(--text) }

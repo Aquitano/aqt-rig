@@ -7,7 +7,11 @@ import {
   redirect,
   stringifySearchWith,
 } from "@tanstack/react-router";
-import { home, paths, type Page, type Search } from "./hub";
+import type { Sources } from "../contract";
+import { modelViews, Models } from "./features/services/models";
+import { Machines } from "./features/machines/machines";
+import { home, paths, queryClient, type Page, type Search } from "./hub";
+import { sourcesQuery } from "./hub/state";
 import { pages } from "./routes/pages";
 import { Shell } from "./routes/root";
 
@@ -39,6 +43,21 @@ const root = createRootRoute({
 const getParentRoute = () => root;
 const view = <const Name extends Page>(name: Name) =>
   createRoute({ getParentRoute, path: paths[name], component: pages[name] });
+/** An address from before the five pages, kept so that links and bookmarks land on the view that took it over. */
+const moved = <const Path extends string>(path: Path, page: Page) =>
+  createRoute({
+    getParentRoute,
+    path,
+    beforeLoad: ({ search }) => {
+      throw redirect({ to: paths[page], search, replace: true });
+    },
+  });
+
+const machines = createRoute({ getParentRoute, path: "/machines", component: Machines });
+const inMachines = () => machines;
+const models = createRoute({ getParentRoute, path: "/models", component: Models });
+const inModels = () => models;
+const noSources: Sources = { router: null, turnstash: null, traces: null };
 
 const routeTree = root.addChildren([
   createRoute({
@@ -49,15 +68,34 @@ const routeTree = root.addChildren([
     },
   }),
   view("Overview"),
-  view("Machines"),
-  view("Activity"),
+  machines.addChildren([
+    createRoute({ getParentRoute: inMachines, path: "/", component: pages.Telemetry }),
+    createRoute({ getParentRoute: inMachines, path: "rig", component: pages.Rig }),
+    createRoute({ getParentRoute: inMachines, path: "disk", component: pages.Disk }),
+    createRoute({ getParentRoute: inMachines, path: "agents", component: pages.Agents }),
+  ]),
   view("Forge"),
-  view("Storage"),
-  view("Tokens"),
-  view("Router"),
-  view("Traces"),
-  view("Agents"),
-  view("Maintenance"),
+  models.addChildren([
+    createRoute({
+      getParentRoute: inModels,
+      path: "/",
+      beforeLoad: ({ search }) => {
+        const linked = modelViews(queryClient.getQueryData(sourcesQuery.queryKey) ?? noSources);
+        throw redirect({ to: paths[linked[0] ?? "Router"], search, replace: true });
+      },
+    }),
+    createRoute({ getParentRoute: inModels, path: "router", component: pages.Router }),
+    createRoute({ getParentRoute: inModels, path: "tokens", component: pages.Tokens }),
+    createRoute({ getParentRoute: inModels, path: "traces", component: pages.Traces }),
+  ]),
+  view("Settings"),
+  moved("/activity", "Forge"),
+  moved("/storage", "Disk"),
+  moved("/maintenance", "Rig"),
+  moved("/router", "Router"),
+  moved("/tokens", "Tokens"),
+  moved("/traces", "Traces"),
+  moved("/agents", "Agents"),
 ]);
 
 export const router = createRouter({

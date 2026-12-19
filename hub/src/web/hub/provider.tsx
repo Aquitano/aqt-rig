@@ -87,7 +87,7 @@ function useHubValue(): Hub {
     const open: Open = (view) => {
       if (typeof view === "object") {
         setMachineId(view.name);
-      } else if (view === "Connect" || view === "Guide") {
+      } else if (view === "Connect") {
         useSession.setState({ panel: view });
       } else {
         move({ page: view });

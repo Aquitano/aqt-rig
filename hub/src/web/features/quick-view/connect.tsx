@@ -85,7 +85,7 @@ function KeepOrDiscard({ id, stay, discard }: { id: string; stay: () => void; di
     <div role="alert" className="tw:mt-5 tw:border-t tw:border-line tw:pt-3">
       <p className="tw:text-amber">
         This token has not been saved, and the hub cannot show it again. If you discard it, revoke {id} under
-        Maintenance before you create a new one.
+        Settings before you create a new one.
       </p>
       <div className="actions tw:mt-0">
         <button type="button" className="action" onClick={discard}>
@@ -363,7 +363,7 @@ function Enroll({
           ? rule
           : worker
             ? "Must match the machine's Rig ID: machine.id in aqt-rig status --json."
-            : "Names this token under Maintenance."}
+            : "Names this token under Settings."}
       </small>
       {worker && (
         <>

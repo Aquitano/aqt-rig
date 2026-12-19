@@ -8,7 +8,6 @@ import {
   hubData,
   jobDetail,
   jobPage,
-  reportLog,
   sources,
   timeline,
   type AgentHosts,
@@ -124,7 +123,6 @@ export const requests = {
   fleet: (signal?: AbortSignal) => get("fleet", "fleet", hubData, signal),
   sources: (signal?: AbortSignal) => get("sources", "sources", sources, signal),
   host: (machine: string, signal?: AbortSignal) => get("host", `hosts/${id(machine)}`, hostDetail, signal),
-  reports: (signal?: AbortSignal) => get("reports", "reports", reportLog, signal),
   agents: (previous?: Tagged<AgentHosts>, signal?: AbortSignal) => run("agents", tagged(previous), signal),
   job: (job: string, after?: number, signal?: AbortSignal) =>
     get("job", `jobs/${id(job)}${query({ after: after?.toString() })}`, jobDetail, signal),

@@ -32,7 +32,7 @@ From `hub` in the checkout, run the following command with Docker Compose.
 docker compose -f compose.pilot.yaml up --build
 ```
 
-Open [Router on the local pilot](http://127.0.0.1:8788/#/router). The first build downloads the pinned CLIProxyAPI 8.1.23 release and checks its SHA-256. The Linux image supports amd64 and arm64. The pilot runs a real proxy with the Argus observer and a simulated provider inside one container. Only the dashboard port is published to the host, on loopback. It uses no existing login or provider key.
+Open [Router on the local pilot](http://127.0.0.1:8788/#/models/router). The first build downloads the pinned CLIProxyAPI 8.1.23 release and checks its SHA-256. The Linux image supports amd64 and arm64. The pilot runs a real proxy with the Argus observer and a simulated provider inside one container. Only the dashboard port is published to the host, on loopback. It uses no existing login or provider key.
 
 Expect three calls. A Responses request and a streamed Chat Completions request succeed. A third request deliberately returns HTTP 400. Choose **Failed** to inspect it. Choose **Run pilot again** to repeat the sequence. The chart fills as calls arrive. The times measure this local test provider. Stop with Ctrl+C. The pilot keeps its data in memory and its temporary config in a RAM-backed folder.
 
@@ -91,7 +91,7 @@ Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interf
 
 ## Enroll a worker
 
-Choose **Connect machine** on Overview, Forge or Maintenance. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
+Open **Settings** and choose **Connect machine or CLI**, or choose **Connect machine** under **Machines**. Pick **Worker** and enter the **Machine ID**. It must equal the machine's Rig ID, which is `machine.id` in `aqt-rig status --json`. An ID has 1 to 64 letters, digits, dots, underscores or hyphens. The hub shows this ID as the machine's name. It never renames a machine and never matches by hostname. Save `worker.token` in a private folder on that machine. The hub shows the token once and stores its hash.
 
 ### With Rig
 
@@ -146,11 +146,11 @@ A fresh worker sends telemetry only. The worker reloads its JSON. For a managed 
 | `volume` | A folder on the filesystem whose free space `reserveGiB` protects. Defaults to the home folder. The worker keeps its job folders in `.argus-jobs` inside it, so the worker account must be able to write there. The worker checks that it can create a folder there when it starts, when its JSON changes and once a minute. While the folder is missing or the worker cannot write there, the worker logs the error, offers no job and claims none. When it can still measure the volume, its heartbeat withdraws the offers it sent before, also while it runs no job. |
 | `onBattery` | Set to `true` to accept jobs while on battery. The default pauses new work when battery use is detected. |
 | `configRepo` | Optional local config checkout. The worker reports its Git HEAD for rollout tracking. |
-| `turnstashId` | Optional Turnstash machine UUID from **Tokens**, **Machines**. The worker reports this ID so Machines can show when Turnstash last heard from it. |
+| `turnstashId` | Optional Turnstash machine UUID from **Models › Tokens**, grouped by **Machines**. The worker reports this ID so Machines can show when Turnstash last heard from it. |
 | `agents` | Instruction files and skill directories to compare by Git blob hash. The worker sends names and hashes only. |
 | `projects` | A local Git checkout and named commands per project. `fetch: true` allows a missing commit to be fetched from that checkout's `origin`. Fetching defaults to off. |
 
-Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show a dash. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in Maintenance before issuing a replacement. Revoking takes effect at once, also for a request that is still arriving. It cancels the queued jobs pinned to that worker.
+Each heartbeat reports CPU, memory, one volume, network and host disk rates, and available GPU, fan, battery and temperature readings. Unsupported readings show a dash. Each machine has a single revocable worker token. Reserve it in Machines to let current jobs drain. Revoke a lost token in **Settings** before issuing a replacement. Revoking takes effect at once, also for a request that is still arriving. It cancels the queued jobs pinned to that worker.
 
 ### Approve a worker's projects
 
@@ -172,7 +172,7 @@ Neither `status` nor a dry run sends a report. The next accepted report from a n
 
 ## Submit work from an agent
 
-Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Open the hub menu at the top right of the page, then choose **Agent skill**, to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
+Use a separate **Submitter** token. Save its JSON and token in a private folder. The CLI accepts `--config` and `RIG_HUB_CONFIG` and defaults to `~/.config/rig-hub/client.json`. Open **Settings** and choose **Agent skill** under **Downloads** to download the [agent skill](skills/rig-hub/SKILL.md). Install it as `rig-hub/SKILL.md` in a skill directory your agent reads.
 
 ```sh
 node rig-hub.cjs -c submitter.json offers --json
@@ -197,14 +197,14 @@ node rig-hub.cjs -c submitter.json cancel <job-id> --json
 
 ## Connect the data sources
 
-Each section in [settings.example.json](settings.example.json) is optional. Paths are read on the service host. Docker mounts `./settings` at `/run/hub`. Restart the service after changing settings. Use a separate one-line token file for each integration.
+Each section in [settings.example.json](settings.example.json) is optional. **Settings › Linked services** shows which ones the hub links and the section to add for each missing one. Paths are read on the service host. Docker mounts `./settings` at `/run/hub`. Restart the service after changing settings. Use a separate one-line token file for each integration.
 
-| Page | Source and behavior |
+| View | Source and behavior |
 | --- | --- |
-| Router | The hub checks CLIProxyAPI's `/v1/models` every 30 seconds. Set `panel` for a management link. The [optional observer](observer/README.md) adds call outcomes, streaming and request latency, cache reads and provider and model breakdowns. Catalog checks alone cannot tell whether inference succeeds. |
-| Tokens | Turnstash's `/api/stats` supplies 24-hour usage, projects, models, machine summaries, API estimates and subscription costs in their original currencies. `/api/stats/daily` supplies daily totals. Use an API token with the read scope from Turnstash Settings. Set `timeZone` to an IANA name for the daily chart. It defaults to UTC. |
-| Traces | The latest 50 Turnstash conversations supply project, branch, machines and usage. Opening a session requests `/api/conversations/:id/timeline` in pages of 50 events. The hub keeps timestamps, model changes, tool names, results and cost. It discards titles and never requests transcript bodies. Open the original session in Turnstash for its text. A Turnstash server without that endpoint still supplies Tokens and the session list. See [Session timelines](#session-timelines). |
-| Agents | A GitHub config repo supplies the comparison baseline and review branches. Grant the integration repository access to read and write contents and pull requests. The operator must explicitly approve the diff before the service creates a branch and PR. |
+| Models › Router | The hub checks CLIProxyAPI's `/v1/models` every 30 seconds. Set `panel` for a management link. The [optional observer](observer/README.md) adds call outcomes, streaming and request latency, cache reads and provider and model breakdowns. Catalog checks alone cannot tell whether inference succeeds. |
+| Models › Tokens | Turnstash's `/api/stats` supplies 24-hour usage, projects, models, machine summaries, API estimates and subscription costs in their original currencies. `/api/stats/daily` supplies daily totals. Use an API token with the read scope from Turnstash Settings. Set `timeZone` to an IANA name for the daily chart. It defaults to UTC. |
+| Models › Traces | The latest 50 Turnstash conversations supply project, branch, machines and usage. Opening a session requests `/api/conversations/:id/timeline` in pages of 50 events. The hub keeps timestamps, model changes, tool names, results and cost. It discards titles and never requests transcript bodies. Open the original session in Turnstash for its text. A Turnstash server without that endpoint still supplies Tokens and the session list. See [Session timelines](#session-timelines). |
+| Machines › Agents | A GitHub config repo supplies the comparison baseline and review branches. Grant the integration repository access to read and write contents and pull requests. The operator must explicitly approve the diff before the service creates a branch and PR. |
 
 An observed call links to a recent Turnstash session only when the agent family and session UUID match. A match can appear on the next refresh after Turnstash syncs. Some clients omit this ID. Unmatched calls stay visible in Router. Router counts individual model executions, including retries. Tokens and Traces always use Turnstash for usage and costs, so the hub never adds those counts together.
 
@@ -221,12 +221,13 @@ The hub asks Turnstash for one path per opened session, `/api/conversations/:id/
 
 The hub also replies 404, without a request to Turnstash, for a session that is not in its latest list of 50. A Turnstash server that has the stats and conversation list endpoints but not the timeline endpoint therefore works for Tokens and for the session list in Traces, and every opened session shows the 404 notice.
 
-Agents edits existing regular files in the config repo. Supported paths include `common/agents/AGENTS.md`, `common/agents/skills/<name>/SKILL.md`, `common/agents/agent/*.md`, `modules/agents.ts`, `machines.yaml`, the four [optional fleet modules](rig/README.md) and the agent settings listed in [the GitHub adapter](src/server/github.ts). Drafts live in the tab. When the base revision changes, download your patch and review the new baseline before proposing the edit again.
+Machines › Agents edits existing regular files in the config repo. Supported paths include `common/agents/AGENTS.md`, `common/agents/skills/<name>/SKILL.md`, `common/agents/agent/*.md`, `modules/agents.ts`, `machines.yaml`, the four [optional fleet modules](rig/README.md) and the agent settings listed in [the GitHub adapter](src/server/github.ts). Drafts live in the tab. When the base revision changes, download your patch and review the new baseline before proposing the edit again.
 
-Merge through GitHub. While Agents is open, it refreshes the baseline and the last ten hub PRs every minute. A machine counts as **Applied** after a successful rig apply at the merge or a descendant. **Checked out** means only the checkout includes the revision. **Pending** means the observed revision is earlier or divergent. **Unknown** means there is no usable report or ancestry check. Use the inventory for file-level evidence. A profile can exclude a skill even when its machine has applied the merge.
+Merge through GitHub. While Machines › Agents is open, it refreshes the baseline and the last ten hub PRs every minute. A machine counts as **Applied** after a successful rig apply at the merge or a descendant. **Checked out** means only the checkout includes the revision. **Pending** means the observed revision is earlier or divergent. **Unknown** means there is no usable report or ancestry check. Use the inventory for file-level evidence. A profile can exclude a skill even when its machine has applied the merge.
 
 ## Upgrade notes
 
+- **Five pages.** The dashboard has Overview, Machines, Forge, Models and Settings. Machines switches between Telemetry, Rig, Disk and Agents columns. Models holds Router, Tokens and Traces and shows in the navigation once the hub links one of their services. Forge shows the last hour of each worker under **Last hour**. Settings holds client access, linked services and downloads, which the hub menu held before. Each machine's report history in its details folds the reports that say they changed nothing. The old addresses `#/activity`, `#/storage`, `#/maintenance`, `#/router`, `#/tokens`, `#/traces` and `#/agents` lead to the view that took over, with their search parameters.
 - **Project approval.** A hub with this change gives a worker jobs only for the projects approved for it. On its first start on an older database, it approves nothing: every enrolled worker's offers wait in Machines until the operator approves them, and the worker takes no job meanwhile. Before upgrading, drain the queue or expect queued jobs to wait. After the upgrade, open each worker in Machines and choose **Approve** for each project you trust it with, once its next heartbeat shows the offers. Approvals already stored stay as they are. A custom worker or submitter needs no change.
 - **Queue limit.** A hub with this change ends a job that no worker took within a day of its submission as **cancelled** and drops its patch. Its first pass after the upgrade does that to every job queued longer, including jobs waiting for a project approval. Check Forge for such jobs before upgrading.
 - **Slimmer fleet reply.** `GET /api/fleet` no longer carries each machine's report history, newest report or inventory. It carries a summary of the newest report and the findings the hub raises for each machine. A machine's report and history come from `GET /api/hosts/:id`, the newest 100 report events of the fleet from `GET /api/reports`, and the inventories with each machine's skill folders from `GET /api/agents`. A script that reads `/api/fleet` with the operator header needs these routes now. A dashboard tab left open across the upgrade cannot read the new reply and shows the hub as unreachable until you reload it. The machine charts start empty and fill again over the next hour.

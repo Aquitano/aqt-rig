@@ -30,7 +30,7 @@ To update the worker independently, save the release's `argus-release.ts` in `mo
 
 An upgrade does not wait for jobs. The apply copies the new worker over the installed one and leaves a running service alone. On Linux and macOS the running worker sees that its file changed. It stops claiming jobs, finishes the ones it has and exits, and systemd or launchd starts the new file a few seconds later. A release that changes the unit or the LaunchAgent itself restarts the service instead, which cancels running jobs. Windows cannot replace a running executable, so there an upgrade stops the scheduled task, which cancels running jobs, and starts it again with the new file. A failed install fails the step, and the next apply tries again. A failed first install removes the registration it created. On Windows the task can stay stopped until then.
 
-To remove the worker, remove the profile call and run `aqt-rig --repo . apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply runs the installed worker to unregister the service, so removal works even after a failed upgrade or a deleted download. A failed uninstall stays pending for the next manual apply. The installed worker, the cached downloads and the report token stay in place. Revoke the machine in Maintenance only when you also want its reports to stop.
+To remove the worker, remove the profile call and run `aqt-rig --repo . apply` on the machine. Unattended sync can give back the config first. It leaves service removal pending as `undo-waiting`. A manual apply runs the installed worker to unregister the service, so removal works even after a failed upgrade or a deleted download. A failed uninstall stays pending for the next manual apply. The installed worker, the cached downloads and the report token stay in place. Revoke the machine in **Settings** only when you also want its reports to stop.
 
 ## Other services
 
@@ -42,11 +42,11 @@ Install Turnstash on each machine whose coding sessions you want to collect. Rev
 
 The module checks the runner, timer and interval. If the check fails, it requires a connected CLI before calling `turnstash schedule install`. Opting in lets the module replace a different schedule. Removing the step lets Rig undo a schedule it installed. The connection and archive stay in place. If you move Bun or change provider paths, reinstall the schedule with Turnstash to refresh its saved environment.
 
-On the server, supply a separate Turnstash API token with **read** scope in `turnstash.tokenFile`. Copy the machine UUID from **Tokens**, **Machines** into that worker's `turnstashId`. A public per-machine variable declared in your config schema can supply the ID to `argus`. The worker never reads the Turnstash credential file. The hub uses the explicit ID to show last contact and match the machine to its collector version.
+On the server, supply a separate Turnstash API token with **read** scope in `turnstash.tokenFile`. Copy the machine UUID from **Models › Tokens**, grouped by **Machines**, into that worker's `turnstashId`. A public per-machine variable declared in your config schema can supply the ID to `argus`. The worker never reads the Turnstash credential file. The hub uses the explicit ID to show last contact and match the machine to its collector version.
 
 ### Try one Codex session
 
-Use the [optional gateway](../observer/README.md) on the same host, or set a trusted HTTPS Responses URL ending in `/v1` and choose a model listed in Router. The [Codex profile](https://developers.openai.com/codex/config-advanced/) uses a separate file for Codex CLI 0.134.0 and later. Supply `RIG_HUB_ROUTER_KEY` through your local secret manager for this session. Use the gateway's client key. The upstream provider key stays in the gateway.
+Use the [optional gateway](../observer/README.md) on the same host, or set a trusted HTTPS Responses URL ending in `/v1` and choose a model listed in **Models › Router**. The [Codex profile](https://developers.openai.com/codex/config-advanced/) uses a separate file for Codex CLI 0.134.0 and later. Supply `RIG_HUB_ROUTER_KEY` through your local secret manager for this session. Use the gateway's client key. The upstream provider key stays in the gateway.
 
 ```sh
 codex --profile rig-hub

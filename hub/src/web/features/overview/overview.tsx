@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Finding } from "../../../contract";
 import { capacity, count, fleetReport, offline, total, type Device } from "../../../domain/fleet";
-import { paths, useHub, type MachineFinding } from "../../hub";
+import { paths, useHub, type MachineFinding, type Page } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Metric } from "../../ui";
 import { Anvil, Bars, Bot, HardDrive, Network, Plus, type Icon } from "../../ui/icons";
@@ -24,8 +24,9 @@ type Issue = {
 };
 
 /** One row per machine with its most severe finding first, then one per service that reports a problem. */
-export function Attention({ all = false }: { all?: boolean }) {
+function Attention() {
   const { open, devices, findings, sources, now } = useHub();
+  const [all, showAll] = useState(false);
   const health = routerHealth(sources, now);
   const { traffic } = sources;
   const routerIssue =
@@ -111,9 +112,9 @@ export function Attention({ all = false }: { all?: boolean }) {
         </button>
       ))}
       {!all && issues.length > 6 && (
-        <Link className="more blue" to={paths.Maintenance}>
+        <button type="button" className="more blue tw:w-full tw:text-left" onClick={() => showAll(true)}>
           See all {issues.length}
-        </Link>
+        </button>
       )}
     </section>
   );
@@ -167,7 +168,7 @@ function Fleet() {
         <small>
           {online} of {devices.length} online
         </small>
-        <Link className="blue" to={paths.Machines}>
+        <Link className="blue" to={paths.Telemetry}>
           All machines
         </Link>
       </div>
@@ -216,7 +217,7 @@ type Service = {
   unit: string;
   info: string;
   time: string;
-  page: "Forge" | "Router" | "Tokens" | "Agents" | "Maintenance";
+  page: Page;
 };
 
 function Services() {
@@ -279,7 +280,7 @@ function Services() {
       unit: "agent profiles",
       info: "",
       time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.lastReport?.at ?? 0))),
-      page: reportProblem ? "Maintenance" : "Agents",
+      page: reportProblem ? "Rig" : "Agents",
     });
   }
   return (
