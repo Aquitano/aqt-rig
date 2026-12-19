@@ -6,7 +6,17 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { Schema } from "effect";
-import { hostDetail, hubCode, hubData, jobPage, minute, type Heartbeat, type Job } from "../src/contract/index.ts";
+import {
+  agentHosts,
+  hostDetail,
+  hubCode,
+  hubData,
+  jobPage,
+  minute,
+  reportLog,
+  type Heartbeat,
+  type Job,
+} from "../src/contract/index.ts";
 import { createApp } from "../src/server/http.ts";
 import { openStore } from "../src/server/store.ts";
 
@@ -714,6 +724,37 @@ await test("an existing hub names each worker's agents from the inventory it alr
   const reopened = openStore(file, () => 3);
   t.after(() => reopened.db.close());
   assert.deepEqual(reopened.snapshot().hosts[0].agents, ["Claude"], "an older hub rewrote the inventory alone");
+});
+
+await test("the report log leaves out the reports of a revoked worker", async (t) => {
+  const { store, get, post, enroll } = hub(t);
+  for (const id of ["atlas", "haven"]) {
+    const worker = { authorization: `Bearer ${enroll(id)}`, "X-Aqt-Rig-Event": "sync", "X-Aqt-Rig-Source": "scheduled" };
+    assert.equal((await post("/api/worker/report", uncollected(8, "0.6.1", id), worker)).status, 204);
+  }
+  const logged = async () =>
+    Schema.decodeUnknownSync(reportLog)(await (await get("/api/reports")).json()).reports.map((r) => r.id);
+  assert.deepEqual(await logged(), ["haven", "atlas"]);
+  store.revoke("worker", "atlas");
+  assert.deepEqual(await logged(), ["haven"]);
+});
+
+await test("the agents reply answers its own tag with 304 and a changed inventory with the new body", async (t) => {
+  const { time, store, get, enroll } = hub(t);
+  enroll("atlas");
+  store.heartbeat("atlas", { ...beat(commit), inventory });
+  const gzip = { "X-Rig-Hub-Proxy": "example", "X-Rig-Hub": "operator", "Accept-Encoding": "gzip" };
+  const tag = (await get("/api/agents", gzip)).headers.get("ETag") ?? "";
+  const unchanged = await get("/api/agents", { ...gzip, "If-None-Match": tag });
+  assert.deepEqual([unchanged.status, (await unchanged.arrayBuffer()).byteLength], [304, 0]);
+  time.now += minute;
+  store.heartbeat("atlas", { ...beat(commit), inventory: [{ ...inventory[0], agent: "Codex" }] });
+  const changed = await get("/api/agents", { ...gzip, "If-None-Match": tag });
+  assert.equal(changed.status, 200);
+  const { hosts } = Schema.decodeUnknownSync(agentHosts)(
+    JSON.parse(gunzipSync(Buffer.from(await changed.arrayBuffer())).toString()),
+  );
+  assert.deepEqual(hosts[0].inventory?.map((held) => held.agent), ["Codex"]);
 });
 
 await test("a heartbeat says whether a claim could return a job for one of the worker's offers", (t) => {
