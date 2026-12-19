@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import type { SQLOutputValue } from "node:sqlite";
 import { Option, Schema } from "effect";
 import {
   badge as badgeChoice,
@@ -18,6 +19,7 @@ import { openDatabase, type Clock } from "./persistence.ts";
 import { describe } from "./reports.ts";
 import { jobQueue } from "./scheduling.ts";
 
+const nullable = (value: SQLOutputValue) => (value === null ? null : Number(value));
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const storedBadge = Schema.decodeUnknownOption(Schema.fromJsonString(badgeChoice));
 const storedRejection = Schema.decodeUnknownOption(Schema.fromJsonString(reportRejection));
@@ -162,14 +164,22 @@ export function openStore(file: string, clock: Clock = Date.now) {
       id,
     );
     const cancel = queue.renew(id, info.active);
-    sql("INSERT OR REPLACE INTO readings VALUES(?,?,?,?,?)").run(
+    // Sums and counts, so the average of a minute stays exact when some samples are null.
+    const { read, write } = info.sample;
+    sql(
+      `INSERT INTO minute_readings VALUES(?,?,1,?,?,?,?,?) ON CONFLICT DO UPDATE SET n=n+1,
+      read=coalesce(read,0)+coalesce(excluded.read,0), readN=readN+excluded.readN,
+      write=coalesce(write,0)+coalesce(excluded.write,0), writeN=writeN+excluded.writeN, busy=busy+excluded.busy`,
+    ).run(
+      now - (now % minute),
       id,
-      now,
-      info.sample.read,
-      info.sample.write,
+      read,
+      Number(read !== null),
+      write,
+      Number(write !== null),
       Math.min(1, info.active.length / info.slots),
     );
-    sql("DELETE FROM readings WHERE id=? AND at<?").run(id, now - 61 * minute);
+    sql("DELETE FROM minute_readings WHERE minute<?").run(now - 61 * minute);
     return {
       reserved: !!old?.reserved,
       cancel,
@@ -178,14 +188,25 @@ export function openStore(file: string, clock: Clock = Date.now) {
     };
   }
 
+  // The 60 minutes the dashboard draws, the current one included.
+  function minuteReadings(now: number) {
+    const rows = sql(
+      `SELECT id, minute, CASE WHEN readN THEN round(read/readN, 1) END AS read,
+      CASE WHEN writeN THEN round(write/writeN, 1) END AS write, round(busy/n, 2) AS busy
+      FROM minute_readings WHERE minute>=? ORDER BY minute`,
+    ).iterate(now - (now % minute) - 59 * minute);
+    const byId = new Map<string, Array<Host["readings"][number]>>();
+    for (const row of rows) {
+      const id = String(row.id);
+      const list = byId.get(id) ?? [];
+      list.push({ at: Number(row.minute), read: nullable(row.read), write: nullable(row.write), busy: Number(row.busy) });
+      byId.set(id, list);
+    }
+    return byId;
+  }
+
   function hosts(): Array<Host> {
-    const readings = Map.groupBy(
-      sql(
-        `SELECT id, at - at % ? AS bucket, avg(read) AS r, avg(write) AS w, avg(busy) AS load
-        FROM readings WHERE at>=? GROUP BY id, bucket ORDER BY bucket`,
-      ).iterate(minute, clock() - 60 * minute),
-      (row) => String(row.id),
-    );
+    const readings = minuteReadings(clock());
     const approvals = queue.approvals();
     return sql(
       `SELECT m.id, reserved, seen, info, i.inventory, i.error, observed, interval, badge, rejection,
@@ -219,12 +240,7 @@ export function openStore(file: string, clock: Clock = Date.now) {
           history: sql("SELECT event FROM reports WHERE id=? ORDER BY seq DESC")
             .all(id)
             .map((r) => JSON.parse(String(r.event))),
-          readings: (readings.get(id) ?? []).map((r) => ({
-            at: Number(r.bucket),
-            busy: Number(r.load),
-            read: r.r === null ? null : Number(r.r),
-            write: r.w === null ? null : Number(r.w),
-          })),
+          readings: readings.get(id) ?? [],
           ...(badge && { badge }),
           ...(rejection && { reportRejection: rejection }),
           ...(approved.size > 0 && { approved: [...approved] }),

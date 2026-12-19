@@ -30,9 +30,12 @@ export function openDatabase(file: string) {
       seq INTEGER PRIMARY KEY, id TEXT, event TEXT, body TEXT
     );
     CREATE INDEX IF NOT EXISTS history ON reports (id,seq);
-    CREATE TABLE IF NOT EXISTS readings (
-      id TEXT, at INTEGER, read REAL, write REAL, busy REAL, PRIMARY KEY (id,at)
-    );
+    CREATE TABLE IF NOT EXISTS minute_readings (
+      minute INTEGER NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL,
+      read REAL, readN INTEGER NOT NULL, write REAL, writeN INTEGER NOT NULL, busy REAL NOT NULL,
+      PRIMARY KEY (minute, id)
+    ) WITHOUT ROWID;
+    DROP TABLE IF EXISTS readings;
     CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY, project TEXT, task TEXT, [commit] TEXT, pin TEXT,
       worker TEXT, state TEXT DEFAULT 'queued', created INTEGER, started INTEGER, finished INTEGER,
