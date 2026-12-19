@@ -1,9 +1,9 @@
 import { Command, CommanderError } from "commander";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Effect, Schedule, Schema } from "effect";
+import { Duration, Effect, Schedule, Schema } from "effect";
 import { jobDetail, submission, uuid, type JobDetail } from "../contract/index.ts";
-import { client, errorText, readConfig, request, type Client } from "./config.ts";
+import { client, errorText, HubError, readConfig, request, type Client } from "./config.ts";
 import { capture } from "./git.ts";
 
 const decodeSubmission = Schema.decodeUnknownSync(submission);
@@ -74,6 +74,16 @@ function overlap(before: string, after: string) {
   return 0;
 }
 
+// A hub that restarts, or one poll that times out, must not end the watch of a job that keeps running.
+const patiently = Effect.retry({
+  while: (error: unknown) =>
+    error instanceof HubError && (error.status === undefined || error.status === 429 || error.status >= 500),
+  schedule: Schedule.exponential("500 millis").pipe(
+    Schedule.modifyDelay(({ duration }) => Effect.succeed(Duration.min(duration, Duration.seconds(5)))),
+    Schedule.upTo({ duration: "1 minute" }),
+  ),
+});
+
 function follow(api: Client, id: string) {
   let after = 0;
   let last = "";
@@ -90,6 +100,7 @@ function follow(api: Client, id: string) {
     return { missed, text: job.log };
   };
   return Effect.suspend(() => request(api, `/api/submit/jobs/${id}?after=${after}`, jobDetail)).pipe(
+    patiently,
     Effect.tap((job) =>
       Effect.sync(() => {
         const { missed, text } = fresh(job);
@@ -103,7 +114,7 @@ function follow(api: Client, id: string) {
     ),
     Effect.repeat({ schedule: Schedule.spaced("900 millis"), until: (job) => job.finished !== null }),
     Effect.flatMap((job) =>
-      json() ? request(api, `/api/submit/jobs/${id}`, jobDetail) : Effect.succeed({ ...job, log: "" }),
+      json() ? patiently(request(api, `/api/submit/jobs/${id}`, jobDetail)) : Effect.succeed({ ...job, log: "" }),
     ),
     Effect.map(display),
   );

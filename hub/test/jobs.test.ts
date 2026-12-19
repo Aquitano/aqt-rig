@@ -328,7 +328,7 @@ await test("the CLI reports a broken client config as one JSON error", async (t)
   assert.deepEqual([run.status, run.stderr, JSON.parse(run.stdout)], [1, "", { error: 'Missing key\n  at ["url"]' }]);
 });
 
-await test("rig-hub watch prints the output once, from a hub with logEnd and from one without", async (t) => {
+await test("rig-hub watch prints the output once, from a hub with logEnd and from one without, and outlasts a failed poll", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   await writeFile(join(temp, "token"), "submitter");
@@ -336,13 +336,13 @@ await test("rig-hub watch prints the output once, from a hub with logEnd and fro
   const running = { id, project: "demo", task: "check", commit: "a".repeat(40), pin: null, worker: "build" };
   const times = { state: "running" as const, created: 1, started: 2, finished: null, exitCode: null, error: null, bytes: 0 };
   const failed = { state: "failed", finished: 3, exitCode: 1 } satisfies Partial<JobDetail>;
-  const watch = async (replies: Array<Partial<JobDetail>>) => {
+  const watch = async (replies: Array<Partial<JobDetail> | 503>) => {
     const asked: Array<string | null> = [];
     const hub = createServer((request, response) => {
       asked.push(new URL(request.url ?? "", "http://hub").searchParams.get("after"));
       const reply = replies.length > 1 ? replies.shift() : replies[0];
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ ...running, ...times, ...reply }));
+      response.writeHead(reply === 503 ? 503 : 200, { "content-type": "application/json" });
+      response.end(JSON.stringify(reply === 503 ? { error: "Restarting" } : { ...running, ...times, ...reply }));
     });
     hub.listen(0, "127.0.0.1");
     await once(hub, "listening");
@@ -362,8 +362,9 @@ await test("rig-hub watch prints the output once, from a hub with logEnd and fro
   assert.deepEqual(old, { code: 1, stdout: `a\nb\nc\nx\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "0", "0"] });
   const current = await watch([
     { log: "a\n", logStart: 0, logEnd: 2 },
+    503,
     { log: "", logStart: 2, logEnd: 2 },
     { log: "c\n", logStart: 4, logEnd: 6, ...failed },
   ]);
-  assert.deepEqual(current, { code: 1, stdout: `a\nc\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "2", "2"] });
+  assert.deepEqual(current, { code: 1, stdout: `a\nc\n${summary}`, stderr: "[earlier output trimmed]\n", asked: ["0", "2", "2", "2"] });
 });
