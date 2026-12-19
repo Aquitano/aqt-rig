@@ -43,7 +43,7 @@ export function Forge() {
       setProject(null);
     }
   };
-  if (!devices.length) {
+  if (!devices.length && !jobs.length) {
     return <Onboarding />;
   }
   const workerMap = (
@@ -101,7 +101,9 @@ export function Forge() {
         </div>
         <Jobs list={latest} />
       </section>
-      {workers.length > 0 && !running && !publishing ? (
+      {!devices.length ? (
+        <Onboarding />
+      ) : workers.length > 0 && !running && !publishing ? (
         <details className="forge-map">
           <summary>
             Workers and projects · {takerLine}. Nothing runs now.
