@@ -685,12 +685,16 @@ func TestAClaimWaitsOnlyForTheWholeSecondsLeftBeforeTheNextHeartbeat(t *testing.
 				t.Error(err)
 			}
 			waits = append(waits, body.Wait)
-			if len(waits) > 1 {
-				_, _ = io.WriteString(rw, "null")
+			switch len(waits) {
+			case 1:
+				time.Sleep(time.Second)
+			case 2:
+				time.Sleep(750 * time.Millisecond)
+			default:
+				<-r.Context().Done()
 				return
 			}
-			time.Sleep(time.Second)
-			_, _ = io.WriteString(rw, `{"id":"00000000-0000-4000-8000-000000000001","project":"demo","task":"test","commit":"`+strings.Repeat("a", 40)+`"}`)
+			fmt.Fprintf(rw, `{"id":"00000000-0000-4000-8000-00000000000%d","project":"demo","task":"test","commit":%q}`, len(waits), strings.Repeat("a", 40))
 		case "output":
 			_, _ = io.WriteString(rw, `{"cancel":false}`)
 		case "finish":
@@ -698,13 +702,14 @@ func TestAClaimWaitsOnlyForTheWholeSecondsLeftBeforeTheNextHeartbeat(t *testing.
 		}
 	}))
 	defer server.Close()
-	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 2}, active: map[string]activeJob{}, done: make(chan string, 1), nextBeat: time.Now().Add(3 * time.Second)}
-	if err := w.claim(t.Context(), reply{ClaimWait: 4}); err != nil {
-		t.Fatal(err)
+	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 3}, active: map[string]activeJob{}, done: make(chan string, 2), nextBeat: time.Now().Add(3 * time.Second)}
+	if err := w.claim(t.Context(), reply{ClaimWait: 4}); err == nil {
+		t.Fatal("a claim the hub never answered succeeded")
 	}
 	w.completed(<-w.done)
-	if !slices.Equal(waits, []int{2, 1}) || time.Now().After(w.nextBeat) {
-		t.Fatalf("claims waited %v s, want 2 s and then the 1 s left before the next heartbeat", waits)
+	w.completed(<-w.done)
+	if !slices.Equal(waits, []int{2, 1, 0}) || time.Now().After(w.nextBeat.Add(500*time.Millisecond)) {
+		t.Fatalf("claims waited %v s, want 2 s, the 1 s left and then none, all ending by the next heartbeat", waits)
 	}
 }
 

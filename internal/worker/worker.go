@@ -313,7 +313,7 @@ func (w *worker) claim(ctx context.Context, r reply) error {
 		if !r.idle() {
 			wait = max(0, min(r.ClaimWait, int(time.Until(end)/time.Second)))
 		}
-		started, err := w.start(ctx, wait)
+		started, err := w.start(ctx, wait, r.ClaimWait > 0)
 		if err != nil || !started || r.idle() || len(w.active) >= w.cfg.Slots || !time.Now().Before(end) {
 			return err
 		}
@@ -332,7 +332,7 @@ func (w *worker) refill(ctx context.Context) error {
 	return w.claim(ctx, r)
 }
 
-func (w *worker) start(ctx context.Context, wait int) (bool, error) {
+func (w *worker) start(ctx context.Context, wait int, holds bool) (bool, error) {
 	if w.requestID == "" {
 		// A pending request still settles: its lost reply may already have assigned work.
 		if w.draining {
@@ -347,8 +347,9 @@ func (w *worker) start(ctx context.Context, wait int) (bool, error) {
 		w.replayUntil = time.Now().Add(90 * time.Second)
 	}
 	deadline := w.replayUntil
-	if wait > 0 && w.nextBeat.Before(deadline) {
-		// A retry resends the same wait, so a held claim is cut off when the next heartbeat is due.
+	if holds && w.nextBeat.Before(deadline) {
+		// Toward a hub that holds claims, a claim and its retries end when the next heartbeat is due, so a stalled
+		// claim never delays it.
 		deadline = w.nextBeat
 	}
 	attempt, cancel := context.WithDeadline(ctx, deadline)
