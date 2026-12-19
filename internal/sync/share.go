@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Aquitano/aqt-rig/internal/apply"
 	"github.com/Aquitano/aqt-rig/internal/config"
@@ -17,8 +18,9 @@ import (
 // share is the last step: it commits each value an app changed at a key sync() wraps to the
 // key's file in preferences/, all in one commit, and pushes that commit before the checkout moves
 // to it, so a refused push leaves nothing behind and the next run tries again. A key the repo
-// changed too keeps the app's value on this machine.
-func (r *run) share() error {
+// changed too keeps the app's value on this machine. A run that fails before the values are
+// published records none of them as shared.
+func (r *run) share() (err error) {
 	report := cmp.Or(r.result.Report, r.result.Settings)
 	if report == nil || len(report.AppChanged) == 0 {
 		return nil
@@ -31,6 +33,12 @@ func (r *run) share() error {
 		r.print(apply.OK, "shared", "would share "+names.List(shared))
 		return nil
 	}
+	published := false
+	defer func() {
+		if err != nil && !published {
+			r.result.Shared = slices.DeleteFunc(r.result.Shared, func(s state.SharedSetting) bool { return s.State == state.Shared })
+		}
+	}()
 	message := fmt.Sprintf("chore(settings): sync %s from %s", names.List(shared), r.env.Machine)
 	commit, err := r.shareCommit(message, files)
 	if err != nil || commit == "" {
@@ -41,10 +49,12 @@ func (r *run) share() error {
 			r.sharePushFailed(oneLine(git.Message(err)))
 			return nil
 		}
+		published = true
 	}
 	if err := r.moveTo(r.target, commit); err != nil {
 		return err
 	}
+	published = true
 	r.target = commit
 	r.print(apply.OK, "shared", "shared "+names.List(shared))
 	// The records still hold the value from before the app's change, so a second change before

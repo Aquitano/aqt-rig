@@ -118,6 +118,11 @@ func Test_s79_unpushed_config_holds_shared_settings(t *testing.T) {
 		t.Errorf("a dry run says the same: %+v", preview.Shared)
 	}
 	pc.git("push", "-q", "origin", "main")
+	pc.git("config", "user.name", "")
+	if failed := pc.sync(); failed.State != state.SyncError || len(failed.Shared) != 0 || len(pc.state().Sync.Last.Shared) != 0 {
+		t.Errorf("a share commit git cannot make records nothing as shared: %s %+v", failed.State, failed.Shared)
+	}
+	pc.git("config", "--unset", "user.name")
 	if again := pc.sync(); len(again.Shared) != 1 || again.Shared[0].State != state.Shared {
 		t.Errorf("once the owner pushed, the next sync shares it: %+v\n%s", again.Shared, strings.Join(pc.lines, "\n"))
 	}
