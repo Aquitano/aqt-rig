@@ -7,6 +7,7 @@ import { routerHealth } from "../../../domain/traffic";
 import { paths, useHub } from "../../hub";
 import { Badge, Detail, Meter, Metric } from "../../ui";
 import { Anvil, Bot, Clock, Monitor, Network, Pulse, Route } from "../../ui/icons";
+import { Onboarding } from "../overview/overview";
 import { accepting } from "../shared";
 import { workerWord } from "../words";
 
@@ -59,6 +60,9 @@ export function Activity() {
       ok: !!sources.traces?.data,
     },
   ] as const;
+  if (!devices.length) {
+    return <Onboarding />;
+  }
   return (
     <>
       <div className="metrics activity-metrics">

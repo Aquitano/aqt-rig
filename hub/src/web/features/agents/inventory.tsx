@@ -92,7 +92,7 @@ function Legend() {
 }
 
 export function Inventory({ rows, compared }: { rows: Array<Inspection>; compared: boolean }) {
-  const { devices, now } = useHub();
+  const { now } = useHub();
   const [selected, select] = useState("");
   const names = [...new Set(rows.flatMap((r) => r.machine.agents.flatMap(agentsIn)))];
   const row = rows.find((r) => r.machine.name === selected);
@@ -106,10 +106,7 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
         <h2>Agent inventory</h2>
         <small>{age(Math.min(...rows.map(elapsed)))}</small>
       </div>
-      {!devices.length ? (
-        <p className="empty">Connect a machine to see the instructions and skills it reports.</p>
-      ) : (
-        <div className="tw:overflow-x-auto">
+      <div className="tw:overflow-x-auto">
           <table className="inventory">
             <thead>
               <tr>
@@ -155,7 +152,6 @@ export function Inventory({ rows, compared }: { rows: Array<Inspection>; compare
           </table>
           <Legend />
         </div>
-      )}
       {row && <Report row={row} close={() => select("")} />}
       {!compared && (
         <p className="explain">

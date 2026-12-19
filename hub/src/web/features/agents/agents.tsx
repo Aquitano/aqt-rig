@@ -8,6 +8,7 @@ import { Bot, Database, Monitor, Refresh, Tick } from "../../ui/icons";
 import { useAgentHosts, useCatalog } from "./catalog";
 import { Editor, type DraftProps } from "./editor";
 import { Inventory } from "./inventory";
+import { Onboarding } from "../overview/overview";
 import { Rollout } from "./rollout";
 
 export type { Drafts } from "./editor";
@@ -34,13 +35,19 @@ export function Agents(props: DraftProps) {
   };
   return (
     <>
-      <div className="metrics compact">
-        <Metric icon={Monitor} label="Reporting" value={`${reporting} / ${devices.length}`} sub="Managed machines" />
-        <Metric icon={Bot} label="Profiles" value={profiles.length} sub="Configured agents" />
-        <Metric icon={Database} label="Instructions aligned" value={aligned("files")} sub={alignmentNote("files")} />
-        <Metric icon={Tick} label="Skills aligned" value={aligned("skills")} sub={alignmentNote("skills")} />
-      </div>
-      <Inventory rows={rows} compared={!!catalog} />
+      {devices.length ? (
+        <>
+          <div className="metrics compact">
+            <Metric icon={Monitor} label="Reporting" value={`${reporting} / ${devices.length}`} sub="Managed machines" />
+            <Metric icon={Bot} label="Profiles" value={profiles.length} sub="Configured agents" />
+            <Metric icon={Database} label="Instructions aligned" value={aligned("files")} sub={alignmentNote("files")} />
+            <Metric icon={Tick} label="Skills aligned" value={aligned("skills")} sub={alignmentNote("skills")} />
+          </div>
+          <Inventory rows={rows} compared={!!catalog} />
+        </>
+      ) : (
+        <Onboarding />
+      )}
       {error && (
         <div className="notice" role="alert">
           {message(error)} {catalog && "Showing the last baseline."}{" "}

@@ -7,6 +7,7 @@ import { arrange, Filters, filters, Legend, orders } from "./filters";
 import { Flow } from "./flow";
 import { Jobs, QueueDialog, sections, type Section } from "./jobs";
 import { SendTask } from "./send";
+import { Onboarding } from "../overview/overview";
 
 export { JobDialog } from "./jobs";
 
@@ -42,6 +43,9 @@ export function Forge() {
       setProject(null);
     }
   };
+  if (!devices.length) {
+    return <Onboarding />;
+  }
   const workerMap = (
     <>
       <Filters workers={workers} filter={filter} setFilter={setFilter} order={order} setOrder={setOrder} />

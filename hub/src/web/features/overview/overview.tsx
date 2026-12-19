@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Finding } from "../../../contract";
-import { absent, capacity, count, fleetReport, offline, total, type Device } from "../../../domain/fleet";
+import { capacity, count, fleetReport, offline, total, type Device } from "../../../domain/fleet";
 import { paths, useHub, type MachineFinding } from "../../hub";
 import { routerHealth } from "../../../domain/traffic";
 import { Badge, Gauge, Metric } from "../../ui";
@@ -251,8 +251,8 @@ function Services() {
       icon: Network,
       state: health.state,
       tone: health.tone,
-      value: traffic?.count ?? router?.data?.models.length ?? absent,
-      unit: traffic ? "calls · 1h" : "models",
+      value: traffic?.count ?? router?.data?.models.length ?? "",
+      unit: traffic ? "calls · 1h" : router?.data ? "models" : "",
       info: traffic ? `${traffic.failed} failed` : "",
       time: recent(traffic?.seen ?? router?.at),
       page: "Router",
@@ -262,13 +262,15 @@ function Services() {
       icon: Bars,
       state: turnstash?.error ? "Error" : turnstash ? "Ready" : "Not linked",
       tone: turnstash?.error ? "amber" : turnstash ? "green" : "muted",
-      value: usage ? count(usage.inputTokens + usage.outputTokens) : absent,
-      unit: "tokens · 24h",
+      value: usage ? count(usage.inputTokens + usage.outputTokens) : "",
+      unit: usage ? "tokens · 24h" : "",
       info: "",
       time: recent(turnstash?.at),
       page: "Tokens",
     },
-    {
+  ];
+  if (devices.length) {
+    services.push({
       name: "Rig",
       icon: Bot,
       state: reportStates[rig].label,
@@ -278,8 +280,8 @@ function Services() {
       info: "",
       time: reportProblem ? "" : recent(Math.max(0, ...hosts.map((h) => h.lastReport?.at ?? 0))),
       page: reportProblem ? "Maintenance" : "Agents",
-    },
-  ];
+    });
+  }
   return (
     <section className="services">
       <h2>Forge and services</h2>

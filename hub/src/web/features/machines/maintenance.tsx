@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus } from "../../ui/icons";
 import { absent, eventful, reportState, rigStatus, type Device } from "../../../domain/fleet";
 import { requests, useHub } from "../../hub";
-import { Attention } from "../overview/overview";
+import { Attention, Onboarding } from "../overview/overview";
 import { Credentials } from "../quick-view/credentials";
 import { Badge } from "../../ui";
 import { Records } from "../records";
@@ -60,34 +60,38 @@ export function Maintenance() {
   );
   return (
     <>
-      <section>
-        <div className="section-title">
-          <h2>Rig maintenance</h2>
-          <button type="button" className="action" onClick={() => open("Connect")}>
-            <Plus size={15} /> Connect machine
-          </button>
-        </div>
-        <Records
-          rows={devices}
-          id={(m) => m.name}
-          open={open}
-          columns={[
-            { label: "Machine", cell: (m) => <MachineName machine={m} /> },
-            { label: "Rig", cell: (m) => m.version },
-            state("Sync", (rig) => named(syncStates, rig.sync)),
-            state("Apply", (rig) => named(applyStates, rig.apply)),
-            state("Timer", (rig) => named(timerStates, rig.timer)),
-            state("Upgrade", (rig) => named(upgradeStates, rig.upgrade)),
-            {
-              label: "Last report",
-              className: (m) => `aside ${reportStates[reportState(m.host, now).kind].tone}`,
-              cell: (m) => reportLine(reportState(m.host, now), now),
-            },
-          ]}
-        />
-      </section>
+      {devices.length ? (
+        <section>
+          <div className="section-title">
+            <h2>Rig maintenance</h2>
+            <button type="button" className="action" onClick={() => open("Connect")}>
+              <Plus size={15} /> Connect machine
+            </button>
+          </div>
+          <Records
+            rows={devices}
+            id={(m) => m.name}
+            open={open}
+            columns={[
+              { label: "Machine", cell: (m) => <MachineName machine={m} /> },
+              { label: "Rig", cell: (m) => m.version },
+              state("Sync", (rig) => named(syncStates, rig.sync)),
+              state("Apply", (rig) => named(applyStates, rig.apply)),
+              state("Timer", (rig) => named(timerStates, rig.timer)),
+              state("Upgrade", (rig) => named(upgradeStates, rig.upgrade)),
+              {
+                label: "Last report",
+                className: (m) => `aside ${reportStates[reportState(m.host, now).kind].tone}`,
+                cell: (m) => reportLine(reportState(m.host, now), now),
+              },
+            ]}
+          />
+        </section>
+      ) : (
+        <Onboarding />
+      )}
       <div className="overview-columns maintenance">
-        <Attention all />
+        {devices.length > 0 && <Attention all />}
         <section>
           <div className="section-title">
             <h2>Client access</h2>
@@ -97,7 +101,7 @@ export function Maintenance() {
             Revoking a worker removes it from the fleet and marks its active jobs as lost. Its report history stays
             in the hub.
           </p>
-          <h3>Workers</h3>
+          {devices.length > 0 && <h3>Workers</h3>}
           {devices.map((m) => (
             <Credentials key={m.name} id={m.name} kind="worker" />
           ))}
