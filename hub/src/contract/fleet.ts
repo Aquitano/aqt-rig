@@ -24,6 +24,7 @@ const rows = <const Fields extends Schema.Struct.Fields>(fields: Fields) =>
   Schema.NullOr(Schema.Array(Schema.Struct(fields)));
 export const skillAgents = rows({
   name: Schema.String,
+  dir: Schema.optional(Schema.String),
   linked: Schema.Number,
   blocked: Schema.Boolean,
   not_linked: rows({ skill: Schema.String, why: Schema.String, command: Schema.optional(Schema.String) }),
