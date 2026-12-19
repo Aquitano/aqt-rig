@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import type { Finding } from "../../../contract";
 import { capacity, count, fleetReport, offline, total, type Device } from "../../../domain/fleet";
@@ -10,6 +11,8 @@ import { Anvil, Bars, Bot, HardDrive, Network, Plus, type Icon } from "../../ui/
 import { presentation } from "../findings";
 import { ago } from "../shared";
 import { reportStates, severities, type Word } from "../words";
+
+const preview = 6;
 
 type Issue = {
   key: string;
@@ -27,6 +30,7 @@ type Issue = {
 function Attention() {
   const { open, devices, findings, sources, now } = useHub();
   const [all, showAll] = useState(false);
+  const firstHidden = useRef<HTMLButtonElement>(null);
   const health = routerHealth(sources, now);
   const { traffic } = sources;
   const routerIssue =
@@ -96,8 +100,8 @@ function Attention() {
         )}
       </div>
       {!issues.length && <p className="empty">No issues reported.</p>}
-      {issues.slice(0, all ? issues.length : 6).map(({ key, severity, icon: Icon, who, label, message, more, since, go }) => (
-        <button type="button" key={key} className="issue" onClick={go}>
+      {issues.slice(0, all ? issues.length : preview).map(({ key, severity, icon: Icon, who, label, message, more, since, go }, i) => (
+        <button type="button" key={key} ref={i === preview ? firstHidden : undefined} className="issue" onClick={go}>
           <span className={severities[severity].tone}>
             <Icon />
             {severities[severity].label}
@@ -111,8 +115,15 @@ function Attention() {
           <ChevronRight size={14} />
         </button>
       ))}
-      {!all && issues.length > 6 && (
-        <button type="button" className="more blue tw:w-full tw:text-left" onClick={() => showAll(true)}>
+      {!all && issues.length > preview && (
+        <button
+          type="button"
+          className="more blue tw:w-full tw:text-left"
+          onClick={() => {
+            flushSync(() => showAll(true));
+            firstHidden.current?.focus();
+          }}
+        >
           See all {issues.length}
         </button>
       )}
