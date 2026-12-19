@@ -206,8 +206,8 @@ A key given back has its own `reason`: `line-gone`, `condition-false` or `other-
 
 | Reason | Means | What you do |
 |---|---|---|
-| `changed-outside` | An app changed what aqt-rig wrote at a key with the mode `track`. An enforced key never reports it. | Leave it. `aqt-rig diff <file>` shows it to the owner. |
-| `reset` | An app changed an enforced key, and apply puts back the declared value. The key's `outcome` is `wrote`. | Nothing. If the app's value should stay, wrap the key in `track()` (see `files.md`). |
+| `changed-outside` | An app changed what aqt-rig wrote at a key with the mode `local`. An enforced key never reports it. | Leave it. `aqt-rig diff <file>` shows it to the owner. |
+| `reset` | An app changed an enforced key, and apply puts back the declared value. The key's `outcome` is `wrote`. | Nothing. If the app's value should stay, wrap the key in `local()` (see `files.md`). |
 | `conflict` | Both an app and the config changed the value. | Show the owner `aqt-rig diff <file>`. Only they choose `--overwrite`. |
 | `own-value` | The file held its own value before aqt-rig wrote there, or an app changed it before the key was enforced. | Leave it. A yes at a terminal, or `--overwrite`, replaces it. |
 | `blocked` | The shape of the file keeps a key out. | Tell the owner; it is cleared by hand. |
@@ -246,7 +246,7 @@ A key given back has its own `reason`: `line-gone`, `condition-false` or `other-
 | `gave-back` | Apply gives back what was there before aqt-rig wrote. |
 | `released` | The plan no longer declares it, and it stays as it is. |
 | `own-value` | The file holds its own value, which apply keeps. |
-| `changed-outside` | An app changed what aqt-rig wrote at a tracked key, which apply keeps. |
+| `changed-outside` | An app changed what aqt-rig wrote at a local key, which apply keeps. |
 | `conflict` | An app and the config changed it, and apply keeps the app's. |
 | `changed-since` | An app changed it since aqt-rig wrote it, and it is the app's from now on. |
 | `failed` | The store could not be written. |
