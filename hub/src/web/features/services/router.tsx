@@ -27,7 +27,7 @@ export function Router() {
     );
   }
   const calls = new Map(traffic?.models.map((m) => [m.name, m]));
-  const truncated = (traffic?.models.length ?? 0) >= reportedModels;
+  const truncated = !!traffic && traffic.models.reduce((sum, m) => sum + m.count, 0) < traffic.count;
   const listed = new Set(catalog?.models.map((m) => m.id));
   const models = [
     ...(catalog?.models ?? []).map((m) => ({ id: m.id, owner: m.owned_by || "Unspecified" })),
