@@ -697,13 +697,14 @@ func TestAClaimThatCannotWaitStillEndsByTheNextHeartbeat(t *testing.T) {
 		waits = append(waits, body.Wait)
 		<-r.Context().Done()
 	}))
-	defer server.Close()
 	w := worker{api: client{url: server.URL}, cfg: settings{Slots: 1}, active: map[string]activeJob{}, nextBeat: time.Now().Add(1200 * time.Millisecond)}
 	err := w.claim(t.Context(), reply{ClaimWait: 4})
+	late := time.Since(w.nextBeat)
+	server.Close()
 	if !errors.Is(err, context.DeadlineExceeded) || !slices.Equal(waits, []int{0}) {
 		t.Fatalf("a stalled claim sent with waits %v ended with %v, want one claim without a wait that ends at the deadline", waits, err)
 	}
-	if late := time.Since(w.nextBeat); late > time.Second {
+	if late > time.Second {
 		t.Fatalf("the stalled claim ended %v after the next heartbeat was due", late)
 	}
 }
