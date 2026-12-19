@@ -62,17 +62,29 @@ const action =
     await Effect.runPromise(Effect.suspend(() => command(...args)));
   };
 
-// The longest end of `before` that `after` starts with.
+// The longest end of `before` that `after` starts with. The prefix function of `after` keeps the search linear, also on
+// repetitive output.
 function overlap(before: string, after: string) {
-  if (after.startsWith(before)) {
-    return before.length;
+  const border = new Int32Array(after.length);
+  for (let i = 1, k = 0; i < after.length; i++) {
+    while (k > 0 && after[i] !== after[k]) {
+      k = border[k - 1];
+    }
+    if (after[i] === after[k]) {
+      k++;
+    }
+    border[i] = k;
   }
-  for (let at = before.indexOf(after.charAt(0)); after && at !== -1; at = before.indexOf(after.charAt(0), at + 1)) {
-    if (after.startsWith(before.slice(at))) {
-      return before.length - at;
+  let k = 0;
+  for (let i = Math.max(0, before.length - after.length); i < before.length; i++) {
+    while (k > 0 && (k === after.length || before[i] !== after[k])) {
+      k = border[k - 1];
+    }
+    if (before[i] === after[k]) {
+      k++;
     }
   }
-  return 0;
+  return k;
 }
 
 // A hub that restarts, or one poll that times out, must not end the watch of a job that keeps running.
@@ -91,6 +103,9 @@ function follow(api: Client, id: string) {
   // A hub without logEnd sends all the output it kept every time, and drops its start past 524,288 characters.
   const fresh = (job: JobDetail) => {
     if (job.logEnd === undefined) {
+      if (json()) {
+        return { missed: false, text: "" };
+      }
       const known = overlap(last, job.log);
       const missed = last !== "" && known === 0;
       last = job.log;
