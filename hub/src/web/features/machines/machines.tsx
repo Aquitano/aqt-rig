@@ -1,5 +1,5 @@
 import { Plus } from "../../ui/icons";
-import { age, capacity, io, offline, percent, rate, type Device } from "../../../domain/fleet";
+import { age, capacity, io, offline, percent, rate, reported, type Device } from "../../../domain/fleet";
 import { useHub } from "../../hub";
 import { Onboarding } from "../overview/overview";
 import { Badge, Tabs } from "../../ui";
@@ -106,7 +106,11 @@ export function Machines() {
                   {value}
                 </td>
               ))}
-              <td role="cell" data-label="Rig sync" className={m.sync === "ok" ? "numeric" : "numeric amber"}>
+              <td
+                role="cell"
+                data-label="Rig sync"
+                className={!reported(m) ? "numeric muted" : m.sync === "ok" ? "numeric" : "numeric amber"}
+              >
                 {age(m.syncMinutes * 60)}
               </td>
               {showArchive && <td role="cell" data-label="Turnstash" className="numeric muted">{lastSeen(m)}</td>}
