@@ -43,6 +43,25 @@ const sample: Heartbeat["sample"] = {
   total: 128,
 };
 
+// Enrolls the worker "build" and gives it one job.
+function runningJob(store: ReturnType<typeof openStore>) {
+  const head = "c".repeat(40);
+  const beat: Heartbeat = {
+    slots: 1,
+    reserve: 0,
+    onBattery: false,
+    sample,
+    active: [],
+    offers: [{ project: "demo", task: "check", head, timeout: 10 }],
+  };
+  store.issue("worker", "build");
+  store.approve("build", "demo", true);
+  store.heartbeat("build", beat);
+  const { id } = store.submit({ project: "demo", task: "check", commit: head, patch: "" });
+  assert.equal(store.claim("build", crypto.randomUUID())?.id, id);
+  return { id, beat };
+}
+
 await test("the CLI's patch carries staged, binary, non-UTF-8 and chosen untracked changes and leaves the checkout as it was", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
@@ -126,27 +145,59 @@ await test("a heartbeat or an output part leaves every later write with a full f
   });
   t.after(() => store.db.close());
   const synchronous = () => store.db.prepare("PRAGMA synchronous").get()?.synchronous;
-  const commit = "a".repeat(40);
-  const beat = {
-    slots: 1,
-    reserve: 0,
-    onBattery: false,
-    sample,
-    active: [],
-    offers: [{ project: "demo", task: "check", head: commit, timeout: 10 }],
-  };
-  store.issue("worker", "build");
-  store.approve("build", "demo", true);
-  store.heartbeat("build", beat);
+  const { id, beat } = runningJob(store);
   assert.equal(synchronous(), 2);
-  const job = store.submit({ project: "demo", task: "check", commit, patch: "" });
-  store.claim("build", crypto.randomUUID());
-  store.output("build", job.id, "checking\n", false, 1);
+  store.output("build", id, "checking\n", false, 1);
   assert.equal(synchronous(), 2);
   failing = true;
   assert.throws(() => store.heartbeat("build", beat), /The clock failed/);
   failing = false;
   assert.equal(synchronous(), 2);
+});
+
+const text = (sequence: number) => String(sequence).repeat(60_000);
+
+await test("the hub stores each output part once and drops whole parts from the front past 524,288 units", (t) => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const { id } = runningJob(store);
+  const part = (sequence: number, log = text(sequence)) => store.output("build", id, log, false, sequence);
+  for (let sequence = 1; sequence <= 9; sequence++) {
+    assert.deepEqual(part(sequence), { cancel: false });
+  }
+  const kept = [2, 3, 4, 5, 6, 7, 8, 9].map((sequence) => text(sequence)).join("");
+  assert.equal(store.getJob(id).log, kept);
+  assert.deepEqual(part(1), { cancel: false });
+  store.cancel(id);
+  assert.deepEqual(part(9, "repeated"), { cancel: true });
+  assert.equal(store.getJob(id).log, kept);
+});
+
+await test("a job's output goes with the job, and output stored before job_log reads the same after each open", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "rig-test-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  let now = Date.now();
+  const store = openStore(join(temp, "hub.sqlite"), () => now);
+  const { id, beat } = runningJob(store);
+  store.output("build", id, "first\n", false, 1);
+  store.finish("build", id, { state: "succeeded", exitCode: 0, error: null });
+  store.db.prepare("UPDATE jobs SET log='stored before job_log\n', logSeq=4 WHERE id=?").run(id);
+  store.db.prepare("DELETE FROM job_log WHERE job=?").run(id);
+  store.db.close();
+  for (let open = 0; open < 2; open++) {
+    const reopened = openStore(join(temp, "hub.sqlite"), () => now);
+    assert.equal(reopened.getJob(id).log, "stored before job_log\n");
+    reopened.db.close();
+  }
+  const later = openStore(join(temp, "hub.sqlite"), () => now);
+  t.after(() => later.db.close());
+  now += 15 * 86_400_000;
+  later.heartbeat("build", beat);
+  const next = later.submit({ project: "demo", task: "check", commit: beat.offers[0].head, patch: "" });
+  later.claim("build", crypto.randomUUID());
+  later.finish("build", next.id, { state: "succeeded", exitCode: 0, error: null });
+  assert.throws(() => later.getJob(id), /Unknown job/);
+  assert.equal(later.db.prepare("SELECT count(*) AS parts FROM job_log WHERE job=?").get(id)?.parts, 0);
 });
 
 await test("workers share work by revision, spare slots and load, while pinned jobs wait for their target", (t) => {

@@ -72,6 +72,20 @@ export function openDatabase(file: string) {
   // A hub before approvals let a worker take a job for any project it offered. Its offers start unapproved,
   // so a stolen worker token that offered another project does not keep that project's jobs after the upgrade.
   db.exec("CREATE TABLE IF NOT EXISTS approvals (id TEXT, project TEXT, PRIMARY KEY (id,project))");
+  // A hub before job_log rewrote a job's whole output in jobs.log for every part. Offsets are only compared with
+  // each other, so a moved log may count code points where new parts count UTF-16 units.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS job_log (
+      job TEXT NOT NULL, seq INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, text TEXT NOT NULL,
+      PRIMARY KEY (job, seq)
+    ) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS job_log_removed AFTER DELETE ON jobs BEGIN DELETE FROM job_log WHERE job=old.id; END;
+    BEGIN IMMEDIATE;
+    INSERT OR IGNORE INTO job_log (job, seq, start, stop, text)
+      SELECT id, max(logSeq, 1), 0, length(log), log FROM jobs WHERE log <> '';
+    UPDATE jobs SET log='' WHERE log <> '';
+    COMMIT;
+  `);
   // Every key is SQL text built from constants, so the cache holds a fixed set of statements.
   const prepared = new Map<string, StatementSync>();
   const sql: Statements = (text) => {
