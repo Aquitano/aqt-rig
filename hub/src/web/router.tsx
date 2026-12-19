@@ -79,9 +79,9 @@ const routeTree = root.addChildren([
     createRoute({
       getParentRoute: inModels,
       path: "/",
-      beforeLoad: ({ search }) => {
-        const linked = modelViews(queryClient.getQueryData(sourcesQuery.queryKey) ?? noSources);
-        throw redirect({ to: paths[linked[0] ?? "Router"], search, replace: true });
+      beforeLoad: async ({ search }) => {
+        const [first] = modelViews(await queryClient.ensureQueryData(sourcesQuery).catch(() => noSources));
+        throw redirect({ to: first ? paths[first] : paths.Settings, search, replace: true });
       },
     }),
     createRoute({ getParentRoute: inModels, path: "router", component: pages.Router }),
