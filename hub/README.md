@@ -87,7 +87,7 @@ Route a dedicated HTTPS origin to the hub. Configure your access proxy with the 
 | `POST /api/router/observe` | Only when the observer is enabled, forward its dedicated bearer token unchanged. Keep all other Router endpoints behind operator access. |
 | `GET /healthz` | Returns only `ok`. |
 
-Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interfaces and require the proxy header on operator routes. Keep the database on one service instance. It stores reports, file paths, job output and queued patches. Protect the volume and its backups accordingly. A power cut can lose the last readings and the newest output of a running job, never a finished job, a token, an approval or a submission.
+Setting `HUB_PROXY_SECRET_FILE` makes the service listen on all container interfaces and require the proxy header on operator routes. Keep the database on one service instance. It stores reports, file paths, job output and queued patches. Protect the volume and its backups accordingly. A power cut can lose the last readings and the newest output of a running job, never a finished job, a token, an approval or a submission. It can also lose the lease renewals of a running job. If the lease the hub kept has run out by the time it is back, the next heartbeat ends that job as **lost**.
 
 ## Enroll a worker
 
